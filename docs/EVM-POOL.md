@@ -46,7 +46,8 @@ What is deployed where:
 |---|---|---|---|---|
 | Pool, router, verifier, PoseidonT5 | yes | yes | yes | yes |
 | Zap | yes | yes | yes | no |
-| zRouter (swap aggregator), zQuoter, token list | yes | yes | yes | no |
+| zRouter (swap aggregator), zQuoter | yes | yes | yes | no |
+| Token list (token.list.wei; one registry, on Ethereum, that names the chain of each token) | yes | no | no | no |
 | Router's own zap entry points | on | on | on | off (the router was deployed with zRouter set to zero, and cannot change) |
 | Relay (keeper) | yes | yes | yes | yes |
 | V1 wrap boxes and `withdrawToV1` | yes | no | no | no |
@@ -402,7 +403,7 @@ the pool; each piece is optional and a chain without it still has the full pool.
 |---|---|---|
 | zRouter (swap aggregator) | `0x000000000000FB114709235f1ccBFfb925F600e4` | Ethereum, Base, Robinhood Chain |
 | zQuoter (finds routes onchain; `eth_call` only) | `0x000000bd2DB80567c23E353ca95a251c573cBf9B` | Ethereum, Base, Robinhood Chain |
-| Token list registry (token.list.wei) | `0x0000006013dF75A31678B786061C2B54bf531524` | Ethereum, Base, Robinhood Chain |
+| Token list registry (token.list.wei) | `0x0000006013dF75A31678B786061C2B54bf531524` | Ethereum only; its entries name the chain each token is on, and the anon.wei page reads it from Ethereum for every chain |
 | Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | all four |
 | Zap | `0x0000008EbBF2323f95c4fBc18254f3D65C53998c` | Ethereum, Base, Robinhood Chain |
 
@@ -607,7 +608,7 @@ spend that burns `gas` when given. A spend the wallet must merge notes for first
 refused before the first when the notes cannot cover it. `w.receive.address` is the private ETH address and
 `w.receive.waiting()` what sits there unswept. This module does not register its private ETH address with a keeper;
 `w.receive.sweep()` collects it. With `relay`, confirmed history is read from the keeper's feed first (checked as
-above); `w.rescan()` rebuilds from chain logs alone. `w.terminate()` stops the worker. `makeEvmPoolWallet` accepts `confirmations` (default 3): history is kept once it is that many blocks deep. The anon.wei page uses 3 on Ethereum and 10 on Base and Robinhood Chain. Synced state stays small as the
+above); `w.rescan()` rebuilds from chain logs alone. `w.terminate()` stops the worker. `makeEvmPoolWallet` accepts `confirmations` (default 12): history is kept once it is that many blocks deep. The anon.wei page uses 3 on Ethereum and 10 on Base and Robinhood Chain. Synced state stays small as the
 pool grows: the tree's right edge and the paths of the wallet's own notes.
 
 ## Moving to an L2
@@ -627,7 +628,7 @@ at or above that keeper's `receiveMin`.
 | To | Call from the escrow | Notes |
 |---|---|---|
 | Base (8453) | `L1StandardBridge.depositETHTo(to, 200000, 0x)` at `0x3154Cf16…2C35` | `depositETH` is EOA-only. Arrives in 1–3 min, exact. The deposit costs about 620k L1 gas in all, most of it the portal burning gas to buy the deposit's L2 gas. |
-| Robinhood Chain (4663) | `Inbox.createRetryableTicket(to, amount, sc, to, to, gasLimit, maxFeePerGas, 0x)` at `0x1A07cc4B…7a2D` | Never `depositEth`, which credits a contract's L2 alias. `sc` = `calculateRetryableSubmissionFee(0, 2 × L1 basefee)`; `gasLimit` = 1.5 × `NodeInterface.estimateRetryableTicket`; `maxFeePerGas` = max(8 × L2 gas price, 0.1 gwei), so the ticket runs even if the L2 fee moves. Unused gas refunds to `to` on L2. `to` must have no code on Ethereum when the ticket is made. |
+| Robinhood Chain (4663) | `Inbox.createRetryableTicket(to, amount, sc, to, to, gasLimit, maxFeePerGas, 0x)` at `0x1A07cc4B…7a2D` | Never `depositEth`, which credits a contract's L2 alias. `sc` = `calculateRetryableSubmissionFee(0, 8 × L1 basefee)`; `gasLimit` = 1.5 × `NodeInterface.estimateRetryableTicket`, never less than 100,000; `maxFeePerGas` = max(8 × L2 gas price, 0.1 gwei), so the ticket runs even if the L2 fee moves. Unused gas refunds to `to` on L2. `to` must have no code on Ethereum when the ticket is made. |
 
 The amount and destination address are public on Ethereum; which note paid is not. Coming back from an L2 is the
 canonical exit (about a week); no fast path is wired.
@@ -770,7 +771,7 @@ To a fresh address, through the relay. The page refuses your own deposit address
 The pool sends the ETH with a limited gas allowance (100,000 gas). If the contract does not accept it, the pool still delivers it by a forced transfer that runs no code on the contract. Pay a contract only if it is built to hold ETH.
 
 **What if I have many small notes?**
-One transaction spends at most two notes. A balance in more than two parts needs combining first, and each combine pays the relay's fee once (or gas, from your wallet). The page offers Combine when this applies, and leaves notes worth less than a step's fee as they are.
+One transaction spends at most two notes. A balance in more than two parts needs combining first, and each combine pays the relay's fee once (or gas, from your wallet). One payment combines at most seven times by itself; a balance in more parts than that is combined first with Combine, which the page offers when this applies, and leaves notes worth less than a step's fee as they are.
 
 ### The relay
 
@@ -871,7 +872,7 @@ The calls (targets, values, call data), the outputs and their minimums, the refu
 - Calls cannot target the pool, the router or the escrow.
 
 **Can a withdrawal arrive as a token?**
-`[pending release]` On the anon.wei page, yes: under Withdraw, pick a token from the onchain token list (token.list.wei).
+`[pending release]` On the anon.wei page, yes: under Withdraw, pick a token from the onchain token list (token.list.wei, read from Ethereum for every chain).
 The withdrawal pays a call intent whose one call is zRouter (`0x000000000000FB114709235f1ccBFfb925F600e4`), along the
 route the onchain quoter zQuoter (`0x000000bd2db80567c23e353ca95a251c573cbf9b`) finds, and zRouter sends the token
 straight to the address you give. zRouter enforces the route's minimum, so a short fill reverts the withdrawal. The
