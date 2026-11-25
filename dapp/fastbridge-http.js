@@ -25,8 +25,11 @@ export function makeCounter(call) {
       if (r.status !== 200 || !r.body) throw fail(r, 'the liquidity provider did not give its terms');
       return r.body;
     },
-    async quote(amount, { lineage = false } = {}) {
-      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}) });
+    // `klass` (dapp/fast/stuck.js) and `lineage` are left out of the request when not named, so a provider that does not know them is asked as it
+    // always was, byte for byte
+    async quote(amount, o = {}) {
+      const { lineage = false, klass = null } = typeof o === 'string' ? { klass: o } : (o || {});
+      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}), ...(klass ? { class: klass } : {}) });
       if (r.status !== 200 || !r.body) throw fail(r, 'no quote');
       return r.body;
     },

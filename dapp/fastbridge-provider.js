@@ -7,6 +7,7 @@ import { makeWatchdog } from './fastbridge-watch.js';
 import { makeEthereumLocker, confValue, EL_ENDED } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
 import { deriveLock } from './adaptor-btc-lock.js';
+import { makeStuck, isClass, CLASSES, quotedClass } from './fast/stuck.js';
 import { secp, sha256, hmac, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -15,7 +16,7 @@ const te = new TextEncoder();
 // A quote whose id carries its own terms: a version, when it was made and until when it stands, the fee of the take, the two amounts and a nonce, then a MAC over
 // those and this side's fixed terms under a key of its seed. Such a quote is stored only once it holds something (a hold, a lock seen for it), and is read back
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
-export const SEALED_QUOTE = /^0[12][0-9a-f]{120}$/;      // version 02 is a quote priced for a history the bridge's proof cannot follow (lineage)
+export const SEALED_QUOTE = /^0[1-4][0-9a-f]{120}$/;      // 01: plain (or stuck clean), 02: lineage, 03: stuck long, 04: stuck poolExit
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
@@ -24,7 +25,11 @@ const WIDTHS = [8, 8, 8, 16, 32];                                     // created
 export function makeQuoter({ store, now, params, macKey = null }) {
   const p = params;
   const min = BigInt(p.minAmount), max = BigInt(p.maxAmount), bps = BigInt(p.feeBps ?? 0);
-  const lineageBps = Number.isInteger(p.lineageBps) && p.lineageBps > 0 && p.lineageBps <= 10000 ? BigInt(p.lineageBps) : 0n;
+  // The price of TAC the regular bridge cannot carry home (dapp/fast/stuck.js), from this provider's own config: null is the provider it was,
+  // one price for any TAC it takes. With a schedule every quote names the class it was priced for, and a class the provider does not take is
+  // refused here rather than after a Bitcoin lock has been built.
+  const stuck = makeStuck({ quote: p, stuck: p.stuck ?? null });
+  const lineageBps = !stuck && Number.isInteger(p.lineageBps) && p.lineageBps > 0 && p.lineageBps <= 10000 ? BigInt(p.lineageBps) : 0n;
   // `rate` is { num, den } (what the provider's side pays for one unit of what it takes), or a function that gives that now (dapp/fastbridge-rate.js feed.rate):
   // a price that moves with the market. A function that has none (its sources are down or disagree) means no quote, and the page is told to ask again.
   // the flat part of the fee: a number, or a function that gives it now (a provider whose flat part follows its own costs); read per quote, so a quote given keeps what it was priced at
@@ -35,12 +40,19 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
-  function price(amount, { lineage = false } = {}) {
+  // `klass` is the class of TAC the lock will spend (dapp/fast/stuck.js): clean, long or poolExit. A provider with a schedule prices the class
+  // it is asked for, and refuses one it does not take; one without a schedule prices as it always did, whatever was asked of it, and its quote
+  // names no class because it was not priced for one.
+  function price(amount, o = {}) {
+    const { lineage = false, klass: rawClass = null } = typeof o === 'string' ? { klass: o } : (o || {});
     const a = BigInt(amount);
+    const klass = rawClass ?? 'clean';              // a caller that names none asks for the clean price, which is the price it was
+    if (!isClass(klass)) throw Object.assign(new Error(`no such class of TAC: ${klass}`), { status: 400 });
     if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
+    if (stuck && !stuck.takes(klass)) throw Object.assign(new Error(`this provider does not take ${stuck.words(klass)}`), { status: 400 });
+    const fee = stuck ? stuck.feeFor(a, klass) : (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
     return { btcValue: a, evmAmount: out, fee };
@@ -49,7 +61,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
   const sealedId = (q) => {
-    const ver = q.lineage ? '02' : '01';
+    const ver = q.class === 'poolExit' ? '04' : q.class === 'long' ? '03' : q.lineage ? '02' : '01';
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
     const body = ver + parts.join('') + randomHex(8);
@@ -70,16 +82,24 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     };
     if (inLock(q.takeSats)) q.takeInLock = true;
     q.legVouts = 1;      // (as the quote given says)
-    if (id.startsWith('02')) q.lineage = true;
+    const ver = id.slice(0, 2);
+    if (ver === '02') q.lineage = true;
+    else if (ver === '03') q.class = 'long';
+    else if (ver === '04') q.class = 'poolExit';
+    else if (stuck) q.class = 'clean';
     return q;
   }
 
-  async function quote(amount, { lineage = false } = {}) {
-    const { btcValue, evmAmount } = price(amount, { lineage });
+  async function quote(amount, o = {}) {
+    const { lineage = false, klass: rawClass = null } = typeof o === 'string' ? { klass: o } : (o || {});
+    const klass = rawClass ?? 'clean';
+    const { btcValue, evmAmount } = price(amount, { lineage, klass });
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
       takeSats: p.takeSats ? await p.takeSats() : 0, created: now(), validUntil: now() + (p.validSecs ?? 600),
+      // the class this quote is for, so the locker can hold a lock to it: a quote with none is the clean price, which is the price it was
+      ...(stuck ? { class: klass } : {}),
     };
     // a provider that takes the fee of its take from a second output of the lock's own script says so; a page that does not know the word locks as it always did
     if (inLock(q.takeSats)) q.takeInLock = true;
@@ -107,7 +127,8 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     const q = unseal(id);
     return q ? (await store.get(id)) || q : null;
   };
-  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
+  // `stuck` is null for a provider with no schedule; `terms` and `takes` say what a page may ask of it (`/info`), and price a class it takes
+  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps), stuck, terms: () => (stuck ? stuck.terms() : null), takes: (klass) => (stuck ? stuck.takes(klass) : true) };
 }
 
 const TERMINAL = new Set([...EL_ENDED, 'rejected']);      // (no module writes 'rejected' now; a record kept from before may hold it)
@@ -147,7 +168,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   // only while the price today pays no more than `lateMoveBps` over the quote's. A fixed price (the TAC provider's) keeps its grace as it was.
   const priced = typeof config.quote?.rate === 'function';
   const lateSecs = Number(config.quote?.lateSecs ?? 21600), lateMoveBps = BigInt(config.quote?.lateMoveBps ?? 100);
-  const marketHolds = (q) => BigInt(q.evmAmount) * 10000n <= quoter.price(q.btcValue).evmAmount * (10000n + lateMoveBps);
+  // a quote priced by class is judged against the class it was priced for, not against the clean price
+  const marketHolds = (q) => BigInt(q.evmAmount) * 10000n <= quoter.price(q.btcValue, { lineage: q.lineage === true, klass: quotedClass(q) }).evmAmount * (10000n + lateMoveBps);
   async function seenInTime(q, offer) {
     const txid = offer && offer.btc && String(offer.btc.txid || '').toLowerCase(), by = q.validUntil + graceSecs;
     if (!txid) return false;
@@ -470,12 +492,16 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false && quoter.takes('poolExit'), ...(quoter.terms() ? { stuck: quoter.terms() } : {}) });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
         const lineage = body.lineage === true;
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        // the class of TAC the lock will spend (dapp/fast/stuck.js); a request that names none is the clean class, which is what every page
+        // that predates this asks for, and what a provider without a schedule prices whatever it is told
+        const klass = body.class ?? 'clean';
+        if (!isClass(klass)) return reply({ error: `class must be one of ${CLASSES.join(', ')}` }, 400);
+        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage, klass }).evmAmount); const made = await quoter.quote(body.amount, { lineage, klass }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
