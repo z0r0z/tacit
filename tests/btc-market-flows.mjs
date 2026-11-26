@@ -77,6 +77,8 @@ const SETUP = () => {
     listings: () => W.listings,
     loadListings: async () => { rec('loadListings', {}); },
     loadBids: async () => W.bids,
+    // which lots the bridge tracks, by outpoint, as the wallet library answers it; W.track is { 'txid:vout': 'tracked' | 'untracked' | 'new' }
+    tracking: async (raws) => new Map(raws.map((r) => r.asset_outpoint && `${r.asset_outpoint.txid}:${r.asset_outpoint.vout}`).filter((k) => k && W.track?.[k]).map((k) => [k, W.track[k]])),
     loadStats: async () => ({ trades: [{ ts: now - 60, price_sats: 20000, amount: TAC(100), txid: 'ab'.repeat(32) }] }),
     btcUsd: () => 100000,
     me: () => W.me,
@@ -625,6 +627,53 @@ await test('a sell that finds only online-only bids and a far bid shows both cho
   assert.ok(await page.$('[data-act=inc-manual-now]'), 'online-only bids can be included');
   assert.ok(await page.$('[data-act=allow-price]'), 'the far bid can be taken explicitly');
   assert.ok(await page.$('[data-act=to-limit]'), 'listing at a price stays on offer');
+});
+
+await test('a sell that passes over better online-only bids says so, names them, and offers them on the spot', async (page) => {
+  await page.evaluate(() => { const W = window.__w; W.bids = [W.bid('auto', 300, 54000, { watchtower: true }), W.bid('top', 888, 176712), W.bid('mid', 2000, 380000)]; });
+  await mount(page); await settle(page, 300);
+  // the book tells the two kinds of bid apart where the bids are
+  assert.equal(await page.$$eval('[data-k=bids] .bm-row.bid.slow', (r) => r.length), 2, 'both online-only bids are marked slow');
+  assert.equal(await page.$$eval('[data-k=bids] .bm-row.bid:not(.slow) .bm-dot.auto', (r) => r.length), 1, 'the auto-settling bid keeps its dot');
+  assert.match(await page.textContent('[data-k=bid-kinds]'), /sells in about a minute.*slow.*only when the bidder is online · can take hours/);
+  await page.click('[data-act=side][data-v=sell]'); await settle(page);
+  await page.fill('[data-k=amount]', '888'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.match(q, /You sell300 TAC of 888/);
+  assert.match(q, /Only 300 of your 888 TAC sells now; 588 TAC stays in your wallet\. 2 bids up to 199\.00 sats\/TAC \(2,888 TAC\) are left out: they sell only when the bidder is online, which can take hours\./);
+  assert.doesNotMatch(q, /has no matching bid/);
+  assert.equal(await page.textContent('[data-k=go]'), 'Review sell of 300 TAC');
+  await page.click('[data-act=inc-manual-now]'); await settle(page);
+  assert.equal(await page.textContent('[data-k=go]'), 'Review sell');
+  const q2 = await page.textContent('[data-k=quote]');
+  assert.match(q2, /You sell888 TAC/);
+  assert.match(q2, /Average price199\.00 sats\/TAC/);
+  assert.match(q2, /Completes when each bidder's wallet settles — some may take hours\./);
+  assert.equal(await page.$('[data-act=inc-manual-now]'), null, 'nothing is left to include');
+});
+
+await test('a lot the bridge does not track is marked in the book, named before a buy, and can be left out', async (page) => {
+  await page.evaluate(() => {
+    const W = window.__w, op = (c, vout) => ({ asset_outpoint: { txid: c.repeat(64), vout, value: 546 } });
+    W.listings = [W.preauth('stay', 100, 19000, op('a', 0)), W.preauth('ok', 100, 20000, op('b', 1)), W.preauth('fresh', 100, 21000, op('c', 0))];
+    W.track = { [`${'a'.repeat(64)}:0`]: 'untracked', [`${'b'.repeat(64)}:1`]: 'tracked', [`${'c'.repeat(64)}:0`]: 'new' };
+  });
+  await mount(page); await settle(page, 400);
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.stay', (r) => r.map((x) => x.textContent).join()), 'no bridge', 'only the untracked lot is marked');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /no bridge.*the bridge to Ethereum does not track this TAC · it may have to stay on Bitcoin/);
+  await page.fill('[data-k=amount]', '40000'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.match(q, /You get200 TAC/);
+  assert.match(q, /100 TAC of this \(one piece\) is TAC the bridge to Ethereum does not track\. It trades on Bitcoin, and may never be able to cross\./);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  const q2 = await page.textContent('[data-k=quote]');
+  assert.doesNotMatch(q2, /does not track/);
+  assert.match(q2, /Buying only TAC the bridge to Ethereum tracks\./);
+  assert.match(q2, /You get100 TAC/, 'the 40,000 sats now reach the tracked lot alone (the next one is past the budget)');
+  await clickGo(page);
+  await modalPrimary(page);
+  await waitModal(page, /Bought/);
+  assert.deepEqual([...(await calls(page, 'takePreauthBatch')).flatMap((c) => c.args), ...(await calls(page, 'takeAsk')).map((c) => c.args.id)], ['ok'], 'the untracked lot was not bought');
 });
 
 await test('a resting order joins the book only where the book is near the last trade', async (page) => {

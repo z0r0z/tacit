@@ -108,7 +108,7 @@
      so iOS Safari's stale-modulepreload cache flushes on every change. -->
 <link rel="modulepreload" href="./vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="./prf-wallet.js">
-<link rel="modulepreload" href="./tacit.js?cb=b013223f">
+<link rel="modulepreload" href="./tacit.js?cb=1e4173bb">
 <link rel="modulepreload" href="./bulletproofs-plus.js">
 <link rel="modulepreload" href="./amm-bjj.js">
 <link rel="modulepreload" href="./amm-sigma.js">
@@ -8710,6 +8710,13 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-tag.you { color: var(--orange); }
 .bm-tag.auto { color: var(--green); }
 .bm-tag.wait { color: var(--amber); }
+.bm-tag.slow { color: var(--amber); }
+.bm-tag.stay { color: var(--red-warn); }
+.bm-row.bid.slow .p { opacity: 0.6; }
+.bm-row.bid.slow .a, .bm-row.bid.slow .t { color: var(--ink-faint); }
+.bm-kinds { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 2px; padding: 6px 12px 4px; font-size: 10px; line-height: 1.4; color: var(--ink-mid); }
+.bm-kinds:empty { display: none; }
+.bm-kinds .bm-tag { margin-right: 5px; }
 .bm-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .bm-dot.wait { background: var(--amber); } .bm-dot.auto { background: var(--green); }
 .bm-unit { display: inline-flex; align-items: center; gap: 6px; }
@@ -8757,7 +8764,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 @media (max-width: 480px) {
   .bm-book-head, .bm-row { padding-left: 8px; padding-right: 8px; gap: 6px; }
   .bm-row { font-size: 11px; }
-  .bm-row .bm-tag:not(.you) { display: none; }
+  .bm-row .bm-tag:not(.you, .slow, .stay) { display: none; }
 }
 @media (max-width: 560px) {
   .bm-orow { grid-template-columns: 40px 1fr 1fr auto; }
@@ -8777,6 +8784,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-mbody h2 { font-family: var(--serif); font-weight: 400; font-size: 24px; margin: 0 0 12px; line-height: 1.2; }
 .bm-mbody .bm-qr { padding: 7px 0; border-bottom: 1px dotted var(--bm-line); }
 .bm-mbody .bm-qr em { color: var(--ink-mid); font-style: normal; }
+.bm-quote .bm-qr em { color: var(--ink-mid); font-style: normal; }
 /* Footer: one unmistakable primary action, reusing the ticket's own CTA language
    (full-width, bold, side-colored) so confirming here feels like the same button —
    not a second, weaker decision. Anything else (Cancel, a bail-out offer, Stop) is a
@@ -11808,7 +11816,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   </div>
 </div>
 
-<script type="module" src="./tacit.js?cb=b013223f"></script>
+<script type="module" src="./tacit.js?cb=1e4173bb"></script>
 
 <!-- Service worker registration moved into tacit.js (the dapp's CSP forbids
      inline scripts; only 'self' module scripts are allowed). See sw.js for

@@ -56793,6 +56793,37 @@ function _btcMarketPrewarmLots(raws) {
   for (const [t, v] of todo) _lotPrewarmed.set(`${t}:${v}`, Date.now());
   (async () => { for (const [t, v] of todo) { try { await requireValidatedLot(t, v); } catch { } } })();
 }
+// Which of the book's lots the bridge to Ethereum can carry, by outpoint ("txid:vout"): 'tracked' when the reflection holds the note (the
+// checked set the wallet keeps, _trackedNotesLoad), 'untracked' when it does not and the note's block is one the reflection has passed (its
+// proof did not follow the note's history: the note trades on Bitcoin and may never cross), 'new' when the note was made since. A lot whose
+// block has not been read has no entry. A confirmed transaction's block does not change, so each is read once and kept, a few in a call:
+// the book asks again on its next refresh, nearest the market first.
+const _lotBlocks = new Map();
+async function _lotTracking(listings, { reads = 6 } = {}) {
+  const out = new Map();
+  const set = await _trackedNotesReady(4000);
+  if (!set || !Number.isInteger(set.height)) return out;
+  let left = reads;
+  for (const l of listings || []) {
+    const o = l?.asset_outpoint, txid = String(o?.txid || '').toLowerCase(), vout = Number(o?.vout);
+    if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isInteger(vout) || vout < 0) continue;
+    const id = `${txid}:${vout}`;
+    if (out.has(id)) continue;
+    if (set.get(txid, vout)) { out.set(id, 'tracked'); continue; }
+    let h = _lotBlocks.get(txid);
+    if (h === undefined && left > 0) {
+      left--;
+      try {
+        const st = await apiJson(`/tx/${txid}/status`);
+        h = st?.confirmed && Number.isInteger(st.block_height) ? st.block_height : null;
+        if (h != null) _lotBlocks.set(txid, h);
+      } catch { h = undefined; }
+    }
+    if (h === undefined) continue;
+    out.set(id, h != null && h <= set.height ? 'untracked' : 'new');
+  }
+  return out;
+}
 function _btcMarketCtx(aid) {
   const meta = _btcMarketAssetMeta(aid);
   const decimals = Number(meta?.a?.decimals) | 0;
@@ -56850,6 +56881,7 @@ function _btcMarketCtx(aid) {
     onLane: (lane) => { if (!isTac) return; _marketTacLane = lane; _saveMarketTacLane(lane); _writeMarketHash(aid); },
     bridged: isTac || _bridgedNonLegacy(aid) ? { list: () => bridgedNotes(aid), move: (n, onProgress) => moveBridgedNote({ txid: n.txid, assetIdHex: aid, onProgress }) } : null,
     onLotCheck: (fn) => { _lotCheckListener = fn; return () => { if (_lotCheckListener === fn) _lotCheckListener = null; }; },
+    tracking: isTac ? (raws, o) => _lotTracking(raws, o) : null,
     prepare: (raws) => _btcMarketPrewarmLots(raws),
     exec: {
       takePreauthBatch: async (raws) => {

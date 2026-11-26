@@ -6,7 +6,7 @@ const THROUGH = { pool: 'a pool or farm trade on Bitcoin', shielded: 'a move thr
 export const through = (s) => (THROUGH[s.through] ? `${THROUGH[s.through]}, which` : 'a transaction');
 export const transfers = (n) => `${n.toLocaleString('en-US')} transfer${n === 1 ? '' : 's'}`;
 export const longCount = (s) => (s.hops ? `${s.atLeast ? 'more than ' : ''}${transfers(s.hops)}` : `far more than ${transfers(s.max)}`);
-export const longReason = (s) => (s.unprovable ? `Its history includes ${through(s)} the bridge does not follow. The fast bridge can take it.`
+export const longReason = (s) => (s.unprovable ? `Its history includes ${through(s)} the bridge does not follow. The fast bridge can take it when a provider has room.`
   : `${longCount(s).replace(/^./, (c) => c.toUpperCase())} in its history; the bridge proves up to ${s.max}.`);
 
 export function bridgeError(e, errText = (x) => String(x?.message || x || '')) {

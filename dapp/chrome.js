@@ -139,7 +139,7 @@
 })();
 
 // The sections' heads. A page that is a view of a section (the front page's card held to one thing, a part of TAC's page, the farm, the fast bridge,
-// borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the six sections of the header each read as
+// borrowing, rewards) gets the section's name and line over it, and the section's views as tabs, so the seven sections of the header each read as
 // one place however many pages they are made of. Which view a page is, is read from its address alone: the front page's #/section/view, TAC's page's
 // ?v=, and a page's own path. <html data-sec="section/view"> says it to the stylesheets, which put each page's own heading out of the way, and the
 // header's and the bar's entry for the section is marked. /#/menu is the More page: the sections a phone's bar has no room for, and the menu's pages.
@@ -149,14 +149,21 @@
 (() => {
   // (written as JSON: build/chrome.mjs reads this table to stamp the head into the pages that are a view by their path)
   const SEC = {
-    "payments": ["Payments", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
-      ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
-      ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
-      ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
+    "tac": ["$TAC", "Everything TAC in one place: its price, buying and selling, shielding, staking, bridging and your notes.", [
+      ["price", "Price", "/trade/tac/", "TAC's price and chart, and where it trades: Ethereum pools and the Bitcoin order book."],
+      ["shield", "Shield", "/#/tac/shield", "Make your TAC private, or take it back out. ↕ flips to unshield."],
+      ["stake", "Stake", "/tac/?v=stake&in=tac#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."],
+      ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
+      ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
+      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."]]],
     "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", "Public or private swaps at the best route."],
       ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
       ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
+    "payments": ["Payments", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
+      ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
+      ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
+      ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
     "chains": ["Chains", "Move your money: wallet ↔ private, Ethereum ↔ Tacit chain, Bitcoin ↔ Ethereum.", [
       ["move", "Move", "/#/chains/move", "Make it private, or take it back out: pick what and where it goes. ↕ flips to withdraw."],
       ["btc", "BTC ⇄ ETH", "/btc/", "Swap Bitcoin and ETH directly, either way: your ETH arrives private, your BTC lands in your Tacit wallet."],
@@ -169,23 +176,28 @@
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
-  const ABOUT = { '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: stake, pay, bridge', '/trade/tac/?src=menu': 'buy and sell TAC: Ethereum pools, a Bitcoin order book', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
+  const ABOUT = { '/#/chains': 'wallet ↔ private, Ethereum ↔ Tacit chain, Bitcoin ↔ Ethereum', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
+    '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
     '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
   const TAC_VIEW = { links: 'payments', stake: 'defi', notes: 'chains' };
-  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
+  // Staking, the fast bridge and the notes are each one page in two sections: DeFi's or Chains' as it always was, and TAC's when its address says so
+  // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through.
+  const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
+  const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
   if (!main || !document.querySelector('.sn')) return;
   const front = () => location.pathname === '/' || location.pathname === '/index.html';
   let whole = false;
   const at = () => {
     const p = location.pathname, h = location.hash;
-    if (front()) { const m = /^#\/(payments|defi|chains)(?:\/([a-z]*))?$/.exec(h); return m ? [m[1], SEC[m[1]][2].some((v) => v[0] === m[2]) ? m[2] : SEC[m[1]][2][0][0]] : h === '#/menu' ? ['menu', ''] : null; }
-    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [TAC_VIEW[v], v] : null; }
+    if (front()) { const m = /^#\/(payments|defi|tac|chains)(?:\/([a-z]*))?$/.exec(h); return m ? [m[1], SEC[m[1]][2].some((v) => v[0] === m[2]) ? m[2] : SEC[m[1]][2][0][0]] : h === '#/menu' ? ['menu', ''] : null; }
+    if (/^\/tac\/?$/.test(p)) { const v = new URLSearchParams(location.search).get('v'); return v && Object.hasOwn(TAC_VIEW, v) ? [inTac(v) ? 'tac' : TAC_VIEW[v], v] : null; }
     if (p.startsWith('/farm/')) return ['defi', 'farm'];
-    if (p.startsWith('/fast/')) return ['chains', 'fast'];
+    if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
+    if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out
@@ -211,7 +223,7 @@
   // A view opens the folds its page keeps shut that the view is for: the fast bridge's provider panel. At once, so it is open at the first paint;
   // once only, so a fold the holder shuts stays shut. The page's script fills a fold when it is told it opened, and may not have been listening
   // yet: once the page has loaded it is told again (each filler leaves a fold it has filled alone).
-  const FOLDS = { 'chains/fast': ['provide'] };
+  const FOLDS = { 'chains/fast': ['provide'], 'tac/fast': ['provide'] };
   const folds = (key) => {
     const mine = [];
     for (const id of FOLDS[key] || []) { const d = document.getElementById(id); if (d && !d.dataset.secOpen) { d.dataset.secOpen = '1'; if (!d.open) { d.open = true; mine.push(d); } } }
@@ -226,6 +238,7 @@
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
     ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`;
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);      // a row that scrolls shows the current tab
     nav.classList.add('pill');
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
@@ -250,6 +263,15 @@
       const on = !!a && l.getAttribute('href') === HREF[a[0] === 'menu' ? 'menu' : a[0]];
       if (on) { l.setAttribute('aria-current', 'page'); l.dataset.secOn = '1'; } else if (l.dataset.secOn) { l.removeAttribute('aria-current'); delete l.dataset.secOn; }
     }
+    // a page that is in two sections was marked by the build as its first: come through the other, that mark goes (the header's, the menu's, and
+    // the bar's More when the section it is in now has a place in the bar)
+    if (a && a[0] !== 'menu') {
+      const mine = HREF[a[0]], secs = new Set(Object.values(HREF)), inBar = !!document.querySelector(`.bn a[href="${mine}"]`);
+      for (const l of document.querySelectorAll('.sn > a[aria-current], .bn a[aria-current], .sm-p a.pr[aria-current]')) {
+        const href = l.getAttribute('href');
+        if (href !== mine && (href === HREF.menu ? inBar : secs.has(href))) l.removeAttribute('aria-current');
+      }
+    }
     if (!a) { head?.remove(); head = null; return; }
     if (!head) { head = document.createElement('div'); head.className = 'sh'; head.id = 'sec-head'; }
     head.classList.toggle('sh-l', a[0] === 'menu');
@@ -258,7 +280,9 @@
       const glyph = (href) => document.querySelector(`.sm-p a[href="${href}"] svg`)?.outerHTML || '<svg viewBox="0 0 24 24" aria-hidden="true"></svg>';
       const row = (href, name, line) => `<li><a href="${esc(href)}">${glyph(href)}<b>${esc(name)}</b>${line ? `<small>${esc(line)}</small>` : ''}<i aria-hidden="true">→</i></a></li>`;
       const rest = [...document.querySelectorAll('.sm-p a:not(.pr)')].map((l) => row(l.getAttribute('href'), [...l.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim(), ABOUT[l.getAttribute('href')] || ''));      // the name, not a count appended to it
-      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${row('/vault/', 'Borrow', 'against BTC or TAC')}${row('/rewards/', 'Rewards', 'airdrop, points, leaderboard')}${rest.join('')}</ul>`;
+      // the sections a phone's bar has no room for come first: the menu's own first entries (.pr), which the build makes from the same list as the bar
+      const over = [...document.querySelectorAll('.sm-p a.pr')].map((l) => row(l.getAttribute('href'), l.textContent.trim(), ABOUT[l.getAttribute('href')] || ''));
+      head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${over.join('')}${rest.join('')}</ul>`;
       head.dataset.of = 'menu';
     } else {
       const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '';
