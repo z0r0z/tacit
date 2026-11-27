@@ -423,7 +423,9 @@ test('the words for each phase, and for one the page does not know', () => {
   const stopped = describe({ id: 'x', phase: 'aborted', why: 'the lock was not sent before the quote ran out', amount: '5', evmAmount: '4', created: 1 });
   assert.deepEqual([stopped.ended, stopped.returned, stopped.stopped, stopped.receive, stopped.opens], [true, true, true, '0', null]);
   assert.equal(stopped.title, 'Stopped');
-  assert.match(stopped.detail, /never left your Bitcoin address/);
+  assert.match(stopped.detail, /was not sent\. Your TAC is still at your Bitcoin address\. This note cannot start another fast bridge from this browser\./);
+  assert.equal(describe({ id: 'x', phase: 'aborted', lock: { txid: 'ab'.repeat(32) }, created: 1 }).lockTxid, null, 'a lock that was never sent has no transaction to link to');
+  assert.equal(describe({ id: 'x', phase: 'refunded', lock: { txid: 'ab'.repeat(32) }, created: 1 }).lockTxid, 'ab'.repeat(32));
   assert.equal(describe({ id: 'x', phase: 'refunded', created: 1 }).stopped, false, 'one that came back is not a stopped one');
   assert.match(describe({ id: 'x', phase: 'refund-wait', why: 'the counterparty declined: quote expired', created: 1 }).detail, /quote ran out before your lock was confirmed/);
   assert.equal(describe({ id: 'x', phase: 'refund-wait', created: 1, lastError: 'explorer down' }).error, 'explorer down');
@@ -536,7 +538,12 @@ test('notes the regular bridge holds are left out of a fast bridge, and what is 
   await kept.put({ id: 'a', role: 'bl', phase: 'built', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
   assert.deepEqual((await mine.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'a bridge being sent holds its note');
   await kept.put({ id: 'a', role: 'bl', phase: 'aborted', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
-  assert.equal((await mine.freeNotes(all)).length, 2, 'a lock that was never sent gives its note back');
+  assert.deepEqual((await mine.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'a lock that was never sent still holds its note: a swap is named by its first note, so that note cannot start another here');
+  const q2 = { id: 'q2', btcValue: 100n, evmAmount: 99n, validUntil: 5000, csvBlocks: 144, claimPub: '02' + '11'.repeat(32), btcAsset: '11'.repeat(32), evmAsset: '22'.repeat(32) };
+  await assert.rejects(() => mine.start({ quote: q2, notes: [all[0]] }), /already part of a swap/, 'and a press that named it is refused before anything is built');
+  await kept.put({ id: 'a', role: 'bl', phase: 'refunded', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
+  assert.equal((await mine.freeNotes(all)).length, 2, 'one that came back does not');
+  await kept.put({ id: 'a', role: 'bl', phase: 'aborted', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
   assert.deepEqual((await mine.tick()).map((r) => [r.phase, r.ended]), [['aborted', true]], 'and it is read as it is, with nothing asked of the chain (this client has no chain to ask)');
   const broken = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: () => { throw new Error('unreadable'); } });
   assert.equal((await broken.freeNotes(all)).length, 2, 'a reservation that cannot be read does not stop a bridge');

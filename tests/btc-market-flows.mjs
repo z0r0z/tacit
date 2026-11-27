@@ -669,17 +669,17 @@ await test('a lot the bridge does not track is marked in the book, named before 
   assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.stay', (r) => r.map((x) => x.textContent).join()), 'no bridge', 'only the untracked lot is marked');
   assert.match(await page.textContent('[data-k=ask-kinds]'), /no bridge.*the bridge to Ethereum does not track this TAC · it may have to stay on Bitcoin/);
   // a lot made since the bridge last looked is marked as its own thing, so a lot with no mark is one the bridge tracks
-  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.young', (r) => r.map((x) => x.textContent).join()), 'too new', 'the lot the bridge has not reached is marked too');
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.young', (r) => r.map((x) => x.textContent).join()), 'not checked', 'the lot the bridge has not reached is marked too');
   assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask', (rows) => rows.filter((r) => !r.querySelector('.bm-tag.stay, .bm-tag.young')).length), 1, 'and only the tracked lot has no mark');
-  assert.match(await page.textContent('[data-k=ask-kinds]'), /too new.*the bridge has not reached this TAC yet · it cannot say if it will cross/);
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /not checked.*the bridge has not checked this TAC yet · it cannot say if it will cross/);
   // a buy that reaches it says so, with the same way to leave it out; and leaving out takes neither kind
   await page.fill('[data-k=amount]', '60000'); await settle(page);
   const q0 = await page.textContent('[data-k=quote]');
   assert.match(q0, /You get300 TAC/);
-  assert.match(q0, /100 TAC of this \(one piece\) is too new for the bridge to Ethereum to have reached\. It cannot say yet whether this TAC will be able to cross\./);
+  assert.match(q0, /100 TAC of this \(one piece\) is TAC the bridge to Ethereum has not checked yet\. It cannot say whether it will be able to cross\./);
   await page.click('[data-act=tracked-only]'); await settle(page);
   assert.match(await page.textContent('[data-k=quote]'), /You get100 TAC/, 'with 60,000 sats and only tracked TAC wanted, neither the untracked lot nor the too-new one is taken');
-  assert.match(await page.textContent('[data-k=ask-kinds]'), /buying skips both · undo/);
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /buying only TAC the bridge tracks · undo/);
   await page.click('[data-act=all-lots]'); await settle(page);
   await page.fill('[data-k=amount]', '40000'); await settle(page);
   const q = await page.textContent('[data-k=quote]');
@@ -694,6 +694,30 @@ await test('a lot the bridge does not track is marked in the book, named before 
   await modalPrimary(page);
   await waitModal(page, /Bought/);
   assert.deepEqual([...(await calls(page, 'takePreauthBatch')).flatMap((c) => c.args), ...(await calls(page, 'takeAsk')).map((c) => c.args.id)], ['ok'], 'the untracked lot was not bought');
+});
+
+await test('a lot nothing is known of is marked not checked once the bridge\'s list has been read, and its mark is not lost while the list is read again', async (page) => {
+  await page.evaluate(() => {
+    const W = window.__w, op = (c, vout) => ({ asset_outpoint: { txid: c.repeat(64), vout, value: 546 } });
+    W.listings = [W.preauth('stay', 100, 19000, op('a', 0)), W.preauth('unread', 100, 20000, op('b', 1)), W.preauth('ok', 100, 21000, op('c', 0))];
+    W.track = { [`${'a'.repeat(64)}:0`]: 'untracked', [`${'c'.repeat(64)}:0`]: 'tracked' };      // nothing is said of the second
+  });
+  await mount(page); await settle(page, 400);
+  const marks = () => page.$$eval('[data-k=asks] .bm-row.ask', (rows) => rows.map((r) => r.querySelector('.bm-tag.stay, .bm-tag.young')?.textContent || '-').sort().join());
+  assert.equal(await marks(), '-,no bridge,not checked', 'the unread lot is not left looking like a tracked one');
+  // the host has nothing to say for a moment (it is loading the bridge's list again): the marks stand
+  await page.evaluate(() => { window.__w.track = {}; });
+  await page.evaluate(() => window.__ctl.refresh({ force: true })); await settle(page, 400);
+  assert.equal(await marks(), '-,no bridge,not checked', 'a lot that was marked keeps its mark');
+  // with only tracked TAC wanted and none within reach, the way back is in the quote
+  await page.fill('[data-k=amount]', '20000'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /100 TAC of this \(one piece\) is TAC the bridge to Ethereum does not track/);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.doesNotMatch(q, /You get/, 'the 20,000 sats reach no tracked lot (it is at 21,000)');
+  assert.match(q, /Buying only TAC the bridge to Ethereum tracks\./, 'and the quote that finds nothing still says why');
+  await page.click('[data-k=quote] [data-act=all-lots]'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /You get100 TAC/, 'its Include the rest brings the lots back');
 });
 
 await test('a resting order joins the book only where the book is near the last trade', async (page) => {

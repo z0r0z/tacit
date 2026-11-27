@@ -10,7 +10,8 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
-// (aborted: the lock was never sent, fastbridge-bl.js 'built'. It is over, and its notes are free for another bridge.)
+// (aborted: the lock was never sent, fastbridge-bl.js 'built'. It is over: nothing steps it and nothing is due from it. Its note is still
+// kept out of a new bridge here, see freeNotes.)
 const TERMINAL = new Set(['done', 'refunded', 'counter-took', 'aborted']);
 const locked = (name, fn) => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ? navigator.locks.request(name, fn) : fn());
 const MAX_INPUTS = 6;
@@ -94,7 +95,9 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
 
   async function freeNotes(notes) {
     const held = new Set();
-    for (const r of await store.list()) if (!TERMINAL.has(r.phase) && r.role === 'bl') for (const i of r.noteInputs || []) held.add(`${i.txid}:${i.vout}`);
+    // (an aborted swap holds its notes too: a swap is named by its first note, and the record stays, so a new swap of that note would be refused
+    // at the press, "already part of a swap", after a quote was given for it. Better that no quote is offered.)
+    for (const r of await store.list()) if ((!TERMINAL.has(r.phase) || r.phase === 'aborted') && r.role === 'bl') for (const i of r.noteInputs || []) held.add(`${i.txid}:${i.vout}`);
     const free = held.size ? notes.filter((n) => !held.has(`${n.txid}:${n.vout}`)) : notes;
     // `taken(txid, vout)`: the note is held by a bridge of another kind in this browser (the regular bridge's own records)
     return typeof taken === 'function' ? free.filter((n) => { try { return !taken(n.txid, n.vout); } catch { return true; } }) : free;
@@ -346,7 +349,7 @@ const SAYS = {
   refunded: [3, 'Returned', 'The lock came back to your Bitcoin address.'],
   'counter-took': [3, 'Done', 'The TAC is in your private balance. The provider took the Bitcoin lock.'],
   // (the lock is not sent once its quote has run out: fastbridge-bl.js 'built')
-  aborted: [0, 'Stopped', 'The quote ran out before your TAC was locked, so it never left your Bitcoin address. Ask for a new quote.'],
+  aborted: [0, 'Stopped', 'The quote ran out before your lock was seen on Bitcoin, so it was not sent. Your TAC is still at your Bitcoin address. This note cannot start another fast bridge from this browser.'],
 };
 const REASONS = [
   [/quote expired/i, 'The provider’s quote ran out before your lock was confirmed.'],
@@ -401,7 +404,7 @@ export function describe(rec, clock = null) {
   return {
     id: rec.id, phase: rec.phase, title, detail,
     at, steps: STEPS, ended, returned: back, stopped, amount: rec.amount, receive: back ? '0' : rec.evmAmount, created: rec.created,
-    lockTxid: rec.lock?.txid || null, updated: rec.updated || null, error: waitingOnTimelock ? null : (rec.lastError || null), recovered: !!rec.recovered,
+    lockTxid: stopped ? null : (rec.lock?.txid || null) /* a lock that was never sent has no transaction to show */, updated: rec.updated || null, error: waitingOnTimelock ? null : (rec.lastError || null), recovered: !!rec.recovered,
     opens: back && !ended ? opensAt(rec) : null,           // when the lock is due back (seconds), for a bridge that did not go through
     sweep: rec.sweep || null,                              // { id, part, of } for a part of a bridge split across providers
   };

@@ -56826,10 +56826,13 @@ const _lotBlocks = new Map();
 // (a lot made since the reflection last looked is asked about with the bridge's own trace, one a minute at most: lot-history.js)
 let _lotHist = null;
 const _lotHistory = () => (_lotHist ||= makeLotHistory({ ask: WORKER_BASE ? traceAsk(WORKER_BASE, { network: currentNetworkName() }) : null, storage: (() => { try { return localStorage; } catch { return null; } })() }));
+const _lotFresh = new Map();      // a transaction not in a block when last asked, and when that was: not asked again for ten minutes
 async function _lotTracking(listings, { reads = 6 } = {}) {
   const out = new Map(), hist = _lotHistory(), young = [];
-  const set = await _trackedNotesReady(4000);
-  if (!set || !Number.isInteger(set.height)) return out;
+  // (the set that is being loaded again, every few minutes, may not be ready in time: the one last read stands meanwhile. With none at all the
+  // answer is null, nothing known, which the market does not take for an answer.)
+  const set = (await _trackedNotesReady(4000)) || _trackedNow();
+  if (!set || !Number.isInteger(set.height)) return null;
   let left = reads;
   for (const l of listings || []) {
     const o = l?.asset_outpoint, txid = String(o?.txid || '').toLowerCase(), vout = Number(o?.vout);
@@ -56838,12 +56841,13 @@ async function _lotTracking(listings, { reads = 6 } = {}) {
     if (out.has(id)) continue;
     if (set.get(txid, vout)) { out.set(id, 'tracked'); continue; }
     let h = _lotBlocks.get(txid);
+    if (h === undefined && Date.now() - _lotFresh.get(txid) < 600e3) h = null;      // (each piece of one unconfirmed split would else spend a read of its own, on every pass)
     if (h === undefined && left > 0) {
       left--;
       try {
         const st = await apiJson(`/tx/${txid}/status`);
         h = st?.confirmed && Number.isInteger(st.block_height) ? st.block_height : null;
-        if (h != null) _lotBlocks.set(txid, h);
+        if (h != null) { _lotBlocks.set(txid, h); _lotFresh.delete(txid); } else _lotFresh.set(txid, Date.now());
       } catch { h = undefined; }
     }
     if (h === undefined) continue;

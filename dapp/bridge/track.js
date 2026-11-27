@@ -81,13 +81,18 @@ const IN_AT = {
 export const IN_SIGNED = ['rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'];
 const IN_BACK = ['reclaimed', 'recovered'];
 export const MINER_WAIT = 12 * 3600e3;
+// From the fourth counted error a mint is not tried again by itself (mintRetryDue in burndep-ux.js; tests/bridge-track.test.mjs holds the two together).
+export const MINT_TRIES = 4;
 
 export function inDue(r, now = Date.now(), plan = null) {
   const err = r.lastError, tries = r.errorCount || 0;
   if (r.stage === 'traced') return (plan?.burn || r.checkWait?.go) && !err && !r.feeWait ? '' : 'Burn it';
-  if ((r.stage === 'folded' || r.stage === 'rfolded') && !(r.arm && r.arm.ok)) {
+  if (r.stage === 'folded' || r.stage === 'rfolded') {
     if (err && Number(err.until) > now) return '';
     if (err && err.relay) return '';
+    // armed: the relay has the mint, and nothing is the holder's to press, until this page's own tries have run out. Then neither the relay nor the
+    // page tries again, and the arm is never taken back, so the bridge would wait unsaid for ever.
+    if (r.arm && r.arm.ok && !(err && tries >= MINT_TRIES)) return '';
     return 'Mint now';
   }
   if (r.stage === 'stopped') return 'Move it back';

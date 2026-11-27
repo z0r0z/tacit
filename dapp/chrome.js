@@ -28,7 +28,7 @@
     if (out) return s === 'covered' || s === 'mint-rejected' || (s === 'settled' && !!r.settle && r.settle.claimIdVerified === false)
       || ((s === 'mint-signed' || s === 'mint-submitted') && !!err && tries >= 6 && !r.feeWait);
     if (s === 'traced') return !(((plan && plan.burn) || (r.checkWait && r.checkWait.go)) && !err && !r.feeWait);
-    if (s === 'folded' || s === 'rfolded') return !(r.arm && r.arm.ok) && !(err && (Number(err.until) > now || err.relay));
+    if (s === 'folded' || s === 'rfolded') return !(err && (Number(err.until) > now || err.relay)) && (!(r.arm && r.arm.ok) || (!!err && tries >= 4));      // (armed: the relay's, until the page's own four tries have run out; bridge/track.js MINT_TRIES)
     if (s === 'stopped') return true;
     if (s === 'burn-submitted') return now - Number(r.submittedAt || r.updatedAt || now) > MINER_WAIT;
     if (s === 'not-recorded') return r.path === 'reflected' && !(r.source && r.source.p2tr) && tac(r);

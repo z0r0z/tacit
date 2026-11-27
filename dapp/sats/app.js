@@ -1,6 +1,6 @@
 import { declinedWords } from '../wallet-prompts.js';
 
-const TACIT_URL = '/tacit.js?cb=f1e3b26a';
+const TACIT_URL = '/tacit.js?cb=84d18f66';
 const SECRET_URL = '/sats/secret.js?cb=36d327c8';
 const MIX_URL = '/sats/mix.js?cb=65890c7a';
 const ETH_URL = '/sats/eth.js?cb=947ee23a';

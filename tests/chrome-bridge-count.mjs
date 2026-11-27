@@ -24,7 +24,7 @@ const err = (extra = {}) => ({ lastError: { message: 'x', at: 1, ...extra }, err
 const IN_VARIANTS = [
   {}, err(), { ...err(), errorCount: 2 }, { ...err(), errorCount: 3 }, { ...err(), errorCount: 3, feeWait: { rate: 5, max: 3 } }, err({ relay: true }), err({ until: 'DAY' }), err({ until: 1 }),
   { checkWait: { at: 1, go: true } }, { checkWait: { at: 1, go: false } }, { ...err(), checkWait: { at: 1, go: true } }, { feeWait: { rate: 5, max: 3 } },
-  { arm: { ok: true } }, { arm: { ok: false } }, { submittedAt: 'OLD' }, { submittedAt: 'FRESH' }, { updatedAt: 'OLD' },
+  { arm: { ok: true } }, { arm: { ok: false } }, { ...err(), errorCount: 3, arm: { ok: true } }, { ...err(), errorCount: 4, arm: { ok: true } }, { ...err({ relay: true }), errorCount: 4, arm: { ok: true } }, { ...err({ until: 'DAY' }), errorCount: 4, arm: { ok: true } }, { submittedAt: 'OLD' }, { submittedAt: 'FRESH' }, { updatedAt: 'OLD' },
   { path: 'reflected' }, { path: 'reflected', source: { assetId: TAC, ticker: 'TAC', p2tr: true } }, { path: 'reflected', source: { assetId: '0x' + TETH, ticker: 'tETH' } },
   { path: 'reflected', source: { assetId: '0x' + TAC } },
 ];

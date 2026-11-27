@@ -5,8 +5,8 @@
 // Why this exists: a flow's states are written by one module (its owner) and read by many: the words for each state, the
 // lists of which states are over, the step each state stands on, the count in the header. Each reader keeps its own copy, and
 // a state added to the owner reaches only the copies its author remembers. `aborted` was added to the Bitcoin locker on
-// 2026-11-24; the BTC and ETH page was taught it and the TAC fast bridge was not, which showed the bare word "aborted", never
-// counted the bridge as over, and kept its notes out of the next one.
+// 2026-11-24; the BTC and ETH page was taught it and the TAC fast bridge was not, which showed the bare word "aborted" and never
+// counted the bridge as over.
 //
 // How to use it:
 //   - a new state in an owner module: add it here, and the test names every copy that does not know it yet;
@@ -22,7 +22,6 @@
 // and is found in its file by `name` (a `const NAME = [...]`, `new Set([...])` or `{...}`), or by `at` (a pattern whose
 // first group is the list) when it has no name.
 
-const NOT_REVIEWED = 'as found on 2026-11-27, not reviewed: either teach this copy the state or say here why it does without';
 
 const CLASSIC_OVER = 'the classic app lists only bridges under way; the toast after a step that ends one shows the bare word';
 
@@ -43,6 +42,7 @@ export const FLOWS = {
       { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'FWD_END' },
       { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'TERMINAL_COINS' },
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'FWD_SAYS' },
+      { kind: 'over', file: 'dapp/burndep-ux.js', name: 'FAST_ENDED' },      // (the regular bridge's own reading of these records: whose notes it may take)
       { kind: 'over', file: 'dapp/fastbridge-reverse-provider.js', name: 'TERMINAL',
         not: { aborted: 'this side starts its lock with no quote expiry (bl.start gets no validUntil), and only a lock with one is ever stopped unsent' } },
     ],
@@ -68,7 +68,7 @@ export const FLOWS = {
   // ── the regular bridge, Bitcoin to Ethereum ──
   'bridge-in': {
     what: 'A bridge from Bitcoin to Ethereum (burn and mint), by either path: the note is burned where it is (reflected), or moved to a burn address first (deposit).',
-    owner: 'dapp/burndep-ux.js', field: 'stage', kept: 'localStorage tacit-burndep-bridge-v1:<net>:<pub>',
+    owner: 'dapp/burndep-ux.js', field: 'stage', tables: ['stageByStatus'], kept: 'localStorage tacit-burndep-bridge-v1:<net>:<pub>',
     states: {
       'rburn-signed': 'open', 'rburn-sent': 'open', 'rburn-mined': 'open', rfolded: 'open',
       'migrate-signed': 'open', 'migrate-sent': 'open', 'migrate-confirmed': 'open', traced: 'open',
@@ -86,7 +86,7 @@ export const FLOWS = {
       { kind: 'same', as: 'in-steps', file: 'dapp/bridge/track.js', name: 'IN_AT' },
       // (IN_SIGNED is said once, in bridge/track.js, and the front page imports it; so is IN_BURN_SENT, in bridge-tick.js)
       { kind: 'same', as: 'in-waits', file: 'dapp/burndep-ux.js', name: 'WAITS' },
-      { kind: 'same', as: 'in-waits', file: 'dapp/index.html', name: 'BR_WAIT', not: { traced: NOT_REVIEWED } },
+      { kind: 'same', as: 'in-waits', file: 'dapp/index.html', name: 'BR_WAIT', not: { traced: 'the front page gives a traced bridge Burn it before BR_WAIT is looked at; in the list, Check now would run a step on it' } },
       // (the classic app lists only bridges under way, so its table has no words for one that is over; the toast after a step that
       // ends one, `toast(_BURNDEP_STAGE_LABEL[after.stage] || after.stage)`, then shows the bare word)
       { kind: 'words', file: 'dapp/tacit.js', name: '_BURNDEP_STAGE_LABEL', not: { minted: CLASSIC_OVER, reclaimed: CLASSIC_OVER } },

@@ -105,7 +105,7 @@ function createMarket(host, ctx) {
     lastOk: 0, lastErr: null, timer: null, statsAt: 0,
     lane: ctx.initialLane === 'eth' && ctx.mountEth ? 'eth' : 'btc',
     quote: null,
-    track: new Map(), trackSig: '', trackBusy: false, trackedOnly: false,
+    track: new Map(), trackSig: '', trackBusy: false, trackRead: false, trackedOnly: false,
     sells: new Map(Object.entries(LS.get(`tacit-btc-market-sells-v1:${aid}`, {}))),
   };
   const savePref = () => LS.set(prefKey, {
@@ -238,21 +238,30 @@ function createMarket(host, ctx) {
   const eligibleBids = () => S.book.bids.filter((b) => !b.mine && (S.includeManual || b.auto));
   // Which lots the bridge to Ethereum can carry (ctx.tracking, where the host has it): a lot whose note the bridge's proof does not track is
   // 'untracked'. It is valid and trades here, and it may never be able to cross, so the book marks it and a buy says so before it is made.
-  // S.track is by the lot's outpoint; a lot not in it is not known (not read yet). A lot made since the bridge last looked is 'new': the
-  // bridge has not reached its block, which can be a day behind, so nothing can say yet whether it will cross. It is marked too, as its own
-  // thing, so that a lot with no mark is one the bridge tracks; and a buy of only what the bridge tracks takes neither kind, nor one not read.
+  // S.track is by the lot's outpoint. A lot the host has said nothing certain of is 'not checked': made since the bridge last looked (its
+  // block can be half a day ahead of the bridge), not read yet, or an offer that names no note. It is marked as its own thing, so that a lot
+  // with no mark is one the bridge tracks, and a buy of only what the bridge tracks takes neither kind. Nothing is marked until the host has
+  // told something of some lot (S.trackRead): an asset with no bridge, or a host that could not read the bridge's list, marks none.
   const trackOf = (a) => { const o = a?.raw?.asset_outpoint; return o ? S.track.get(`${o.txid}:${Number(o.vout)}`) : undefined; };
   const stays = (a) => trackOf(a) === 'untracked';
-  const young = (a) => trackOf(a) === 'new';
   const crosses = (a) => { const t = trackOf(a); return t === 'tracked' || t === 'bound'; };
-  const buyBook = () => (S.trackedOnly ? { ...S.book, asks: S.book.asks.filter(crosses) } : S.book);
+  const unsure = (a) => S.trackRead && !a.mine && !stays(a) && !crosses(a);
+  const onlyCrossing = () => ({ ...S.book, asks: S.book.asks.filter(crosses) });
+  const buyBook = () => (S.trackedOnly ? onlyCrossing() : S.book);
   async function readTracking() {
     if (!ctx.tracking || S.trackBusy || S.destroyed) return;
     S.trackBusy = true;
     try {
-      const m = await ctx.tracking(S.book.asks.filter((a) => !a.mine && a.raw?.asset_outpoint).map((a) => a.raw));
-      const sig = [...(m || [])].map(([k, v]) => `${k}=${v}`).sort().join(',');
-      if (m && sig !== S.trackSig && !S.destroyed) { S.trackSig = sig; S.track = m; S.levelsSig = ''; paintBook(); paintQuote(); }
+      const raws = S.book.asks.filter((a) => !a.mine && a.raw?.asset_outpoint).map((a) => a.raw);
+      const got = await ctx.tracking(raws);
+      if (!got || S.destroyed) return;
+      // what the host says is added to what is known, for the lots still on the book: while the host reloads the bridge's list it can say
+      // nothing for a moment, and a lot that was marked must not lose its mark (or a buy its warning) for that
+      const here = new Set(raws.map((r) => `${r.asset_outpoint.txid}:${Number(r.asset_outpoint.vout)}`));
+      const m = new Map([...S.track].filter(([k]) => here.has(k)));
+      for (const [k, v] of got) m.set(k, v);
+      const sig = [...m].map(([k, v]) => `${k}=${v}`).sort().join(',');
+      if (sig !== S.trackSig) { S.trackSig = sig; S.track = m; if (m.size) S.trackRead = true; S.levelsSig = ''; paintBook(); paintQuote(); }
     } catch { } finally { S.trackBusy = false; }
   }
   const refUnit = () => {
@@ -353,12 +362,11 @@ function createMarket(host, ctx) {
     if (lv.flag === 'mine') { tag = '<i class="bm-tag you">you</i>'; why = 'Your order — manage it under Your orders.'; }
     else if (side === 'ask' && lv.flag === 'maker') tag = '<i class="bm-dot wait" aria-label="seller confirms"></i>';
     const stay = side === 'ask' && lv.flag !== 'mine' ? lv.rows.filter(stays).length : 0;
-    if (stay) { tag += `<i class="bm-tag stay" aria-label="the bridge does not track this TAC">${stay === lv.rows.length ? 'no bridge' : 'part no bridge'}</i>`; why = `${stay === lv.rows.length ? 'The' : `${stay} of these pieces: the`} bridge to Ethereum does not track this ${T}. It trades on Bitcoin and may never be able to cross. ${why}`; }
-    else if (side === 'ask' && lv.flag !== 'mine' && lv.rows.some(young)) {
-      const n = lv.rows.filter(young).length, all = n === lv.rows.length;
-      tag += `<i class="bm-tag young" aria-label="the bridge has not reached this TAC yet">${all ? 'too new' : 'part too new'}</i>`;
-      why = `${all ? 'The' : `${n} of these pieces: the`} bridge to Ethereum has not reached this ${T} yet, so it cannot say whether it will be able to cross. ${why}`;
-    }
+    const open = side === 'ask' && lv.flag !== 'mine' ? lv.rows.filter(unsure).length : 0, all = lv.rows.length;
+    // (a price with both kinds says the worse, and its title counts both: what is left is what the bridge tracks)
+    const openSaid = open ? `${open === all ? 'The' : `${open} of these pieces: the`} bridge to Ethereum has not checked this ${T} yet (it is new, or not read yet), so it cannot say whether it will be able to cross. ` : '';
+    if (stay) { tag += `<i class="bm-tag stay" aria-label="the bridge does not track this TAC">${stay === all ? 'no bridge' : 'part no bridge'}</i>`; why = `${stay === all ? 'The' : `${stay} of these pieces: the`} bridge to Ethereum does not track this ${T}. It trades on Bitcoin and may never be able to cross. ${openSaid}${why}`; }
+    else if (open) { tag += `<i class="bm-tag young" aria-label="the bridge has not checked this TAC yet">${open === all ? 'not checked' : 'part not checked'}</i>`; why = `${openSaid}${why}`; }
     else if (side === 'bid' && lv.flag === 'auto') tag = '<i class="bm-dot auto" aria-label="auto-settles"></i>';
     else if (side === 'bid' && lv.flag === 'manual') tag = '<i class="bm-tag slow" aria-label="waits for the bidder to be online">slow</i>';
     const slow = side === 'bid' && lv.flag === 'manual';
@@ -433,10 +441,10 @@ function createMarket(host, ctx) {
       ? `${anyAuto ? '<span><i class="bm-dot auto"></i>sells in about a minute</span>' : ''}<span><i class="bm-tag slow">slow</i>sells only when the bidder is online · can take hours</span>`
       : '';
     if (el.bidKinds.innerHTML !== kinds) el.bidKinds.innerHTML = kinds;
-    const anyStay = b.asks.some((x) => !x.mine && stays(x)), anyYoung = b.asks.some((x) => !x.mine && young(x));
+    const anyStay = b.asks.some((x) => !x.mine && stays(x)), anyOpen = b.asks.some(unsure);
     const askKinds = (anyStay ? `<span><i class="bm-tag stay">no bridge</i>the bridge to Ethereum does not track this ${T} · it may have to stay on Bitcoin</span>` : '')
-      + (anyYoung ? `<span><i class="bm-tag young">too new</i>the bridge has not reached this ${T} yet · it cannot say if it will cross</span>` : '')
-      + ((anyStay || anyYoung) && S.trackedOnly ? `<span><button type="button" class="bm-link" data-act="all-lots">buying skips ${anyStay && anyYoung ? 'both' : 'it'} · undo</button></span>` : '');
+      + (anyOpen ? `<span><i class="bm-tag young">not checked</i>the bridge has not checked this ${T} yet · it cannot say if it will cross</span>` : '')
+      + (S.trackedOnly ? `<span><button type="button" class="bm-link" data-act="all-lots">buying only ${T} the bridge tracks · undo</button></span>` : '');
     if (el.askKinds.innerHTML !== askKinds) el.askKinds.innerHTML = askKinds;
     if (anyAuto && !anySlow) legend.push('<i class="bm-dot auto"></i> settles automatically');
     const nb = [...legend, ...notes.map(esc)].map((t) => `<span>${t}</span>`).join('');
@@ -637,16 +645,17 @@ function createMarket(host, ctx) {
 
   // What of a buy is TAC the bridge does not track, said before the buy with the way to leave it out; and, once it is left out, that it is
   function stayNote(p) {
-    const lots = (p?.fills || []).filter((f) => stays(f.ask)), fresh = (p?.fills || []).filter((f) => young(f.ask));
+    const lots = (p?.fills || []).filter((f) => stays(f.ask)), fresh = (p?.fills || []).filter((f) => unsure(f.ask));
     if (lots.length || fresh.length) {
       const said = (fs) => `${fmtAmount(fs.reduce((x, f) => x + f.amount, 0n), dec, 4)} ${T} of this (${fs.length === 1 ? 'one piece' : `${fs.length} pieces`})`;
       return (lots.length ? `<div class="bm-q bm-warn">${said(lots)} is ${T} the bridge to Ethereum does not track. It trades on Bitcoin, and may never be able to cross.</div>` : '')
-        + (fresh.length ? `<div class="bm-q bm-warn">${said(fresh)} is too new for the bridge to Ethereum to have reached. It cannot say yet whether this ${T} will be able to cross.</div>` : '')
+        + (fresh.length ? `<div class="bm-q bm-warn">${said(fresh)} is ${T} the bridge to Ethereum has not checked yet. It cannot say whether it will be able to cross.</div>` : '')
         + `<div class="bm-actions"><button type="button" class="bm-btn" data-act="tracked-only">Buy only ${T} the bridge tracks</button></div>`;
     }
-    if (S.trackedOnly && S.book.asks.some((a) => !a.mine && !crosses(a))) return `<div class="bm-q bm-muted">Buying only ${T} the bridge to Ethereum tracks. <button type="button" class="bm-link" data-act="all-lots">Include the rest</button></div>`;
-    return '';
+    return trackedOnlyNote();
   }
+  // (said wherever a buy is planned while the option is on, the plan that finds nothing among them: the way back is never out of reach)
+  const trackedOnlyNote = () => (S.trackedOnly ? `<div class="bm-q bm-muted">Buying only ${T} the bridge to Ethereum tracks. <button type="button" class="bm-link" data-act="all-lots">Include the rest</button></div>` : '');
 
   function offMarketNote(p, side) {
     const mark = ctx.asset().markUnit;
@@ -696,7 +705,7 @@ function createMarket(host, ctx) {
         } else {
           offer = `<div class="bm-actions"><button type="button" class="bm-btn" data-act="to-limit">${bid ? bidLabel : 'Place a bid at my price'}</button></div>`;
         }
-        html = `<div class="bm-q">${why}</div>${offer}`;
+        html = `<div class="bm-q">${why}</div>${offer}${trackedOnlyNote()}`;
         el.quote.innerHTML = html;
         setGo('No match at this price', false);
         return;
@@ -777,6 +786,7 @@ function createMarket(host, ctx) {
       if (nowFill) html += row('Fills now', `${fmtAmount(nowFill.amount, dec, 4)} ${T} for ${fmtSats(nowFill.sats)} sats`);
       if (nowFill) html += stayNote(nowFill);
       if (bidBase > 0n) html += row(nowFill ? 'Rest becomes a bid' : 'Your bid', `${fmtAmount(bidBase, dec, 4)} ${T} at ${fmtUnit(o.unit)}`);
+      if (bidBase > 0n && S.trackedOnly) html += `<div class="bm-q bm-note">A bid is filled by whoever sells into it, with ${T} the bridge tracks or not: only what is bought now is chosen.</div>`;
       if (bidBase > 0n) html += existingOrderNote('buy', o.unit);
       const bidSats = bidBase > 0n ? satsForAmount(bidBase, o.unit, dec) : 0;
       const wt = watchtowerState(bidSats);
@@ -1332,6 +1342,7 @@ function createMarket(host, ctx) {
     const steps = [];
     const stepFor = (f) => { const s = { status: 'queued', label: fillLabel(f), fill: f }; steps.push(s); return s; };
     plan0.fills.forEach(stepFor);
+    const keepTracked = S.trackRead && plan0.fills.length > 0 && plan0.fills.every((f) => crosses(f.ask));
     let stop = false;
     const paint = (title) => {
       md.set(`<h2>${title}</h2>${stepsHtml(steps)}`);
@@ -1399,7 +1410,8 @@ function createMarket(host, ctx) {
         ? { spendSats: Math.min(order.spendSats, bounds.maxSats) - spent }
         : { receiveBase: order.receiveBase - got };
       if ((left.spendSats != null && left.spendSats < DUST) || (left.receiveBase != null && left.receiveBase <= 0n)) break;
-      const np = planBuy(buyBook(), { ...left, maxUnit: bounds.maxUnit, includeIntents: S.includeMaker, excludeIds: tried });
+      // (a buy that was planned from lots the bridge tracks alone, with no warning to give, is not carried on with lots it does not: the buyer was told nothing of them)
+      const np = planBuy(S.trackedOnly || keepTracked ? onlyCrossing() : S.book, { ...left, maxUnit: bounds.maxUnit, includeIntents: S.includeMaker, excludeIds: tried });
       const ok = np.fills.length && withinBounds(np, { maxSats: bounds.maxSats - spent, maxUnit: bounds.maxUnit });
       if (!ok) { steps.push({ status: 'skipped', label: 'No other offers within your price limit — stopped here' }); break; }
       np.fills.forEach((f) => { const s = stepFor(f); s.note = 're-routed'; s.rerouted = true; queue.push(s); });

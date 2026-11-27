@@ -16,7 +16,26 @@ import { FLOWS, KEYS } from './flow-states.mjs';
 
 const ROOT = new URL('../', import.meta.url);
 const cache = new Map();
-const read = (file) => { if (!cache.has(file)) cache.set(file, readFileSync(new URL(file, ROOT), 'utf8')); return cache.get(file); };
+// (every file is read with its comments taken out: a state named in a comment is not an entry, nor a list given as an example the list itself)
+const read = (file) => { if (!cache.has(file)) cache.set(file, bare(readFileSync(new URL(file, ROOT), 'utf8'))); return cache.get(file); };
+// The source with its comments blanked (line and block) and each regex literal cut to /re/; strings and templates are left as they are. A `/` opens a regex literal
+// where an expression may start: after an operator, an opening bracket, a comma, or a word such as return.
+export function bare(src) {
+  let out = '', last = '';      // last: the last character that was not a space, to tell a regex from a division
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i], d = src[i + 1];
+    if (c === '\'' || c === '"' || c === '`') { const j = endOfString(src, i); out += src.slice(i, j + 1); i = j; last = c; continue; }
+    if (c === '/' && d === '/') { const j = src.indexOf('\n', i); i = (j < 0 ? src.length : j) - 1; continue; }
+    if (c === '/' && d === '*') { const j = src.indexOf('*/', i + 2); const end = j < 0 ? src.length : j + 2; out += src.slice(i, end).replace(/[^\n]/g, ' '); i = end - 1; continue; }
+    if (c === '/' && (last === '' || '(,=:[!&|?{};+-*%<>~^'.includes(last) || /(?:^|[^\w$.])(?:return|typeof|case|in|of|do|else|void|throw)\s*$/.test(out.slice(-12)))) {
+      let j = i + 1, cls = false;
+      for (; j < src.length && src[j] !== '\n'; j++) { if (src[j] === '\\') j++; else if (src[j] === '[') cls = true; else if (src[j] === ']') cls = false; else if (src[j] === '/' && !cls) break; }
+      out += '/re/'; i = j; last = '/'; continue;      // (its text is of no use here, and its quotes and brackets would be read as the code's)
+    }
+    out += c; if (/\S/.test(c)) last = c;
+  }
+  return out;
+}
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const quoted = (text) => [...text.matchAll(/'([^'\\]+)'|"([^"\\]+)"/g)].map((m) => m[1] ?? m[2]);
 
@@ -68,6 +87,32 @@ function keysOf(body) {
   }
   return keys;
 }
+// The states a module writes into `field`: every quoted word of the expression after `field:` that is not what something is compared with
+// (so `stage: r.status === 'sent' ? 'recovered' : 'recovering'` writes two and compares one), and the values of the tables it is said to
+// write through (`const stage = stageByStatus[...]`).
+export function writes(src, field, tables = []) {
+  const out = new Set();
+  for (const m of src.matchAll(new RegExp(`\\b${esc(field)}:\\s*`, 'g'))) {
+    let expr = '', depth = 0;
+    for (let i = m.index + m[0].length; i < src.length; i++) {
+      const c = src[i];
+      if (c === '\'' || c === '"' || c === '`') { const j = endOfString(src, i); expr += src.slice(i, j + 1); i = j; continue; }
+      if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) { if (!depth) break; depth--; }
+      else if ((c === ',' || c === ';' || c === '\n') && !depth) break;
+      expr += c;
+    }
+    for (const q of expr.matchAll(/([=!]==?)?\s*'([a-z][a-z-]*)'/g)) if (!q[1]) out.add(q[2]);
+  }
+  for (const name of tables) {
+    const at = new RegExp(`(?:^|[\\s,;(])${esc(name)}\\s*=\\s*\\{`, 'm').exec(src);
+    const body = at ? block(src, at.index + at[0].length - 1) : null;
+    if (body == null) { out.add(`(the table ${name} was not found)`); continue; }
+    // (its values, not its keys: a key is a quoted word straight after `{` or `,` with a colon after it)
+    for (const q of body.matchAll(/'([a-z][a-z-]*)'/g)) { const before = body.slice(0, q.index).trimEnd().slice(-1), after = body.slice(q.index + q[0].length).trimStart()[0]; if (!((before === '' || before === '{' || before === ',') && after === ':')) out.add(q[1]); }
+  }
+  return [...out];
+}
 const copyEntries = (c) => {
   const src = read(c.file);
   if (c.at) { const m = c.at.exec(src); return m ? quoted(m[1]) : null; }
@@ -97,7 +142,7 @@ for (const [id, flow] of Object.entries(FLOWS)) {
   const all = Object.keys(flow.states), over = all.filter((s) => flow.states[s] === 'end');
   const owner = read(flow.owner);
   check(`every ${flow.field} ${flow.owner} writes is in the list`, () => {
-    const written = [...new Set([...owner.matchAll(new RegExp(`\\b${flow.field}: '([a-z][a-z-]*)'`, 'g'))].map((m) => m[1]))];
+    const written = writes(owner, flow.field, flow.tables || []);
     assert.ok(written.length >= 3, 'no states were found in the owner: has the way it writes them changed?');
     const unknown = written.filter((s) => !all.includes(s));
     assert.equal(unknown.length, 0, `${unknown.map((s) => `'${s}'`).join(', ')} is written by ${flow.owner} and is not in tests/flow-states.mjs. Add it there (open, held or end); the copies that do not know it are named next.`);
@@ -129,8 +174,9 @@ for (const [id, flow] of Object.entries(FLOWS)) {
       assert.ok(got, 'not found: was it renamed or moved?');
       hold(c, got, base);
     });
-    check(`${where(first)} names only states of the flow`, () => {
-      const unknown = (base || []).filter((s) => !all.includes(s));
+    for (const [c, got] of members) check(`${where(c)} names states of the flow, and some`, () => {
+      assert.ok(got && got.length, 'it is empty or was not found: nothing would be held by it');
+      const unknown = got.filter((s) => !all.includes(s));
       assert.equal(unknown.length, 0, `${unknown.map((s) => `'${s}'`).join(', ')}: not a state of ${id}`);
     });
   }
@@ -152,6 +198,18 @@ check('lists, sets and tables are read as written', () => {
   assert.deepEqual(entriesOf(src, 'T'), ['a', 'b-c', 'f']);
   assert.deepEqual(entriesOf(src, 'U'), ['g', 'h-i']);
   assert.equal(entriesOf(src, 'Z'), null);
+});
+check('a state named in a comment is not an entry, and an example in a comment is not the list', () => {
+  const src = bare(`// e.g. TERMINAL = ['done']\nconst TERMINAL = new Set(['done', 'refunded' /* not 'aborted' */]); // 'lost' neither\nconst SAYS = { done: [3, /[}'"]/.test(x) ? 'a' : 'b'], gone: 1 /* aborted: 2 */ };\nconst u = 'https://x.test//y', q = a / b / c; const T2 = ['p'];`);
+  assert.deepEqual(entriesOf(src, 'TERMINAL'), ['done', 'refunded']);
+  assert.deepEqual(entriesOf(src, 'SAYS'), ['done', 'gone'], 'a regex literal with a quote and a brace in it does not end the table early');
+  assert.deepEqual(entriesOf(src, 'T2'), ['p'], 'a // inside a string and a division are not comments');
+});
+check('a state written through a condition or a table is seen, and one only compared is not', () => {
+  const src = bare(`put({ ...rec, stage: r.status === 'sent' ? 'recovered' : 'recovering', at: 1 });\nif (rec.stage === 'traced') put({ stage: 'burn-signed' }); // stage: 'gone'\nconst stageByStatus = { unconfirmed: 'burn-submitted', 'awaiting-scan': s.registered ? 'registered' : 'burn-mined', 'not-recorded': 'not-recorded' };\nconst stage = stageByStatus[x];`);
+  assert.deepEqual(writes(src, 'stage').sort(), ['burn-signed', 'recovered', 'recovering']);
+  assert.deepEqual(writes(src, 'stage', ['stageByStatus']).sort(), ['burn-mined', 'burn-signed', 'burn-submitted', 'not-recorded', 'recovered', 'recovering', 'registered']);
+  assert.ok(writes(src, 'stage', ['nowhere']).includes('(the table nowhere was not found)'), 'a table that is gone is said, and fails the owner check as a state not in the list');
 });
 
 console.log(failed ? `\n${failed} of ${checked} flow-state checks FAILED` : `\n${checked} flow-state checks passed`);
