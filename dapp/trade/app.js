@@ -819,7 +819,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=fa8404ca').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=b92a534c').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1134,11 +1134,14 @@ function btcStack(b, live) {
     const amt = Number(l.amount) / 1e8, px = btcPxFmt(btcPx(l.unit)), ends = ask ? Math.min(...l.rows.map((r) => r.expiry).filter(Boolean)) : 0;
     // the same two marks the Bitcoin market's own book carries: a bid that waits for its bidder, and TAC the bridge to Ethereum does not track
     const slow = !ask && l.flag === 'manual', stay = ask && l.flag !== 'mine' ? l.rows.filter((r) => lots.state.get(r.id) === 'untracked').length : 0;
-    const why = (stay ? `${stay === l.count ? 'The' : `${stay} of these listings: the`} bridge to Ethereum does not track this TAC. It trades on Bitcoin and may never be able to cross. ` : '')
+    // (and a third: TAC made since the bridge last looked, which can be a day ago. Nothing can say yet whether it will cross, so it is marked as its own thing and a row with no mark is TAC the bridge tracks)
+    const young = ask && l.flag !== 'mine' && !stay ? l.rows.filter((r) => lots.state.get(r.id) === 'new').length : 0;
+    const why = (stay ? `${stay === l.count ? 'The' : `${stay} of these listings: the`} bridge to Ethereum does not track this TAC. It trades on Bitcoin and may never be able to cross. `
+      : young ? `${young === l.count ? 'The' : `${young} of these listings: the`} bridge to Ethereum has not reached this TAC yet, so it cannot say whether it will be able to cross. ` : '')
       + (ask ? (l.count > 1 ? `${l.count} listings, each taken whole` : 'one listing, taken whole') : l.flag === 'auto' ? 'settles within minutes' : 'sells only when the bidder is online, which can take hours');
     if (l.flag !== 'mine') upTo += amt;
     return { price: px, small: [D.btcUsd ? `${satsFmt(l.unit)} sats` : '', l.count > 1 ? `${l.count} listings` : ''].filter(Boolean).join(' · '), amount: tacFmt(amt), total: satsFmt(l.sats), depth: l.sats, mine: l.flag === 'mine',
-      tag: slow ? 'slow' : stay ? (stay === l.count ? 'no bridge' : 'part no bridge') : '', tagKind: slow ? 'slow' : stay ? 'stay' : '',
+      tag: slow ? 'slow' : stay ? (stay === l.count ? 'no bridge' : 'part no bridge') : young ? (young === l.count ? 'too new' : 'part too new') : '', tagKind: slow ? 'slow' : stay ? 'stay' : young ? 'young' : '',
       attrs: live ? `data-btc="${ask ? 'buy' : 'sell'}" data-i="${i}"` : '', title: `${why}${Number.isFinite(ends) && ends ? ` · ends in ${left(ends)}` : ''}.${live ? ` Click to ${ask ? 'buy' : 'sell'} up to this price.` : ''}`,
       label: `${ask ? 'Buy' : 'Sell'} ${tacFmt(upTo)} TAC in all, ${ask ? 'up' : 'down'} to ${px} each` };
   }); };
@@ -1202,11 +1205,12 @@ function renderBook() {
   setHtml(box, btcStack(b, live) + (live ? `<div class="btc-actions"><button class="fillbtn primary" type="button" data-btc="open">Trade on Bitcoin</button><button class="fillbtn" type="button" data-btc="list">List a sale</button></div>` : ''));
   const total = b.asks.reduce((a, r) => a + r.amount, 0n), want = b.bids.reduce((a, r) => a + r.amount, 0n);
   // a bid the watchtower settles sells within minutes; one that waits for its bidder is marked slow on the ladder, and the note says what the mark means
-  const nSlow = b.bids.filter((r) => !r.mine && !r.auto).length, nStay = b.asks.filter((r) => lots.state.get(r.id) === 'untracked').length;
+  const nSlow = b.bids.filter((r) => !r.mine && !r.auto).length, nStay = b.asks.filter((r) => lots.state.get(r.id) === 'untracked').length, nYoung = b.asks.filter((r) => !r.mine && lots.state.get(r.id) === 'new').length;
   const bidsTxt = !D.bidsRead ? 'Could not read the bids.' : !b.bids.length ? 'No bids.'
     : `${count(b.bids.length, 'bid')} (${grp(Number(want) / 1e8, 0)} TAC)${nSlow === b.bids.length ? ` ${nSlow === 1 ? 'settles' : 'settle'} when the bidder is online.` : nSlow ? '.' : ` ${b.bids.length === 1 ? 'settles' : 'settle'} within minutes.`}`
       + (nSlow ? ` <span class="ob-key"><i class="ob-tag slow">slow</i>sells only when the bidder is online, which can take hours.</span>` : '');
-  const stayTxt = nStay ? ` <span class="ob-key"><i class="ob-tag stay">no bridge</i>the bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.</span>` : '';
+  const stayTxt = (nStay ? ` <span class="ob-key"><i class="ob-tag stay">no bridge</i>the bridge to Ethereum does not track this TAC: it may have to stay on Bitcoin.</span>` : '')
+    + (nYoung ? ` <span class="ob-key"><i class="ob-tag young">too new</i>the bridge has not reached this TAC yet: it cannot say if it will cross.</span>` : '');
   readLots().catch(() => {});
   const nMine = orders.filter((o) => o.lane === 'btc').length, yours = nMine ? `<button type="button" class="linkbtn" data-goto="mine">You have ${nMine} open order${nMine === 1 ? '' : 's'} here</button>. ` : '';
   note.innerHTML = b.asks.length ? `${yours}${count(b.asks.length, 'listing')} (${grp(Number(total) / 1e8, 0)} TAC), taken whole. ${bidsTxt}${stayTxt}${live ? '' : ` <a href="/classic.html#tab=market&aid=${TAC_BTC_ID}&lane=btc">List a sale →</a>`}` : bidsTxt;

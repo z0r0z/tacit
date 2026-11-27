@@ -668,6 +668,19 @@ await test('a lot the bridge does not track is marked in the book, named before 
   await mount(page); await settle(page, 400);
   assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.stay', (r) => r.map((x) => x.textContent).join()), 'no bridge', 'only the untracked lot is marked');
   assert.match(await page.textContent('[data-k=ask-kinds]'), /no bridge.*the bridge to Ethereum does not track this TAC · it may have to stay on Bitcoin/);
+  // a lot made since the bridge last looked is marked as its own thing, so a lot with no mark is one the bridge tracks
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.young', (r) => r.map((x) => x.textContent).join()), 'too new', 'the lot the bridge has not reached is marked too');
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask', (rows) => rows.filter((r) => !r.querySelector('.bm-tag.stay, .bm-tag.young')).length), 1, 'and only the tracked lot has no mark');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /too new.*the bridge has not reached this TAC yet · it cannot say if it will cross/);
+  // a buy that reaches it says so, with the same way to leave it out; and leaving out takes neither kind
+  await page.fill('[data-k=amount]', '60000'); await settle(page);
+  const q0 = await page.textContent('[data-k=quote]');
+  assert.match(q0, /You get300 TAC/);
+  assert.match(q0, /100 TAC of this \(one piece\) is too new for the bridge to Ethereum to have reached\. It cannot say yet whether this TAC will be able to cross\./);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /You get100 TAC/, 'with 60,000 sats and only tracked TAC wanted, neither the untracked lot nor the too-new one is taken');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /buying skips both · undo/);
+  await page.click('[data-act=all-lots]'); await settle(page);
   await page.fill('[data-k=amount]', '40000'); await settle(page);
   const q = await page.textContent('[data-k=quote]');
   assert.match(q, /You get200 TAC/);

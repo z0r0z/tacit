@@ -10,7 +10,8 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
-const TERMINAL = new Set(['done', 'refunded', 'counter-took']);
+// (aborted: the lock was never sent, fastbridge-bl.js 'built'. It is over, and its notes are free for another bridge.)
+const TERMINAL = new Set(['done', 'refunded', 'counter-took', 'aborted']);
 const locked = (name, fn) => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ? navigator.locks.request(name, fn) : fn());
 const MAX_INPUTS = 6;
 
@@ -344,6 +345,8 @@ const SAYS = {
   'refund-wait': [0, 'Returning to Bitcoin', 'The lock returns to your Bitcoin address when its timelock ends.'],
   refunded: [3, 'Returned', 'The lock came back to your Bitcoin address.'],
   'counter-took': [3, 'Done', 'The TAC is in your private balance. The provider took the Bitcoin lock.'],
+  // (the lock is not sent once its quote has run out: fastbridge-bl.js 'built')
+  aborted: [0, 'Stopped', 'The quote ran out before your TAC was locked, so it never left your Bitcoin address. Ask for a new quote.'],
 };
 const REASONS = [
   [/quote expired/i, 'The provider’s quote ran out before your lock was confirmed.'],
@@ -383,7 +386,9 @@ export function describe(rec, clock = null) {
     at = 1; title = 'The provider is checking your lock';
     detail = rec.offerWhy ? `The lock is confirmed. The provider says: ${String(rec.offerWhy).replace(/\.$/, '')}.` : 'The lock is confirmed. The provider reads it from Bitcoin before it locks TAC for you.';
   }
-  const ended = TERMINAL.has(rec.phase), back = rec.phase === 'refund-wait' || rec.phase === 'refunded';
+  // (a lock that was never sent ends like one that came back: nothing arrives, and there are no steps to show)
+  const stopped = rec.phase === 'aborted';
+  const ended = TERMINAL.has(rec.phase), back = rec.phase === 'refund-wait' || rec.phase === 'refunded' || stopped;
   let waitingOnTimelock = false;
   if (rec.phase === 'refund-wait') {
     const found = /found from the key/.test(rec.why || '') || !!rec.recovered, opens = opensAt(rec);
@@ -395,7 +400,7 @@ export function describe(rec, clock = null) {
   if (!ended && rec.nodesSince != null && now - rec.nodesSince >= 600) detail = [detail, 'The Ethereum nodes this page reads have not agreed on this swap for a while, so it is read again until two of them do. Nothing is decided on one node’s word, and a refund still goes out at its time.'].filter(Boolean).join(' ');
   return {
     id: rec.id, phase: rec.phase, title, detail,
-    at, steps: STEPS, ended, returned: back, amount: rec.amount, receive: back ? '0' : rec.evmAmount, created: rec.created,
+    at, steps: STEPS, ended, returned: back, stopped, amount: rec.amount, receive: back ? '0' : rec.evmAmount, created: rec.created,
     lockTxid: rec.lock?.txid || null, updated: rec.updated || null, error: waitingOnTimelock ? null : (rec.lastError || null), recovered: !!rec.recovered,
     opens: back && !ended ? opensAt(rec) : null,           // when the lock is due back (seconds), for a bridge that did not go through
     sweep: rec.sweep || null,                              // { id, part, of } for a part of a bridge split across providers

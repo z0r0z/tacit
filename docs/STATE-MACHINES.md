@@ -1,0 +1,230 @@
+# State machines in the app
+
+A map of every flow in `dapp/` that has states: where the state is kept, which module moves it, and which other places read it
+again. It was made by reading the code on 2026-11-27 (main at `e6889cef6`). Names are given as identifiers, not line numbers, so
+the map survives edits; search for the identifier.
+
+Read this before changing a flow, whether you are a person or an agent. Then run:
+
+```
+node tests/flow-states.test.mjs
+```
+
+## The one rule
+
+**A flow's states are said once, by the module that writes them. Every other place takes them from there, or is held to them by
+a test.**
+
+Almost none of the flows below is declared as a state machine. The state is a word in a record (`phase`, `stage`, `state`,
+`status`), and the machine is the set of places that write and compare that word. That works while one module does both. It
+breaks where the app repeats the words somewhere else: the table of what to say for each state, the list of states that are
+over, the step a state stands on, the count in the header. There are about 40 such copies for the bridge and fast-bridge flows
+alone, and nothing told a copy when the owner gained a state.
+
+What that costs was live on main: `aborted` was added to the Bitcoin locker on 2026-11-24 (a lock that is not sent once its
+quote has run out). The BTC and ETH page was taught it. The TAC fast bridge was not, so a stopped bridge showed the bare word
+"aborted", was counted as not finished for ever, and kept its notes out of the next bridge from that browser.
+
+Three ways to keep the rule, best first:
+
+1. **Import it.** The owner exports the list and the reader imports it. The front page already does this for `IN_DONE` and
+   `IN_HELD` (from `dapp/bridge-tick.js`). A copy that is imported cannot drift.
+2. **Hold it.** Where a copy has to stay (a page that must not load the owner, a table with its own words), name it in
+   `tests/flow-states.mjs`. `tests/flow-states.test.mjs` reads the source and fails when the copy and the owner stop agreeing,
+   and says which state and which file. A copy that leaves a state out on purpose says why there; a reason that no longer
+   holds fails too.
+3. **Never show a bare state.** A table of words has an entry for every state, so the fallback `|| rec.phase` is never what a
+   holder reads.
+
+Nothing in this rule changes how a flow runs. It is safe to apply one flow at a time.
+
+## Flows held by the test today
+
+| Flow | Owner | States | Copies held |
+| --- | --- | --- | --- |
+| Fast swap, Bitcoin-locker side | `dapp/fastbridge-bl.js` `phase` | built, broadcast, offered, claiming, claimed, refund-wait; over: done, refunded, counter-took, aborted | 8 (client `TERMINAL` and `SAYS`, fast page `DONE_PHASES`, the front page's list, pair `FWD_END`, `TERMINAL_COINS`, `FWD_SAYS`, reverse provider `TERMINAL`) |
+| Fast swap, Ethereum-locker side | `dapp/fastbridge-el.js` `phase` | accepted, locking, locked, offered, taking, refunding; over: done, refunded, aborted, lost | 7 (reverse client `TERMINAL` and `SAYS`, pair `REV_END` and `REV_SAYS`, provider `TERMINAL`, `fast/wire.js` `TERMINAL`, `fast/app.js` `ENDED`) |
+| Bridge, Bitcoin to Ethereum | `dapp/burndep-ux.js` `stage` | 20 stages on two paths; held: not-recorded, stopped, recovered; over: minted, reclaimed | 7 (`IN_DONE`, `IN_HELD`, `BR_AT` and `IN_AT`, `WAITS` and `BR_WAIT`, classic `_BURNDEP_STAGE_LABEL`) |
+| Bridge, Ethereum to Bitcoin | `dapp/crossout-ux.js` `stage` | settling, settled, covered, mint-signed, mint-submitted, mint-confirmed, mint-rejected; over: minted | 1 (`OUT_AT`, said once in `bridge/track.js`) |
+| Storage keys written out in several files | | `tacit-lite-bridge-plan-v1` (3 files), `tacit-burndep-bridge-v1` (4), `tacit-swap-later-v1` (2) | each file still has the key |
+
+Differences the test knows and lets stand, each with its reason in `tests/flow-states.mjs`: the reverse provider's `TERMINAL`
+has no `aborted` (its lock has no quote expiry); three lists for the Ethereum locker carry `rejected`, which no module writes;
+the front page's `BR_WAIT` has no `traced`; the classic app's label table has no words for a bridge that is over.
+
+## Every flow, by area
+
+Each line: **flow** — where the state is, its values, what moves it. "Twice" means the same thing is worked out in two places.
+
+### Fast bridge and the BTC and ETH pair
+
+1. **Bitcoin-locker swap record** — `rec.phase` in `fastbridge-bl.js` (see table). Moved only by `advance()`, stepped every 15 s by `run()`. Held by the test.
+2. **Ethereum-locker swap record** — `rec.phase` in `fastbridge-el.js` (see table). Moved by `advance`, `step`, `poke`, and outside them by `receive` and `unchecked`. Held by the test.
+3. **Pair lane view** — `describeFwd` / `describeRev` in `fastbridge-pair.js` give `state` working, done, returned, stopped, plus `checking` and `stuck`; step chips todo, active, done. `STEP_TITLES` there and `E2B_STEPS` / `B2E_STEPS` in `swap/atomic.js` say the same steps twice.
+4. **Quote before a swap exists** — a quote record `started` → `settled` (+ `gaveUp`) in `fastbridge-reverse-client.js`, shown as the made-up phase `asked`. Drawn twice (`fast/wire.js`, `fastbridge-pair.js`).
+5. **Stuck watchdog** — `moved` / `forcedAt` and the `WATCH` budgets per phase in `fastbridge-pair.js`; `makeWatchdog` with `WATCH_EL` / `WATCH_BL` on the provider side. Memory only.
+6. **Lane press** — `C.phase` adding, paused, starting, started, ended in `swap/atomic.js`, with `sent`, `mined`, `landed`, `cancelled` and `L.adding`, `L.busy`, `L.sticky`. Changed from seven places.
+7. **ETH payout after a BTC to ETH swap** — `state` waiting, sending, sent, failed in localStorage `tacit-btc-payout-v1:` (`btc/payout.js`, `payDue` in `swap/atomic.js`). Its guard reads the drawn step chips.
+8. **Provider session** — booleans `running`, `starting`, `accepting` in `fast/wire.js` make taking, listed, adError; `S.busy`, `S.sess`, `S.loading` in `fast/provide.js`.
+9. **Swap found again from the key** — flags `recovered`, `claimFromKey`, `checking`, `offerSeen`, `toldBy` override the words for the phase (`fastbridge-client.js`, `fastbridge-pair.js`).
+10. **Bitcoin to Bitcoin desk** (off: `DESK = null`) — holder phases in `btcswap-holder.js`, desk phases in `btcswap-desk.js`. No test imports either.
+11. **Two-press confirm** — `S.sure {key, at}`, 180 s, in `fast/ui.js` (twice) and `fast/reverse.js`.
+12. **Waiting for a provider** — a want with `until` in localStorage `tacit-fastbridge-want-v1:` (`fast/want.js`); `S.want`, `S.told`, `S.watch` on the page.
+13. **Which tab tends the swaps** — a Web Lock plus `tending` (`fast/wire.js`, `fast/pair-wire.js`).
+14. **BTC page summary** — DOM classes `wait`, `ok`, `warn` (`btc/app.js`).
+
+Also: `ctx.state` OPEN, LOCKED, CLAIMED, SETTLED in `adaptor-swap.js`; the mailbox cursor in `fastbridge-mailbox.js`; sweep part results; the lane's `payTo` mode.
+
+### Regular bridge and notes
+
+1. **Bridge in record** — `rec.stage` in `burndep-ux.js` (see table). Mostly through the table `STAGE_ADVANCE` and `advance()`, with direct `putRecord({ stage })` writes in `recheckBurn`, `cancelSigned`, the discover and recover paths, `reclaim`, `recover`, `verify`. Sets beside it: `SPENDS_NOTHING`, `BEFORE_BURN`, `ARMABLE`, `WAITS`, `SLOW_COUNT`, `CANCELABLE_STAGES`. Held by the test.
+2. **Bridge in row** — stage to step, "your turn" and buttons, twice: the front page (`BR_STEPS`, `BR_AT`, `brDue`, `brWhere`, `brRow`) and /bridge/ (`IN_AT`, `inDue`, `inActs`, `inRow` in `bridge/track.js`). A third reading, `waits` in `chrome.js`, counts bridges that need you for the header. The lists both pages share (`IN_SIGNED`, `MINER_WAIT`, `IN_DONE`, `IN_HELD`, `IN_BURN_SENT`, the storage keys) are said once and imported.
+3. **Bridge out record** — `rec.stage` in `crossout-ux.js` (see table) plus `rec.relay.status` (declined, rejected, expired, failed; signing, sent, minted, elsewhere). Table `STAGE_ADVANCE` plus direct writes in `mintedElsewhere`, `checkCredited`, `cancelIntent`, `resign`, `retryRejected`. Held by the test.
+4. **Bridge out row** — twice: `xoDue`, `xoRow` on the front page; `outDue`, `outActs`, `outRow` on /bridge/. The steps, the step each stage stands on (`OUT_AT`) and when a rejected send may go again (`outCanRetry`) are said once, in `bridge/track.js`.
+5. **Waiting before the burn** — fields of a `traced` record: `checkWait {at, go, fund, busy, progress}`, `feeWait`, `arm`, `mintJob`. Whether the burn sends itself is worked out three times (`bridge-tick.js`, `bridge/track.js`, `brDue`).
+6. **The timers** — `BR.auto` / `brTick` / `xoTick` on the front page; `busy`, `pressing`, `timer` in `bridge/mover.js`. Both run `stepIn` / `stepOut` from `bridge-tick.js`. Presses are handled twice (`brAct`, `pressIn` / `pressOut`).
+7. **After-mint plan** — localStorage `tacit-lite-bridge-plan-v1`: `publicTo`, `publicTries`, `publicDone`, `publicNote` (gone, small), `chain`, `chainTries`, `chainDone`. Written by `brPlanSet` (front page) and `planSet` (`bridge-in.js`).
+8. **Merge and split being made ready** — localStorage `tacit-lite-bridge-prep-v1`; `brPrepState` gives sent, proof, ready; `autoHold` gone, check, untracked, sats, fee. Read by `brPreps` and `preps`.
+9. **Can this note be bridged** — `n.reason` (codes and sentences mixed), `n.tracking` bound, tracked, untracked, new, `n.form`, and `lineage` tracked, traced, long, unprovable, unread (`burndep-ux.js`). The words are derived twice (`tnState`, `whyText`).
+10. **Notes sheet and bridge sheet** — `TN {open, picks, step}` in `front/tac.js`; `BR.pick`, `BR.act`, `BR.acked`, `BR.starting`, `BR.publishing` across the front page and `front/tac.js`.
+11. **Two-press confirm** — `BR.drop` / `brArmed` on the front page; `drop`, `armed`, `confirmed` in `bridge/mover.js`, with a different rule.
+12. **BTC to cUSD autopilot** — intent in localStorage `tacit-lockmint-auto-v1:<pub>`; `autoNext` in `lockmint-auto.js` is a pure decision (already a machine).
+
+Also: the broadcast poll labels in `burndep-broadcast.js` and `crossout-broadcast.js`; `held.why` in `auto-claim.js`; `BSW.phase`; /bridge/ DOM `data-state`, `data-at`, `data-side`; `BRM.mode`.
+
+### Swap, trade pages and order books
+
+1. **Swap that finishes later** — `plan.state` depositing, waiting, swapping, unsure, stopped, shielding, held, done in localStorage `tacit-swap-later-v1` (`swap/later.js`). `swap/card.js` reads the store with its own `plans()` and writes it directly in two places.
+2. **Bitcoin market order steps** — a local `steps[]`, `status` queued, working, waiting, done, failed, skipped; one run at a time by `S.busy` (`btc-market.js`). The same words and glyphs are in `evm-trade-tile.js`.
+3. **Sell offer** — `sale.state` posted, claimed, confirmed, settled, closed, gone in localStorage `tacit-btc-market-sells-v1:<asset>` (`btc-market.js`, `trackSells`).
+4. **Does the bridge track this lot** — tracked, untracked, new, twice: `S.track` in `btc-market.js` (by outpoint) and `lots.state` in `trade/app.js` (by book row). Both draw the Bitcoin book.
+5. **Private ETH deposit** — `S.steps` is one of `STEPS`, `OWN_STEPS`, `HELD_STEPS`, `SELF_STEPS` in `teth/app.js`, with `S.busy`, `S.stuck`, `S.kept`. Four maps from an event to a step key.
+6. **Relay health** — `STATES` ok, busy, held, paused, down in `teth/wrap.js` (declared).
+7. **Swap card press** — `S.busy` (set and cleared in about 55 places), `S.q`, `S.hold`, `S.pick`, `S.ack`, `PENDING` in `swap/card.js`. `button()` is one ordered list of conditions.
+8. **Card mode** — `S.btc`, `S.atomic` and `FLOW` shield, withdraw (`ROOT.dataset.flow`).
+9. **Bitcoin lane send** — `s.state` waiting, filled, refunded in localStorage `tacit-swap-btc-sent-v1` (`swap/bitcoin.js`); `gate()` decides the button; `STAGES` is the progress table.
+10. **Trade page tabs** — `S.lane` eth, btc, cmp and `S.book` eth, btc, trades, mine (`trade/app.js`).
+11. **Trade tile steps** — as 2, in `evm-trade-tile.js`.
+12. **Pending private swaps** — proving, settling, failed in `confidential-pending-swaps.js` (only a test imports it).
+13. **Cross-venue job** — `job.status` in `cross-venue-execution.js` (only a test imports it).
+
+Also: `trade/btc-session.js` lock and unlock; the relay `activation` poll in `swap/private.js`; the swap coordinator's batch queue; `LATER.on/auto/offers`; the prover sheet `O.f.mode`; `S.quote`; the card's `ATOM` probe.
+
+### Front page and shell
+
+1. **Which view is shown** — `SECV`, `PFP`, `TACP`, the open `dialog.sheet`, `TAB`, and three attributes on `<html>`: `data-sec` (written by `chrome.js`), `data-view`, `data-page`. Kept in the address only. Tables `SHEETS`, `ALIAS`, `VIEW`, `SUBLINK`, `SEC`; nothing joins them into one state.
+2. **Activity journal** — items with `kind` job, op, tx, btc, chain, fast and `status` pending, proving, open, sending, proven, settled, confirmed, failed, unknown, stale, in localStorage `tacit-lite-activity-v1`. `ENDS` and `ahead()` in `activity.js` are declared; `actPut` has about 45 call sites.
+3. **Bridge in, on the front page** — see Regular bridge 2.
+4. **Bridge out, on the front page** — see Regular bridge 4.
+5. **Wallet and sign-in** — `S` (`wallet`, `provider`, `key`, `pay`, `acct`), `signing`, `signStep`; `S.key.mode` eth, btc, ext, passkey, local, key. `signing = true` is set in three places.
+6. **Hero card** — `HX.tab` swap, bridge, send, earn, borrow; `HX.flow`; `HX.mode` from the table `HX_WAY`. `hxNorm` is the single writer of `mode`; `HX.tab` is assigned in 16 places.
+7. **Borrow: lock, bond, mint, loan** — `LOCK.state`, `HX.bwFace`, `AUTO`; the step index is worked out two ways (`hxBwDue`, `hxBwView`).
+8. **Proving progress** — a job's `stage` uploading, requested, assigned, proved, queued, device and `phase` (`DEV_PHASES` core, shrink, wrap, groth16).
+9. **Private balance scan** — `P`: `scan`, `scanning`, `err`, `full`, `coming`. "Scan if none yet" is repeated with different guards.
+10. **TAC page card steps** — `TCARD.flow = {way, done, tab}`, tables `TCD_FLOW`, `TCD_STEP` (`front/tac.js`).
+11. **Section head** — `shown`, `head`, `head.dataset.of`, `aria-current` in `chrome.js`; tables `SEC`, `ELSE`; `at()` reads the address.
+12. **Boot guard** — `reloaded`, `dead` in `front-guard.js`.
+
+Also: WalletConnect pairing; the fast-bridge want; the PQ ID setup (`TPQ.step`); the notes picker; the farm-back link; each sheet's sub-mode (`V1`, `DEV`, `BTC`, `WAL`, `US`, `BRM`).
+
+### Classic app and the shared pool modules
+
+1. **ETH to tETH pipeline** — `_bridgePipeline.stage` eth_confirm, minting, btc_confirm, withdrawing, done, error (`tacit.js`), memory only, rebuilt from two localStorage records. Updated from 17 places.
+2. **Bridge step labels** — `_MINT_STAGES`, `_MINT_STEPS`, `_BURN_STAGES`, `_WITHDRAW_STAGES`, `_DEPOSIT_STAGES`, `_BRIDGE_WITHDRAW_STEPS`, `_QUICK_STAGES`: tables keyed by the free-text progress strings the builders emit.
+3. **Bridge in rows in Holdings** — `_BURNDEP_STAGE_LABEL`, `_BURNDEP_BUSY_LABEL`, `_BURNDEP_NOTE` over `rec.stage` (see table). Three different lists of which stages are finished.
+4. **Relay job** — `st.status` pending, claimed, proving, proven, open, settled, failed, unknown in `confidential-relay.js`; each change is the event `tacit:job`. No table; each reader maps the statuses again.
+5. **Activity journal** — see Front page 2.
+6. **Proof progress widget** — `_PROVE_PHASES` and `_provePhaseIndex` in `confidential-deployments.js`.
+7. **Tabs** — DOM classes `.tab-panel.active`, `.tab.active[data-tab]` and `#tab=`; `_activateTab`.
+8. **Wallet session** — `wallet.mode` passkey, eth, btc with `wallet.priv` (null is locked), written in about 20 places.
+9. **Progress strip** — classes done, active, error on `.progress-step[data-step]`; 75 call sites with step numbers; the failed step is read back from the DOM.
+10. **Commit and reveal waiting** — localStorage `tacit-pending-reveal-v1:<net>:<commit>`; `_settlePendingReveal` returns none, malformed, commit-unseen, retry, pending, spent, sent.
+11. **cBTC pending lock** — a record with no stage; the stage is derived from the chain each read and the next action kept in `btn.dataset.step`.
+12. **Bridge out records in the pool tab** — the stages of Regular bridge 3, polled every 75 s.
+13. **Staged deposit** — `onStep('prove' | 'settle' | 'activate')` then a poll of `activation` (`confidential-stage.js`).
+14. **Proof request on the Succinct network** — phase requested, assigned, proved, failed from numbers, beside the declared `FULFILLMENT_STATUS` and `EXECUTION_STATUS` (`succinct-net.js`).
+15. **Pool transaction retry** — `reserveSlot` returns queued, spent, stale, tail, a slot or null (`evm-pool-wallet.js`).
+16. **Deposit approval** — `S.phase` idle, loading, ready, error and `STATUS` per note (`assoc-pool-ui.js`), mostly declared.
+
+Also: the mixer's pending records; the send tab's `_pendingSend`; the govern tab's `_view.mode`; `fixed-pool-flow` steps; the holdings scan flags; `rescan-gate.js`; scan-health flags.
+
+### Other pages
+
+1. **Payment request link (/pay/eth/)** — `REQ.v.state` confirm, proving, mining, pending, missing, moving, in, later, started, before, with `paid`, `lost`, `err`, `held`, `paying`. Drawn by `drawReq` and, with a smaller set, `drawTokReq`.
+2. **BTC paid out through the pool (/pay/)** — records in localStorage `tacit-pay-poolpay-v1:<pub>`: posting, out, ready, listed, unsold, paid, gone; `poolTick` every 60 s; words in `POOL_SAY`.
+3. **Routers and tabs, one per pay page** — `S.tab`, `S.sendMode`, `S.depMode` with `writeHash` / `applyHash` on /pay/eth/; `S.mode`, `S.tab[mode]` on /pay/. Two parsers, two shapes of paid-request record.
+4. **Busy flags** — `S.busy`, `GIFT.busy`, `REQ.v.paying`, `PROVER.testing` on /pay/eth/; `S.sending`, `S.paying` and `aria-busy` on /pay/.
+5. **Gift links** — `made[]` records with `pending`, `mined`; `GIFT {v, busy, step, err, done}`.
+6. **Proving on this device (/pay/eth/)** — `PROVER.state` idle, loading, ready.
+7. **How the wallet was opened** — `k.mode` eth, btc, ext, local, key, passkey; the same switch in /pay/, /pay/eth/ and /sats/.
+8. **cBTC lock** — `lockStep` in `cbtc/read.js` derives the step from the chain (one reducer); its values are display sentences that `vault/mine.js` compares against.
+9. **Transactions written from pages** — journal items pending, confirmed, failed, stale, settled; each page re-checks "the earlier pending one" its own way (`vault/mine.js`, `rewards/farms.js`, `farm/app.js`).
+10. **Vault views and market status** — `dataset.side` from `#btc`; `S.t` borrow, deposit, withdraw, repay; `status.state` open, wait, paused, thin; `vault/quote.js` works out "open" a second way.
+11. **Farm deposit steps** — `say()` in `farm/zap.js` emits prepare, proving, check, confirm, sent, landed, bonding, waiting, own, done; `onStep` in `farm/app.js`.
+12. **Secret payment steps (/sats/)** — `STEPS`, `POOL_STEPS`, `phases()` gives active, done, locked, soon; state in localStorage `tacit-sats-demo-v2:<net>:<pub>`, also written by `sats/mix.js`.
+13. **Mixing steps** — `STEPS` entry, age, round, find, use in `sats/mix.js`.
+14. **Prover node (/prove/)** — `localState` none, old, paused, proving, waiting (one reducer); `data-s` on `#state` and `#net-say`.
+15. **Proof job updates** — `{status, stage}`; `stage` means one thing in `device-prover.js` and another in `self-prover.js`.
+16. **Ceremony contribution** — phases queue, prepare, work, check, done (`praxis/browser/flow.js`); coordinator `state` claim, active.
+17. **Task claims (/tasks/)** — `S.hashes[h].state` pending, done, void; `settle` every 20 s.
+18. **Fixed-pool progress** — `onStep({ step })` find, probe, sign, send, sent, read, tree, prove, quote, reprice, price, estimate, wait; mapped in `fixed-pool-pay.js` and `STEP_WORDS` on /pay/eth/.
+
+Also: relay stake rows (`STATE_TEXT`); `PENDING` in `prove/ops.js`; `planRedeem`; etch and shop tabs; rewards claim states; airdrop status; the recover slot `shape`; `P.mode` in `relay/prove.js`; node state on /nodes/; the service worker's install and activate.
+
+## Findings
+
+### Fixed here
+
+- **A TAC fast bridge whose lock was never sent** (`aborted`) showed the bare word, never ended, kept its notes held, and made the front page load the fast route on every visit. `fastbridge-client.js` (`TERMINAL`, `SAYS`, `describe` now gives `stopped`), `fast/ui.js` (`DONE_PHASES`), the front page's list, and the Activity line. Tests in `tests/fastbridge-client.test.mjs` and `tests/activity.test.mjs`.
+
+### Said once now
+
+No behaviour changes; the same values, from one place.
+
+- The front page imports from `bridge/track.js` what it used to repeat: `OUT_AT` (as `XO_AT`), the steps of a bridge to Bitcoin, `outCanRetry`, `IN_SIGNED`, `MINER_WAIT`, the plan key and the two record prefixes; and `PREP_KEY` from `bridge-in.js`.
+- `bridge/mover.js` imports `IN_BURN_SENT` from `bridge-tick.js`, and the plan key and record prefix from `bridge/track.js`.
+- `bridge/track.js` no longer has an `IN_DONE` of its own that nothing read.
+
+### One rule now: when a bridge from Bitcoin is the holder's turn
+
+The front page's `brDue` is `inDue` from `bridge/track.js`, the rule /bridge/ and the header's count already used, so a bridge the header counts as waiting is one whose row on the front page says "Your turn". Of 377 kinds of record tried against the old rule, 358 read the same. The four that changed:
+
+- ready to mint (`folded`, `rfolded`), no error, no relay armed: now the holder's turn (Mint now);
+- ready to mint, the last try timed out, no relay armed: now the holder's turn (Mint now);
+- ready to mint with an error while the relay is armed: no longer the holder's turn (the relay has the mint);
+- moved and its check has failed three times (`migrate-confirmed`): now the holder's turn (Move it back).
+
+The row's buttons did not change: each of these already had its button. The same rule feeds the count on the Bridge tab and the line on the dashboard. Held by `tests/bridge-track.test.mjs`.
+
+### Checked in the code, left as they are
+
+- **A bridge to Bitcoin is not "your turn" in the same cases on the two pages** (`xoDue` on the front page, `outDue` on /bridge/ and `waits` in the header). A `covered` bridge is the holder's turn on /bridge/, where "Send to Bitcoin" is a button; the front page sends it by itself and has no such button, so following /bridge/ there would ask for a press the page does not offer. Left as it is.
+
+- The stage-to-step maps of the front page and /bridge/ put five bridge-in stages on different steps (`BR_AT` against `IN_AT`: `rburn-sent`, `migrate-confirmed`, `traced`, `burn-signed`, `burn-submitted`). Their step names differ too, so this may be meant.
+- A stage neither map knows draws no step list on the front page (`held = at == null`) and the first step on /bridge/ (`?? 0`); for bridge out, the second step on the front page (`?? 1`) and the first on /bridge/.
+- The classic app's toast after a bridge step shows the bare stage when the step ends the bridge (`_BURNDEP_STAGE_LABEL[after.stage] || after.stage`).
+- `rejected` is in three lists of ended phases for the Ethereum locker and is written nowhere.
+
+### Reported from reading, not checked
+
+Each is worth a look before it is believed.
+
+- Activity: `okStatus` / `badStatus` leave out `proven`, which `ENDS.job` counts as an end, so an op whose main job is `proven` may stay `proving`.
+- Bridge in: a deposit-path record that reaches `not-recorded` may have no button and no timer that moves it.
+- Swap later: `plan.held` (made as held) and `state === 'held'` (the shield failed) are different things with one name; the chip shows nothing for the second.
+- Bitcoin lane: a `waiting` send is kept until dismissed.
+- /pay/: an `unsold` pool payment can be listed again but not dismissed.
+- /tasks/: `void` has no retry.
+- `succinct-net.js`: `VALIDATION_FAILED` is not treated as a failure.
+- Classic: `_MINT_STAGES` and `_BURN_STAGES` have keys the builders no longer emit, so those steps show raw text.
+- Classic ETH to tETH: a pipeline reopened at `btc_confirm` may not start its poll again until a reload.
+- `pair-keep.js` `LOCKED` leaves out `locked`.
+
+## What is worth doing next
+
+In order of what a holder gains:
+
+1. Export the ended lists from `fastbridge-bl.js` and `fastbridge-el.js` and import them in the eight places that repeat them.
+2. Add each flow above that keeps a record (swap later, sell offer, pool payment, payment request) to `tests/flow-states.mjs` as it is next touched.
+
+Left as it is on purpose: when a bridge to Bitcoin is the holder's turn, on the front page (see Findings).

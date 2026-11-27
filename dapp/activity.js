@@ -30,7 +30,7 @@ export function fastItem(r, { fmt = (v) => String(v), now = Date.now() / 1000, p
     id: `fast:${r.id}`,
     patch: {
       kind: 'fast', label: `Fast bridge: ${fmt(BigInt(r.amount))} TAC`, status, pub, at: r.created * 1000, fa: r.at, title: r.title, note: r.detail, receive: r.receive,
-      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? 'The lock came back to your Bitcoin address.' : undefined,
+      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? (r.stopped ? 'The quote ran out before the lock was sent. Nothing left your Bitcoin address.' : 'The lock came back to your Bitcoin address.') : undefined,
     },
   };
 }

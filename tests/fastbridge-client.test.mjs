@@ -419,6 +419,12 @@ test('the words for each phase, and for one the page does not know', () => {
   assert.deepEqual(d.map((x) => x.ended), [false, false, false, false, false, true, false, true, true]);
   assert.ok(d.every((x) => x.title && x.detail && x.steps.length === 4));
   assert.equal(describe({ id: 'x', phase: 'mystery', created: 1 }).title, 'mystery');
+  // a lock that was never sent (fastbridge-bl.js 'built', once its quote has run out) is over, in words, with nothing arriving and no steps
+  const stopped = describe({ id: 'x', phase: 'aborted', why: 'the lock was not sent before the quote ran out', amount: '5', evmAmount: '4', created: 1 });
+  assert.deepEqual([stopped.ended, stopped.returned, stopped.stopped, stopped.receive, stopped.opens], [true, true, true, '0', null]);
+  assert.equal(stopped.title, 'Stopped');
+  assert.match(stopped.detail, /never left your Bitcoin address/);
+  assert.equal(describe({ id: 'x', phase: 'refunded', created: 1 }).stopped, false, 'one that came back is not a stopped one');
   assert.match(describe({ id: 'x', phase: 'refund-wait', why: 'the counterparty declined: quote expired', created: 1 }).detail, /quote ran out before your lock was confirmed/);
   assert.equal(describe({ id: 'x', phase: 'refund-wait', created: 1, lastError: 'explorer down' }).error, 'explorer down');
 });
@@ -525,6 +531,13 @@ test('notes the regular bridge holds are left out of a fast bridge, and what is 
   assert.deepEqual((await fb.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'the held note is not offered');
   const plain = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000 });
   assert.equal((await plain.freeNotes(all)).length, 2, 'with no such bridge both are offered');
+  // a fast bridge under way holds its notes; one whose lock was never sent does not, and is not stepped again
+  const kept = memStore(), mine = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: kept, seed: new Uint8Array(32), now: () => 1000 });
+  await kept.put({ id: 'a', role: 'bl', phase: 'built', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
+  assert.deepEqual((await mine.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'a bridge being sent holds its note');
+  await kept.put({ id: 'a', role: 'bl', phase: 'aborted', noteInputs: [{ txid: '1'.repeat(64), vout: 0 }] });
+  assert.equal((await mine.freeNotes(all)).length, 2, 'a lock that was never sent gives its note back');
+  assert.deepEqual((await mine.tick()).map((r) => [r.phase, r.ended]), [['aborted', true]], 'and it is read as it is, with nothing asked of the chain (this client has no chain to ask)');
   const broken = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: () => { throw new Error('unreadable'); } });
   assert.equal((await broken.freeNotes(all)).length, 2, 'a reservation that cannot be read does not stop a bridge');
   const q = { id: 'q', btcValue: 150n, evmAmount: 149n, validUntil: 5000, csvBlocks: 144, claimPub: '02' + '11'.repeat(32), btcAsset: '11'.repeat(32), evmAsset: '22'.repeat(32) };

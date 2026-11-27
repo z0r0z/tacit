@@ -306,6 +306,25 @@ test('a bridge waiting on its history check says where the check stands, and not
   assert.equal(checkNote(null, NOW), '');
 });
 
+test('the front page says it is the holder\'s turn exactly when /bridge/ and the header do: its rule is inDue', () => {
+  const src = readFileSync(new URL('../dapp/index.html', import.meta.url), 'utf8');
+  assert.match(src, /\nconst brDue = \(rec\) => inDue\(rec, Date\.now\(\), brPlanOf\(rec\)\);\n/, 'brDue is inDue, with the bridge\'s own plan');
+  assert.match(src, /\binDue\b[^\n]*\} from '\/bridge\/track\.js/, 'and inDue is /bridge/\'s');
+  assert.equal((src.match(/\nconst brDue = /g) || []).length, 1, 'said once');
+  // the cases the page's own check pins (tools/weld-check.mjs, bridge), by this rule
+  const rec = (stage, extra = {}) => ({ id: 'x:0', path: 'reflected', stage, source: { assetId: '0x' + TAC_ID, amount: { __big: '10000000000' } }, ...extra });
+  assert.equal(inDue(rec('rburn-mined', { arm: { ok: true } }), NOW), '', 'waiting for the proof, the relay armed: not the holder\'s turn');
+  assert.equal(inDue(rec('rfolded', { lastError: { message: 'free relayed settles for today are used up', until: NOW + 3 * 3600e3 } }), NOW), '', 'held by the day\'s allowance: not the holder\'s turn');
+  assert.equal(inDue(rec('rfolded', { lastError: { message: 'settle failed: prove failed', relay: true } }), NOW), '', 'a proof the relay tries again: not the holder\'s turn');
+  assert.equal(inDue(rec('not-recorded'), NOW), 'Recover');
+  assert.equal(inDue(rec('rburn-signed', { lastError: { message: 'bad-txns-inputs-missingorspent' }, errorCount: 3 }), NOW), 'Try again or cancel');
+  // and the four where the front page used to say otherwise
+  assert.equal(inDue(rec('rfolded'), NOW), 'Mint now', 'ready to mint with no relay armed');
+  assert.equal(inDue(rec('folded', { path: 'deposit', lastError: { message: 'settle timed out' } }), NOW), 'Mint now', 'ready to mint, the last try timed out');
+  assert.equal(inDue(rec('rfolded', { arm: { ok: true }, lastError: { message: 'boom' }, errorCount: 3 }), NOW), '', 'the relay has the mint: nothing to press');
+  assert.equal(inDue(rec('migrate-confirmed', { path: 'deposit', lastError: { message: 'boom' }, errorCount: 3 }), NOW), 'Move it back', 'moved, and its check keeps failing');
+});
+
 test('the front page words the same wait, from the same facts', () => {
   const src = readFileSync(new URL('../dapp/index.html', import.meta.url), 'utf8');
   const m = /function brCheckNote\(cw\) \{[\s\S]*?\n\}\n/.exec(src);

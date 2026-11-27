@@ -193,7 +193,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   };
   // Bridges this browser holds that are not finished (the records are plain files in the browser: no key is needed to see that there are some), and what a bridge
   // that did not go through is waiting for. A returning visitor sees it at once, signed in or not, and is told what moves it on: this page, with the wallet open.
-  const DONE_PHASES = ['done', 'refunded', 'counter-took'];
+  const DONE_PHASES = ['done', 'refunded', 'counter-took', 'aborted'];
   function localPending() {
     const out = [];
     try {

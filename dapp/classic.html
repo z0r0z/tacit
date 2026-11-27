@@ -8712,6 +8712,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-tag.wait { color: var(--amber); }
 .bm-tag.slow { color: var(--amber); }
 .bm-tag.stay { color: var(--red-warn); }
+.bm-tag.young { color: var(--amber); }
 .bm-row.bid.slow .p { opacity: 0.6; }
 .bm-row.bid.slow .a, .bm-row.bid.slow .t { color: var(--ink-faint); }
 .bm-kinds { display: flex; flex-wrap: wrap; column-gap: 14px; row-gap: 2px; padding: 6px 12px 4px; font-size: 10px; line-height: 1.4; color: var(--ink-mid); }
@@ -8764,7 +8765,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 @media (max-width: 480px) {
   .bm-book-head, .bm-row { padding-left: 8px; padding-right: 8px; gap: 6px; }
   .bm-row { font-size: 11px; }
-  .bm-row .bm-tag:not(.you, .slow, .stay) { display: none; }
+  .bm-row .bm-tag:not(.you, .slow, .stay, .young) { display: none; }
 }
 @media (max-width: 560px) {
   .bm-orow { grid-template-columns: 40px 1fr 1fr auto; }
