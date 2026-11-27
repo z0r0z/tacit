@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt } from '/swap/atomic.js?cb=6a563731';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=a77ef753';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
@@ -54,7 +54,7 @@ let marketModuleP = null;
 let marketWarmed = false;
 const marketModule = () => {
   if (!marketWarmed) { marketWarmed = true; const t = $('warm'); if (t) document.head.append(t.content.cloneNode(true)); }
-  return (marketModuleP ||= import('/swap/atomic-market.js?cb=a6a8eeb3').catch((e) => { marketModuleP = null; throw e; }));
+  return (marketModuleP ||= import('/swap/atomic-market.js?cb=2a8af8a5').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
@@ -96,17 +96,20 @@ function paintProviders(m) {
   const list = $('pv-list'), cap = $('cap'), live = $('live');
   if (!m) { list.replaceChildren(); live.textContent = 'The boards could not be read just now.'; cap.textContent = 'The boards could not be read just now.'; setSum('pv-at', 'not read just now'); return; }
   const ps = m.providers || [], tb = m.totals?.b2e, te = m.totals?.e2b;
-  const nowB = tb && tb.now > 0n ? `${fmt(tb.now)} BTC` : null, nowE = te && te.now > 0n ? `${fmt(te.now)} ETH` : null;
-  cap.innerHTML = !ps.length ? 'No provider is online. Swaps wait for one. Run one below.'
+  const bNow = tb ? (tb.split ?? tb.now) : 0n; // BTC for ETH fills from several providers at once
+    const nowB = bNow > 0n ? `${fmtMost(bNow)} BTC` : null, nowE = te && te.now > 0n ? `${fmtMost(te.now)} ETH` : null;
+  cap.innerHTML = !ps.length && m.unreached ? 'The providers could not be reached just now. Check your connection; this page tries again by itself.'
+    : !ps.length ? 'No provider is online. Swaps wait for one. Run one below.'
     : `Now, in one swap: ${nowB ? `up to <b class="num">${esc(nowB)}</b> for ETH` : 'no BTC for ETH'}, and ${nowE ? `up to <b class="num">${esc(nowE)}</b> for BTC` : 'no ETH for BTC'}.`;
   list.innerHTML = ps.length ? ps.map((p) => `<li data-pv="${esc(p.id)}"><span class="nm"><b>${esc(p.name)}</b><span class="num">${esc(String(p.id).slice(0, 10))}…</span></span>${side(p.b2e, 'b2e')}${side(p.e2b, 'e2b')}</li>`).join('') : '';
   // the line at the top: each part kept whole (the line breaks between them), and what can be swapped now to two figures, rounded down
   const bits = [];
   if (m.rate) bits.push(`<b class="num">1 BTC = ${esc(m.rate.toLocaleString('en-US', { maximumFractionDigits: m.rate >= 100 ? 1 : 3 }))} ETH</b>${m.rateAt ? ` <span class="mute">(price from ${Math.max(1, Math.round((Date.now() / 1000 - m.rateAt) / 60))} min ago)</span>` : ''}`);
-  bits.push(ps.length ? `${ps.length} provider${ps.length === 1 ? '' : 's'} online` : 'no provider online');
-  const upB = tb && tb.now > 0n ? `${twoFigures(tb.now)} BTC` : null, upE = te && te.now > 0n ? `${twoFigures(te.now)} ETH` : null;
+  if (!m.rate) bits.push('price not read just now');
+  bits.push(ps.length ? `${ps.length} provider${ps.length === 1 ? '' : 's'} online` : m.unreached ? 'providers not reached just now' : 'no provider online');
+  const upB = bNow > 0n ? `${twoFigures(bNow)} BTC` : null, upE = te && te.now > 0n ? `${twoFigures(te.now)} ETH` : null;
   if (upB || upE) bits.push(`up to ${[upB, upE].filter(Boolean).map(esc).join(' or ')} now`);
-  setSum('pv-at', ps.length ? `${ps.length} online${upB || upE ? ` · up to ${[upB, upE].filter(Boolean).join(' or ')}` : ''}` : 'none online');
+  setSum('pv-at', ps.length ? `${ps.length} online${upB || upE ? ` · up to ${[upB, upE].filter(Boolean).join(' or ')}` : ''}` : m.unreached ? 'not reached just now' : 'none online');
   live.innerHTML = bits.map((b) => `<span>${b}</span>`).join(' · ');
 }
 
@@ -140,14 +143,14 @@ function paintFund(i) {
         + (volBtc ? `<div class="rt"><b class="num">${esc(volBtc)}</b><span>BTC traversed</span></div>` : '')
         + (volEth ? `<div class="rt"><b class="num">${esc(volEth)}</b><span>ETH traversed</span></div>` : '')
         + (medMin ? `<div class="rt"><b class="num">~${medMin}</b><span>min, typical swap</span></div>` : '');
-      rec = `<p class="rec">Tacit’s provider has finished <b class="num">${done}</b> swap${done === 1 ? '' : 's'}${esc(split)}${sinceTxt ? ` since ${esc(sinceTxt)}` : ''}.</p>`;
+      rec = `<p class="trk">Tacit’s provider has finished <b class="num">${done}</b> swap${done === 1 ? '' : 's'}${esc(split)}${sinceTxt ? ` since ${esc(sinceTxt)}` : ''}.</p>`;
     }
     if (rec && !(s && t && s.capacity)) { el.innerHTML = rec; ok = true; }
     if (s && t && s.capacity) {
       const goal = BigInt(t.eth) + BigInt(t.btcAsEth), have = BigInt(s.capacity.valueEth), re = BigInt(s.reinvestedEth || 0);
       const pct = goal > 0n ? Math.min(100, Number((have * 1000n) / goal) / 10) : 0;
       const since = new Date(Number(s.since) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const figs = [t.reached ? `<b class="num">${esc(eth2(have))}</b> ETH, at its target` : `<b class="num">${esc(eth2(have))}</b> of ${esc(eth2(goal))} ETH`, re > 0n ? `${esc(fmt(re))} ETH of fees reinvested since ${esc(since)}` : `fees counted since ${esc(since)}`];
+      const figs = [t.reached ? `<b class="num">${esc(eth2(have))}</b> ETH, at its target` : `<b class="num">${esc(eth2(have))}</b> of ${esc(eth2(goal))} ETH, both sides valued in ETH`, re > 0n ? `${esc(fmt(re))} ETH of fees reinvested since ${esc(since)}` : `fees counted since ${esc(since)}`];
       if (b.startedAt || BigInt(b.routedEth || 0) > 0n) figs.push(`${esc(tacTxt(b.tacBought))} TAC bought`);
       el.innerHTML = rec + `<p>Tacit’s provider puts its fees, after network costs, back into its capacity until it holds ${esc(eth2(t.eth))} ETH and as much in BTC. Past that, they go to TAC buybacks.</p>`
         + `<div class="bar" role="progressbar" aria-label="Capacity against that target" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i></i></div>`
@@ -351,7 +354,7 @@ $('keep-save').addEventListener('click', () => {
   const k = lane.keep(), st = $('mine-st');
   if (!k) { st.textContent = 'Sign in first.'; return; }
   const blob = new Blob([JSON.stringify(k.save(), null, 1)], { type: 'application/json' }), url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: `tacit-btc-eth-swaps-${new Date().toISOString().slice(0, 10)}.json` });
+  const a = Object.assign(document.createElement('a'), { href: url, download: `tacit-btc-eth-swaps-${new Date().toLocaleDateString('en-CA')}.json` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   st.textContent = 'Saved. Keep it until your swaps are done.';

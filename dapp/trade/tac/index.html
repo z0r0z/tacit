@@ -57,7 +57,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=fb07a588">
+<link rel="modulepreload" href="/trade/app.js?cb=db10c019">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -65,6 +65,7 @@
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/confidential-deployments.generated.js">
 <link rel="modulepreload" href="/btc-book.js">
+<link rel="modulepreload" href="/lot-history.js">
 <link rel="modulepreload" href="/trade/tape.js?cb=7b013b52">
 <link rel="modulepreload" href="/trade/chart.js?cb=c0b1d232">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -659,12 +660,10 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
-/* a section with six views (TAC) on the narrowest phones: the tabs sit closer, and a row that still does not fit scrolls inside itself, never the page */
-@media (max-width: 359px) { .sh-t { grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; } .sh-t::-webkit-scrollbar { display: none; } .sh-t a { padding: 6px 3px; } }
-/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. */
+/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. $TAC has six views too, and is drawn the same way. */
 @media (max-width: 640px) {
-  .sh[data-of="chains"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .sh[data-of="chains"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
@@ -786,7 +785,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0feb9366" defer></script>
+<script src="/chrome.js?cb=a1a6d046" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -964,6 +963,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=fb07a588"></script>
+<script type="module" src="/trade/app.js?cb=db10c019"></script>
 </body>
 </html>

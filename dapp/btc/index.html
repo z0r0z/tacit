@@ -22,8 +22,8 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /btc/app.js | | /swap/atomic-market.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/btc/app.js?cb=2926ea21">
-<link rel="modulepreload" href="/swap/atomic.js?cb=6a563731">
+<link rel="modulepreload" href="/btc/app.js?cb=b5f413b4">
+<link rel="modulepreload" href="/swap/atomic.js?cb=a77ef753">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -133,7 +133,7 @@ html[data-sec="chains/btc"] .hero { padding-top: clamp(8px, 2vh, 20px); }      /
 .rt.btc b { color: color-mix(in srgb, var(--orange) 72%, var(--ink)); }
 .rt.eth { border-top-color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, var(--card)); }
 .rt.eth b { color: color-mix(in srgb, var(--blue) 72%, var(--ink)); }
-@media (max-width: 480px) { .rec { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; } }      /* each part of the line whole: it breaks between them */
+@media (max-width: 480px) { .rec { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; } .rec .rt:first-child, .rec .rt:last-child:nth-child(even) { grid-column: 1 / -1; } } /* the total across, so BTC → ETH and ETH → BTC sit side by side; a last tile alone spans too */      /* each part of the line whole: it breaks between them */
 
 /* the lane, drawn by swap/atomic.js in the card's own styles */
 .lane { margin: 24px 0 0; padding: 16px; background: linear-gradient(var(--card), var(--card)) padding-box, linear-gradient(115deg, color-mix(in srgb, var(--orange) 55%, var(--hair-2)), var(--hair) 45%, color-mix(in srgb, var(--blue) 55%, var(--hair-2))) border-box; border: 1px solid transparent; border-radius: 20px; box-shadow: 0 28px 64px -42px rgba(0,0,0,.58); }
@@ -299,7 +299,7 @@ html .lane #atomic .pt-say.err { color: var(--err); }
 #pv-fund .bar { height: 4px; margin: 8px 0 6px; background: var(--hair); border-radius: 2px; overflow: hidden; }
 #pv-fund .bar i { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 2px; }
 #pv-fund .fig span { white-space: nowrap; }
-#pv-fund .rec { margin: 0 0 8px; color: var(--ink); }
+#pv-fund .trk { margin: 0 0 8px; color: var(--ink); }
 
 /* becoming one */
 #be .box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -468,12 +468,10 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
-/* a section with six views (TAC) on the narrowest phones: the tabs sit closer, and a row that still does not fit scrolls inside itself, never the page */
-@media (max-width: 359px) { .sh-t { grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; } .sh-t::-webkit-scrollbar { display: none; } .sh-t a { padding: 6px 3px; } }
-/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. */
+/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. $TAC has six views too, and is drawn the same way. */
 @media (max-width: 640px) {
-  .sh[data-of="chains"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .sh[data-of="chains"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
@@ -595,7 +593,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0feb9366" defer></script>
+<script src="/chrome.js?cb=a1a6d046" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -764,7 +762,7 @@ export FB_LP_KEY=$(openssl rand -hex 32)</pre></div></li>
           <div class="cmd"><pre>docker build -f worker-relay/Dockerfile.fastbridge-lp -t tacit-lp .
 docker run -it -v tacit-lp:/var/lib/tacit-fastbridge-lp tacit-lp setup
 docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp tacit-lp run</pre></div>
-          <p class="row" style="margin:10px 0 0;font-size:12.5px;color:var(--mute)">The first command sets up and stops, the second runs it. fastbridge-lp has a docker-compose example and a Render template with the disk and variables (FB_LP_NAME, FB_LP_FEE_BPS, FB_LP_FLAT_FEE, FB_LP_SIZE, FB_LP_KEY). One instance per key.</p>
+          <p class="row" style="margin:10px 0 0;font-size:12.5px;color:var(--mute)">The first command builds the image, the second sets up and stops, the third runs it. fastbridge-lp has a docker-compose example and a Render template with the disk and variables (FB_LP_NAME, FB_LP_FEE_BPS, FB_LP_FLAT_FEE, FB_LP_SIZE, FB_LP_KEY). One instance per key.</p>
         </div>
         <div>
           <h3>Is it healthy</h3>
@@ -807,8 +805,8 @@ docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp 
 </div>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/swap/atomic-market.js?cb=a6a8eeb3">
-<link rel="modulepreload" href="/fast/discover.js?cb=5c49128c">
+<link rel="modulepreload" href="/swap/atomic-market.js?cb=2a8af8a5">
+<link rel="modulepreload" href="/fast/discover.js?cb=654abf30">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=01c2b4dc">
 <link rel="modulepreload" href="/fastbridge-bl.js">
@@ -826,6 +824,6 @@ docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp 
 <link rel="modulepreload" href="/swap/atomic-probe.js?cb=99f7488b">
 </template>
 <!-- warm:end -->
-<script type="module" src="/btc/app.js?cb=2926ea21"></script>
+<script type="module" src="/btc/app.js?cb=b5f413b4"></script>
 </body>
 </html>

@@ -24,8 +24,8 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=6afa826d">
-<link rel="modulepreload" href="/trade/btc-session.js?cb=e0c8b347">
+<link rel="modulepreload" href="/fast/app.js?cb=32bf64b1">
+<link rel="modulepreload" href="/trade/btc-session.js?cb=38eed628">
 <link rel="modulepreload" href="/tab-key.js?cb=e90d6a31">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
@@ -57,7 +57,7 @@
 <link rel="modulepreload" href="/fast/provide.js?cb=f205b95a">
 <link rel="modulepreload" href="/fast/bound.js?cb=f0f32804">
 <link rel="modulepreload" href="/fast/reverse.js?cb=826337bd">
-<link rel="modulepreload" href="/fast/discover.js?cb=5c49128c">
+<link rel="modulepreload" href="/fast/discover.js?cb=654abf30">
 <link rel="modulepreload" href="/fastbridge-http.js">
 <link rel="modulepreload" href="/fastbridge-client.js?cb=01c2b4dc">
 <link rel="modulepreload" href="/fastbridge-bl.js">
@@ -70,8 +70,7 @@
 <link rel="modulepreload" href="/sealed-request.js">
 <link rel="modulepreload" href="/fastbridge-board.js">
 <link rel="modulepreload" href="/fastbridge-board-client.js?cb=b3c3ac03">
-<link rel="modulepreload" href="/fast/want.js?cb=aef09b79">
-<link rel="modulepreload" href="/fastbridge-price.js?cb=ab195d5c">
+<link rel="modulepreload" href="/fast/want.js?cb=41285a3e">
 <link rel="modulepreload" href="/prove/invader.js">
 <!-- preload:end -->
 <style>
@@ -393,12 +392,10 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
-/* a section with six views (TAC) on the narrowest phones: the tabs sit closer, and a row that still does not fit scrolls inside itself, never the page */
-@media (max-width: 359px) { .sh-t { grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; } .sh-t::-webkit-scrollbar { display: none; } .sh-t a { padding: 6px 3px; } }
-/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. */
+/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. $TAC has six views too, and is drawn the same way. */
 @media (max-width: 640px) {
-  .sh[data-of="chains"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .sh[data-of="chains"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .sh:is([data-of="chains"], [data-of="tac"]) .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
@@ -520,7 +517,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=0feb9366" defer></script>
+<script src="/chrome.js?cb=a1a6d046" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -590,7 +587,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </main>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/fast/wire.js?cb=2fbd0498">
+<link rel="modulepreload" href="/fast/wire.js?cb=53b49052">
 <link rel="modulepreload" href="/bitcoin-taproot-wallet.js">
 <link rel="modulepreload" href="/adaptor-btc-tx.js">
 <link rel="modulepreload" href="/fastbridge-btc.js?cb=82196961">
@@ -612,7 +609,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <link rel="modulepreload" href="/burn-deposit-provenance.js">
 <link rel="modulepreload" href="/burn-deposit-assembler.js">
 <link rel="modulepreload" href="/confidential-crossout-consumer.js">
-<link rel="modulepreload" href="/fast/sweep.js?cb=713466b3">
 </template>
 <!-- warm:end -->
 
@@ -642,6 +638,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=6afa826d"></script>
+<script type="module" src="/fast/app.js?cb=32bf64b1"></script>
 </body>
 </html>

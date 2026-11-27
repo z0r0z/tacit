@@ -44,6 +44,7 @@ import { prfRegister, prfLogin, loadPrfMap, savePrfMap, clearPrfMap, isPasskeyAv
 import { bppRangeProve, bppRangeVerify } from './bulletproofs-plus.js';
 import { makeConfidentialPool } from './confidential-pool.js';
 import { loadTrackedNotes } from './tracked-notes.js';
+import { makeLotHistory, traceAsk, withHistory } from './lot-history.js';
 import { sharedTreeWorkers } from './confidential-tree-workers-shared.js';
 import { makeConfidentialPoolUx, setExternalTacHolders, forgetKeys as forgetPoolKeys } from './confidential-pool-ux.js';
 import { makeBurnDepositUx } from './burndep-ux.js';
@@ -56822,8 +56823,11 @@ function _btcMarketPrewarmLots(raws) {
 // block has not been read has no entry. A confirmed transaction's block does not change, so each is read once and kept, a few in a call:
 // the book asks again on its next refresh, nearest the market first.
 const _lotBlocks = new Map();
+// (a lot made since the reflection last looked is asked about with the bridge's own trace, one a minute at most: lot-history.js)
+let _lotHist = null;
+const _lotHistory = () => (_lotHist ||= makeLotHistory({ ask: WORKER_BASE ? traceAsk(WORKER_BASE, { network: currentNetworkName() }) : null, storage: (() => { try { return localStorage; } catch { return null; } })() }));
 async function _lotTracking(listings, { reads = 6 } = {}) {
-  const out = new Map();
+  const out = new Map(), hist = _lotHistory(), young = [];
   const set = await _trackedNotesReady(4000);
   if (!set || !Number.isInteger(set.height)) return out;
   let left = reads;
@@ -56843,8 +56847,11 @@ async function _lotTracking(listings, { reads = 6 } = {}) {
       } catch { h = undefined; }
     }
     if (h === undefined) continue;
-    out.set(id, h != null && h <= set.height ? 'untracked' : 'new');
+    const state = withHistory(h != null && h <= set.height ? 'untracked' : 'new', txid, hist);
+    if (state === 'new' && h != null) young.push({ txid, vout });
+    out.set(id, state);
   }
+  if (young.length) hist.step(young).catch(() => {});      // not waited for: the next read of the book has its answer
   return out;
 }
 function _btcMarketCtx(aid) {
@@ -62664,6 +62671,7 @@ export {
   buildAndBroadcastCBurn,
   carveExactAmount,
   scanHoldings, invalidateHoldingsCache,
+  governanceApi,      // TAC governance for pages that load tacit.js under a key (dapp/govern/): Bitcoin votes and proposals
   _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
   discoverStealthFromTxid, scanAssetForStealthReceipts,
   recordStealthCredit, getStealthCredit, loadStealthCredits, removeStealthCredit,

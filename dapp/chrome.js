@@ -66,7 +66,7 @@
   paint();
   addEventListener('storage', (e) => { if (!e.key || e.key.startsWith(OUT) || e.key.startsWith(IN) || e.key === PLANS) paint(); });
   addEventListener('focus', paint);
-  setInterval(paint, 30e3);
+  setInterval(() => { if (!document.hidden) paint(); }, 30e3);
 })();
 
 (() => {
@@ -86,7 +86,7 @@
     paint();
     onActivity(paint);
     addEventListener('focus', paint);
-    setInterval(paint, 30e3);
+    setInterval(() => { if (!document.hidden) paint(); }, 30e3);
   }).catch(() => {});
 })();
 
@@ -241,7 +241,6 @@
     // (the tabs may sit in more than one row, as Chains' six do on a phone: the pill is the current tab's own box, in its row)
     ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
     ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
-    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);      // a row that scrolls shows the current tab
     nav.classList.add('pill');
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };

@@ -6,6 +6,7 @@ import {
 } from '/evm-trade-venues.js?cb=9aac0fac';
 import { DEPLOY_OVERRIDES } from '/confidential-deployments.generated.js';
 import { buildBook, planBuy, planSell as planBtcSell, ladderLevels } from '/btc-book.js';
+import { makeLotHistory, traceAsk, withHistory, LOT_HISTORY_GAP_MS } from '/lot-history.js';
 import { decodeTape, chartBars, continuous, invert, ethLaneUsd, btcLaneUsd, candlesFromTrades, tradePrices, closeAt, volumeSince, gap, lastTradeView, ageWords, TAPE_FINE, TAPE_COARSE, TAPE_WORDS } from '/trade/tape.js?cb=7b013b52';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
@@ -819,7 +820,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=b92a534c').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=ce7d48a9').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -1071,6 +1072,9 @@ function useLevel(side, amt) {
 // Ethereum as the wallet's is. The page's own listings carry no outpoint, so the full listings are read for them once a new row appears; a
 // confirmed transaction's block does not change, so each is read from the explorer once and kept in this browser, a few in a pass.
 const LOTS_KEY = 'tacit-trade-lot-blocks-v1', LOT_READS = 6, LIVE_TTL = 600;
+// A lot made since the reflection last looked ('new') is asked about with the bridge's own trace, one a minute at most while this book is shown
+// (lot-history.js): a history the bridge cannot follow marks the lot now, and not half a day later when the reflection reaches its block.
+const lotHistory = makeLotHistory({ ask: traceAsk(API), storage: (() => { try { return localStorage; } catch { return null; } })() });
 const lots = { op: new Map(), blocks: new Map(), fresh: new Map(), live: null, fullAt: 0, state: new Map(), sig: '', busy: false, again: null };      // fresh: a transaction not in a block when last asked, and when that was
 try { for (const [t, h] of Object.entries(JSON.parse(localStorage.getItem(LOTS_KEY) || '{}'))) if (/^[0-9a-f]{64}$/.test(t) && Number.isInteger(h)) lots.blocks.set(t, h); } catch { }
 function lotKey(txid, vout) {
@@ -1088,7 +1092,7 @@ async function readLots() {
       const full = await api(`/assets/${TAC_BTC_ID}/preauth-sales?network=mainnet`);
       for (const x of full?.sales || []) {
         const txid = String(x?.asset_outpoint?.txid || '').toLowerCase(), vout = Number(x?.asset_outpoint?.vout);
-        if (x?.sale_id && /^[0-9a-f]{64}$/.test(txid) && Number.isInteger(vout) && vout >= 0) lots.op.set(`p:${x.sale_id}`, { txid, key: lotKey(txid, vout) });
+        if (x?.sale_id && /^[0-9a-f]{64}$/.test(txid) && Number.isInteger(vout) && vout >= 0) lots.op.set(`p:${x.sale_id}`, { txid, vout, key: lotKey(txid, vout) });
       }
     }
     if (!lots.live || now() - lots.live.at > LIVE_TTL) {
@@ -1111,7 +1115,13 @@ async function readLots() {
       const o = lots.op.get(a.id); if (!o) continue;
       if (lots.live.keys.has(o.key)) { state.set(a.id, 'tracked'); continue; }
       const h = lots.blocks.get(o.txid);
-      if (h != null) state.set(a.id, h <= lots.live.height ? 'untracked' : 'new'); else if (lots.fresh.has(o.txid)) state.set(a.id, 'new');
+      if (h != null) state.set(a.id, withHistory(h <= lots.live.height ? 'untracked' : 'new', o.txid, lotHistory)); else if (lots.fresh.has(o.txid)) state.set(a.id, 'new');
+    }
+    // (the slow answer, for the confirmed lots still 'new', nearest the market first; a 'no' draws the book again)
+    const young = rows.filter((a) => state.get(a.id) === 'new' && lots.blocks.has(lots.op.get(a.id)?.txid)).map((a) => lots.op.get(a.id));
+    if (young.length) {
+      lotHistory.step(young).then((v) => { if (v === 'no') readLots().catch(() => {}); }).catch(() => {});
+      clearTimeout(lots.slow); lots.slow = setTimeout(() => readLots().catch(() => {}), LOT_HISTORY_GAP_MS + 2000);      // the next one, as soon as it may be asked (readLots does nothing while the book is not shown)
     }
     if (got) { const here = new Set(rows.map((a) => lots.op.get(a.id)?.txid)); try { localStorage.setItem(LOTS_KEY, JSON.stringify(Object.fromEntries([...lots.blocks].filter(([t]) => here.has(t))))); } catch { } }
     const sig = [...state].map(([k, v]) => `${k}=${v}`).sort().join(',');
@@ -1304,7 +1314,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=eb6b31c6').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=62144198').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
