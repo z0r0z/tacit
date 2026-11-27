@@ -164,15 +164,16 @@
       ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
       ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
       ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
-    "chains": ["Chains", "Move your money: wallet ↔ private, Ethereum ↔ Tacit chain, Bitcoin ↔ Ethereum.", [
-      ["move", "Move", "/#/chains/move", "Make it private, or take it back out: pick what and where it goes. ↕ flips to withdraw."],
-      ["btc", "BTC ⇄ ETH", "/btc/", "Swap Bitcoin and ETH directly, either way: your ETH arrives private, your BTC lands in your Tacit wallet."],
-      ["bridge", "Bridge", "/#/chains/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
-      ["fast", "Fast bridge", "/fast/", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["notes", "Notes", "/tac/?v=notes#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."]]],
-    "borrow": ["Borrow", "Borrow dollars against your BTC or your TAC.", [
+    "chains": ["Chains", "Choose where your money starts and where you want it to arrive.", [
+      ["overview", "Overview", "/#/chains/overview", "Start here: compare every route by asset, destination, speed and privacy."],
+      ["move", "Private balance", "/#/chains/move", "Move between a public wallet and your private Tacit balance."],
+      ["btc", "BTC ⇄ ETH", "/btc/", "Swap Bitcoin and ETH directly. Your ETH arrives private."],
+      ["bridge", "TAC bridge", "/#/chains/bridge", "Move TAC between Bitcoin and Ethereum with the trustless standard route."],
+      ["fast", "Fast TAC", "/fast/", "Move TAC from Bitcoin in minutes through a provider for a quoted fee."],
+      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Manage, merge or split your TAC notes on Bitcoin."]]],
+    "borrow": ["Borrow", "Borrow without selling your BTC or TAC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
-      ["tac", "Against TAC", "/vault/", "Put TAC in a vault, borrow TACD (dollars) or TACE (ether). No interest, one fee."]]],
+      ["tac", "Against TAC", "/vault/", "Keep your TAC, borrow TACD or TACE. No interest; one fee when you borrow."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
@@ -237,7 +238,9 @@
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
-    ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translateX(${on.offsetLeft}px)`;
+    // (the tabs may sit in more than one row, as Chains' six do on a phone: the pill is the current tab's own box, in its row)
+    ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
+    ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
     if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = Math.max(0, on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2);      // a row that scrolls shows the current tab
     nav.classList.add('pill');
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
@@ -260,7 +263,9 @@
     folds(key);
     // the section's entry, in the header and in the bar; a page that is not a view of one keeps what the build marked
     if (a || document.querySelector('.sn > a[data-sec-on], .bn a[data-sec-on]')) for (const l of document.querySelectorAll('.sn > a, .bn a')) {
-      const on = !!a && l.getAttribute('href') === HREF[a[0] === 'menu' ? 'menu' : a[0]];
+      // (a section the phone's bar has no room for is reached through More there, so More is its entry in the bar)
+      const mine = a ? HREF[a[0] === 'menu' ? 'menu' : a[0]] : '', href = l.getAttribute('href');
+      const on = !!a && (href === mine || (href === HREF.menu && !!l.closest('.bn') && !document.querySelector(`.bn a[href="${mine}"]`)));
       if (on) { l.setAttribute('aria-current', 'page'); l.dataset.secOn = '1'; } else if (l.dataset.secOn) { l.removeAttribute('aria-current'); delete l.dataset.secOn; }
     }
     // a page that is in two sections was marked by the build as its first: come through the other, that mark goes (the header's, the menu's, and

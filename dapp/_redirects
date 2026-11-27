@@ -32,6 +32,7 @@
 /vault    /vault/    301
 /tasks    /tasks/    301
 /discord    /discord/    301
+/recover    /recover/    301
 /praxis     /praxis/     301
 /shop      /shop/      301
 /vanity    /shop/      301
@@ -45,6 +46,7 @@
 /mine/      /prove/      301
 /build    /build/    301
 /docs/chain    /docs/chain/    301
+/docs/btc    /docs/btc/    301
 /swap     /     301
 /swap/*   /     301
 /splitter  /splitter/  301

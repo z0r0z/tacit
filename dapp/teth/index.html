@@ -24,21 +24,21 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload-roots: /teth/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/teth/app.js?cb=d0cb1366">
+<link rel="modulepreload" href="/teth/app.js?cb=864d72e3">
 <link rel="modulepreload" href="/relay-route.js?cb=7a415964">
 <link rel="modulepreload" href="/private-route.js?cb=b5c16019">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/trade/chart.js?cb=c0b1d232">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/trade/connect.js?cb=41394526">
-<link rel="modulepreload" href="/walletconnect.js?cb=843803d6">
-<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
+<link rel="modulepreload" href="/trade/connect.js?cb=514272b7">
+<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
+<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
+<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
 <link rel="modulepreload" href="/trade/sheet.js?cb=d857446c">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
-<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
@@ -64,8 +64,8 @@
 <link rel="modulepreload" href="/trade/depth.js?cb=4f87419e">
 <link rel="modulepreload" href="/trade/book.js?cb=577d1f94">
 <link rel="modulepreload" href="/trade/tape.js?cb=7b013b52">
-<link rel="modulepreload" href="/teth/market.js?cb=15c6868a">
-<link rel="modulepreload" href="/btc-book.js?cb=f7962f33">
+<link rel="modulepreload" href="/teth/market.js?cb=247c29e9">
+<link rel="modulepreload" href="/btc-book.js?cb=7a684b5c">
 <!-- preload:end -->
 <!-- style:shared:begin -->
 <style>
@@ -193,6 +193,9 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (min-width: 981px) { .grid.side-info { grid-template-areas: "chart side" "depth side"; grid-template-rows: auto 1fr; } .grid.side-info .p-info { grid-area: auto; } .grid.side-info .p-depth { align-self: start; } .side .facts li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 
 .p-chart { grid-area: chart; } .p-depth { grid-area: depth; } .p-info { grid-area: info; }
+.p-depth { content-visibility: auto; contain-intrinsic-size: auto 720px; }
+.p-farm { content-visibility: auto; contain-intrinsic-size: auto 760px; }
+.p-info { content-visibility: auto; contain-intrinsic-size: auto 420px; }
 @media (max-width: 980px) { .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "ticket" "chart" "farm" "depth" "info"; } .side { display: contents; } .p-ticket { grid-area: ticket; } .p-farm { grid-area: farm; } }
 .panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
 @media (max-width: 480px) { .panel { padding: 18px 14px; } }
@@ -693,6 +696,11 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
 /* a section with six views (TAC) on the narrowest phones: the tabs sit closer, and a row that still does not fit scrolls inside itself, never the page */
 @media (max-width: 359px) { .sh-t { grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; } .sh-t::-webkit-scrollbar { display: none; } .sh-t a { padding: 6px 3px; } }
+/* Chains has several distinct routes. On a phone they are a legible 3 × 2 map, not six squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .sh[data-of="chains"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
@@ -813,7 +821,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=94b52f13" defer></script>
+<script src="/chrome.js?cb=0feb9366" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -995,6 +1003,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/teth/app.js?cb=d0cb1366"></script>
+<script type="module" src="/teth/app.js?cb=864d72e3"></script>
 </body>
 </html>

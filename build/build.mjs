@@ -190,6 +190,7 @@ const VAULT_CB_FILES = ['vault/math.js', 'vault/deployments.js', 'vault/chain.js
 const TASKS_CB_FILES = ['tasks/verify.js', 'tasks/app.js', 'tasks/index.html'];
 // dapp/discord/ is where the verification panel sends a holder: shared message/holdings helpers, then app.js, then the page.
 const DISCORD_CB_FILES = ['discord/message.js', 'discord/holdings.js', 'discord/app.js', 'discord/index.html'];
+const RECOVER_CB_FILES = ['recover/core.js', 'recover/ui.js', 'recover/app.js', 'recover/index.html'];
 // dapp/praxis/ is the Tacit Praxis ceremony's page: the receipts' check and share link, then app.js, then the page.
 const PRAXIS_CB_FILES = ['praxis/browser/core.js', 'praxis/browser/pool.js', 'praxis/browser/flow.js', 'praxis/browser/worker.js', 'praxis/browser/beat.js', 'praxis/receipt.js', 'praxis/web.js', 'praxis/app.js', 'praxis/index.html'];
 // dapp/face/ is the FACE RACE sale page: its config and drawing helpers, the catch-up recorder, then app.js, then the page.
@@ -207,7 +208,7 @@ const HELP_CB_FILES = ['help/ui.js', 'help/embed.js', 'help/app.js', 'help/index
 // dapp/nodes/ is the status page for the community nodes: the page logic, the shared document rules, then app.js and the page.
 const NODES_CB_FILES = ['nodes/ui.js', 'nodes-list.js', 'nodes/app.js', 'nodes/index.html'];
 // dapp/build/ is the page for builders and dapp/docs/ the docs pages, which share its one script: the script, then the pages.
-const BUILD_CB_FILES = ['build/app.js', 'build/index.html', 'docs/chain/index.html'];
+const BUILD_CB_FILES = ['build/app.js', 'build/index.html', 'docs/chain/index.html', 'docs/btc/index.html'];
 // dapp/assets/ lists Tacit's own assets and the farms under them: the farms' reading first, then app.js, then the page.
 const ASSETS_CB_FILES = ['assets/farms.js', 'assets/app.js', 'assets/index.html'];
 // dapp/etch/ makes an asset on Bitcoin and searches the ones that exist: its search first, then app.js, then the page (it loads /trade/btc.js, hashed with the trade page's).
@@ -243,7 +244,7 @@ const tradeAssetPage = (slug) => readFileSync(join(DAPP_DIR, TRADE_PAGE), 'utf8'
 // TAC's page, /tac/, is the front page at TAC's address: the same document and module, which draws TAC's page when its address is /tac/, so a Tacit
 // key opened on either is open on both (it is held in memory only) and moving between them loads nothing again. tac/index.html is made from
 // index.html here, differing only in the head's name for it, the swap card's preloads (the card is drawn there only when a tile opens it), a preload
-// of front/tac.js (which the module imports to draw TAC's page, under the URL it imports) and a mark on <html> that lays it out as TAC's page before
+// of front/tac.js and chain/live.js (both are imported immediately on TAC's page, under the URLs the module imports) and a mark on <html> that lays it out as TAC's page before
 // the module runs; it is made last, once index.html's tokens and pin are final, and `--verify-only` fails when it is not what this makes.
 const TAC_PAGE_DESC = 'The Tacit chain: stake TAC privately, earn from every payment and pay privately. A zk-rollup settled on Ethereum, connected to Bitcoin by proof.';
 const TAC_PAGE_SWAPS = [
@@ -255,6 +256,7 @@ const TAC_PAGE_SWAPS = [
 ];
 const TAC_PAGE_UNPRELOAD = /<link rel="modulepreload" href="\/(?:swap\/(?:card|route|aggregate|solvers|link|route-name)|trade\/(?:wallet|util|fmt)|points-note)\.js\?cb=[0-9a-f]{8}">\n/g;
 const TAC_PAGE_PRELOAD = /\bimport\('(\/front\/tac\.js\?cb=[0-9a-f]{8})'\)/g;
+const TAC_PAGE_LIVE_PRELOAD = /\bimport\('(\/chain\/live\.js\?cb=[0-9a-f]{8})'\)/g;
 function tacPageOf(text) {
   for (const [a, b] of TAC_PAGE_SWAPS) {
     if (text.split(a).length !== 2) throw new Error(`index.html has no single ${a}: update TAC_PAGE_SWAPS in build/build.mjs`);
@@ -264,10 +266,13 @@ function tacPageOf(text) {
   if (card !== 10) throw new Error(`index.html preloads ${card} of the swap card's 10 modules: update TAC_PAGE_UNPRELOAD in build/build.mjs`);
   text = text.replace(TAC_PAGE_UNPRELOAD, '');
   const tacJs = [...text.matchAll(TAC_PAGE_PRELOAD)].map((m) => m[1]);
+  const liveJs = [...text.matchAll(TAC_PAGE_LIVE_PRELOAD)].map((m) => m[1]);
   if (tacJs.length !== (existsSync(TAC_JS) ? 1 : 0)) throw new Error(`index.html imports /front/tac.js ${tacJs.length} times: update tacPageOf in build/build.mjs`);
+  if (liveJs.length !== 1) throw new Error(`index.html imports /chain/live.js ${liveJs.length} times: update tacPageOf in build/build.mjs`);
   if (tacJs.length) {
-    if (text.split('<!-- preload:end -->').length !== 2 || text.includes(`href="${tacJs[0]}"`)) throw new Error('index.html should have one <!-- preload:end --> and no preload of /front/tac.js: update tacPageOf in build/build.mjs');
-    text = text.replace('<!-- preload:end -->', `<link rel="modulepreload" href="${tacJs[0]}">\n<!-- preload:end -->`);
+    const preloads = [...tacJs, ...liveJs];
+    if (text.split('<!-- preload:end -->').length !== 2 || preloads.some((u) => text.includes(`href="${u}"`))) throw new Error('index.html should have one <!-- preload:end --> and no TAC-page-only preload: update tacPageOf in build/build.mjs');
+    text = text.replace('<!-- preload:end -->', `${preloads.map((u) => `<link rel="modulepreload" href="${u}">`).join('\n')}\n<!-- preload:end -->`);
   }
   const desc = /(<meta (?:name="description"|property="og:description") content=")[^"]*(">)/g;
   if ((text.match(desc) || []).length !== 2) throw new Error('index.html should have one description and one og:description: update tacPageOf in build/build.mjs');
@@ -447,7 +452,7 @@ function pageCacheBust(files, write) {
 // A page whose script is a file (a CSP without inline script) has a `<!-- warm:begin --><!-- warm:end -->` block instead: the same links inside an inert
 // <template>, which the script clones into the head. The root of this group may be named by the page's own modules rather than by the page.
 // Generated here so it cannot go stale; --verify-only reports a block that no longer matches.
-const PRELOAD_PAGES = ['face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
+const PRELOAD_PAGES = ['recover/index.html', 'face/index.html', 'index.html', 'pay/index.html', 'pay/eth/index.html', 'trade/index.html', 'teth/index.html', 'cbtc/index.html', 'vault/index.html', 'tasks/index.html', 'splitter/index.html', 'relay/index.html', 'etch/index.html', 'assets/index.html', 'rewards/index.html', 'bridge/index.html', 'discord/index.html', 'shop/index.html', 'fast/index.html', 'prove/index.html', 'help/index.html', 'nodes/index.html', 'farm/index.html', 'btc/index.html', 'praxis/index.html'];
 const STATIC_IMPORT = /(?:^|[\n;}])\s*(?:import|export)\s*(?:[^'"();]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
 const WARM_BLOCK = /<!-- warm:begin -->[\s\S]*?<!-- warm:end -->/;
 const HEAD_BLOCK = /<!-- preload:begin -->[\s\S]*?<!-- preload:end -->/, LATER_BLOCK = /\/\/ preload-later:begin\n[\s\S]*?\/\/ preload-later:end/, INTENT_BLOCK = /\/\/ preload-intent:begin\n[\s\S]*?\/\/ preload-intent:end/;
@@ -625,6 +630,8 @@ const PINNED_PAGES = [
   { name: 'admin/proof-market/index.html', file: join(DAPP_DIR, 'admin', 'proof-market', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
   // the gas relay's deploy page: the same shape, for an ownerless contract with no arguments
   { name: 'admin/gas-relay/index.html', file: join(DAPP_DIR, 'admin', 'gas-relay', 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY },
+  // the small redirect pages and the chain admin page: each pins its one classic inline script the same way
+  ...['swap', 'trade/cbtc', 'trade/teth', 'admin/tacit-chain'].map((dir) => ({ name: `${dir}/index.html`, file: join(DAPP_DIR, ...dir.split('/'), 'index.html'), script: INLINE_CLASSIC, ...HASH_ONLY })),
 ];
 function updatePinnedCsp(page) {
   const htmlText = readFileSync(page.file).toString('utf8');
@@ -693,7 +700,7 @@ async function main() {
     if (gotPreboot !== wantPreboot) drift.push(`classic.html preboot.js ?cb=${gotPreboot} but sha256(dapp/preboot.js)=${wantPreboot}`);
     if (gotSw !== wantSw) drift.push(`sw.js CACHE_VERSION suffix ${gotSw} but sha256(vendor‖prf-wallet)=${wantSw}`);
     drift.push(...siteChrome(false), ...frontSheets(false), ...pageCacheBust(SATS_CB_FILES, false), ...pageCacheBust(REWARDS_CB_FILES, false), ...pageCacheBust(FARM_CB_FILES, false), ...pageCacheBust(LARGE_POOL_CB_FILES, false), ...pageCacheBust(BRIDGE_CB_FILES, false), ...pageCacheBust(WELD_CB_FILES, false), ...pageCacheBust(TAC_CB_FILES, false), ...btcMarketCss(false), ...tethPageStyle(false), ...pageCacheBust(TRADE_CB_FILES, false), ...tradeAssetPages(false), ...pageCacheBust(VAULT_CB_FILES, false), ...pageCacheBust(TASKS_CB_FILES, false), ...pageCacheBust(DISCORD_CB_FILES, false), ...pageCacheBust(PRAXIS_CB_FILES, false), ...pageCacheBust(SHOP_CB_FILES, false), ...pageCacheBust(FACE_CB_FILES, false), ...pageCacheBust(FAST_CB_FILES, false), ...pageCacheBust(CHAIN_CB_FILES, false), ...pageCacheBust(PROVE_CB_FILES, false), ...pageCacheBust(HELP_CB_FILES, false), ...pageCacheBust(NODES_CB_FILES, false), ...pageCacheBust(BUILD_CB_FILES, false), ...pageCacheBust(SWAP_CB_FILES, false), ...pageCacheBust(BTC_CB_FILES, false), ...pageCacheBust(ETCH_CB_FILES, false), ...pageCacheBust(ASSETS_CB_FILES, false), ...pageCacheBust(SPLITTER_CB_FILES, false), ...pageCacheBust(RELAY_CB_FILES, false), ...pageCacheBust(PAY_CB_FILES, false));
-    drift.push(...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false));
+    drift.push(...pageCacheBust(RECOVER_CB_FILES, false), ...pageImportMaps(false), ...pagePreloads(false), ...pageCacheBust(HARNESS_CB_FILES, false), ...tacPage(false), ...spxPage(false));
     if (drift.length) {
       console.error('✗ cache-bust tokens or preload links are stale — run `npm run build` and commit the result:');
       for (const d of drift) console.error(`    ${d}`);
@@ -739,6 +746,7 @@ async function main() {
     console.log(`• vault page cache-bust: ${vaultDrift.length ? `${vaultDrift.length} token(s) updated` : 'unchanged'}`);
     const tasksDrift = pageCacheBust(TASKS_CB_FILES, true);
     const discordDrift = pageCacheBust(DISCORD_CB_FILES, true);
+    const recoverDrift = pageCacheBust(RECOVER_CB_FILES, true);
     const praxisDrift = pageCacheBust(PRAXIS_CB_FILES, true);
     console.log(`• praxis page cache-bust: ${praxisDrift.length ? `${praxisDrift.length} token(s) updated` : 'unchanged'}`);
     const shopDrift = pageCacheBust(SHOP_CB_FILES, true);
@@ -755,6 +763,7 @@ async function main() {
     console.log(`• fast page cache-bust: ${fastDrift.length ? `${fastDrift.length} token(s) updated` : 'unchanged'}`);
     console.log(`• chain page cache-bust: ${chainDrift.length ? `${chainDrift.length} token(s) updated` : 'unchanged'}`);
     console.log(`• discord page cache-bust: ${discordDrift.length ? `${discordDrift.length} token(s) updated` : 'unchanged'}`);
+    console.log(`• recover page cache-bust: ${recoverDrift.length ? `${recoverDrift.length} token(s) updated` : 'unchanged'}`);
     console.log(`• shop page cache-bust: ${shopDrift.length ? `${shopDrift.length} token(s) updated` : 'unchanged'}`);
     console.log(`• tasks page cache-bust: ${tasksDrift.length ? `${tasksDrift.length} token(s) updated` : 'unchanged'}`);
     const buildDrift = pageCacheBust(BUILD_CB_FILES, true);
