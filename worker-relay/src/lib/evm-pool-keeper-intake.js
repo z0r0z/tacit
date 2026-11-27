@@ -31,7 +31,7 @@ const ZERO32 = '0x' + '0'.repeat(64);
 const PREFIX = '/evm-pool/keeper';
 
 export class IntakeError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, retryAfter) { super(message); this.status = status; if (retryAfter) this.retryAfter = retryAfter; }
 }
 const bad = (m) => new IntakeError(400, m);
 
@@ -241,7 +241,7 @@ export function hintArgs(j) {
 export function makeRateLimiter({ perMin = 20, burst = 10, maxClients = 10_000, now = () => Date.now() } = {}) {
   const buckets = new Map();
   const fill = (b, t) => { b.tokens = Math.min(burst, b.tokens + ((t - b.at) * perMin) / 60_000); b.at = t; };
-  return (key) => {
+  const check = (key) => {
     const t = now();
     let b = buckets.get(key);
     if (!b) {
@@ -255,6 +255,13 @@ export function makeRateLimiter({ perMin = 20, burst = 10, maxClients = 10_000, 
     b.tokens -= 1;
     return true;
   };
+  // Whole seconds until this client has a token again, so a 429 can say how long to wait.
+  check.retryAfter = (key) => {
+    const b = buckets.get(key);
+    if (!b) return 1;
+    return Math.max(1, Math.ceil(((1 - b.tokens) * 60_000) / perMin / 1000));
+  };
+  return check;
 }
 
 // An IPv6 client is keyed by its /64, which one subscriber holds in full and could otherwise rotate through.
@@ -298,7 +305,7 @@ export function createIntakeHandler({
   store, chain, zk, assetField, cfg, now = () => Math.floor(Date.now() / 1000), log = () => {}, isReady = () => true,
   revertName = defaultRevertName, leafSync = null, pipeline = null,
 }) {
-  const limited = makeRateLimiter({ perMin: cfg.ratePerMin, burst: Math.max(1, Math.min(10, cfg.ratePerMin)) });
+  const limited = makeRateLimiter({ perMin: cfg.ratePerMin, burst: Math.max(1, Math.min(30, cfg.ratePerMin)) });
   // Reads a wallet makes around every spend (head, quote, events) have their own, larger allowance.
   const readLimited = makeRateLimiter({ perMin: cfg.ratePerMin * 6, burst: Math.max(1, Math.min(30, cfg.ratePerMin * 3)) });
   // /head is cached for a second, and until the queue changes, so many wallets polling it cost a few reads.
@@ -504,11 +511,13 @@ export function createIntakeHandler({
     return { txHash: hash };
   }
 
+  const tooFast = (l, req) => new IntakeError(429, 'rate limited: too many requests from this address, wait and ask again (a batch of spends should be paced)', l.retryAfter(clientKey(req)));
+
   return async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname.replace(/\/$/, '');
-    const send = (code, body) => {
-      res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': '10' } : {}) });
+    const send = (code, body, retryAfter) => {
+      res.writeHead(code, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': String(retryAfter || 10) } : {}) });
       res.end(JSON.stringify(body));
     };
     if (req.method === 'OPTIONS') {
@@ -526,29 +535,29 @@ export function createIntakeHandler({
       }
       if (p === `${PREFIX}/events` && req.method === 'GET') {
         if (!leafSync) return send(404, { error: 'no event feed' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const from = url.searchParams.get('from') ?? '0';
         if (!/^\d{1,12}$/.test(from)) throw bad('from must be a block number');
         const { events, through } = leafSync.eventsFrom(Number(from), EVENTS_PAGE);
         return send(200, { chainId: chain.chainId, pool: chain.pool, router: chain.router, from: Number(from), through, events });
       }
       if (p === `${PREFIX}/head` && req.method === 'GET') {
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         return send(200, { chainId: chain.chainId, pool: chain.pool, ...(await headNow()) });
       }
       if (p === `${PREFIX}/quote` && req.method === 'GET') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         return send(200, await quote(url.searchParams.get('gas')));
       }
       if (p === `${PREFIX}/reserve` && req.method === 'POST') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await reserve(await readJson(req, cfg.maxBody), clientKey(req)));
       }
       if (p === `${PREFIX}/cancel` && req.method === 'POST') {
         if (!pipeline) return send(404, { error: 'this keeper does not queue' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const b = obj(await readJson(req, cfg.maxBody), 'body');
         if (typeof b.reservation !== 'string' || !/^[0-9a-f]{24}$/.test(b.reservation)) throw bad('reservation must be a reservation id');
         await pipeline.cancel(b.reservation);
@@ -556,15 +565,15 @@ export function createIntakeHandler({
       }
       if (p === `${PREFIX}/relay` && req.method === 'POST') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await relay(await readJson(req, cfg.maxBody)));
       }
       if (p === `${PREFIX}/receive` && req.method === 'POST') {
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await accept('receive', await readJson(req, cfg.maxBody)));
       }
       if ((p === `${PREFIX}/deposit` || p === `${PREFIX}/wrap`) && req.method === 'POST') {
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         const body = await readJson(req, cfg.maxBody);
         return send(200, await accept(p.endsWith('/deposit') ? 'deposit' : 'wrap', body));
       }
@@ -577,7 +586,7 @@ export function createIntakeHandler({
       if (e instanceof IntakeError) {
         // A refused relay says why in the log (no address or IP), so a refusal a wallet reports can be traced.
         if (/\/relay$/.test(p) && e.status !== 429) log(`relay refused ${e.status}: ${e.message}${e.needFee ? ` (needs ${e.needFee})` : ''}`);
-        return send(e.status, { error: e.message, ...(e.stale ? { stale: true } : {}), ...(e.needFee ? { needFee: e.needFee } : {}) });
+        return send(e.status, { error: e.message, ...(e.stale ? { stale: true } : {}), ...(e.needFee ? { needFee: e.needFee } : {}) }, e.retryAfter);
       }
       log(`intake error: ${safeErr(e)}`);
       return send(500, { error: 'internal error' });

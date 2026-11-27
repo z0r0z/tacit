@@ -129,7 +129,7 @@ export function loadKeeperConfig(env = process.env) {
     maxPending: int(env, 'EVM_POOL_KEEPER_MAX_PENDING', 5000),
     minDeadlineSecs: int(env, 'EVM_POOL_KEEPER_MIN_DEADLINE_SECS', 600),
     maxDeadlineSecs: int(env, 'EVM_POOL_KEEPER_MAX_DEADLINE_SECS', 30 * 86400),
-    ratePerMin: int(env, 'EVM_POOL_KEEPER_RATE_PER_MIN', 20),
+    ratePerMin: int(env, 'EVM_POOL_KEEPER_RATE_PER_MIN', 60),
 
     wasm: str(env, 'EVM_POOL_WASM', BUILD + 'transact_js/transact.wasm'),
     zkey: str(env, 'EVM_POOL_ZKEY', BUILD + 'transact_dev_final.zkey'),
