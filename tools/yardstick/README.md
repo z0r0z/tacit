@@ -39,3 +39,17 @@ Models run with their experts in system RAM and attention on the GPU (about 3.4 
 - **The solved items change from run to run.** An earlier 30-turn run (with the broken repeat guard) solved 2 of the first 8 items, a partly different pair. So a few draws per item should beat one; two more draws on each of the 14 are being run to measure that. Qwen3-Coder-Next and the 4B have not been re-run under the fixed setup.
 
 The number to watch is the share of attempts that pass the hidden tests (`pass@1`) and the share that pass in any of several attempts (`pass@k`): because a pass is mechanical, a community running many attempts in idle time turns a modest pass@1 into candidate changes for a person to review (see `tools/pr-agent`).
+
+## Reviews: can the agent find a bug in the commit that introduced it? (2026-11-28)
+
+`review-bench.mjs` takes the validated fixes, finds the commit that introduced each bug (blame the lines the fix changed; the commit owning most of them), and runs the agent's `/review` on that commit. A hit is a finding within 3 lines of a line the fix touched. Finding the introducing commits needs the full history (do it with `--precompute` on a full clone: on a blobless clone `git blame` fetched every old version of one file over the network for more than ten minutes), then the reviews run anywhere with `--intro`.
+
+Qwen3.6-35B-A3B, one draw per commit, commits touching at most 8 files and 400 lines (26 of 53 fixes qualified; 24 were run):
+
+| version | reviews | hit | right file | findings per review | findings that are hits |
+|---|---|---|---|---|---|
+| inline style (default now), dev + sealed | 24 | 8 (33%) | 20 | 3.8 | 8 of 91 (9%) |
+| the same plus a strict second look at each finding | 24 | 4 (17%) | 14 | 2.1 | 2 of 50 (4%); 12 rejected, 1 of them a hit |
+| explore style (the first version, whole diff), first 7 | 7 | 0 | – | 0.4 | – |
+
+What it taught: (9) a page of a diff larger than the cap on a tool result was cut without the note on where the next page starts, and the model asked for the same page 21 times; (10) a small model free to read code reads until its turns ran out and records nothing, while with the diff in the prompt, line numbers on it and no way to read, it records findings; (11) a second look by the same model did not separate real findings from false ones (it rejected hits at about the rate it rejected everything); (12) run-to-run differences are large at n = 24, so a change of a few hits is not a result. Rows: `results/review-inline-2026-11-28.jsonl`, `results/review-inline-verified-2026-11-28.jsonl`.
