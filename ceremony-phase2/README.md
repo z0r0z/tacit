@@ -72,6 +72,33 @@ Leave it running. It:
 Names and handles are self-declared: the coordinator does not check them. Your attestation (see
 [attestations/](attestations/)) is what ties a contribution to you.
 
+### Community lane
+
+A wallet that holds TAC, a .wei name or zOrgz can ask for a reserved turn, as on the ceremony's page. Add the wallet's
+address:
+
+```sh
+./tacit-ceremony contribute --coordinator <coordinator URL> --name "<your name>" --community-address 0x...
+```
+
+Once you hold a place, the tool prints a short message bound to that place and asks for your wallet's signature of it (an
+EIP-191 `personal_sign`). The signature proves you hold the wallet; it cannot move funds and is good only for that place.
+Sign it with a wallet that keeps its key off the command line, for example Foundry with a keystore or a hardware wallet:
+
+```sh
+cast wallet sign --account <keystore name> '<the message>'
+```
+
+and paste the signature. To sign without pasting, give `--community-sign-cmd '<command>'`: the command gets the message on
+stdin and as `$CEREMONY_COMMUNITY_MESSAGE` and prints the signature (for example
+`--community-sign-cmd 'cast wallet sign --account me "$CEREMONY_COMMUNITY_MESSAGE"'`). The tool never takes a private key.
+
+The proof runs while you wait. If your turn arrives first, or the proof is refused (a wallet that holds nothing, a
+mistyped signature three times), you simply stay in the ordinary line. The check is made by the ceremony's proxy
+(`--community-proxy`, default `https://tacit-praxis-ceremony.onrender.com`), which tells the coordinator; the tool only
+signs a message of that exact shape. It is for people: a prover-pool machine (`--lane pool`) cannot use it. `upload`
+takes the same flags.
+
 ### Windows (PowerShell)
 
 Install Go from <https://go.dev/dl/> and Git from <https://git-scm.com/download/win>, then:
