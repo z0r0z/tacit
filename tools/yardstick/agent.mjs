@@ -138,8 +138,15 @@ function taskText(item) {
 }
 
 // ---- the brain ----------------------------------------------------------------------------------------------------
+// A model that wrote a tool call with invalid JSON (llama-server answers 500 'Failed to parse tool call arguments') writes it again from the same seed: a retry is a different draw.
 async function chat(messages, seed) {
-  const body = { model: 'yardstick', messages, tools: TOOL_SPECS, tool_choice: 'auto', temperature: TEMP, top_p: 0.95, max_tokens: MAX_TOK, seed, stream: false,
+  for (let a = 0; ; a++) {
+    try { return await chatOnce(messages, seed + 7919 * a, Math.min(1, TEMP + 0.2 * a)); }
+    catch (e) { if (a >= 3 || !/tool call arguments|failed to parse tool call/i.test(String(e.message))) throw e; }
+  }
+}
+async function chatOnce(messages, seed, temp) {
+  const body = { model: 'yardstick', messages, tools: TOOL_SPECS, tool_choice: 'auto', temperature: temp, top_p: 0.95, max_tokens: MAX_TOK, seed, stream: false,
     chat_template_kwargs: { enable_thinking: THINK }, parallel_tool_calls: false };
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 15 * 60000);
   try {
