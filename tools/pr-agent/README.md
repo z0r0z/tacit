@@ -49,6 +49,21 @@ What only a person can do:
 
 Turn it off: unset `IMPROVE_USER_IDS`/`IMPROVE_ROLE_IDS` (Discord), set `PR_AGENT_ON` to anything else (the daily pass), or unset `AGENT_SECRET` (the model endpoint).
 
+## What running it earns
+
+The point is that the prover pool shares the work, so running it earns points, through the same ledger and the same points feed as the rest of the help desk's work (`/helpdesk/credits`: the per-address daily cap and the daily budget there apply to agent points as well). How it is allocated is built to be hard to farm:
+
+- **A turn pays nothing by itself.** A junk reply that looks valid is cheap to fake, so a turn earns no points.
+- **An attempt pays by its outcome.** When a run ends, the runner tells the gateway (`POST /agent/outcome`, real runs only, never a dry run). A pool is split among the machines that served that attempt's turns, **in proportion to turns served out of all turns** (so a machine that serves one turn of an attempt someone else mostly did gets one turn's share, not the pool): a draft PR that passed every check 40 points, a suggestion 4, "nothing found" 1, an error or "no node could answer" nothing.
+- **Only a proven machine is paid.** A machine that takes agent work is first given a synthetic turn with one right answer (a named tool call on a named file) and is tested again every 25 turns and once a day. One that fails earns a strike (three pause it for an hour) and is never handed real work until it passes; a proof older than a day stops counting. These turns pay nothing themselves.
+- **Capped three ways:** a daily budget for the whole job, at most 60 points to one address a day, and the existing per-client (IP) day cap.
+- **The house node answers and is not paid** (`AGENT_HOUSE`), so the pool's points go to the community.
+- **A human label is the next layer** (not built): a reviewer marking a bot PR or suggestion Useful would add a bonus to the machines behind it.
+
+Everything is **off until `POINTS_AGENT_DAILY` is set** on the gateway (the most the agent job pays in a UTC day, in points; 100 points is 1 TAC at the pool's current rate). Settings: `POINTS_AGENT_DAILY` (default 0), `POINTS_AGENT_PR` (40), `POINTS_AGENT_SUGGESTION` (4), `POINTS_AGENT_NOTHING` (1), `POINTS_AGENT_MAX_ADDR_DAY` (60), `AGENT_HOUSE` (addresses, comma-separated). `GET /helpdesk/stats` (local only) shows `agentPay`: the budget, what has been paid today, and how many machines are proven. Choosing the daily number is a money decision: it is paid from the same pool as the rest of the help desk's points.
+
+Smaller machines are not left out: the 4B machines already earn points for the review work (scouting snippets, judging findings), which is the other half of the same loop.
+
 ## Reading how it is doing
 
 `GET /nudger/labels` (Bearer `NUDGER_SECRET`) now has an `agent` block next to the totals: how many reports the bot posted and how many were marked Useful / Noise / Already known. Every report has those buttons. That is the measure of whether it earns its keep, and what should decide whether to loosen or tighten the checks. Every run keeps its conversation, patch and result as a workflow artifact for 30 days.

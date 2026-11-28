@@ -33,10 +33,12 @@ const NEWTEST_WEAK = "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0
 
 // the scripted model + the endpoints around it: /agent/chat (a script of tool calls), /agent/status, and /pr-agent/report (collects what is posted)
 let script = [], nodes = 1; const requests = [], reports = [];
+const outcomes = [];   // what the runner told the gateway about how attempts ended (POST /agent/outcome)
 let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
 const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
   const json = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url === '/agent/status') return json({ ok: true, nodes, queued: 0, models: ['qwen3.6-35b-a3b'] });
+  if (req.url === '/agent/outcome') { outcomes.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true, credited: 0 }); }
   if (req.url === '/pr-agent/report') { reports.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true }); }
   if (req.url === '/agent/chat' && (flaky > 0 || okCalls >= failAfter)) { if (flaky > 0) flaky--; res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><head><title>502</title></head><body>bad gateway</body></html>'); }
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
@@ -195,6 +197,15 @@ try {
   check('the prompt says what a real test must do: import the real code, not copy its logic', /import the real module and call the real code/.test(SYSTEM));
   check('it asks for a test on every behavior change, an extracted function when the code cannot be imported, the awkward inputs, and an honest SUGGEST when no real test is possible',
     /Every change to behavior needs a test/.test(SYSTEM) && /move just that logic into a small exported function/.test(SYSTEM) && /not a number, negative, very large/.test(SYSTEM) && /call finish with "SUGGEST: "/.test(SYSTEM));
+  // the gateway is told how a REAL attempt ended (it pays the machines that served the turns by that); a dry run and an attempt that was never served are not reported
+  check('only the two real runs earlier (the report and the real delivery) were reported to the gateway: a suggestion and a PR, as the same attempt ids, with the bearer token',
+    outcomes.length === 2 && outcomes[0].body.status === 'suggestion' && outcomes[1].body.status === 'pr' && outcomes.every((o) => o.auth === 'Bearer secret-for-the-test' && /^r-/.test(o.body.attempt)) && outcomes[1].body.attempt === 'r-deliver1', JSON.stringify(outcomes.map((o) => o.body)));
+  { const root = mkRepo(); nodes = 0; const before = outcomes.length; script = [...FIX];
+    const r = await cli(root, req(), ['--deliver', 'none']); nodes = 1;
+    check('an attempt the gateway could not serve (no node) is not reported as an outcome', r.result?.status === 'unavailable' && outcomes.length === before); }
+  { const root = mkRepo(); const before = outcomes.length; script = [call('finish', { summary: 'NOTHING: looked' })];
+    await cli(root, req('nothing to see here at all'), ['--deliver', 'none']);
+    check('a real run that found nothing is reported (the machines did the work), with the status nothing', outcomes.length === before + 1 && outcomes.at(-1).body.status === 'nothing'); }
   // units
   check('defang breaks @mentions and #refs', defang('hi @bob see #12') === 'hi @​bob see #​12');
   check('a title is one short line without the SUGGEST/NOTHING prefix', prTitle('SUGGEST: trim the name\nplease') === 'trim the name please' && prTitle('x') === 'small fix' && prTitle('a'.repeat(200)).length <= 72);

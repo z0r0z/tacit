@@ -188,7 +188,7 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
   while (rec.turns < L.turns) {
     if (Date.now() - t0 > L.wallMs) { rec.finish = 'wall'; break; }
     let res;
-    try { res = await chat(model, { model: 'swarm', messages, tools: TOOL_SPECS, tool_choice: 'auto', temperature: L.temperature, top_p: 0.95, max_tokens: L.maxTokens, seed: rec.turns + 1, stream: false, chat_template_kwargs: { enable_thinking: false }, parallel_tool_calls: false }, AbortSignal.timeout(25 * 60000)); }
+    try { res = await chat(model, { model: 'swarm', messages, tools: TOOL_SPECS, tool_choice: 'auto', temperature: L.temperature, top_p: 0.95, max_tokens: L.maxTokens, seed: rec.turns + 1, stream: false, chat_template_kwargs: { enable_thinking: false }, parallel_tool_calls: false, attempt: task.id }, AbortSignal.timeout(25 * 60000)); }   // attempt: the gateway uses it to say which machines served this run's turns
     catch (e) { rec.finish = 'error'; rec.error = String(e.message).slice(0, 200); break; }
     rec.turns++;
     const u = res.usage || {}; rec.promptTokens += u.prompt_tokens ?? 0; rec.genTokens += u.completion_tokens ?? 0;
