@@ -6,7 +6,7 @@
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here.
      The tacit chain's leader origin (TACIT_CHAIN_PAGE.leader in the module) is put in connect-src by tools/tacit-chain-golive.mjs. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-NhalRkHH2WaOwTd1CdD3dTwwipBFXoyAee86WBFXcdU=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://fast.tacit.finance https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-7rNC4C+cMIUhq2mhVezJAPXZoEvI4Mm2KNJbj2uR9Xg=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://fast.tacit.finance https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
@@ -81,7 +81,7 @@
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
-<link rel="modulepreload" href="/swap/card.js?cb=f6666b9d">
+<link rel="modulepreload" href="/swap/card.js?cb=77d4b749">
 <link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -608,6 +608,12 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
 .hero .hx-q, .hx-q { min-height: 18px; max-width: none; margin: 10px 2px 0; font-size: 12px; line-height: 1.55; color: var(--mute); }
 /* the Swap tab: the swap page's card (swap/card.js, swap/card.css), its height kept while it loads */
 .hx-swap:empty { min-height: 466px; }
+/* the card opened on the Bitcoin and ETH swap (hxPromoStart): it is as tall as that swap ends up from the first paint, so the page under it does not move while the lane loads
+   and fills in. The mark is taken off <html> once it has, or at the visitor's first press. */
+html[data-hx-first="lane"] .hx { min-height: 685px; }
+@media (max-width: 640px) { html[data-hx-first="lane"] .hx { min-height: 679px; } }
+@media (max-width: 400px) { html[data-hx-first="lane"] .hx { min-height: 697px; } }
+@media (max-width: 332px) { html[data-hx-first="lane"] .hx { min-height: 716px; } }
 /* Earn's own positions: a row each, its pair (in a ring while farming), what it is worth and has earned, and its presses */
 .hx-pos { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--hair); }
 .hx-pos .rows-h { display: flex; justify-content: space-between; margin: 0 2px 6px; font-size: 12px; color: var(--mute); }
@@ -17127,8 +17133,37 @@ function hxSizesView() {
 const hxNb = (t) => String(t ?? '').replace(/ · /g, '\u00a0· ');
 const HX_MEM = 'tacit-hx-card-v1', HX_AMT = 'tacit-hx-amt-v1';
 const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
+// What the landing shows first, while it is what the site is telling people about: the Bitcoin and ETH swap. A visitor who came to the plain
+// address with the card on its swap side (Shield, Swap or Withdraw: a newcomer's, or what they last used) has the card on that swap from
+// the first paint. It opens there before the boards have said a provider is online, so that nothing moves a few seconds into the visit; the
+// boards are read at once, and with no provider the card goes back to what it would have been. It is shown, not kept: it is no part of what
+// the card remembers and the address stays plain. It stops for good in this browser once the visitor chooses something else here (another
+// tab, or the card taken off the lane).
+const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
+const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && HX.tab === 'swap' && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
+function hxPromoStart() {
+  if (!hxPromoOk()) return;
+  SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
+  HX.tab = 'swap'; HX.flow = null; SWC.ask = new URLSearchParams(HX_PROMO);
+  // the card holds the lane's height until the lane has filled in (styles: data-hx-first), so nothing under it moves. A press lets it go. With no provider online the card
+  // goes back to what it would have been inside that height, and keeps it until a press: a gap under the card is better than the page jumping a few seconds in.
+  const root = document.documentElement, free = () => { clearInterval(iv); delete root.dataset.hxFirst; };
+  root.dataset.hxFirst = 'lane'; SWC.promoFree = free;
+  const t0 = Date.now(), iv = setInterval(() => { const a = $('#hx-swap #atomic'); if ((a && !a.hidden && a.offsetHeight >= 510) || SWC.promo === 'off' || (SWC.promo === 'shown' && Date.now() - t0 > 15e3)) free(); }, 250);
+  for (const ev of ['pointerdown', 'keydown']) $('#hx')?.addEventListener(ev, free, { once: true, capture: true });
+}
+// the boards have answered: with no provider online the card is what the visitor would have had (unless they are already using it)
+function hxPromoBack() {
+  if (SWC.promo !== 'shown') return;
+  const was = SWC.promoWas; SWC.promo = null;
+  if (!was || SWC.touched || SWC.card?.busy) return;
+  HX.tab = was.tab; HX.flow = was.flow; HX.q = null; SWC.ask = HX.flow ? null : new URLSearchParams(HX.swq);
+  paintHx();
+}
+// the visitor chose something else (pressed another tab, or took the card off the lane): the promo is over in this browser, and from here the card remembers as it always has
+function hxPromoOff() { if (SWC.promo !== 'shown') return; SWC.promo = 'off'; SWC.promoFree?.(); store.set(HX_PROMO_OFF, 1); }
 function hxRemember() {
-  if (!HX.recalled) return;
+  if (!HX.recalled || SWC.promo === 'shown') return;
   const was = HX.placeAuto || HX;
   try { localStorage.setItem(HX_MEM, JSON.stringify({ tab: HX.tab, flow: HX.flow, sf: was.sf, sd: was.sd, swq: HX.swq, ern: was.ern, br: was.br, bm: HX.bm, bs: HX.bsrc, bwr: HX.bwr, send: HX.send, sendPick: !!HX.sendPick })); } catch { }
   hxUrl();
@@ -17238,7 +17273,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=f6666b9d').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=77d4b749').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -17307,7 +17342,7 @@ function hxLeadPaint() {
   else if (hk === 'shield' && /^w?tac>/.test(mk || '')) t = 'TAC: the DeFi pool to trade and farm, or the Tacit chain to stake and pay.';
   else if (hk === 'shield') t = br ? 'From Bitcoin into the private pool.' : 'Into the pool. Then swap, send, earn.';
   else if (hk === 'withdraw') t = br ? 'Out of the pool to Bitcoin.' : 'Out of the pool to any address.';
-  else if (hk === 'swap') t = SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Pick Private to hide it.';
+  else if (hk === 'swap') t = SWC.card?.atomic ? 'Bitcoin and ETH, swapped directly, either way.' : SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Pick Private to hide it.';
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';
   else t = HX.tab === 'borrow' ? 'Lock BTC or deposit TAC, then borrow.' : 'Between Bitcoin and Ethereum, both ways.';
@@ -17333,7 +17368,8 @@ function hxSwap() {
               if (have != null && have < need) throw Object.assign(new Error(`It is sent from ${your()}, which pays the network fee, about ${gasEth(need)} ETH. It holds ${gasEth(have)}. Add a little ETH there, then press again.`), { said: true });
               const d = await devProver({ fresh: true }).catch(() => null); if (!d) return false; d.allowLive?.(true); const r = (await getUx()).relay; r.useProver?.(d.prove); r.useSealer?.(null); return true; },
             off: async () => { LOCAL.prover?.allowLive?.(false); (await getUx()).relay.useProver?.(null); spApply(); } } },
-        onChange: () => { hxLeadPaint(); if (SWC.auto || SWC.card?.flow) return; const p = SWC.card.params(), amt = p.get('amt') || ''; p.delete('amt'); HX.swq = p.toString(); hxRemember(); try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: 'swap', amt })); } catch { } },
+        atomicFirst: SWC.promo === 'shown', onAtomic: (yes) => { SWC.promoKnown = true; if (!yes) hxPromoBack(); },
+        onChange: () => { hxLeadPaint(); if (SWC.promo === 'shown') { if (SWC.card?.atomic) SWC.promoOpen = true; else if (SWC.promoOpen && SWC.touched && !SWC.card?.busy) hxPromoOff(); }      /* (off the lane once it had opened, by the visitor's own press: their choice. The card leaving it by itself, with no provider online, is not) */ if (SWC.auto || SWC.card?.flow) return; const p = SWC.card.params(), amt = p.get('amt') || ''; p.delete('amt'); HX.swq = p.toString(); hxRemember(); try { sessionStorage.setItem(HX_AMT, JSON.stringify({ sig: 'swap', amt })); } catch { } },
         pace: (k) => swcBar(k),
         onDone: () => { HXW.clear(); HXWB.at = 0; hxBalPaint(); if (S.key) scanPrivate(true).catch(() => {}); dashSoon(); },
         onIdle: () => { if (SWC.el?.isConnected) { swcFlow(); swcAsk(); hxLeadPaint(); } },
@@ -17341,6 +17377,8 @@ function hxSwap() {
         farmIt: (wei) => hxPreset('earn:wtac:public', wei ? plain(wei / E10, 8) : '', true),
         today: lbToday,
       });
+      // (the boards are read at once, and given four seconds: the tile waits on no answer for longer than that, and is then the one it would have been)
+      if (SWC.promo === 'shown') { SWC.card.probeAtomic?.(); setTimeout(() => { if (SWC.promo === 'shown' && !SWC.promoKnown) { SWC.card?.atomicUnguess?.(); hxPromoBack(); } }, 4000); }
       if (!SWC.ask && !HX.flow) {
         SWC.ask = new URLSearchParams(HX.swq);
         try { const a = JSON.parse(sessionStorage.getItem(HX_AMT) || 'null'); if (a?.sig === 'swap' && /^\d{1,12}(\.\d{1,18})?$/.test(a.amt)) SWC.ask.set('amt', a.amt); } catch { }
@@ -17474,6 +17512,7 @@ function paintHx() {
     if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
     if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
     if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
+    if (hxTabKey() !== k) hxPromoOff();
     if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
     if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); };
   for (const b of $$('[data-hxm]', el)) b.onclick = () => pickTab(b.dataset.hxm);
@@ -17913,6 +17952,7 @@ function hxSync() {
 }
 hxRecall();
 hxAskFromUrl();
+hxPromoStart();
 paintHx();
 paintHints();
 if (!TACP.on) refreshTape();

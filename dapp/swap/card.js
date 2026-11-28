@@ -2873,6 +2873,7 @@ function setFlow(f) {
   if (f === FLOW) return;
   setFlowNow(f);
   if (!f) return;
+  if (S.atomic) setAtomic(false);      // Shield and Withdraw are never the Bitcoin and ETH lane: left open, it stayed on show under their heading
   if ((f === 'shield' && atOf('pay') !== 'wallet') || !flowFit()) { load(new URLSearchParams(FLOW_PAIR[f])); return; }
   S.amt = fitAmt(S.amt);
   S.q = null; S.mq = null; changed(); paint(); requote(true);
@@ -2895,7 +2896,7 @@ function setBtc(on) {
 }
 // The Bitcoin and Ethereum lane (swap/atomic.js): BTC for ETH and back, swapped with a provider. Its switch stays hidden until the boards show a provider of the pair
 // (swap/atomic-probe.js, read once when the card is idle and kept), so a page with none is the page it was. A link that names BTC and ETH opens it once it is there.
-const ATOM = { avail: false, done: false, probing: null, ask: null, waitP: null };
+const ATOM = { avail: false, done: false, probing: null, ask: null, waitP: null, guess: false };      // guess: the host opened on the lane before the boards were read (H.atomicFirst)
 let atomic = null, atomicP = null;
 function atomicAsk(p) {
   const f = String(p.get('from') || '').toUpperCase(), t = String(p.get('to') || '').toUpperCase(), a = p.get('amt') || '';
@@ -2912,10 +2913,8 @@ function atomicParams() {
 function paintAtomic() {
   const mode = $('.mode'), after = $('#btc');
   if (!ATOM.avail || !mode || !after) return;
-  if (!$('#atomic')) {
-    mode.insertAdjacentHTML('beforeend', '<button type="button" role="radio" data-mode="atomic" aria-checked="false" aria-label="Bitcoin and Ethereum" title="Bitcoin and Ethereum"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>');
-    after.insertAdjacentHTML('afterend', '<div id="atomic" hidden></div>');
-  }
+  if (!$('.mode [data-mode="atomic"]')) mode.insertAdjacentHTML('beforeend', '<button type="button" role="radio" data-mode="atomic" aria-checked="false" aria-label="Bitcoin and Ethereum" title="Bitcoin and Ethereum"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>');
+  if (!$('#atomic')) after.insertAdjacentHTML('afterend', '<div id="atomic" hidden></div>');
   ROOT.classList.add('ab');
   paintMode();
 }
@@ -2942,6 +2941,15 @@ function enterAtomic(ax) {
   ATOM.ask = ax;
   if (S.atomic) { atomic?.set(ax); ATOM.ask = null; changed(); } else setAtomic(true);
 }
+// Opened on the lane on the host's word (H.atomicFirst), and no provider of it is online, or the boards have not said in the time the host gives them: the lane and
+// its switch go, and the card is the one it would have been. Boards that answer yes later bring the switch back, as for any card.
+function unguess() {
+  if (!ATOM.guess) return;
+  ATOM.guess = false; ATOM.avail = false;
+  if (S.atomic) setAtomic(false);
+  // (the lane's place stays, hidden: its files may still be on their way, and they are given it to draw in)
+  $('.mode [data-mode="atomic"]')?.remove(); ROOT.classList.remove('ab'); paintMode();
+}
 // A link that names the pair reads the boards at once (any other card reads them when idle). When they have answered, a link kept meanwhile opens the lane, or, with no
 // provider, is read as an ordinary link, if the card is still on it.
 function probeAtomic() {
@@ -2950,9 +2958,11 @@ function probeAtomic() {
   const settle = (yes) => {
     ATOM.done = true;
     if (yes) { ATOM.avail = true; paintAtomic(); }
+    else unguess();
+    ATOM.guess = false;
     const p = kept(); ATOM.waitP = null;
-    if (!p) return;
-    if (yes && $('#atomic')) enterAtomic(atomicAsk(p)); else load(p, { fresh: true });
+    if (p) { if (yes && $('#atomic')) enterAtomic(atomicAsk(p)); else load(p, { fresh: true }); }
+    try { H.onAtomic?.(!!yes && !!$('#atomic')); } catch { }      // the host is told, once, whether the lane can be opened here
   };
   if (!$('.mode') || (typeof navigator !== 'undefined' && navigator.connection?.saveData)) { settle(false); return; }
   ATOM.probing = import('/swap/atomic-probe.js?cb=99f7488b').then((m) => m.probeAtomic()).catch(() => false).then(settle);
@@ -3158,6 +3168,8 @@ export function mountSwapCard(root, host = {}) {
     if (`${S.pay}>${S.get}` !== ASKED.pair) { S.q = null; paint(); readBalances().then(paintSides); if (S.amt) requote(true); }
   });
   checkExits().catch(() => {});
+  // a host that opens on the lane (H.atomicFirst) has its switch and place from the first paint, so nothing moves when the boards answer; they are read at once, and say if it was wrong
+  if (H.atomicFirst && $('.mode') && $('#btc')) { ATOM.avail = true; ATOM.guess = true; paintAtomic(); }
   (typeof requestIdleCallback === 'function' ? (f) => requestIdleCallback(f, { timeout: 5000 }) : (f) => setTimeout(f, 2000))(probeAtomic);
   paintSteps();
   if (plans().some((p) => p.state === 'waiting')) ltLoad().then(readBlend, () => {});
@@ -3186,6 +3198,8 @@ export function mountSwapCard(root, host = {}) {
     setLane: (on) => setBtc(!!on),
     get atomic() { return S.atomic; },
     get atomicAvailable() { return ATOM.avail; },
+    probeAtomic: () => probeAtomic(),
+    atomicUnguess: () => unguess(),      // the boards read now and not when the card is idle (a host that means to open the lane); H.onAtomic has the answer
     setAtomic: (on) => setAtomic(!!on),
     walletChanged,
     keyChanged: () => { PV?.reset(); paint(); privUp(); },

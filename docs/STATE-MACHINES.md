@@ -101,7 +101,7 @@ Also: the broadcast poll labels in `burndep-broadcast.js` and `crossout-broadcas
 5. **Private ETH deposit** — `S.steps` is one of `STEPS`, `OWN_STEPS`, `HELD_STEPS`, `SELF_STEPS` in `teth/app.js`, with `S.busy`, `S.stuck`, `S.kept`. Four maps from an event to a step key.
 6. **Relay health** — `STATES` ok, busy, held, paused, down in `teth/wrap.js` (declared).
 7. **Swap card press** — `S.busy` (set and cleared in about 55 places), `S.q`, `S.hold`, `S.pick`, `S.ack`, `PENDING` in `swap/card.js`. `button()` is one ordered list of conditions.
-8. **Card mode** — `S.btc`, `S.atomic` and `FLOW` shield, withdraw (`ROOT.dataset.flow`).
+8. **Card mode** — `S.btc`, `S.atomic` and `FLOW` shield, withdraw (`ROOT.dataset.flow`). The landing opens the card on the Bitcoin and ETH lane before the boards have answered (`H.atomicFirst`, `ATOM.guess` in the card; `SWC.promo` shown, then off for good in `tacit-hx-promo-off-v1`, on the front page), and `unguess()` takes it back when no provider is online.
 9. **Bitcoin lane send** — `s.state` waiting, filled, refunded in localStorage `tacit-swap-btc-sent-v1` (`swap/bitcoin.js`); `gate()` decides the button; `STAGES` is the progress table.
 10. **Trade page tabs** — `S.lane` eth, btc, cmp and `S.book` eth, btc, trades, mine (`trade/app.js`).
 11. **Trade tile steps** — as 2, in `evm-trade-tile.js`.
