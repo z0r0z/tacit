@@ -934,7 +934,9 @@ function failText(it) {
   if (r) return r;
   if (/possibly still pending/i.test(s)) return `It was sent and may still land: ${(s.match(/0x[0-9a-f]{64}/i) || [''])[0]}`;
   if (/^expired:/i.test(s)) return 'It waited in the relay’s queue past its deadline, so it was not sent.';
-  if (/^settle reverted/i.test(s)) return 'The relay could not settle it.';
+  // the pool refusing an op whose note or lock is already spent means another action got there first (a claim made from two tabs, a send that landed meanwhile): the balance has the result
+  if (/AlreadySpent|already (spent|claimed)|\b(b115d857|f7ee2683|c760049c|070d817c|73f11ff4|d590960c)\b/i.test(s)) return 'It was already claimed or spent, so nothing more was sent. Your balance shows the result.';
+  if (/^settle reverted/i.test(s)) { const c = s.match(/\((?:0x)?([0-9a-f]{8})\)/i); return `The relay could not settle it${c ? ` (code ${c[1].toLowerCase()})` : ''}.`; }
   if (/^prove failed/i.test(s)) return proofsBusy(s) ? 'The relay can’t prove this one right now. Nothing was spent; try again later.' : 'The relay could not prove it.';
   if (/feeGate:|fee below the current floor/i.test(s)) return 'The relay’s fee moved while it waited, so it did not send. Nothing was spent. Press again: it asks for the current fee. Or send it from your own wallet.';
   if (/^released:/i.test(s)) return 'The relay set it aside. Try again.';
