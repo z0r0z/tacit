@@ -73,7 +73,7 @@ export function makeGateway(o = {}) {
     trustProxy: !!o.trustProxy, whoami: !!o.whoami, clientIpHeader: String(o.clientIpHeader || '').toLowerCase(), allowBroadcast: !!o.allowBroadcast, internalSends: !!o.internalSends,
     budget: o.budgetPerMin ?? 600, internalBudget: o.internalBudgetPerMin ?? 60_000,
     maxBatch: o.maxBatch ?? 20, maxBody: o.maxBody ?? 256 * 1024, maxTxBody: o.maxTxBody ?? 1024 * 1024,
-    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
+    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
@@ -194,6 +194,8 @@ export function makeGateway(o = {}) {
           if (from == null) from = h;
           if (to == null) to = h;
         }
+        // this node keeps receipts only from reth.toml's prune block: below it a node answers with NOTHING, which a caller reads as "no events", so say so as an error and the caller asks another node
+        if (from != null && from < cfg.logsMinBlock) { noteRefused('eth_getLogs:history'); return { err: rpcError(r.id, -32602, `eth_getLogs history on this node starts at block ${cfg.logsMinBlock}`) }; }
         if (from != null && to != null && to - from + 1 > cfg.logsMaxSpan) { noteRefused('eth_getLogs:range'); return { err: rpcError(r.id, -32602, `query exceeds max block range ${cfg.logsMaxSpan}`) }; }
       }
     }
@@ -486,6 +488,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     internalKeys: list(e.INTERNAL_KEYS), trustProxy: e.TRUST_PROXY === '1', clientIpHeader: e.CLIENT_IP_HEADER || '', whoami: e.WHOAMI === '1', allowBroadcast: e.ALLOW_BROADCAST === '1', internalSends: e.INTERNAL_SENDS === '1',
     budgetPerMin: Number(e.BUDGET_PER_MIN) || undefined, internalBudgetPerMin: Number(e.INTERNAL_BUDGET_PER_MIN) || undefined,
     logsMaxSpan: Number(e.LOGS_MAX_SPAN) || undefined,
+    logsMinBlock: e.LOGS_MIN_BLOCK === undefined || e.LOGS_MIN_BLOCK === '' ? undefined : Number(e.LOGS_MIN_BLOCK),
     proofMaxDepth: e.PROOF_MAX_DEPTH === undefined || e.PROOF_MAX_DEPTH === '' ? undefined : Number(e.PROOF_MAX_DEPTH),
     internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
