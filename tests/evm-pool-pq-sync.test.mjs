@@ -206,4 +206,19 @@ await check('with a root the deposit address and the boxes given out are the roo
   assert.notEqual(W.receiveBox.toLowerCase(), P0.receiveBox.toLowerCase());
 });
 
+await check('a root kept for reading only (write false): its notes are found, but notes are written and boxes given out as without it', async () => {
+  const ro = { ...me, pq: { ...me.pq, write: false } };
+  const s0 = await walletOn(pool, ro).sync();
+  assert.equal(s0.balance, 7n * E, 'the hybrid and self-form notes are read');
+  const W = walletOn(pool, ro), P0 = walletOn(pool, plain);
+  assert.equal(W.receiveBox.toLowerCase(), P0.receiveBox.toLowerCase(), 'the classical deposit address is given out');
+  assert.equal(paymentKey(ro, { chainId: 1, nf: 5n, k: 0 }), paymentKey(plain, { chainId: 1, nf: 5n, k: 0 }), 'one-time keys from the view key');
+  const c = evmPoolKeys(zk, new Uint8Array(32).fill(6));
+  const { data, leaves } = await sendFrom(ro, c.address, 1n * E);
+  const ms = memosOf(data);
+  assert.deepEqual(ms.map((m) => m.length), [65, 65]);
+  const change = ms.map((m, i) => openNote(zk, plain, { memo: m, leaf: leaves[i], asset })).find(Boolean);
+  assert.ok(change !== undefined && change !== null, 'the change opens without the root: written as before');
+});
+
 console.log(`${n} checks passed`);
