@@ -133,6 +133,34 @@ export function netOfPayoutsForDay(schedule, day) {
   return acts;
 }
 
+// Addresses whose points no longer count toward a day's split, from a day on ("20785:0xabc…,0xdef…"; entries are separated by ";" and add up).
+export function parseExcludedAddresses(raw, log = () => {}) {
+  const out = [];
+  for (const part of entries(raw)) {
+    try {
+      const m = part.match(/^(\d+):(.+)$/);
+      if (!m) throw new Error('expected <day>:<address>,…');
+      const addrs = new Set();
+      for (const a of m[2].split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error(`"${a}" is not an address`);
+        addrs.add(a.toLowerCase());
+      }
+      if (!addrs.size) throw new Error('no addresses');
+      out.push({ fromDay: Number(m[1]), addrs });
+    } catch (err) {
+      log(`ignoring POINTS_EXCLUDE_ADDRESSES entry "${part}": ${err.message}`);
+    }
+  }
+  return bySchedule(out);
+}
+
+// The addresses left out of `day` (a Set of lowercase addresses, empty when none): every entry whose day has come.
+export function excludedAddressesForDay(schedule, day) {
+  const gone = new Set();
+  for (const e of schedule) if (e.fromDay <= day) for (const a of e.addrs) gone.add(a);
+  return gone;
+}
+
 // What share of an address's day of `activity` counts: no more than the ETH it put in net of what the pool paid it, and no more than its limit.
 export function countedShare(totalWei, { limitWei = null, paidWei = null } = {}) {
   if (totalWei <= 0n) return 1;
