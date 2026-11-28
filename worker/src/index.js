@@ -5249,6 +5249,13 @@ function _hedgedUpstreamFetch(bases, pathQuery, mkInit, hedgeMs, timeoutMs) {
       fetch(`${base}${pathQuery}`, init).then(async (r) => {
         clearTimeout(a.timer);
         if (done || a.ended) { try { await r.text(); } catch {} return; }
+        // 501: this source does not serve that path (our own node's esplora reads leave a few out). Ask the next one, with nothing held against it:
+        // a cooldown here would also pause its block reads, which it does serve.
+        if (r.status === 501) {
+          st.lastStatus = 501; st.tried.push(new URL(base).hostname + ':501');
+          try { await r.text(); } catch {}
+          retry(); return;
+        }
         if (r.status === 429 || r.status >= 500) {
           st.lastStatus = r.status; _recordUpstream(base, false);
           st.tried.push(new URL(base).hostname + ':' + r.status);
@@ -5304,6 +5311,7 @@ async function esploraFailoverFetch(bases, path, mkInit) {
     try {
       _countUp(`${base}${path}`);
       const r = await fetch(`${base}${path}`, init);
+      if (r.status === 501) { lastResp = r; continue; }   // not served by this source: the next is asked, nothing is held against it
       if (r.status === 429 || r.status >= 500) {
         _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
         lastResp = r;
@@ -10199,6 +10207,7 @@ async function apiFetch(env, network, path, opts = {}) {
     const start = Math.min(Math.max(_apiPref[network] | 0, 0), bases.length - 1);
     errs = [];
     let retryable = false;
+    let notProvided = false;   // a source said 501 (it does not serve this path) before the one that answered
     const hasHealthy = bases.some(b => _upstreamCooldownMs(b) <= 0);
     for (let n = 0; n < bases.length; n++) {
       const i = (start + n) % bases.length;
@@ -10210,8 +10219,10 @@ async function apiFetch(env, network, path, opts = {}) {
         const r = await _fetchUpstreamWithAbortRetry(`${base}${path}`, useOpts);
         // 401/402/403 = this source's auth/quota, not a real answer — fail over to the next source.
         const authFail = r.status === 401 || r.status === 402 || r.status === 403;
-        if (!authFail && (r.ok || (r.status < 500 && r.status !== 429))) { _apiPref[network] = i; return r; }
+        // A fallback that answered because the first source does not serve the path is not made the new start: the first still serves the rest.
+        if (!authFail && (r.ok || (r.status < 500 && r.status !== 429))) { if (!notProvided) _apiPref[network] = i; return r; }
         errs.push(`${host}:${r.status}`);
+        if (r.status === 501) { notProvided = true; continue; }   // not served here (our own node's esplora reads leave a few out): no cooldown, no second pass
         if (authFail) _markUpstreamCooling(base, 10 * 60_000, 'auth');
         if (r.status === 429 || r.status >= 500) {
           _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
@@ -10259,7 +10270,7 @@ async function apiRawBytes(env, path, network = 'signet', opts = {}) {
       const r = await _fetchUpstreamWithAbortRetry(`${base}${path}`, opts);
       if (r.ok) return new Uint8Array(await r.arrayBuffer());
       errs.push(`${host}:${r.status}`);
-      if (r.status === 429 || r.status >= 500) {
+      if (r.status === 429 || (r.status >= 500 && r.status !== 501)) {
         _markUpstreamCooling(base, r.status === 429 ? _retryAfterMs(r.headers, 30_000) : 15_000, r.status === 429 ? 'rate-limited' : String(r.status));
       }
     } catch (e) {
