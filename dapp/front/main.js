@@ -3659,7 +3659,17 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
   const doing = `${picked.length > 1 ? `Combining ${picked.length} notes` : 'Splitting a note'} to ${fmt(amount, dec, 6)} ${unit} first`;
   run.say(status, `${stepNote}${doing}…`);
   const cut = (f, o) => t.transfer({ walletPriv: priv, notes: picked, recipientPubHex: t.identity(priv).pubHex, amount, fee: f, ...o });
-  const stepWait = () => run.wait({ step: picked.length > 1 ? 'Combine notes' : 'Split a note', doing }, 15 * 60e3);
+  // The split is the first half of one press, so it is waited for until a relay has sent it (a proved job sits on the open board for a relay to pick up, usually under a minute):
+  // the wait's own 20 s patience ended the press there, left the note unsent and asked for a second press (2026-11-28, a split sent 32 s after its proof). A job still open
+  // after three minutes ends the wait as before, with the offer to send it from the account.
+  const SPLIT_OPEN_MS = 3 * 60e3;
+  const stepWait = () => {
+    const w = run.wait({ step: picked.length > 1 ? 'Combine notes' : 'Split a note', doing }, 15 * 60e3);
+    w.openGraceMs = SPLIT_OPEN_MS;
+    const was = w.onUpdate;
+    w.onUpdate = (st) => { was?.(st); if (st?.status === 'open') run.say(status, `${stepNote}${doing}: proved, waiting for a relay to send it…`); };
+    return w;
+  };
   const line = () => (status.id && document.getElementById(status.id)) || status;
   await proveOr({ run, types: ['transfer'], held: true, label: doing, sheet: run.sheet, then: 'Your note is ready. Press the button again to send it.', carry: 'press the button again to carry on from there', status: line,
     wait: stepWait, go: (x) => cut(0n, { selfSettle: x.selfSettle, waitOpts: x.waitOpts }),
