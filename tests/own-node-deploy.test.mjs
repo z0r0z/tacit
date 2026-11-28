@@ -60,3 +60,12 @@ test('the gateway is wired to bitcoind + electrs and the keyed trace path; Caddy
   assert.match(caddy, /output discard/);
   assert.doesNotMatch(caddy, /^\s*log\s*\{[^}]*output (file|stdout|stderr)/m);
 });
+
+test('electrs 0.12 prerequisites: Core 31+ with REST on, and the password reaches it through a generated config file', () => {
+  assert.match(conf, /^rest=1$/m, 'electrs reads blocks over REST');
+  assert.ok(Number(/^ARG BTC_VERSION=(\d+)\./m.exec(read('bitcoind/Dockerfile'))[1]) >= 31, 'electrs 0.12 needs partial block reads (Core 31+)');
+  const entry = /entrypoint:\n\s+- sh\n\s+- -c\n\s+- (.+)/.exec(compose.slice(compose.indexOf('\n  electrs:')))[1];
+  assert.match(entry, /cp \/etc\/electrs\/config\.toml \/tmp\/electrs\.toml/);
+  assert.match(entry, /printf "auth = \\"%s\\"\\n" "\$\$ELECTRS_AUTH" >> \/tmp\/electrs\.toml/, 'the password is appended from the environment, never written to the repo file');
+  assert.match(entry, /exec electrs --conf \/tmp\/electrs\.toml$/);
+});

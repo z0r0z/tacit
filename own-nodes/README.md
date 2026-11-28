@@ -218,5 +218,5 @@ Verified on the laptop: the gateway, trace path and esplora index against stub n
 end to end through the gateway against a real `reth v2.11.0 --dev` node with the compose RPC flags and this `reth.toml` (pool tracer, callTracer,
 a reverted subframe dropped, visitors refused); `reth config` parses `reth.toml`; the snapshot `--with-*` flags exist in v2.11.0 and match
 `reth.toml` (test); every image digest was read from its registry. **Not run here** (no Docker daemon or disk): the images, the snapshot download,
-the sync, lighthouse↔reth, electrs v0.12.1 against Core 30.5, the build-time signature checks. `node-check` on the box is what says whether they
+the sync, lighthouse↔reth. The first run on the box (2026-11-28) found three things the stubs could not: electrs v0.12.1 needs Core 31+ and `rest=1` (the Dockerfile now builds Core 31.3), and it takes its password from its config file, not the environment (the compose entrypoint writes that file at start). `node-check` on the box is what says whether they
 came out right; nothing in production changes until a consumer is pointed at the box.
