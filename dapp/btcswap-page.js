@@ -10,8 +10,8 @@ import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
 import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=1caa2246';
 import { makeLocalStore } from '/fastbridge-client.js?cb=efcb17bc';
-import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ec8dc7eb';
-import { deskClient } from '/btcswap-desk.js?cb=e511951b';
+import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=73803974';
+import { deskClient } from '/btcswap-desk.js?cb=c74beb67';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 
 // The desk's URL. None is running yet, so the page offers no swap and asks nothing until this is set.

@@ -25,7 +25,7 @@ export function world({ desk: deskOver = {}, holder: holderOver = {}, tracked = 
   const reveals = new Map();
   const recording = (b) => {
     const wrap = (fn) => (...a) => { const p = fn(...a); reveals.set(p.revealTxid, p.revealTx); return p; };
-    return { ...b, lockTransfer: wrap(b.lockTransfer), claimTransfer: wrap(b.claimTransfer), refundTransfer: wrap(b.refundTransfer), jointClaimTransfer: wrap(b.jointClaimTransfer),
+    return { ...b, lockTransfer: wrap(b.lockTransfer), claimTransfer: wrap(b.claimTransfer), refundTransfer: wrap(b.refundTransfer), jointClaimTransfer: wrap(b.jointClaimTransfer), jointRefundTransfer: wrap(b.jointRefundTransfer),
       withKeyPathSig: (a) => { const r = b.withKeyPathSig(a); reveals.set(txidOf(r.revealTx), r.revealTx); return r; } };
   };
   const txidOf = (tx) => hW.prims.txid(tx);
@@ -85,6 +85,7 @@ export function world({ desk: deskOver = {}, holder: holderOver = {}, tracked = 
     status: reach((id) => viaHttp('GET', `/swap/${id}`)),
     nonce: reach((id, b) => viaHttp('POST', `/swap/${id}/nonce`, b)),
     sign: reach((id, b) => viaHttp('POST', `/swap/${id}/sign`, b)),
+    refundSign: reach((id, b) => viaHttp('POST', `/swap/${id}/refund-sign`, b)),
   };
   w.holder = makeBtcSwapHolder({ seed: partyKeys('holder').seed, now: clock.now, policy: holderPolicy, store: w.holderStore, btc: hBtc, desk: w.deskApi, tracking: tracking('holder') });
   w.h = async () => (await w.holderStore.list())[0];

@@ -34,8 +34,18 @@ TAC on hand. Keep `dataDir` on a persistent disk: each swap record is its safety
 | `POST /offer {quoteId, offer}` | the holder's confirmed lock |
 | `GET /swap/<id>` | the swap's phase and, once confirmed, the desk's lock |
 | `POST /swap/<id>/nonce`, `/sign` | the claim's two signing rounds, signed by the holder's key |
+| `POST /swap/<id>/refund-sign {pubnonce, psig}` | optional: the holder's half of the desk's pre-signed key-path refund (asked for in `GET /swap/<id>` as `refundAsk` while the phase is `presigning`), signed by the holder's key |
 
 ## What the desk risks
 
-A holder who stops after the desk locks costs the desk its lock until `csvDesk` runs; the refund is a script-path spend, so that TAC
-comes back untracked. Such TAC is still TAC on Bitcoin (it sells into the shielded pool as well as any).
+A holder who stops after the desk locks costs the desk its lock until `csvDesk` runs. With a holder that offers it (`offer.refund:
+"keypath"`, the default in `dapp/btcswap-holder.js`), the desk first has the holder co-sign a refund of its lock by **key path**,
+with the lock's timelock as the input's nSequence (BIP68), and locks only once it holds that signed refund. A key-path spend binds
+its outputs, so that refund keeps the TAC **tracked** (`tests/btcswap-keypath-refund-reflect.test.mjs`); Bitcoin holds it until
+`csvDesk` blocks (`tests/btcswap-keypath-refund-regtest.mjs`). Its fee is fixed when signed: it is signed at
+`refundFeeMultiplier` x the day's rate and pays an anchor output (`refundAnchorSats`) a child can spend to bump it
+(`childSats`); the coins its commit spends are held back from other builds until the swap ends. If no explorer takes it within
+`keyPathRefundGraceBlocks` of the timelock, the desk alerts and refunds by script path.
+
+With an older holder that does not offer it, or with `keyPathRefund: false`, the refund is the script-path spend as before, so
+that TAC comes back untracked. Such TAC is still TAC on Bitcoin (it sells into the shielded pool as well as any).

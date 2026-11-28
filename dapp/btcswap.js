@@ -24,6 +24,7 @@ import { SECP_N, pedersenCommit, bytes32ToBigint, bigintToBytes32, signSchnorr, 
 import { deriveLock, refundLeaf } from './adaptor-btc-lock.js';
 import { swapIdOf } from './adaptor-xswap.js';
 import * as M from './musig2.js';
+import { txFromJson } from './adaptor-btc-tx.js';
 
 const te = new TextEncoder();
 const Pt = secp.ProjectivePoint;
@@ -58,12 +59,16 @@ export function jointLock({ prims, holderPub, deskPub, deskXonly, csvBlocks }) {
 export const holderLock = ({ prims, deskPub, T, holderXonly, csvBlocks }) => deriveLock({ prims, claimerPub: bx(deskPub), T, lockerXonly: bx(holderXonly), csvBlocks });
 
 // ── step 1 → 2: what the holder sends once its lock has confirmed ──
-export function makeHolderOffer({ swapId, asset, value, rLock, txid, vout, csvBlocks, holderPub, T, deskPub, out }) {
-  return {
+export function makeHolderOffer({ swapId, asset, value, rLock, txid, vout, csvBlocks, holderPub, T, deskPub, out, refund = null }) {
+  const o = {
     v: 1, swapId: hx(swapId), T: hx(T.toRawBytes(true)), deskPub: hs(deskPub), holderPub: hs(holderPub),
     lock: { asset: hs(asset), value: String(value), rLock: hx(bigintToBytes32(toBig(rLock))), txid: strip(txid), vout, csvBlocks },
     out: String(out),
   };
+  // optional: the holder will co-sign a key-path refund of the desk's lock before the desk locks (checkRefundAsk). A desk
+  // that does not know the field ignores it, and the swap runs as before.
+  if (refund === 'keypath') o.refund = 'keypath';
+  return o;
 }
 
 function holderOfferShape(o) {
@@ -77,6 +82,7 @@ function holderOfferShape(o) {
   if (!scalarOk(l.rLock || '')) bad.push('lock blinding');
   if (!Number.isInteger(l.csvBlocks) || l.csvBlocks < 1 || l.csvBlocks > 0xffff) bad.push('timelock');
   if (!amountOk(o.out)) bad.push('amount out');
+  if (o.refund !== undefined && o.refund !== 'keypath') bad.push('refund kind');
   return bad;
 }
 
@@ -143,6 +149,33 @@ export function checkDeskOffer(offer, { prims, holderPub, expect, chain, minConf
     if (chain.confirmations > 0 && chain.tip + policy.claimLeftBlocks > chain.height + l.csvBlocks - 1) reasons.push('too little time is left before the desk\'s refund opens');
     return { ok: reasons.length === 0, reasons, lock };
   } catch (e) { return { ok: false, reasons: ['malformed offer: ' + String((e && e.message) || e).slice(0, 120)] }; }
+}
+
+// The holder's check of the key-path refund a desk asks it to co-sign before the desk locks (`ask`, from the desk's status):
+// the transaction spends only the joint lock these keys make (as its one note input), carries the lock's timelock as that
+// input's nSequence (BIP68, so it cannot confirm before the refund leaf could), and the message is that input's key-path
+// sighash. The refund pays the desk its own TAC back and nothing else is spent, so the holder signs nothing that could
+// take from it; the check keeps a desk from passing off some other message under the same key. Returns { ok, reasons,
+// sighash, joint }.
+export function checkRefundAsk(ask, { prims, holderPub, minCsv = DEFAULTS.csvDesk / 2 }) {
+  try {
+    const a = ask || {}, reasons = [];
+    if (!pointOk(a.musigPub || '') || strip(a.musigPub) === hs(holderPub) || !HEX(64).test(strip(a.deskXonly || '')) || !HEX(132).test(strip(a.deskNonce || ''))
+      || !Number.isInteger(a.csvBlocks) || a.csvBlocks < 1 || a.csvBlocks > 0xffff || !HEX(64).test(strip(a.lockTxid || '')) || !Number.isInteger(a.lockVout) || !Array.isArray(a.prevouts)) return { ok: false, reasons: ['malformed refund request'] };
+    if (a.csvBlocks < minCsv) reasons.push(`the refund's timelock is under ${minCsv} blocks`);
+    const joint = jointLock({ prims, holderPub, deskPub: a.musigPub, deskXonly: a.deskXonly, csvBlocks: a.csvBlocks });
+    const tx = txFromJson(a.revealJson);
+    const prevouts = a.prevouts.map((p) => ({ value: p.value, script: bx(p.script) }));
+    if (tx.version !== 2) reasons.push('not a version 2 transaction');
+    if (tx.inputs.length !== 2 || prevouts.length !== 2) reasons.push('the refund must spend the commit and the lock only');
+    const lin = tx.inputs[1] || {};
+    if (strip(lin.txid || '') !== strip(a.lockTxid) || lin.vout !== a.lockVout) reasons.push('the refund does not spend the desk\'s lock');
+    if (lin.sequence !== a.csvBlocks) reasons.push('the refund input does not carry the lock\'s timelock');
+    if (!prevouts[1] || hx(prevouts[1].script) !== hx(joint.spk)) reasons.push('the spent output is not the joint lock');
+    if (reasons.length) return { ok: false, reasons };
+    const sighash = prims.tapSighashKeyPath(tx, 1, prevouts, 0x00);
+    return { ok: true, reasons, sighash, joint };
+  } catch (e) { return { ok: false, reasons: ['malformed refund request: ' + String((e && e.message) || e).slice(0, 120)] }; }
 }
 
 // Whether the proof will follow a confirmed lock output it has not reached yet: the lock transaction is a valid transfer

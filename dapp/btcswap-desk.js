@@ -13,6 +13,17 @@
 // Ethereum, and every spend of either lock.
 //
 // Phases:  accepted -> locking -> locked -> offered -> taking -> done          or  ... offered -> refunding -> refunded
+//          accepted -> presigning -> locking ...  when the holder's offer asks for a key-path refund (offer.refund 'keypath')
+//
+// Key-path refund (policy keyPathRefund, on by default; used only when the holder offers it, so older pages are unchanged):
+// before it broadcasts its lock the desk builds its refund as a KEY-PATH spend of the joint lock whose input carries the
+// lock's timelock as nSequence (BIP68), and the holder co-signs it (POST /swap/<id>/refund-sign). The desk locks only once
+// it holds the whole signed refund. If the holder then goes silent, the refund it broadcasts after csvDesk keeps the TAC
+// tracked; the script-path refund (the fallback, and the only refund for a holder that did not offer) does not. The
+// refund's fee is fixed when it is signed: it is signed at refundFeeMultiplier x the rate of the day, it pays an anchor
+// output (refundAnchorSats) a child can spend to bump it (adaptor-btc-tx childSats), and the coins that fund its commit are
+// held back from every other build until the swap ends. A pre-signed refund that cannot be broadcast within
+// keyPathRefundGraceBlocks of the timelock gives way to the script-path refund, with an alert.
 //          aborted (nothing was locked)        lost (a lock was spent and t could not be read)
 //
 // ctx = { seed, now(), policy, store, quotes, btc, inventory, tracking, log, alert }
@@ -37,7 +48,8 @@ const OPEN = new Set(['locking', 'locked', 'offered', 'refunding']);
 
 export function makeBtcSwapDesk(ctx) {
   const { seed, store, quotes, btc, inventory } = ctx;
-  const P = { ...S.DEFAULTS, maxSessions: 4, acceptWaitSecs: 6 * 3600, validSecs: 600, feeBps: 30, flatFee: 0n, minConfsFor: () => 1, ...ctx.policy };
+  const P = { ...S.DEFAULTS, maxSessions: 4, acceptWaitSecs: 6 * 3600, validSecs: 600, feeBps: 30, flatFee: 0n, minConfsFor: () => 1,
+    keyPathRefund: true, presignWaitSecs: 3600, refundFeeMultiplier: 2, refundAnchorSats: 10_000, keyPathRefundGraceBlocks: 6, ...ctx.policy };
   const log = ctx.log || (() => {}), alert = ctx.alert || (() => {});
   const deskPub = hx(btc.wallet.pub);
   const sid = (rec) => hexToBytes(rec.id);
@@ -71,6 +83,18 @@ export function makeBtcSwapDesk(ctx) {
     const tr = await ctx.tracking(notes);
     return notes.filter((n) => tr.get(`${n.txid}:${n.vout}`) === 'tracked').sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1));
   }
+  // The plain-sat coins no open swap holds: a lock not yet broadcast and a pre-signed refund each keep the coins their
+  // commit spends, or a later build would spend them first and leave that transaction unbroadcastable.
+  async function freeSats() {
+    const held = new Set();
+    for (const r of await store.list()) {
+      if (TERMINAL.has(r.phase)) continue;
+      for (const c of [...((r.lockPair && r.lockPair.commitInputs) || []), ...((r.preRefund && r.preRefund.commitInputs) || [])]) held.add(`${c.txid}:${c.vout}`);
+    }
+    return (await btc.satsUtxos()).filter((c) => !held.has(`${c.txid}:${c.vout}`));
+  }
+  const wantsKeyPathRefund = (rec) => P.keyPathRefund && rec.offer.refund === 'keypath';
+
   async function available() { return (await lockable()).reduce((s, n) => s + BigInt(n.amount), 0n); }
 
   async function quote({ amount }) {
@@ -134,6 +158,17 @@ export function makeBtcSwapDesk(ctx) {
     return save(rec, { phase: 'lost', claimedBy: spender });
   }
 
+  // Broadcasts the refund. A pre-signed key-path refund that no explorer takes (its fixed fee too low, a funding coin gone)
+  // is tried until keyPathRefundGraceBlocks past the timelock, then dropped for the script-path refund. False when dropped.
+  async function sendRefund(rec) {
+    try { await btc.broadcast({ ...rec.refund, revealTxid: rec.refund.txid }); return true; } catch (e) {
+      if (!rec.refund.keyPath || (await btc.tip()) < rec.lockHeight + rec.csvDesk - 1 + P.keyPathRefundGraceBlocks) throw e;
+      alert({ level: 'warn', msg: 'the pre-signed key-path refund was not taken; refunding by script path (that TAC comes back untracked)', id: rec.id, error: String((e && e.message) || e).slice(0, 200) });
+      await save(rec, { refund: null, keyPathRefundFailed: String((e && e.message) || e).slice(0, 200) });
+      return false;
+    }
+  }
+
   async function advance(rec) {
     const l = rec.offer.lock;
     switch (rec.phase) {
@@ -150,8 +185,8 @@ export function makeBtcSwapDesk(ctx) {
             let sum = 0n;
             for (const n of await lockable()) { if (sum >= want) break; notes.push(n); sum += BigInt(n.amount); }
             if (sum < want) return null;
-            const p = btc.tx.lockTransfer({ asset: hexToBytes(strip(P.asset)), notes, lock: jointOf(rec), lockAmount: want, rLock: mine(rec).rLock, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
-            await save(rec, { lockPair: { txid: p.revealTxid, vout: 0, value: p.revealTx.outputs[0].value, commitTxid: p.commitTxid, commitHex: p.commitHex, revealHex: p.revealHex }, noteInputs: notes.map((n) => ({ txid: n.txid, vout: n.vout })) });
+            const p = btc.tx.lockTransfer({ asset: hexToBytes(strip(P.asset)), notes, lock: jointOf(rec), lockAmount: want, rLock: mine(rec).rLock, satsUtxos: await freeSats(), feeRate: await btc.feeRate() });
+            await save(rec, { lockPair: { txid: p.revealTxid, vout: 0, value: p.revealTx.outputs[0].value, commitTxid: p.commitTxid, commitHex: p.commitHex, revealHex: p.revealHex, commitInputs: p.commitTx.inputs.map((i) => ({ txid: i.txid, vout: i.vout })) }, noteInputs: notes.map((n) => ({ txid: n.txid, vout: n.vout })) });
             return p;
           });
           if (!pair) {
@@ -159,7 +194,29 @@ export function makeBtcSwapDesk(ctx) {
             return ctx.now() - rec.created > P.acceptWaitSecs ? save(rec, { phase: 'aborted', why: 'the desk could not lock in time' }) : rec;
           }
         }
+        if (wantsKeyPathRefund(rec)) {
+          if (!rec.preRefund) {
+            const lp = rec.lockPair, joint = jointOf(rec);
+            const feeRate = Math.ceil((await btc.feeRate()) * P.refundFeeMultiplier);
+            const p = await exclusive(async () => btc.tx.jointRefundTransfer({
+              asset: hexToBytes(strip(P.asset)), lockOut: { txid: lp.txid, vout: lp.vout, value: lp.value }, lock: joint, amount: BigInt(rec.offer.out),
+              rLock: mine(rec).rLock, anchorSats: P.refundAnchorSats, satsUtxos: await freeSats(), feeRate,
+            }));
+            const n = M.nonceGen({ sk: bigintToBytes32(mine(rec).d), pk: mine(rec).pub, aggXonly: joint.keys.xonly, msg: p.sighash });
+            await save(rec, { preRefund: { txid: p.revealTxid, commitTxid: p.commitTxid, commitHex: p.commitHex, revealJson: p.revealJson, sighash: hx(p.sighash), prevouts: p.prevouts, commitInputs: p.commitInputs, feeRate, deskNonce: hx(n.pubnonce), sec: hx(n.secnonce) } });
+          }
+          return save(rec, { phase: 'presigning' });
+        }
         return save(rec, { phase: 'locking', lock: rec.lockPair });
+      }
+      case 'presigning': {
+        if (await btc.outspend(l.txid, l.vout)) return save(rec, { phase: 'aborted', why: 'the holder\'s lock was spent' });
+        if (rec.preRefund.revealHex) {
+          const st = await btc.status(l.txid), tip = await btc.tip();
+          if (st.height + l.csvBlocks - 1 < tip + P.lockDelayBlocks + rec.csvDesk + P.takeMarginBlocks) return save(rec, { phase: 'aborted', why: 'the holder\'s refund opens too soon to lock against' });
+          return save(rec, { phase: 'locking', lock: rec.lockPair });
+        }
+        return ctx.now() - rec.phaseAt > P.presignWaitSecs ? save(rec, { phase: 'aborted', why: 'the holder did not sign the refund' }) : rec;
       }
       case 'locking': {
         await btc.broadcast({ ...rec.lock, revealTxid: rec.lock.txid });
@@ -175,21 +232,25 @@ export function makeBtcSwapDesk(ctx) {
         const by = await btc.outspend(rec.lock.txid, rec.lock.vout);
         if (by) return spentLock(rec, by);
         if ((await btc.tip()) < rec.lockHeight + rec.csvDesk - 1) return rec;
+        const pr = rec.preRefund;
+        if (!rec.refund && pr && pr.revealHex && !rec.keyPathRefundFailed) {
+          await save(rec, { refund: { txid: pr.txid, commitTxid: pr.commitTxid, commitHex: pr.commitHex, revealHex: pr.revealHex, revealJson: pr.revealJson, keyPath: true } });
+        }
         if (!rec.refund) {
           const pair = btc.tx.refundTransfer({
             asset: hexToBytes(strip(P.asset)), lockOut: { txid: rec.lock.txid, vout: rec.lock.vout, value: rec.lock.value }, lock: jointOf(rec), dLocker: btc.wallet.priv,
-            amount: BigInt(rec.offer.out), rLock: mine(rec).rLock, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate(),
+            amount: BigInt(rec.offer.out), rLock: mine(rec).rLock, satsUtxos: await freeSats(), feeRate: await btc.feeRate(),
           });
           await save(rec, { refund: { txid: pair.revealTxid, commitTxid: pair.commitTxid, commitHex: pair.commitHex, revealHex: pair.revealHex } });
         }
-        await btc.broadcast({ ...rec.refund, revealTxid: rec.refund.txid });
+        if (!(await sendRefund(rec))) return rec;
         return save(rec, { phase: 'refunding' });
       }
       case 'refunding': {
         const by = await btc.outspend(rec.lock.txid, rec.lock.vout);
         if (by && by !== rec.refund.txid) return spentLock(rec, by);
-        if (by && (await btc.status(by)).confirmations) return save(rec, { phase: 'refunded' });
-        await btc.broadcast({ ...rec.refund, revealTxid: rec.refund.txid });
+        if (by && (await btc.status(by)).confirmations) return save(rec, { phase: 'refunded', ...(rec.refund.keyPath ? { refundedBy: 'key-path' } : { refundedBy: 'script-path' }) });
+        if (!by && !(await sendRefund(rec))) return save(rec, { phase: 'offered' });
         return rec;
       }
       case 'taking': {
@@ -198,7 +259,7 @@ export function makeBtcSwapDesk(ctx) {
           const sk = claimSecret({ dClaimer: btc.wallet.priv, t: BigInt('0x' + rec.t), lock });
           const pair = btc.tx.claimTransfer({
             asset: hexToBytes(strip(P.asset)), lockOut: { txid: l.txid, vout: l.vout, value: (await btc.fetchTx(l.txid)).vout[l.vout].value }, lock, sk,
-            amount: BigInt(l.value), rLock: BigInt('0x' + l.rLock), satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate(),
+            amount: BigInt(l.value), rLock: BigInt('0x' + l.rLock), satsUtxos: await freeSats(), feeRate: await btc.feeRate(),
           });
           await save(rec, { take: { txid: pair.revealTxid, commitTxid: pair.commitTxid, commitHex: pair.commitHex, revealHex: pair.revealHex } });
         }
@@ -266,9 +327,37 @@ export function makeBtcSwapDesk(ctx) {
     });
   }
 
+  // ── the key-path refund's signature: the desk's nonce is in its status (refundAsk), the holder answers with its nonce and
+  // half. The desk's half never leaves the desk: it goes only into the refund it keeps, broadcast if the holder goes silent.
+  function refundSign(id, body) {
+    return serial(id, async () => {
+      const rec = await store.get(id);
+      if (!rec) return { status: 404, body: { error: 'unknown swap' } };
+      if (!body || !/^[0-9a-f]{132}$/.test(strip(body.pubnonce || '')) || !/^[0-9a-f]{64}$/.test(strip(body.psig || ''))) return { status: 400, body: { error: 'pubnonce and psig are required' } };
+      if (!authed(rec, 'refund-sign', { pubnonce: body.pubnonce, psig: body.psig, auth: body.auth })) return { status: 403, body: { error: 'not signed by the holder' } };
+      const pr = rec.preRefund;
+      if (!pr) return { status: 409, body: { error: 'this swap asks for no refund signature' } };
+      if (pr.revealHex) return pr.holderPsig === strip(body.psig) ? { status: 200, body: { ok: true } } : { status: 409, body: { error: 'the refund is signed already' } };
+      if (rec.phase !== 'presigning' || !pr.sec) return { status: 409, body: { error: 'this swap no longer takes a refund signature' } };
+      const joint = jointOf(rec);
+      const sess = M.session({ keys: joint.keys, pubnonces: [hexToBytes(strip(body.pubnonce)), hexToBytes(pr.deskNonce)], msg: hexToBytes(pr.sighash) });
+      if (!M.partialVerify({ psig: hexToBytes(strip(body.psig)), pubnonce: hexToBytes(strip(body.pubnonce)), pk: hexToBytes(strip(rec.offer.holderPub)), sess })) return { status: 400, body: { error: 'the holder\'s half does not verify' } };
+      const mineP = M.partialSign({ secnonce: hexToBytes(pr.sec), sk: mine(rec).d, sess });
+      const sig = M.sigOf({ s: M.partialAgg({ psigs: [hexToBytes(strip(body.psig)), mineP], sess }), sess });
+      const done = btc.tx.withKeyPathSig({ revealJson: pr.revealJson, sighash: hexToBytes(pr.sighash), sig, outputXonly: joint.outputXonly });
+      await save(rec, { preRefund: { ...pr, sec: null, holderNonce: strip(body.pubnonce), holderPsig: strip(body.psig), revealJson: done.revealJson, revealHex: done.revealHex } });
+      return { status: 200, body: { ok: true } };
+    });
+  }
+
   const statusOf = async (id) => {
     const rec = await store.get(id);
-    return rec ? { phase: rec.phase, why: rec.why || null, deskOffer: rec.deskOffer || null } : null;
+    if (!rec) return null;
+    const pr = rec.preRefund;
+    const refundAsk = rec.phase === 'presigning' && pr && !pr.revealHex
+      ? { revealJson: pr.revealJson, prevouts: pr.prevouts, musigPub: hx(mine(rec).pub), deskXonly: hx(btc.wallet.xonly), csvBlocks: rec.csvDesk, deskNonce: pr.deskNonce, lockTxid: rec.lockPair.txid, lockVout: rec.lockPair.vout }
+      : undefined;
+    return { phase: rec.phase, why: rec.why || null, deskOffer: rec.deskOffer || null, ...(refundAsk ? { refundAsk } : {}) };
   };
 
   async function tick() {
@@ -298,10 +387,11 @@ export function makeBtcSwapDesk(ctx) {
         const r = await receive({ quoteId: body.quoteId, offer: body.offer });
         return reply(r.ok ? { ok: true, phase: r.rec.phase } : { ok: false, retry: !!r.retry, why: r.why });
       }
-      const m = /^\/swap\/([0-9a-f]{72})(?:\/(nonce|sign))?$/.exec(path);
+      const m = /^\/swap\/([0-9a-f]{72})(?:\/(nonce|sign|refund-sign))?$/.exec(path);
       if (m && method === 'GET' && !m[2]) { const s = await statusOf(m[1]); return s ? reply(s) : reply({ error: 'unknown swap' }, 404); }
       if (m && method === 'POST' && m[2] === 'nonce') return await nonce(m[1], body);
       if (m && method === 'POST' && m[2] === 'sign') return await sign(m[1], body);
+      if (m && method === 'POST' && m[2] === 'refund-sign') return await refundSign(m[1], body);
       return reply({ error: 'not found' }, 404);
     } catch (e) {
       log({ level: 'error', msg: 'request failed', method, path, error: String((e && e.message) || e).slice(0, 200) });
@@ -309,7 +399,7 @@ export function makeBtcSwapDesk(ctx) {
     }
   }
 
-  return { quote, receive, step, tick, nonce, sign, status: statusOf, handle, available };
+  return { quote, receive, step, tick, nonce, sign, refundSign, status: statusOf, handle, available };
 }
 
 // The holder's view of a desk over HTTP (`base` its URL): what dapp/btcswap-holder.js calls `desk`.
@@ -328,5 +418,6 @@ export function deskClient({ base, fetchImpl = fetch, timeoutMs = 20000 }) {
     status: (id) => call('GET', `/swap/${id}`),
     nonce: (id, b) => call('POST', `/swap/${id}/nonce`, b),
     sign: (id, b) => call('POST', `/swap/${id}/sign`, b),
+    refundSign: (id, b) => call('POST', `/swap/${id}/refund-sign`, b),
   };
 }
