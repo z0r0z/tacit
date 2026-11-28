@@ -427,7 +427,8 @@ export function makeGateway(o = {}) {
       catch { out.btc = { error: 'unreachable' }; out.ok = false; }
       if (cfg.electrumUrl && out.btc.tip != null) {
         // the address index: how many blocks electrs is behind bitcoind (more than 2 and address reads would miss the newest transactions)
-        const t = await (await btcIndex()).ix.indexTip();
+        // a bounded wait: electrs that accepts the connection but is still syncing never answers, and /health must not wait out the electrum client's whole timeout
+        const t = await Promise.race([btcIndex().then(({ ix }) => ix.indexTip()).catch(() => null), new Promise((r) => setTimeout(() => r(null), 3000))]);
         out.btc.indexBehind = t == null ? null : Math.max(0, out.btc.tip - t);
         if (t == null || out.btc.indexBehind > 2) out.ok = false;
       }
