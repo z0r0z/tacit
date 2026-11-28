@@ -163,7 +163,7 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
         const priv = bitcoin?.session.unlocked ? T?.wallet?.priv : null;
         if (!priv) return null;
         const hex = typeof priv === 'string' ? priv : [...priv].map((b) => b.toString(16).padStart(2, '0')).join('');
-        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c268c3d8'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]);
+        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c1d7f532'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]);
         let lane; try { lane = l ? l.chainLane(hex) : undefined; } catch { lane = undefined; }
         return u.unifiedAddress(hex, lane).address;
       } catch { return null; }

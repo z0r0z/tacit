@@ -411,6 +411,25 @@ const swapOp = { reserveAPre: 1000, reserveBPre: 1000, intents: [{ amountIn: 100
   ok('a refusal keeps its code; a job the relay proved but holds is offered with its proof, only with the memos sealed here');
 }
 
+// ───────────────── an open job is followed to its settlement when the wait's patience is long enough ─────────────────
+{
+  // A proved job waits on the open board for a relay to send it; the split of a send is waited for through that (the default 20 s patience ended the press, 2026-11-28).
+  const q = makeConfidentialSettler({ storage: freshStore(), hash });
+  const relay = makeConfidentialRelay({ base: '', fetchImpl: mockFetch(q) });
+  const tick = () => new Promise((r) => setImmediate(r));
+  const memos = ['0x' + 'ab'.repeat(40)];
+  const wait = (openGraceMs) => relay.settle({ type: 'transfer', op: { n: 1 }, memos }, { intervalMs: 0, sleep: tick, openGraceMs }).then((r) => ({ ok: r }), (x) => ({ err: x }));
+  const pending = wait(180_000);
+  let j; while (!(j = await q.nextJob())) await tick();
+  await q.ackJob(j.jobId, { publicValues: '0x' + '01'.repeat(64), proof: '0x' + '02'.repeat(64), open: true });
+  for (let i = 0; i < 40; i++) await tick();                       // the proof sits on the board, the wait goes on
+  await q.ackJob(j.jobId, { txHash: '0x' + 'cd'.repeat(32) });      // a relay sent it
+  const out = await pending;
+  assert.ok(out.ok && !out.err, `the wait followed the open job to its settlement (${out.err && out.err.message})`);
+  assert.strictEqual(String(out.ok.txHash || out.ok.hash || '').toLowerCase(), '0x' + 'cd'.repeat(32), 'with the transaction a relay sent');
+  ok('a job open on the board is waited for through to its settlement when the patience is long, where the default gives up');
+}
+
 // ───────────────── a settle sent outside the relay is reported and the job reads settled ─────────────────
 {
   const q = makeConfidentialSettler({ storage: freshStore(), hash });

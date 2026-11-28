@@ -9,7 +9,7 @@
 #   state history, last 100,800 blocks (~14 days)                ~10 GB   debug_traceTransaction of a claim needs the state before its block: claims are
 #                                                                         read hours to ~2 days after landing, so 14 days is 7x the need for ~10 GB
 #                                                                         (it is ~0.73 + 2.85 GB per 50,000 blocks; 28 days would be ~20 GB). It also
-#                                                                         covers the vault keeper's eth_getProof ~8 h back.
+#                                                                         does NOT make eth_getProof that far back quick (reth v2.11.0: minutes), so old proofs stay on a public node.
 #   indices rebuilt for the above (tx lookup, history)          ~10-20 GB
 #   senders: not kept (recovered when needed)
 # Total ~380-390 GB today, growing ~1 GB a day (bodies + receipts since a fixed block): ~350 GB a year. An archive is ~1.9 TB compressed.

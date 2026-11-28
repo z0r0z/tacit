@@ -1402,6 +1402,36 @@ await test('Post-quantum notes: the fresh address given out (Deposit, from an ex
   await ctx.close();
 });
 
+await test('Post-quantum notes: a root the passkey keeps (a PQ ID) is read with, not written with, until switched on; Forget then only switches sealing off and keeps the root', async () => {
+  const { rootToPhrase } = await import('../dapp/tacit-chain-phrase.js');
+  const { ctx, page, problems } = await open({ search: '?fixed=0' });
+  await unlock(page);
+  const fresh = async () => { await page.click('#dep-addr'); await page.waitForFunction(() => [...document.querySelectorAll('#form .blk')].some((b) => /Fresh address/.test(b.textContent) && /0x[0-9a-fA-F]{40}/.test(b.querySelector('code')?.textContent || '')), null, { timeout: 60000 });
+    return page.evaluate(() => [...document.querySelectorAll('#form .blk')].find((b) => /Fresh address/.test(b.textContent)).querySelector('code').textContent.trim().toLowerCase()); };
+  const classical = await fresh();
+  await page.click('#wallet'); await page.click('#w-pq summary');
+  await page.fill('#w-pq-words', rootToPhrase(new Uint8Array(32).fill(0x2d)));
+  await page.click('#w-pq-go'); await page.waitForSelector('#w-pq-off', { timeout: 60000 });
+  // as the passkey sign-in keeps it: the same sealed root, with its credential named
+  await page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('tacit-chain-root-v1:')); const j = JSON.parse(localStorage.getItem(k)); j.cred = 'passkey-cred'; localStorage.setItem(k, JSON.stringify(j)); });
+  await page.reload(); await unlock(page);
+  await page.click('#wallet');
+  await page.waitForSelector('#w-pq-write', { timeout: 60000 });
+  assert.match(await page.locator('#wallet-body').innerText(), /Post-quantum notes[\s\S]*reading/);
+  await page.keyboard.press('Escape');
+  assert.equal(await fresh(), classical, 'read only: the classical fresh address, as before');
+  await page.click('#wallet'); await page.click('#w-pq-write'); await page.waitForSelector('#w-pq-off', { timeout: 60000 });
+  await page.keyboard.press('Escape');
+  assert.notEqual(await fresh(), classical, 'switched on: a box of the PQ ID');
+  await page.click('#wallet');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#w-pq-off');
+  await page.waitForSelector('#w-pq-write', { timeout: 60000 });
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tacit-chain-root-v1:')).length), 1, 'the PQ ID root is kept');
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 await browser.close();
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`);

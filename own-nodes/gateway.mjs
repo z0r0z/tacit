@@ -73,7 +73,7 @@ export function makeGateway(o = {}) {
     trustProxy: !!o.trustProxy, whoami: !!o.whoami, clientIpHeader: String(o.clientIpHeader || '').toLowerCase(), allowBroadcast: !!o.allowBroadcast, internalSends: !!o.internalSends,
     budget: o.budgetPerMin ?? 600, internalBudget: o.internalBudgetPerMin ?? 60_000,
     maxBatch: o.maxBatch ?? 20, maxBody: o.maxBody ?? 256 * 1024, maxTxBody: o.maxTxBody ?? 1024 * 1024,
-    logsMaxSpan: o.logsMaxSpan ?? 50_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
+    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
@@ -194,7 +194,18 @@ export function makeGateway(o = {}) {
           if (from == null) from = h;
           if (to == null) to = h;
         }
+        // this node keeps receipts only from reth.toml's prune block: below it a node answers with NOTHING, which a caller reads as "no events", so say so as an error and the caller asks another node
+        if (from != null && from < cfg.logsMinBlock) { noteRefused('eth_getLogs:history'); return { err: rpcError(r.id, -32602, `eth_getLogs history on this node starts at block ${cfg.logsMinBlock}`) }; }
         if (from != null && to != null && to - from + 1 > cfg.logsMaxSpan) { noteRefused('eth_getLogs:range'); return { err: rpcError(r.id, -32602, `query exceeds max block range ${cfg.logsMaxSpan}`) }; }
+      }
+    }
+    if (r.method === 'eth_getProof') {
+      // reth answers a proof quickly only within a few blocks of the head (0.5 s at 10 blocks back, 3 to 26 s from 25 to 100, minutes at hours), and each one holds
+      // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box
+      const at = p[2];
+      if (!(at === undefined || at === 'latest' || at === 'pending')) {
+        const n = num(at), h = (await head().catch(() => null))?.number ?? null;
+        if (n == null || (h != null && h - n > cfg.proofMaxDepth)) { noteRefused('eth_getProof:depth'); return { err: rpcError(r.id, -32602, `eth_getProof is limited to the newest ${cfg.proofMaxDepth} blocks here`) }; }
       }
     }
     return { cost };
@@ -427,7 +438,8 @@ export function makeGateway(o = {}) {
       catch { out.btc = { error: 'unreachable' }; out.ok = false; }
       if (cfg.electrumUrl && out.btc.tip != null) {
         // the address index: how many blocks electrs is behind bitcoind (more than 2 and address reads would miss the newest transactions)
-        const t = await (await btcIndex()).ix.indexTip();
+        // a bounded wait: electrs that accepts the connection but is still syncing never answers, and /health must not wait out the electrum client's whole timeout
+        const t = await Promise.race([btcIndex().then(({ ix }) => ix.indexTip()).catch(() => null), new Promise((r) => setTimeout(() => r(null), 3000))]);
         out.btc.indexBehind = t == null ? null : Math.max(0, out.btc.tip - t);
         if (t == null || out.btc.indexBehind > 2) out.ok = false;
       }
@@ -476,6 +488,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     internalKeys: list(e.INTERNAL_KEYS), trustProxy: e.TRUST_PROXY === '1', clientIpHeader: e.CLIENT_IP_HEADER || '', whoami: e.WHOAMI === '1', allowBroadcast: e.ALLOW_BROADCAST === '1', internalSends: e.INTERNAL_SENDS === '1',
     budgetPerMin: Number(e.BUDGET_PER_MIN) || undefined, internalBudgetPerMin: Number(e.INTERNAL_BUDGET_PER_MIN) || undefined,
     logsMaxSpan: Number(e.LOGS_MAX_SPAN) || undefined,
+    logsMinBlock: e.LOGS_MIN_BLOCK === undefined || e.LOGS_MIN_BLOCK === '' ? undefined : Number(e.LOGS_MIN_BLOCK),
+    proofMaxDepth: e.PROOF_MAX_DEPTH === undefined || e.PROOF_MAX_DEPTH === '' ? undefined : Number(e.PROOF_MAX_DEPTH),
     internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
     electrumUrl: e.ELECTRUM_URL || '',
