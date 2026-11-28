@@ -45,7 +45,7 @@ const MAX_DIFF = 300000;
 export const validTarget = (t) => !!t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value)))
   || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value)))
   || (t.type === 'file' && /^[\w][\w./@-]{0,159}$/.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value))));
-export function prepareTarget({ repo, target, base = 'HEAD' }) {
+export function prepareTarget({ repo, target, base = 'HEAD', context = 3 }) {
   const g = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 128 << 20 });
   if (!validTarget(target)) return { error: 'the review target is not a pull request number, a commit hash or a file path' };
   const cut = (d) => (d.length > MAX_DIFF ? `${d.slice(0, MAX_DIFF)}\n[the rest of the diff is cut: it is longer than ${MAX_DIFF} characters]` : d);
@@ -61,7 +61,7 @@ export function prepareTarget({ repo, target, base = 'HEAD' }) {
     if (r.status !== 0) return { error: `pull request #${Number(target.value)} could not be fetched` };
     let mb = g('merge-base', base, ref); if (mb.status !== 0) { g('fetch', '-q', '--no-tags', '--deepen=1000', 'origin', `${base}`); g('fetch', '-q', '--no-tags', '--deepen=1000', 'origin', `+pull/${Number(target.value)}/head:${ref}`); mb = g('merge-base', base, ref); }
     if (mb.status !== 0) return { error: `could not find where pull request #${Number(target.value)} branched from main` };
-    const from = mb.stdout.trim(), diff = g('diff', '--no-color', '--unified=3', from, ref).stdout;
+    const from = mb.stdout.trim(), diff = g('diff', '--no-color', `--unified=${context}`, from, ref).stdout;
     if (!diff.trim()) return { error: `pull request #${Number(target.value)} changes nothing against main` };
     g('checkout', '-q', '-f', '--detach', ref);
     return { diff: cut(diff), files: names(from, ref), label: `pull request #${Number(target.value)}` };
@@ -70,7 +70,7 @@ export function prepareTarget({ repo, target, base = 'HEAD' }) {
   if (rev.status !== 0) { g('fetch', '-q', '--no-tags', '--depth=2', 'origin', target.value); rev = g('rev-parse', '--verify', '-q', 'FETCH_HEAD^{commit}'); }
   if (rev.status !== 0) return { error: `commit ${target.value} was not found` };
   const sha = rev.stdout.trim(); const hasParent = g('rev-parse', '--verify', '-q', `${sha}^`).status === 0;
-  const diff = hasParent ? g('diff', '--no-color', '--unified=3', `${sha}^`, sha).stdout : g('show', '--no-color', '--format=', '--unified=3', sha).stdout;
+  const diff = hasParent ? g('diff', '--no-color', `--unified=${context}`, `${sha}^`, sha).stdout : g('show', '--no-color', '--format=', `--unified=${context}`, sha).stdout;
   if (!diff.trim()) return { error: `commit ${sha.slice(0, 10)} changes no files` };
   g('checkout', '-q', '-f', '--detach', sha);
   return { diff: cut(diff), files: hasParent ? names(`${sha}^`, sha) : names('--root', sha), label: `commit ${sha.slice(0, 10)}` };
@@ -136,10 +136,12 @@ async function main() {
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
   if (task.kind === 'review') {
-    const prep = prepareTarget({ repo, target: task.target, base });
+    // inline (the default): the diff, numbered, is in the prompt and the model records findings without reading code; explore: it reads and searches freely. Measured on real bug-introducing commits: see the README.
+    const style = flag('--review-style', 'inline') === 'explore' ? 'explore' : 'inline';
+    const prep = prepareTarget({ repo, target: task.target, base, context: style === 'inline' ? 12 : 3 });
     if (prep.error) { Object.assign(result, { status: 'error', summary: prep.error, target: task.target }); say(prep.error); return finishUp(); }
     task = { ...task, diff: prep.diff, files: prep.files };
-    const agent = await runReview({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
+    const agent = await runReview({ repo, noweb, style, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
     writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
     const d = decideReview(agent);
     Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? d.note : ''), title: `${prep.label}: ${agent.findings.length} finding${agent.findings.length === 1 ? '' : 's'}`, target: task.target, label: prep.label, findings: agent.findings,
