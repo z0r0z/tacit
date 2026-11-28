@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
 import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
-import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext } from './engine.mjs';
+import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -239,8 +239,9 @@ try {
     { const two = []; const t2 = makeReviewTools({ repo: root, diff: '', findings: two, max: 2 }); const f = (l, q) => t2.add_finding({ file: 'src/calc.mjs', line: l, severity: 'nit', claim: 'one sentence saying what is wrong here', quote: q }); f(1, 'n / 2'); f(2, 'n * 2');
       check('the number of findings is capped', (() => { try { f(3, '-n'); return false; } catch (e) { return /at most 2/.test(e.message); } })() && two.length === 2); }
     check('get_diff gives one file\'s part, or all of it, or says a file has no changes', /\+y/.test(t.get_diff({ path: 'src/add.mjs' })) && !/\+x/.test(t.get_diff({ path: 'src/add.mjs' })) && /\+x/.test(t.get_diff({})) && /no changes to src\/none.mjs/.test(t.get_diff({ path: 'src/none.mjs' })));
-    { const big = makeReviewTools({ repo: root, diff: 'diff --git a/f b/f\n' + 'x'.repeat(30000), findings: [] }); const first = big.get_diff({}), next = big.get_diff({ offset: 12000 });
-      check('a long diff is paged, with the offset to ask for next', first.length < 12300 && /call get_diff again with offset 12000/.test(first) && next.startsWith('x') && /offset 24000/.test(next)); }
+    { const big = makeReviewTools({ repo: root, diff: 'diff --git a/f b/f\n' + 'x'.repeat(30000), findings: [] }); const first = big.get_diff({}), next = big.get_diff({ offset: DIFF_PAGE });
+      check('a long diff is paged, with the offset to ask for next', first.length < DIFF_PAGE + 200 && new RegExp(`call get_diff again with offset ${DIFF_PAGE}\\]`).test(first) && next.startsWith('x') && new RegExp(`offset ${2 * DIFF_PAGE}\\]`).test(next));
+      check('a page and its note fit inside what a tool result may show, so the model always sees where the next page starts (the generic cap of 4000 cut it off and the model asked for the same page 21 times)', first.length <= DIFF_RESULT_CAP && DIFF_PAGE > 4000); }
     check('with no diff (a file review) get_diff says so', /no diff/.test(makeReviewTools({ repo: root, diff: '', findings: [] }).get_diff({}))); }
 
   // a link inside a change under review can lead out of the checkout (to /proc/self/environ, ~/.ssh): it must not be readable, by the tools or by the context
@@ -278,6 +279,7 @@ try {
     check('a pull request review ends as a review with the finding the model made', r.result?.status === 'review' && r.result.findings.length === 1 && r.result.findings[0].line === 1 && r.result.findings[0].suggestion?.new === "String(name ?? '').trim()", JSON.stringify(r.result?.findings) + r.se.slice(-200));
     check('it reads the code as the pull request leaves it (the quote is only found in the PR\'s version of the file) and names the files it changes', r.result.files.join() === 'src/greet.mjs' && /pull request #7/.test(r.result.title));
     check('the model got the review prompt and exactly the read-only tools: no edit, no new file, no test run', requests[q0].body.messages[0].content === REVIEW_SYSTEM && JSON.stringify(requests[q0].body.tools.map((t) => t.function.name).sort()) === JSON.stringify(REVIEW_TOOLS));
+    check('the review prompt tells the model to record findings as it goes and not to read a piece of the diff twice', /record any problem at once with add_finding/.test(REVIEW_SYSTEM) && /never read the same piece of the diff twice/.test(REVIEW_SYSTEM));
     check('the diff reached the model through get_diff, and the first message lists the changed files', requests[q0 + 1].body.messages.some((m) => m.role === 'tool' && /diff --git a\/src\/greet.mjs b\/src\/greet.mjs/.test(m.content) && /name\.trim\(\)/.test(m.content)) && /src\/greet\.mjs/.test(requests[q0].body.messages[1].content));
     check('the report to Discord carries the findings and the target, with the bearer token', reports.length === r0 + 1 && reports.at(-1).auth === 'Bearer n-secret' && reports.at(-1).body.kind === 'review' && reports.at(-1).body.status === 'review' && reports.at(-1).body.findings.length === 1 && reports.at(-1).body.target.value === '7');
     check('the gateway is told the attempt ended as a suggestion (the machines that served it are paid on that)', outcomes.length === o0 + 1 && outcomes.at(-1).body.status === 'suggestion' && outcomes.at(-1).body.attempt === 'v-pr7');
@@ -295,6 +297,20 @@ try {
   { const root = mkRepo(); const q0 = requests.length; script = [call('get_diff', {}), call('read_file', { path: 'src/add.mjs' }), call('add_finding', { file: 'src/add.mjs', line: 1, severity: 'bug', claim: 'add subtracts instead of adding, so every sum is wrong', quote: 'a - b', old: 'a - b', new: 'a + b' }), call('finish', { summary: 'DONE: add is wrong' })];
     const r = await cli(root, { id: 'v-file1', kind: 'review', target: { type: 'file', value: 'src/add.mjs' } }, ['--deliver', 'none']);
     check('a file review has no diff (get_diff says so) and can still report a finding in the file as it stands', r.result?.status === 'review' && r.result.findings[0]?.file === 'src/add.mjs' && requests[q0 + 1].body.messages.some((m) => m.role === 'tool' && /no diff/.test(m.content)), JSON.stringify(r.result?.findings)); }
+  // a change over several files is reviewed in passes, each with its part of the diff in the prompt, all feeding one list of findings
+  { const d = 'diff --git a/a.js b/a.js\n+1\ndiff --git a/dir/b.js b/dir/b.js\n+2\ndiff --git a/c.js b/c.js\n' + '+x\n'.repeat(5000);
+    const parts = splitDiff(d), b = batchDiff(parts, 9000);
+    check('a diff is cut into its files, small ones are grouped, and a file longer than a batch is a batch of its own, cut with a note on how to get the rest', parts.map((p) => p.file).join() === 'a.js,dir/b.js,c.js' && b.length === 2 && b[0].files.join() === 'a.js,dir/b.js' && b[1].files.join() === 'c.js' && b[1].text.length < 9200 && /call get_diff with path c\.js/.test(b[1].text) && splitDiff('').length === 0); }
+  { const bare = mkdtempSync(path.join(tmp, 'bare-')); sh(bare, 'init', '-q', '--bare', '-b', 'main');
+    const root = mkRepo(); sh(root, 'remote', 'add', 'origin', `file://${bare}`); sh(root, 'push', '-q', 'origin', 'main'); sh(root, 'checkout', '-q', '-b', 'feature');
+    W(root, 'src/greet.mjs', "export const greet = (name) => 'Hello ' + name.trim();\n"); W(root, 'src/big.mjs', Array.from({ length: 400 }, (_, i) => `export const v${i} = ${i} * 2; // a line of filler text`).join('\n') + '\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-qm', 'two files');
+    sh(root, 'push', '-q', 'origin', 'feature:refs/pull/8/head'); sh(root, 'checkout', '-q', 'main');
+    const q0 = requests.length; script = [FINDING, call('finish', { summary: 'DONE: greet' }), FINDING, call('finish', { summary: 'DONE: big file' })];
+    const r = await cli(root, { id: 'v-multi8', kind: 'review', target: { type: 'pr', value: '8' } }, ['--deliver', 'none']);
+    check('a change over a small file and a large one is reviewed in two passes, and the findings of the passes are one list (the same finding twice is recorded once)', r.result?.status === 'review' && r.result.passes?.length === 2 && r.result.findings.length === 1 && r.result.toolErrors === 1 && r.result.finish === 'finish', JSON.stringify({ p: r.result?.passes, f: r.result?.findings?.length, e: r.result?.toolErrors, s: r.se.slice(-200) }));
+    check('each pass has its own files\' diff in the prompt, and the turns of the passes add up', requests[q0].body.messages[1].content.includes('<diff>')
+      && requests.slice(q0).some((q) => /src\/big\.mjs/.test(q.body.messages[1].content) && q.body.messages[1].content.includes('v1 = 1 * 2') && !q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v399'))
+      && requests.slice(q0).some((q) => q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v1 = 1 * 2')) && r.result.turns === r.result.passes[0].turns + r.result.passes[1].turns); }
   { const root = mkRepo(); const q0 = requests.length;
     const a = await cli(root, { id: 'v-bad1', kind: 'review', target: { type: 'file', value: '.env' } }, ['--deliver', 'none']);
     const b = await cli(root, { id: 'v-bad2', kind: 'review', target: { type: 'pr', value: 'x' } }, ['--deliver', 'none']);
