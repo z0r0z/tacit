@@ -110,7 +110,7 @@ import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/disco
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
-import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, FIX_PREFIX, improveCommand, fixButton, parseReport, postReport } from './pr-agent.js';
+import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport } from './pr-agent.js';
 import { makeTacAncestry } from './tac-ancestry.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
 import { makeTacArchive, ARCHIVE_MAX_ROOTS, ARCHIVE_MAX_IMPORT } from './tac-archive.js';
@@ -28972,6 +28972,7 @@ async function handleDiscordInteraction(req, env, cors) {
   // the code agent: a "Prepare a fix" click, the /improve command, the "Prepare a PR" message command (pr-agent.js decides who may ask)
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(FIX_PREFIX)) return jsonResponse(await fixButton(env, interaction), 200, cors);
   if (interaction.type === 2 && (interaction.data?.name === IMPROVE_COMMAND || interaction.data?.name === IMPROVE_MESSAGE_COMMAND)) return jsonResponse(await improveCommand(env, interaction), 200, cors);
+  if (interaction.type === 2 && interaction.data?.name === REVIEW_COMMAND) return jsonResponse(await reviewCommand(env, interaction), 200, cors);
 
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(NUDGE_PREFIX)) {
     return jsonResponse(await nudgeButton(env, interaction), 200, cors);

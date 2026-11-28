@@ -1,4 +1,5 @@
-// tacit-bot's code agent, Discord side. Three ways in -- the /improve command, the "Prepare a PR" message command, and a "Prepare a fix" button on a review finding -- each
+// tacit-bot's code agent, Discord side. Four ways in -- the /improve command, the "Prepare a PR" message command, the /review command (a read-only review of a pull request, a commit
+// or a file) and a "Prepare a fix" button on a review finding -- each
 // starts ONE GitHub Actions run of tools/pr-agent (workflow_dispatch: the token needs Actions:write on the repo and nothing else); the run reports back to /pr-agent/report,
 // which posts the outcome in the review channel as tacit-bot: a draft PR to read, a suggestion that did not pass the checks, or a note that nothing was found.
 //
@@ -7,9 +8,11 @@
 // never as instructions. Nothing here merges, approves or marks a PR ready.
 import { clean, NUDGE_LABELS, NUDGE_PREFIX, sendBotMessage } from './nudger.js';
 
-export const IMPROVE_COMMAND = 'improve', IMPROVE_MESSAGE_COMMAND = 'Prepare a PR', FIX_PREFIX = 'nudge:fix:';
+export const IMPROVE_COMMAND = 'improve', IMPROVE_MESSAGE_COMMAND = 'Prepare a PR', REVIEW_COMMAND = 'review', FIX_PREFIX = 'nudge:fix:';
 const KEEP_SECONDS = 120 * 86400;
-const STATUSES = ['pr', 'suggestion', 'nothing', 'unavailable', 'error'], KINDS = ['request', 'finding', 'touchup'];
+const STATUSES = ['pr', 'suggestion', 'nothing', 'unavailable', 'error', 'review'], KINDS = ['request', 'finding', 'touchup', 'review'], SEVERITIES = ['bug', 'risk', 'nit'];
+// what a review may be pointed at: never a path the runner would refuse to read (.git, node_modules, keys, .env)
+const FILE_PATH = /^[\w][\w./@-]{0,159}$/, NO_READ = /(^|\/)(\.git|node_modules)(\/|$)|\.zkey$|\.env(\.|$)|(^|\/)(secrets?|keys?)\//i;
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const REPORT_ID = /^n\d{6}-\d{2}$/;
 
@@ -20,6 +23,19 @@ const idPrefix = (day) => `n${day.slice(2, 4)}${day.slice(5, 7)}${day.slice(8, 1
 const rid = () => { const b = new Uint8Array(4); crypto.getRandomValues(b); return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 6); };
 const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
 const reply = (content) => ({ type: 4, data: { content: String(content).slice(0, 1800), flags: 64, allowed_mentions: { parse: [] } } });
+
+// What someone typed after /review -> { type: 'pr' | 'commit' | 'file', value } or null: a number or #number or the repository's pull request address, a commit hash or the
+// repository's commit address, or a path inside the repository.
+export function parseTarget(env, raw) {
+  const s = String(raw ?? '').trim(), repo = /^[\w.-]+\/[\w.-]+$/.test(env?.GITHUB_REPO || '') ? env.GITHUB_REPO : 'z0r0z/tacit', esc = repo.replace(/[.]/g, '\\.');
+  let m = s.match(/^#?(\d{1,6})$/) || s.match(new RegExp(`^https://github\\.com/${esc}/pull/(\\d{1,6})(?:[/?#].*)?$`, 'i'));
+  if (m) return { type: 'pr', value: String(Number(m[1])) };
+  m = s.match(/^([0-9a-f]{7,40})$/i) || s.match(new RegExp(`^https://github\\.com/${esc}/commit/([0-9a-f]{7,40})(?:[/?#].*)?$`, 'i'));
+  if (m) return { type: 'commit', value: m[1].toLowerCase() };
+  if (FILE_PATH.test(s) && !s.split('/').includes('..') && !NO_READ.test(s)) return { type: 'file', value: s };
+  return null;
+}
+const targetLabel = (t) => (t?.type === 'pr' ? `pull request #${t.value}` : t?.type === 'commit' ? `commit ${String(t.value).slice(0, 10)}` : t?.type === 'file' ? `file ${t.value}` : '');
 
 // Is this person allowed to ask? (IMPROVE_USER_IDS by id, IMPROVE_ROLE_IDS by role)
 export function mayAsk(env, interaction) {
@@ -68,24 +84,44 @@ export async function improveCommand(env, interaction, fetchImpl = fetch) {
   return reply(`Queued as \`${task.id}\`. tacit-bot will try it and post the result in the review channel: a draft PR to read, or a note on what it found. Nothing is merged without a person.`);
 }
 
-// The "Prepare a fix" button under a review finding
+// /review target:"…": a read-only review of a pull request, a commit or a file. The findings come back as one message with a Fix button under the first few.
+export async function reviewCommand(env, interaction, fetchImpl = fetch) {
+  const who = mayAsk(env, interaction); if (!who.ok) return reply(who.why);
+  const target = parseTarget(env, (interaction.data?.options || []).find((o) => o.name === 'target')?.value);
+  if (!target) return reply('Say what to review: a pull request number (`123`), a commit hash (`3f2a9c1`) or a file path (`worker/src/index.js`).');
+  if (!(await underCap(env))) return reply('Today\'s limit for requests has been used. Try again tomorrow.');
+  const task = { id: `v-${rid()}`, kind: 'review', target, source: { via: 'discord', ref: `${interaction.channel_id}:${interaction.id || ''}`.slice(0, 60) } };
+  const r = await dispatchTask(env, task, fetchImpl);
+  if (!r.ok) return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`);
+  return reply(`Queued as \`${task.id}\`: a review of ${targetLabel(target)}. tacit-bot will post what it finds in the review channel. It only reads: nothing is changed.`);
+}
+
+// The "Prepare a fix" button under a review finding. A report of a review has one button per finding (nudge:fix:<id>:<k>), each once.
 export async function fixButton(env, interaction, fetchImpl = fetch) {
-  const m = String(interaction.data?.custom_id || '').match(/^nudge:fix:(n\d{6}-\d{1,2})$/);
+  const m = String(interaction.data?.custom_id || '').match(/^nudge:fix:(n\d{6}-\d{1,2})(?::([1-8]))?$/);
   if (!m) return reply('Unknown action.');
   if (!env.NUDGER_CHANNEL_ID || interaction.channel_id !== env.NUDGER_CHANNEL_ID) return reply('This button only works in the review channel.');
   const who = mayAsk(env, interaction); if (!who.ok) return reply(who.why);
   const key = `nudge:f:${m[1]}`, raw = await env.REGISTRY_KV.get(key);
   if (!raw) return reply('That finding is no longer stored.');
-  const rec = JSON.parse(raw);
-  if (rec.fix_id) return reply(`A fix was already requested for this finding (\`${rec.fix_id}\`).`);
+  const rec = JSON.parse(raw), k = m[2] ? Number(m[2]) : 0, one = k ? (rec.findings || [])[k - 1] : null;
+  if (k && !one) return reply('That finding is no longer stored.');
+  const done = k ? rec.fixes?.[k] : rec.fix_id;
+  if (done) return reply(`A fix was already requested for this finding (\`${done}\`).`);
   if (!(await underCap(env))) return reply('Today\'s limit for requests has been used. Try again tomorrow.');
-  const task = { id: `f-${m[1]}`, kind: 'finding', finding: { file: cleanText(rec.file, 160), line: Number(rec.line) || 0, claim: cleanText([rec.claim, rec.evidence].filter(Boolean).join(' '), 900) }, source: { via: 'review finding', ref: m[1] } };
+  const finding = k ? { file: cleanText(one.file, 160), line: Number(one.line) || 0, claim: cleanText(one.claim, 900), ...(one.suggestion ? { old: one.suggestion.old, new: one.suggestion.new } : {}) }
+    : { file: cleanText(rec.file, 160), line: Number(rec.line) || 0, claim: cleanText([rec.claim, rec.evidence].filter(Boolean).join(' '), 900) };
+  const task = { id: k ? `f-${m[1]}-${k}` : `f-${m[1]}`, kind: 'finding', finding, source: { via: 'review finding', ref: k ? `${m[1]}:${k}` : m[1] } };
   const r = await dispatchTask(env, task, fetchImpl);
   if (!r.ok) return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`);
-  rec.fix_id = task.id; rec.fix_by = String(who.user.id || '').slice(0, 20); rec.fix_at = Date.now();
+  const who2 = String(who.user.id || '').slice(0, 20);
+  if (k) rec.fixes = { ...(rec.fixes || {}), [k]: task.id }; else { rec.fix_id = task.id; rec.fix_by = who2; rec.fix_at = Date.now(); }
   await env.REGISTRY_KV.put(key, JSON.stringify(rec), { expirationTtl: KEEP_SECONDS });
-  const base = String(interaction.message?.content || '').replace(/\n\n_fix requested[^\n]*_$/, '');
-  return { type: 7, data: { content: `${base}\n\n_fix requested by ${clean(who.user.global_name || who.user.username || 'a reviewer', 40)}: I will post the outcome here_`.slice(0, 2000), allowed_mentions: { parse: [] }, components: interaction.message?.components || [] } };
+  const name = clean(who.user.global_name || who.user.username || 'a reviewer', 40);
+  const content = k ? `${String(interaction.message?.content || '')}\n_fix ${k} requested by ${name}_` : `${String(interaction.message?.content || '').replace(/\n\n_fix requested[^\n]*_$/, '')}\n\n_fix requested by ${name}: I will post the outcome here_`;
+  // the one button that was pressed is greyed out: its fix is on the way
+  const components = (interaction.message?.components || []).map((row) => ({ ...row, components: (row.components || []).map((c) => (k && c.custom_id === interaction.data.custom_id ? { ...c, disabled: true } : c)) }));
+  return { type: 7, data: { content: content.slice(0, 2000), allowed_mentions: { parse: [] }, components } };
 }
 
 // ---- the report the runner posts -----------------------------------------------------------------------------------------------------------------------------------
@@ -96,18 +132,49 @@ export function parseReport(b) {
   if (!KINDS.includes(b.kind)) return { error: 'unknown kind' };
   if (!STATUSES.includes(b.status)) return { error: 'unknown status' };
   const strs = (v, n, max) => (Array.isArray(v) ? v.slice(0, n).map((x) => clean(x, max)).filter(Boolean) : []);
+  // a review's findings: each bounded and typed; one that names no readable file, line or kind is dropped; a suggested replacement is code, so it is kept as it is (control characters out) and shown cleaned
+  const code = (x) => String(x ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 400);
+  const findings = (Array.isArray(b.findings) ? b.findings : []).slice(0, 8).map((f) => {
+    if (!f || typeof f !== 'object') return null; const file = String(f.file || ''), line = Math.round(Number(f.line));
+    if (!FILE_PATH.test(file) || file.split('/').includes('..') || NO_READ.test(file) || !Number.isInteger(line) || line < 1 || line > 1e6 || !SEVERITIES.includes(f.severity) || clean(f.claim, 500).length < 12) return null;
+    const s = f.suggestion && typeof f.suggestion.old === 'string' && typeof f.suggestion.new === 'string' && f.suggestion.old ? { old: code(f.suggestion.old), new: code(f.suggestion.new) } : null;
+    return { file, line, severity: f.severity, claim: clean(f.claim, 500), ...(s ? { suggestion: s } : {}) };
+  }).filter(Boolean).sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity));
+  const t = b.target && typeof b.target === 'object' ? b.target : null;
+  const target = t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value))) || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value))) || (t.type === 'file' && FILE_PATH.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value)))) ? { type: t.type, value: String(t.value) } : null;
   return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
-    lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), source: clean(b.source, 60) } };
+    lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), source: clean(b.source, 60),
+    ...(b.kind === 'review' ? { findings, target, label: clean(b.label, 80) || targetLabel(target) } : {}) } };
 }
 
 // The message: plain text, no pings, no previews, with the same Useful / Noise / Already known buttons the review channel uses, so the labels measure the bot too.
-export function renderReport(r, id) {
+export function renderReport(r, id, opts = {}) {
+  if (r.kind === 'review' && (r.status === 'review' || r.status === 'nothing')) return renderReview(r, id, opts);
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
   const lines = [`${head} · ${r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
     r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
   return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: 4,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
+}
+
+// A review: one line per finding (kind, where, what is wrong, and a short replacement when there is one), the labels, and a Fix button under the first few that are not nits.
+// The message stays under 1700 characters so the lines added when a fix is requested still fit in Discord's 2000.
+const show = (s, n) => String(s).replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, n);
+function renderReview(r, id, opts) {
+  const label = r.label || targetLabel(r.target) || 'review', n = r.findings.length;
+  if (r.status === 'nothing' || !n) return { content: `**No problems found** · ${label}${r.model ? ` · ${r.model}` : ''}\n\`${id}\``, allowed_mentions: { parse: [] }, flags: 4, components: [] };
+  const count = ['bug', 'risk', 'nit'].map((s) => [s, r.findings.filter((f) => f.severity === s).length]).filter(([, c]) => c).map(([s, c]) => `${c} ${s}${c === 1 ? '' : 's'}`).join(', ');
+  const per = Math.max(120, Math.floor((1450 - label.length) / n) - 70);
+  const rows = r.findings.map((f, i) => {
+    const fix = f.suggestion && f.suggestion.old.length <= 70 && f.suggestion.new.length <= 70 && !/\n/.test(f.suggestion.old + f.suggestion.new) ? `\n   change \`${show(f.suggestion.old, 70)}\` to \`${show(f.suggestion.new, 70)}\`` : f.suggestion ? '\n   (a replacement is suggested: press Fix)' : '';
+    return `${i + 1}. **${f.severity}** \`${show(f.file, 60)}:${f.line}\` ${show(f.claim, per)}${fix}`;
+  });
+  const fixes = opts.fix ? r.findings.map((f, i) => ({ f, k: i + 1 })).filter(({ f }) => f.severity !== 'nit').slice(0, 4) : [];
+  const content = [`**Review** · ${label}${r.model ? ` · ${r.model}` : ''} · ${count}`, ...rows, `\`${id}\``].join('\n').slice(0, 1700);
+  return { content, allowed_mentions: { parse: [] }, flags: 4, components: [
+    { type: 1, components: Object.entries(NUDGE_LABELS).map(([k, l]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label: l, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) },
+    ...(fixes.length ? [{ type: 1, components: fixes.map(({ k }) => ({ type: 2, style: 1, label: `Fix ${k}`, custom_id: `${FIX_PREFIX}${id}:${k}` })) }] : [])] };
 }
 
 // Posts a report. A touch-up pass that found nothing, or could not run, says nothing (every day would be noise); a person's request or a finding always gets an answer.
@@ -121,9 +188,9 @@ export async function postReport(env, report, now = new Date()) {
   if (ids.length >= 79) return { status: 429, body: { ok: false, error: 'too many reports today' } };
   const nid = `${idPrefix(day)}${20 + ids.length}`;
   if (!REPORT_ID.test(nid)) return { status: 500, body: { ok: false, error: 'bad id' } };
-  const r = await sendBotMessage(env, renderReport(report, nid));
+  const r = await sendBotMessage(env, renderReport(report, nid, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS) }));
   if (!r.ok) return { status: 502, body: { ok: false, error: r.error } };
-  await env.REGISTRY_KV.put(`nudge:f:${nid}`, JSON.stringify({ id: nid, status: `agent-${report.status}`, severity: 'low', file: report.files[0] || '', line: 0, commit: '', claim: report.title || report.text.slice(0, 200), by: 'tacit-bot', unit: 'agent', pr: report.prUrl || null, report_id: report.id, day, message: r.id, posted_at: Date.now(), label: null }), { expirationTtl: KEEP_SECONDS });
+  await env.REGISTRY_KV.put(`nudge:f:${nid}`, JSON.stringify({ id: nid, status: `agent-${report.status}`, severity: 'low', file: report.findings?.[0]?.file || report.files[0] || '', line: report.findings?.[0]?.line || 0, commit: '', claim: report.title || report.text.slice(0, 200), by: 'tacit-bot', unit: 'agent', pr: report.prUrl || null, report_id: report.id, day, message: r.id, posted_at: Date.now(), label: null, ...(report.findings?.length ? { findings: report.findings } : {}) }), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(dayKey, JSON.stringify([...ids, nid]), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(`pra:report:${report.id}`, JSON.stringify({ nid }), { expirationTtl: KEEP_SECONDS });
   return { status: 200, body: { ok: true, id: nid } };
