@@ -1629,7 +1629,7 @@ function depositSoon(q) {
   clearTimeout(depTimer);
   depTimer = setTimeout(ask, 0);
 }
-const ltLoad = () => (LTP ||= import('/swap/later.js?cb=7ca373ea').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
+const ltLoad = () => (LTP ||= import('/swap/later.js?cb=1ae10623').then((m) => { LT = m.makeLater({ keyHex: async () => (await pvLoad()).keyHex(), signer: pageSigner, ethCall, venues, ux: getUx, sendPrivate: async (o) => (await pvLoad()).sendPrivate(o), gasPrice, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()) }); LT.mod = m; return LT; }).catch((e) => { LTP = null; throw e; }));
 const laterPay = (k) => isEth(k) || k === lc(R.TAC) || (isListed(k) && !tacitKey(k) && k !== lc(R.WETH));
 const laterPair = (kind, pay = S.pay, get = S.get) => laterPay(pay)
   && (isEth(pay) ? kind === 'agg' || (kind === 'tac' && get === lc(R.TAC)) : (kind === 'agg' && get !== lc(R.WETH)) || kind === 'any' || kind === 'out' || kind === 'tac');
@@ -1750,6 +1750,7 @@ const LATER_TIP = 'Deposit now into a private pool and swap out later, so nothin
 function paintLater(q, r, kind) {
   const el = $('#later'), fits = laterFits(kind) && (!!r || !!q?.busy || (LATER.on && !!q?.lt));
   el.hidden = !fits;
+  if (fits && LATER.on && Number(S.amt) > 0) proverSoon();
   if (!fits) return;
   if (LATER.on) readHop();
   const th = tokHop(), viaRow = LATER.on && !isEth(S.pay) && viaShown(th), hopOn = viaToken(), dw = depWays(), gasRow = LATER.on && !isEth(S.pay) && (dw.token || dw.tac);
@@ -1801,7 +1802,22 @@ function viaPaint(th, hopOn) {
   if (t) { t.textContent = `${sym}${n(th.leaves)}`; t.title = relayed ? `With the deposit’s gas paid in a token the swap goes through the ETH pool. Pay it in ETH to use the ${sym} pool.` : th.fee == null ? `${notes(th.leaves, sym)}. The relay is picking it up.` : notes(th.leaves, sym); t.disabled = th.fee == null || relayed; t.setAttribute('aria-pressed', String(hopOn)); }
   if (e) { e.textContent = `ETH${n(LATER.ethLeaves)}`; e.title = notes(LATER.ethLeaves, 'ETH'); e.setAttribute('aria-pressed', String(!hopOn)); }
 }
-const laterStep = (s) => ({ 'proving on this device': `Proving on this device${LT?.proveMs ? `, about ${Math.max(5, Math.round(LT.proveMs / 1000))} s` : ''}…`, 'confirm in your wallet': 'Confirm the deposit in your wallet…', 'waiting for it to be mined': 'Waiting for it to land…',
+const mbOf = (b) => (b / 1e6).toFixed(b >= 1e7 ? 0 : 1);
+function provingWord() {
+  const st = LT?.proverState?.();
+  if (st?.busy && !st.ready && st.total) return `Getting the prover ready, ${mbOf(st.got)} of ${mbOf(st.total)} MB (the first time only)…`;
+  if (st?.busy && !st.ready) return 'Getting the prover ready (the first time only)…';
+  const was = st?.ms || LT?.proveMs, so = st?.runningMs ? Math.round(st.runningMs / 1000) : 0;
+  return `Proving on this device${so ? `, ${so} s` : ''}${was ? `${so ? ' of' : ','} about ${Math.max(5, Math.round(was / 1000))} s` : ''}…`;
+}
+// an onStep that, while a proof is asked for, says it again every half second (the files arriving, the seconds counting), until the proof is done
+let STEP_T = 0;
+const stepper = (apply) => (s) => {
+  clearInterval(STEP_T); STEP_T = 0;
+  apply(s);
+  if (s === 'proving on this device') STEP_T = setInterval(() => { if (!LT?.proverState?.().busy) { clearInterval(STEP_T); STEP_T = 0; return; } apply(s); }, 500);
+};
+const laterStep = (s) => ({ 'proving on this device': provingWord(), 'confirm in your wallet': 'Confirm the deposit in your wallet…', 'waiting for it to be mined': 'Waiting for it to land…',
   'sending through the relayer': 'The relay is sending it…', 'reading the price again': 'Reading the price again…', 'waiting for the TAC': 'Swapped. Waiting for the TAC to reach this key’s address…',
   'making it private': 'Making it private, from this key’s address…', 'sending it on': 'Private. Sending it on…',
   'sign the permit': 'Sign the permit in your wallet. The signature costs nothing…', 'approve': 'Approve exactly the deposit’s amount in your wallet, once…', 'reset the allowance': 'Your USDT allowance is reset to zero first (USDT asks for this)…' }[s] || `${s.charAt(0).toUpperCase()}${s.slice(1)}…`);
@@ -1835,7 +1851,7 @@ async function laterGo() {
   let moved = false, popped = false;
   const earned = laterPts(q, picked(q));
   try {
-    const lt = await ltLoad(), toName = to && S.toName?.addr === lc(to) ? S.toName.name : null, onStep = (s) => { LATER.depStep = laterStep(s); say(esc(laterStep(s))); paintSteps(); };
+    const lt = await ltLoad(), toName = to && S.toName?.addr === lc(to) ? S.toName.name : null, onStep = stepper((s) => { LATER.depStep = laterStep(s); say(esc(laterStep(s))); paintSteps(); });
     if (payer !== 'eth') await relayStart(lt, { q, to, toName, get, dep, extra, v, tin, pt, payer, slip, onStep });
     else await lt.start({ swapWei: laterSwapWei(q), extraWei: extra, token: S.get, sym: get.sym, dec: get.dec, to, toName, depositWei: dep,
       dest: hop ? { kind: 'address' } : dest, gasWei: hop ? 0n : laterGas(), pay: hop ? { token: S.pay, sym: pt.sym, dec: pt.dec } : pay, hop, onStep });
@@ -2071,9 +2087,9 @@ async function laterSwap(id, via = 'relay') {
       shown = LATER.offers[id] = { ...again, ks: shown.ks, via };
     }
     if (BLEND[id]) p.mixed = BLEND[id].since;
-    const done = await lt.swapOut(p, { shown, slippageBps: slip, via, onStep: (s) => { LATER.step[id] = laterStep(s); say(esc(laterStep(s))); paintSteps(); } });
+    const done = await lt.swapOut(p, { shown, slippageBps: slip, via, onStep: stepper((s) => { LATER.step[id] = laterStep(s); say(esc(laterStep(s))); paintSteps(); }) });
     delete LATER.offers[id];
-    if (done.state === 'shielding') { paintSteps(); await lt.shield(done, { onStep: (s) => say(esc(laterStep(s))) }); }
+    if (done.state === 'shielding') { paintSteps(); await lt.shield(done, { onStep: stepper((s) => say(esc(laterStep(s)))) }); }
     const where = done.into ? `is on its way into your private ${esc(p.sym)} pool: its relay completes it within minutes` : done.dest?.kind === 'tacit' ? `was sent privately to ${esc(done.dest.name || 'the Tacit address')}` : done.dest?.kind === 'me' ? 'is in your private balance' : `went to ${shortAddrH(p.to)}`;
     remember(done.swapTx, `${tidy(amtFmt(BigInt(p.swapWei), p.hop ? p.hop.dec : 18))} ${p.hop ? p.hop.sym : 'ETH'} → ${p.sym}, privately${done.into ? ', into your pool' : done.dest?.kind === 'address' || !done.dest ? `, to ${shortAddr(p.to)}` : ''}`);
     if (p.held) H.moves?.stale?.(p.hop ? lc(p.hop.token) : lc(R.ZERO), 'pay');
@@ -2107,7 +2123,7 @@ async function laterShield(id) {
   try {
     const lt = await ltLoad();
     try { await (await pvLoad()).open(); } catch (e) { if (!e?.unlockCancelled) throw e; return; }
-    const done = await lt.shield(p, { onStep: (s) => say(esc(laterStep(s))) });
+    const done = await lt.shield(p, { onStep: stepper((s) => say(esc(laterStep(s)))) });
     say(`<span class="ok">Private.</span> ${esc(p.sym)} ${done.dest.kind === 'tacit' ? `was sent to ${esc(done.dest.name || 'the Tacit address')}` : 'is in your private balance'}.`, 'ok', true);
   } catch (e) { say(esc(e?.message || String(e)), 'err', true); }
   finally { S.busy = false; paint(); paintSteps(); H.onDone?.(); }
@@ -2603,7 +2619,16 @@ function openPicker(side, again = false) {
   const groups = [['Wallet', top, 'wallet', 'wallet'], ['Private', [...POOL_COINS.map((k) => `@defi:${k}`), ...ownHeld().map((k) => `@defi:${k}`), ...(moving() ? placeCoins(side, 'pay').map((k) => `@pay:${k}`) : []), ...placeCoins(side, 'chain').map((k) => `@chain:${k}`)], 'private', 'defi'],
     ...(moving() ? [['Bitcoin', placeCoins(side, 'btc').map((k) => `@btc:${k}`), 'bitcoin', 'btc']] : []),
     ['More tokens', rest, 'wallet', 'more']].map((g) => (FLOW ? [g[0], g[1].filter((key) => { const m = ATK.exec(key); return side === 'get' && toPick() ? !m && (isEth(key) || ownForm(key)) : !!flowGet(m ? m[2] : key, m ? m[1] : 'wallet'); }), g[2], g[3]] : g)).map((g) => (ONLY ? [g[0], g[1].filter((key) => { const m = ATK.exec(key); return (!m || m[1] === 'defi') && ONLY.has(m ? m[2] : key); }), g[2], g[3]] : g)).filter(([, ks]) => ks.length);
-  const kinds = ['wallet', 'private', 'bitcoin'].filter((kd) => groups.some((g) => g[2] === kd));
+  // what the page can bring in from Bitcoin (or send out to it) by a bridge of its own: rows under Bitcoin that hand the move to the page (H.moves.bridges / bridge)
+  const XB0 = (H.moves?.bridges?.(FLOW, side) || []).filter((r) => r && r.k);
+  // native BTC first, where the page lists Bitcoin's coins (Shield's From, Withdraw's To) and a provider of the pair is on the boards: picked, it opens the BTC and ETH
+  // lane (BTC for private ETH from the From, private ETH out to BTC from the To), as the lane's switch did
+  const NAT = ATOM.avail && $('#atomic') && XB0.length ? (side === 'pay' ? 'b2e' : 'e2b') : null;
+  const XB = NAT ? [{ k: '@native', sym: 'BTC', name: NAT === 'b2e' ? 'Bitcoin, swapped for private ETH' : 'Bitcoin, swapped from private ETH', icon: '<svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>', dir: NAT }, ...XB0] : XB0;
+  // a To that is not otherwise picked (Withdraw's: the coin follows the From) opens on its two places only: the wallet, as it is, or Bitcoin
+  const XONLY = !!(FLOW && side === 'get' && !toPick() && XB.length);
+  if (XONLY) groups.length = 0;
+  const kinds = ['wallet', 'private', 'bitcoin'].filter((kd) => groups.some((g) => g[2] === kd) || (kd === 'bitcoin' && XB.length));
   const first = KIND[PKAT || at];
   let kind = again && kinds.includes(PKKIND) ? PKKIND : kinds.includes(first) ? first : kinds[0];
   PKKIND = kind;
@@ -2629,7 +2654,11 @@ function openPicker(side, again = false) {
     const rows = split ? homes.map(([h, label]) => `<p class="pk-sub" data-kind="${kd}"${hide}>${label}</p>${ordered(rs.filter((r) => r.at === h))}`).join('') : ordered(rs);
     const note = kd === 'private' ? (moving() ? (split ? 'Held privately.' : 'Held privately. Swap, farm and borrow, or pay anyone.') : 'Held privately in Tacit’s pool, to swap, farm and borrow with.') : KIND_NOTE[kd];
     return `<p class="pk-g${id === 'more' ? '' : ' kh'}" data-g="${id}" data-kind="${kd}"${hide}>${esc(g)}</p>${noted.has(kd) ? '' : (noted.add(kd), `<p class="pk-d" data-kind="${kd}"${hide}>${esc(note)}</p>`)}${rows}`;
-  }).join('');
+  }).join('') + (XB.length ? (() => {
+    const hide = kind === 'bitcoin' ? '' : ' hidden', note = side === 'pay' ? 'At your Bitcoin address. Bridged in, private when it lands.' : 'Bridged out to your Bitcoin address.';
+    const stay = XONLY ? (() => { const t = shownAt(S.get, 'wallet'); return t ? `<p class="pk-g kh" data-g="xw" data-kind="bitcoin"${hide}>Wallet</p><button type="button" class="pk-r" data-k="@xw:${esc(S.get)}" data-xw="1" data-kind="bitcoin"${hide} aria-current="true">${coin(t, '')}<span><b>${esc(t.sym)}<i class="pk-t pk-t-wallet" data-t="Public"></i></b><small>to your wallet</small></span><em></em></button>` : ''; })() : '';
+    return `${stay}${groups.some((g) => g[2] === 'bitcoin') ? '' : `<p class="pk-g kh" data-g="xb" data-kind="bitcoin"${hide}>Bitcoin</p><p class="pk-d" data-kind="bitcoin"${hide}>${esc(note)}</p>`}${XB.map((r) => `<button type="button" class="pk-r" data-k="@xb:${esc(r.k)}" data-xb="${esc(r.k)}"${r.dir ? ` data-dir="${r.dir}"` : ''} data-kind="bitcoin"${hide}>${r.icon || ''}<span><b>${esc(r.sym)}<i class="pk-t pk-t-btc" data-t="Bitcoin"></i></b><small>${esc(r.name || '')}</small></span><em></em></button>`).join('')}`;
+  })() : '');
   const kindBtn = (kd) => `<button type="button" role="radio" data-kind="${kd}" aria-checked="${kd === kind}" tabindex="${kd === kind ? 0 : -1}" title="${esc(KIND_TIP[kd])}">${kd === 'wallet' ? WALLET_MARK : kd === 'bitcoin' ? placeMark('btc') : '<span class="lock" aria-hidden="true"></span>'}${KIND_NAME[kd]}</button>`;
   pk.innerHTML = `<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${FLOW !== 'withdraw' && !ONLY && keys.some((k) => !inPool(k) && !/^@/.test(k)) ? '<input class="pk-q" id="pk-q" placeholder="Search tokens, or paste an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Search tokens or paste an address">' : ''}${kinds.length > 1 ? `<div class="pk-kind" id="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn).join('')}</div>` : ''}<div class="pk-l" id="pk-l">${list}<p class="pk-n" id="pk-n"></p></div></div>`;
   pk.hidden = false;
@@ -2662,6 +2691,9 @@ function openPicker(side, again = false) {
     const b = e.target.closest('[data-k]');
     if (!b) return;
     const k = b.dataset.k;
+    if (b.dataset.xw) { close(); return; }
+    if (b.dataset.xb === '@native') { close(); enterAtomic({ dir: b.dataset.dir === 'e2b' ? 'e2b' : 'b2e', amt: '' }); return; }
+    if (b.dataset.xb) { close(); H.moves?.bridge?.(FLOW, side, b.dataset.xb); return; }
     if (b.dataset.add) { const t = JSON.parse(b.dataset.add); S.custom = [t, ...S.custom.filter((x) => x.addr !== t.addr)].slice(0, 20); try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(S.custom)); } catch { } readBalances().then(paintSides); }
     const m = ATK.exec(k);
     pickAt(side, m ? m[1] : 'wallet', m ? m[2] : k); close();
@@ -2855,7 +2887,12 @@ function load(p, { fresh = true } = {}) {
   return true;
 }
 
-function setFlowNow(f) { FLOW = f; if (f !== 'shield') ZAP = null; ROOT.classList.toggle('flow', !!f); ROOT.dataset.flow = f || ''; }
+function setFlowNow(f) {
+  FLOW = f; if (f !== 'shield') ZAP = null; ROOT.classList.toggle('flow', !!f); ROOT.dataset.flow = f || '';
+  // Withdraw's To can be picked where the page lists Bitcoin's places for it (the wallet, as it is, or Bitcoin, and BTC itself): the coin is otherwise fixed in a flow
+  let xto = false; try { xto = f === 'withdraw' && (H.moves?.bridges?.('withdraw', 'get') || []).length > 0; } catch { xto = false; }
+  ROOT.classList.toggle('xto', xto);
+}
 let FLOW_WANT, flowWait = 0;
 function setFlow(f) {
   f = f === 'shield' || f === 'withdraw' ? f : null;
@@ -2884,7 +2921,7 @@ let lane = null, laneP = null;
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 async function openLane() {
   try {
-    laneP ||= import('/swap/bitcoin.js?cb=7504b223').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
+    laneP ||= import('/swap/bitcoin.js?cb=c7312e8d').then((mod) => (lane = mod.makeBitcoinLane({ host: $('#btc'), notify: (m) => live(m), wallet: pageWallet, onBridged: paintNudge, from: moving() && S.pay === lc(R.TAC) ? 'tac' : 'teth' })));
     await laneP;
     if (S.btc) await lane.show();
   } catch (e) { $('#btc').innerHTML = `<p class="q err">Could not load the Bitcoin lane: ${esc(e?.message || e)}</p>`; lane = laneP = null; }
@@ -2913,7 +2950,7 @@ function atomicParams() {
 function paintAtomic() {
   const mode = $('.mode'), after = $('#btc');
   if (!ATOM.avail || !mode || !after) return;
-  if (!$('.mode [data-mode="atomic"]')) mode.insertAdjacentHTML('beforeend', '<button type="button" role="radio" data-mode="atomic" aria-checked="false" aria-label="Bitcoin and Ethereum" title="Bitcoin and Ethereum"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg></button>');
+  if (!$('.mode [data-mode="atomic"]')) mode.insertAdjacentHTML('beforeend', '<button type="button" role="radio" data-mode="atomic" aria-checked="false" aria-label="Bitcoin and Ethereum" title="Bitcoin and Ethereum"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><span class="al">BTC ⇄ ETH</span></button>');
   if (!$('#atomic')) after.insertAdjacentHTML('afterend', '<div id="atomic" hidden></div>');
   ROOT.classList.add('ab');
   paintMode();
@@ -2922,7 +2959,7 @@ async function openAtomic() {
   try {
     // the same lane as /btc/, with the same two helpers: ETH added from the Ethereum wallet in one press, and "Receive as" (the ETH kept private or sent on).
     // The page's own panels (the Bitcoin send, the ETH send) are on /btc/, so a finished swap's next step opens them there.
-    atomicP ||= Promise.all([import('/swap/atomic.js?cb=a62d2313'), import('/btc/add-eth.js?cb=d423798a'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
+    atomicP ||= Promise.all([import('/swap/atomic.js?cb=1253097a'), import('/btc/add-eth.js?cb=d423798a'), import('/btc/payout.js?cb=3b028d52')]).then(([mod, ae, po]) => (atomic = mod.makeAtomicLane({ host: $('#atomic'), notify: (m) => live(m), wallet: pageWallet, provider: () => (W.account && W.prov ? W.prov : null), getUx, onState: () => changed(), dir: ATOM.ask?.dir ,
       shield: ae.makeAddEth({ getUx }), payout: po.makePayout({ getUx }),
       onNext: ({ act }) => { if (act === 'send') location.href = '/btc/?dir=e2b#mybtc'; else if (act === 'withdraw') location.href = '/btc/#myeth'; } })));
     await atomicP;
@@ -3036,9 +3073,9 @@ function wire() {
   ROOT.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
   $('#pay-coin').addEventListener('click', () => { PKAT = null; openPicker('pay'); });
   for (const id of ['#pay-coin', '#get-coin', '#amt']) for (const ev of ['pointerenter', 'focus', 'touchstart']) $(id).addEventListener(ev, () => { loadList(); }, { once: true, passive: true });
-  $('#get-coin').addEventListener('click', () => { if (FLOW && !toPick()) return; PKAT = null; openPicker('get'); });
+  $('#get-coin').addEventListener('click', () => { if (FLOW && !toPick() && !ROOT.classList.contains('xto')) return; PKAT = null; openPicker('get'); });
   for (const s of ['pay', 'get']) {
-    const open = () => { if (!moving() || S.busy || (FLOW && s === 'get' && !toPick())) return; PKAT = atOf(s); openPicker(s); };
+    const open = () => { if (!moving() || S.busy || (FLOW && s === 'get' && !toPick() && !H.moves?.bridges?.(FLOW, 'get')?.length)) return; PKAT = atOf(s); openPicker(s); };
     $(`#${s}-at`).addEventListener('click', open);
     $(`#${s}-at`).addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
   }

@@ -19,9 +19,9 @@ export const CHROME_PAGES = {
   'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
   'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
-  'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'bridge',
+  'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': '', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
-  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': '',
+  'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': 'praxis',
 };
 
 // 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The tac glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right); assets is a stack of coins. The llama is DefiLlama's mark in one colour
@@ -50,6 +50,7 @@ const G = {
   build: '<path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/>',
   nodes: '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/>',
   stats: '<path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/>',
+  praxis: '<circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/>',
   prove: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
   paper: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -65,15 +66,21 @@ const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : 
 
 // The sections of the app, always in the header: what you hold, TAC, DeFi, paying, moving between chains, borrowing, and what there is to claim. A wide
 // header names them, a narrower one shows their glyphs, and on a phone they are the bar at the foot of the window (its fifth entry is the More page).
-// DeFi, Payments and Chains are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
+// DeFi, Pay and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
 // TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
-// notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in order by kind and with no divider: the
-// holder's own (Assets, the Tacit chain's page, Pay pool, Bridges), then the builder's (Etch makes a token, the Shop sells an address to deploy a
-// contract to, Prove is mining, Tasks pay for small jobs), then FACE. Build and Stats are in every page's footer. TAC's entry opens the trade page,
-// where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page counts and nothing else.
-const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Payments'], ['chains', '/#/chains', 'Chains'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
-const MORE = [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool'], ['bridge', '/bridge/', 'Bridges'], ['btc', '/btc/', 'BTC ⇄ ETH'],
-  ['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['face', '/face/', 'FACE']];
+// notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
+// (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
+// the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony). Build and Stats are in every page's footer. TAC's
+// entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
+// counts and nothing else.
+const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
+// the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
+const MORE = [
+  ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool']]],
+  ['Make', [['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE']]],
+  ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis']]],
+];
+const MORE_ALL = MORE.flatMap(([, l]) => l);
 const BAR = 4;   // how many of the sections the phone's bar holds before More; the rest are first in the menu there
 
 const here = (key, k) => (key === k ? ' aria-current="page"' : '');
@@ -81,8 +88,8 @@ const here = (key, k) => (key === k ? ' aria-current="page"' : '');
 export function navHtml(key) {
   const main = MAIN.map(([k, href, name]) => `<a href="${href}" title="${name}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n    ');
   const phone = MAIN.slice(BAR).map(([k, href, name]) => `<a class="pr" href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
-  const more = MORE.map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ');
-  const inMenu = MORE.some(([k]) => k === key);
+  const more = MORE.map(([g, l]) => `<p class="smg">${g}</p>\n      ${l.map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}${name}</a>`).join('\n      ')}`).join('\n      ');
+  const inMenu = MORE_ALL.some(([k]) => k === key);
   return `<nav class="sn" aria-label="Sections">
     ${main}
     <details class="sm">
@@ -113,7 +120,7 @@ const OUT = [
 ];
 export function barHtml(key) {
   const tabs = MAIN.slice(0, BAR).map(([k, href, name]) => `<a href="${href}"${here(key, k)}>${svg(k)}<span>${name}</span></a>`).join('\n  ');
-  const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE.some(([k]) => k === key);
+  const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
   return `<nav class="bn" aria-label="Sections">
   ${tabs}
   <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('menu')}<span>More</span></a>
@@ -150,7 +157,8 @@ const escHtml = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<'
 // the head as chrome.js draws it (its sync())
 export function secHtml(dapp, key) {
   const [sec, view] = key.split('/'), [name, line, views] = secTable(dapp)[sec], cur = view || views[0]?.[0], note = views.find((v) => v[0] === cur)?.[3] || '';
-  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${views.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${views.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === cur ? ' aria-current="page"' : ''}>${escHtml(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
+  const lit = views.find((v) => v[0] === cur)?.[4] || cur, tabs = views.filter((v) => !v[4]);      // a view with a fifth entry has no tab: it lights the one it names
+  return `<div class="sh" id="sec-head" data-of="${sec}"><h1 tabindex="-1">${escHtml(name)}</h1><p>${escHtml(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${escHtml(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${escHtml(href)}" data-v="${k}"${sec === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${escHtml(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${escHtml(note)}</p>` : ''}</div>`;
 }
 
 // a block is the begin marker's line, what is stamped (indented as the marker is) and the end marker's line

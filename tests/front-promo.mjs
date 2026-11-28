@@ -8,7 +8,8 @@
 //   3. with no provider online the card is the one it would have been (Shield, for a newcomer), and the promo is not used up;
 //   4. boards that never answer are given four seconds, and the card is then the one it would have been: the tile waits on no answer for long;
 //   5. an address that names a view or a pair, and a card left on another tab, are left alone.
-// The boards are not read: /swap/atomic-probe.js is answered here with yes, no or never. Nothing leaves the machine.
+// The boards are not read: /swap/atomic-probe.js is answered here with yes, no or never, and what the lane reads of the market (swap/atomic-market.js
+// readMarket) with two providers and a price. Nothing leaves the machine.
 //
 //   PLAYWRIGHT=<path to playwright-core> node tests/front-promo.mjs       (DAPP=<dir> to load another copy of dapp/)
 import { createRequire } from 'node:module';
@@ -30,14 +31,27 @@ const server = http.createServer((req, res) => {
 
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
-const PROBE = { yes: 'export const probeAtomic = async () => true;', no: 'export const probeAtomic = async () => false;', never: 'export const probeAtomic = () => new Promise(() => {});' };
+// (the answer alone is replaced: the module's other names, which the lane's own files read, stay its own)
+const REAL = "export * from '/swap/atomic-probe.js?real=1';\n";
+const PROBE = { yes: REAL + 'export const probeAtomic = async () => true;', no: REAL + 'export const probeAtomic = async () => false;', never: REAL + 'export const probeAtomic = () => new Promise(() => {});' };
+// What the lane reads before a wallet is open (swap/atomic-market.js readMarket): two providers of the pair and a price, with limits as long as the boards' were on
+// 2026-11-28 (0.00025 to 0.0115 BTC), so the lane fills in as it does on the site (Market, Limits, Providers) and the height it ends at can be measured here. On a
+// narrow phone the Limits row wraps or not with the length of those numbers, so the height held is the one for numbers of this length. Everything else of that
+// module is its own.
+const MARKET = `export * from '/swap/atomic-market.js?real=1';
+const side = (min, max, flat) => ({ min, max, available: max, feeBps: 50, flatFee: flat });
+const b2e = [side(25000n, 1150000n, 1000n), side(50000n, 600000n, 1000n)], e2b = side(1000000n, 30000000n, 20000n);
+const total = (min, max) => ({ min, max, now: max, split: max });
+export const readMarket = async () => ({ rate: 35.938, providers: [{ id: 'p1', name: 'Tacit', b2e: b2e[0], e2b }, { id: 'p2', name: 'Second', b2e: b2e[1], e2b: null }],
+  totals: { b2e: total(25000n, 1150000n), e2b: total(e2b.min, e2b.max) }, at: Math.floor(Date.now() / 1000) });`;
 const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] });
 async function open(probe, storage = null) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', ...(storage ? { storageState: storage } : {}) });
   await ctx.route('**/*', (r) => {
     const u = r.request().url();
     if (!u.startsWith(BASE)) return r.abort();
-    if (/\/swap\/atomic-probe\.js(\?|$)/.test(u)) return r.fulfill({ status: 200, contentType: 'text/javascript', body: PROBE[probe] });
+    if (/\/swap\/atomic-probe\.js(\?|$)/.test(u) && !/[?&]real=1/.test(u)) return r.fulfill({ status: 200, contentType: 'text/javascript', body: PROBE[probe] });
+    if (/\/swap\/atomic-market\.js(\?|$)/.test(u) && !/[?&]real=1/.test(u)) return r.fulfill({ status: 200, contentType: 'text/javascript', body: MARKET });
     return r.continue();
   });
   const page = await ctx.newPage(), errors = [];
@@ -63,10 +77,16 @@ try {
     for (const w of [1440, 641, 640, 414, 390, 340, 320]) {
       const t = await open('yes'); await t.page.setViewportSize({ width: w, height: 900 });
       await t.page.addInitScript(() => { window.__h = []; const iv = setInterval(() => { const e = document.querySelector('#hx'); if (e && document.documentElement.dataset.hxFirst) window.__h.push(Math.round(e.getBoundingClientRect().height)); }, 100); setTimeout(() => clearInterval(iv), 8000); });
-      await t.page.goto(BASE + '/', { waitUntil: 'load' }); await settled(t.page, (x) => x.lane && !x.held, 12000);
-      const m = await t.page.evaluate(() => ({ held: window.__h, now: Math.round(document.querySelector('#hx').getBoundingClientRect().height) }));
-      const lo = Math.min(...m.held), hi = Math.max(...m.held);
-      ok(m.held.length > 0 && hi - lo <= 2 && Math.abs(m.now - hi) <= 12, `${w} px: the tile holds ${lo}${hi !== lo ? '-' + hi : ''} px while the lane loads and settles at ${m.now}`);
+      await t.page.goto(BASE + '/', { waitUntil: 'load' });
+      // the lane filled in (its rows of the market are drawn), and still held: the height is let go by a press, not by itself
+      await t.page.waitForFunction(() => { const r = document.querySelector('#hx-swap #a-rcpt'); return r && !r.hidden && r.offsetHeight > 60; }, null, { timeout: 12000 }).catch(() => {});
+      await t.page.waitForTimeout(400);
+      // (the lane's own height: the mark taken off for the measure, and put back)
+      const m = await t.page.evaluate(() => { const root = document.documentElement, hx = document.querySelector('#hx'), was = root.dataset.hxFirst || '', held = Math.round(hx.getBoundingClientRect().height);
+        delete root.dataset.hxFirst; const own = Math.round(hx.getBoundingClientRect().height); if (was) root.dataset.hxFirst = was;
+        return { seen: window.__h, held, own, was, rows: !document.querySelector('#hx-swap #a-rcpt')?.hidden }; });
+      const lo = Math.min(...m.seen), hi = Math.max(...m.seen);
+      ok(m.seen.length > 0 && hi - lo <= 2 && m.rows && m.was === 'lane' && Math.abs(m.own - m.held) <= 2, `${w} px: the tile holds ${lo}${hi !== lo ? '-' + hi : ''} px from the first paint, and the lane filled in is ${m.own} of its own${m.rows ? '' : ' (its rows were not drawn)'}`);
       await t.ctx.close();
     }
     ok(v.at === '/', `the address stays plain (${v.at})`);

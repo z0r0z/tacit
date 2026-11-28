@@ -12,7 +12,8 @@
   const m = document.querySelector('.sm');
   if (!m) return;
   const OUT = 'tacit-crossout-bridge-v1:mainnet:', IN = 'tacit-burndep-bridge-v1:mainnet:';
-  const summary = m.querySelector('summary'), link = m.querySelector('.sm-p a[href="/bridge/"]');
+  // the dot goes on the Bridge section's entry in the header (the menu's More where a page has no such entry); a menu that still lists /bridge/ also says the count there
+  const link = m.querySelector('.sm-p a[href="/bridge/"]'), summary = document.querySelector('.sn > a[href="/#/chains"]') || m.querySelector('summary');
   if (!summary) return;
   const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); d.hidden = true; return d; };
   const dot = mark(), tag = document.createElement('span');
@@ -20,7 +21,7 @@
   tag.hidden = true;
   summary.append(dot);
   if (link) link.append(tag);
-  const label = summary.getAttribute('aria-label') || 'More pages';
+  const label = summary.getAttribute('aria-label') || summary.getAttribute('title') || 'More pages';
   const MINER_WAIT = 12 * 3600e3, PLANS = 'tacit-lite-bridge-plan-v1', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
   const tac = (r) => { const a = r.source || {}; return String(a.assetId || '').replace(/^0x/i, '').toLowerCase() === TAC || a.ticker === 'TAC'; };
   const waits = (out, r, plan, now) => {
@@ -30,6 +31,7 @@
     if (s === 'traced') return !(((plan && plan.burn) || (r.checkWait && r.checkWait.go)) && !err && !r.feeWait);
     if (s === 'folded' || s === 'rfolded') return !(err && (Number(err.until) > now || err.relay)) && (!(r.arm && r.arm.ok) || (!!err && tries >= 4));      // (armed: the relay's, until the page's own four tries have run out; bridge/track.js MINT_TRIES)
     if (s === 'stopped') return true;
+    if (s === 'reclaim-sent') return !!err && tries >= 3;      // a move back Bitcoin has not taken: Move it back again
     if (s === 'burn-submitted') return now - Number(r.submittedAt || r.updatedAt || now) > MINER_WAIT;
     if (s === 'not-recorded') return r.path === 'reflected' && !(r.source && r.source.p2tr) && tac(r);
     return !!err && tries >= 3 && ['burn-signed', 'migrate-confirmed', 'rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'].includes(s);
@@ -160,26 +162,25 @@
       ["swap", "Swap", "/#/defi/swap", "Public or private swaps at the best route."],
       ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
       ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
-    "payments": ["Payments", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
+    "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
       ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
       ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
       ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
-    "chains": ["Chains", "Choose where your money starts and where you want it to arrive.", [
-      ["overview", "Overview", "/#/chains/overview", "Start here: compare every route by asset, destination, speed and privacy."],
-      ["move", "Private balance", "/#/chains/move", "Move between a public wallet and your private Tacit balance."],
-      ["btc", "BTC ⇄ ETH", "/btc/", "Swap Bitcoin and ETH directly. Your ETH arrives private."],
-      ["bridge", "TAC bridge", "/#/chains/bridge", "Move TAC between Bitcoin and Ethereum with the trustless standard route."],
-      ["fast", "Fast TAC", "/fast/", "Move TAC from Bitcoin in minutes through a provider for a quoted fee."],
-      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Manage, merge or split your TAC notes on Bitcoin."]]],
+    "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
+      ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC from Bitcoin can also go fast."],
+      ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
+      ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
+      ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"]]],
     "borrow": ["Borrow", "Borrow without selling your BTC or TAC.", [
       ["btc", "Against BTC", "/vault/#btc", "Lock BTC (you keep the key), mint cBTC, borrow cUSD."],
       ["tac", "Against TAC", "/vault/", "Keep your TAC, borrow TACD or TACE. No interest; one fee when you borrow."]]],
     "rewards": ["Rewards", "Your airdrop, your points and the leaderboard.", []]
   };
   // the More page's line for each page of the menu
-  const ABOUT = { '/#/chains': 'wallet ↔ private, Ethereum ↔ Tacit chain, Bitcoin ↔ Ethereum', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
+  const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
     '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
-    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address' };
+    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
@@ -224,7 +225,7 @@
   // A view opens the folds its page keeps shut that the view is for: the fast bridge's provider panel. At once, so it is open at the first paint;
   // once only, so a fold the holder shuts stays shut. The page's script fills a fold when it is told it opened, and may not have been listening
   // yet: once the page has loaded it is told again (each filler leaves a fold it has filled alone).
-  const FOLDS = { 'chains/fast': ['provide'], 'tac/fast': ['provide'] };
+  const FOLDS = {};
   const folds = (key) => {
     const mine = [];
     for (const id of FOLDS[key] || []) { const d = document.getElementById(id); if (d && !d.dataset.secOpen) { d.dataset.secOpen = '1'; if (!d.open) { d.open = true; mine.push(d); } } }
@@ -238,10 +239,12 @@
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
-    // (the tabs may sit in more than one row, as Chains' six do on a phone: the pill is the current tab's own box, in its row)
+    // (the tabs may sit in more than one row, as $TAC's six do on a phone: the pill is the current tab's own box, in its row)
     ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
     ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
     nav.classList.add('pill');
+    // a row that scrolls (Bridge's, on a phone) keeps the current tab in sight
+    if (nav.scrollWidth > nav.clientWidth) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < nav.scrollLeft || r > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = Math.max(0, l - 16); }
     if (!slide) { ind.offsetWidth; ind.style.transition = ''; }
   };
   addEventListener('resize', () => place(false));
@@ -289,18 +292,19 @@
       head.innerHTML = `<h1 tabindex="-1">More</h1><ul class="sh-more">${over.join('')}${rest.join('')}</ul>`;
       head.dataset.of = 'menu';
     } else {
-      const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '';
+      // a view with a fifth entry has no tab of its own (/fast/ is a way of the bridge): it lights the tab it names
+      const [name, line, views] = SEC[a[0]], note = views.find((v) => v[0] === a[1])?.[3] || '', lit = views.find((v) => v[0] === a[1])?.[4] || a[1], tabs = views.filter((v) => !v[4]);
       if (head.dataset.of === a[0] && head.isConnected) {
         // another view of the same section, in the same document (or the head the build stamped): the head stays, so the tab pressed keeps focus
         // and nothing under it moves; only what differs changes
-        for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === a[1]) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
+        for (const l of head.querySelectorAll('.sh-t a')) { if (l.dataset.v === lit) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current'); }
         place(!first); slid = true;
         if (pressed && !head.contains(document.activeElement)) head.querySelector('.sh-t a[aria-current="page"]')?.focus({ preventScroll: true });      // the page it opened took focus for its own heading: the tab pressed keeps it
         const n = head.querySelector('.sh-n');
         if (n && n.textContent !== note) { n.textContent = note; if (!first && !calm()) n.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease' }); }
       } else {
         // (the vault's two views are its two sides: a tab marked data-side is turned by the page's own switch, vault/app.js, with no reload)
-        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${views.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${views.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === a[1] ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
+        head.innerHTML = `<h1 tabindex="-1">${esc(name)}</h1><p>${esc(line)}</p>${tabs.length > 1 ? `<nav class="sh-t" aria-label="${esc(name)}"><i class="sh-i" aria-hidden="true"></i>${tabs.map(([k, label, href]) => `<a href="${esc(href)}" data-v="${k}"${a[0] === 'borrow' ? ` data-side="${k}"` : ''}${k === lit ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : ''}${views.length ? `<p class="sh-n">${esc(note)}</p>` : ''}`;
         head.dataset.of = a[0];
       }
     }

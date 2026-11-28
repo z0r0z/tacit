@@ -38,7 +38,7 @@ export const FLOWS = {
       { kind: 'over', file: 'dapp/fastbridge-client.js', name: 'TERMINAL' },
       { kind: 'words', file: 'dapp/fastbridge-client.js', name: 'SAYS' },
       { kind: 'over', file: 'dapp/fast/ui.js', name: 'DONE_PHASES' },
-      { kind: 'over', file: 'dapp/index.html', at: /if \(!\[([^\]]+)\]\.includes\(r\?\.phase\) \|\| JRN\.get\(`fast:/ },
+      { kind: 'over', file: 'dapp/front/main.js', at: /if \(!\[([^\]]+)\]\.includes\(r\?\.phase\) \|\| JRN\.get\(`fast:/ },
       { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'FWD_END' },
       { kind: 'over', file: 'dapp/fastbridge-pair.js', name: 'TERMINAL_COINS' },
       { kind: 'words', file: 'dapp/fastbridge-pair.js', name: 'FWD_SAYS' },
@@ -81,12 +81,12 @@ export const FLOWS = {
       { kind: 'over', file: 'dapp/bridge-tick.js', name: 'IN_DONE' },
       { kind: 'same', as: 'held', file: 'dapp/bridge-tick.js', name: 'IN_HELD' },
       // the step a stage stands on: a stage with no entry draws no step list on the front page and the first step on /bridge/
-      { kind: 'words', file: 'dapp/index.html', name: 'BR_AT', not: Object.fromEntries(['minted', 'reclaimed', 'reclaim-sent', 'recovering', 'not-recorded', 'stopped', 'recovered'].map((s) => [s, 'has no step of its own: the row says it arrived, went back or is held'])) },
-      { kind: 'same', as: 'in-steps', file: 'dapp/index.html', name: 'BR_AT' },
+      { kind: 'words', file: 'dapp/front/main.js', name: 'BR_AT', not: Object.fromEntries(['minted', 'reclaimed', 'reclaim-sent', 'recovering', 'not-recorded', 'stopped', 'recovered'].map((s) => [s, 'has no step of its own: the row says it arrived, went back or is held'])) },
+      { kind: 'same', as: 'in-steps', file: 'dapp/front/main.js', name: 'BR_AT' },
       { kind: 'same', as: 'in-steps', file: 'dapp/bridge/track.js', name: 'IN_AT' },
       // (IN_SIGNED is said once, in bridge/track.js, and the front page imports it; so is IN_BURN_SENT, in bridge-tick.js)
       { kind: 'same', as: 'in-waits', file: 'dapp/burndep-ux.js', name: 'WAITS' },
-      { kind: 'same', as: 'in-waits', file: 'dapp/index.html', name: 'BR_WAIT', not: { traced: 'the front page gives a traced bridge Burn it before BR_WAIT is looked at; in the list, Check now would run a step on it' } },
+      { kind: 'same', as: 'in-waits', file: 'dapp/front/main.js', name: 'BR_WAIT', not: { traced: 'the front page gives a traced bridge Burn it before BR_WAIT is looked at; in the list, Check now would run a step on it' } },
       // (the classic app lists only bridges under way, so its table has no words for one that is over; the toast after a step that
       // ends one, `toast(_BURNDEP_STAGE_LABEL[after.stage] || after.stage)`, then shows the bare word)
       { kind: 'words', file: 'dapp/tacit.js', name: '_BURNDEP_STAGE_LABEL', not: { minted: CLASSIC_OVER, reclaimed: CLASSIC_OVER } },

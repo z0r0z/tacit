@@ -1,7 +1,7 @@
 # State machines in the app
 
 A map of every flow in `dapp/` that has states: where the state is kept, which module moves it, and which other places read it
-again. It was made by reading the code on 2026-11-27 (main at `e6889cef6`; the branch has since taken main to `80b82afaa`, and only the flows the test holds were read again). Names are given as identifiers, not line numbers, so
+again. It was made by reading the code on 2026-11-27 (main at `e6889cef6`; the branch has since taken main to `ab3b2948e`, and only the flows the test holds were read again; the front page's code, where this map says "the front page", is `dapp/front/main.js` since 2026-11-28). Names are given as identifiers, not line numbers, so
 the map survives edits; search for the identifier.
 
 Read this before changing a flow, whether you are a person or an agent. Then run:
@@ -101,7 +101,7 @@ Also: the broadcast poll labels in `burndep-broadcast.js` and `crossout-broadcas
 5. **Private ETH deposit** — `S.steps` is one of `STEPS`, `OWN_STEPS`, `HELD_STEPS`, `SELF_STEPS` in `teth/app.js`, with `S.busy`, `S.stuck`, `S.kept`. Four maps from an event to a step key.
 6. **Relay health** — `STATES` ok, busy, held, paused, down in `teth/wrap.js` (declared).
 7. **Swap card press** — `S.busy` (set and cleared in about 55 places), `S.q`, `S.hold`, `S.pick`, `S.ack`, `PENDING` in `swap/card.js`. `button()` is one ordered list of conditions.
-8. **Card mode** — `S.btc`, `S.atomic` and `FLOW` shield, withdraw (`ROOT.dataset.flow`). The landing opens the card on the Bitcoin and ETH lane before the boards have answered (`H.atomicFirst`, `ATOM.guess` in the card; `SWC.promo` shown, then off for good in `tacit-hx-promo-off-v1`, on the front page), and `unguess()` takes it back when no provider is online.
+8. **Card mode** — `S.btc`, `S.atomic` and `FLOW` shield, withdraw (`ROOT.dataset.flow`). The landing opens the card on the Bitcoin and ETH lane before the boards have answered (`H.atomicFirst`, `ATOM.guess` in the card; `SWC.promo` shown, then off for good in `tacit-hx-promo-off-v1`, on the front page), and `unguess()` takes it back when no provider is online. The card's height is held from the first paint (`data-hx-first` on `<html>`) until the visitor's first press in the card.
 9. **Bitcoin lane send** — `s.state` waiting, filled, refunded in localStorage `tacit-swap-btc-sent-v1` (`swap/bitcoin.js`); `gate()` decides the button; `STAGES` is the progress table.
 10. **Trade page tabs** — `S.lane` eth, btc, cmp and `S.book` eth, btc, trades, mine (`trade/app.js`).
 11. **Trade tile steps** — as 2, in `evm-trade-tile.js`.
@@ -193,6 +193,8 @@ The front page's `brDue` is `inDue` from `bridge/track.js`, the rule /bridge/ an
 - ready to mint, the last try timed out, no relay armed: now the holder's turn (Mint now);
 - ready to mint with an error while the relay is armed: no longer the holder's turn (the relay has the mint), until the page's own tries have run out. From the fourth counted error neither the relay nor the page tries again (`mintRetryDue`), and the arm is never taken back, so `inDue` and the header's `waits` now call that the holder's turn too (`MINT_TRIES`); before, such a bridge was nobody's turn on /bridge/ and in the header;
 - moved and its check has failed three times (`migrate-confirmed`): now the holder's turn (Move it back).
+
+A fifth case came with main's `reclaim-sent` change (a move back Bitcoin has not taken after three tries is the holder's turn: Move it back again). `inDue` says it, so the front page has it with no change of its own; the header's `waits` did not, and its dot missed such a bridge on main. `waits` now counts it (`tests/chrome-bridge-count.mjs`).
 
 The row's buttons did not change: each of these already had its button. The same rule feeds the count on the Bridge tab and the line on the dashboard. Held by `tests/bridge-track.test.mjs`.
 
