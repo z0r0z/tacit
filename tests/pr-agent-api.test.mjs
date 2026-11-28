@@ -4,11 +4,13 @@
 //   /improve and the "Prepare a PR" message command: only for the people the maintainers allowed, capped per day, text cleaned, one GitHub workflow_dispatch each, and an honest
 //     answer when GitHub says no.
 //   the "Prepare a fix" button: only when switched on, only in the review channel, once per finding.
+//   /review: the same allowlist and cap; a pull request, a commit or a file (nothing else); a review report lists its findings, drops any that name no readable file, and puts a Fix button under
+//     the first few, each once, each carrying its finding (and suggested replacement, code kept as it is) into the fix run.
 // Run: `node tests/pr-agent-api.test.mjs`
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
-import { parseReport, renderReport, cleanText, parseReport as pr } from '../worker/src/pr-agent.js';
+import { parseReport, renderReport, cleanText, parseTarget, parseReport as pr } from '../worker/src/pr-agent.js';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ''}`); } };
@@ -116,6 +118,56 @@ const ft = JSON.parse(gh.at(-1).body.inputs.task);
 ok('the task is the finding: file, line and claim, with where it came from', ft.kind === 'finding' && ft.id === `f-${fid}` && ft.finding.file === 'dapp/confidential-relay.js' && ft.finding.line === 46 && ft.finding.claim.includes('not retried') && ft.source.ref === fid, ft);
 ok('a second click does not start a second run', /already requested/.test((await click(`nudge:fix:${fid}`)).data.content) && gh.length === before2 + 1);
 ok('an unknown finding is refused', /no longer stored/.test((await click('nudge:fix:n261128-9')).data.content));
+
+// ---- /review
+env.IMPROVE_MAX_DAY = '50';
+const rv = (target, user = ASKER) => interact({ type: 2, id: '779', channel_id: OTHER, member: { user: { id: user, username: 'u' }, roles: [] }, data: { name: 'review', type: 1, options: target === undefined ? [] : [{ name: 'target', type: 3, value: target }] } });
+const T = (raw, e = {}) => parseTarget(e, raw);
+ok('a review target is a pull request number or address, a commit hash or address, or a path inside the repository',
+  JSON.stringify(T('123')) === '{"type":"pr","value":"123"}' && JSON.stringify(T(' #45 ')) === '{"type":"pr","value":"45"}' && T('https://github.com/z0r0z/tacit/pull/77/files').value === '77'
+  && JSON.stringify(T('3F2A9C1')) === '{"type":"commit","value":"3f2a9c1"}' && T('https://github.com/z0r0z/tacit/commit/3f2a9c1de4').value === '3f2a9c1de4' && JSON.stringify(T('worker/src/index.js')) === '{"type":"file","value":"worker/src/index.js"}');
+ok('anything else is refused: another repository\'s address, a path out of the repository or to a protected file, a space, nothing',
+  [T('https://github.com/evil/other/pull/77'), T('../x'), T('.env'), T('dapp/.git/config'), T('keys/a.json'), T('/etc/passwd'), T('a b'), T(''), T(undefined)].every((x) => x === null) && T('https://github.com/me/mine/pull/5', { GITHUB_REPO: 'me/mine' }).value === '5');
+const g0 = gh.length;
+ok('someone who may not ask is refused and nothing is called', /Only the people/.test((await rv('12', STRANGER)).data.content) && gh.length === g0);
+ok('a target that is not one of those is answered with what to give, and nothing is called', /pull request number/.test((await rv('not a target!')).data.content) && /pull request number/.test((await rv(undefined)).data.content) && gh.length === g0);
+const rq = await rv('#12');
+ok('an allowed review starts ONE workflow run, private to the asker', /Queued as `v-/.test(rq.data.content) && /pull request #12/.test(rq.data.content) && rq.data.flags === 64 && gh.length === g0 + 1);
+const rt = JSON.parse(gh.at(-1).body.inputs.task);
+ok('the task is a review with its target and where it came from, and nothing else goes to GitHub', rt.kind === 'review' && /^v-[a-z0-9]{6}$/.test(rt.id) && JSON.stringify(rt.target) === '{"type":"pr","value":"12"}' && rt.source.ref === `${OTHER}:779` && Object.keys(gh.at(-1).body.inputs).join() === 'task', rt);
+const rev = (o = {}) => ({ id: 'v-abc123', kind: 'review', status: 'review', title: 'pull request #12: 2 findings', text: 'DONE: x', failedGates: [], files: ['src/a.js'], lines: 0, prUrl: '', turns: 9, model: 'qwen3.6-35b-a3b-q4', source: '', label: 'pull request #12', target: { type: 'pr', value: '12' }, findings: [
+  { file: 'src/a.js', line: 10, severity: 'nit', claim: 'the comment says two but the code does three here' },
+  { file: 'src/a.js', line: 3, severity: 'bug', claim: 'greet crashes when name is undefined, because trim is called on it @everyone', suggestion: { old: "'Hello ' + name.trim()", new: "`Hello ${String(name ?? '').trim()}`" } },
+  { file: '../etc/passwd', line: 1, severity: 'bug', claim: 'a path that leaves the repository should be dropped' }, { file: '.env', line: 1, severity: 'bug', claim: 'a protected file should be dropped too ok' },
+  { file: 'src/b.js', line: 0, severity: 'bug', claim: 'line zero is not a line and should be dropped' }, { file: 'src/b.js', line: 4, severity: 'critical', claim: 'an unknown severity is dropped as well here' }, { file: 'src/b.js', line: 5, severity: 'risk', claim: 'short' }, 'not an object'], ...o });
+const pv = parseReport(rev()).report;
+ok('a review report keeps only findings that name a readable file, a real line, a known severity and a real claim, worst first, with mentions defanged', pv.findings.length === 2 && pv.findings[0].severity === 'bug' && pv.findings[1].severity === 'nit' && pv.findings[0].claim.includes('@​everyone') && pv.label === 'pull request #12' && pv.target.value === '12', pv.findings);
+ok('a suggested replacement is code and is kept as it is (backticks included), bounded', pv.findings[0].suggestion.new === "`Hello ${String(name ?? '').trim()}`" && parseReport(rev({ findings: [{ ...rev().findings[1], suggestion: { old: 'x'.repeat(900), new: 'y' } }] })).report.findings[0].suggestion.old.length === 400);
+ok('a target that is not a pull request, commit or path is dropped, and a report that is not a review has no findings', parseReport(rev({ target: { type: 'pr', value: '../1' } })).report.target === null && !('findings' in parseReport(rep()).report));
+{ const m = renderReport(pv, 'n261128-30', { fix: true });
+  ok('a review message says what was reviewed, counts the findings, gives each one a line (kind, place, claim, and a short replacement), pings nobody and stays short enough to be edited later',
+    m.content.includes('**Review** · pull request #12') && m.content.includes('1 bug, 1 nit') && m.content.includes("1. **bug** `src/a.js:3`") && m.content.includes("change `'Hello ' + name.trim()` to `'Hello ${") && m.content.includes('2. **nit**') && m.content.length <= 1700 && m.allowed_mentions.parse.length === 0 && m.flags === 4, m.content);
+  ok('it has the three label buttons, and a Fix button for each finding that is not a nit, with the finding\'s number in its id', m.components.length === 2 && m.components[0].components.length === 3 && m.components[1].components.map((b) => b.custom_id).join() === 'nudge:fix:n261128-30:1' && m.components[1].components[0].label === 'Fix 1');
+  ok('with the code agent not enabled there are no Fix buttons', renderReport(pv, 'n261128-30').components.length === 1);
+  const many = parseReport(rev({ findings: Array.from({ length: 9 }, (_, i) => ({ file: `src/f${i}.js`, line: i + 1, severity: 'bug', claim: `finding ${i} ` + 'z'.repeat(480), suggestion: { old: 'a', new: 'b' } })) })).report;
+  const big = renderReport(many, 'n261128-31', { fix: true });
+  ok('eight long findings still fit in one message with room left for the lines added when fixes are requested; the ninth is dropped, and at most four Fix buttons', many.findings.length === 8 && big.content.length <= 1700 && big.components[1].components.length === 4);
+  const none = renderReport(parseReport(rev({ status: 'nothing', findings: [] })).report, 'n261128-32', { fix: true });
+  ok('a review that found nothing says so, with no buttons', /No problems found/.test(none.content) && /pull request #12/.test(none.content) && none.components.length === 0); }
+const rr = await (await post('/pr-agent/report', rev())).json(); const rmsg = sent.at(-1).body;
+ok('a review report is posted with its Fix button (the agent is on), and its findings are stored for the buttons', rr.ok && /^n\d{6}-\d+$/.test(rr.id) && rmsg.components[1].components[0].custom_id === `nudge:fix:${rr.id}:1` && JSON.parse(await env.REGISTRY_KV.get(`nudge:f:${rr.id}`)).findings.length === 2);
+ok('a click on its Useful button labels it, like any other report', /marked useful/.test((await click(`nudge:useful:${rr.id}`, { user: ASKER })).data.content));
+const gf = gh.length;
+ok('a Fix button refuses another channel and someone who may not ask, and an unknown finding number, and calls nothing', /review channel/.test((await click(`nudge:fix:${rr.id}:1`, { channel: OTHER })).data.content) && /Only the people/.test((await click(`nudge:fix:${rr.id}:1`, { user: STRANGER })).data.content)
+  && /no longer stored/.test((await click(`nudge:fix:${rr.id}:5`)).data.content) && /Unknown action/.test((await click(`nudge:fix:${rr.id}:9`)).data.content) && gh.length === gf);
+const fb = await click(`nudge:fix:${rr.id}:1`, { message: { content: rmsg.content, components: rmsg.components } });
+ok('a Fix click starts a run for that finding, notes it on the message and greys the button that was pressed', fb.type === 7 && /_fix 1 requested by/.test(fb.data.content) && fb.data.components[1].components[0].disabled === true && !fb.data.components[0].components.some((b) => b.disabled) && gh.length === gf + 1, fb.data);
+const fk = JSON.parse(gh.at(-1).body.inputs.task);
+ok('the task is that finding with its suggested replacement, code unchanged', fk.kind === 'finding' && fk.id === `f-${rr.id}-1` && fk.finding.file === 'src/a.js' && fk.finding.line === 3 && fk.finding.claim.includes('trim is called') && fk.finding.new === "`Hello ${String(name ?? '').trim()}`" && fk.finding.old === "'Hello ' + name.trim()" && fk.source.ref === `${rr.id}:1`, fk);
+ok('a second click on the same Fix does not start a second run', /already requested/.test((await click(`nudge:fix:${rr.id}:1`)).data.content) && gh.length === gf + 1);
+const rn = await (await post('/pr-agent/report', rev({ id: 'v-nada02', status: 'nothing', findings: [] }))).json();
+ok('a review that found nothing is posted too', rn.ok && sent.at(-1).body.content.includes('No problems found'));
+delete env.IMPROVE_MAX_DAY;
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
