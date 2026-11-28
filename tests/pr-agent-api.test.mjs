@@ -169,5 +169,10 @@ const rn = await (await post('/pr-agent/report', rev({ id: 'v-nada02', status: '
 ok('a review that found nothing is posted too', rn.ok && sent.at(-1).body.content.includes('No problems found'));
 delete env.IMPROVE_MAX_DAY;
 
+// Discord refuses the WHOLE command list (and keeps the old one) if any description is over 100 characters or a name is not allowed: /review was 101 on the first try
+{ const { readFileSync } = await import('node:fs'); const src = readFileSync(new URL('../discord/bot.js', import.meta.url), 'utf8');
+  const descs = [...src.matchAll(/description: '((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]), names = [...src.matchAll(/^\s+name: '([^']*)'/gm)].map((m) => m[1]);
+  ok('every command and option description in discord/bot.js is 1 to 100 characters, and the commands include /review', descs.length >= 5 && descs.every((d) => d.length >= 1 && d.length <= 100) && names.includes('review') && names.includes('improve'), descs.filter((d) => d.length > 100)); }
+
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
