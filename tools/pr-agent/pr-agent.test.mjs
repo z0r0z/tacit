@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
 import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
-import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff } from './engine.mjs';
+import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -44,6 +44,7 @@ const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) 
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
+    if (step.text !== undefined) return json({ choices: [{ message: { role: 'assistant', content: step.text } }], usage: { prompt_tokens: 500, completion_tokens: 20 }, swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4' } });
     return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
       swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4', miner: '0x' + 'ab'.repeat(20) } }); }
   json({ error: 'nope' }, 404); }); }).listen(0, '127.0.0.1');
@@ -275,7 +276,7 @@ try {
   const FINDING = call('add_finding', { file: 'src/greet.mjs', line: 1, severity: 'bug', claim: 'greet crashes when the name is missing, because trim is called on undefined', quote: 'name.trim()', old: 'name.trim()', new: "String(name ?? '').trim()" });
   { const { root, mainSha } = mkReviewRepo(); const q0 = requests.length, o0 = outcomes.length, r0 = reports.length;
     script = [call('get_diff', {}), FINDING, call('finish', { summary: 'DONE: greet now trims the name' })];
-    const r = await cli(root, { id: 'v-pr7', kind: 'review', target: { type: 'pr', value: '7' }, source: { via: 'discord', ref: 'm9' } }, ['--deliver', 'report', '--report-api', BASE], { NUDGER_SECRET: 'n-secret' });
+    const r = await cli(root, { id: 'v-pr7', kind: 'review', target: { type: 'pr', value: '7' }, source: { via: 'discord', ref: 'm9' } }, ['--deliver', 'report', '--report-api', BASE, '--review-style', 'explore'], { NUDGER_SECRET: 'n-secret' });
     check('a pull request review ends as a review with the finding the model made', r.result?.status === 'review' && r.result.findings.length === 1 && r.result.findings[0].line === 1 && r.result.findings[0].suggestion?.new === "String(name ?? '').trim()", JSON.stringify(r.result?.findings) + r.se.slice(-200));
     check('it reads the code as the pull request leaves it (the quote is only found in the PR\'s version of the file) and names the files it changes', r.result.files.join() === 'src/greet.mjs' && /pull request #7/.test(r.result.title));
     check('the model got the review prompt and exactly the read-only tools: no edit, no new file, no test run', requests[q0].body.messages[0].content === REVIEW_SYSTEM && JSON.stringify(requests[q0].body.tools.map((t) => t.function.name).sort()) === JSON.stringify(REVIEW_TOOLS));
@@ -301,6 +302,9 @@ try {
   { const d = 'diff --git a/a.js b/a.js\n+1\ndiff --git a/dir/b.js b/dir/b.js\n+2\ndiff --git a/c.js b/c.js\n' + '+x\n'.repeat(5000);
     const parts = splitDiff(d), b = batchDiff(parts, 9000);
     check('a diff is cut into its files, small ones are grouped, and a file longer than a batch is a batch of its own, cut with a note on how to get the rest', parts.map((p) => p.file).join() === 'a.js,dir/b.js,c.js' && b.length === 2 && b[0].files.join() === 'a.js,dir/b.js' && b[1].files.join() === 'c.js' && b[1].text.length < 9200 && /call get_diff with path c\.js/.test(b[1].text) && splitDiff('').length === 0); }
+  { const n = numberDiff('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -10,4 +20,5 @@ fn\n keep\n-gone\n+new one\n+new two\n keep2\n@@ -40,2 +60,2 @@\n a\n+b\n');
+    check('a diff is numbered with the line in the new file (none for a removed line), restarting at each hunk, headers untouched', n.includes('\n   20  keep\n') && n.includes('\n      -gone\n') && n.includes('\n   21 +new one\n   22 +new two\n   23  keep2\n') && n.includes('\n   60  a\n   61 +b\n') && n.includes('--- a/x.js\n+++ b/x.js\n@@ -10,4 +20,5 @@')); }
+  check('the inline review style offers only get_diff, add_finding and finish (no reading, no search), and says the line numbers are in the diff', JSON.stringify(specsFor(true, 'inline').map((t) => t.function.name).sort()) === JSON.stringify(['add_finding', 'finish', 'get_diff']) && /starts with its line number/.test(REVIEW_SYSTEM_INLINE));
   { const bare = mkdtempSync(path.join(tmp, 'bare-')); sh(bare, 'init', '-q', '--bare', '-b', 'main');
     const root = mkRepo(); sh(root, 'remote', 'add', 'origin', `file://${bare}`); sh(root, 'push', '-q', 'origin', 'main'); sh(root, 'checkout', '-q', '-b', 'feature');
     W(root, 'src/greet.mjs', "export const greet = (name) => 'Hello ' + name.trim();\n"); W(root, 'src/big.mjs', Array.from({ length: 400 }, (_, i) => `export const v${i} = ${i} * 2; // a line of filler text`).join('\n') + '\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-qm', 'two files');
@@ -311,6 +315,11 @@ try {
     check('each pass has its own files\' diff in the prompt, and the turns of the passes add up', requests[q0].body.messages[1].content.includes('<diff>')
       && requests.slice(q0).some((q) => /src\/big\.mjs/.test(q.body.messages[1].content) && q.body.messages[1].content.includes('v1 = 1 * 2') && !q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v399'))
       && requests.slice(q0).some((q) => q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v1 = 1 * 2')) && r.result.turns === r.result.passes[0].turns + r.result.passes[1].turns); }
+  { const { root } = mkReviewRepo(); const q0 = requests.length; script = [FINDING, call('finish', { summary: 'DONE: x' })];
+    const r = await cli(root, { id: 'v-inl7', kind: 'review', target: { type: 'pr', value: '7' } }, ['--deliver', 'none']);
+    const msg = requests[q0].body.messages;
+    check('a review gives the model, by default, the numbered diff in the prompt and only the three tools, and its finding is still checked against the code', r.result?.status === 'review' && r.result.findings.length === 1 && msg[0].content.includes('Decide from the diff alone') && /<diff>[\s\S]*\n {4}1 \+export const greet/.test(msg[1].content)
+      && JSON.stringify(requests[q0].body.tools.map((t) => t.function.name).sort()) === JSON.stringify(['add_finding', 'finish', 'get_diff']), JSON.stringify({ s: r.result?.status, p: msg[1].content.slice(0, 400) })); }
   { const root = mkRepo(); const q0 = requests.length;
     const a = await cli(root, { id: 'v-bad1', kind: 'review', target: { type: 'file', value: '.env' } }, ['--deliver', 'none']);
     const b = await cli(root, { id: 'v-bad2', kind: 'review', target: { type: 'pr', value: 'x' } }, ['--deliver', 'none']);
