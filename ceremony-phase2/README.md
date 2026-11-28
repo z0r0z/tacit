@@ -41,7 +41,7 @@ the tool yourself (Go 1.24 or later):
 
 ```sh
 # a release binary, for your computer (darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, windows-amd64.exe)
-curl -fLO https://github.com/z0r0z/tacit/releases/download/ceremony-v1.0.0/tacit-ceremony-darwin-arm64
+curl -fLO https://github.com/z0r0z/tacit/releases/download/ceremony-v1.1.0/tacit-ceremony-darwin-arm64
 chmod +x tacit-ceremony-darwin-arm64
 ./tacit-ceremony-darwin-arm64 contribute --coordinator <coordinator URL> --name "<your name>" --handle @you
 
