@@ -34,7 +34,7 @@ if (process.argv[2] === 'panel') {
     options: [{ type: 3, name: 'text', description: 'What should change?', required: true, min_length: 12, max_length: 1500 }],
   }, {
     name: 'review',
-    description: 'Ask tacit-bot to review a pull request, a commit or a file (read-only: it only reports what it finds)',
+    description: 'Ask tacit-bot to review a pull request, a commit or a file (it only reads and reports)',
     default_member_permissions: '0',
     dm_permission: false,
     options: [{ type: 3, name: 'target', description: 'A pull request number, a commit hash, or a file path', required: true, min_length: 1, max_length: 200 }],
