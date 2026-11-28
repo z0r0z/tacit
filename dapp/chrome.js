@@ -74,7 +74,7 @@
 (() => {
   const nav = document.querySelector('.sn');
   if (!nav || document.getElementById('act')) return;
-  import('/activity.js').then(({ activityCount, onActivity }) => {
+  const start = () => import('/activity.js').then(({ activityCount, onActivity }) => {
     const a = document.createElement('a'), n = document.createElement('b');
     a.className = 'sa'; a.href = '/#activity'; a.hidden = true;
     a.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>';
@@ -90,6 +90,9 @@
     addEventListener('focus', paint);
     setInterval(() => { if (!document.hidden) paint(); }, 30e3);
   }).catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 2000 });
+  else if (document.readyState === 'complete') setTimeout(start, 0);
+  else addEventListener('load', () => setTimeout(start, 0), { once: true });
 })();
 
 (() => {
@@ -97,7 +100,10 @@
   let on = LIVE;
   try { const v = localStorage.getItem('tacit.help'); on = v === 'on' || (LIVE && v !== 'off'); } catch { }
   if (!on || window.top !== window.self || location.pathname.startsWith('/help')) return;
-  import('/help/widget.js').catch(() => {});
+  const start = () => import('/help/widget.js').catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 2500 });
+  else if (document.readyState === 'complete') setTimeout(start, 250);
+  else addEventListener('load', () => setTimeout(start, 250), { once: true });
 })();
 
 (() => {
@@ -159,13 +165,13 @@
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
       ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."]]],
     "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
-      ["swap", "Swap", "/#/defi/swap", "Public or private swaps at the best route."],
+      ["swap", "Swap", "/#/defi/swap", ""],
       ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
       ["stake", "Stake", "/tac/?v=stake#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."]]],
     "payments": ["Pay", "Send to anyone, ask to be paid, or leave TAC for someone with no wallet yet.", [
-      ["send", "Send", "/#/payments/send", "One send for every asset: private TAC, ETH, cUSD, cBTC, TAC on the Tacit chain, BTC. To a tacit1 address, a name or 0x."],
-      ["request", "Request", "/#/payments/request", "Ask to be paid in any asset: a link and a QR that open the payment, filled in."],
-      ["links", "Claim links", "/tac/?v=links#pool/send", "Leave TAC for someone with no wallet yet, with a PIN if you like; take it back if they never claim."]]],
+      ["send", "Send", "/#/payments/send", ""],
+      ["request", "Request", "/#/payments/request", ""],
+      ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
       ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC from Bitcoin can also go fast."],
@@ -180,7 +186,7 @@
   // the More page's line for each page of the menu
   const ABOUT = { '/#/chains': 'between Bitcoin and Ethereum: bridge TAC and more, swap BTC and ETH', '/vault/': 'against BTC or TAC', '/rewards/': 'airdrop, points, leaderboard',
     '/assets/': 'TAC, tETH, cBTC, cUSD and how each is backed', '/tac/': 'the Tacit chain: how it works, what it rests on', '/trade/tac/?src=menu': 'TAC: price, buy and sell, shield, stake, bridge', '/pay/': 'BTC, TAC and ETH paid privately from one key', '/bridge/': 'every way between Bitcoin and Ethereum', '/btc/': 'swap Bitcoin and ETH directly, either way',
-    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin' };
+    '/etch/': 'issue your own asset', '/shop/': 'addresses that start with zeros, for TAC', '/prove/': 'run a prover, send waiting settles', '/tasks/': 'small jobs paid in TAC', '/face/': 'buy TAC: the biggest buyer wins the address', '/praxis/': 'help build the key for smart contracts on Bitcoin', '/govern/': 'TAC holders signal on proposals, voting from Bitcoin or Ethereum' };
   // the mock-up's addresses for what is a page, a sheet or another address here
   const ELSE = { '#/portfolio': '/#portfolio', '#/defi/earn': '/#card=earn', '#/borrow': '/vault/', '#/borrow/btc': '/vault/#btc', '#/borrow/tac': '/vault/', '#/rewards': '/rewards/', '#/more': '/#/menu', '#/activity': '/#activity',
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };

@@ -24,15 +24,15 @@
 // to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 
-const BTC_MODULE = '/trade/btc.js?cb=b369ab94';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=f8af4fc1';
+const BTC_MODULE = '/trade/btc.js?cb=3b4ead68';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=b47dca2e';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
 // A swap starts only on a quote with more than two minutes left (fastbridge-pair.js quoteMarginSecs): the lane renews the quote it shows before then, and a press on
 // one too near its end asks for a new one first
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=e11e9da8';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=3901895a';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
 // the most providers one BTC-for-ETH swap is split among (fastbridge-pair.js splitLegs)
@@ -212,12 +212,13 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       <div class="ff"><span id="a-get-bal" class="num"></span><span></span></div>
     </div>
     <dl class="rcpt" id="a-rcpt" hidden></dl>
-    <div class="snt atm" id="a-sent" hidden></div>
     <div class="payto" id="a-payto" hidden></div>
     <div class="act">
       <button class="go" id="a-go" type="button" disabled>Sign in to swap</button>
       <p class="q" id="a-q" role="status"></p>
-    </div>`;
+    </div>
+    <div class="snt atm" id="a-sent" hidden></div>
+    <p class="more-recs" id="a-more" hidden></p>`;
 
   // an amount's length, for a page that sizes it to its field (--n)
   const fit = (el) => el.style.setProperty('--n', String(Math.max(5, String(el.tagName === 'INPUT' ? el.value : el.textContent).length)));
@@ -462,7 +463,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       // swap on first, as the swap's own press does. Else the button says what is short.
       const add = shield ? addUnits(amount, bal) : 0n;
       if (add > 0n) {
-        if (L.pub != null && L.pub < add + WALLET_KEEP) return { label: `Not enough ETH: you have ${fmt(L.pub)} in your wallet and ${fmt(bal)} private; need ${fmt(add + WALLET_KEEP + bal)} including fees`, off: true };
+        // (the button says it short; the line under it says what is held, what of it a swap can use after the relay's fee, and what is needed: the balance line shows
+        // what is held, so the figures said are the same ones)
+        if (L.pub != null && L.pub < add + WALLET_KEEP) {
+          const held = heldOf(pk);
+          return { label: 'Not enough ETH', off: true, short: `You have ${fmt(held)} ETH private${held !== bal ? ` (${fmt(bal)} of it usable, after the relay fee)` : ''} and ${fmt(L.pub)} in your wallet. This swap needs about ${fmt(add + WALLET_KEEP + bal)} ETH in all, including fees.` };
+        }
         if (L.qErr) return L.qRetry ? { label: 'Try again', act: 'retry' } : { label: 'No quote', off: true };
         if (!q) return { label: 'Getting a quote…', off: true };
         if (q.blocked) return { label: 'Not at this price', off: true };
@@ -602,7 +608,13 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   }
   function paintRecs() {
     const box = recsHost || $('a-sent'), gone = dismissed(), recs = L.recs.filter((r) => !gone.has(r.id)).map(withPress);
-    const shown = L.chain ? [pressCard(L.chain), ...recs] : recs;
+    // in a card with no list of its own (the front page's swap card) the swaps sit under the button: each one under way or that needs a look, and the
+    // two latest finished in the last day; the rest are on /btc/
+    // (a swap that stopped or came back with nothing to do is listed like a finished one: for a day)
+    const brief = (rs) => { const hot = rs.filter((r) => r.state === 'working' || (r.state !== 'done' && !(r.at && now() - r.at > 86400))), fresh = rs.filter((r) => r.state === 'done' && !(r.at && now() - r.at > 86400)).slice(0, Math.max(0, 2 - hot.length)); return rs.filter((r) => hot.includes(r) || fresh.includes(r)); };
+    const listed = recsHost ? recs : brief(recs), more = recs.length - listed.length;
+    if (!recsHost) { const m = $('a-more'); m.hidden = more <= 0; m.innerHTML = more > 0 ? `<a href="/btc/#mine">${more === 1 ? 'One more swap' : `${more} more swaps`} on the Bridge page →</a>` : ''; }
+    const shown = L.chain ? [pressCard(L.chain), ...listed] : listed;
     if (recsHost) $('a-sent').hidden = true;
     box.hidden = !shown.length;
     onRecs(recs, shown);
@@ -652,8 +664,9 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const out = $('a-out'), q = L.q;
     // what arrives is what the provider locks less the fee of the transaction that takes it (e2b), not the lock
     const arrives = q && L.dir === 'e2b' && Number(q.takeFeeSats) > 0 && q.get > BigInt(q.takeFeeSats) ? q.get - BigInt(q.takeFeeSats) : q && q.get;
-    // before a quote (the wallet not open yet), what the best provider would give at the market, marked as an estimate (to six places: it is not a quote)
-    const est = !q && !pair && L.mk?.estimate && amountBase() ? L.mk.estimate(L.dir, amountBase()) : null;
+    // before a quote (the wallet not open yet, or its balance and quote still being read), what the best provider would give at the market, marked as an
+    // estimate (to six places: it is not a quote)
+    const est = !q && L.mk?.estimate && amountBase() ? L.mk.estimate(L.dir, amountBase()) : null;
     out.classList.toggle('est', !!est);
     if (q) { out.textContent = fmt(arrives); out.classList.remove('ph'); } else if (est) { out.textContent = `≈ ${tidy(fmtUnits(est.get, DEC, 6))}`; out.classList.remove('ph'); } else { out.textContent = '0'; out.classList.add('ph'); }
     fit(out); fit($('a-amt'));
@@ -674,7 +687,9 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (L.chain) { /* a press under way says its own steps */ }
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
-    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount). Accept it, or swap more.`), 'warn');
+    else if (gt.short && !L.busy) say(esc(gt.short), 'warn');
+    // (a large fee is asked to be accepted only when the button asks it: while BTC or ETH is still to be added, it is said, not asked)
+    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'hint'); }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
   }
 

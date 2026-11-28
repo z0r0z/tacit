@@ -1,10 +1,10 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=65a8c8d8';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=76ce6bea';
 import { overlay, esc } from '/trade/sheet.js?cb=d857446c';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=62608560';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=ce1ac266';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=e050b7c2';
 
-const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=eef85347';
+const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=5f516fe8';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TAC_ASSET = { id: TAC, title: 'TAC on Bitcoin', after: 'To sell TAC you hold on Ethereum, bridge it to Bitcoin first. <a href="/#bridge">Bridge →</a>' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
