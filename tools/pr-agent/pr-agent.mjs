@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAgent, NO_WRITE, NO_READ, isTestPath, insideRepo } from './engine.mjs';
+import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from './engine.mjs';
 import { checkPatch } from './gates.mjs';
 import { deliverPr, postReport, reportPayload, prTitle } from './deliver.mjs';
 
@@ -139,11 +139,11 @@ async function main() {
     const prep = prepareTarget({ repo, target: task.target, base });
     if (prep.error) { Object.assign(result, { status: 'error', summary: prep.error, target: task.target }); say(prep.error); return finishUp(); }
     task = { ...task, diff: prep.diff, files: prep.files };
-    const agent = await runAgent({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
+    const agent = await runReview({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
     writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
     const d = decideReview(agent);
     Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? d.note : ''), title: `${prep.label}: ${agent.findings.length} finding${agent.findings.length === 1 ? '' : 's'}`, target: task.target, label: prep.label, findings: agent.findings,
-      files: prep.files, turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, node: agent.node, wallMs: agent.wallMs });
+      files: prep.files, turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, node: agent.node, wallMs: agent.wallMs, passes: agent.passes, skippedPasses: agent.skippedPasses });
     say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${agent.findings.length} findings`);
     return finishUp();
   }
