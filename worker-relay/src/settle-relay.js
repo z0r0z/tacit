@@ -35,7 +35,7 @@ import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
 import { assertMemoPairing, memoClassOrderProblem } from './lib/memo-pairing.js';
 import { consumedInput, consumedAck, unlandedDeposits, spentNullifiersOf } from './lib/spent-precheck.js';
-import { findCarrier, isRevert, isPendingRevert, isRateLimited, errDetail, holdPendingRevert, splitRoutes, looseAllowed } from './lib/landed-elsewhere.js';
+import { findCarrier, isRevert, isPendingRevert, isRateLimited, isTransportFailure, errDetail, holdPendingRevert, splitRoutes, looseAllowed } from './lib/landed-elsewhere.js';
 import { cbtcMintBlocker } from './lib/cbtc-mint-precheck.js';
 import { cdpBlocker } from './lib/cdp-precheck.js';
 import { bridgeMintBlocker } from './lib/bridge-mint-precheck.js';
@@ -933,6 +933,12 @@ async function settleSealed(job, memos) {
     txHash = await submitSettle(proof, memos, `job ${jobId}`);
   } catch (e) {
     log(`job ${jobId} (sealed) settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // not acked: the API still holds the job as being settled and serves it again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})
+      log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+      return true;
+    }
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}` : '';
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
@@ -940,6 +946,7 @@ async function settleSealed(job, memos) {
     return true;
   }
   log(`settled: job=${jobId} tx=${txHash} (board, sealed)`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: 'board' });
   bookSettled([job], txHash);
   await beat(`settled ${jobId}`);
@@ -1101,6 +1108,13 @@ async function openCycle() {
     txHash = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`, { competitive: true });   // on the open board: another sender may land it first
   } catch (e) {
     log(`job ${jobId} open settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // the node could not be reached and nothing was sent: the job goes back on the board for the next look (the API keeps it open), not to failed
+      log(`job ${jobId} put back on the open board: no node answered, nothing was sent (try ${tries} of ${TRANSIENT_MAX})`);
+      await confidentialAck({ jobId, release: true });
+      return true;
+    }
     // A proof pinned to a root that moved is proved again from the witness the API holds; one that cannot be sent at all
     // fails. Nothing that was broadcast and might still land is dropped: its hashes stay on the record.
     const requeue = !job.posted && !!job.op && STALE_PROOF_SELECTORS.includes(e.revertSelector || '');
@@ -1110,6 +1124,7 @@ async function openCycle() {
     return true;
   }
   log(`settled from the open board: job=${jobId} tx=${txHash}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash });
   // an exit proved on its holder's machine and posted with its recipe: run the recipe as a relayed exit's is
   if (job.exit) await activateRelayedExit(job, txHash);
@@ -1262,6 +1277,13 @@ async function cycle() {
   } catch (e) {
     // A revert is typically a lost-ack re-serve of an already-applied op (nullifier spent).
     log(`job ${jobId} settle failed: ${e.message}`);
+    {
+      const tries = transientHold(jobId, e);
+      if (tries) {
+        log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+        return true;
+      }
+    }
     // Acking an error is TERMINAL for the job — the worker marks it failed and drops it from the queue, and
     // nothing retries. So distinguish "the chain rejected this" from "we stopped waiting": a private
     // endpoint keeps re-submitting an accepted bundle well past our inclusion window, so a broadcast that
@@ -1278,12 +1300,27 @@ async function cycle() {
   }
 
   log(`settled: job=${jobId} tx=${txHash}${proof.lane ? ` (${proof.lane})` : ''}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: proof.lane });
   bookSettled([job], txHash);
   await activateRelayedExit(job, txHash);
   await beat(`settled ${jobId}`);
   return true;
 }
+
+// A settle that failed on the way to a node (lib/landed-elsewhere.js isTransportFailure) is not a verdict on the op, so the job is not failed for it. How many times a
+// job may meet one is bounded here, so an op that can never be sent still ends as failed once the tries are used.
+const TRANSIENT_MAX = 5;
+const transientTries = new Map();
+function transientHold(jobId, e) {
+  if (!isTransportFailure(e)) return 0;
+  const n = (transientTries.get(jobId) || 0) + 1;
+  transientTries.set(jobId, n);
+  if (transientTries.size > 500) transientTries.delete(transientTries.keys().next().value);
+  return n <= TRANSIENT_MAX ? n : 0;
+}
+// A job that settled or ended leaves no count behind.
+const transientDone = (jobId) => { transientTries.delete(jobId); };
 
 // Settles acked failed whose broadcast may still land (lib/abandoned-settles.js): checked from the loop's idle time, and a
 // relayed exit that lands late is activated as one that settled in time.
