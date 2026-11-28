@@ -112,6 +112,7 @@ import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
 import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport } from './pr-agent.js';
 import { makeTacAncestry } from './tac-ancestry.js';
+import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
 import { makeTacArchive, ARCHIVE_MAX_ROOTS, ARCHIVE_MAX_IMPORT } from './tac-archive.js';
 import { traceBurnDepositProvenance, rebuiltRawTx } from './burndep-live-tracer.js';
@@ -19027,6 +19028,27 @@ function btcPoolApi(env, network) {
   return String(v).replace(/\/+$/, '');
 }
 
+// The replay's record of the pool exit at txid:vout: { exists: true, asset, cx, cy } (hex, no 0x), or { exists: false,
+// height } where height is the block the replay has reached (null if it does not say). A record for another output counts
+// as no record. Throws when the service is not configured, does not answer, or returns an exit record that is unusable.
+async function poolExitRecord(env, network, txidHex, vout) {
+  const base = btcPoolApi(env, network);
+  if (!base) throw new Error('pool exits are not read on this network');
+  let rec;
+  try {
+    const r = await fetch(`${base}/btc-pool/exit/${txidHex}/${vout}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    rec = await r.json();
+  } catch (e) { throw new Error(`the pool service did not answer (${e?.message || e})`); }
+  if (rec?.exists !== true || String(rec.txid).toLowerCase() !== String(txidHex).toLowerCase() || Number(rec.vout) !== vout) {
+    return { exists: false, height: Number.isInteger(rec?.height) ? rec.height : null };
+  }
+  const h = (s) => (typeof s === 'string' && /^(0x)?[0-9a-fA-F]{64}$/.test(s) ? s.replace(/^0x/, '').toLowerCase() : null);
+  const asset = h(rec.asset), cx = h(rec.Cx), cy = h(rec.Cy);
+  if (!asset || !cx || !cy) throw new Error('the pool service returned a malformed exit record');
+  return { exists: true, asset, cx, cy, height: Number.isInteger(rec.height) ? rec.height : null };
+}
+
 // Resolve the on-chain commitment + declared asset_id for an arbitrary tacit
 // UTXO by walking its parent tx's envelope. Mirrors the dApp's
 // getParentEnvelopeData but lives server-side so the worker can validate
@@ -19133,18 +19155,9 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
     // An output of a pool spend is a note only if it is an exit the pool's replay accepted: the envelope alone cannot
     // say (its proof and nullifiers are checked there), so the commitment and the asset come from the replay's record
     // of that exit and never from the envelope's own bytes. The encoding is the dApp's: 02/03 by the parity of cy, then cx.
-    const base = btcPoolApi(env, network);
-    if (!base) throw new Error('pool exits are not read on this network');
-    let rec;
-    try {
-      const r = await fetch(`${base}/btc-pool/exit/${txidHex}/${vout}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      rec = await r.json();
-    } catch (e) { throw new Error(`the pool service did not answer (${e?.message || e})`); }
-    const h = (s) => (typeof s === 'string' && /^(0x)?[0-9a-fA-F]{64}$/.test(s) ? s.replace(/^0x/, '').toLowerCase() : null);
-    const asset = h(rec?.asset), cx = h(rec?.Cx), cy = h(rec?.Cy);
-    if (rec?.exists !== true || String(rec.txid).toLowerCase() !== String(txidHex).toLowerCase() || Number(rec.vout) !== vout) throw new Error('not an accepted pool exit');
-    if (!asset || !cx || !cy) throw new Error('the pool service returned a malformed exit record');
+    const rec = await poolExitRecord(env, network, txidHex, vout);
+    if (!rec.exists) throw new Error('not an accepted pool exit');
+    const { asset, cx, cy } = rec;
     return { commitment: ((parseInt(cy.slice(-2), 16) & 1) ? '03' : '02') + cx, asset_id: asset };
   }
   throw new Error('unsupported envelope opcode');
@@ -19161,6 +19174,7 @@ const { verifyTacAncestry } = makeTacAncestry({
   bppRangeVerify: (pts, proof) => bppRangeVerify(pts.map((p) => bppPoint(p.toRawBytes(true))), proof),
   verifySchnorr,
   kernelMsg: ammKernelMsgV1, H: PEDERSEN_H,
+  poolExitRecord, parseSpend: parsePoolSpend,
 });
 
 // POST /outpoints/classify — which coins are Tacit notes, for wallets with no owner key (multisig vaults).
@@ -28586,6 +28600,8 @@ async function scanForEtches(env, network) {
 // Workers ignores extra named exports — only the default object's fetch /
 // scheduled handlers are invoked at runtime — so this has no production effect.
 export {
+  // The chain-of-custody walk (worker/src/tac-ancestry.js), so tests/tac-ancestry-pool-exit can run it through the real wiring.
+  verifyTacAncestry,
   _ethGasPrice, _forgetGasPrice, fetchIpfsJson, _deriveTradeFromChain, _settleFillRecords, _hintMaySettle, magicMatches,
   assembleReflectionJobBody,
   openingMsg, buyerOpeningMsg, disclosureMsg, listingMsg, cancelMsg, claimMsg,
