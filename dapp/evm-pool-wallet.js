@@ -244,6 +244,10 @@ export function verifyPayment(zk, keys, { to, e, memo, leaf, asset }) {
   return zk.leafOf(asset, v, o.npk, o.rho) === BigInt(leaf) ? v : null;
 }
 
+// The keys of a post-quantum root's receive box `i` (keys.pq), as tacit.wei derives them: s = 0x05 ‖ HMAC(pq.box, be32(i)). → { npk, sk, nk, s, … }
+export function pqReceiveKeys(zk, keys, i) {
+  return keep(RECV_KEYS, `pq:${hex(keys.pq.hash)}:${i}`, () => { const s = concatBytes(Uint8Array.of(5), hmac(sha256, keys.pq.box, word(BigInt(i)))); return { ...zk.ownedKeys(keys.zkWallet, s), s }; });
+}
 // A recipient with its post-quantum key put on: `pq` { kemHash (32 bytes), ek (1,184, checked against the hash) or null, encaps }.
 const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 export function withPq(r, pq) {
@@ -491,7 +495,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   const boxOf = (i) => { if (!boxes.has(i)) boxes.set(i, recvBox(recvKeys(zk, keys.zkWallet, i).npk, chain.router)); return boxes.get(i); };
   // With a post-quantum root, boxes of the root's as tacit.wei makes them: s = 0x05 ‖ HMAC(pq.box, be32(i)). The classical ones come from the nullifier key,
   // which the key in the address gives away, so whoever solves that key could find every classical box; these it cannot. Watched beside the classical ones.
-  const pqRecv = (i) => keep(RECV_KEYS, `pq:${hex(keys.pq.hash)}:${i}`, () => { const s = concatBytes(Uint8Array.of(5), hmac(sha256, keys.pq.box, word(BigInt(i)))); return { ...zk.ownedKeys(keys.zkWallet, s), s }; });
+  const pqRecv = (i) => pqReceiveKeys(zk, keys, i);
   const pqBoxOf = (i) => { const k = `q${i}`; if (!boxes.has(k)) boxes.set(k, recvBox(pqRecv(i).npk, chain.router)); return boxes.get(k); };
   const boxKeys = (b) => (b.q ? pqRecv(b.i) : recvKeys(zk, keys.zkWallet, b.i));
   // The boxes this wallet gives out: with a root its own (as tacit.wei gives out once it has the words), else the classical ones; `classical` asks

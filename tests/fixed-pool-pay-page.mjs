@@ -1377,6 +1377,31 @@ await test('Publish it: the key goes on chain from the private balance, a withdr
   await ctx.close();
 });
 
+await test('Post-quantum notes: the fresh address given out (Deposit, from an exchange) is a box of the words once they are on, and the classical one again when they are forgotten', async () => {
+  const { rootToPhrase } = await import('../dapp/tacit-chain-phrase.js');
+  const { ctx, page, problems } = await open({ search: '?fixed=0' });
+  await unlock(page);
+  const fresh = async () => { await page.click('#dep-addr'); await page.waitForFunction(() => [...document.querySelectorAll('#form .blk')].some((b) => /Fresh address/.test(b.textContent) && /0x[0-9a-fA-F]{40}/.test(b.querySelector('code')?.textContent || '')), null, { timeout: 60000 });
+    return page.evaluate(() => [...document.querySelectorAll('#form .blk')].find((b) => /Fresh address/.test(b.textContent)).querySelector('code').textContent.trim()); };
+  const before = await fresh();
+  await page.click('#wallet');
+  await page.click('#w-pq summary');
+  await page.fill('#w-pq-words', rootToPhrase(new Uint8Array(32).fill(0x2c)));
+  await page.click('#w-pq-go');
+  await page.waitForSelector('#w-pq-off', { timeout: 60000 });
+  await page.keyboard.press('Escape');
+  const withWords = await fresh();
+  assert.notEqual(withWords.toLowerCase(), before.toLowerCase(), 'with the words, a box of theirs');
+  await page.click('#wallet');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#w-pq-off');
+  await page.waitForSelector('#w-pq', { timeout: 30000 });
+  await page.keyboard.press('Escape');
+  assert.equal((await fresh()).toLowerCase(), before.toLowerCase(), 'without them, the classical one again');
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 await browser.close();
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`);

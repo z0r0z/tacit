@@ -3,7 +3,7 @@ import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js
 
 const TACIT_URL = '/tacit.js?cb=b6a52dbe';
 const SECRET_URL = '/sats/secret.js?cb=4a43ebd0';
-const ETH_URL = '/sats/eth.js?cb=035d362a';
+const ETH_URL = '/sats/eth.js?cb=1226f195';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
 const SHARED_NET = 'tacit-network-v1';
