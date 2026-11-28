@@ -121,6 +121,22 @@ test('getLogs wider than the cap is refused with the range error; the cap, a blo
   } finally { stop(); }
 });
 
+test('eth_getProof is answered near the head only: latest and the newest few blocks pass; older blocks, finalized, safe, earliest and junk are refused', async () => {
+  const { base, stop } = await start({ proofMaxDepth: 12 });
+  try {
+    const hex = (n) => '0x' + n.toString(16);
+    const proof = async (at) => (await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), [], at]))).json());
+    for (const at of ['latest', 'pending', hex(eth.head), hex(eth.head - 12)]) assert.equal((await proof(at)).error, undefined, String(at) + ' passes');
+    for (const at of [hex(eth.head - 13), hex(eth.head - 2400), 'finalized', 'safe', 'earliest', 'junk', hex(1)]) {
+      const r = await proof(at);
+      assert.equal(r.error?.code, -32602, String(at) + ' is refused'); assert.match(r.error.message, /newest 12 blocks/);
+    }
+    assert.equal((await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), []]))).json()).error, undefined, 'no block given means latest');
+    const h = await (await fetch(base.replace(/\/eth$/, '') + '/health')).json();
+    assert.ok((h.refusedBy['eth_getProof:depth'] || 0) >= 7, 'refusals are counted by name');
+  } finally { stop(); }
+});
+
 test('the browser: text/plain body (no preflight), CORS only for allowed origins, on errors too', async () => {
   const { base, stop } = await start();
   try {
