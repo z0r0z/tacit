@@ -93,8 +93,10 @@ export const TACIT_LANE_BTC = 0x01;
 export const TACIT_LANE_EVM = 0x02;
 export const TACIT_LANE_POOL = 0x04;
 export const TACIT_LANE_CHAIN = 0x08;
+// The hash of a post-quantum (ML-KEM-768) key, SHA-256("tacit-evm-pool-kem-v1" ‖ ek), 32 bytes after the chain lane: a payer with the key seals to it (evm-pool-pq.js), as tacit.wei does.
+export const TACIT_LANE_PQ = 0x10;
 export const TACIT_EVM_IS_SPEND = 0x80;
-const TACIT_LANES_KNOWN = TACIT_LANE_BTC | TACIT_LANE_EVM | TACIT_LANE_POOL | TACIT_LANE_CHAIN | TACIT_EVM_IS_SPEND;
+const TACIT_LANES_KNOWN = TACIT_LANE_BTC | TACIT_LANE_EVM | TACIT_LANE_POOL | TACIT_LANE_CHAIN | TACIT_LANE_PQ | TACIT_EVM_IS_SPEND;
 export const POOL_HRP_BY_NETWORK = { mainnet: 'bp', signet: 'tbp' };
 
 function _concat(...arrs) {
@@ -110,7 +112,7 @@ export function makeTacitAddress({ secp }) {
     secp.ProjectivePoint.fromHex(Array.from(u8, (x) => x.toString(16).padStart(2, '0')).join(''));
   };
 
-  function encodeTacitAddress({ network, btcSpendPub, btcScanPub, evmOwnerPub, poolKeys, chainHash }) {
+  function encodeTacitAddress({ network, btcSpendPub, btcScanPub, evmOwnerPub, poolKeys, chainHash, pqHash }) {
     const hrp = TACIT_HRP_BY_NETWORK[network];
     if (!hrp) throw new Error(`unknown network: ${network}`);
     assertPoint(btcSpendPub, 'btcSpendPub');
@@ -134,6 +136,12 @@ export function makeTacitAddress({ secp }) {
       flags |= TACIT_LANE_CHAIN;
       payload = _concat(payload, chainHash);
     }
+    if (pqHash) {
+      if (!(pqHash instanceof Uint8Array) || pqHash.length !== 32) throw new Error('pqHash must be 32 bytes');
+      if (!poolKeys) throw new Error('a post-quantum key is for the pool lane');
+      flags |= TACIT_LANE_PQ;
+      payload = _concat(payload, pqHash);
+    }
     return _encode(hrp, _concat(new Uint8Array([TACIT_ADDR_VERSION, flags]), payload));
   }
 
@@ -147,7 +155,7 @@ export function makeTacitAddress({ secp }) {
     if (version !== TACIT_ADDR_VERSION) throw new Error(`unsupported version ${version}`);
     if (!(flags & TACIT_LANE_BTC)) throw new Error('unified address must carry the Bitcoin lane');
     if ((flags & TACIT_LANE_EVM) && (flags & TACIT_EVM_IS_SPEND)) throw new Error('an address names its Ethereum-side key once');
-    const wantLen = 2 + 33 + 33 + ((flags & TACIT_LANE_EVM) ? 33 : 0) + ((flags & TACIT_LANE_POOL) ? 97 : 0) + ((flags & TACIT_LANE_CHAIN) ? 32 : 0);
+    const wantLen = 2 + 33 + 33 + ((flags & TACIT_LANE_EVM) ? 33 : 0) + ((flags & TACIT_LANE_POOL) ? 97 : 0) + ((flags & TACIT_LANE_CHAIN) ? 32 : 0) + ((flags & TACIT_LANE_PQ) ? 32 : 0);
     const unknown = flags & ~TACIT_LANES_KNOWN;
     if (unknown ? payloadBytes.length < wantLen : payloadBytes.length !== wantLen) throw new Error(`payload length ${payloadBytes.length} != ${wantLen}`);
     const btcSpendPub = payloadBytes.slice(2, 35);
@@ -168,6 +176,11 @@ export function makeTacitAddress({ secp }) {
     if (flags & TACIT_LANE_CHAIN) {
       const at = 68 + ((flags & TACIT_LANE_EVM) ? 33 : 0) + ((flags & TACIT_LANE_POOL) ? 97 : 0);
       lanes.chain = { hash: payloadBytes.slice(at, at + 32) };
+    }
+    if (flags & TACIT_LANE_PQ) {
+      if (!(flags & TACIT_LANE_POOL)) throw new Error('a post-quantum key is for the pool lane');
+      const at = 68 + ((flags & TACIT_LANE_EVM) ? 33 : 0) + 97 + ((flags & TACIT_LANE_CHAIN) ? 32 : 0);
+      lanes.pq = { hash: payloadBytes.slice(at, at + 32) };
     }
     return { network, flags, lanes };
   }

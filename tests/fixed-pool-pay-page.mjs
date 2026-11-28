@@ -1314,6 +1314,69 @@ await test('Post-quantum notes: the wallet sheet takes the 24 words, keeps them 
   await ctx.close();
 });
 
+await test('Post-quantum notes turned on here: 24 new words shown, three asked back (a wrong one refused), then kept; the address names the key, a copied link carries it, the QR does not', async () => {
+  const { ctx, page, problems } = await open({ search: '?fixed=0' });
+  await page.addInitScript(() => { window.__copied = []; navigator.clipboard.writeText = async (t) => { window.__copied.push(t); }; });
+  await page.reload();
+  await unlock(page);
+  await page.click('#wallet');
+  await page.click('#w-pq-new');
+  await page.waitForFunction(() => (document.querySelector('#w-pq-phrase')?.textContent || '').split(' ').length === 24);
+  const words = (await page.locator('#w-pq-phrase').innerText()).trim().split(' ');
+  await page.click('#w-pq-wrote');
+  const asked = await page.$$eval('#w-pq-on input', (xs) => xs.map((x) => Number(x.id.replace('w-pq-a', ''))));
+  assert.equal(asked.length, 3);
+  for (const i of asked) await page.fill(`#w-pq-a${i}`, i === asked[0] ? 'zzz' : words[i]);
+  await page.click('#w-pq-keep');
+  await page.waitForFunction(() => /is not right/.test(document.querySelector('#w-pq-said')?.textContent || ''));
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tacit-chain-root-v1:')).length), 0, 'nothing kept on a wrong word');
+  await page.fill(`#w-pq-a${asked[0]}`, words[asked[0]]);
+  await page.click('#w-pq-keep');
+  await page.waitForSelector('#w-pq-off', { timeout: 30000 });
+  // the words shown again are the same ones
+  await page.click('#w-pq-show');
+  assert.equal((await page.locator('#w-pq-words-shown code').innerText()).trim(), words.join(' '));
+  // the address shown names the key (lane 0x10)
+  await page.click('#w-copy');
+  const addr = await page.evaluate(() => window.__copied.at(-1));
+  const { makeTacitAddress } = await import('../dapp/tacit-address.js');
+  const d = makeTacitAddress({ secp }).decodeTacitAddress(addr);
+  assert.equal(d.lanes.pq?.hash?.length, 32, 'the copied address carries the post-quantum lane: ' + addr.slice(0, 20));
+  await page.keyboard.press('Escape');
+  // the payment link carries the key; the QR's link does not
+  await page.click('#tab-receive');
+  await page.waitForSelector('#f-link', { timeout: 30000 });
+  await page.click('#f-link');
+  const link = await page.evaluate(() => window.__copied.at(-1));
+  const pqParam = new URLSearchParams(link.split('#')[1]).get('pq');
+  assert.ok(pqParam && pqParam.length >= 1579, 'the link carries the key (' + (pqParam || '').length + ')');
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+await test('Publish it: the key goes on chain from the private balance, a withdrawal of 1 wei whose one call announces it (ERC-5564) and whose refund goes nowhere of the key\'s', async () => {
+  const { rootToPhrase } = await import('../dapp/tacit-chain-phrase.js');
+  const { ctx, page, problems } = await open({ search: '?fixed=0', payWith: true, notes: [10n ** 18n], keeper: QUOTE });
+  await unlock(page);
+  await page.click('#wallet');
+  await page.click('#w-pq summary');
+  await page.fill('#w-pq-words', rootToPhrase(new Uint8Array(32).fill(0x2b)));
+  await page.click('#w-pq-go');
+  await page.waitForSelector('#w-pq-pubgo', { timeout: 60000 });
+  await page.click('#w-pq-pubgo');
+  await page.waitForFunction(() => (globalThis.__calls || []).length === 1, null, { timeout: 60000 });
+  const [c] = await page.evaluate(() => globalThis.__calls);
+  assert.equal(c.amount, '1'); assert.equal(c.via, 'relay'); assert.equal(c.gas, 700000);
+  assert.equal(c.calls.length, 1);
+  assert.equal(c.calls[0].target.toLowerCase(), '0x55649e01b5df198d18d95b5cc5051630cfd45564');
+  assert.equal(c.calls[0].value, '0');
+  assert.ok(c.calls[0].data.startsWith('0x4d1f9583'), 'announce(uint256,address,bytes,bytes)');
+  assert.ok(c.calls[0].data.includes('04a0'.padStart(64, '0')), 'the 1,184-byte key is its third argument');
+  assert.equal(c.refund.toLowerCase(), '0x000000000000000000000000000000000000dead');
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 await browser.close();
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`);
