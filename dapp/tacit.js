@@ -131,7 +131,7 @@ function currentNetworkName() {
 }
 let NET = NETWORKS[currentNetworkName()];
 try { _setConfidentialNet(currentNetworkName()); } catch {}
-function fundHint() { return currentNetworkName() === 'signet' ? 'Use the faucet.' : 'Fund the wallet first.'; }
+function fundHint() { return 'Fund the wallet first.'; }
 const DUST = 546;
 
 const MAINNET_ALLOW_MINTABLE = true;
@@ -1675,7 +1675,6 @@ async function _showPasskeyModal() {
 
 async function ensureSatsFunded(targetSats, opLabel) {
   const fmt = n => Number(n).toLocaleString('en-US');
-  const onSignet = NET.name === 'signet';
 
   let utxos;
   try { utxos = await getUtxos(wallet.address()); }
@@ -1762,42 +1761,6 @@ async function ensureSatsFunded(targetSats, opLabel) {
       } catch {}
     }
     toast('Funding tx broadcast but not yet visible — try the action again in a moment.', 'error');
-    return false;
-  }
-
-  if (onSignet && FAUCET_URL) {
-    const ok = await tacitConfirm({
-      title: 'Pull a faucet drip?',
-      body:
-        `${opLabel} needs ~${fmt(targetSats)} sats for fees (you have ${fmt(balance)}).\n\n` +
-        `Pull a faucet drip (~20,000 signet sats) to your tacit address now?`,
-      confirmLabel: 'Pull drip',
-    });
-    if (!ok) return false;
-    try {
-      const resp = await fetch(FAUCET_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: wallet.address() }),
-      });
-      const j = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
-      toast(`Drip sent: ${j.amount_sats} sats${j.txid ? ' · tx ' + j.txid.slice(0, 10) + '…' : ''} · waiting for mempool…`, 'success');
-    } catch (e) { toast(`Drip failed: ${e.message}`, 'error'); return false; }
-    const start = Date.now();
-    while (Date.now() - start < 45000) {
-      await new Promise(r => setTimeout(r, 2500));
-      try {
-        utxos = await getUtxos(wallet.address());
-        balance = utxos.reduce((a, u) => a + u.value, 0);
-        if (balance >= targetSats) {
-          toast(`Tacit funded · ${fmt(balance)} sats`, 'success');
-          refreshWallet().catch(() => {});
-          return true;
-        }
-      } catch {}
-    }
-    toast('Drip broadcast but not yet visible — try the action again in a moment.', 'error');
     return false;
   }
 
@@ -2942,26 +2905,6 @@ function renderChainThrottleBanner() {
   }
 }
 
-const BPP_BANNER_DISMISS_KEY = 'tacit-bpp-signet-banner-dismissed-v1';
-function renderBppSignetBanner() {
-  const el = (typeof document !== 'undefined') ? document.getElementById('bpp-signet-banner') : null;
-  if (!el) return;
-  const isSignet = currentNetworkName() === 'signet';
-  let dismissed = false;
-  try { dismissed = localStorage.getItem(BPP_BANNER_DISMISS_KEY) === '1'; } catch {}
-  if (!isSignet || !bppEnabled() || dismissed) { el.style.display = 'none'; return; }
-  el.style.display = 'block';
-  el.innerHTML = `<span>⚡ <strong>Bulletproofs+ active</strong> on signet — confidential transfers run the BP+ port (SPEC §2.3), ~5% lower fees per send.</span> <a href="https://github.com/src-company/tacit/blob/main/SPEC.md#23-range-proofs" target="_blank" rel="noopener noreferrer" style="color:#1d4d27;margin-left:8px;">verify ↗</a> <a href="#" id="bpp-banner-dismiss" style="color:#1d4d27;text-decoration:underline;margin-left:8px;">dismiss</a>`;
-  const dismiss = el.querySelector('#bpp-banner-dismiss');
-  if (dismiss) {
-    dismiss.onclick = (ev) => {
-      ev.preventDefault();
-      try { localStorage.setItem(BPP_BANNER_DISMISS_KEY, '1'); } catch {}
-      el.style.display = 'none';
-    };
-  }
-}
-
 const SATS_FRAG_BANNER_DISMISS_KEY = 'tacit-sats-fragmentation-banner-dismissed-v1';
 let _satsFragBannerInflight = false;
 async function renderSatsFragmentationBanner() {
@@ -3229,8 +3172,8 @@ async function broadcastWithRetry(hex, attempts = 4, baseDelayMs = 1000) {
         throw new Error(
           'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
           'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-          'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-          'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+          'Wait for one of your unconfirmed txs to confirm, ' +
+          'then retry. Or top up from a fresh source — ' +
           'fresh sats have no shared ancestry and bypass the limit.'
         );
       }
@@ -4536,8 +4479,8 @@ async function discoverSilentPaymentFromTxid(txidHex) {
   return discovered;
 }
 
-const SP_INDEX_URLS = { signet: 'https://tacit-sp-index.onrender.com', mainnet: null };
-const SP_INDEX_DEFAULT_DEPTH = { signet: 1008, mainnet: 144 };
+const SP_INDEX_URLS = { mainnet: null };
+const SP_INDEX_DEFAULT_DEPTH = { mainnet: 144 };
 const SP_INDEX_RANGE_MAX = 100;
 
 function _spScanProgressKey() {
@@ -13826,7 +13769,7 @@ const T_BTC_SPEND = 0x6D;
 const BTC_POOL_API_SET = String((typeof globalThis !== 'undefined' && typeof globalThis.__TACIT_BTC_POOL_API__ === 'string' && globalThis.__TACIT_BTC_POOL_API__)
   || (typeof process !== 'undefined' && process.env?.TACIT_BTC_POOL_API)
   || '').replace(/\/$/, '');
-const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com', signet: 'https://tacit-btc-pool.onrender.com' };
+const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com' };
 const btcPoolApi = () => BTC_POOL_API_SET || BTC_POOL_API_BY_NET[NET.name] || '';
 const _btcPoolExitCache = new Map();
 const BTC_POOL_EXIT_TTL_MS = 30 * 1000;
@@ -30385,8 +30328,8 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
       throw new Error(
         'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
         'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-        'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-        'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+        'Wait for one of your unconfirmed txs to confirm, ' +
+        'then retry. Or top up from a fresh source — ' +
         'fresh sats have no shared ancestry and bypass the limit.'
       );
     }
@@ -49433,9 +49376,7 @@ async function renderHoldings() {
         _holdingsLastRenderOk = true;
         return;
       }
-      const fundingHint = NET.name === 'signet'
-        ? `or hit the <strong>faucet</strong> for some signet sats and <strong>Etch</strong> to mint your own`
-        : `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
+      const fundingHint = `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
       const actNote = _holdingsActivityNoteHtml();
       list.innerHTML = `<div class="empty">
         <div style="font-weight:700;margin-bottom:8px;">${actNote ? `No tacit assets in the wallet that is open on ${escapeHtml(NET.name)}.` : `No tacit assets on ${escapeHtml(NET.name)} yet.`}</div>
@@ -62423,7 +62364,6 @@ async function init() {
   setupDiscoverButtons();
   setupMarketButtons();
   _deferIdle(startChainDivergenceWatchdog);
-  renderBppSignetBanner();
   renderSatsFragmentationBanner();
   renderRecentEtches();
   if ((location.hash || '').startsWith('#tab=')) {
