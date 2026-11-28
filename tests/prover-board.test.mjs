@@ -616,7 +616,7 @@ test('community batch: while a machine\'s answer waits on the relay\'s check the
 
 test('community: machines that have never had a turn go in the order the board first saw them, not by name', async () => {
   t = 5_700_000;
-  const b = makeProverBoard({ storage: store(), now, bestPct: 0 }), batch = batchOn(b);
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 0 } }), batch = batchOn(b);
   const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
   const row = async (w) => (await b.summary()).workers.find((x) => x.name === w.name);
   // z9 is the first the board sees and a1 the last; all keep asking, so all are waiting at each batch
@@ -634,13 +634,76 @@ test('community: machines that have never had a turn go in the order the board f
   assert.deepEqual(taken, ['z9', 'm5', 'c3', 'a1'], 'each machine\'s first turn in the order it was first seen');
   assert.deepEqual(await Promise.all(order.map(async (w) => (await row(w)).turns)), [1, 1, 1, 1]);
   // a name that sorts first does not move a machine ahead of one seen earlier
-  const b2 = makeProverBoard({ storage: store(), now, bestPct: 0 }), batch2 = batchOn(b2);
+  const b2 = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 0 } }), batch2 = batchOn(b2);
   const ask2 = (w) => b2.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
   const early = gpu('f6'), later = gpu('0a');
   assert.equal(await ask2(early), null); t += 1000; assert.equal(await ask2(later), null);
   const job2 = await batch2();
   assert.equal(await ask2(later), null, 'the first-seen machine\'s turn although the other\'s name sorts first');
   assert.equal((await ask2(early)).jobId, job2.jobId);
+});
+
+test('community: a turn that ended with nothing recorded against the machine is set aside once for a machine with no record, and the others are left as they are', async () => {
+  t = 100_000_000;
+  const st = store(), H = 3600_000;
+  const rec = (extra = {}) => ({ proved: 0, failed: 0, bad: 0, lapsed: 0, lastSeen: 0, community: true, programs: ['btc-state'], firstSeen: t - 5000, turns: 1, lastTurnAt: t - 10 * H, ...extra });
+  const names = { a1: gpu('a1').name, b2: gpu('b2').name, c3: gpu('c3').name, d4: gpu('d4').name, e5: gpu('e5').name, f6: gpu('f6').name, g7: gpu('g7').name, h8: gpu('h8').name };
+  await st.putWorkers({
+    [names.a1]: rec(),                                                                   // one turn that left nothing
+    [names.b2]: rec({ firstSeen: t - 9000, bad: 8, lastBadAt: t - H }),                  // refusals long after the turn: other work
+    [names.c3]: rec({ bad: 1, lastBadAt: t - 10 * H + 20 * 60_000 }),                    // a refusal close to the turn: perhaps its own proof
+    [names.d4]: rec({ lapsed: 1 }),                                                      // a turn it let lapse
+    [names.e5]: rec({ turns: 3, batches: 2, batchSecs: 200, batchRate: 70 }),            // a machine with a record
+    [names.f6]: rec({ lastTurnAt: t - 600_000 }),                                        // a turn after the cutoff
+    [names.g7]: rec({ bad: 2 }),                                                         // refusals with no time on them
+    [names.h8]: rec({ bad: 1, lastBadAt: t - 11 * H }),                                  // a refusal before the turn began
+  });
+  const b = makeProverBoard({ storage: st, now, cfg: { ...PROVER_BOARD, bestPct: 0, restoreTurnsBefore: t - 30 * 60_000 } }), batch = batchOn(b);
+  const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+  const all = Object.keys(names).map((h) => gpu(h));
+  for (const w of all) assert.equal(await ask(w), null);
+  const turns = async () => Object.fromEntries((await b.summary()).workers.filter((x) => x.community).map((x) => [x.name, x.turns]));
+  assert.deepEqual(await turns(), { [names.a1]: 0, [names.b2]: 0, [names.c3]: 1, [names.d4]: 1, [names.e5]: 3, [names.f6]: 1, [names.g7]: 1, [names.h8]: 0 });
+  const kept = await st.getWorkers();
+  assert.deepEqual(kept[names.a1].restored, { turns: 1, lastTurnAt: t - 10 * H }, 'what it had is kept on its record');
+  assert.equal(kept[names.a1].lastTurnAt, undefined);
+  assert.equal(kept[names.c3].restored, undefined); assert.equal(kept[names.e5].restored, undefined);
+  // the two set aside come first, in the order the board first saw them
+  const taken = [];
+  for (let i = 0; i < 2; i++) {
+    const job = await batch(); let got = null;
+    for (const w of all) { const r = await ask(w); if (r) { assert.equal(r.jobId, job.jobId); got = w; } }
+    taken.push(got.name.slice(4, 6));
+    assert.deepEqual(await answer(b, got, job.jobId), { ok: true, status: 'proved' });
+    t += 1000;
+  }
+  assert.deepEqual(taken, ['b2', 'a1']);
+});
+
+test('community: a turn in progress or waiting on the relay\'s check is not set aside', async () => {
+  t = 110_000_000;
+  const st = store(), H = 3600_000;
+  const rec = (extra = {}) => ({ proved: 0, failed: 0, bad: 0, lapsed: 0, lastSeen: 0, community: true, programs: ['btc-state'], firstSeen: t - 5000, turns: 1, lastTurnAt: t - 10 * H, ...extra });
+  const g = gpu('a1'), h = gpu('b2'), k = gpu('c3');
+  const m = gpu('d4');
+  await st.putWorkers({ [g.name]: rec({ firstSeen: t - 9000 }), [h.name]: rec(), [k.name]: rec({ firstSeen: t - 1000 }), [m.name]: rec({ restored: { turns: 1, lastTurnAt: 5 } }) });
+  const ask = (b, w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+  const off = makeProverBoard({ storage: st, now, cfg: { ...PROVER_BOARD, bestPct: 0, restoreTurnsBefore: 0 } });
+  assert.equal(await ask(off, g), null);
+  const job = await batchOn(off)();
+  assert.equal((await ask(off, g)).jobId, job.jobId, 'a1 is proving the batch');
+  const on = makeProverBoard({ storage: st, now, cfg: { ...PROVER_BOARD, bestPct: 0, restoreTurnsBefore: t + 1_000_000 } });
+  assert.equal(await ask(on, h), null);
+  const w = await st.getWorkers();
+  assert.equal(w[g.name].restored, undefined, 'a1 is proving now');
+  assert.equal(w[g.name].turns, 2);
+  assert.deepEqual(w[h.name].restored && w[h.name].restored.turns, 1, 'b2 is set aside');
+  // its answer waits on the relay's check: still not set aside by a board that starts then
+  await off.result({ worker: g, jobId: job.jobId, publicValues: pv, proof: pf });
+  const later = makeProverBoard({ storage: st, now, cfg: { ...PROVER_BOARD, bestPct: 0, restoreTurnsBefore: t + 1_000_000 } });
+  assert.equal(await ask(later, k), null);
+  assert.equal((await st.getWorkers())[g.name].restored, undefined, 'a1\'s answer waits: it is not set aside');
+  assert.deepEqual([w[m.name].turns, w[m.name].restored], [1, { turns: 1, lastTurnAt: 5 }], 'a machine already set aside once is not set aside again');
 });
 
 test('community: a machine that has stopped asking is not waited for, and one that gave a turn back or let it lapse goes after the others', async () => {
