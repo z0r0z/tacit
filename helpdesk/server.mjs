@@ -112,6 +112,19 @@ const LEASE_ON = process.env.HELPDESK_LEASE !== '0';
 const AGENT_MODELS = (process.env.AGENT_MODELS || '').split(',').map((x) => x.trim()).filter(Boolean);
 const AGENT_SECRET = process.env.AGENT_SECRET || '';
 const AGENT_ON = LEASE_ON && AGENT_SECRET.length >= 32 && AGENT_MODELS.length > 0;
+// What running the agent earns (lease.mjs creditAgent): nothing until POINTS_AGENT_DAILY is set (the most the agent job pays in a UTC day, in all). A pool per ATTEMPT by its outcome
+// (POINTS_AGENT_PR 40, _SUGGESTION 4, _NOTHING 1), split by turns served, to machines that recently passed a synthetic turn; at most POINTS_AGENT_MAX_ADDR_DAY (60) to one address a day;
+// AGENT_HOUSE lists the addresses of the house node(s), which answer and are not paid. The synthetic turns only run when points are on.
+const AGENT_DAILY = Number(process.env.POINTS_AGENT_DAILY || 0);
+const AGENT_POINTS = { pr: Number(process.env.POINTS_AGENT_PR ?? 40), suggestion: Number(process.env.POINTS_AGENT_SUGGESTION ?? 4), nothing: Number(process.env.POINTS_AGENT_NOTHING ?? 1) };
+const AGENT_HOUSE = (process.env.AGENT_HOUSE || '').split(',').map((x) => x.trim().toLowerCase()).filter((x) => /^0x[0-9a-f]{40}$/.test(x));
+const CANARY_FILES = ['README.md', 'SECURITY.md', 'LICENSE', 'package.json']; let agentCanaryI = 0;
+const CANARY_TOOLS = [{ type: 'function', function: { name: 'read_file', description: 'Read a text file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'search', description: 'Search the repository.', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] } } }];
+// a synthetic turn with one right answer: the tool call that reads the named file. A real model does it at once; a node that returns junk, or one fixed reply, does not pass.
+const makeAgentCanary = () => { const f = CANARY_FILES[agentCanaryI++ % CANARY_FILES.length];
+  return { messages: [{ role: 'system', content: 'You are a coding agent. Use the tools you are given.' }, { role: 'user', content: `Read the file ${f}, then summarise it. Call the tool now.` }], tools: CANARY_TOOLS,
+    check: (m) => { const c = m?.tool_calls?.[0]?.function; if (!c || c.name !== 'read_file') return false; try { return JSON.parse(c.arguments).path === f; } catch { return false; } } }; };
 const CANARIES = [
   { q: 'How many TAC will ever exist?', check: (t) => /21,?000,?000/.test(t) },
   { q: 'Who is allowed to run a relay?', check: (t) => /anyone|any account/i.test(t) },
@@ -147,6 +160,7 @@ const leases = makeLeases({
   ledger: path.join(DATA, 'ledger.jsonl'), persist: path.join(DATA, 'leases-state.json'), ipSalt: process.env.HELPDESK_IP_SALT || '',
   points: POINTS, clientMaxPerDay: MAX_DAY, vet: makeVet(corpus.chunks.map((c) => c.text).join('\n')),
   agentModels: AGENT_ON ? AGENT_MODELS : [], agentLeaseMs: Number(process.env.AGENT_LEASE_MS || 600000),
+  agentPoints: AGENT_POINTS, agentDailyPoints: AGENT_ON ? AGENT_DAILY : 0, agentMaxPerAddrDay: Number(process.env.POINTS_AGENT_MAX_ADDR_DAY || 60), agentHouse: AGENT_HOUSE, agentCanary: AGENT_ON && AGENT_DAILY > 0 ? makeAgentCanary : null,
   canaryEvery: Number(process.env.CANARY_EVERY || 6), waitMs: Number(process.env.LEASE_HOLD_MS || 20000),
   scan: scanFeed, check: checkFeed, scanPerHour: Number(process.env.SCAN_PER_HOUR ?? (SWARM ? 30 : 12)), payable: examBook ? (kind, ctx) => examBook.payable(kind, ctx.node) : null, checkShare: Number(process.env.CHECK_SHARE ?? 0.5),
   canary: async () => { const c = CANARIES[canaryI++ % CANARIES.length]; const { chunks } = await retrieve(c.q); return { messages: promptFor(c.q, chunks), check: c.check, ctxText: chunks.map((x) => x.text).join('\n') }; },
@@ -248,19 +262,27 @@ function cleanAgentRequest(b) {
     for (const t of b.tools) { const f = t && t.function; if (!f || !NAME.test(f.name || '')) return null; tools.push({ type: 'function', function: { name: f.name, description: String(f.description || '').slice(0, 600), parameters: f.parameters && typeof f.parameters === 'object' ? f.parameters : { type: 'object', properties: {} } } }); }
   }
   const num = (x, lo, hi, d) => (Number.isFinite(Number(x)) && x !== null && x !== undefined ? Math.min(hi, Math.max(lo, Number(x))) : d);
-  return { messages, tools, max_tokens: Math.floor(num(b.max_tokens, 16, 2048, 1024)), temperature: num(b.temperature, 0, 1, 0.2), seed: Number.isInteger(b.seed) ? b.seed : undefined };
+  return { messages, tools, max_tokens: Math.floor(num(b.max_tokens, 16, 2048, 1024)), temperature: num(b.temperature, 0, 1, 0.2), seed: Number.isInteger(b.seed) ? b.seed : undefined, attempt: /^[A-Za-z0-9-]{3,40}$/.test(String(b.attempt || '')) ? String(b.attempt) : undefined };
 }
 async function agentApi(req, res) {
   if (!AGENT_ON) return send(res, 404, { error: 'not found' });
   if (!agentAuthed(req)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && req.url === '/agent/status') { const st = leases.stats(); return send(res, 200, { ok: true, nodes: st.agentNodes, queued: st.queued, models: AGENT_MODELS }); }
+  if (req.method === 'POST' && req.url === '/agent/outcome') {
+    // the runner says how an attempt ended: the machines that served its turns are paid by that (lease.mjs creditAgent: off until POINTS_AGENT_DAILY is set, once per attempt)
+    let body; try { body = await readJson(req, 4000); } catch { return send(res, 400, { error: 'bad request' }); }
+    const attempt = /^[A-Za-z0-9-]{3,40}$/.test(String(body?.attempt || '')) ? String(body.attempt) : null, status = ['pr', 'suggestion', 'nothing', 'unavailable', 'error'].includes(body?.status) ? body.status : null;
+    if (!attempt || !status) return send(res, 400, { error: 'attempt and status are required' });
+    const r = leases.creditAgent({ attempt, status });
+    return send(res, 200, { ok: true, credited: r.credited.length, points: r.credited.reduce((n, c) => n + c.points, 0), note: r.note });
+  }
   if (req.method !== 'POST' || req.url !== '/agent/chat') return send(res, 404, { error: 'not found' });
   let body; try { body = await readJson(req, 400000); } catch { return send(res, 400, { error: 'bad request' }); }
   const r = cleanAgentRequest(body); if (!r) return send(res, 400, { error: 'the request is not a valid chat turn' });
   if (agentInflight >= AGENT_MAX) return send(res, 429, { error: 'too many turns in flight' });
   agentInflight++;
   try {
-    const out = await leases.enqueue('agent', r.messages, { tools: r.tools, max_tokens: r.max_tokens, temperature: r.temperature, seed: r.seed, timeoutMs: Number(process.env.AGENT_WAIT_MS || 1200000) });
+    const out = await leases.enqueue('agent', r.messages, { tools: r.tools, max_tokens: r.max_tokens, temperature: r.temperature, seed: r.seed, attempt: r.attempt, timeoutMs: Number(process.env.AGENT_WAIT_MS || 1200000) });
     const est = (x) => Math.ceil(JSON.stringify(x).length / 3.5);   // no node counts tokens for us: an estimate, enough for a caller deciding when its context is getting full
     return send(res, 200, { id: 'agent-' + randomBytes(6).toString('hex'), object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: out.node.model || 'swarm',
       choices: [{ index: 0, message: out.message, finish_reason: out.message.tool_calls ? 'tool_calls' : 'stop' }],
@@ -303,7 +325,7 @@ if (process.argv[2] === 'serve') {
       return send(res, 200, creditsCached(day, () => creditsFor(path.join(DATA, 'ledger.jsonl'), day, { maxPerDay: MAX_DAY, minPoints: DESK_MIN, budget: DESK_BUDGET, fromDay: DESK_FROM }))); }
     if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff' }); return res.end(PAGE); }
     if (req.method === 'GET' && (req.url === '/health' || req.url === '/stats')) { const st = llm.stats(); res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(req.url === '/health' ? { ok: st.backends.some((b) => b.up) || leases.nodesOnline() > 0, nodes: leases.nodesOnline(), capacity: leases.capacity(), dense: denseState, backends: st.backends.map((b) => ({ url: b.url, up: b.up })) } : { ...st, nodes: leases.stats(), swarm: checkFeed ? checkFeed.summary() : null, pay: PAY })); }
-    if (pathname === '/agent/chat' || pathname === '/agent/status') return agentApi(req, res).catch(() => { if (!res.headersSent) send(res, 500, { error: 'the agent endpoint failed' }); else res.end(); });
+    if (pathname === '/agent/chat' || pathname === '/agent/status' || pathname === '/agent/outcome') return agentApi(req, res).catch(() => { if (!res.headersSent) send(res, 500, { error: 'the agent endpoint failed' }); else res.end(); });
     if (req.url.startsWith('/helpdesk/')) return nodeApi(req, res).catch(() => { if (!res.headersSent) send(res, 500, { error: 'the help desk could not answer' }); else res.end(); });
     if (req.method === 'POST' && req.url === '/ask') {
       if (!ok(ip)) { res.writeHead(429, { 'content-type': 'application/json' }); return res.end('{"error":"Too many questions, try again in a minute."}'); }

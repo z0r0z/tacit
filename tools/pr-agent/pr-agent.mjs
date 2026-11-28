@@ -69,6 +69,11 @@ async function main() {
       if (dry || !api || !secret) { writeFileSync(join(out, 'report.json'), JSON.stringify(payload, null, 1)); say(dry ? 'dry run: report written, not sent' : 'no report API or secret: report written, not sent'); }
       else { try { const r = await postReport({ api, secret, payload }); say(`report ${r.ok ? 'sent' : 'REFUSED'} (${r.status})`); result.reported = r.ok; } catch (e) { say(`report failed: ${e.message}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
     }
+    // tell the gateway how the attempt ended: the machines that served its turns are paid by that. Not on a dry run, and not when nothing was served (the gateway was unavailable).
+    if (!dry && /\/agent\/chat$/.test(chatUrl) && token && ['pr', 'suggestion', 'nothing'].includes(result.status)) {
+      try { const r = await fetch(chatUrl.replace(/\/chat$/, '/outcome'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ attempt: task.id, status: result.status }), signal: AbortSignal.timeout(20000) }); say(`outcome reported (${r.status})`); }
+      catch (e) { say(`outcome not reported: ${e.message}`); }
+    }
     if (!has('--keep')) reset(base);
     console.log(JSON.stringify({ id: result.id, status: result.status, title: result.title, prUrl: result.prUrl }));
   };
