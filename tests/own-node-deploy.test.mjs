@@ -69,3 +69,9 @@ test('electrs 0.12 prerequisites: Core 31+ with REST on, and the password reache
   assert.match(entry, /printf "auth = \\"%s\\"\\n" "\$\$ELECTRS_AUTH" >> \/tmp\/electrs\.toml/, 'the password is appended from the environment, never written to the repo file');
   assert.match(entry, /exec electrs --conf \/tmp\/electrs\.toml$/);
 });
+
+test('bitcoind\'s ceiling leaves room for its page cache beside the dbcache (a 14 GB ceiling with a 10 GB dbcache re-read the chainstate from disk without end)', () => {
+  const seg = compose.slice(compose.indexOf('\n  bitcoind:'), compose.indexOf('\n  electrs:'));
+  const ceilingGb = Number(/mem_limit: (\d+)g/.exec(seg)[1]), dbcacheMb = Number(/-dbcache=\$\{BTC_DBCACHE:-(\d+)\}/.exec(seg)[1]);
+  assert.ok(ceilingGb * 1024 >= dbcacheMb + 12 * 1024, `ceiling ${ceilingGb} GB vs dbcache ${dbcacheMb} MB: at least 12 GB must remain for the page cache and the process itself`);
+});

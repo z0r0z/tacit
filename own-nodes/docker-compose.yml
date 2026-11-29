@@ -6,7 +6,8 @@
 # Only the peer-to-peer ports and 80/443 are published (8332 on loopback, for node-check over ssh). The nodes' RPC ports stay on the compose network:
 # Docker publishes around the host firewall, so a port that is not listed here is not on the internet.
 #
-# Memory (64 GB box): reth 24 + lighthouse 8 + bitcoind 14 + electrs 4 + gateway/Caddy 0.75 = ~51 GB of ceilings, the rest for the OS and page cache.
+# Memory (64 GB box): reth 24 + lighthouse 8 + bitcoind 30 + electrs 4 + gateway/Caddy 0.75 = ~67 GB of CEILINGS (more than the box has: reth's and bitcoind's are mostly page cache,
+# reclaimed not killed; what is held in anonymous memory at once is about 30 GB). bitcoind's ceiling must leave room for its page cache beside the dbcache, see below.
 # reth's database is memory-mapped: its file pages count against its ceiling and are reclaimed, not killed. CPU is shared by weight, not capped,
 # so whichever node is syncing gets the idle cores.
 name: tacit-nodes
@@ -110,7 +111,7 @@ services:
     user: "1000:1000"
     restart: unless-stopped
     stop_grace_period: 3m
-    mem_limit: 14g
+    mem_limit: 30g          # dbcache 10 GB for the first sync PLUS room for the page cache: at 14g the chainstate (11 GB) was re-read from disk without end (1.5 GB/s, 20 blocks a minute); at 30g 500 to 900
     cpu_shares: 1024
     command:
       - -conf=/etc/bitcoin/bitcoin.conf

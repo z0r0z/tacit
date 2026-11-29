@@ -81,8 +81,9 @@ The gateway serves esplora's paths from these two (`btc-index.mjs`). Every path 
 
 **Total ≈ 1.6 TB today, ≈ 2 TB in a year**, on 3.84 TB of NVMe.
 
-**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 14 (dbcache 10 GB for the first sync, 2 GB after), electrs 4, gateway 0.5,
-Caddy 0.25: ~51 GB of ceilings. reth's database is memory-mapped; its file pages count against its ceiling and are reclaimed, not killed.
+**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 30 (dbcache 10 GB for the first sync, 2 GB after; the rest is room for its page cache: at a 14 GB ceiling the first
+sync re-read its 11 GB chainstate from disk without end and fell from 1,000 to 20 blocks a minute), electrs 4, gateway 0.5, Caddy 0.25: ~67 GB of ceilings, which is more than the box
+has on purpose: reth's database is memory-mapped and bitcoind reads its own, their file pages count against their ceilings and are reclaimed, not killed.
 CPU is shared by weight (reth 2048, lighthouse/bitcoind/gateway 1024, electrs 512), not capped, so whatever is syncing gets the idle cores.
 
 **Disks: RAID0 across the two NVMe drives** (one ~3.5 TiB volume). Chain data is re-downloadable, the config is this repo plus one `.env`, and
