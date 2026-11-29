@@ -506,3 +506,58 @@ time.rc-at { color: var(--faint); font-size: .74rem; white-space: nowrap; }
 .rc-mint-body h3 { color: var(--gold); }
 .rc-rules { margin: 0; font-size: .86rem; color: var(--cream); max-width: 32em; }
 .rc-done { border-width: 2px; }
+
+/* ---- digest pass: dropdowns and the path cards ---- */
+.acc > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0; color: var(--gold); font-size: .9rem; user-select: none; }
+.acc > summary::-webkit-details-marker { display: none; }
+.acc > summary::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 3px solid currentColor; border-bottom: 3px solid currentColor; transform: rotate(-45deg); transition: transform .18s ease; margin: 0 4px 0 2px; }
+.acc[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+.acc > summary:hover { color: var(--gold-hi); }
+.acc-b { padding: 4px 0 10px 24px; }
+.acc[open] > .acc-b { animation: acc-in .22s ease-out; }
+@keyframes acc-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .acc > summary::before { transition: none; } .acc[open] > .acc-b { animation: none; } }
+.acc-sub { color: var(--faint); font: .78rem var(--mono); }
+.acc-h { display: inline-flex; align-items: center; gap: 10px; font: 13px/1.2 var(--pixel); color: var(--gold); }
+/* moves: a bold one-liner, the detail on demand */
+.move-s { margin: 0 0 2px; font-size: 1.02rem; color: #fff; max-width: 40em; }
+.move .acc > summary { font-size: .82rem; padding: 4px 0; }
+.move .acc-b p { color: var(--cream); }
+.move[data-phase]::before { content: attr(data-phase); grid-column: 1 / -1; font: 10px/1 var(--pixel); letter-spacing: .5px; text-transform: uppercase; color: var(--ink); background: var(--gold); justify-self: start; padding: 5px 8px; margin-top: 6px; }
+.move-later[data-phase]::before { background: var(--orange); }
+.move-later .move-n { background: var(--orange); }
+/* hard questions */
+.faq { display: grid; gap: 0; max-width: 52em; border-top: 2px solid var(--line); }
+.acc-q { border-bottom: 2px solid var(--line); }
+.acc-q > summary { font: 700 .95rem/1.4 var(--mono); color: #fff; padding: 12px 0; }
+.acc-q > summary::before { color: var(--gold); }
+.acc-q .acc-b p { margin: 0; font-size: .92rem; color: var(--cream); }
+/* proposals: names as rows, open one to read it */
+.pp { padding: 0 12px; gap: 0; }
+.pp-acc > summary { justify-content: flex-start; padding: 11px 0; }
+.pp-acc > summary .pp-name { flex: 1 1 12em; }
+.pp-acc .acc-b { display: grid; gap: 6px; padding-bottom: 14px; }
+.seq-acc { margin-top: 28px; border: 3px solid var(--line); padding: 4px 14px; background: var(--panel); }
+.seq-acc > summary .seq-h { margin: 0; }
+.seq-acc .acc-b { padding-left: 0; }
+/* roadmap and fine print */
+.road-col .acc > summary { padding: 0; }
+.road-col .acc-b { padding: 14px 0 0; }
+.zc-fine > summary { font-size: .8rem; color: var(--mute); }
+.zc-fine .acc-b p { margin: 0; font-size: .78rem; color: var(--faint); }
+.rc-eras > summary { font-size: .82rem; padding: 2px 0; }
+.eras { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .82rem; color: var(--cream); }
+.eras b { color: var(--gold); }
+/* there is a path forward */
+.path { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+@media (min-width: 820px) { .path { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.path-c { background: var(--panel); border: 3px solid var(--line); border-top: 8px solid var(--gold); padding: 18px; display: grid; gap: 8px; align-content: start; transition: transform .15s ease, border-color .15s ease; }
+.path-c:nth-child(2) { border-top-color: var(--orange); }
+.path-you { border-top-color: var(--cream); }
+.path-c:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--gold-lo); }
+@media (prefers-reduced-motion: reduce) { .path-c { transition: none; } .path-c:hover { transform: none; } }
+.path-k { font: 10px/1 var(--pixel); color: var(--mute); text-transform: uppercase; letter-spacing: .5px; }
+.path-c h3 { margin: 0; font: 18px/1.2 var(--pixel); color: var(--cream); }
+.path-c p { margin: 0; font-size: .94rem; }
+.path-c a { justify-self: start; font-size: .88rem; }
+.path-c a::after { content: " \2192"; }
