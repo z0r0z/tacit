@@ -370,7 +370,9 @@
   var PAGE_URL = "https://tacit.finance/zombi/";
   var SHARE_TEXT = "I signed for Project Zombi: a united recovery path for Bitcoin and Ethereum. #ProjectZombi";
   var PAGE_SIZE = 50;
-  var ZOMBI_NFT = "";
+  var ZOMBI_NFT = "0x000000000000765241e6295cd414deabd647a1a1";
+  var TAC = "0xA1313eb9f3A445606D9583bcAc3ebeB56a858279";
+  var MAX_SUPPLY = 1e4;
   var MAINNET = "0x1";
   function statement(address) {
     return `Tacit Zombi Chain: statement of support
@@ -388,6 +390,35 @@ Domain: tacit.finance/zombi`;
     return "0x" + sel("mint(bytes)") + word(32 .toString(16)) + word(len.toString(16)) + b.padEnd(Math.ceil(len / 32) * 64, "0");
   }
   var balanceOfCalldata = (addr) => "0x" + sel("balanceOf(address)") + word(addr.replace(/^0x/, "").toLowerCase());
+  var transmuteCalldata = (zombiId, zorgId) => "0x" + sel("transmute(uint256,uint256)") + word(BigInt(zombiId).toString(16)) + word(BigInt(zorgId).toString(16));
+  var viewCalldata = (sig) => "0x" + sel(sig);
+  var ERRORS = ["AlreadyMinted()", "InvalidSignature()", "NeedsTac(uint256)", "MintedOut()", "NotAZombi()", "NotZombiOwner()", "NotZorgOwner()", "ZorgAlreadyTransmuted()", "TokenDoesNotExist()", "TokenAlreadyExists()"];
+  var ERR_BY_SEL = Object.fromEntries(ERRORS.map((e) => [sel(e), e.replace(/\(.*/, "")]));
+  function revertName(e) {
+    const seen = /* @__PURE__ */ new Set();
+    const walk = (x, d) => {
+      if (!x || d > 4 || seen.has(x)) return null;
+      if (typeof x === "string") {
+        const m = x.match(/0x([0-9a-f]{8})/i);
+        return m && ERR_BY_SEL[m[1].toLowerCase()] ? ERR_BY_SEL[m[1].toLowerCase()] : null;
+      }
+      if (typeof x !== "object") return null;
+      seen.add(x);
+      for (const k of ["data", "error", "cause", "message", "originalError"]) {
+        const r = walk(x[k], d + 1);
+        if (r) return r;
+      }
+      return null;
+    };
+    return walk(e, 0);
+  }
+  var era = (id) => id <= 100 ? "Genesis" : id <= 1e3 ? "Outbreak" : id <= 5e3 ? "Horde" : id < 1e4 ? "Last Stand" : "Final Zombi";
+  var tacText = (wei) => {
+    const w = BigInt(wei);
+    const whole = w / 10n ** 18n;
+    const frac = w % 10n ** 18n / 10n ** 16n;
+    return frac ? `${whole}.${String(frac).padStart(2, "0")}` : String(whole);
+  };
   var cleanHandle = (s) => String(s || "").trim().replace(/^@/, "");
   var validHandle = (s) => /^[A-Za-z0-9_]{1,15}$/.test(s);
   var shareUrl = () => `https://x.com/intent/post?${new URLSearchParams({ text: SHARE_TEXT, url: PAGE_URL })}`;
@@ -476,6 +507,7 @@ Domain: tacit.finance/zombi`;
       empty.textContent = "The list of supporters appears here when the roll call opens.";
       empty.hidden = false;
     }, gate = function() {
+      if (tmBtn) tmBtn.disabled = !address;
       connectBtn.disabled = !open || !provider() || !!address;
       connectBtn.textContent = address ? `Connected ${short(address)}` : "Connect wallet";
       signBtn.disabled = !open || !address;
@@ -499,6 +531,12 @@ Domain: tacit.finance/zombi`;
     const mintBtn = $("rc-mint-btn");
     const mintState = $("rc-mint-state");
     const txLink = $("rc-tx");
+    const nextEl = $("rc-next");
+    const tmBtn = $("tm-btn");
+    const tmState = $("tm-state");
+    const tmTx = $("tm-tx");
+    const tmZombi = $("tm-zombi");
+    const tmZorg = $("tm-zorg");
     const stepEls = [...root.querySelectorAll(".rc-steps li")];
     const stepTo = (k) => {
       let on = true;
@@ -554,6 +592,7 @@ Domain: tacit.finance/zombi`;
         showStmt();
         gate();
         stepTo("sign");
+        if (/^0x[0-9a-fA-F]{40}$/.test(ZOMBI_NFT) && await onMainnet(p, false)) mintStatus(p);
         say("Connected. Read the statement, add a handle if you like, then sign.");
         try {
           const r = await getJson(`/zombi/supporters/${address}`);
@@ -670,10 +709,48 @@ Domain: tacit.finance/zombi`;
         setMint("MINTED: this address holds its Zombi.", "ok");
         return;
       }
+      if (has === null) {
+        root.dataset.mint = "ready";
+        mintBtn.hidden = false;
+        mintBtn.disabled = false;
+        setMint("Your wallet is on another network. Minting switches it to Ethereum mainnet.");
+        return;
+      }
+      const st = await mintStatus(p);
+      if (st && st.out) {
+        root.dataset.mint = "out";
+        mintBtn.hidden = true;
+        setMint("MINTED OUT: all 10,000 Zombis are out. Transmute below if you hold one and a zOrg.", "soon");
+        return;
+      }
+      if (st && st.bal < st.need) {
+        root.dataset.mint = "tac";
+        mintBtn.hidden = true;
+        setMint(`Hold ${tacText(st.need)} TAC in this wallet to mint Zombi #${st.id} (you hold ${tacText(st.bal)}). Add TAC and reconnect.`, "bad");
+        return;
+      }
       root.dataset.mint = "ready";
       mintBtn.hidden = false;
       mintBtn.disabled = false;
       setMint("");
+    }
+    async function ethCall(p, data, from) {
+      const tx = { to: ZOMBI_NFT, data };
+      if (from) tx.from = from;
+      return p.request({ method: "eth_call", params: [tx, "latest"] });
+    }
+    async function mintStatus(p) {
+      try {
+        const minted2 = Number(BigInt(await ethCall(p, viewCalldata("totalSupply()"))));
+        const id = minted2 + 1;
+        const need = BigInt(await ethCall(p, viewCalldata("nextRequiredTac()")));
+        const bal = BigInt(await p.request({ method: "eth_call", params: [{ to: TAC, data: balanceOfCalldata(address) }, "latest"] }));
+        nextEl.hidden = false;
+        nextEl.textContent = minted2 >= MAX_SUPPLY ? "All 10,000 Zombis minted." : `Next: Zombi #${id} of 10,000 \xB7 ${era(id)} \xB7 hold ${tacText(need)} TAC`;
+        return { id, need, bal, out: minted2 >= MAX_SUPPLY };
+      } catch {
+        return null;
+      }
     }
     async function mint() {
       const p = provider();
@@ -688,6 +765,19 @@ Domain: tacit.finance/zombi`;
       if (await minted(p)) {
         await mintGate();
         return;
+      }
+      setMint("Checking the mint\u2026");
+      try {
+        await ethCall(p, mintCalldata(signature), address);
+      } catch (e) {
+        const n = revertName(e);
+        const why = { NeedsTac: "This wallet does not hold enough TAC for the next Zombi.", AlreadyMinted: "This wallet has already minted its Zombi.", MintedOut: "All 10,000 Zombis are minted.", InvalidSignature: "The signature does not match this wallet. Sign the statement again with the connected wallet." }[n];
+        if (why) {
+          setMint(why, "bad");
+          await mintGate();
+          if (!mintState.textContent) setMint(why, "bad");
+          return;
+        }
       }
       setMint("Confirm the mint in your wallet\u2026");
       try {
@@ -705,6 +795,66 @@ Domain: tacit.finance/zombi`;
       }
     }
     mintBtn.addEventListener("click", mint);
+    const setTm = (text, kind) => {
+      tmState.textContent = text;
+      tmState.className = "rc-mint-state" + (kind ? ` ${kind}` : "");
+    };
+    const idOf = (el, max) => {
+      const v = el.value.trim().replace(/^#/, "");
+      if (!/^\d{1,5}$/.test(v)) return null;
+      const n = Number(v);
+      return n <= max ? n : null;
+    };
+    async function transmute() {
+      const p = provider();
+      if (!p || !address) {
+        setTm("Connect your wallet first.", "bad");
+        return;
+      }
+      const zombiId = idOf(tmZombi, MAX_SUPPLY);
+      const zorgId = idOf(tmZorg, 99999);
+      if (!zombiId) {
+        setTm("Enter the number of your Zombi (1 to 10,000).", "bad");
+        tmZombi.focus();
+        return;
+      }
+      if (zorgId === null) {
+        setTm("Enter the number of your zOrg.", "bad");
+        tmZorg.focus();
+        return;
+      }
+      tmBtn.disabled = true;
+      setTm("Switching to Ethereum mainnet\u2026");
+      if (!await onMainnet(p, true)) {
+        setTm("Switch your wallet to Ethereum mainnet to transmute.", "bad");
+        tmBtn.disabled = false;
+        return;
+      }
+      const data = transmuteCalldata(zombiId, zorgId);
+      setTm("Checking your Zombi and zOrg\u2026");
+      try {
+        await ethCall(p, data, address);
+      } catch (e) {
+        const n = revertName(e);
+        const why = { NotAZombi: "That number is not a Zombi. Use your Zombi number (1 to 10,000).", NotZombiOwner: `This wallet does not hold Zombi #${zombiId}.`, TokenDoesNotExist: `Zombi #${zombiId} does not exist (or was already sacrificed).`, NotZorgOwner: `This wallet does not hold zOrg #${zorgId}. Both must be in the connected wallet.`, ZorgAlreadyTransmuted: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.`, TokenAlreadyExists: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.` }[n];
+        setTm(why || "The transmutation would fail. Check both numbers and that both NFTs are in this wallet.", "bad");
+        tmBtn.disabled = false;
+        return;
+      }
+      setTm(`Confirm in your wallet: Zombi #${zombiId} is burned, zOrg #${zorgId} stays yours.`);
+      try {
+        const hash = await p.request({ method: "eth_sendTransaction", params: [{ from: address, to: ZOMBI_NFT, data }] });
+        if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("no hash");
+        setTm(`Transmutation sent. Zorgified #${zorgId} lands when it confirms.`, "ok");
+        tmTx.href = `https://etherscan.io/tx/${hash}`;
+        tmTx.hidden = false;
+        tmTx.focus();
+      } catch (e) {
+        setTm(e && e.code === 4001 ? "Transmutation declined in the wallet." : "The transmutation did not go through. Try again.", "bad");
+        tmBtn.disabled = false;
+      }
+    }
+    tmBtn.addEventListener("click", transmute);
     share.href = shareUrl();
     mintGate();
     showStmt();

@@ -561,3 +561,14 @@ time.rc-at { color: var(--faint); font-size: .74rem; white-space: nowrap; }
 .path-c p { margin: 0; font-size: .94rem; }
 .path-c a { justify-self: start; font-size: .88rem; }
 .path-c a::after { content: " \2192"; }
+/* mint status + transmute */
+.rc-next { margin: 0; font: .82rem/1.4 var(--mono); color: var(--gold-hi); }
+.tm { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; border-top: 3px dashed var(--line); padding-top: 16px; margin-top: 16px; }
+@media (max-width: 420px) { .tm { grid-template-columns: minmax(0, 1fr); } }
+.tm-card { margin: 0; } .tm-card img { display: block; width: 168px; height: 168px; image-rendering: pixelated; border: 2px solid var(--gold-lo); }
+.tm-body { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+.tm-body h3 { color: var(--gold); margin: 0; } .tm-body h3 small { color: var(--mute); font: .78rem var(--mono); margin-left: 6px; }
+.tm-body .rc-rules b { color: var(--gold); }
+.tm-form { display: flex; flex-wrap: wrap; gap: 12px; }
+.tm-form .rc-field { min-width: 8em; }
+.rc-contract { margin: 14px 0 0; font-size: .8rem; color: var(--mute); }

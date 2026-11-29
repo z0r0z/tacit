@@ -11,7 +11,7 @@
 <meta name="description" content="Project Zombi by Tacit: applied research and a playground for rescuing Bitcoin and Ethereum if their keys ever break. One specification for both chains, soft forks on Bitcoin and a hard fork on Ethereum, a prepare-now path and a rescue-on-the-day path, a Zombi chain you can play in your browser with real post-quantum signatures, and a signed roll call.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="assets/style.css" integrity="sha384-LJSr5/J8gOjYSH65ySGr7yZMlZI3Iqv44C1BnTTcbvHVVxypCjh/nBs8Qs3NMgeX">
+<link rel="stylesheet" href="assets/style.css" integrity="sha384-F1cwEXTZUc6jF6hEUI9DJtqTZYwXoXyvGgGqT6bxkIBio6L54YEscea77eLQIecG">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#break">Skip to the content</a>
@@ -501,11 +501,27 @@
                   <li><b>Last Stand</b> #5,001&ndash;9,999 &middot; 51 to 100 TAC</li>
                   <li><b>Final Zombi</b> #10,000 &middot; 100 TAC &middot; all gold, one of one</li>
                 </ul></div></details>
+                <p class="rc-next" id="rc-next" hidden></p>
                 <button type="button" class="px-btn gold" id="rc-mint-btn" hidden>Mint your Zombi</button>
                 <p class="rc-mint-state" id="rc-mint-state" role="status" aria-live="polite"></p>
                 <a class="rc-tx" id="rc-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
               </div>
             </div>
+            <div class="tm" id="tm">
+              <figure class="tm-card"><img src="assets/nft/zorgified.png" alt="Zorgified #5: zOrg #5 fused with Zombi #42" width="168" height="168" loading="lazy"></figure>
+              <div class="tm-body">
+                <h3>Transmute <small>for zOrgz holders</small></h3>
+                <p class="rc-rules">Hold a Zombi and a zOrg? Sacrifice the Zombi and it fuses with your zOrg into a <b>Zorgified</b> hybrid that wears your zOrg&rsquo;s own onchain art, infected and scarred, with the Zombi&rsquo;s soul riding along. Your zOrg stays yours and never moves. Each zOrg can be fused once, ever.</p>
+                <div class="tm-form">
+                  <label class="rc-field" for="tm-zombi"><span>Your Zombi #</span><span class="rc-input"><input id="tm-zombi" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="42"></span></label>
+                  <label class="rc-field" for="tm-zorg"><span>Your zOrg #</span><span class="rc-input"><input id="tm-zorg" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="5"></span></label>
+                </div>
+                <button type="button" class="px-btn gold" id="tm-btn" disabled>Transmute</button>
+                <p class="rc-mint-state" id="tm-state" role="status" aria-live="polite"></p>
+                <a class="rc-tx" id="tm-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
+              </div>
+            </div>
+            <p class="rc-contract">Contract: <a href="https://etherscan.io/address/0x000000000000765241e6295cd414deabd647a1a1#code" target="_blank" rel="noopener noreferrer"><code>0x0000…a1a1</code></a> on Ethereum, verified on Etherscan.</p>
             <div class="rc-done" id="rc-done" hidden>
               <p class="rc-done-h">YOU ARE ON THE ROLL CALL</p>
               <p class="rc-done-p" id="rc-done-p"></p>
@@ -612,6 +628,6 @@
 <script src="assets/evidence.js" integrity="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN"></script>
 <script src="assets/lab.js" integrity="sha384-GfwRtp/zvFjCbZVt5NBVd10ErW25tWNJ5Q3I6/AxCZshUwBP8jPfq1HtKtOz6+d9"></script>
 <script src="assets/lane.js" integrity="sha384-i6E/abdP2gJkFoXbwyY99cw2ZMRa1OHNWn8T4rW57ZrLCqpPagr8thzVnzEKRnWZ"></script>
-<script src="assets/support.js" integrity="sha384-J7e4toi3LRH42UT9YOKWcvWLxmpBSCQWQH2AiXo7KwMP3mnnXnyNUxITbcSciASr"></script>
+<script src="assets/support.js" integrity="sha384-RPB8SpBf2qOHg2Uol0vJ4qJ9ggKUIVGP5Bs70JIHyxzpUDNhxVDJ0ylB6wqxuXlE"></script>
 </body>
 </html>
