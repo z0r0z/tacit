@@ -100,12 +100,14 @@ const spk = (s) => {
   return o;
 };
 const COINBASE_TXID = '0'.repeat(64);
+// esplora names a witness only on inputs that carry one; a legacy input has no witness field at all
+const wit = (i) => (i.txinwitness && i.txinwitness.length ? { witness: i.txinwitness } : {});
 export function esploraTx(v, status) {
   return {
     txid: v.txid, version: v.version, locktime: v.locktime,
     vin: v.vin.map((i) => (i.coinbase !== undefined
-      ? { txid: COINBASE_TXID, vout: 0xffffffff, prevout: null, scriptsig: i.coinbase, witness: i.txinwitness || [], is_coinbase: true, sequence: i.sequence }
-      : { txid: i.txid, vout: i.vout, prevout: i.prevout ? { ...spk(i.prevout.scriptPubKey), value: sats(i.prevout.value) } : null, scriptsig: i.scriptSig?.hex ?? '', witness: i.txinwitness || [], is_coinbase: false, sequence: i.sequence })),
+      ? { txid: COINBASE_TXID, vout: 0xffffffff, prevout: null, scriptsig: i.coinbase, ...wit(i), is_coinbase: true, sequence: i.sequence }
+      : { txid: i.txid, vout: i.vout, prevout: i.prevout ? { ...spk(i.prevout.scriptPubKey), value: sats(i.prevout.value) } : null, scriptsig: i.scriptSig?.hex ?? '', ...wit(i), is_coinbase: false, sequence: i.sequence })),
     vout: v.vout.map((o) => ({ ...spk(o.scriptPubKey), value: sats(o.value) })),
     size: v.size, weight: v.weight, fee: v.fee === undefined ? 0 : sats(v.fee),
     status,

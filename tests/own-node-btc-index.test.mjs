@@ -35,6 +35,17 @@ test('a real esplora transaction comes back in esplora\'s shape from bitcoind\'s
   }
 });
 
+test('a legacy input carries no witness field, as esplora serves it; a segwit input keeps its witness', () => {
+  const spk = { hex: '76a914' + '11'.repeat(20) + '88ac', type: 'pubkeyhash', address: '1Q2TWHE3GMdB6BZKafqwxXtWAWgFt5Jvm3' };
+  const v = { txid: 'aa'.repeat(32), version: 1, locktime: 0, size: 275, weight: 1100, fee: 0,
+    vin: [{ txid: 'bb'.repeat(32), vout: 0, scriptSig: { hex: '47' }, sequence: 4294967295, prevout: { value: 0.5, scriptPubKey: spk } },
+      { txid: 'cc'.repeat(32), vout: 1, scriptSig: { hex: '' }, txinwitness: ['30', '02'], sequence: 4294967293, prevout: { value: 0.1, scriptPubKey: spk } }],
+    vout: [{ value: 0.6, n: 0, scriptPubKey: spk }] };
+  const t = esploraTx(v, { confirmed: true });
+  assert.equal('witness' in t.vin[0], false);
+  assert.deepEqual(t.vin[1].witness, ['30', '02']);
+});
+
 test('addresses decode to their scripts, and to the electrum scripthash; a bad checksum or another network is refused', () => {
   assert.equal(addressScript('bc1qz0urr5r0u8ezuc8j80w2nmwuheujzj4nd6pm9n'), '001413f831d06fe1f22e60f23bdca9eddcbe79214ab3');
   assert.equal(addressScript('bc1px4a8y2rah849ru2v4wfq6curcfljary3nxrpzkqjfakdslhul4zs97ge8y'), '5120357a72287db9ea51f14cab920d6383c27f2e8c9199861158124f6cd87efcfd45');
