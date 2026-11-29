@@ -90,6 +90,9 @@ const POOL_SIZE = new Map([[10n ** 17n, [76863n, 6502n]], [10n ** 18n, [97860n, 
 // registry: the relay registry's list, when a test gives one (the page reads it through a node, like any chain data)
 const REGISTRY = '0x00000000000299f48fb844626ab96c6a20059a01';
 let REGISTRY_ENTRIES = null;
+// ANNOUNCE_LOGS: the ERC-5564 announcer's log entries a test gives (post-quantum keys published on chain), answered for its address
+const ANNOUNCER = '0x55649e01b5df198d18d95b5cc5051630cfd45564';
+let ANNOUNCE_LOGS = [];
 const WAITING = new Map();
 // TOKEN_CHAIN: a token pool's history, when a test gives one (tokenChain below): its logs, the size the pool answers for each root, the head, receipts
 let TOKEN_CHAIN = null;
@@ -101,6 +104,10 @@ const rpcAnswer = (method, params = [], landed = new Set(), depositLogs = []) =>
   if (method === 'eth_call' && REGISTRY_ENTRIES && String(params[0]?.to).toLowerCase() === REGISTRY && String(params[0]?.data).startsWith('0xd4d25113')) {
     const start = Number(BigInt('0x' + params[0].data.slice(10 + 64, 10 + 128)));
     return encodeList(REGISTRY_ENTRIES.slice(start, start + 100), Math.min(REGISTRY_ENTRIES.length, start + 100));
+  }
+  if (method === 'eth_getLogs' && lcs(params[0]?.address) === ANNOUNCER) {
+    const a = parseInt(params[0].fromBlock, 16), b = parseInt(params[0].toBlock, 16);
+    return ANNOUNCE_LOGS.filter((l) => parseInt(l.blockNumber, 16) >= a && parseInt(l.blockNumber, 16) <= b);
   }
   switch (method) {
     // a note's deposit, as the pool logged it: [{ c, index, time }] by commitment (the pool's 1 ETH pool, 29,999,000)
@@ -185,7 +192,7 @@ const DEPOSIT_SPY = `
 export function makeEvmPoolWallet(o) {
   const w = __realMakeEvmPoolWallet(o);
   const tx = { pA: [1n, 2n], pB: [[1n, 2n], [3n, 4n]], pC: [1n, 2n], publicInputs: Array(11).fill(0n), recipient: '0x' + '00'.repeat(20), extAmount: 0n, relayer: '0x' + '00'.repeat(20), fee: 0n, memo0: '0x', memo1: '0x' };
-  const spy = (kind) => async (a) => { const c = a.selfCall ? a.selfCall({ ...tx, extAmount: BigInt(a.amount) }) : null; (globalThis.__deposits ||= []).push({ kind, amount: String(a.amount), to: a.to || null, call: c && { to: c.to, value: String(c.value), sel: c.data.slice(0, 10), before: !!c.before } }); return '0x' + 'cd'.repeat(32); };
+  const spy = (kind) => async (a) => { const c = a.selfCall ? a.selfCall({ ...tx, extAmount: BigInt(a.amount) }) : null; (globalThis.__deposits ||= []).push({ kind, amount: String(a.amount), to: a.to || null, pq: a.pq ? { ek: a.pq.ek ? a.pq.ek.length : null, hash: a.pq.kemHash ? a.pq.kemHash.length : null, same: !!a.pq.ek && !!a.pq.kemHashOf && a.pq.kemHashOf(a.pq.ek).every((x, i) => x === a.pq.kemHash[i]) } : null, plain: !!a.plain, call: c && { to: c.to, value: String(c.value), sel: c.data.slice(0, 10), before: !!c.before } }); return '0x' + 'cd'.repeat(32); };
   w.deposit = spy('deposit'); w.depositTo = spy('depositTo');
   const fake = globalThis.__fakeNotes;
   if (fake) {
@@ -1430,6 +1437,39 @@ await test('Post-quantum notes: a root the passkey keeps (a PQ ID) is read with,
   assert.equal(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('tacit-chain-root-v1:')).length), 1, 'the PQ ID root is kept');
   assert.deepEqual(problems, []);
   await ctx.close();
+});
+
+await test('Pay a Tacit address that names a post-quantum key: the page finds the key on the announcer (through the shared lookup and its own log reader) and hands the wallet the key, matching the address\'s hash', async () => {
+  const { makeTacitAddress } = await import('../dapp/tacit-address.js');
+  const { poolKeysOf } = await import('../dapp/tacit-address.js');
+  const { makeEvmPoolZk } = await import('../dapp/evm-pool-zk.js');
+  const { evmPoolKeys } = await import('../dapp/evm-pool-wallet.js');
+  const { pqKeys } = await import('../dapp/evm-pool-pq.js');
+  const { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } = await import('poseidon-lite');
+  const Pz = { 2: poseidon2, 3: poseidon3, 4: poseidon4, 5: poseidon5, 7: poseidon7 };
+  const zk = makeEvmPoolZk({ poseidon: (xs) => Pz[xs.length](xs) });
+  const rcpt = evmPoolKeys(zk, new Uint8Array(32).fill(0x31)), rpq = pqKeys(new Uint8Array(32).fill(0x32));
+  const pub = (b) => secp.getPublicKey(new Uint8Array(32).fill(b), true);
+  const addr = makeTacitAddress({ secp }).encodeTacitAddress({ network: 'mainnet', btcSpendPub: pub(0x33), btcScanPub: pub(0x34), evmOwnerPub: pub(0x33), poolKeys: poolKeysOf(rcpt.address), pqHash: rpq.hash });
+  const w = (x) => BigInt(x).toString(16).padStart(64, '0'), ek = rpq.ek, padded = Math.ceil(ek.length / 32) * 32;
+  ANNOUNCE_LOGS = [{ address: ANNOUNCER, blockNumber: '0x' + (28_000_000).toString(16), topics: ['0x5f0eab8057630ba7676c49b4f21a0231414e79474595be8e4c432fbf6bf0f4e7', '0x' + bytesToHex(await (async () => { const { sha256 } = await import('../dapp/vendor/tacit-deps.min.js'); return sha256(new TextEncoder().encode('tacit-evm-pool-kem-v1')); })())],
+    data: '0x' + w(64) + w(64 + 32 + padded) + w(ek.length) + bytesToHex(ek).padEnd(padded * 2, '0') + w(0) }];
+  try {
+    const { ctx, page, problems } = await open({ search: '?fixed=0', payWith: true });
+    await unlock(page);
+    await page.click('details.else > summary');
+    await page.fill('#f-dto', addr);
+    await page.fill('#f-damt', '0.01');
+    await page.waitForFunction(() => /Deposit to them privately/.test(document.querySelector('#f-go')?.textContent || '') && !document.querySelector('#f-go').disabled, null, { timeout: 60000 });
+    await page.click('#f-go');
+    await page.waitForFunction(() => (globalThis.__deposits || []).length === 1, null, { timeout: 90000 });
+    const [d] = await page.evaluate(() => globalThis.__deposits);
+    assert.equal(d.kind, 'depositTo');
+    assert.deepEqual(d.pq, { ek: 1184, hash: 32, same: true }, 'the key found on chain, and it is the one the address names');
+    assert.equal(d.plain, false);
+    assert.deepEqual(problems, []);
+    await ctx.close();
+  } finally { ANNOUNCE_LOGS = []; }
 });
 
 await browser.close();
