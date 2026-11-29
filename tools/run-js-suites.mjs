@@ -67,12 +67,12 @@ const CACHE_DIR = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'tacit-js-com
 
 const named = process.argv.slice(2).filter((a) => /\.mjs$/.test(a) && !a.startsWith('--'));
 const discovered = DIRS.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.test.mjs')).map((f) => relative(ROOT, join(d, f))) : []));
-// A tests/ suite is in scope when it exercises worker or relay source; worker-relay's own suites always are.
+// A tests/ suite is in scope when it exercises worker, relay or message-watcher source; worker-relay's own suites always are.
 const inScope = async (rel) => {
   if (rel.startsWith('worker-relay/')) return true;
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(join(ROOT, rel), 'utf8').catch(() => '');
-  return /worker\/src|worker-relay\/src/.test(src);
+  return /worker\/src|worker-relay\/src|discord-watch\//.test(src);
 };
 
 const all = named.length ? named : (await Promise.all(discovered.map(async (r) => ((await inScope(r)) ? r : null)))).filter(Boolean);

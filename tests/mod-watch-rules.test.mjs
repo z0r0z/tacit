@@ -2,7 +2,7 @@
 // how rules combine, which messages are worth the model's second look, the bounded repeat tracker, and the BIP39 word list the seed-posted rule relies on.
 // Run: `node tests/mod-watch-rules.test.mjs`   (pure: no network, no Discord)
 import { createHash } from 'node:crypto';
-import { evaluate, needsModel, seedAsk, makeTracker, hostsIn, normalize, fold, RULES } from '../discord-watch/rules.mjs';
+import { evaluate, needsModel, seedAsk, redactSecrets, makeTracker, hostsIn, normalize, fold, RULES } from '../discord-watch/rules.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 import { BIP39_ENGLISH, BIP39_ENGLISH_SHA256 } from '../dapp/bip39-english.js';
 
@@ -149,6 +149,11 @@ ok('ordinary chat does not go to the model, and neither does a message a rule al
   ok('a bare 64-hex string (a transaction hash), an address and a short base58 string are nothing', [`tx ${hex}`, `hash: ${hex.slice(2)}`, `0x${'ab'.repeat(20)}`, `5${'H'.repeat(40)}`, `bc1q${'x'.repeat(38)}`].every((k) => !fires('seed-posted', k)));
   ok('the recovery phrase is still caught with a zero-width or soft-hyphen character inside its words, and a realistic 14-word sentence is still not', fires('seed-posted', BIP39_WORDS.slice(0, 12).map((w) => `${w.slice(0, 2)}${ZWSP}${w.slice(2)}`).join(' ')) && fires('seed-posted', BIP39_WORDS.slice(0, 12).map((w) => `${w.slice(0, 3)}${SHY}${w.slice(3)}`).join(' '))
     && !fires('seed-posted', 'honestly the swap was fast and the fee was small, thanks everyone for the quick help yesterday on the pool page')); }
+{ const W = (n, from = 0) => BIP39_WORDS.slice(from, from + n);
+  ok('redactSecrets masks six or more words in a row from the BIP39 list, wherever they are in the text, and leaves five alone', redactSecrets(`my words ${W(8).join(' ')} thanks`) === 'my words [recovery phrase words] thanks' && redactSecrets(W(6, 40).join(', ')) === '[recovery phrase words]' && redactSecrets(W(5).join(' ')) === W(5).join(' '));
+  ok('it masks a phrase that has a zero-width character inside its words, and the formats of a private key', redactSecrets(W(7).map((w) => `${w.slice(0, 2)}${ZWSP}${w.slice(2)}`).join(' ')) === '[recovery phrase words]' && redactSecrets(`k=xprv${'A'.repeat(107)} x`) === 'k=[key] x' && redactSecrets(`5${'H'.repeat(50)}`) === '[key]' && /private key is \[key\]/.test(redactSecrets(`private key is 0x${'ab'.repeat(32)}`)));
+  ok('and leaves ordinary text, addresses, links and transaction hashes exactly as they were', ['good morning, the swap was fast and cheap', 'see https://tacit.finance/tac/ now', `tx 0x${'ab'.repeat(32)} done`, `to 0x${'ab'.repeat(20)}`].every((t) => redactSecrets(t) === t));
+  ok('it is bounded: a huge or expanding text is cut, and comes back quickly', (() => { const t0 = performance.now(); const out = redactSecrets(String.fromCodePoint(0xfdfa).repeat(20000)); return out.length <= 4000 * 20 && performance.now() - t0 < 250; })()); }
 ok('a support question with a ticker and an address is not shilling; hype with an address or an unfamiliar ticker, or two bits of hype, is', !fires('shill', `my $TAC transfer to 0x${'ab'.repeat(20)} failed, can someone help`) && !fires('shill', 'does $ETH pump when the fee drops?') && fires('shill', `buy now $PEPE2 and 0x${'ab'.repeat(20)}`) && fires('shill', 'pump 100x') && fires('shill', 'guaranteed gains on $ZZZ'));
 ok('five mentions are spam from a new member only; ten are from anybody (a thank-you to five regulars is not spam)', !fires('mass-mention', 'thanks all', { joinedDays: 200 }, { mentionCount: 5 }) && fires('mass-mention', 'thanks all', { joinedDays: 200 }, { mentionCount: 10 }) && fires('mass-mention', 'thanks all', { joinedDays: 2 }, { mentionCount: 5 }) && fires('mass-mention', 'hi @everyone', { joinedDays: 200 }));
 ok('"DM me" with wallet trouble is only a lure when it points somewhere private, and a warning that nobody will DM you is not one', fires('dm-me-scam', 'contact our support team on telegram to claim your refund') && !fires('dm-me-scam', 'if you are stuck, contact support through the ticket channel')

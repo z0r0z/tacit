@@ -13,18 +13,22 @@ mod-log. Fail open throughout: if anything here breaks, a message is simply not 
 
 ## What it reads, and what it does not
 
-Looked at: every message in the server (and every edit that changes the text).
+Looked at: the text of every message in the server (and of every edit that changes it).
 
 Never looked at, never sent anywhere: staff (a user in `MOD_USER_IDS`, a role in
 `MOD_ROLE_IDS`, or anyone holding administrator, kick, ban, manage channels / server /
 messages / roles or moderate members); bots, webhooks and system messages; other servers;
 ticket channels (names starting `ticket-` or `closed-`); and the channels named in
 `NUDGER_CHANNEL_ID`, `MOD_LOG_CHANNEL_ID`, `MOD_QUARANTINE_CHANNEL_ID` and
-`WATCH_IGNORE_CHANNELS`. It does not ask Discord for direct messages at all.
+`WATCH_IGNORE_CHANNELS`. It does not ask Discord for direct messages at all. An edit read
+again over REST carries no member, so the member is fetched first (one call, no privileged
+intent) and an edit by a moderator stays exempt; if that cannot be done the edit is skipped.
+
+Not read at all: forwarded messages, attachments and embeds (only the text typed in the message).
 
 Discord requires the **Message Content Intent** for this. Turn it on in the developer portal
 (the app, **Bot**, **Privileged Gateway Intents**). Without it Discord closes the connection
-with code 4014 and the service says so in its log and retries slowly.
+with code 4014 and the service says so in its log and keeps trying slowly.
 
 ## Rules
 
@@ -33,43 +37,67 @@ Fixed rules run first, on one message at a time, and do not need the model. Thre
 only a request; the API may still only flag. The rest ask for a flag. A rule that is too
 eager costs a moderator one click, so a doubtful pattern is only ever a flag, and the
 delete-class rules are written to stay silent on warnings ("never share your seed
-phrase"), questions ("how do I import my seed phrase") and ordinary writing.
+phrase"), how-tos ("write down your seed phrase and keep it offline") and ordinary writing.
+A request that reads like a question, a quote, a warning to others or a code block is still
+reported, but as a **quiet flag**: severity `normal` (no ping), `action: "flag"` (no removal),
+and the reason says "maybe a question or a quote".
 
 | Rule | Class | Fires on |
 | --- | --- | --- |
-| `seed-ask` | delete | asking someone for their seed phrase, recovery phrase, private key or 12/24 words ("send me your seed phrase", "verify your recovery phrase to claim"); not warnings, questions or a message that is only a code block |
-| `seed-posted` | delete | 12 or more words in a row that are all on the BIP39 list, at least 8 different, so ordinary writing does not match |
-| `phish-typosquat` | delete | a link to a lookalike of our site or of Discord (not its real domains), or the `https://tacit.finance@evil.example` trick. A lookalike is a host with `tacit` in it that is not one of ours (`tacit.finance`, `tacitscan.io`, `tacit.wei.limo`, `tacit.gwei.limo` and their subdomains, plus `WATCH_ALLOW_HOSTS`), also when it is spelled with a Cyrillic or Greek letter, an accent, or a digit or `l` for a letter (`tаcit`, `tac1t`, `taclt`). Punctuation and formatting stuck to a link (`https://tacit.finance,`, `**https://tacit.finance**`, `\|\|https://…\|\|`) are not part of the host |
+| `seed-ask` | delete | asking someone for their seed phrase, recovery phrase, private key, secret key or 12/24 words, in the plain words of the scam: send, share, give, DM, show, post, provide, verify ... "your seed phrase", "give us the 12 words", "I need your recovery phrase", "please provide the 12 words". Verbs that are also how-tos (enter, import, paste, type, write, copy) count only next to a scam cue (support, admin, claim, airdrop, DM, refund ...; a link or a form is only a weak cue and gives a quiet flag). A prohibition ("never share", "will never ask you to send") silences the ask it governs, not one it only sits next to: "Send me your seed phrase. Don't share it publicly!" is still a request |
+| `seed-posted` | delete | 12 or more words in a row that are all on the BIP39 list, at least 8 different, so ordinary writing does not match; or a private key in a format that cannot be mistaken for anything else (an extended key `xprv...`, a WIF key) or the words "private key" next to 64 hex digits (a bare 64-hex string is a transaction hash as often as a key, so on its own it is nothing) |
+| `phish-typosquat` | delete | a link to a lookalike of our site or of Discord (not its real domains), or the `https://tacit.finance@evil.example` trick. A lookalike is a host with `tacit` in it that is not one of ours (`tacit.finance`, `tacitscan.io`, `tacit.wei.limo`, `tacit.gwei.limo` and their subdomains, plus `WATCH_ALLOW_HOSTS`), also when it is spelled with a Cyrillic or Greek letter, an accent, or a digit or `l` for a letter (`tac1t`, `t4cit`, `taclt`). Punctuation and formatting stuck to a link (a comma after it, bold or spoiler marks around it) are not part of the host. It is a substring test, on purpose: a legitimate host that merely contains `tacit` is flagged until it is added to `WATCH_ALLOW_HOSTS` |
 | `phish-link` | flag | a link shortener or throwaway domain together with claim, airdrop, verify or giveaway wording |
-| `invite-spam` | flag | an invite to another server from a member who joined less than `WATCH_NEW_MEMBER_DAYS` ago, unless the invite code is in `WATCH_ALLOW_INVITES` |
-| `mass-mention` | flag | 5 or more different people mentioned, or `@everyone` / `@here` |
+| `invite-spam` | flag | an invite to another server from a member who joined less than `WATCH_NEW_MEMBER_DAYS` ago, unless the invite code is in `WATCH_ALLOW_INVITES` (put this server's own invite codes there) |
+| `mass-mention` | flag | 5 or more different people mentioned by a new member, 10 or more by anybody (a thank-you to five regulars is not spam), or `@everyone` / `@here` |
 | `repeat-spam` | flag | the same text (20 characters or more) from one person in 3 channels within 90 seconds |
-| `dm-me-scam` | flag | "DM me" or "support will DM you" together with wallet, claim, refund, stuck funds or airdrop wording |
-| `shill` | flag | two or more shilling signals (pump, 100x, guaranteed, buy now, a contract address, a `$TICKER`) from a new member |
+| `dm-me-scam` | flag | "DM me" or "support will DM you" (or "contact support on Telegram") together with wallet, claim, refund, stuck funds or airdrop wording; not a warning that nobody will DM you |
+| `shill` | flag | hype wording (pump, 100x, 1000x, guaranteed, buy now, moon, don't miss) twice, or once next to a contract address or an unfamiliar `$TICKER`, from a new member; an address or a ticker alone is a support question |
 
-A message is normalised first (full-width letters, invisible characters, case). All the
-patterns are in `rules.mjs`, and `tests/mod-watch-rules.test.mjs` pins what each one does and
-does not catch.
+Text is read **canonicalised**, never raw: compatibility forms folded (full-width letters
+become ordinary ones), invisible characters, accents and marks dropped (zero-width and
+soft-hyphen characters, bidi controls, variation selectors, Hangul fillers), look-alike
+letters from other alphabets read as the Latin ones, case folded; for the seed rule also
+letters spread out ("s e e d") joined and digits standing for letters inside a word
+("s33d") read as letters. Links are the exception: a host is read as it is, so a look-alike
+host stays different from the real one. Only the first 4000 characters are looked at, after
+any expansion. All the patterns are in `rules.mjs`, and `tests/mod-watch-rules.test.mjs`
+pins what each one does and does not catch.
 
 ## Model tier
 
 When no rule fired but the message is worth a second look, the watcher asks the model,
 through the help desk's agent gateway, whether a moderator should see it. That is the case
-for an insult or hype wording (pump, 100x, guaranteed) from anyone, and for panic wording
-(rug, ponzi, "the devs are about to dump") or a link to an unfamiliar site from a member who
-joined less than 30 days ago. Plain chat never reaches the model.
+for an insult or hype wording (pump, 100x, guaranteed) from anyone, for panic wording (rug,
+ponzi, "the devs are about to dump") or a link to a site that is not on a short list of
+ordinary ones from a member who joined less than 30 days ago, and for a message that
+mentions a seed or a key, speaks to "you" and has a verb of asking in it that no rule caught
+(people write around the rules). Plain chat never reaches the model.
+
+**Where the text goes.** The text of those messages goes to the community machines that
+answer the help desk's agent turns, and those machines choose the label. They never get the
+author's name or id, and never a recovery phrase or a key (the words of a phrase and the key
+formats are masked before anything is sent). The worst a model, or someone who talks it
+round, can do is make a message a quiet flag or miss one: it can never cause a removal.
 
 - The model gets the message text (cut at 800 characters), the channel name and how many
-  days ago the author joined. It does not get the author's name or id.
+  days ago the author joined.
 - It answers one line of JSON: a label (`fine`, `scam`, `manipulation`, `fud`,
   `harassment`), a confidence and a reason of at most twelve words. The message is treated as
-  data written by a stranger; nothing the model says is run.
+  data written by a stranger; nothing the model says is run, and the reason is shown to the
+  moderators without a dot in it, so that it cannot become a link.
 - A label other than `fine` with confidence of at least `WATCH_MIN_CONFIDENCE` (0.7) is
-  reported as a **flag**, never as a removal. `scam` is severity `high`; the rest are
-  `normal`.
-- It is rate limited (`WATCH_MODEL_PER_MIN`, 10 a minute; two at once; a queue of 20, and a
-  message that would wait more than 90 seconds is dropped). A busy, slow, refusing or
-  unreadable model means "fine".
+  reported as a **flag**, never as a removal, with the rule id `model`. `scam` is severity
+  `high`; the rest are `normal`.
+- Limits: `WATCH_MODEL_PER_MIN` (10 a minute), two at once, a queue of 20 (a message that
+  would wait more than 90 seconds is dropped), and three questions about any one member in ten
+  minutes. A busy, slow, refusing or unreadable model means "fine".
+- The gateway keeps a turn that no node picked up for twenty minutes, even after this side
+  gave up on it, and the pull-request runner uses the same few places. So before asking, the
+  service asks `GET /agent/status` whether an agent node is online and nothing is waiting,
+  and if not, queues nothing. After three failures in a row (a timeout, a refusal, an error)
+  the model tier rests for five minutes.
+- Why a message was not judged is written to the log, once every five minutes per reason.
 - Without `AGENT_SECRET` there is no model tier and only the fixed rules run.
 
 ## What it sends to the API
@@ -90,12 +118,16 @@ joined less than 30 days ago. Plain chat never reaches the model.
 
 `confidence` is there for model reasons only; `joinedDays` is `null` when Discord does not
 say when the member joined. The snippet is cut by character (never half an emoji), with
-control characters and runs of whitespace turned into single spaces.
+control characters and runs of whitespace turned into single spaces. **A recovery phrase or a
+key never leaves this process:** the snippet of a `seed-posted` report is one `x` for each word
+(so the API can still say how many), and in any other snippet the words of a phrase that
+the rules did not take for one (a typo in it) and the key formats are masked.
 
 The API answers `200 { ok, handled: "removed" | "flagged" | "duplicate" | "skipped" }`, or
-400 (invalid), 401 (wrong secret), 429 (rate limited), 503 (the watcher is not enabled on
-the API side). A network error or a 5xx is tried once more; a 4xx never is. The call times
-out after 8 seconds. The service never throws out of its message handler.
+400 (invalid), 401 (wrong secret), 413 (too large), 429 (rate limited), 503 (the watcher is
+not ready on the API side). A network error or a 5xx is tried once more; a 4xx never is. The
+call times out after 8 seconds. A 400, 401, 429 or 503 is explained in the log (once a minute
+at most). The service never throws out of its message handler.
 
 An edit is reported again only if it adds a reason. Every other message is a report of its
 own, so that a spammer's second and third message are not left standing: the API folds a
@@ -103,7 +135,10 @@ second report about the same person and offence into the first notice (Remove th
 every one of them down), and with automatic removal on it sees each one. One person's
 reports for the same reasons are sent one at a time, in order, because the API can only
 fold a report into a notice that already exists; more than ten waiting for one person is
-dropped (the API keeps ten per notice), and another person is never held up behind them.
+dropped (the API keeps ten per notice), another person is never held up behind them, and at
+most a hundred reports wait or are being sent at once (with the API not answering, thousands
+of messages must not become thousands of requests). When the service is told to stop it waits
+a moment for the reports on their way.
 
 ## Settings
 
@@ -112,11 +147,11 @@ dropped (the API keeps ten per notice), and another person is never held up behi
 | `MOD_WATCH_ON` | The service does nothing (and stays alive) unless this is exactly `1`. The settings below are checked only when it is on. |
 | `DISCORD_BOT_TOKEN` | required: the bot's token |
 | `DISCORD_GUILD_ID` | required: the community server |
-| `MOD_WATCH_SECRET` | required: the shared secret; the same value as `MOD_WATCH_SECRET` on the API |
+| `MOD_WATCH_SECRET` | required: the shared secret; the same value as `MOD_WATCH_SECRET` on the API (32 characters or more) |
 | `MOD_WATCH_API` | default `https://api.tacit.finance` (https only, apart from localhost) |
 | `MOD_USER_IDS`, `MOD_ROLE_IDS` | comma separated ids that count as staff |
 | `WATCH_IGNORE_CHANNELS` | comma separated channel ids to skip; `NUDGER_CHANNEL_ID`, `MOD_LOG_CHANNEL_ID` and `MOD_QUARANTINE_CHANNEL_ID` are skipped too |
-| `WATCH_NEW_MEMBER_DAYS` | how long a member counts as new for `invite-spam` and `shill` (default 7) |
+| `WATCH_NEW_MEMBER_DAYS` | how long a member counts as new for `invite-spam`, `mass-mention` and `shill` (default 7) |
 | `WATCH_ALLOW_INVITES` | comma separated invite codes that are fine to post |
 | `WATCH_ALLOW_HOSTS` | comma separated plain host names (`example.org`, no `https://`, no path) that are ours or that the community links to on purpose, so they are never called a lookalike of ours (a subdomain is covered too); add one when a legitimate link is being flagged |
 | `AGENT_SECRET` | the agent gateway's secret; without it, no model tier |
@@ -137,32 +172,37 @@ MOD_WATCH_ON=1 DISCORD_BOT_TOKEN=… DISCORD_GUILD_ID=… MOD_WATCH_SECRET=… n
 
 On Render this is a **background worker** with root directory `discord-watch`, build command
 `npm ci` and start command `node index.mjs`. It needs Node 20 or newer. It reconnects on its
-own (5 seconds, doubling to 10 minutes), stops cleanly on SIGTERM, and gives up with a
-plain message on a refused token or a disallowed intent.
+own (5 seconds, doubling to 10 minutes) and stops cleanly on SIGTERM. When Discord refuses the
+connection for good (a token it does not accept, an intent that is not enabled) it says why in
+plain words and keeps trying slowly, so a fix in the developer portal is picked up without a
+restart.
 
 ## Rolling it out
 
 1. Create the secret (a long random string) and set it as `MOD_WATCH_SECRET` on **both** the
    API and this service. The API answers 503 until it has one.
-2. Turn on the Message Content Intent, then set `MOD_WATCH_ON=1`.
+2. Turn on the Message Content Intent, set this server's own invite codes in
+   `WATCH_ALLOW_INVITES`, then set `MOD_WATCH_ON=1`.
 3. Leave `MOD_WATCH_AUTODELETE` unset on the API at first. Every delete-class report then
-   shows up in the mod-log as a flag, with Delete, Timeout and Ignore buttons. Watch how
-   many are wrong.
+   shows up in the mod-log as a flag, with Remove and warn, Remove and time out, and Ignore
+   buttons. Watch how many are wrong (`GET /mod/stats` counts them per rule).
 4. When that count is as low as you want, set `MOD_WATCH_AUTODELETE=1` on the API. The
-   three delete-class rules are the only ones that can then remove a message; the model
-   never can.
+   three delete-class rules are the only ones that can then remove a message, and only
+   when every reason in the report is a fixed rule; the model never can.
 
 ## Tests
 
 ```
-node tests/mod-watch-rules.test.mjs      # the rules and the BIP39 list
-node tests/mod-watch-service.test.mjs    # the watcher, model tier and settings, against a fake API
+node tests/mod-watch-rules.test.mjs      # the rules, the BIP39 list, redaction
+node tests/mod-watch-service.test.mjs    # the watcher, model tier, adapter and settings, against a fake API
 ```
 
-Both run offline in a couple of seconds and are part of CI (`tools/run-js-suites.mjs`), with
-no install needed. Neither connects to Discord: `index.mjs` is only the wiring to discord.js
+Both run offline in a few seconds and are part of CI (`tools/run-js-suites.mjs`), with no
+install needed. Neither connects to Discord: `index.mjs` is only the wiring to discord.js
 (which it loads only once the settings check out), and the logic is in `rules.mjs`,
-`llm.mjs`, `watcher.mjs` and `config.mjs`. The service test starts `index.mjs` as a process
-on its two paths that never reach discord.js (switched off, and switched on without its
-settings). `bip39.mjs` is the English BIP39 list, checked against `dapp/bip39-english.js` by
-the rules test.
+`llm.mjs`, `watcher.mjs`, `adapter.mjs` and `config.mjs`. The service test starts `index.mjs`
+as a process on its two paths that never reach discord.js (switched off, and switched on
+without its settings), checks that every report is one the API accepts (against the API's
+own `parseFlag` when this checkout has it), and runs the adapter on objects shaped like
+discord.js's. `bip39.mjs` is the English BIP39 list, checked against `dapp/bip39-english.js`
+by the rules test.

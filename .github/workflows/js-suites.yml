@@ -25,6 +25,7 @@ on:
     paths:
       - 'worker/**'
       - 'worker-relay/**'
+      - 'discord-watch/**'
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
@@ -34,6 +35,7 @@ on:
     paths:
       - 'worker/**'
       - 'worker-relay/**'
+      - 'discord-watch/**'
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
