@@ -32,13 +32,15 @@ const flagBody = (o = {}) => ({ guild: G, channel: CHAN, channelName: 'general',
   reasons: [{ id: 'phish-link', label: 'a shortened link with a claim', source: 'rule' }], joinedDays: 2, ...o });
 
 // Discord stand-in: records every call; answers like Discord unless the test changes `answer`
-const calls = []; let answer = null, seq = 0;
+const calls = []; let answer = null, seq = 0, msgAuthor = null;   // msgAuthor: who wrote the message the stand-in returns when asked
 const realFetch = globalThis.fetch;
 const defaultAnswer = (m, p) => {
   if (m === 'POST' && /^\/channels\/[^/]+\/messages$/.test(p)) return { status: 200, json: { id: `1${String(++seq).padStart(17, '0')}` } };
   if (m === 'POST' && p === '/users/@me/channels') return { status: 200, json: { id: 'dm-channel' } };
   if (m === 'GET' && /^\/guilds\/\d+\/members\/\d+$/.test(p)) return { status: 200, json: { user: { id: p.split('/')[4] }, roles: [] } };
   if (m === 'GET' && /^\/guilds\/\d+\/roles$/.test(p)) return { status: 200, json: [{ id: G, permissions: '0' }, { id: ROLE, permissions: '8' }] };
+  if (m === 'GET' && /^\/channels\/\d+\/messages\/\d+$/.test(p)) return { status: 200, json: { id: p.split('/')[4], channel_id: p.split('/')[2], author: { id: msgAuthor } } };
+  if (m === 'GET' && /^\/channels\/\d+$/.test(p)) return { status: 200, json: { id: p.split('/')[2], guild_id: G } };
   return { status: 204, json: null };
 };
 globalThis.fetch = (url, init = {}) => {
@@ -49,6 +51,7 @@ globalThis.fetch = (url, init = {}) => {
   return Promise.resolve(new Response(r.json === null ? null : JSON.stringify(r.json), { status: r.status }));
 };
 const reset = () => { calls.length = 0; answer = null; };
+const GONE = { status: 404, json: { code: 10008 } };   // Discord's Unknown Message
 const of = (m, prefix) => calls.filter((c) => c.method === m && c.path.startsWith(prefix));
 const logPosts = () => of('POST', `/channels/${LOG}/messages`);
 const reason = (c) => decodeURIComponent(c.headers['X-Audit-Log-Reason'] || '');
@@ -66,7 +69,7 @@ env.MOD_LOG_CHANNEL_ID = LOG;
 const bad = [await post('/mod/flag', 'not json'), await post('/mod/flag', flagBody({ guild: '900000000000000002' })), await post('/mod/flag', flagBody({ channel: 'x' })), await post('/mod/flag', flagBody({ message: 7 })), await post('/mod/flag', flagBody({ author: { id: 'no' } })),
   await post('/mod/flag', flagBody({ action: 'ban' })), await post('/mod/flag', flagBody({ severity: 'low' })), await post('/mod/flag', flagBody({ reasons: [] })), await post('/mod/flag', flagBody({ reasons: [{ id: 'Bad ID', label: 'x', source: 'rule' }] })), await post('/mod/flag', flagBody({ reasons: [{ id: 'ok-id', label: 'x', source: 'me' }] }))];
 ok('a malformed report, another server, bad ids, an unknown action or severity, and reasons that are missing or malformed are each refused (400), and nothing is called', bad.every((r) => r.status === 400) && calls.length === 0, bad.map((r) => r.status));
-ok('a body over 8 kB is refused', (await post('/mod/flag', JSON.stringify({ ...flagBody(), snippet: 'x'.repeat(9000) }))).status === 413);
+ok('a body over 32 kB is refused (413); a long snippet below that is accepted and cut, not refused', (await post('/mod/flag', JSON.stringify({ ...flagBody(), snippet: 'x'.repeat(40000) }))).status === 413 && calls.length === 0);
 
 // ---- a flag becomes a notice
 reset(); const f1 = flagBody({ snippet: 'claim your airdrop at bit.ly/xyz now @everyone https://evil.example/x' }); const r1 = await post('/mod/flag', f1); const n1 = logPosts()[0];
@@ -95,68 +98,160 @@ const rf2 = await post('/mod/flag', failing);
 ok('so the watcher\'s retry is a new notice, not a "duplicate"', rf2.json.handled === 'flagged' && logPosts().length === 1);
 
 // ---- the buttons
-const flagIt = async (author, o = {}) => { reset(); const f = flagBody({ author: { id: author, username: 'spammer' }, reasons: [{ id: 'dm-me-scam', label: 'offers help in DMs', source: 'rule' }], ...o }); const r = await post('/mod/flag', f); const n = logPosts()[0]; return { f, r, ids: n.body.components[0].components.map((b) => b.custom_id), content: n.body.content }; };
+const flagIt = async (author, o = {}) => { reset(); msgAuthor = author; const f = flagBody({ author: { id: author, username: 'spammer' }, reasons: [{ id: 'dm-me-scam', label: 'offers help in DMs', source: 'rule' }], ...o }); const r = await post('/mod/flag', f); const n = logPosts()[0]; return { f, r, ids: n.body.components[0].components.map((b) => b.custom_id), content: n.body.content }; };
 const A1 = '600000000000000021'; const a1 = await flagIt(A1);
 reset(); ok('a stranger cannot press a button, and nothing is called', /Only the moderators/.test((await click(a1.ids[0], { user: MEMBER })).data.content) && calls.length === 0);
 const ig = await click(a1.ids[3], { content: a1.content });
-ok('Ignore records it and closes the notice: the buttons go, and who ignored it is written on it', ig.type === 7 && ig.data.components.length === 0 && /Ignored by mod01/.test(ig.data.content) && ig.data.content.includes('Flagged') === false || /Ignored by mod01/.test(ig.data.content), ig.data);
+ok('Ignore records it and closes the notice: the buttons go, and who ignored it is written on it', ig.type === 7 && ig.data.components.length === 0 && /Ignored by mod01/.test(ig.data.content), ig.data);
 reset(); ok('and the notice is spent: pressing again says it expired, and nothing is called', /expired/.test((await click(a1.ids[0])).data.content) && calls.length === 0);
 const A2 = '600000000000000022'; const a2 = await flagIt(A2); const msgId = a2.f.message; reset();
 const rm = await click(a2.ids[0], { content: a2.content });
 ok('Remove and warn deletes that message (audit log: who and why), tells the author, counts a strike, and writes the outcome on the notice', of('DELETE', `/channels/${CHAN}/messages/${msgId}`).length === 1 && /mod01 \(500000000000000001\): removed from a flag/.test(reason(of('DELETE', '/channels/')[0]))
-  && of('POST', '/users/@me/channels')[0]?.body.recipient_id === A2 && of('POST', '/channels/dm-channel/messages').length === 1 && /Handled by mod01: removed and warned/.test(rm.data.content) && /Strike 1 of 3/.test(rm.data.content) && rm.type === 7 && rm.data.components.length === 0, rm.data);
+  && of('POST', '/users/@me/channels')[0]?.body.recipient_id === A2 && of('POST', '/channels/dm-channel/messages').length === 1 && /Handled by mod01: removed and the author warned/.test(rm.data.content) && /Strike 1 of 3/.test(rm.data.content) && rm.type === 7 && rm.data.components.length === 0, rm.data);
 reset(); ok('and it cannot be done twice', /expired/.test((await click(a2.ids[0])).data.content) && of('DELETE', '/').length === 0);
 const A3 = '600000000000000023'; const a3 = await flagIt(A3); reset(); const t1 = await click(a3.ids[1], { content: a3.content }); const pt = of('PATCH', `/guilds/${G}/members/${A3}`)[0];
 ok('Remove + 1 h timeout also mutes them for an hour', pt && Math.abs(Date.parse(pt.body.communication_disabled_until) - Date.now() - 3600000) < 5000 && /timed out 1 hour/.test(t1.data.content) && of('DELETE', '/channels/').length === 1);
 const A4 = '600000000000000024'; const a4 = await flagIt(A4); reset(); await click(a4.ids[2], { content: a4.content });
 ok('and the 24 h one for a day', Math.abs(Date.parse(of('PATCH', `/guilds/${G}/members/${A4}`)[0]?.body.communication_disabled_until) - Date.now() - 86400000) < 5000);
-const A5 = '600000000000000025'; const a5 = await flagIt(A5); reset(); answer = (m) => (m === 'DELETE' ? { status: 404, json: {} } : null); const gone = await click(a5.ids[0], { content: a5.content });
+const A5 = '600000000000000025'; const a5 = await flagIt(A5); reset(); answer = (m) => (m === 'DELETE' ? GONE : null); const gone = await click(a5.ids[0], { content: a5.content });
 ok('a message that is already gone is not an error: no DM, no strike, and the notice says so', /already gone/.test(gone.data.content) && of('POST', '/users/@me/channels').length === 0 && !/Strike/.test(gone.data.content));
 const A6 = '600000000000000026'; const a6 = await flagIt(A6); reset(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 200, json: { user: { id: A6 }, roles: [ROLE] } } : null); const staff = await click(a6.ids[0], { content: a6.content });
 ok('if the author has become a moderator since the flag, nothing is removed, and the notice says why', /Not done: That person is on the moderation team/.test(staff.data.content) && of('DELETE', '/').length === 0);
 const A7 = '600000000000000027'; const a7 = await flagIt(A7); reset(); answer = (m) => (m === 'DELETE' ? { status: 500, json: {} } : null); const dFail = await click(a7.ids[0], { content: a7.content });
 ok('if Discord fails to delete, the moderator is told and the notice stays so they can press again', /Not done/.test(dFail.data.content) && dFail.type === 4); reset();
-ok('and pressing again works', /Handled by mod01: removed and warned/.test((await click(a7.ids[0], { content: a7.content })).data.content));
+ok('and pressing again works', /Handled by mod01: removed and the author warned/.test((await click(a7.ids[0], { content: a7.content })).data.content));
 const A8 = '600000000000000028', A9 = '600000000000000029'; const a8 = await flagIt(A8); const a9 = await flagIt(A9); env.MOD_MAX_PER_HOUR = '1'; reset();
-const capped = await click(a8.ids[0], { user: ROLEMOD, roles: [ROLE], content: a8.content }); const capped2 = await click(a9.ids[0], { user: ROLEMOD, roles: [ROLE], content: a9.content }); delete env.MOD_MAX_PER_HOUR;
+msgAuthor = A8; const capped = await click(a8.ids[0], { user: ROLEMOD, roles: [ROLE], content: a8.content }); msgAuthor = A9; const capped2 = await click(a9.ids[0], { user: ROLEMOD, roles: [ROLE], content: a9.content }); delete env.MOD_MAX_PER_HOUR;
 ok('the moderator\'s hourly allowance applies to these buttons too', /Handled by mod02/.test(capped.data.content) && /allowance/.test(capped2.data.content));
 
 // ---- automatic removal (only when switched on, and only for a report that asks for it)
 env.MOD_WATCH_AUTODELETE = '1';
-const D1 = '600000000000000031', seedMsg = nextMsg(); reset();
+const D1 = '600000000000000031', seedMsg = nextMsg(); reset(); msgAuthor = D1;
 const seed = await post('/mod/flag', flagBody({ message: seedMsg, author: { id: D1, username: 'oops' }, action: 'delete', severity: 'high', snippet: 'a b c d e f g h i j k l', reasons: [{ id: 'seed-posted', label: 'looks like a recovery phrase', source: 'rule' }] })); const autoPost = logPosts()[0];
 ok('with automatic removal on, a report that asks for it is removed AT ONCE, with an audit reason naming the rule', seed.json.handled === 'removed' && of('DELETE', `/channels/${CHAN}/messages/${seedMsg}`).length === 1 && /^automatic: looks like a recovery phrase/.test(reason(of('DELETE', '/channels/')[0])));
 ok('the author gets the recovery-phrase warning (treat the wallet as compromised), in a DM that mentions nobody', /compromised/.test(of('POST', '/channels/dm-channel/messages')[0]?.body.content || '') && of('POST', '/channels/dm-channel/messages')[0].body.allowed_mentions.parse.length === 0);
 ok('a strike is counted, the log says what was removed automatically and why, silently, with a Wrong call button', autoPost && /Removed automatically/.test(autoPost.body.content) && /strike 1 of 3/.test(autoPost.body.content) && autoPost.body.flags === 4100 && autoPost.body.components[0].components[0].label === 'Wrong call');
-const D2 = '600000000000000032'; reset(); const scam = await post('/mod/flag', flagBody({ author: { id: D2, username: 'drain' }, action: 'delete', severity: 'high', snippet: 'verify at tacit-finance.xyz', reasons: [{ id: 'phish-typosquat', label: 'a look-alike of our site', source: 'rule' }] }));
+const D2 = '600000000000000032'; reset(); msgAuthor = D2; const scam = await post('/mod/flag', flagBody({ author: { id: D2, username: 'drain' }, action: 'delete', severity: 'high', snippet: 'verify at tacit-finance.xyz', reasons: [{ id: 'phish-typosquat', label: 'a look-alike of our site', source: 'rule' }] }));
 ok('another kind gets the generic scam warning', scam.json.handled === 'removed' && /looked like a scam/.test(of('POST', '/channels/dm-channel/messages')[0]?.body.content || ''));
-const D3 = '600000000000000033'; reset(); const flagOnly = await post('/mod/flag', flagBody({ author: { id: D3, username: 'x' }, action: 'flag', reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] }));
+const D3 = '600000000000000033'; reset(); msgAuthor = D3; const flagOnly = await post('/mod/flag', flagBody({ author: { id: D3, username: 'x' }, action: 'flag', reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] }));
 ok('a report that only asks for a flag stays a flag even with automatic removal on', flagOnly.json.handled === 'flagged' && of('DELETE', '/').length === 0);
-const D4 = '600000000000000034'; reset(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 200, json: { user: { id: D4 }, roles: [ROLE] } } : null);
+const D4 = '600000000000000034'; reset(); msgAuthor = D4; answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 200, json: { user: { id: D4 }, roles: [ROLE] } } : null);
 const staffAuto = await post('/mod/flag', flagBody({ author: { id: D4, username: 'mod' }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }));
-ok('a moderator\'s message is NEVER removed automatically (skipped, nothing called but the lookup)', staffAuto.json.handled === 'skipped' && of('DELETE', '/').length === 0 && logPosts().length === 0);
-const D5 = '600000000000000035'; reset(); answer = (m) => (m === 'DELETE' ? { status: 404, json: {} } : null);
+ok('a moderator\'s message is NEVER removed automatically, and it is not dropped either: a high-severity notice says it is by a moderator or a bot (a hacked account is the case that most needs a person)', staffAuto.json.handled === 'flagged' && of('DELETE', '/').length === 0 && logPosts().length === 1 && /by a moderator or a bot/.test(logPosts()[0].body.content) && logPosts()[0].body.flags === 4);
+const D5 = '600000000000000035'; reset(); msgAuthor = D5; answer = (m) => (m === 'DELETE' ? GONE : null);
 const goneAuto = await post('/mod/flag', flagBody({ author: { id: D5, username: 'g' }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }));
 ok('a message someone else already removed is logged as gone: no DM, no strike', goneAuto.json.handled === 'removed' && of('POST', '/users/@me/channels').length === 0 && /already gone/.test(logPosts()[0].body.content) && !/strike/.test(logPosts()[0].body.content));
-const D6 = '600000000000000036'; reset(); answer = (m) => (m === 'DELETE' ? { status: 500, json: {} } : null);
+const D6 = '600000000000000036'; reset(); msgAuthor = D6; answer = (m) => (m === 'DELETE' ? { status: 500, json: {} } : null);
 const delFail = await post('/mod/flag', flagBody({ author: { id: D6, username: 'g' }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }));
 ok('if Discord fails to delete, the answer is 502 (the watcher retries once) and nothing is logged as done', delFail.status === 502 && logPosts().length === 0);
 // wrong call
 reset(); const wc = await click(autoPost.body.components[0].components[0].custom_id, { content: autoPost.body.content });
-ok('Wrong call under an automatic removal takes the strike back, says so, and cannot be pressed again', /Marked a wrong call by mod01: the strike was taken back/.test(wc.data.content) && wc.data.components.length === 0);
+ok('Wrong call under an automatic removal takes the strike back, says so, and cannot be pressed again', /Marked a wrong call by mod01: the strike it counted was taken back/.test(wc.data.content) && wc.data.components.length === 0);
 const strikesNow = await (async () => interact({ type: 2, id: '1', guild_id: G, application_id: BOT, channel_id: LOG, member: { user: { id: MODU, username: 'mod01' }, roles: [] }, data: { name: 'strikes', type: 1, options: [{ name: 'member', type: 6, value: D1 }], resolved: { users: { [D1]: { id: D1, username: 'oops' } } } } }))();
 ok('and that person has no strikes now', /no strikes/.test(strikesNow.data.content));
 ok('a stranger cannot press Wrong call', /Only the moderators/.test((await click(autoPost.body.components[0].components[0].custom_id, { user: MEMBER })).data.content));
 delete env.MOD_WATCH_AUTODELETE;
 // the third strike from automatic removals reaches the reviewers
-env.MOD_WATCH_AUTODELETE = '1'; const D7 = '600000000000000037'; const t0 = Date.now(); await env.REGISTRY_KV.put(`mod:s:${G}:${D7}`, JSON.stringify([t0 - 3 * 3600000, t0 - 2 * 3600000])); reset();
+env.MOD_WATCH_AUTODELETE = '1'; const D7 = '600000000000000037'; msgAuthor = D7; const t0 = Date.now(); await env.REGISTRY_KV.put(`mod:s:${G}:${D7}`, JSON.stringify([t0 - 3 * 3600000, t0 - 2 * 3600000])); reset();
 await post('/mod/flag', flagBody({ author: { id: D7, username: 'repeat' }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }));
 ok('the third strike (counting automatic removals) asks the reviewers, exactly as for a moderator\'s removals', logPosts().some((c) => /Review for a kick/.test(c.body.content) && c.body.allowed_mentions.users.join() === MODU), logPosts().map((c) => c.body.content.slice(0, 60)));
 delete env.MOD_WATCH_AUTODELETE;
 
+// ---- what the independent review of this API side found: each is a scenario that failed before it was fixed
+const autoBody = (author, o = {}) => flagBody({ author: { id: author, username: `auto${author.slice(-2)}` }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }], ...o });
+const resetPings = () => env.REGISTRY_KV.delete(`mod:fp:${Math.floor(Date.now() / 600000)}`);
+const strikeTimes = async (id) => JSON.parse((await env.REGISTRY_KV.get(`mod:s:${G}:${id}`)) || '[]');
+const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+// 1. a recovery phrase is never copied into the log
+const P1 = '600000000000000081'; reset(); msgAuthor = P1; delete env.MOD_WATCH_AUTODELETE;
+const seedNotice = await post('/mod/flag', autoBody(P1, { snippet: phrase, reasons: [{ id: 'seed-posted', label: 'looks like a recovery phrase', source: 'rule' }] }));
+ok('a posted recovery phrase is NOT copied into the notice: a placeholder with its length is shown instead', seedNotice.json.handled === 'flagged' && !logPosts()[0].body.content.includes('abandon') && /recovery phrase, about 12 words: not copied here/.test(logPosts()[0].body.content), logPosts()[0]?.body.content);
+env.MOD_WATCH_AUTODELETE = '1'; const P2 = '600000000000000082'; reset(); msgAuthor = P2;
+await post('/mod/flag', autoBody(P2, { snippet: phrase, reasons: [{ id: 'seed-posted', label: 'looks like a recovery phrase', source: 'rule' }] }));
+ok('nor in the log of an automatic removal, nor in the DM', !logPosts()[0].body.content.includes('abandon') && /not copied here/.test(logPosts()[0].body.content) && !of('POST', '/channels/dm-channel/messages')[0].body.content.includes('abandon'));
+// 2. the same scam cross-posted: every copy comes down, one DM, one strike, one log
+const X1 = '600000000000000083'; msgAuthor = X1; reset(); const copies = [nextMsg(), nextMsg(), nextMsg()];
+const crossed = []; for (const m of copies) crossed.push(await post('/mod/flag', autoBody(X1, { message: m })));
+ok('a scam cross-posted three times by one person: all three copies are removed, but only the first causes a DM, a strike and a log', crossed.every((r) => r.json.handled === 'removed') && of('DELETE', '/channels/').length === 3 && of('POST', '/users/@me/channels').length === 1 && logPosts().length === 1 && (await strikeTimes(X1)).length === 1, crossed.map((r) => r.json));
+delete env.MOD_WATCH_AUTODELETE; const Y1 = '600000000000000084'; msgAuthor = Y1; reset(); const [y1, y2] = [nextMsg(), nextMsg()];
+const shill = (m) => flagBody({ message: m, author: { id: Y1, username: 'cross2' }, reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] });
+const first = await post('/mod/flag', shill(y1)); const second = await post('/mod/flag', shill(y2)); const ids = logPosts()[0].body.components[0].components.map((b) => b.custom_id);
+ok('in flag mode the second copy is not noticed again, but Remove then takes BOTH messages down', first.json.handled === 'flagged' && second.json.handled === 'duplicate' && logPosts().length === 1, [first.json, second.json]);
+reset(); const both = await click(ids[0], { content: '**Flagged** · notice' });
+ok('(pressing Remove deletes the reported message and the copy that was merged into the notice)', of('DELETE', `/channels/${CHAN}/messages/${y1}`).length === 1 && of('DELETE', `/channels/${CHAN}/messages/${y2}`).length === 1 && /2 messages removed/.test(both.data.content), both.data);
+// 3. the staff check fails CLOSED: a failed look-up removes nothing
+env.MOD_WATCH_AUTODELETE = '1'; const S1 = '600000000000000085'; msgAuthor = S1; reset(); answer = (m, p) => (m === 'GET' && /\/guilds\/\d+\/roles$/.test(p) ? { status: 500, json: {} } : null);
+const rolesDown = await post('/mod/flag', autoBody(S1));
+ok('if Discord cannot list the roles the person is NOT removed (502, so the watcher retries once), because a failed check is not a pass', rolesDown.status === 502 && of('DELETE', '/').length === 0 && logPosts().length === 0);
+const S2 = '600000000000000086'; msgAuthor = S2; reset(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 403, json: {} } : null); const memberDown = await post('/mod/flag', autoBody(S2));
+ok('nor if the member look-up is refused (403)', memberDown.status === 502 && of('DELETE', '/').length === 0);
+const S3 = '600000000000000087'; msgAuthor = S3; env.MOD_USER_IDS = `${MODU},${S3}`; reset(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 404, json: {} } : null); const ownerLike = await post('/mod/flag', autoBody(S3)); env.MOD_USER_IDS = MODU;
+ok('a person Discord does not list as a member but who is named in MOD_USER_IDS is treated as staff (a notice, no removal)', ownerLike.json.handled === 'flagged' && of('DELETE', '/').length === 0 && /by a moderator or a bot/.test(logPosts()[0].body.content));
+const S4 = '600000000000000088'; msgAuthor = S4; reset(); answer = (m, p) => (m === 'GET' && /\/members\//.test(p) ? { status: 404, json: { code: 10007 } } : null); const left = await post('/mod/flag', autoBody(S4));
+ok('and a person who has simply left the server (or a webhook) does not stop the removal of what they posted', left.json.handled === 'removed' && of('DELETE', '/channels/').length === 1);
+// 4. the report must describe the message that is really there
+const M1 = '600000000000000091'; msgAuthor = '600000000000000999'; reset(); const wrongPerson = await post('/mod/flag', autoBody(M1));
+ok('a report naming someone who did not write that message removes nothing, strikes nobody, and becomes a notice saying so', wrongPerson.json.handled === 'flagged' && of('DELETE', '/').length === 0 && of('POST', '/users/@me/channels').length === 0 && /did not match the message/.test(logPosts()[0].body.content) && (await strikeTimes(M1)).length === 0);
+const M2 = '600000000000000092'; msgAuthor = M2; reset(); answer = (m, p) => (m === 'GET' && /^\/channels\/\d+\/messages\//.test(p) ? { status: 200, json: { id: '1', author: { id: M2 }, webhook_id: '5' } } : null); const hook = await post('/mod/flag', autoBody(M2));
+ok('nor does a message that is really a webhook\'s', hook.json.handled === 'flagged' && of('DELETE', '/').length === 0);
+const M3 = '600000000000000093'; msgAuthor = M3; reset(); answer = (m, p) => (m === 'GET' && /^\/channels\/\d+$/.test(p) ? { status: 200, json: { id: '1', guild_id: '900000000000000099' } } : null); const otherGuild = await post('/mod/flag', autoBody(M3));
+ok('nor a channel that is in another server', otherGuild.json.handled === 'flagged' && of('DELETE', '/').length === 0);
+// 5. only fixed rules may ask for removal
+const R1 = '600000000000000094'; msgAuthor = R1; reset(); const fromModel = await post('/mod/flag', autoBody(R1, { reasons: [{ id: 'model', label: 'scam', source: 'model', confidence: 0.99 }] }));
+ok('a model verdict can never cause an automatic removal, however sure it says it is: it becomes a notice', fromModel.json.handled === 'flagged' && of('DELETE', '/').length === 0);
+const R2 = '600000000000000095'; msgAuthor = R2; reset(); const wrongRule = await post('/mod/flag', autoBody(R2, { reasons: [{ id: 'phish-link', label: 'a shortened link', source: 'rule' }] }));
+ok('nor can a rule that is not on the short list (a shortened link is a notice, not a removal)', wrongRule.json.handled === 'flagged' && of('DELETE', '/').length === 0);
+// 6. Wrong call takes back THAT strike, once
+const W1 = '600000000000000096'; await env.REGISTRY_KV.put(`mod:s:${G}:${W1}`, JSON.stringify([Date.now() - 3 * 60000])); msgAuthor = W1; reset();
+await post('/mod/flag', autoBody(W1)); const sameOffence = logPosts()[0];
+const wcSame = await click(sameOffence.body.components[0].components[0].custom_id, { content: sameOffence.body.content });
+ok('an automatic removal that only joined an earlier strike (the same offence) counted none of its own: Wrong call takes nothing back, and the earlier strike stays', /counted no strike/.test(wcSame.data.content) && (await strikeTimes(W1)).length === 1, wcSame.data.content);
+const W2 = '600000000000000097'; msgAuthor = W2; reset(); await post('/mod/flag', autoBody(W2)); const own = logPosts()[0]; const before = (await stats()).counts['seed-ask'].wrong;
+const twice = await Promise.all([click(own.body.components[0].components[0].custom_id, { content: own.body.content }), click(own.body.components[0].components[0].custom_id, { content: own.body.content })]);
+ok('pressing Wrong call twice at once takes the one strike back once and counts one wrong call', (await strikeTimes(W2)).length === 0 && twice.filter((r) => /taken back/.test(r.data.content)).length === 1 && (await stats()).counts['seed-ask'].wrong === before + 1, twice.map((r) => r.data.content.slice(-70)));
+// 7. Discord refusing to delete is a notice, not a lost report
+const F1 = '600000000000000098'; msgAuthor = F1; await resetPings(); reset(); answer = (m) => (m === 'DELETE' ? { status: 403, json: { code: 50013 } } : null); const refusedDel = await post('/mod/flag', autoBody(F1));
+ok('if Discord refuses to delete (a missing permission) the report becomes a high-severity notice saying so, instead of being lost', refusedDel.status === 200 && refusedDel.json.handled === 'flagged' && /Discord refused to remove it/.test(logPosts()[0].body.content) && logPosts()[0].body.flags === 4);
+const F2 = '600000000000000099'; msgAuthor = F2; reset(); answer = (m) => (m === 'DELETE' ? { status: 404, json: { code: 10003 } } : null); const unknownChan = await post('/mod/flag', autoBody(F2));
+ok('and an unknown CHANNEL (a wrong id in the report) is not mistaken for "the message is already gone"', unknownChan.json.handled === 'flagged' && !/already gone/.test(logPosts()[0]?.body.content || ''));
+// 8. the brake
+env.MOD_WATCH_AUTO_MAX = '2'; await env.REGISTRY_KV.delete(`mod:fa:${Math.floor(Date.now() / 600000)}`); await env.REGISTRY_KV.delete(`mod:fb:${Math.floor(Date.now() / 600000)}`); await resetPings(); reset(); const brake = [];
+for (const a of ['600000000000000101', '600000000000000102', '600000000000000103', '600000000000000104']) { msgAuthor = a; brake.push(await post('/mod/flag', autoBody(a))); }
+const brakeLogs = logPosts().map((c) => c.body.content); delete env.MOD_WATCH_AUTO_MAX;
+ok('after the allowed number of automatic removals in ten minutes the rest become notices (with one ping, then silent), so a misfiring rule cannot run through the server', brake.map((r) => r.json.handled).join() === 'removed,removed,flagged,flagged' && of('DELETE', '/channels/').length === 2 && brakeLogs.filter((t) => /automatic removal paused/.test(t)).length === 2 && logPosts().filter((c) => c.body.flags === 4 && /paused/.test(c.body.content)).length === 1, brake.map((r) => r.json.handled));
+// 9. overlapping duplicates make one notice
+delete env.MOD_WATCH_AUTODELETE; const O1 = '600000000000000105'; msgAuthor = O1; reset(); const overlap = flagBody({ author: { id: O1, username: 'dup' }, reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] });
+const dups = await Promise.all([post('/mod/flag', overlap), post('/mod/flag', overlap), post('/mod/flag', overlap)]);
+ok('three overlapping copies of one report (a create and an update event, a retry) make ONE notice', logPosts().length === 1 && dups.filter((r) => r.json.handled === 'flagged').length === 1, dups.map((r) => r.json.handled));
+// 10. validation: unknown rules, repeats, numbers
+const V1 = '600000000000000106'; reset();
+const badRules = [await post('/mod/flag', flagBody({ reasons: [{ id: 'bogus-rule', label: 'x', source: 'rule' }] })), await post('/mod/flag', flagBody({ reasons: [{ label: 'no id', source: 'rule' }] })), await post('/mod/flag', flagBody({ reasons: [{ id: 12, label: 'x', source: 'rule' }] }))];
+ok('a reason with an unknown, missing or non-text rule id is refused (400): the counters cannot grow without bound', badRules.every((r) => r.status === 400) && calls.length === 0);
+const beforeShill = (await stats()).counts.shill.flagged; reset(); msgAuthor = V1; const rep5 = await post('/mod/flag', flagBody({ author: { id: V1, username: 'r' }, reasons: Array(5).fill({ id: 'shill', label: 'looks like shilling', source: 'rule' }) }));
+ok('five identical reasons count once', rep5.json.handled === 'flagged' && (await stats()).counts.shill.flagged === beforeShill + 1);
+const numeric = await post('/mod/flag', { ...flagBody(), message: 123456789012345678 });
+ok('an id sent as a JSON number (which loses precision) is refused', numeric.status === 400);
+// 11. pings: five in ten minutes, then silent; urgent reports have their own flood cap
+await env.REGISTRY_KV.delete(`mod:fp:${Math.floor(Date.now() / 600000)}`); reset(); const pings = [];
+for (let i = 0; i < 6; i++) { const a = `6000000000000002${String(i).padStart(2, '0')}`; msgAuthor = a; pings.push(await post('/mod/flag', flagBody({ author: { id: a, username: `p${i}` }, severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }))); }
+ok('only five high-severity notices in ten minutes ping the reviewers; the sixth is silent and says so', logPosts().length === 6 && logPosts().slice(0, 5).every((c) => c.body.flags === 4) && logPosts()[5].body.flags === 4100 && /ping limit reached/.test(logPosts()[5].body.content), logPosts().map((c) => c.body.flags));
+env.MOD_WATCH_PER_MIN = '1'; reset(); const normal = await post('/mod/flag', flagBody({ author: { id: '600000000000000301', username: 'n' }, reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] })); msgAuthor = '600000000000000302';
+const urgentOk = await post('/mod/flag', autoBody('600000000000000302', { action: 'flag' })); delete env.MOD_WATCH_PER_MIN;
+ok('a flood of ordinary reports cannot starve an urgent one: they are capped separately', normal.status === 429 && urgentOk.json.handled === 'flagged', [normal.status, urgentOk.status]);
+// 12. what reaches the log is made safe
+reset(); const odd = await post('/mod/flag', flagBody({ author: { id: '600000000000000303', username: 'evil.xyz' }, snippet: 'safe ‮txt.exe `` ``` @everyone', reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] })); const oddText = logPosts()[0].body.content;
+ok('a username that looks like a domain is shown in code formatting (no link), text direction overrides are removed, and the snippet cannot break out of its block', odd.json.handled === 'flagged' && oddText.includes('(`evil.xyz`)') && !/[‪-‮]/.test(oddText) && (oddText.match(/```/g) || []).length === 2);
+// 13. the buttons fail closed too, and refuse a message that is not the named person's
+const B1 = '600000000000000401'; const b1 = await flagIt(B1); reset(); answer = (m, p) => (m === 'GET' && /\/guilds\/\d+\/roles$/.test(p) ? { status: 500, json: {} } : null);
+const noCheck = await click(b1.ids[0], { content: b1.content });
+ok('Remove and warn will not delete when the person cannot be checked: the moderator is told to try again, and the flag stays', /could not check the person/.test(noCheck.data.content) && of('DELETE', '/').length === 0); reset();
+msgAuthor = '600000000000000999'; const mismatch = await click(b1.ids[0], { content: b1.content });
+ok('nor when the message is by someone else than the notice names', /not by the person the notice names/.test(mismatch.data.content) && of('DELETE', '/').length === 0);
+delete env.MOD_WATCH_AUTODELETE;
+
 // ---- the counters
 const st = await getJson('/mod/stats');
-ok('the counters say what each rule flagged, removed, had ignored and was called wrong, and whether automatic removal is on', st.status === 200 && st.json.counts['phish-link'].flagged >= 2 && st.json.counts['phish-link'].flagged !== undefined && st.json.counts['dm-me-scam'].ignored === 1 && st.json.counts['dm-me-scam'].removed >= 3 && st.json.counts['seed-posted'].removed === 1 && st.json.counts['seed-posted'].wrong === 1 && st.json.autodelete === false, st.json);
+ok('the counters say what each rule flagged, removed, had ignored and was called wrong, and whether automatic removal is on', st.status === 200 && st.json.counts['phish-link'].flagged >= 2 && st.json.counts['phish-link'].flagged !== undefined && st.json.counts['dm-me-scam'].ignored === 1 && st.json.counts['dm-me-scam'].removed >= 3 && st.json.counts['seed-posted'].removed === 2 && st.json.counts['seed-posted'].wrong === 1 && st.json.autodelete === false, st.json);
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -29092,7 +29092,7 @@ function modWatchAuth(req, env, cors) {
 async function handleModFlag(req, env, cors) {
   const denied = modWatchAuth(req, env, cors); if (denied) return denied;
   const text = await req.text();
-  if (text.length > 8000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  if (text.length > 32000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
   let b; try { b = JSON.parse(text); } catch { b = null; }
   const r = await handleWatchFlag(env, b);
   return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
