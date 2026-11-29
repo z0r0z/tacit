@@ -143,6 +143,32 @@ test('the mint form (no Issued line, lowercase address) is the contract text and
   assert.equal((await call(env, 'POST', '/zombi/support', signed(w))).body.count, 1);
 });
 
+test('a replayed mint signature adds a supporter once and never rewrites one (no handle swap, no bump to the top)', async () => {
+  const { zombiMintStatement } = await import('../worker/src/zombi-support.js');
+  const env = makeEnv(), w = wallet('replay'), x = wallet('later');
+  const message = zombiMintStatement(w.address.toLowerCase());
+  const sig = w.sign(message);
+  const first = await call(env, 'POST', '/zombi/support', { chain: 'eth', address: checksum(w.address), message, signature: sig, handle: 'realowner' });
+  assert.equal(first.status, 200);
+  await call(env, 'POST', '/zombi/support', signed(x));
+  const replay = await call(env, 'POST', '/zombi/support', { chain: 'eth', address: checksum(w.address), message, signature: sig, handle: 'attacker' });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.supporter.handle, 'realowner');
+  assert.equal(replay.body.supporter.at, first.body.supporter.at);
+  const wipe = await call(env, 'POST', '/zombi/support', { chain: 'eth', address: checksum(w.address), message, signature: sig });
+  assert.equal(wipe.body.supporter.handle, 'realowner');
+  const list = await call(env, 'GET', '/zombi/supporters?limit=10');
+  assert.equal(list.body.supporters[0].address, checksum(x.address), 'the replay did not move it to the top');
+  assert.equal(list.body.supporters.find((r) => r.address === checksum(w.address)).handle, 'realowner');
+});
+
+test('one daily cap for everyone stops throwaway keys from growing the list without end', async () => {
+  const env = { ...makeEnv(), ZOMBI_GLOBAL_DAILY_LIMIT: '2' };
+  const r = [];
+  for (const k of ['g1', 'g2', 'g3']) r.push((await call(env, 'POST', '/zombi/support', signed(wallet(k)), { ip: '198.51.100.' + r.length })).status);
+  assert.deepEqual(r, [200, 200, 429]);
+});
+
 test('the mint form is refused with a mixed-case address, when tampered, or signed by another wallet', async () => {
   const env = makeEnv(), w = wallet('mint2'), other = wallet('mint3');
   const mixed = zombiMintStatement(checksum(w.address));
