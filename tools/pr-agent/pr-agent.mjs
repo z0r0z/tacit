@@ -6,6 +6,8 @@
 // The model is a community node's (through the help desk gateway's /agent/chat) or any OpenAI-compatible server; this program is the hands and the gates.
 //
 //   node tools/pr-agent/pr-agent.mjs --task task.json --out out/ --chat-url https://tacit-helpdesk.onrender.com/agent/chat --token-env AGENT_SECRET [--deliver none|pr|report|both]
+//   node tools/pr-agent/pr-agent.mjs --auto-testgap --out out/ ...      the autonomous pass: plant bugs in the lines changed lately, find one that every test still passes with, and ask for the missing test
+//                                                                       (the model's work is then checked by running it); when there is none, the touch-up pass below
 //   node tools/pr-agent/pr-agent.mjs --auto-touchup --out out/ ...      pick the files changed in the last days and look for one obvious mistake
 //   task.json: { "id": "r-1a2b3c", "kind": "request" | "finding" | "touchup" | "review", "target": { "type": "pr" | "commit" | "file", "value": "123" | "3f2a9c1" | "worker/src/x.js" } (review), "text": "…", "finding": { file, line, claim, old, new }, "files": [...], "source": { "via": "discord", "ref": "…" } }
 //   --repo DIR (default .)  --base REV (default HEAD)  --build-cmd "npm run build && npm run build:verify"  --turns 40  --max-lines 150  --dry-run (no push, no PR, no post)
@@ -17,6 +19,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from './engine.mjs';
 import { checkPatch } from './gates.mjs';
+import { findGap } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle } from './deliver.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -42,6 +45,9 @@ export function recentFiles(days = 3, max = 8) {
 // What a review looks at: the code as the change leaves it checked out, and the diff of the change. A review only reads; nothing here runs the code under review.
 // target: { type: 'pr' | 'commit' | 'file', value } -> { diff, files, label } or { error }. `base` is the commit the checkout started on (main).
 const MAX_DIFF = 300000;
+// a test-gap task's planted bug: one line of one file, replaced by another line
+export const validGap = (g) => !!g && typeof g.file === 'string' && /^[\w][\w./@-]{0,159}$/.test(g.file) && !g.file.split('/').includes('..') && !NO_READ.test(g.file) && Number.isInteger(g.line) && g.line > 0
+  && typeof g.old === 'string' && typeof g.new === 'string' && g.old !== g.new && g.old.length < 600 && g.new.length < 600;
 export const validTarget = (t) => !!t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value)))
   || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value)))
   || (t.type === 'file' && /^[\w][\w./@-]{0,159}$/.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value))));
@@ -97,11 +103,13 @@ export function decide(agent, check) {
 async function main() {
   mkdirSync(out, { recursive: true });
   let task;
-  if (has('--auto-touchup')) { const files = recentFiles(Number(flag('--days', 3))); task = { id: `t-${Date.now().toString(36)}`, kind: 'touchup', files, source: { via: 'autonomous pass' } }; if (!files.length) { writeFileSync(join(out, 'result.json'), JSON.stringify({ id: task.id, kind: 'touchup', status: 'nothing', summary: 'NOTHING: no recently changed files', gates: [] }, null, 1)); say('no recently changed files'); return; } }
+  if (has('--auto-testgap')) task = { id: `g-${Date.now().toString(36)}`, kind: 'testgap', source: { via: 'autonomous pass' } };   // the gap itself is looked for after the gateway check: no time is spent when nothing can answer
+  else if (has('--auto-touchup')) { const files = recentFiles(Number(flag('--days', 3))); task = { id: `t-${Date.now().toString(36)}`, kind: 'touchup', files, source: { via: 'autonomous pass' } }; if (!files.length) { writeFileSync(join(out, 'result.json'), JSON.stringify({ id: task.id, kind: 'touchup', status: 'nothing', summary: 'NOTHING: no recently changed files', gates: [] }, null, 1)); say('no recently changed files'); return; } }
   else { try { task = JSON.parse(readFileSync(flag('--task', 'task.json'), 'utf8')); } catch (e) { console.error(`cannot read the task: ${e.message}`); process.exit(2); } }
-  if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup', 'review'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding, touchup or review'); process.exit(2); }
+  if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup', 'review', 'testgap'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding, touchup, review or testgap'); process.exit(2); }
   if (task.kind === 'review' && !validTarget(task.target)) { console.error('a review needs a target: { type: pr | commit | file, value }'); process.exit(2); }
   if (task.kind === 'request' && !String(task.text || '').trim()) { console.error('a request needs text'); process.exit(2); }
+  if (task.kind === 'testgap' && task.gap ? !validGap(task.gap) : task.kind === 'testgap' && !has('--auto-testgap')) { console.error('a test-gap task needs a gap: { file, line, old, new } (or run it with --auto-testgap)'); process.exit(2); }
   const chatUrl = flag('--chat-url', process.env.PR_AGENT_CHAT_URL || ''); if (!chatUrl) { console.error('give --chat-url (the gateway /agent/chat, or any OpenAI-compatible chat-completions URL)'); process.exit(2); }
   const token = process.env[flag('--token-env', 'AGENT_SECRET')] || '';
   const result = { id: task.id, kind: task.kind, status: 'error', summary: '', gates: [], files: [], lines: 0, turns: 0, tokens: 0 };
@@ -135,6 +143,19 @@ async function main() {
   }
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
+  if (task.kind === 'testgap' && !task.gap) {
+    // look for a bug the tests do not notice (no model is asked anything here); when there is none, fall back to the touch-up pass
+    const days = Number(flag('--gap-days', 3));
+    const found = findGap({ repo, noweb, files: recentFiles(days, 12), days, maxMutants: Number(flag('--gap-mutants', 8)), wallMs: Number(flag('--gap-wall-min', 12)) * 60000, say });
+    for (const n of found.notes) say(n);
+    if (found.gap) { task = { ...task, gap: found.gap, files: [found.gap.file] }; say(`a test gap: ${found.gap.file}:${found.gap.line} (${found.gap.op}): every test that mentions the file still passes with that bug planted`); }
+    else {
+      const files = recentFiles(days);
+      say(`no test gap found (${found.tried} planted); ${files.length ? 'falling back to the touch-up pass' : 'nothing was changed lately'}`);
+      if (!files.length) { Object.assign(result, { status: 'nothing', summary: 'NOTHING: no test gap and no recently changed files' }); return finishUp(); }
+      task = { id: `t-${task.id.slice(2)}`, kind: 'touchup', files, source: task.source }; result.id = task.id; result.kind = 'touchup';
+    }
+  }
   if (task.kind === 'review') {
     // inline (the default): the diff, numbered, is in the prompt and the model records findings without reading code; explore: it reads and searches freely. Measured on real bug-introducing commits: see the README.
     const style = flag('--review-style', 'inline') === 'explore' ? 'explore' : 'inline';
@@ -151,12 +172,12 @@ async function main() {
   }
   const agent = await runAgent({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
   writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
-  const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say });
+  const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say, mutant: task.kind === 'testgap' ? task.gap : null });
   if (check.patch) writeFileSync(join(out, 'patch.diff'), check.patch);
   const d = decide(agent, check);
   Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
     turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs,
-    ...(agent.error ? { error: agent.error } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
+    ...(agent.error ? { error: agent.error } : {}), ...(task.kind === 'testgap' ? { gap: { file: task.gap.file, line: task.gap.line, op: task.gap.op, tests: (task.gap.tests || []).slice(0, 4) } } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
   say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${result.summary.slice(0, 100)}`);
   await finishUp();
 }

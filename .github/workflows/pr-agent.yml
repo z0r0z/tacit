@@ -2,7 +2,9 @@ name: tacit-bot code agent
 
 # tacit-bot's code agent (tools/pr-agent). One run = one task:
 #   - started from Discord (the /improve command, the "Prepare a PR" message command, or a "Prepare a fix" button on a review finding), with the task as the input; or
-#   - once a day on the schedule below, with no input: an autonomous touch-up pass over recently changed files that looks for ONE obvious mistake.
+#   - once a day on the schedule below, with no input: the autonomous pass. It first looks for a TEST GAP (a one-line bug planted in the lines changed lately that every test mentioning the
+#     file still passes with) and asks the model only for the missing test, which the job then checks by running it; when there is no gap it falls back to a touch-up pass over recently
+#     changed files that looks for ONE obvious mistake.
 # The model is a community node's (the help desk gateway's /agent/chat). This job is only the hands and the gates: it reads, edits and runs tests in this checkout, then either opens a
 # DRAFT pull request (every gate passed) or reports a suggestion / nothing to Discord as tacit-bot. It never merges, approves or marks a PR ready; a person does.
 #
@@ -81,7 +83,7 @@ jobs:
           PR_AGENT_CHAT_URL: ${{ vars.PR_AGENT_CHAT_URL || 'https://tacit-helpdesk.onrender.com/agent/chat' }}
           PR_AGENT_REPORT_API: ${{ vars.PR_AGENT_REPORT_API || 'https://api.tacit.finance' }}
         run: |
-          if [ "$mode" = "task" ]; then SRC="--task $RUNNER_TEMP/task.json"; else SRC="--auto-touchup"; fi
+          if [ "$mode" = "task" ]; then SRC="--task $RUNNER_TEMP/task.json"; else SRC="--auto-testgap"; fi
           node "$RUNNER_TEMP/agent/tools/pr-agent/pr-agent.mjs" $SRC \
             --repo "$GITHUB_WORKSPACE" --out "$RUNNER_TEMP/out" --noweb "$RUNNER_TEMP/agent/tools/noweb.cjs" \
             --deliver both --report-api "$PR_AGENT_REPORT_API" --build-cmd "npm run build && npm run build:verify" --keep
