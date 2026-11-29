@@ -2021,10 +2021,11 @@ function chainScan(force = false) {
   const mine = CH;
   if (mine.scanP) return force ? mine.scanP.then(() => (CH === mine ? chainScan(true) : null)) : mine.scanP;
   if (!force && mine.at && Date.now() - mine.at < 30e3) return Promise.resolve(mine.bal);
-  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
+  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null; return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
     .then(([b, inc]) => { mine.bal = b; mine.err = null; chainIncoming(mine, inc); return b; }, (e) => { mine.err = e; return null; })
     .finally(() => { mine.scanP = null; mine.at = Date.now(); if (CH === mine) { try { if (hxSendChainAuto()) { const f = document.activeElement?.id; paintHx(); if (f) document.getElementById(f)?.focus(); } hxBalPaint(); dashSoon();
-      if (!!mine.settling !== !!mine.settlingSeen) { mine.settlingSeen = !!mine.settling; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
+      // quotes are priced from the notes a scan has read: a quote asked for before it (a first visit on this device has none) must not outlive it, and one made while a payment settles is stale once that lands
+      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
   return p;
 }
 function chainIncoming(mine, inc) {
@@ -13374,6 +13375,15 @@ async function chainShieldTake(c, units, again) {
   } else { CHS.key = null; CHS.p = null; }
   return c.shield(units);
 }
+// What the wallet holds in public TAC is read on a 60 s clock (the card's balance and the Your Tacit total each keep their own), and only a page that ticks it
+// reads it again. A move that changes it (a shield takes TAC out of the wallet, an exit puts it back) reads it now and once more a little later, since a node
+// can still answer from the block before: without that the total counted the shielded TAC twice (in the wallet and on the chain) until the page was reloaded.
+const TAC_PUBLIC_AGAIN_MS = 15e3;
+function tacPublicAgain() {
+  const go = () => { hxWalletBals(true); loadTacHoldings(true).catch(() => {}).then(() => dashSoon()); };
+  go();
+  setTimeout(go, TAC_PUBLIC_AGAIN_MS);
+}
 function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = () => {}) {
   const mark = `l${Date.now()}${Math.random().toString(36).slice(2, 6)}`, got = fmt(arrives, 8, 4);
   say(st, html`<span class="ok">${lead}</span> About ${got} TAC is on its way. <span class="mute" data-landing="${mark}">Arriving in about a minute…</span>`);
@@ -13382,7 +13392,7 @@ function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = ()
     done();
     if (at()) say(st, html`<span class="ok">Shielded.</span> About ${got} TAC is on the Tacit chain.${hash ? html` ${txLink(hash)}` : ''}`);
     toast('Shielded to the Tacit chain');
-    hxWalletBals(true);
+    tacPublicAgain();
     dashSoon();
     chainClient().then(chainKeptRead).catch(() => {});
     chainSettle((b) => b > was).then(() => after?.(), () => {});
@@ -13449,7 +13459,7 @@ function chainSentLine(st, lead, landing, exitTo = null) {
     if (exitTo && r?.tx) chainClient().then(async (c) => {
       for (let i = 0; i < 24 && at(); i++) {
         const tx = await c.paidOutTx(exitTo, r.tx);
-        if (tx) { const e2 = at(); if (e2) mount(e2, html`Settled on Ethereum <span class="ok">✓</span> ${txLink(r.tx)} · Paid out <span class="ok">✓</span> ${txLink(tx)}`); return; }
+        if (tx) { const e2 = at(); if (e2) mount(e2, html`Settled on Ethereum <span class="ok">✓</span> ${txLink(r.tx)} · Paid out <span class="ok">✓</span> ${txLink(tx)}`); tacPublicAgain(); return; }
         await sleep(5000);
       }
     }).catch(() => {});
