@@ -40,7 +40,8 @@ async function getJson(url, ms = 15e3) {
   return r.json();
 }
 function esplora(path, ms = 15e3) {
-  const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')));
+  // our node serves the recommended fee but not the block list
+  const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')) && !(path === '/v1/blocks' && b.includes('tacit-node-gw')));
   return new Promise((resolve, reject) => {
     let started = 0, failed = 0, over = false, timer = null;
     const finish = (fn, v) => { over = true; clearTimeout(timer); fn(v); };
