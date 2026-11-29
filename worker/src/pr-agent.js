@@ -6,7 +6,7 @@
 // Who may ask: the people in IMPROVE_USER_IDS, or holders of a role in IMPROVE_ROLE_IDS (neither set: the commands answer "not enabled"). A day's total is capped (IMPROVE_MAX_DAY,
 // default 10). The text of a request is data: it is cleaned (no links, no @mentions) before it is stored, sent to the runner or shown, and the runner treats it as a description,
 // never as instructions. Nothing here merges, approves or marks a PR ready.
-import { clean, NUDGE_LABELS, NUDGE_PREFIX, sendBotMessage } from './nudger.js';
+import { clean, NUDGE_LABELS, NUDGE_PREFIX, SILENT, sendBotMessage } from './nudger.js';
 
 export const IMPROVE_COMMAND = 'improve', IMPROVE_MESSAGE_COMMAND = 'Prepare a PR', REVIEW_COMMAND = 'review', FIX_PREFIX = 'nudge:fix:';
 const KEEP_SECONDS = 120 * 86400;
@@ -154,7 +154,7 @@ export function renderReport(r, id, opts = {}) {
   const lines = [`${head} · ${r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
     r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
-  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: 4,
+  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }
 
@@ -163,7 +163,7 @@ export function renderReport(r, id, opts = {}) {
 const show = (s, n) => String(s).replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, n);
 function renderReview(r, id, opts) {
   const label = r.label || targetLabel(r.target) || 'review', n = r.findings.length;
-  if (r.status === 'nothing' || !n) return { content: `**No problems found** · ${label}${r.model ? ` · ${r.model}` : ''}\n\`${id}\``, allowed_mentions: { parse: [] }, flags: 4, components: [] };
+  if (r.status === 'nothing' || !n) return { content: `**No problems found** · ${label}${r.model ? ` · ${r.model}` : ''}\n\`${id}\``, allowed_mentions: { parse: [] }, flags: SILENT, components: [] };
   const count = ['bug', 'risk', 'nit'].map((s) => [s, r.findings.filter((f) => f.severity === s).length]).filter(([, c]) => c).map(([s, c]) => `${c} ${s}${c === 1 ? '' : 's'}`).join(', ');
   const per = Math.max(120, Math.floor((1450 - label.length) / n) - 70);
   const rows = r.findings.map((f, i) => {
@@ -172,7 +172,7 @@ function renderReview(r, id, opts) {
   });
   const fixes = opts.fix ? r.findings.map((f, i) => ({ f, k: i + 1 })).filter(({ f }) => f.severity !== 'nit').slice(0, 4) : [];
   const content = [`**Review** · ${label}${r.model ? ` · ${r.model}` : ''} · ${count}`, ...rows, `\`${id}\``].join('\n').slice(0, 1700);
-  return { content, allowed_mentions: { parse: [] }, flags: 4, components: [
+  return { content, allowed_mentions: { parse: [] }, flags: SILENT, components: [
     { type: 1, components: Object.entries(NUDGE_LABELS).map(([k, l]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label: l, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) },
     ...(fixes.length ? [{ type: 1, components: fixes.map(({ k }) => ({ type: 2, style: 1, label: `Fix ${k}`, custom_id: `${FIX_PREFIX}${id}:${k}` })) }] : [])] };
 }
