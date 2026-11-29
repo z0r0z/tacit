@@ -33,6 +33,14 @@ export function zombiStatement(address, issued) {
     + 'recovery for owners who prepared or can prove their seed, and, if keys break, locking exposed coins and accounts until their owners can prove them.\n\n'
     + `Address: ${address}\nIssued: ${issued}\nDomain: tacit.finance/zombi`;
 }
+// The same statement without an Issued line, the one the Zombi NFT contract checks: one signature does the roll call and the
+// mint. The address is lowercase hex. It has no time, so it can be sent again, which only rewrites the same one record.
+export function zombiMintStatement(address) {
+  return 'Tacit Zombi Chain: statement of support\n\n'
+    + 'I support Project Zombi: a united recovery and migration path for Bitcoin and Ethereum, with post-quantum signatures, '
+    + 'recovery for owners who prepared or can prove their seed, and, if keys break, locking exposed coins and accounts until their owners can prove them.\n\n'
+    + `Address: ${address}\nDomain: tacit.finance/zombi`;
+}
 
 const ISSUED_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -121,14 +129,21 @@ export function buildZombiSupport(deps) {
       handle = h;
     }
 
-    const m = message.match(/\nAddress: ([^\n]*)\nIssued: ([^\n]*)\nDomain: tacit\.finance\/zombi$/);
-    if (!m) return jsonResponse({ error: 'the message is not the statement of support' }, 400, c);
-    const [, msgAddr, issued] = m;
-    if (msgAddr.toLowerCase() !== address.toLowerCase()) return jsonResponse({ error: 'the address in the message is not the address given' }, 400, c);
-    if (message !== zombiStatement(msgAddr, issued)) return jsonResponse({ error: 'the message is not the statement of support' }, 400, c);
-    const issuedMs = ISSUED_RE.test(issued) ? Date.parse(issued) : NaN;
-    if (!Number.isFinite(issuedMs)) return jsonResponse({ error: 'the Issued time must be an ISO-8601 UTC time' }, 400, c);
-    if (Math.abs(Date.now() - issuedMs) > ZOMBI_ISSUED_SKEW_MS) return jsonResponse({ error: 'the Issued time is more than 15 minutes from now, sign again' }, 400, c);
+    const mint = message.match(/\nAddress: ([^\n]*)\nDomain: tacit\.finance\/zombi$/);
+    if (mint) {
+      // the mint form: byte for byte, with the address in lowercase
+      if (mint[1].toLowerCase() !== address.toLowerCase()) return jsonResponse({ error: 'the address in the message is not the address given' }, 400, c);
+      if (message !== zombiMintStatement(address.toLowerCase())) return jsonResponse({ error: 'the message is not the statement of support (the address must be lowercase)' }, 400, c);
+    } else {
+      const m = message.match(/\nAddress: ([^\n]*)\nIssued: ([^\n]*)\nDomain: tacit\.finance\/zombi$/);
+      if (!m) return jsonResponse({ error: 'the message is not the statement of support' }, 400, c);
+      const [, msgAddr, issued] = m;
+      if (msgAddr.toLowerCase() !== address.toLowerCase()) return jsonResponse({ error: 'the address in the message is not the address given' }, 400, c);
+      if (message !== zombiStatement(msgAddr, issued)) return jsonResponse({ error: 'the message is not the statement of support' }, 400, c);
+      const issuedMs = ISSUED_RE.test(issued) ? Date.parse(issued) : NaN;
+      if (!Number.isFinite(issuedMs)) return jsonResponse({ error: 'the Issued time must be an ISO-8601 UTC time' }, 400, c);
+      if (Math.abs(Date.now() - issuedMs) > ZOMBI_ISSUED_SKEW_MS) return jsonResponse({ error: 'the Issued time is more than 15 minutes from now, sign again' }, 400, c);
+    }
 
     let signer;
     try { signer = recoverEthAddr(message, signature); }

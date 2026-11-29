@@ -10,7 +10,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
 
 import worker from '../worker/src/index.js';
-import { zombiStatement, ZOMBI_ORIGINS } from '../worker/src/zombi-support.js';
+import { zombiStatement, zombiMintStatement, ZOMBI_ORIGINS } from '../worker/src/zombi-support.js';
 import { createKVNamespace } from '../server/kv-store.mjs';
 import { createMemDriver } from '../server/driver-mem.mjs';
 
@@ -116,6 +116,44 @@ test('each bad request is refused with a 400 and a plain reason', async () => {
     const r = await call(env, 'POST', '/zombi/support', body);
     assert.equal(r.status, 400, `${name}: ${JSON.stringify(r.body)}`);
     assert.equal(typeof r.body.error, 'string', name);
+  }
+  assert.equal((await call(env, 'GET', '/zombi/supporters')).body.count, 0);
+});
+
+test('the mint form (no Issued line, lowercase address) is the contract text and is accepted', async () => {
+  assert.equal(zombiMintStatement('0xabc'),
+    'Tacit Zombi Chain: statement of support\n\nI support Project Zombi: a united recovery and migration path for Bitcoin and Ethereum, with post-quantum signatures, recovery for owners who prepared or can prove their seed, and, if keys break, locking exposed coins and accounts until their owners can prove them.\n\nAddress: 0xabc\nDomain: tacit.finance/zombi');
+  const env = makeEnv(), w = wallet('mint');
+  const message = zombiMintStatement(w.address.toLowerCase());
+  const body = { chain: 'eth', address: checksum(w.address), message, signature: w.sign(message), handle: 'minter' };
+  const r = await call(env, 'POST', '/zombi/support', body);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.count, 1);
+  assert.deepEqual(r.body.supporter, { chain: 'eth', address: checksum(w.address), handle: 'minter', at: r.body.supporter.at });
+  // sent again (it has no time) it is the same one record
+  const again = await call(env, 'POST', '/zombi/support', body);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.count, 1);
+  // and the Issued form still works for the same address
+  assert.equal((await call(env, 'POST', '/zombi/support', signed(w))).body.count, 1);
+});
+
+test('the mint form is refused with a mixed-case address, when tampered, or signed by another wallet', async () => {
+  const env = makeEnv(), w = wallet('mint2'), other = wallet('mint3');
+  const mixed = zombiMintStatement(checksum(w.address));
+  assert.notEqual(mixed, zombiMintStatement(w.address.toLowerCase()), 'the test address has letters to case');
+  const good = zombiMintStatement(w.address.toLowerCase());
+  const tampered = good.replace('locking exposed coins', 'seizing exposed coins');
+  const cases = {
+    'mixed-case address': { chain: 'eth', address: w.address, message: mixed, signature: w.sign(mixed) },
+    'tampered': { chain: 'eth', address: w.address, message: tampered, signature: w.sign(tampered) },
+    'another address in the message': { chain: 'eth', address: w.address, message: zombiMintStatement(other.address.toLowerCase()), signature: w.sign(zombiMintStatement(other.address.toLowerCase())) },
+    'wrong signer': { chain: 'eth', address: w.address, message: good, signature: other.sign(good) },
+  };
+  for (const [name, body] of Object.entries(cases)) {
+    const r = await call(env, 'POST', '/zombi/support', body);
+    assert.equal(r.status, 400, `${name}: ${JSON.stringify(r.body)}`);
   }
   assert.equal((await call(env, 'GET', '/zombi/supporters')).body.count, 0);
 });
