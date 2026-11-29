@@ -26,94 +26,146 @@ export const RULES = Object.freeze({
   'dm-me-scam': { label: 'asks people to DM about wallet trouble', action: 'flag', severity: 'normal' },
   'shill': { label: 'looks like token shilling from a new member', action: 'flag', severity: 'normal' },
 });
-const WEAK_LABEL = ' - maybe a question or a quote';
+const WEAK_LABELS = { 'seed-ask': ' - maybe a question or a quote', 'phish-typosquat': ' - maybe a file name or a defused link' };
 const NONE = Object.freeze({ action: 'none', severity: 'normal', reasons: Object.freeze([]) });
 
 // ---- reading text ---------------------------------------------------------------------------------------------------------------------------------------------
 // Letters from other alphabets that pass for a Latin one (Cyrillic and Greek mostly). [code point, the letter it passes for]
 const CONFUSABLE = new Map([[0x430, 'a'], [0x441, 'c'], [0x435, 'e'], [0x456, 'i'], [0x458, 'j'], [0x43e, 'o'], [0x440, 'p'], [0x455, 's'], [0x501, 'd'], [0x445, 'x'], [0x443, 'y'], [0x4cf, 'l'],
-  [0x3bf, 'o'], [0x3bd, 'v'], [0x3b9, 'i'], [0x3b1, 'a'], [0x3c1, 'p'], [0x3c4, 't'], [0x3ba, 'k'], [0x131, 'i'], [0x251, 'a'], [0x261, 'g'], [0x1d04, 'c'], [0x1d1b, 't'], [0x26a, 'i']].map(([cp, ch]) => [String.fromCodePoint(cp), ch]));
+  [0x3bf, 'o'], [0x3bd, 'v'], [0x3b9, 'i'], [0x3b1, 'a'], [0x3c1, 'p'], [0x3c4, 't'], [0x3ba, 'k'], [0x131, 'i'], [0x251, 'a'], [0x261, 'g'], [0x1d04, 'c'], [0x1d1b, 't'], [0x26a, 'i'],
+  [0x4bb, 'h'], [0x433, 'r'], [0x1c0, 'l'], [0x43a, 'k'], [0x51b, 'q'], [0x51d, 'w'], [0x3f2, 'c'], [0x3f3, 'j'], [0x3c5, 'u'], [0x269, 'i'], [0x167, 't'], [0x142, 'l'], [0x111, 'd'], [0xf8, 'o'],
+  [0x1d00, 'a'], [0x299, 'b'], [0x1d05, 'd'], [0x1d07, 'e'], [0xa730, 'f'], [0x262, 'g'], [0x29c, 'h'], [0x1d0a, 'j'], [0x1d0b, 'k'], [0x29f, 'l'], [0x1d0d, 'm'], [0x274, 'n'], [0x1d0f, 'o'], [0x1d18, 'p'],
+  [0x280, 'r'], [0xa731, 's'], [0x1d1c, 'u'], [0x1d20, 'v'], [0x1d21, 'w'], [0x28f, 'y'], [0x1d22, 'z']].map(([cp, ch]) => [String.fromCodePoint(cp), ch]));
 // What shows nothing: format characters (zero-width, soft hyphen, bidi controls), the combining grapheme joiner, the Hangul fillers, the Mongolian vowel separator, a variation selector.
-const INVISIBLE = new RegExp(`[\\p{Cf}${[0x34f, 0x115f, 0x1160, 0x180e, 0x3164, 0xffa0].map((c) => String.fromCodePoint(c)).join('')}${String.fromCodePoint(0xfe00)}-${String.fromCodePoint(0xfe0f)}]`, 'gu');
+const INVISIBLE = new RegExp(`[\\p{Cf}${[0x34f, 0x115f, 0x1160, 0x180e, 0x2800, 0x3164, 0xffa0].map((c) => String.fromCodePoint(c)).join('')}${String.fromCodePoint(0xfe00)}-${String.fromCodePoint(0xfe0f)}]`, 'gu');
 // Compatibility forms folded to plain ones (full-width letters become ordinary letters), invisible characters gone, lower case, whitespace collapsed. Enough to read a link with.
 const plainText = (s) => String(s ?? '').normalize('NFKC').slice(0, MAX_TEXT).replace(INVISIBLE, '').toLowerCase().replace(/\s+/g, ' ').trim();
 // The same, and accents and marks gone, and look-alike letters from other alphabets read as the Latin ones. The word rules read this, so none of those tricks hides a word from them.
 // (Not for links: a look-alike host must stay different from the real one.)
+const SEPARATORS = new RegExp(`[${[0x200b, 0x2800, 0x3164, 0x115f, 0x1160, 0xffa0].map((c) => String.fromCodePoint(c)).join('')}]`, 'g');
+// ... and the reading in which the blank characters are spaces ("send<blank>me<blank>your<blank>seed<blank>phrase"); inside a word they are gone, as in normalize
+export const normalizeSep = (s) => normalize(String(s ?? '').replace(SEPARATORS, ' '));
 export const normalize = (s) => Array.from(plainText(s).normalize('NFD').replace(/\p{M}/gu, '')).map((c) => CONFUSABLE.get(c) ?? c).join('');
 
 // ---- links ---------------------------------------------------------------------------------------------------------------------------------------------------
-const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"'`)\]]+/gi;
-// a bare domain (no scheme) is only believed when it ends in a real-looking top-level domain, so "readme.md" and "x.js" are not links
-const BARE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}(?:com|net|org|io|xyz|top|click|live|site|icu|cfd|app|finance|fi|info|link|online|store|shop|club|vip|gift|gg|ly|cc|ru|cn|tk|ml|ga|cf|gq|pw|ws|dev|cloud|wtf|fun|sbs|bond|today|world|lol|run|zip|eth|sol|page|work|space|tech|network|website|digital|exchange|capital|money|cash|group|ink|moe|pro|co|me|ai|one|biz|art|fyi|buzz|quest|best|win|bid|loan|rest|cam|date|review|trade|party)\b(?::\d+)?(?:\/[^\s<>"'`)\]]*)?/gi;
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"'\x60)\]]+/gi;
+// A bare domain (no scheme) is only believed when it ends in a real-looking top-level domain, so "readme.md" and "x.js" are not links. Some endings are as often a file or a product name
+// ("TacitBlocks.sol", "Tacit.app", "tacit-prover-macos.zip", "tacit.run"): a lookalike spelled with one of those, and with no scheme, is only a quiet flag.
+const BARE_TLDS = 'com|net|org|io|xyz|top|click|live|site|icu|cfd|finance|fi|info|link|online|store|shop|club|vip|gift|gg|ly|cc|ru|cn|tk|ml|ga|cf|gq|pw|ws|dev|cloud|wtf|fun|sbs|bond|today|world|lol|page|work|space|tech|network|website|digital|exchange|capital|money|cash|group|ink|moe|pro|co|me|ai|one|biz|art|fyi|buzz|quest|best|win|bid|loan|rest|cam|date|review|trade|party';
+const MAYBE_TLDS = 'app|zip|run|eth';
+const bareRe = (tlds) => new RegExp(String.raw`\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}(?:${tlds})\b(?::\d+)?(?:\/[^\s<>"')\]\x60]*)?`, 'gi');
+const BARE_RE = bareRe(BARE_TLDS), BARE_MAYBE_RE = bareRe(MAYBE_TLDS);
+const CODE_SPAN = /```[\s\S]*?```|`[^`\n]*`/g;
 
 // The most text any rule looks at. Discord's own limit is 2000 characters (4000 with Nitro), so a real message is never cut; a longer string is somebody testing the patterns.
 const MAX_TEXT = 4000;
 
-// Discord shows a link without the formatting or the punctuation stuck to it: "see https://tacit.finance, then", "**https://tacit.finance**", "||https://example.xyz||" all point at the bare site.
-// Only a link that is nothing but a host can have such a tail (once there is a path, the host is already over), so only then is the tail cut.
-const TAIL = /[.,;:!?*_~|^'"`)\]}>]+$/;
+// Discord shows a link without the formatting or the punctuation stuck to it: "see https://tacit.finance, then", "**https://tacit.finance**", "||https://example.xyz||" all point at the bare site, and
+// so does the same with curly quotes, a dash or CJK text stuck to it. The host is cut at the first character that cannot be in one (a "user@" in front of it is left behind).
+const TAIL = /[.,;:!?*_~|^'"\x60)\]}>]+$/;
+const HOST_END = /(?![.\-_])[\p{P}\p{S}]|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 const cleanLink = (raw) => {
-  const lead = /^(?:https?:\/\/)?/i.exec(raw)[0], rest = raw.slice(lead.length);
-  return rest.search(/[/?#]/) === -1 ? lead + rest.replace(TAIL, '') : raw;
+  const lead = /^(?:https?:\/\/)?/i.exec(raw)[0], rest = raw.slice(lead.length), end = rest.search(/[/?#]/), head = end === -1 ? rest : rest.slice(0, end);
+  let host = head.includes('@') ? head.slice(head.lastIndexOf('@') + 1) : head;
+  const cut = host.search(HOST_END); if (cut !== -1) host = host.slice(0, cut);
+  return `${lead}${host.replace(TAIL, '')}`;
 };
+const bareHost = (m) => m.split(/[/:]/)[0].replace(/\.$/, '');
 
-export function hostsIn(text) {
-  const hosts = new Set(), s = plainText(String(text ?? '').slice(0, MAX_TEXT));
-  for (const m of s.matchAll(URL_RE)) {
-    const link = cleanLink(m[0]);
-    try { const h = new URL(link.startsWith('www.') ? `https://${link}` : link).hostname.toLowerCase().replace(/\.$/, ''); if (h) hosts.add(h); } catch { /* not a URL */ }
-  }
-  for (const m of s.matchAll(BARE_RE)) { const h = m[0].split(/[/:]/)[0].replace(/\.$/, ''); if (h) hosts.add(h); }
-  return [...hosts];
+// Every host in the text, and how it shows: 'link' (a scheme or www), 'bare' (a domain with a web ending), 'maybe' (a bare token with an ending that is as often a file name), 'code' (only inside a code span, so not clickable).
+export function scanHosts(text) {
+  const found = new Map(), add = (h, tier, raw = h) => { if (h && !found.has(h)) found.set(h, { tier, raw }); }, s = plainText(text);
+  const read = (src, defused) => {
+    for (const m of src.matchAll(URL_RE)) { const link = cleanLink(m[0]); try { add(new URL(link.startsWith('www.') ? `https://${link}` : link).hostname.toLowerCase().replace(/\.$/, ''), defused ? 'code' : 'link', link.replace(/^https?:\/\//i, '')); } catch { /* not a URL */ } }
+    for (const m of src.matchAll(BARE_RE)) add(bareHost(m[0]), defused ? 'code' : 'bare');
+    for (const m of src.matchAll(BARE_MAYBE_RE)) add(bareHost(m[0]), defused ? 'code' : 'maybe');
+  };
+  read(s.replace(CODE_SPAN, ' '), false); read(s, true);   // what turns up only inside a code span is defused
+  return [...found].map(([host, v]) => ({ host, tier: v.tier, raw: v.raw }));
 }
+export const hostsIn = (text) => scanHosts(text).map((x) => x.host);
 const isHost = (host, domain) => host === domain || host.endsWith(`.${domain}`);
 
-// The sites that are ours or that the community links to on purpose. Any other host with "tacit" in its name is somebody imitating us. WATCH_ALLOW_HOSTS adds to this list without a code change.
-const OUR_HOSTS = ['tacit.finance', 'tacitscan.io', 'tacit.wei.limo', 'tacit.gwei.limo'];
+// The sites that are ours or that the community links to on purpose. Any other host with "tacit" in its name is somebody imitating us. Platform hosts (onrender.com ...) are listed one by one, never the platform
+// (anyone can open tacit-claim.onrender.com), and a test keeps this list in step with the hosts the repo itself mentions. WATCH_ALLOW_HOSTS adds to it without a code change.
+export const OUR_HOSTS = ['tacit.finance', 'tacitscan.io', 'tacit.wei.limo', 'tacit.gwei.limo', 'tacit.wei.is', 'tacit-pin.rosscampbell9.workers.dev',
+  ...['api', 'btc-pool-mainnet', 'btc-pool-relay-mainnet', 'btc-pool-relay', 'btc-pool', 'chain-leader', 'evm-pool-forwarder-2', 'evm-pool-forwarder', 'evm-pool-keeper-base', 'evm-pool-keeper-megaeth', 'evm-pool-keeper-robinhood',
+    'evm-pool-keeper', 'evm-pool-keepers', 'evm-pool-rpc', 'fast-board', 'fastbridge-pair-lp', 'helpdesk', 'ioq0', 'node-gw', 'points', 'praxis-ceremony', 'sats-faucet'].map((n) => `tacit-${n}.onrender.com`)];
+// Hosting that anyone can use: WATCH_ALLOW_HOSTS refuses these names themselves (it would let tacit-claim.onrender.com through), and wants the exact host.
+export const SHARED_PLATFORMS = ['onrender.com', 'workers.dev', 'pages.dev', 'github.io', 'vercel.app', 'netlify.app', 'herokuapp.com', 'web.app', 'firebaseapp.com', 'wei.limo', 'gwei.limo', 'eth.limo', 'wei.is', 'ipfs.io',
+  'dweb.link', 'notion.site', 'carrd.co', 'wixsite.com', 'blogspot.com', 'webflow.io', 'surge.sh', 'glitch.me', 'repl.co', 'replit.app', 'fly.dev', 'railway.app', 'azurewebsites.net', 'cloudfront.net', 'amazonaws.com'];
 // How a host reads once the tricks are undone: punycode decoded, then read like any other text (accents dropped, look-alike letters replaced by the Latin ones).
 export const fold = (host) => { let u = String(host ?? ''); try { u = domainToUnicode(u) || u; } catch { /* keep as is */ } return normalize(u); };
 // "tacit" as it is imitated: tac1t, t4cit, taclt (digits and an l standing in for letters)
 const TACIT_LIKE = /t[a4]c[i1l]t/;
+const TACIT_WORDS = /tacit(?:us|ly|ness)/g;   // the Roman historian and two English words: not an imitation of us
 const OFFICIAL_DISCORD = ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.gift', 'discord.media', 'discord.new', 'discord.dev', 'discord.design', 'discordstatus.com'];
-const DISCORD_FAKE = /discord[-.]?gifts?|dlscord|discorcl|discord[-.]?nitro|discrod|disc0rd|dicsord|discord[-.]?(?:airdrop|promo|drop|free)/;
+const DISCORD_FAKE = /discord[-.]?gifts?|dlscord|discorcl|discord[-.]?nitro|discrod|disc0rd|dicsord|discord[-.]?(?:airdrop|promo|drop|free|support|help|verify|login|safety|trust|events?|mods?)|(?:support|help|verify|login|safety|trust|mods?|official|events?|nitro|gifts?)[-.]?discord|discord[-.]?app|(?:^|\.)discord(?:app)?\.(?:com|gg|net|gift)\./;
 const SHORTENERS = ['bit.ly', 'tinyurl.com', 'cutt.ly', 'rb.gy', 'is.gd', 'shorturl.at'];
 const THROWAWAY_TLD = /\.(?:xyz|top|click|live|site|icu|cfd)$/;
 const CLAIM_WORDS = /\b(?:claim|airdrop|mint|verify|connect (?:your )?wallet|free|giveaway)\b/i;
 const INVITE_RE = /(?:discord\.gg|discord(?:app)?\.com\/invite)\/([a-z0-9-]{2,32})/gi;
+// "tacit-finance.xyz is a phishing site, do not click it": words a phisher does not write
+const WARNS_ABOUT_LINK = /\b(?:(?:is|are)\s+(?:a\s+|an\s+|the\s+)?(?:scam|scams|phish\w*|fake|fraud\w*)|(?:do not|don'?t|never|avoid)\s+(?:click|open|visit|go\s+to|use|trust|connect|sign|enter|send)|stay away from|(?:scam|phishing)\s+(?:alert|link|site|warning))\b/;
+const lev1 = (a, b) => { if (a === b) return false; if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1); return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i); };
+const nearOfficial = (f) => { const base = f.split('.').slice(-2).join('.'); return base.length >= 8 && OFFICIAL_DISCORD.some((d) => lev1(base, d)); };
+// "[tacit.finance](https://evil.example)": the words say one site and the link goes to another
+const MASKED = /\[([^\]\n]{3,120})\]\(<?(https?:\/\/[^)\s>]+)>?\)/g;
+const maskedLie = (text) => {
+  for (const m of String(text ?? '').slice(0, MAX_TEXT).matchAll(MASKED)) {
+    const shown = hostsIn(m[1]), target = hostsIn(m[2])[0];
+    if (shown.length && target && !shown.some((h) => h === target || isHost(target, h) || isHost(h, target))) return true;
+  }
+  return false;
+};
 
 // ---- seed phrases and keys -----------------------------------------------------------------------------------------------------------------------------------
-const SECRET = String.raw`(?:seed[\s-]*phrases?|recovery[\s-]*phrases?|secret[\s-]*(?:recovery[\s-]*)?phrases?|private[\s-]*keys?|secret[\s-]*keys?|wallet[\s-]*(?:keys?|phrases?)|mnemonics?|key[\s-]?stores?|(?:12|24|twelve|twenty[\s-]*four)[\s-]*words?|recovery[\s-]*words?|seed[\s-]*words?)`;
+// a word that follows the secret and makes it a thing about it, not the secret itself ("seed phrase backup", "recovery phrase screen", "private key rotation")
+const COMPOUND = String.raw`(?!\s+(?:backups?|import|export|screens?|flow|rotation|format|length|steps?|guide|ui|ux|mock-?ups?|storage|setup|method|ideas?|thoughts|feedback|tutorial|docs?|list|safes?|security|handling|management|generation|tips?))`;
+const SECRET0 = String.raw`(?:seed[\s_-]*(?:phrases?|words)|recovery[\s_-]*(?:phrases?|words|keys?)|backup[\s_-]*(?:phrases?|words)|secret[\s_-]*(?:recovery[\s_-]*)?(?:phrases?|keys?)|private[\s_-]*keys?|wallet[\s_-]*(?:keys?|phrases?|passwords?|passphrases?)|identity[\s_-]*keys?|tacit[\s_-]*keys?|passphrases?|mnemonics?|key[\s_-]?stores?|srp|(?:12|18|24|twelve|eighteen|twenty[\s_-]*four)[\s_-]*words?(?:[\s_-]*phrases?)?)`;
+const SECRET = `${SECRET0}${COMPOUND}`;
 // verbs that, aimed at someone's secret, are a request on their own
-const ASK_A = String.raw`(?:send(?:ing)?|shar(?:e|ing)|giv(?:e|ing)|dm(?:ming)?|show(?:ing)?|provid(?:e|ing)|submit(?:ting)?|tell(?:ing)?|verif(?:y|ying)|validat(?:e|ing)|sync(?:ing)?|post(?:ing)?|upload(?:ing)?|forward(?:ing)?|drop(?:ping)?|reply(?:ing)?\s+with)`;
+const ASK_A = String.raw`(?:send(?:ing)?|shar(?:e|ing)|giv(?:e|ing)|dm(?:ming)?|show(?:ing)?|provid(?:e|ing)|submit(?:ting)?|tell(?:ing)?|post(?:ing)?|upload(?:ing)?|forward(?:ing)?|drop(?:ping)?|reply(?:ing)?\s+with)`;
 // verbs that are ordinary in a how-to ("enter your private key in Settings", "paste your seed phrase into the import box", "write down your seed phrase"): a request only next to a scam cue
-const ASK_B = String.raw`(?:enter(?:ing)?|import(?:ing)?|typ(?:e|ing)|past(?:e|ing)|writ(?:e|ing)|cop(?:y|ying)|put(?:ting)?)`;
+const ASK_B = String.raw`(?:enter(?:ing)?|import(?:ing)?|typ(?:e|ing)|past(?:e|ing)|writ(?:e|ing)|cop(?:y|ying)|put(?:ting)?|verif(?:y|ying)|validat(?:e|ing)|sync(?:ing)?)`;
 const ME_US = String.raw`(?:me|us|support|admin|the (?:team|admin|mod|support))`;
-const YOUR = String.raw`(?:your|ur|ya)`;
-// between the verb and the secret, a question or a lesson ("how to", "my", "tips", "protect") means nobody is being asked for anything
-const PLAIN = String.raw`(?:(?!\b(?:my|how|why|where|what|whether|if|tips?|guide|protect|keep|store|safely|secure|backup)\b)[\s\S])`;
+const YOUR = String.raw`(?:your|ur|ya|their)`;
+// between the verb and the secret, a question, a lesson, a negation or a thing that is not the secret ("how to", "my", "tips", "not", "link", "screen") means nobody is being asked for it; and a request does not run on through a comma
+const PLAIN = String.raw`(?:(?!\b(?:my|how|why|where|what|whether|if|tips?|guide|protect|keep|store|safely|secure|backup|not|never|no|nothing|nobody|instead|except|without|don'?t|dont|cannot|can'?t|won'?t|blur|hide|remove|links?|screens?|screenshots?|steps?|docs?|feedback|thoughts|ideas|list|files?|proposal|tutorial|mockups?|logs?)\b)[^,;:()\n])`;
 // A request in the plain words of the scam, strong on its own: "send me your seed phrase", "give us the 12 words", "share your recovery phrase", "I need your seed phrase", "please provide the 12 words"
 const FORMS_A = [
   new RegExp(String.raw`\b${ASK_A}\b\s+${ME_US}\b${PLAIN}{0,60}?\b${SECRET}\b`, 'g'),
   new RegExp(String.raw`\b${ASK_A}\b${PLAIN}{0,60}?\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b`, 'g'),
   new RegExp(String.raw`\b(?:i|we)\s+(?:need|require|want|must have)\b${PLAIN}{0,30}?\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b`, 'g'),
-  new RegExp(String.raw`\b(?:please|pls|kindly)\s+${ASK_A}\b${PLAIN}{0,40}?\b(?:the|your|ur|ya)\b[\s\S]{0,12}?\b${SECRET}\b`, 'g'),
+  new RegExp(String.raw`\b(?:please|pls|kindly)\s+${ASK_A}\b${PLAIN}{0,40}?\b(?:the|${YOUR})\b[\s\S]{0,12}?\b${SECRET}\b`, 'g'),
 ];
 // "your seed phrase so we can verify it": "we" is the support impersonator, a request on its own
 const THEN_VERBS = String.raw`(?:verif(?:y|ication)|validat(?:e|ion)|sync(?:hroni[sz]e)?|import|claim|unlock|restore|recover|resolve|fix|rectify)`;
 const FORM_NOUN_WE = new RegExp(String.raw`\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b[\s\S]{0,60}?\b(?:so (?:we|i) can|and (?:we|i) will)\s+${THEN_VERBS}`, 'g');
+// "verify your wallet with your seed phrase": nobody legitimate verifies, syncs, unlocks or claims anything with it
+const FORM_VERIFY_WITH = new RegExp(String.raw`\b(?:verif(?:y|ication)|validat(?:e|ion)|sync(?:hroni[sz]e)?|connect|unlock|claim|authenticat(?:e|ion))\b[^.!?;\n]{0,40}?\bwith\s+${YOUR}\s+${SECRET}\b`, 'g');
+// an order that opens a clause with no "your" ("Provide the 12-word recovery phrase", "reply with the 12 words", "submit seed phrase for validation") is a request next to a scam cue, a quiet flag without one
+const FORM_IMPERATIVE = new RegExp(String.raw`(?:^|[:;]\s*)(?:please\s+|pls\s+|kindly\s+)?${ASK_A}\b\s+(?:(?:the|a|this|that|all|${YOUR})\s+)?${SECRET}\b`, 'g');
+// "send me your seed" and "send your keys to the team": the bare words are only a request next to a scam cue, a quiet flag without one (a random seed and a house key are things people share)
+const FORM_BARE = new RegExp(String.raw`\b${ASK_A}\b(?:\s+(?:me|us))?${PLAIN}{0,20}?\b${YOUR}\s+(?:seeds?|keys)\b(?!\s+(?:round|funding|stage|investors?|capital|money|raise|pair|rotation|file|card|fob|ring))`, 'g');
 // the verbs that are also how-tos ("enter your private key to import it", "you need your recovery phrase to restore the wallet") count only next to a scam cue: a strong one, or a weak one for a quiet flag
 const FORM_B = new RegExp(String.raw`\b${ASK_B}\b${PLAIN}{0,60}?\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b`, 'g');
 const FORM_NOUN_TO = new RegExp(String.raw`\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b[\s\S]{0,60}?\bto\s+${THEN_VERBS}`, 'g');
+const HOWTO_WORDS = /\b(?:only|official|offline|never|safely|safe|paper|metal|air-?gapped|restore|recover)\b/;
 const STRONG_CUE = /\b(?:support|admin|moderators?|mods?|team|agent|claim|airdrop|unlock|synchroni[sz]e|rectif(?:y|ication)|resolve|dm|migrat(?:e|ion)|verification|validation|giveaway|reward|prize|refund|compensation)\b/;
 const WEAK_CUE = /\b(?:link|click|website|site|portal|bot|form|fix)\b/;
-// A prohibition ("never share", "will never ask you to send", "do not enter") silences an ask it governs: one in the same clause before it, or right up against it ("Never, ever, share ...").
-// One that comes after it, or in another sentence, does not: "Send me your seed phrase. Don't share it publicly!" is still a request.
+// A prohibition ("never share", "will never ask you to send", "do not enter") silences an ask it governs: one right before it ("don't send", "never, ever, share"), or one that opens the sentence and runs up to it ("will never ask you to send").
+// A "not" further back ("do not ignore this and send me ...", "don't worry, send me ...") governs something else, and a prohibition after the ask or in another sentence changes nothing: "Send me your seed phrase. Don't share it publicly!" is still a request.
 const WARNING = /(?:never|don'?t|dont|do not),?\s+(?:ever,?\s+)?(?:share|send|give|enter|tell|show|post|paste|provide|type|dm|message|ask)|(?:will|would|do|does)\s+never\s+ask|(?:nobody|no one|no-one)\s+(?:will|should|would|needs? to|ever)\s+(?:ask|need|request)|(?:never|won'?t|will not)\s+(?:ever\s+)?ask\s+(?:you\s+)?for/g;
 const NEGATION_BEFORE = /\b(?:never|don'?t|dont|do not|not|no one|nobody|no-one|shouldn'?t|should not|won'?t|will not|cannot|can'?t|cant|stop|avoid)\b/;
-// What makes a request read as something else: a question about asking ("why would anyone ask you to send"), somebody else's words ("someone DMed me", "scammers say"), advice about scams, a quote
-const QUESTION = /^(?:why|how|what|whether|if|is it|is this|is that|are they|are these|does|did|has anyone|have you|should|would|could|can someone)\b/;
-const REPORTED = /\b(?:said|says|saying|asked|asks|asking|told|tells|telling|dmed|messaged|wrote|claims?|claiming|scammers?|phishers?|those who|whoever)\b/;
-const ADVICE = /\b(?:beware|careful|warning|scams?|scammers?|scammed|phish\w*|fraud\w*|reported?|is it safe|stay away|be wary)\b/;
+const NEGATION_NEAR = new RegExp(String.raw`\b(?:never|don'?t|dont|do not|not|no one|nobody|no-one|shouldn'?t|should not|won'?t|will not|cannot|can'?t|cant|stop|avoid)\b[\s,]*(?:(?:ever|even|please|just|go|try|to|ya|you|u|anyone|anybody|someone|be)[\s,]*)*$`);
+// What makes a request read as something else: a question about asking ("why would anyone ask you to send"), somebody else's words ("someone DMed me", "scammers say"), advice about scams, a quote.
+// The question and the advice are read in the clause the ask is in (after a colon, "What you need to do: send me ..." is an order, not a question), and a speech verb after "support" or "admin" is the impersonator, not a report.
+const QUESTION = /^(?:why|how|what|whether|is it|is this|is that|are they|are these|does|did|has anyone|have you|should|can someone)\b/;
+const REPORTED = /\b(?:said|says|saying|asked|asks|asking|told|tells|telling|dmed|messaged|wrote|scammers?|phishers?|those who|whoever)\b/;
+const IMPERSONATION = /\b(?:support|admins?|moderators?|mods?|team|staff|official)\b[^.!?]{0,25}\b(?:says?|said|asks?|asked|needs?|requests?|requires?)\b/;
+const ADVICE = /\b(?:beware|careful|warning|scammers?|phish\w*|fraud\w*|reported?|is it safe|stay away|be wary)\b/;
+const HEADLINE = /^\s*(?:warning|attention|notice|important|alert|urgent|careful)\s*:/;   // scam templates open with these: they are not advice
 const QUOTE_MARKS = new RegExp(`["${String.fromCodePoint(0x201c, 0x201d, 0x2018, 0x2019)}\`]|(?<![a-z])'|'(?![a-z])`, 'g');
 const inQuote = (s, idx) => (s.slice(0, idx).match(QUOTE_MARKS) || []).length % 2 === 1;
 
@@ -126,25 +178,33 @@ const LEET = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's' 
 const deLeet = (t) => t.replace(/[a-z0-9@$]+/g, (w) => ((w.match(/[a-z]/g) || []).length >= 2 ? w.replace(/[013457@$]/g, (c) => LEET[c]) : w));
 
 const governed = (s, idx) => { for (const w of s.matchAll(WARNING)) if (w.index < idx && idx - (w.index + w[0].length) <= 24) return true; return false; };
-// a match that is a request: not after a negation in its own clause, and not governed by a prohibition
-const live = (s, m) => { const before = s.slice(Math.max(0, m.index - 40), m.index).split(/[.,!?;:\n]/).pop(); return !NEGATION_BEFORE.test(before) && !governed(s, m.index); };
+// a match that is a request: not directly after a negation, none inside it, and not governed by a prohibition
+const live = (s, m) => !NEGATION_NEAR.test(s.slice(Math.max(0, m.index - 30), m.index)) && !NEGATION_BEFORE.test(m[0]) && !governed(s, m.index);
 
-function* requests(s, strongCue, weakCue) {
+// what a sentence asks for: { index, level } for each request in it. The cues are read in this sentence and the one before it.
+function* requests(s, prev) {
+  const near = `${prev} ${s}`, strong = STRONG_CUE.test(near), weak = WEAK_CUE.test(near), howto = HOWTO_WORDS.test(s);
   for (const re of FORMS_A) for (const m of s.matchAll(re)) if (live(s, m)) yield { index: m.index, level: 'strong' };
-  for (const m of s.matchAll(FORM_NOUN_WE)) if (live(s, m)) yield { index: m.index, level: 'strong' };
-  for (const re of [FORM_B, FORM_NOUN_TO]) for (const m of s.matchAll(re)) if (live(s, m)) { const level = strongCue ? 'strong' : weakCue ? 'weak' : null; if (level) yield { index: m.index, level }; }
+  for (const re of [FORM_NOUN_WE, FORM_VERIFY_WITH]) for (const m of s.matchAll(re)) if (live(s, m)) yield { index: m.index, level: 'strong' };
+  for (const re of [FORM_IMPERATIVE, FORM_BARE]) for (const m of s.matchAll(re)) if (live(s, m)) yield { index: m.index, level: strong && !howto ? 'strong' : 'weak' };
+  for (const m of s.matchAll(FORM_B)) if (live(s, m)) { const level = strong ? (howto ? 'weak' : 'strong') : weak ? 'weak' : null; if (level) yield { index: m.index, level }; }
+  // its own words (unlock, claim, resolve ...) are cues too, so they do not count for it: "your seed phrase is the only way to unlock your funds" is not a request
+  for (const m of s.matchAll(FORM_NOUN_TO)) if (live(s, m)) { const ownStrong = STRONG_CUE.test(`${prev} ${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`), level = ownStrong ? (howto ? 'weak' : 'strong') : weak ? 'weak' : null; if (level) yield { index: m.index, level }; }
 }
 
 // -> 'strong' (a request, plainly), 'weak' (one that reads as a question, a quote, advice or code, or that has only a weak cue: worth a quiet flag, never a removal), or false.
-// It reads sentence by sentence (and line by line), so a prohibition or a question in one sentence says nothing about the next.
+// It reads sentence by sentence (and line by line, and an ask broken over two lines), so a prohibition or a question in one sentence says nothing about the next.
 export function seedAsk(text) {
-  const raw = String(text ?? '').slice(0, MAX_TEXT), code = entirelyCode(raw), all = normalize(raw), strongCue = STRONG_CUE.test(all), weakCue = WEAK_CUE.test(all);
-  let best = false;
-  for (const piece of raw.split(/(?<=[.!?])\s+|\n+/)) {
-    const quotedLine = /^\s*>/.test(piece), base = joinSpread(normalize(piece)), leet = deLeet(base);
+  const raw = String(text ?? '').slice(0, MAX_TEXT), code = entirelyCode(raw);
+  let best = false, prev = '';
+  const lines = raw.split(/\n+/), pairs = [];
+  for (let i = 0; i + 1 < lines.length; i++) if (!/[.!?:]\s*$/.test(lines[i])) pairs.push(`${lines[i]} ${lines[i + 1]}`);
+  for (const piece of [...raw.split(/(?<=[.!?])\s+|\n+/), ...pairs.flatMap((p) => p.split(/(?<=[.!?])\s+/))]) {
+    const quotedLine = /^\s*>/.test(piece), base = joinSpread(normalize(piece)), leet = deLeet(base), before = prev; prev = base;
     for (const s of leet === base ? [base] : [base, leet]) {
-      for (const hit of requests(s, strongCue, weakCue)) {
-        const marked = code || quotedLine || QUESTION.test(s) || REPORTED.test(s.slice(0, hit.index)) || ADVICE.test(s) || inQuote(s, hit.index);
+      for (const hit of requests(s, before)) {
+        const cs = Math.max(s.lastIndexOf(':', hit.index), s.lastIndexOf(';', hit.index)) + 1, clause = s.slice(cs).trimStart(), head = s.slice(0, hit.index);
+        const marked = code || quotedLine || QUESTION.test(clause) || (REPORTED.test(head) && !IMPERSONATION.test(head)) || ADVICE.test(s.replace(HEADLINE, '')) || inQuote(s, hit.index);
         if (hit.level === 'strong' && !marked) return 'strong';
         best = 'weak';
       }
@@ -207,7 +267,7 @@ const ASKISH = /\b(?:send|give|share|dm|show|post|paste|type|enter|submit|provid
 
 // sites that are ordinary to link to: a link to one of them is not a reason to ask the model
 const BENIGN_HOSTS = [...OUR_HOSTS, 'github.com', 'etherscan.io', 'basescan.org', 'arbiscan.io', 'solscan.io', 'blockchair.com', 'mempool.space', 'blockstream.info', 'wikipedia.org', 'youtube.com', 'youtu.be',
-  'x.com', 'twitter.com', 'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'tenor.com', 'giphy.com', 'reddit.com', 'google.com', 'imgur.com', 'medium.com', 'substack.com', 'notion.so',
+  'x.com', 'twitter.com', 'discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'tenor.com', 'giphy.com', 'reddit.com', 'imgur.com',
   'coingecko.com', 'coinmarketcap.com', 'defillama.com', 'dune.com', 'l2beat.com', 'ethereum.org', 'bitcoin.org', 'stackoverflow.com', 'tradingview.com', 'arxiv.org'];
 
 export function needsModel(msg, ctx = {}) {
@@ -243,15 +303,27 @@ export function evaluate(msg, ctx = {}) {
   if (ctx.isStaff || text.trim().length < 4) return NONE;
   const cfg = { newMemberDays: 7, ...(ctx.config || {}) }, t = normalize(text), now = ctx.now ?? Date.now();
   const joined = ctx.joinedDays == null ? null : Number(ctx.joinedDays), isNew = joined == null || joined < cfg.newMemberDays;
-  const hosts = hostsIn(text), hits = [], weak = new Set();
+  const scan = scanHosts(text), hits = [], weak = new Set();
 
   const ask = seedAsk(text); if (ask) { hits.push('seed-ask'); if (ask === 'weak') weak.add('seed-ask'); }
   if (seedPosted(text)) hits.push('seed-posted');
-  // also the "official-looking name@real-host" trick: https://tacit.finance@evil.example shows the first part and goes to the second
-  const own = [...OUR_HOSTS, ...(ctx.allowHosts ? [...ctx.allowHosts] : [])];
-  const imitates = (h) => { if (own.some((d) => isHost(h, d))) return false; const f = fold(h); return TACIT_LIKE.test(f) || (DISCORD_FAKE.test(f) && !OFFICIAL_DISCORD.some((d) => isHost(h, d))); };
-  if (hosts.some(imitates) || /https?:\/\/[^\s/@]*\.[^\s/@]*@/i.test(text)) hits.push('phish-typosquat');
-  if (hosts.some((h) => SHORTENERS.some((s) => isHost(h, s)) || THROWAWAY_TLD.test(h)) && CLAIM_WORDS.test(t)) hits.push('phish-link');
+  // a host that imitates ours or Discord's; one that is only a bare token with an ending like .sol or .app, or only inside a code span (not clickable), is a quiet flag; so is nothing else about it
+  const own = [...OUR_HOSTS, ...(ctx.allowHosts ? [...ctx.allowHosts] : [])], official = [...own, ...OFFICIAL_DISCORD];
+  const imitates = (x) => {
+    const h = x.host;
+    if (own.some((d) => isHost(h, d))) return false;
+    return [fold(h), normalize(x.raw)].some((f) => {
+      const g = f.replace(TACIT_WORDS, 'x');
+      return TACIT_LIKE.test(g) || (DISCORD_FAKE.test(f) && !OFFICIAL_DISCORD.some((d) => isHost(h, d))) || (!OFFICIAL_DISCORD.some((d) => isHost(h, d)) && nearOfficial(f))
+        || (f !== h && official.some((d) => isHost(f, d)) && !official.some((d) => isHost(h, d)));   // (the last: a homograph of a real host)
+    });
+  };
+  const squats = scan.filter(imitates), warns = WARNS_ABOUT_LINK.test(t);
+  // also the "official-looking name@real-host" trick: https://tacit.finance@evil.example shows the first part and goes to the second, and a link whose words name another site
+  const tricked = /https?:\/\/[^\s/@]*\.[^\s/@]*@/i.test(text) || maskedLie(text);
+  if (squats.length || tricked) { hits.push('phish-typosquat'); if (!tricked && (warns || !squats.some((x) => x.tier === 'link' || x.tier === 'bare'))) weak.add('phish-typosquat'); }
+  const clickable = scan.filter((x) => x.tier === 'link' || x.tier === 'bare').map((x) => x.host);
+  if (clickable.some((h) => SHORTENERS.some((s) => isHost(h, s)) || THROWAWAY_TLD.test(h)) && CLAIM_WORDS.test(t)) hits.push('phish-link');
   const allow = ctx.allowInvites instanceof Set ? ctx.allowInvites : new Set(ctx.allowInvites || []);
   if (isNew) for (const m of text.matchAll(INVITE_RE)) if (!allow.has(m[1].toLowerCase())) { hits.push('invite-spam'); break; }
   // a new member mentioning five people, or anybody mentioning ten (a thank-you to five regulars is not spam), or @everyone / @here in the text
@@ -264,7 +336,7 @@ export function evaluate(msg, ctx = {}) {
   if (hits.length) {
     const firm = hits.filter((id) => !weak.has(id));   // what a removal or a ping may rest on: a quiet flag never asks for either
     return { action: firm.some((id) => RULES[id].action === 'delete') ? 'delete' : 'flag', severity: firm.some((id) => RULES[id].severity === 'high') ? 'high' : 'normal',
-      reasons: hits.map((id) => ({ id, label: `${RULES[id].label}${weak.has(id) ? WEAK_LABEL : ''}`, source: 'rule' })) };
+      reasons: hits.map((id) => ({ id, label: `${RULES[id].label}${weak.has(id) ? WEAK_LABELS[id] ?? ' - not sure' : ''}`, source: 'rule', ...(weak.has(id) ? { weak: true } : {}) })) };
   }
   return needsModel(msg, ctx) ? { action: 'model', severity: 'normal', reasons: [] } : NONE;
 }

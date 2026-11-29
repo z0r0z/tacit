@@ -69,9 +69,9 @@ const ASK = 'Please send me your seed phrase to verify your wallet', DM = 'my fu
   ok('six different mentions are reported (mass-mention); plain chat is not', requests.length === 1 && requests[0].body.reasons[0].id === 'mass-mention' && judgeCalls.length === 0); }
 { reset(); const w = watcher(); await w.handle(msg({ content: 'hi @everyone look', mentionsEveryone: true }));
   ok('an @everyone is reported', requests[0]?.body.reasons[0].id === 'mass-mention'); }
-{ reset(); const link = 'see https://tacit-api.onrender.com/health, it is up';
+{ reset(); const link = 'see https://tacit-claim.onrender.com/health, it is up';
   await watcher().handle(msg({ content: link })); const flagged = requests.length;
-  await watcher({ allowHosts: new Set(['tacit-api.onrender.com']) }).handle(msg({ content: link }));
+  await watcher({ allowHosts: new Set(['tacit-claim.onrender.com']) }).handle(msg({ content: link }));
   ok('a host the service was told is ours (allowHosts) is passed to the rules: reported as a lookalike without it, silent with it', flagged === 1 && requests[0].body.reasons[0].id === 'phish-typosquat' && requests.length === 1); }
 { reset(); const w = watcher(); await w.handle(msg({ content: 'check https://tacit.finance, it is great' })); await w.handle(msg({ content: '**https://www.tacitscan.io/assets/abc**' }));
   ok('the real site and the explorer, with punctuation or bold around them, are not reported', requests.length === 0, requests.map((r) => r.body.reasons)); }
