@@ -44,9 +44,9 @@ and the reason says "maybe a question or a quote".
 
 | Rule | Class | Fires on |
 | --- | --- | --- |
-| `seed-ask` | delete | asking someone for their seed phrase, recovery phrase, private key, secret key or 12/24 words, in the plain words of the scam: send, share, give, DM, show, post, provide, verify ... "your seed phrase", "give us the 12 words", "I need your recovery phrase", "please provide the 12 words". Verbs that are also how-tos (enter, import, paste, type, write, copy) count only next to a scam cue (support, admin, claim, airdrop, DM, refund ...; a link or a form is only a weak cue and gives a quiet flag). A prohibition ("never share", "will never ask you to send") silences the ask it governs, not one it only sits next to: "Send me your seed phrase. Don't share it publicly!" is still a request |
-| `seed-posted` | delete | 12 or more words in a row that are all on the BIP39 list, at least 8 different, so ordinary writing does not match; or a private key in a format that cannot be mistaken for anything else (an extended key `xprv...`, a WIF key) or the words "private key" next to 64 hex digits (a bare 64-hex string is a transaction hash as often as a key, so on its own it is nothing) |
-| `phish-typosquat` | delete | a link to a lookalike of our site or of Discord (not its real domains), or the `https://tacit.finance@evil.example` trick. A lookalike is a host with `tacit` in it that is not one of ours (`tacit.finance`, `tacitscan.io`, `tacit.wei.limo`, `tacit.gwei.limo` and their subdomains, plus `WATCH_ALLOW_HOSTS`), also when it is spelled with a Cyrillic or Greek letter, an accent, or a digit or `l` for a letter (`tac1t`, `t4cit`, `taclt`). Punctuation and formatting stuck to a link (a comma after it, bold or spoiler marks around it) are not part of the host. It is a substring test, on purpose: a legitimate host that merely contains `tacit` is flagged until it is added to `WATCH_ALLOW_HOSTS` |
+| `seed-ask` | delete | asking someone for their seed phrase, recovery phrase, private key, secret key, passphrase or 12/18/24 words, in the plain words of the scam: send, share, give, DM, show, post, provide, reply with ... "your seed phrase", "give us the 12 words", "I need your recovery phrase", "please provide the 12 words", "Provide the 12-word recovery phrase" (an order opening a clause), "verify your wallet with your seed phrase". Verbs that are also how-tos (enter, import, paste, type, write, copy, verify) count only next to a scam cue (support, admin, claim, airdrop, DM, refund ...) in the same sentence or the one before; a link or a form is only a weak cue and gives a quiet flag. The bare "seed" and "keys" are a request next to a strong cue and a quiet flag without one. A negation right before the verb ("don't send", "never, ever, share") or a prohibition that governs it ("will never ask you to send") silences it; a "not" further back ("do not ignore this and send me ...", "don't worry, send me ...") does not, and neither does a warning after it or in another sentence: "Send me your seed phrase. Don't share it publicly!" is still a request. It survives the usual dodges: invisible characters and blanks, soft hyphens, bidi controls, look-alike letters from other alphabets, spread-out letters, digits for letters, an ask broken over two lines |
+| `seed-posted` | delete | twelve words in a row of which at least eleven are on the BIP39 list (one may have slipped or be a typo) and at least eight differ, so ordinary writing never comes near; or a private key in a format that cannot be mistaken for anything else (an extended key `xprv...`, a WIF key), or a name for a key ("private key", "my key", "identity key" ...) followed by "is", "=" or ":" and 64 hex digits (a bare 64-hex string is a transaction hash as often as a key, so on its own it is nothing, and "the private key rotation tx 0x..." is not a key) |
+| `phish-typosquat` | delete | a link to a lookalike of our site or of Discord, or the `https://tacit.finance@evil.example` trick, or a link whose words name one site and whose address is another (`[tacit.finance](https://evil.example)`). A lookalike of ours is a host with `tacit` in it that is not one of ours: our own sites and services are listed one by one in `OUR_HOSTS` (`tacit.finance`, `tacitscan.io`, the `tacit.wei` gateways and each `tacit-*.onrender.com` service; a test keeps the list in step with the hosts the repo mentions), plus `WATCH_ALLOW_HOSTS`. It also reads a host spelled with look-alike letters (Cyrillic, Greek, accents, stroked and small-capital letters, a digit or `l` for a letter) or with `tacit` as part of `tacitus`/`tacitly`-style words left alone. Lookalikes of the real Discord count too (a homograph, the real name as a subdomain, `discord-app.com`, `support-discord.com`, one letter off). Punctuation and formatting stuck to a link (a comma, bold, spoiler marks, curly quotes, a dash, CJK text and punctuation) are not part of the host. It is a substring test, on purpose: a legitimate host that merely contains `tacit` is flagged until it is added to `WATCH_ALLOW_HOSTS`. A bare token that ends like a file or a product (`Tacit.app`, `tacit-prover-macos.zip`, `tacit.run`), a lookalike only inside a code span (not clickable), and a message that warns about a lookalike ("is a scam", "is a phishing site", "do not click") are a quiet flag, never a removal |
 | `phish-link` | flag | a link shortener or throwaway domain together with claim, airdrop, verify or giveaway wording |
 | `invite-spam` | flag | an invite to another server from a member who joined less than `WATCH_NEW_MEMBER_DAYS` ago, unless the invite code is in `WATCH_ALLOW_INVITES` (put this server's own invite codes there) |
 | `mass-mention` | flag | 5 or more different people mentioned by a new member, 10 or more by anybody (a thank-you to five regulars is not spam), or `@everyone` / `@here` |
@@ -78,7 +78,7 @@ mentions a seed or a key, speaks to "you" and has a verb of asking in it that no
 answer the help desk's agent turns, and those machines choose the label. They never get the
 author's name or id, and never a recovery phrase or a key (the words of a phrase and the key
 formats are masked before anything is sent). The worst a model, or someone who talks it
-round, can do is make a message a quiet flag or miss one: it can never cause a removal.
+round, can do is make a message a flag (a `scam` verdict is severity high, which pings) or miss one: it can never cause a removal.
 
 - The model gets the message text (cut at 800 characters), the channel name and how many
   days ago the author joined.
@@ -89,6 +89,7 @@ round, can do is make a message a quiet flag or miss one: it can never cause a r
 - A label other than `fine` with confidence of at least `WATCH_MIN_CONFIDENCE` (0.7) is
   reported as a **flag**, never as a removal, with the rule id `model`. `scam` is severity
   `high`; the rest are `normal`.
+- A message that is only a **quiet flag** (the ask reads as a question, a quote, advice or code, or has only a weak cue) is shown to the model as well: if it says scam or worse, the report carries both reasons, is still only a flag, and is no longer quiet (severity high for a scam, so it pings). If the model is off, busy, or has already seen the text, the quiet flag stands.
 - Limits: `WATCH_MODEL_PER_MIN` (10 a minute), two at once, a queue of 20 (a message that
   would wait more than 90 seconds is dropped), and three questions about any one member in ten
   minutes. A busy, slow, refusing or unreadable model means "fine".
@@ -119,11 +120,12 @@ round, can do is make a message a quiet flag or miss one: it can never cause a r
 `confidence` is there for model reasons only; `joinedDays` is `null` when Discord does not
 say when the member joined. The snippet is cut by character (never half an emoji), with
 control characters and runs of whitespace turned into single spaces. **A recovery phrase or a
-key never leaves this process:** the snippet of a `seed-posted` report is one `x` for each word
-(so the API can still say how many), and in any other snippet the words of a phrase that
-the rules did not take for one (a typo in it) and the key formats are masked.
+key is masked before it leaves this process (best effort, and meant to over-mask):** the snippet of a `seed-posted` report is one `x` for each word
+(so the API can still say how many), and in any other snippet, and in what the model is sent, the words of a phrase
+that the rules did not take for one (a typo, a swapped word, a stretch of twelve words with eight on the list), the key formats and any 64 hex digits (a key or a
+transaction hash) are masked. A phrase deliberately spread thin enough would get past it: nothing here can promise more than a good effort.
 
-The API answers `200 { ok, handled: "removed" | "flagged" | "duplicate" | "skipped" }`, or
+The API answers `200 { ok, handled: "removed" | "flagged" | "duplicate" }`, or
 400 (invalid), 401 (wrong secret), 413 (too large), 429 (rate limited), 503 (the watcher is
 not ready on the API side). A network error or a 5xx is tried once more; a 4xx never is. The
 call times out after 8 seconds. A 400, 401, 429 or 503 is explained in the log (once a minute
@@ -153,7 +155,7 @@ a moment for the reports on their way.
 | `WATCH_IGNORE_CHANNELS` | comma separated channel ids to skip; `NUDGER_CHANNEL_ID`, `MOD_LOG_CHANNEL_ID` and `MOD_QUARANTINE_CHANNEL_ID` are skipped too |
 | `WATCH_NEW_MEMBER_DAYS` | how long a member counts as new for `invite-spam`, `mass-mention` and `shill` (default 7) |
 | `WATCH_ALLOW_INVITES` | comma separated invite codes that are fine to post |
-| `WATCH_ALLOW_HOSTS` | comma separated plain host names (`example.org`, no `https://`, no path) that are ours or that the community links to on purpose, so they are never called a lookalike of ours (a subdomain is covered too); add one when a legitimate link is being flagged |
+| `WATCH_ALLOW_HOSTS` | comma separated plain host names (`example.org`, no `https://`, no path) that are ours or that the community links to on purpose, so they are never called a lookalike of ours (a subdomain is covered too); add one when a legitimate link is being flagged. The name of a hosting platform itself (`onrender.com`, `github.io` ...) is refused, because it would let any page on it through: give the exact host |
 | `AGENT_SECRET` | the agent gateway's secret; without it, no model tier |
 | `AGENT_CHAT_URL` | default `https://tacit-helpdesk.onrender.com/agent/chat` |
 | `WATCH_MIN_CONFIDENCE` | 0 to 1, default 0.7 |
@@ -195,6 +197,7 @@ restart.
 ```
 node tests/mod-watch-rules.test.mjs      # the rules, the BIP39 list, redaction
 node tests/mod-watch-service.test.mjs    # the watcher, model tier, adapter and settings, against a fake API
+node tests/mod-watch-battery.test.mjs    # the cases of the second review: what must never be a removal request, and the scam wording and dodges that must
 ```
 
 Both run offline in a few seconds and are part of CI (`tools/run-js-suites.mjs`), with no

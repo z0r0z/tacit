@@ -290,9 +290,10 @@ const contractProblems = (b) => {
   const ruleIds = new Set(requests.flatMap((r) => r.body.reasons.map((x) => x.id)));
   ok('the reports for every kind of rule and for every model label are well formed: ids as strings, known rule ids, a model report is a flag with the id "model", labels the API keeps as they are, snippets within limits', requests.length === 12 && requests.every((r) => contractProblems(r.body).length === 0)
     && ['seed-ask', 'seed-posted', 'phish-typosquat', 'phish-link', 'invite-spam', 'dm-me-scam', 'shill', 'mass-mention', 'model'].every((id) => ruleIds.has(id)), { sent: requests.length, problems: requests.map((r) => contractProblems(r.body)).filter((p) => p.length), seen: [...ruleIds] });
-  const real = await import('../worker/src/moderation.js').then((m) => m.parseFlag, () => null);
-  ok(typeof real === 'function' ? 'the API\'s own parseFlag accepts every one of them, with every reason kept' : '(the API\'s own validator is not in this checkout yet: the contract above stands in for it)',
-    typeof real !== 'function' || requests.every((r) => { const out = real(r.body, { DISCORD_GUILD_ID: G }); return !out.error && out.flag.reasons.length === r.body.reasons.length; }));
+  const real = (await import('../worker/src/moderation.js')).parseFlag, env = { DISCORD_GUILD_ID: G };
+  ok('the API\'s own parseFlag accepts every one of them, with every reason kept', typeof real === 'function' && requests.every((r) => { const out = real(r.body, env); return !out.error && out.flag.reasons.length === r.body.reasons.length; }));
+  const probe = (id) => real({ ...requests[0].body, reasons: [{ id, label: 'x', source: id === 'model' ? 'model' : 'rule' }] }, env);
+  ok('and it knows every rule id the watcher can send, and refuses one that is made up (so the list in this test cannot drift from the API\'s)', API_RULES.every((id) => !probe(id).error) && !!probe('made-up').error, API_RULES.filter((id) => probe(id).error));
   ok('the model\'s words reach the API without a dot or a brace, so nothing it was talked into saying can become a link', requests.filter((r) => r.body.reasons[0].source === 'model').every((r) => !/[.{}:"!]/.test(r.body.reasons[0].label) && /^the model thinks this is/.test(r.body.reasons[0].label)), requests.filter((r) => r.body.reasons[0].source === 'model').map((r) => r.body.reasons[0].label)); }
 
 // ---- a recovery phrase never leaves this process
