@@ -1422,7 +1422,10 @@ function tcardForm() {
     if (!key) return html`${line}<button class="btn tcd-go" type="button" data-signin>Sign in to see your address</button>`;
     return html`${line}<div class="lbl"><label for="tcd-link-amt">Ask for</label><span>or leave it to them</span></div>
       <div class="amt"><input id="tcd-link-amt" inputmode="decimal" placeholder="Any amount" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
-      <div class="tcd-linkin"><input id="tcd-link-for" maxlength="80" placeholder="What for (optional)" aria-label="What it is for, optional: the payer sees it" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"><input id="tcd-link-name" placeholder="your name (.wei), optional" aria-label="A name of yours for the link, optional" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off"></div>
+      <div class="tcd-linkin">
+        <label class="tcd-opt" for="tcd-link-for"><span>What for<small>optional</small></span><input id="tcd-link-for" maxlength="80" placeholder="Dinner, rent, a gift" aria-label="What for, optional: the payer sees it" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"></label>
+        <label class="tcd-opt" for="tcd-link-name"><span>Your name<small>optional</small></span><input id="tcd-link-name" placeholder="you.wei" aria-label="Your name for the link, a .wei name, optional" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off"></label>
+      </div>
       <button class="btn tcd-go" type="button" id="tcd-req-go">Show the code to pay</button>
       <div id="tcd-linkrow"></div>
       ${navigator.share ? html`<button class="btn ghost tcd-go" type="button" id="tcd-share">Share your pay link</button>` : ''}
