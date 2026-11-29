@@ -311,7 +311,8 @@ export function parseFlag(b, env) {
   const seen = new Set(), reasons = [];
   for (const r of (Array.isArray(b.reasons) ? b.reasons : []).slice(0, 8)) {
     if (!r || typeof r !== 'object' || typeof r.id !== 'string' || !WATCH_RULES.includes(r.id) || !['rule', 'model'].includes(r.source) || seen.has(r.id)) continue;   // an unknown rule or a repeat is ignored, so the counters cannot grow without bound
-    seen.add(r.id); reasons.push({ id: r.id, label: plain(r.label, 80) || r.id, source: r.source, confidence: Number.isFinite(Number(r.confidence)) ? Math.max(0, Math.min(1, Number(r.confidence))) : null });
+    // (the model's own words are shown outside the code block, so a dot is taken out of them: nothing a stranger's message talked it into saying can turn into a link)
+    seen.add(r.id); reasons.push({ id: r.id, label: (r.source === 'model' ? plain(r.label, 80).replace(/\./g, ' ').replace(/\s+/g, ' ').trim() : plain(r.label, 80)) || r.id, source: r.source, confidence: Number.isFinite(Number(r.confidence)) ? Math.max(0, Math.min(1, Number(r.confidence))) : null });
   }
   if (!reasons.length) return { error: 'at least one known reason is needed' };
   let snippet = cleanText(b.snippet, 300).replace(/\s*\n+\s*/g, ' ');
@@ -338,7 +339,9 @@ export async function handleWatchFlag(env, body, fetchImpl = fetch) {
   const kv = env.REGISTRY_KV, ruleKey = flag.reasons.map((r) => r.id).sort().join('+');
   const kMsg = `mod:fm:${flag.message}:${ruleKey}`, kAuthor = `mod:fd:${flag.guild}:${flag.author.id}:${ruleKey}`, lock = `${flag.message}:${ruleKey}`;
   if (watching.has(lock) || (await kv.get(kMsg))) return { status: 200, body: { ok: true, handled: 'duplicate' } };   // an edited message, an overlapping event, a retry
-  const wantsAuto = flag.action === 'delete' && env.MOD_WATCH_AUTODELETE === '1' && flag.reasons.every((r) => r.source === 'rule' && AUTO_RULES.has(r.id));
+  // every reason is a fixed rule (a model verdict anywhere in a report makes it a notice) and at least one is on the short list: a scam that also trips a flag-class rule, a lookalike link with claim wording
+  // say, is removed like any other
+  const wantsAuto = flag.action === 'delete' && env.MOD_WATCH_AUTODELETE === '1' && flag.reasons.every((r) => r.source === 'rule') && flag.reasons.some((r) => AUTO_RULES.has(r.id));
   const earlier = await kv.get(kAuthor);   // the nonce of the notice made for this person and rule a few minutes ago, if any
   if (earlier && !wantsAuto) {
     // the same offence again (the same text in another channel): one notice. Its record learns the extra message, so Remove takes them all down.
