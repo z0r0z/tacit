@@ -116,7 +116,6 @@ export const PROVER_BOARD = Object.freeze({
   // A batch's first machine, once its turn has run out and the batch has gone on to the next, may still answer: its proof is taken while the batch is open, as any sound proof is
   // (0: refused, as before). PROVER_BOARD_TURN_LATE
   turnLate: 1,
-  restoreTurnsBefore: Date.UTC(2026, 10, 28, 20, 18),   // turns that began before this and ended with nothing recorded against the machine are set aside once
   // Community machines get first pick of public work: while one that proves a job's program is ready (asked lately, racing nothing else) or
   // is already racing the job, Tacit's own workers leave the job for this long after it was posted, then take it as before (a press keeps a
   // bound on its wait: Tacit's GPU still proves it if no community proof has come by then). Private work is never held.
@@ -716,7 +715,6 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
       await storage.putPending(pend);
       const open = [];
       for (const jid of pend) { const j = recs.get(jid); if (j && ['queued', 'claimed'].includes(j.status)) open.push(j); }
-      if (restoreDue) { try { await restoreTurns(open); } catch { /* the ask goes on */ } }
       if (fast) {
         const epoch = mem.epoch, looks = open.map(lookAt);
         let known = null;                                              // the drawn machine's record sets how long it is left alone with its block
@@ -858,27 +856,6 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const { tickets, byPlace } = drawTickets(ws, open, j, troubles);
     const won = drawWinner(j.id, tickets);
     return won == null ? null : byPlace.get(won)[0];
-  }
-
-  // A turn that began before `restoreTurnsBefore` and ended with no taken batch, no lapse and no refused proof was not the machine's doing: a machine whose
-  // only turns were of that kind has them set aside, once, and waits in the order the board first saw it (what it had is kept on its record as `restored`).
-  // A machine with a record, a lapse, a refused proof close to its turn, or a turn in progress or waiting on the relay's check is left as it is.
-  const restoreBefore = cfg.restoreTurnsBefore ?? PROVER_BOARD.restoreTurnsBefore;
-  let restoreDue = restoreBefore > 0;
-  async function restoreTurns(open) {
-    restoreDue = false;
-    const ws = await workers(), away = new Set();
-    for (const j of open) { for (const r of j.racers || []) away.add(r); for (const c of j.race || []) away.add(c.worker); }
-    const span = PROVER_BOARD.turnHardCapMs + PROVER_BOARD.leaseMs;
-    let changed = false;
-    for (const [name, w] of Object.entries(ws)) {
-      const at = w.lastTurnAt || 0;
-      if (!w.community || !(w.turns > 0) || w.batches > 0 || w.lapsed > 0 || w.restored || away.has(name) || !at || at >= restoreBefore) continue;
-      if (w.bad > 0 && !(w.lastBadAt < at || w.lastBadAt - at > span)) continue;   // a refusal of this turn's own proof, or one that cannot be placed
-      w.restored = { turns: w.turns, lastTurnAt: at };
-      w.turns = 0; delete w.lastTurnAt; changed = true;
-    }
-    if (changed) await storage.putWorkers(ws);
   }
 
   // Whose turn a batch is: of the machines that prove its program, asked for work in the last turnSeenMs, are proving nothing and have not

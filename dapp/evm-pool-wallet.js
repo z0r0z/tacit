@@ -225,8 +225,10 @@ export function openNotes(zk, keys, items) {
 export const PAYMENT_ATTEMPTS = 16;
 // With a post-quantum root the key behind it is the root's (keys.pq.eph), as tacit.wei has it: the view key comes from the key whose public half is in
 // the address, so one-time keys made from it would let whoever solves that key find every spend of this wallet.
+// A root kept for reading only (keys.pq.write false: see pq-keys.js) leaves them as they were.
+export const pqWrites = (keys) => (keys?.pq && keys.pq.write !== false ? keys.pq : null);
 export function paymentKey(keys, { chainId, nf, k, attempt = 0 }) {
-  const key = keys.pq?.eph ?? sha256(concatBytes(TAG_EPH, word(keys.v)));
+  const key = pqWrites(keys)?.eph ?? sha256(concatBytes(TAG_EPH, word(keys.v)));
   const msg = concatBytes(word(BigInt(chainId)), word(BigInt(nf)), Uint8Array.of(k), attempt ? Uint8Array.of(attempt) : new Uint8Array());
   const e = toBig(hmac(sha256, key, msg)) % N_SECP;
   if (!e) throw new Error('evm-pool-wallet: degenerate payment key');
@@ -500,8 +502,9 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   const boxKeys = (b) => (b.q ? pqRecv(b.i) : recvKeys(zk, keys.zkWallet, b.i));
   // The boxes this wallet gives out: with a root its own (as tacit.wei gives out once it has the words), else the classical ones; `classical` asks
   // for the classical box of an index even with a root (one given out before it, still watched).
-  const giveKeys = (i, classical = false) => (keys.pq && !classical ? pqRecv(i) : recvKeys(zk, keys.zkWallet, i));
-  const giveBox = (i, classical = false) => (keys.pq && !classical ? pqBoxOf(i) : boxOf(i));
+  // (a root kept for reading only gives out the classical ones, as before)
+  const giveKeys = (i, classical = false) => (pqWrites(keys) && !classical ? pqRecv(i) : recvKeys(zk, keys.zkWallet, i));
+  const giveBox = (i, classical = false) => (pqWrites(keys) && !classical ? pqBoxOf(i) : boxOf(i));
   const box = giveBox(RECEIVE_INDEX);
   const topicOf = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
   const confirmations = chain.confirmations ?? 12;
@@ -1201,7 +1204,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   // its key not here, or hybrid memos stopped, throws an error marked pqPlain, before anything is proved.
   const mineTo = (to) => to === self || (!!to?.V && to.V.equals(keys.V));
   function sealOuts(outs, eOf, plain = false) {
-    const on = chain.pqWrite ? chain.pqWrite() : true, pq = keys.pq;
+    const on = chain.pqWrite ? chain.pqWrite() : true, pq = pqWrites(keys);      // the sender's own forms only where it writes with its root
     if (!plain && outs.some((o) => o && !mineTo(o.to) && o.to.kemHash && (!o.to.ek || !o.to.encaps || !on))) throw Object.assign(new Error('This page cannot seal to their post-quantum key right now, so nothing was sent. It can still go unsealed: it reaches them, just not sealed against a future quantum computer.'), { pqPlain: true });
     const hyTo = on ? outs.find((o) => o && !mineTo(o.to) && o.to.ek && o.to.encaps)?.to : null;
     return outs.map((o, k) => {
@@ -1520,7 +1523,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
     async depositBox({ amount, fee, refund, deadline, nonce = BigInt(hex(globalThis.crypto.getRandomValues(new Uint8Array(16)))) }) {
       const a = BigInt(amount), f = BigInt(fee);
       if (a <= f) throw new Error('the deposit box must hold more than the relay\u2019s fee');
-      const n = keys.pq ? sealSelf(zk, { keys, value: a - f, asset }) : sealNote(zk, { to: self, value: a - f, asset });
+      const n = pqWrites(keys) ? sealSelf(zk, { keys, value: a - f, asset }) : sealNote(zk, { to: self, value: a - f, asset });
       const { intent, hint } = depositIntent(zk, { asset, amount: a, outputs: [{ v: n.v, npk: n.npk, rho: n.rho }], memo0: n.memo, refund, deadline, nonce });
       const box = depositBoxAddress(intent, chain.router);
       const str = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
@@ -1610,7 +1613,7 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       const mine = aheadDeposit = { amount: a, ready: false };
       mine.done = (async () => {
         await sync();
-        const tree = state().tree, sealed = [keys.pq ? sealSelf(zk, { keys, value: a, asset }) : sealNote(zk, { to: self, value: a, asset }), null];
+        const tree = state().tree, sealed = [pqWrites(keys) ? sealSelf(zk, { keys, value: a, asset }) : sealNote(zk, { to: self, value: a, asset }), null];
         const tx = await proveTx({ tree, inputs: [{ dummy: true }, { dummy: true }], sealed, extAmount: a, recipient: ZERO, relayer: ZERO, fee: 0n });
         mine.ready = true; mine.at = Date.now();
         return { tx, root: tree.root, size: tree.size };
