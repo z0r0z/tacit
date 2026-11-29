@@ -55,6 +55,7 @@ globalThis.fetch = (url, init = {}) => {
   return Promise.resolve(new Response(r.json === null ? null : JSON.stringify(r.json), { status: r.status }));
 };
 const reset = () => { calls.length = 0; answer = null; };
+const removalLog = () => of('POST', `/channels/${LOG}/messages`).find((c) => /Message removed/.test(c.body.content));
 const of = (m, prefix) => calls.filter((c) => c.method === m && c.path.startsWith(prefix));
 const reason = (c) => decodeURIComponent(c.headers['X-Audit-Log-Reason'] || '');
 
@@ -124,11 +125,11 @@ ok('if Discord refuses the kick, the moderator is told and nothing is logged as 
 reset();
 const rw = await removeCmd(TARGET);
 ok('removing a message deletes it, tells its author in a DM, and logs it', of('DELETE', `/channels/${CHAN}/messages/${MID}`).length === 1 && of('POST', '/users/@me/channels')[0]?.body.recipient_id === TARGET && of('POST', '/channels/dm-channel/messages')[0]?.body.content.includes('removed by the moderators') && /Removed the message by spammer and told them/.test(rw.data.content), rw);
-const rlog = of('POST', `/channels/${LOG}/messages`)[0];
+const rlog = removalLog();
 ok('the log has the author, the channel and the text, with the link defused and no ping, silently', rlog && rlog.body.flags === 4100 && rlog.body.content.includes('[link]') && !rlog.body.content.includes('scam.example') && !/@everyone/.test(rlog.body.content.replace('@​', '')) && rlog.body.content.includes(`<#${CHAN}>`) && rlog.body.allowed_mentions.parse.length === 0, rlog?.body.content);
 ok('the DM does not name the moderator and mentions nobody', !of('POST', '/channels/dm-channel/messages')[0].body.content.includes(MODU) && of('POST', '/channels/dm-channel/messages')[0].body.allowed_mentions.parse.length === 0);
 reset(); answer = (m, p) => (p === '/users/@me/channels' ? { status: 403, json: { code: 50007 } } : null); const rw2 = await removeCmd(TARGET);
-ok('if the author cannot be messaged the message is still removed, and the moderator is told', of('DELETE', '/channels/').length === 1 && /could not DM/.test(rw2.data.content) && /could not DM them/.test(of('POST', `/channels/${LOG}/messages`)[0].body.content));
+ok('if the author cannot be messaged the message is still removed, and the moderator is told', of('DELETE', '/channels/').length === 1 && /could not DM/.test(rw2.data.content) && /could not DM them/.test(removalLog()?.body.content || ''));
 reset(); answer = (m, p) => (m === 'DELETE' ? { status: 404, json: {} } : null); const rw3 = await removeCmd(TARGET);
 ok('if the message is already gone nobody is warned', /Not done/.test(rw3.data.content) && of('POST', '/users/@me/channels').length === 0);
 reset(); const rwr = [await removeCmd(BOT), await removeCmd(MODU), await removeCmd(TARGET, { user: MEMBER })];
@@ -136,7 +137,7 @@ ok('it will not remove a message by the bot or by the moderator themselves, nor 
 reset(); const rwm = await interact({ type: 2, id: '3', ...who(), data: { name: 'Remove and warn', type: 3, target_id: MID, resolved: { messages: { [MID]: { id: MID, channel_id: CHAN, content: 'x', author: { id: TARGET, username: 's' } } }, users: { [TARGET]: { id: TARGET, username: 's' } }, members: { [TARGET]: { roles: [ROLE], permissions: '0' } } } } });
 ok('nor for a message by a member of the moderator role', /moderation team/.test(rwm.data.content) && calls.length === 0);
 reset(); await removeCmd(TARGET, {}, '', { attachments: [{ id: '1' }, { id: '2' }] });
-ok('a message with only attachments is logged as such', /2 attachments, no text/.test(of('POST', `/channels/${LOG}/messages`)[0]?.body.content || ''));
+ok('a message with only attachments is logged as such', /2 attachments, no text/.test(removalLog()?.body.content || ''));
 
 // ---- tickets
 reset();
@@ -259,9 +260,75 @@ ok('with an archive category set, a closed ticket is moved there so the live cat
 reset(); const guildId = env.DISCORD_GUILD_ID; delete env.DISCORD_GUILD_ID; const noGuild = [await timeout(10), await click('ticket:open', { user: '600000000000000027' })]; env.DISCORD_GUILD_ID = guildId;
 ok('without DISCORD_GUILD_ID nothing is enabled (a moderator named by id would otherwise be a moderator in every server the bot is in)', /not enabled/.test(noGuild[0].data.content) && /only open in the community server/.test(noGuild[1].data.content) && calls.length === 0);
 
+// ---- the ladder: a removal offers a timeout, strikes count for 30 days, the third goes to the reviewers (a kick is still confirmed), and quarantine holds someone out while the moderators look
+const SK = '600000000000000031', logsMatching = (re) => of('POST', `/channels/${LOG}/messages`).filter((c) => re.test(c.body.content));
+const strikesCmd = (id, extra = [], o = {}) => slash('strikes', [{ name: 'member', type: 6, value: id }, ...extra], { resolved: resolvedFor(id, { name: 'spammer' }), ...o });
+reset(); const rm1 = await removeCmd(SK); const btns = rm1.data.components?.[0]?.components || [];
+ok('a removal counts a strike and offers Timeout 1 h / 24 h / 7 d / No timeout, privately to the moderator; nothing is timed out yet', /Strike 1 of 3/.test(rm1.data.content) && rm1.data.flags === 64 && btns.map((b) => b.label).join() === 'Timeout 1 h,Timeout 24 h,Timeout 7 d,No timeout' && of('PATCH', '/').length === 0, rm1.data);
+reset(); ok('another moderator cannot choose, nor a stranger, and nothing is called', /Only the moderator who removed/.test((await click(btns[1].custom_id, { user: ROLEMOD, roles: [ROLE] })).data.content) && /Only the moderator who removed/.test((await click(btns[1].custom_id, { user: MEMBER })).data.content) && calls.length === 0);
+const to24 = await click(btns[1].custom_id); const pt = of('PATCH', `/guilds/${G}/members/${SK}`)[0];
+ok('choosing 24 h times the person out for 24 hours, logs it as part of the same offence, and the buttons go', pt && Math.abs(Date.parse(pt.body.communication_disabled_until) - Date.now() - 86400000) < 5000 && /Timed out spammer for 24 hours/.test(to24.data.content) && to24.data.components.length === 0 && logsMatching(/after a removed message/).length === 1);
+ok('that did not add a second strike (a removal and its timeout are one offence)', /has 1 strike /.test((await strikesCmd(SK)).data.content));
+reset(); ok('and the choice is spent: pressing it again does nothing', /expired/.test((await click(btns[1].custom_id)).data.content) && calls.length === 0);
+reset(); const rm2 = await removeCmd(SK); const none = await click(rm2.data.components[0].components[3].custom_id);
+ok('No timeout leaves it at the removal and the warning', /Left it at the removal/.test(none.data.content) && of('PATCH', '/').length === 0 && /Strike 2 of 3/.test(rm2.data.content));
+reset(); const rm3 = await removeCmd(SK); const notice = logsMatching(/Review for a kick/)[0];
+ok('the third strike asks the reviewers: a notice in the mod-log that is NOT silent, pings only the reviewers, and carries a Review kick button', /Strike 3 of 3/.test(rm3.data.content) && /asked to look at a kick/.test(rm3.data.content) && notice && notice.body.flags === 4 && notice.body.allowed_mentions.parse.length === 0 && notice.body.allowed_mentions.users.join() === MODU && notice.body.content.includes(`<@${MODU}>`) && notice.body.components[0].components[0].label === 'Review kick', notice?.body);
+const rk = notice.body.components[0].components[0].custom_id; reset();
+ok('only a reviewer can press Review kick (a moderator by role cannot, a stranger cannot), and nothing is called', /Only the reviewers/.test((await click(rk, { user: ROLEMOD, roles: [ROLE] })).data.content) && /Only the moderators/.test((await click(rk, { user: MEMBER })).data.content) && calls.length === 0);
+const askKick = await click(rk, { user: MODU });
+ok('the reviewer pressing it gets the ordinary kick confirmation (Kick / Cancel), and nobody is kicked yet', /Kick \*\*spammer\*\*/.test(askKick.data.content) && askKick.data.components[0].components.map((b) => b.label).join() === 'Kick,Cancel' && of('DELETE', '/').length === 0);
+const doneKick = await click(askKick.data.components[0].components[0].custom_id, { user: MODU });
+ok('and confirming it kicks, with the reason, through the same checks', /Kicked spammer/.test(doneKick.data.content) && of('DELETE', `/guilds/${G}/members/${SK}`).length === 1);
+// strikes age out after 30 days
+const S2 = '600000000000000032'; await env.REGISTRY_KV.put(`mod:s:${G}:${S2}`, JSON.stringify([Date.now() - 31 * 86400000, Date.now() - 40 * 86400000]));
+ok('strikes older than 30 days do not count', /no strikes/.test((await strikesCmd(S2)).data.content));
+reset(); const afterAge = await removeCmd(S2); ok('so the next removal is strike 1', /Strike 1 of 3/.test(afterAge.data.content));
+// /timeout counts a strike, lifting one does not
+const S3 = '600000000000000033'; reset();
+const tt = await timeout(10, { resolved: resolvedFor(S3, { name: 'raider' }) }, S3), lift = await timeout(0, { resolved: resolvedFor(S3, { name: 'raider' }) }, S3);
+ok('/timeout counts a strike; lifting a timeout does not', /Strike 1 of 3/.test(tt.data.content) && !/Strike/.test(lift.data.content) && /has 1 strike /.test((await strikesCmd(S3)).data.content));
+ok('/strikes shows when they were, and clear removes them', /<t:\d+:R>/.test((await strikesCmd(S3)).data.content) && /Cleared 1 strike /.test((await strikesCmd(S3, [{ name: 'clear', type: 5, value: true }])).data.content) && /no strikes/.test((await strikesCmd(S3)).data.content));
+// the limit with nowhere to send the notice
+env.MOD_LOG_CHANNEL_ID = ''; env.MOD_STRIKES_FOR_REVIEW = '1'; const S4 = '600000000000000034'; reset(); const nolog2 = await removeCmd(S4); env.MOD_LOG_CHANNEL_ID = LOG; delete env.MOD_STRIKES_FOR_REVIEW;
+ok('if the limit is reached with no mod-log channel the moderator is told nobody could be notified', /nobody could be notified \(MOD_LOG_CHANNEL_ID is not set\)/.test(nolog2.data.content));
+
+// ---- jail
+const QROLE = '800000000000000050', QCH = '300000000000000050', R1 = '800000000000000061', R2 = '800000000000000062', MANAGED = '800000000000000063', Q1 = '600000000000000041';
+const quarantine = (target = Q1, o = {}) => slash('jail', [{ name: 'member', type: 6, value: target }, { name: 'reason', type: 3, value: 'pumping a token in chat https://evil.example' }], { resolved: resolvedFor(target, { name: 'pumper' }), ...o });
+const release = (target = Q1, o = {}) => slash('unjail', [{ name: 'member', type: 6, value: target }], { resolved: resolvedFor(target, { name: 'pumper' }), ...o });
+let memberRoles = [R1, R2, MANAGED], roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0' }, { id: R2, permissions: '0' }, { id: MANAGED, permissions: '0', managed: true }, { id: QROLE, permissions: '0' }];
+const stage = (m, p) => (m === 'GET' && /\/members\/\d+$/.test(p) ? { status: 200, json: { user: { id: p.split('/').pop() }, roles: memberRoles } } : (m === 'GET' && /\/roles$/.test(p) ? { status: 200, json: roleList } : null));
+reset(); answer = stage; ok('jail says it is not set up until it has a role', /not set up yet/.test((await quarantine()).data.content) && calls.length === 0);
+env.MOD_QUARANTINE_ROLE_ID = QROLE; env.MOD_QUARANTINE_CHANNEL_ID = QCH;
+reset(); answer = stage; const q = await quarantine(); const qp = of('PATCH', `/guilds/${G}/members/${Q1}`)[0];
+ok('jail takes the person\'s roles off and puts only the quarantine role (and any role Discord manages, such as a booster role) on', /pumper is jailed/.test(q.data.content) && qp && JSON.stringify(qp.body.roles) === JSON.stringify([QROLE, MANAGED]) && /jailed by mod01/.test(reason(qp)) && !reason(qp).includes('evil.example'), qp?.body);
+ok('their roles are kept for later, the person is told in the quarantine channel, and the reviewers are pinged with Unjail and Review kick', JSON.parse(await env.REGISTRY_KV.get(`mod:q:${G}:${Q1}`)).roles.join() === `${R1},${R2}` && of('POST', `/channels/${QCH}/messages`)[0]?.body.content.includes(`<@${Q1}>`) && logsMatching(/\*\*Jailed\*\*/)[0]?.body.components[0].components.map((b) => b.label).join() === 'Unjail,Review kick' && logsMatching(/\*\*Jailed\*\*/)[0].body.flags === 4);
+reset(); answer = stage; ok('a second jailing of the same person is refused', /already jailed/.test((await quarantine()).data.content) && of('PATCH', '/').length === 0);
+// release: what they were given meanwhile stays, a role that no longer exists is dropped
+memberRoles = [QROLE, MANAGED, '800000000000000064']; roleList = roleList.filter((r) => r.id !== R2).concat([{ id: '800000000000000064', permissions: '0' }]);
+reset(); answer = stage; const rel = await release(); const rp = of('PATCH', `/guilds/${G}/members/${Q1}`)[0];
+ok('/unjail puts the roles back (keeping the one they were given meanwhile, dropping the one that no longer exists) and takes the quarantine role off', /Unjailed pumper/.test(rel.data.content) && rp && [...rp.body.roles].sort().join() === [MANAGED, '800000000000000064', R1].sort().join() && !rp.body.roles.includes(QROLE) && (await env.REGISTRY_KV.get(`mod:q:${G}:${Q1}`)) === null && logsMatching(/Unjailed/).length === 1, rp?.body);
+reset(); answer = stage; ok('unjailing someone who is not jailed says so', /not jailed/.test((await release()).data.content));
+// the notice's Release button
+memberRoles = [R1]; roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0' }, { id: QROLE, permissions: '0' }]; reset(); answer = stage; await quarantine();
+const relBtn = logsMatching(/\*\*Jailed\*\*/)[0].body.components[0].components[0].custom_id; memberRoles = [QROLE]; reset(); answer = stage;
+ok('a stranger cannot press Unjail; a moderator can, and it lets the person out', /Only the moderators/.test((await click(relBtn, { user: MEMBER })).data.content) && /Unjailed pumper/.test((await click(relBtn, { user: ROLEMOD, roles: [ROLE] })).data.content) && of('PATCH', '/').length === 1);
+// refusals
+reset(); answer = stage; const refusedQ = [await quarantine(MODU, { resolved: resolvedFor(MODU) }), await quarantine(TARGET, { resolved: resolvedFor(TARGET, { roles: [ROLE] }) }), await quarantine(ADMIN_T, { resolved: resolvedFor(ADMIN_T, { perms: '8' }) })];
+ok('it will not jail yourself, a moderator or an administrator, and calls nothing', refusedQ.every((r) => /yourself|moderation team|moderator or administrator/.test(r.data.content)) && calls.length === 0);
+memberRoles = ['800000000000000099']; roleList = [{ id: G, permissions: '0' }, { id: '800000000000000099', permissions: '8' }]; reset(); answer = stage; const q2 = await quarantine('600000000000000042', { resolved: resolvedFor('600000000000000042') });
+ok('nor someone whose roles add up to administrator (looked at again as Discord has them now)', /moderator or administrator permissions/.test(q2.data.content) && of('PATCH', '/').length === 0);
+memberRoles = [R1]; roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0' }]; const Q3 = '600000000000000043'; reset(); answer = (m, p) => (m === 'PATCH' ? { status: 403, json: {} } : stage(m, p));
+const q3 = await quarantine(Q3, { resolved: resolvedFor(Q3) });
+ok('if Discord refuses, nothing is remembered and the moderator is told', /Not done\. Discord refused/.test(q3.data.content) && (await env.REGISTRY_KV.get(`mod:q:${G}:${Q3}`)) === null);
+reset(); answer = (m, p) => (m === 'GET' && /\/members\/\d+$/.test(p) ? { status: 404, json: {} } : stage(m, p)); const Q4 = '600000000000000044';
+ok('someone who has left the server is reported as such', /not in this server/.test((await quarantine(Q4, { resolved: resolvedFor(Q4) })).data.content) && of('PATCH', '/').length === 0);
+delete env.MOD_QUARANTINE_ROLE_ID; delete env.MOD_QUARANTINE_CHANNEL_ID; reset();
+
 // ---- the commands are registered, with the Discord limits respected
 const bot = readFileSync(new URL('../discord/bot.js', import.meta.url), 'utf8');
-ok('discord/bot.js registers the four moderation commands with their permission gates (Moderate Members, Kick Members, Manage Messages, Manage Channels)', ['name: \'timeout\'', 'name: \'kick\'', 'name: \'Remove and warn\'', 'name: \'ticket-panel\''].every((s) => bot.includes(s)) && ['1n << 40n', '1n << 1n', '1n << 13n', '1n << 4n'].every((s) => bot.includes(s)));
+ok('discord/bot.js registers the four moderation commands with their permission gates (Moderate Members, Kick Members, Manage Messages, Manage Channels)', ['name: \'timeout\'', 'name: \'kick\'', 'name: \'Remove and warn\'', 'name: \'ticket-panel\'', 'name: \'strikes\'', 'name: \'jail\'', 'name: \'unjail\''].every((s) => bot.includes(s)) && ['1n << 40n', '1n << 1n', '1n << 13n', '1n << 4n', '1n << 28n'].every((s) => bot.includes(s)));
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
