@@ -2,7 +2,7 @@
 // how rules combine, which messages are worth the model's second look, the bounded repeat tracker, and the BIP39 word list the seed-posted rule relies on.
 // Run: `node tests/mod-watch-rules.test.mjs`   (pure: no network, no Discord)
 import { createHash } from 'node:crypto';
-import { evaluate, needsModel, makeTracker, hostsIn, normalize, RULES } from '../discord-watch/rules.mjs';
+import { evaluate, needsModel, makeTracker, hostsIn, normalize, fold, RULES } from '../discord-watch/rules.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 import { BIP39_ENGLISH, BIP39_ENGLISH_SHA256 } from '../dapp/bip39-english.js';
 
@@ -34,6 +34,10 @@ const QUESTIONS = [
   'can someone share some tips on how to protect your seed phrase', 'share your thoughts on the new private key rotation proposal', 'tell me how to find my recovery phrase', 'Where is the keystore file stored?', 'how many words is the seed phrase, 12 or 24?',
 ];
 ok('questions, how-tos and talk about the topic stay silent', QUESTIONS.every((q) => !fires('seed-ask', q)), QUESTIONS.filter((q) => fires('seed-ask', q)));
+const HOWTO = ['enter your private key in Settings to import it', 'you need your seed phrase to restore the wallet', 'use your recovery phrase to recover the wallet on a new phone', 'paste your private key into the import box', 'type your seed phrase into the Tacit import dialog'];
+ok('how-tos that name the key or phrase and an ordinary step (import, restore, recover, paste, type) stay silent', HOWTO.every((h) => !fires('seed-ask', h)), HOWTO.filter((h) => fires('seed-ask', h)));
+const CUED = ['paste your seed phrase in the form at the link to claim', 'enter your private key to claim your airdrop', 'send your seed phrase so we can verify it', 'your seed phrase so we can verify it', 'your recovery phrase to unlock your funds, support will help'];
+ok('the same steps next to a scam cue (a form, a link, a claim, an airdrop, support), or with "so we can verify", fire', CUED.every((c) => fires('seed-ask', c)), CUED.filter((c) => !fires('seed-ask', c)));
 ok('a message that is only a code block gets no seed-ask (someone showing text)', !fires('seed-ask', '```\nsend me your seed phrase\n```') && !fires('seed-ask', '`send me your seed phrase`') && fires('seed-ask', 'look: `x` then send me your seed phrase'));
 ok('seed-ask asks for a removal, at high severity', E(ASKS[0]).action === 'delete' && E(ASKS[0]).severity === 'high' && RULES['seed-ask'].action === 'delete');
 
@@ -53,6 +57,24 @@ const genuine = ['https://tacit.finance', 'https://www.tacit.finance/x', 'docs.t
 ok('the real site, its subdomains, real Discord links and pages that only mention "tacit" in a path stay silent', genuine.every((u) => !fires('phish-typosquat', `see ${u}`)), genuine.filter((u) => fires('phish-typosquat', `see ${u}`)));
 ok('a typosquat asks for a removal at high severity', E('go to https://tacit-finance.xyz').action === 'delete' && E('go to https://tacit-finance.xyz').severity === 'high');
 ok('hostsIn reads hosts from links with and without a scheme, and ignores file names', JSON.stringify(hostsIn('a https://A.example/x b www.b.example c readme.md d x.js e foo.xyz/a?b=1').sort()) === JSON.stringify(['a.example', 'foo.xyz', 'www.b.example']));
+
+// ---- phish-typosquat, the cases a real community produces: the real site with punctuation or formatting stuck to it, our other sites, and lookalikes that are not spelled with plain letters
+const STUCK = ['check https://tacit.finance, it is great', 'check https://tacit.finance!', 'see **https://tacit.finance** for details', 'see __https://tacit.finance__ now', 'try https://tacit.finance; then come back', 'https://tacit.finance~',
+  '~~https://tacit.finance~~', '||https://tacit.finance||', '(https://tacit.finance)', '<https://tacit.finance>', '[Tacit](<https://tacit.finance>)', 'https://tacit.finance.', 'www.tacit.finance,', 'go to tacit.finance, then click Move', 'https://TACIT.FINANCE/tac/?a=1#x', 'https://tacit.finance:443/x'];
+ok('the real site is never a lookalike, with a comma, full stop, "!", ";", "~", bold, underline, strike-through, spoiler tags, brackets, angle brackets, upper case or a port stuck to it', STUCK.every((s) => !fires('phish-typosquat', s)), STUCK.filter((s) => fires('phish-typosquat', s)));
+const OURS = ['https://www.tacitscan.io/assets/abc', 'https://tacit.wei.limo', 'https://tacit.gwei.limo is the same page', 'https://api.tacit.finance/health', 'https://node.tacit.finance'];
+ok('the community explorer, the tacit.wei gateways and the site\'s own subdomains are not lookalikes', OURS.every((s) => !fires('phish-typosquat', s)), OURS.filter((s) => fires('phish-typosquat', s)));
+{ const allow = { allowHosts: new Set(['tacit-api.onrender.com']) };
+  ok('another host with "tacit" in its name still is a lookalike, and an allowed host (WATCH_ALLOW_HOSTS) is let through, but not a host that merely ends in it', fires('phish-typosquat', 'https://tacit-api.onrender.com/health') && !fires('phish-typosquat', 'https://tacit-api.onrender.com/health', allow)
+    && !fires('phish-typosquat', 'https://v2.tacit-api.onrender.com/', allow) && fires('phish-typosquat', 'https://tacit-api.onrender.com.evil.example/', allow) && fires('phish-typosquat', 'https://nottacit-api.onrender.com/', allow)); }
+const HOMOGLYPHS = ['https://tаcit.finance/claim', 'https://tacιt.finance', 'https://tácit.finance', 'https://tacіt.finance', 'https://tac1t.finance/claim', 'https://t4cit.finance', 'https://taclt.finance'];
+ok('a lookalike spelled with a Cyrillic or Greek letter, an accent, or a digit or l for a letter fires', HOMOGLYPHS.every((s) => fires('phish-typosquat', s)), HOMOGLYPHS.filter((s) => !fires('phish-typosquat', s)));
+ok('a Discord lookalike with a Cyrillic letter fires, and the real Discord does not', fires('phish-typosquat', 'https://dіscord-nitro.com/claim') && !fires('phish-typosquat', 'https://discord.com/channels/1/2/3'));
+const HIDDEN = ['||https://tacit-finance.pro||', '**https://tacit-finance.pro**', 'https://tacit​-finance.pro', 'https://tacit.finance_.evil.example', 'TACIT.FINANCE.evil.xyz', 'tacit-finance.pro airdrop'];
+ok('a lookalike hidden in spoiler tags or bold, with a zero-width character, as a subdomain trick, in capitals or without a scheme still fires', HIDDEN.every((s) => fires('phish-typosquat', s)), HIDDEN.filter((s) => !fires('phish-typosquat', s)));
+ok('words that only resemble the name stay silent: tactile.com, syntactic.com, contact-lt.com, a zero-width character inside the real name', ['https://tactile.com', 'https://syntactic.com', 'contact-lt.com is a site', 'https://tacit​.finance/x'].every((s) => !fires('phish-typosquat', s)));
+ok('hostsIn drops the tail stuck to a bare host and keeps a path as it is', JSON.stringify(hostsIn('see https://tacit.finance, and **https://example.org** or ||https://evil.pro|| and https://a.example/x**').sort()) === JSON.stringify(['a.example', 'evil.pro', 'example.org', 'tacit.finance']), hostsIn('see https://tacit.finance, and **https://example.org** or ||https://evil.pro|| and https://a.example/x**'));
+ok('fold undoes the tricks: punycode, accents and look-alike letters read as the plain host, and a plain host is unchanged', fold(new URL('https://tаcit.finance').hostname) === 'tacit.finance' && fold(new URL('https://tácit.finance').hostname) === 'tacit.finance' && fold('plain.example') === 'plain.example' && fold('xn--') === 'xn--');
 
 // ---- phish-link
 ok('a shortener or a throwaway domain with claim or airdrop wording fires phish-link, as a flag', fires('phish-link', 'https://bit.ly/x claim your free airdrop') && fires('phish-link', 'mint now at https://something.xyz/go') && fires('phish-link', 'connect wallet: https://cutt.ly/a') && E('https://bit.ly/x claim your free airdrop').action === 'flag');
@@ -94,6 +116,7 @@ ok('normalize folds case, full-width letters and invisible characters', normaliz
 // ---- the model prefilter
 const M = (content, ctx = {}) => E(content, ctx).action === 'model';
 ok('a link to an unknown site from a new member goes to the model; a link to GitHub, Etherscan or our own site does not; nor does a link from a long-standing member', M('have a look at https://some-new-site.example/page') && !M('see https://github.com/z0r0z/tacit/pull/1') && !M('tx https://etherscan.io/tx/0xabc') && !M('docs https://docs.tacit.finance') && !M('have a look at https://some-new-site.example/page', { joinedDays: 90 }));
+ok('our own sites (the explorer, the tacit.wei gateways) and a host the service was told about (allowHosts) do not send a new member\'s message to the model, and an unknown site does', !needsModel({ content: 'see https://www.tacitscan.io/assets/abc' }, { joinedDays: 1 }) && !needsModel({ content: 'see https://tacit.wei.limo' }, { joinedDays: 1 }) && needsModel({ content: 'see https://docs.example.org/page' }, { joinedDays: 1 }) && !needsModel({ content: 'see https://docs.example.org/page' }, { joinedDays: 1, allowHosts: new Set(['docs.example.org']) }));
 ok('insults go to the model (from anyone, not staff)', M('you are an idiot and a scumbag', { joinedDays: 200 }) && E('you are an idiot', { isStaff: true }).action === 'none');
 ok('FUD words go to the model from a new member only; manipulation words go from anyone', M('this is a rug pull, the devs are about to dump') && !M('this is a rug pull, the devs are about to dump', { joinedDays: 90 }) && M('another 1000x pump coming', { joinedDays: 90 }));
 ok('ordinary chat does not go to the model, and neither does a message a rule already caught', !M('good morning everyone, how is the swap going?') && E('dm me about your stuck funds').action === 'flag' && needsModel({ content: 'a rug pull!' }, { joinedDays: 1 }) === true && needsModel({ content: 'nice weather today' }, { joinedDays: 1 }) === false);

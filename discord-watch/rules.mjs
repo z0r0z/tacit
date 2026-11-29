@@ -8,6 +8,7 @@
 //
 // A rule that is too eager costs a moderator a click, never more: so a doubtful pattern is only ever flagged, and the three delete-class rules are written to stay silent on warnings
 // ("never share your seed phrase"), questions ("how do I import my seed phrase") and ordinary writing.
+import { domainToUnicode } from 'node:url';
 import { BIP39_WORDS } from './bip39.mjs';
 
 const WORDSET = new Set(BIP39_WORDS);
@@ -31,20 +32,42 @@ export const normalize = (s) => String(s ?? '').normalize('NFKC').replace(/[​-
 // ---- links ---------------------------------------------------------------------------------------------------------------------------------------------------
 const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"'`)\]]+/gi;
 // a bare domain (no scheme) is only believed when it ends in a real-looking top-level domain, so "readme.md" and "x.js" are not links
-const BARE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}(?:com|net|org|io|xyz|top|click|live|site|icu|cfd|app|finance|fi|info|link|online|store|shop|club|vip|gift|gg|ly|cc|ru|cn|tk|ml|ga|cf|gq|pw|ws|dev|cloud|wtf|fun|sbs|bond|today|world|lol|run|zip|eth|sol|page|work|space|tech|network|website|digital|exchange|capital|money|cash|group|ink|moe)\b(?::\d+)?(?:\/[^\s<>"'`)\]]*)?/gi;
+const BARE_RE = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,8}(?:com|net|org|io|xyz|top|click|live|site|icu|cfd|app|finance|fi|info|link|online|store|shop|club|vip|gift|gg|ly|cc|ru|cn|tk|ml|ga|cf|gq|pw|ws|dev|cloud|wtf|fun|sbs|bond|today|world|lol|run|zip|eth|sol|page|work|space|tech|network|website|digital|exchange|capital|money|cash|group|ink|moe|pro|co|me|ai|one|biz|art|fyi|buzz|quest|best|win|bid|loan|rest|cam|date|review|trade|party)\b(?::\d+)?(?:\/[^\s<>"'`)\]]*)?/gi;
 
 // The most text any rule looks at. Discord's own limit is 2000 characters (4000 with Nitro), so a real message is never cut; a longer string is somebody testing the patterns.
 const MAX_TEXT = 4000;
 
+// Discord shows a link without the formatting or the punctuation stuck to it: "see https://tacit.finance, then", "**https://tacit.finance**", "||https://example.xyz||" all point at the bare site.
+// Only a link that is nothing but a host can have such a tail (once there is a path, the host is already over), so only then is the tail cut.
+const TAIL = /[.,;:!?*_~|^'"`)\]}>]+$/;
+const cleanLink = (raw) => {
+  const lead = /^(?:https?:\/\/)?/i.exec(raw)[0], rest = raw.slice(lead.length);
+  return rest.search(/[/?#]/) === -1 ? lead + rest.replace(TAIL, '') : raw;
+};
+
 export function hostsIn(text) {
-  const hosts = new Set(), s = String(text ?? '').slice(0, MAX_TEXT).normalize('NFKC');
+  const hosts = new Set(), s = normalize(String(text ?? '').slice(0, MAX_TEXT));
   for (const m of s.matchAll(URL_RE)) {
-    try { const h = new URL(m[0].toLowerCase().startsWith('www.') ? `https://${m[0]}` : m[0]).hostname.toLowerCase().replace(/\.$/, ''); if (h) hosts.add(h); } catch { /* not a URL */ }
+    const link = cleanLink(m[0]);
+    try { const h = new URL(link.startsWith('www.') ? `https://${link}` : link).hostname.toLowerCase().replace(/\.$/, ''); if (h) hosts.add(h); } catch { /* not a URL */ }
   }
-  for (const m of s.matchAll(BARE_RE)) { const h = m[0].toLowerCase().split(/[/:]/)[0].replace(/\.$/, ''); if (h) hosts.add(h); }
+  for (const m of s.matchAll(BARE_RE)) { const h = m[0].split(/[/:]/)[0].replace(/\.$/, ''); if (h) hosts.add(h); }
   return [...hosts];
 }
 const isHost = (host, domain) => host === domain || host.endsWith(`.${domain}`);
+
+// The sites that are ours or that the community links to on purpose. Any other host with "tacit" in its name is somebody imitating us. WATCH_ALLOW_HOSTS adds to this list without a code change.
+const OUR_HOSTS = ['tacit.finance', 'tacitscan.io', 'tacit.wei.limo', 'tacit.gwei.limo'];
+// Letters from other alphabets that pass for a Latin one (Cyrillic and Greek mostly): a lookalike site is spelled with them, and its host reaches us as punycode (xn--...).
+const CONFUSABLE = { 'а': 'a', 'с': 'c', 'е': 'e', 'і': 'i', 'ј': 'j', 'о': 'o', 'р': 'p', 'ѕ': 's', 'ԁ': 'd', 'х': 'x', 'у': 'y', 'ӏ': 'l',
+  'ο': 'o', 'ν': 'v', 'ι': 'i', 'α': 'a', 'ρ': 'p', 'τ': 't', 'κ': 'k', 'ı': 'i', 'ɑ': 'a', 'ɡ': 'g', 'ᴄ': 'c', 'ᴛ': 't', 'ɪ': 'i' };
+// How a host reads once the tricks are undone: punycode decoded, accents dropped, look-alike letters replaced by the Latin ones.
+export const fold = (host) => {
+  let u = String(host ?? ''); try { u = domainToUnicode(u) || u; } catch { /* keep as is */ }
+  return Array.from(u.normalize('NFD').replace(/\p{M}/gu, '')).map((c) => CONFUSABLE[c] ?? c).join('');
+};
+// "tacit" as it is imitated: tac1t, t4cit, taclt (digits and an l standing in for letters)
+const TACIT_LIKE = /t[a4]c[i1l]t/;
 const OFFICIAL_DISCORD = ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.gift', 'discord.media', 'discord.new', 'discord.dev', 'discord.design', 'discordstatus.com'];
 const DISCORD_FAKE = /discord[-.]?gifts?|dlscord|discorcl|discord[-.]?nitro|discrod|disc0rd|dicsord|discord[-.]?(?:airdrop|promo|drop|free)/;
 const SHORTENERS = ['bit.ly', 'tinyurl.com', 'cutt.ly', 'rb.gy', 'is.gd', 'shorturl.at'];
@@ -55,9 +78,9 @@ const INVITE_RE = /(?:discord\.gg|discord(?:app)?\.com\/invite)\/([a-z0-9-]{2,32
 // ---- seed phrases and keys -----------------------------------------------------------------------------------------------------------------------------------
 const SECRET = String.raw`(?:seed[\s-]*phrases?|recovery[\s-]*phrases?|secret[\s-]*(?:recovery[\s-]*)?phrases?|private[\s-]*keys?|mnemonics?|key[\s-]?stores?|(?:12|24|twelve|twenty[\s-]*four)[\s-]*words?|recovery[\s-]*words?|seed[\s-]*words?)`;
 // verbs that, aimed at someone's secret, are a request on their own
-const ASK_A = String.raw`(?:send(?:ing)?|shar(?:e|ing)|giv(?:e|ing)|dm(?:ming)?|show(?:ing)?|provid(?:e|ing)|submit(?:ting)?|past(?:e|ing)|tell(?:ing)?|verif(?:y|ying)|validat(?:e|ing)|sync(?:ing)?)`;
-// verbs that are ordinary in a how-to ("enter your private key in Settings"): a request only next to a scam cue
-const ASK_B = String.raw`(?:enter(?:ing)?|import(?:ing)?|typ(?:e|ing))`;
+const ASK_A = String.raw`(?:send(?:ing)?|shar(?:e|ing)|giv(?:e|ing)|dm(?:ming)?|show(?:ing)?|provid(?:e|ing)|submit(?:ting)?|tell(?:ing)?|verif(?:y|ying)|validat(?:e|ing)|sync(?:ing)?)`;
+// verbs that are ordinary in a how-to ("enter your private key in Settings", "paste your seed phrase into the import box"): a request only next to a scam cue
+const ASK_B = String.raw`(?:enter(?:ing)?|import(?:ing)?|typ(?:e|ing)|past(?:e|ing))`;
 const ME_US = String.raw`(?:me|us|support|admin|the (?:team|admin|mod|support))`;
 const YOUR = String.raw`(?:your|ur|ya)`;
 // between the verb and the secret, a question or a lesson ("how to", "my", "tips", "protect") means nobody is being asked for anything
@@ -67,7 +90,10 @@ const FORMS_A = [
   new RegExp(String.raw`\b${ASK_A}\b${PLAIN}{0,60}?\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b`, 'g'),             // "share your seed phrase", "verify your 12 word recovery phrase"
 ];
 const FORM_B = new RegExp(String.raw`\b${ASK_B}\b${PLAIN}{0,60}?\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b`, 'g');
-const FORM_NOUN_THEN = new RegExp(String.raw`\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b[\s\S]{0,60}?\b(?:to|so (?:we|i) can|and (?:we|i) will)\s+(?:verif(?:y|ication)|validat(?:e|ion)|sync(?:hroni[sz]e)?|import|claim|unlock|restore|recover|resolve|fix|rectify)`, 'g');
+// "your seed phrase so we can verify it": "we" is the support impersonator, a request on its own. "your seed phrase to import it" is as often a how-to ("you need your recovery phrase to restore the wallet"), so it counts only next to a scam cue.
+const THEN_VERBS = String.raw`(?:verif(?:y|ication)|validat(?:e|ion)|sync(?:hroni[sz]e)?|import|claim|unlock|restore|recover|resolve|fix|rectify)`;
+const FORM_NOUN_WE = new RegExp(String.raw`\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b[\s\S]{0,60}?\b(?:so (?:we|i) can|and (?:we|i) will)\s+${THEN_VERBS}`, 'g');
+const FORM_NOUN_TO = new RegExp(String.raw`\b${YOUR}\b[\s\S]{0,12}?\b${SECRET}\b[\s\S]{0,60}?\bto\s+${THEN_VERBS}`, 'g');
 const SCAM_CUE = /\b(?:support|admin|mod(?:erator)?s?|team|agent|claim|airdrop|unlock|synchroni[sz]e|rectif(?:y|ication)|resolve|fix|dm|link|click|website|site|portal|bot|form|migrat(?:e|ion)|verification|validation)\b/;
 // the usual warnings must stay silent, whatever else the message says
 const WARNING = /(?:never|don'?t|dont|do not),?\s+(?:ever,?\s+)?(?:share|send|give|enter|tell|show|post|paste|provide|type|dm|message|ask)|(?:will|would|do|does)\s+never\s+ask|(?:nobody|no one|no-one)\s+(?:will|should|would|needs? to|ever)\s+(?:ask|need|request)|(?:never|won'?t|will not)\s+(?:ever\s+)?ask\s+(?:you\s+)?for/;
@@ -81,7 +107,7 @@ function seedAsk(text) {
   if (entirelyCode(String(text ?? '')) || WARNING.test(t)) return false;
   // a negation counts only inside the same clause as the ask ("don't worry, just send me your seed phrase" is still a request)
   const live = (re) => { for (const m of t.matchAll(re)) { const clause = t.slice(Math.max(0, m.index - 40), m.index).split(/[.,!?;:\n]/).pop(); if (!NEGATION_BEFORE.test(clause)) return true; } return false; };
-  return FORMS_A.some((re) => live(re)) || live(FORM_NOUN_THEN) || (SCAM_CUE.test(t) && live(FORM_B));
+  return FORMS_A.some((re) => live(re)) || live(FORM_NOUN_WE) || (SCAM_CUE.test(t) && (live(FORM_B) || live(FORM_NOUN_TO)));
 }
 
 // 12 or more words in a row that are all on the BIP39 list (and not one word over and over) is a recovery phrase somebody pasted: ordinary writing is full of words that are not on the list
@@ -106,12 +132,12 @@ const FUD_WORDS = /\b(?:scam|rug|rugpull|rug pull|ponzi|fraud|exit scam|dump|ins
 const MANIPULATION_WORDS = /\b(?:pump(?:ing|ed)?|shill(?:ing)?|1000x|100x|guaranteed|moon(?:ing)?|wash trad\w*|front.?run\w*)\b/;
 
 // sites that are ordinary to link to: a link to one of them is not a reason to ask the model
-const BENIGN_HOSTS = ['tacit.finance', 'github.com', 'etherscan.io', 'basescan.org', 'arbiscan.io', 'mempool.space', 'blockstream.info', 'wikipedia.org', 'youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'discord.com', 'discord.gg', 'discordapp.com'];
+const BENIGN_HOSTS = [...OUR_HOSTS, 'github.com', 'etherscan.io', 'basescan.org', 'arbiscan.io', 'mempool.space', 'blockstream.info', 'wikipedia.org', 'youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'discord.com', 'discord.gg', 'discordapp.com'];
 
 export function needsModel(msg, ctx = {}) {
   const cfg = { modelNewMemberDays: 30, ...(ctx.config || {}) }, text = String(msg.content ?? '').slice(0, MAX_TEXT), t = normalize(text);
   const joined = ctx.joinedDays == null ? null : Number(ctx.joinedDays), newish = joined == null || joined < cfg.modelNewMemberDays;
-  const odd = hostsIn(text).filter((h) => !BENIGN_HOSTS.some((d) => isHost(h, d)));
+  const benign = [...BENIGN_HOSTS, ...(ctx.allowHosts ? [...ctx.allowHosts] : [])], odd = hostsIn(text).filter((h) => !benign.some((x) => isHost(h, x)));
   return (odd.length > 0 && newish) || INSULTS.test(t) || (FUD_WORDS.test(t) && newish) || MANIPULATION_WORDS.test(t);
 }
 
@@ -146,7 +172,9 @@ export function evaluate(msg, ctx = {}) {
   if (seedAsk(text)) hits.push('seed-ask');
   if (seedPosted(text)) hits.push('seed-posted');
   // also the "official-looking name@real-host" trick: https://tacit.finance@evil.example shows the first part and goes to the second
-  if (hosts.some((h) => (/tacit/.test(h) && !isHost(h, 'tacit.finance')) || (DISCORD_FAKE.test(h) && !OFFICIAL_DISCORD.some((d) => isHost(h, d)))) || /https?:\/\/[^\s/@]*\.[^\s/@]*@/i.test(text)) hits.push('phish-typosquat');
+  const own = [...OUR_HOSTS, ...(ctx.allowHosts ? [...ctx.allowHosts] : [])];
+  const imitates = (h) => { if (own.some((d) => isHost(h, d))) return false; const f = fold(h); return TACIT_LIKE.test(f) || (DISCORD_FAKE.test(f) && !OFFICIAL_DISCORD.some((d) => isHost(h, d))); };
+  if (hosts.some(imitates) || /https?:\/\/[^\s/@]*\.[^\s/@]*@/i.test(text)) hits.push('phish-typosquat');
   if (hosts.some((h) => SHORTENERS.some((s) => isHost(h, s)) || THROWAWAY_TLD.test(h)) && CLAIM_WORDS.test(t)) hits.push('phish-link');
   const allow = ctx.allowInvites instanceof Set ? ctx.allowInvites : new Set(ctx.allowInvites || []);
   if (isNew) for (const m of text.matchAll(INVITE_RE)) if (!allow.has(m[1].toLowerCase())) { hits.push('invite-spam'); break; }
