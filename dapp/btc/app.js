@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=a59b1626';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=2f756c03';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
@@ -198,6 +198,7 @@ let minePrimed = false;
 function mineSummary() {
   const list = $('mine-list'), cards = [...list.querySelectorAll(':scope > div[data-rec]')];
   const w = cards.filter((c) => c.classList.contains('wait')), dn = cards.filter((c) => c.classList.contains('ok')), wn = cards.filter((c) => c.classList.contains('warn'));
+  const idle = cards.filter((c) => c.classList.contains('idle'));   // (stopped with nothing moved: said, not counted as needing attention)
   const attn = new Set([...wn, ...list.querySelectorAll('small.slow, small.paid.err')].map((e) => (e.closest('[data-rec]') || e).dataset.rec));
   const fresh = new Set();
   for (const c of w) { seenWorking.add(c.dataset.rec); fresh.add(c.dataset.rec); }
@@ -216,6 +217,7 @@ function mineSummary() {
   if (w.length) bits.push(`${w.length} in progress`);
   if (attn.size) bits.push(`${attn.size} need${attn.size === 1 ? 's' : ''} attention`);
   if (dn.length) bits.push(`${dn.length} done`);
+  if (idle.length) bits.push(`${idle.length} stopped`);
   setSum('mine-sum', bits.length ? bits.join(' · ') : lane.unlocked ? (lane.looking ? 'looking for your swaps…' : 'none yet') : 'sign in');
 }
 function walletSummaries() {

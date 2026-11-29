@@ -175,6 +175,8 @@ const SAFE_TAKE = 'The BTC is yours: it only has to confirm, with hours to spare
 const confsLeft = (need, confs) => Math.max(1, Number(need) - Math.max(0, Number(confs) || 0)) * 600;
 const join = (...xs) => xs.filter(Boolean).join(' ');
 
+// (`calm` on a card that stopped: nothing of the user's moved or was sent, so there is nothing to do about it: the page shows it quietly, and does not count it as one that
+// needs attention. A card that stopped after something was sent is not calm.)
 export function describeFwd(rec, now = () => Math.floor(Date.now() / 1000), tip = null) {
   if (rec.checking) return checking('b2e', rec, rec.providerName || null);
   // (a lock found again from the key says nothing of the provider sending ETH until an offer was seen: fastbridge-bl.js 'offered')
@@ -187,7 +189,7 @@ export function describeFwd(rec, now = () => Math.floor(Date.now() / 1000), tip 
   // a claim the relay could not prove (it proves a claim only with a private input) is sent again while there is time, and the page says so
   const text = rec.phase === 'refund-wait' ? withWhy(detail, rec.why) : rec.phase === 'claiming' && rec.claimFailures ? `${detail} ${CLAIM_AGAIN}` : detail;
   return {
-    id: rec.id, dir: 'b2e', state, title, detail: andNodes(text, rec, now()),
+    id: rec.id, dir: 'b2e', state, calm: rec.phase === 'aborted', title, detail: andNodes(text, rec, now()),
     // (what is left, to the ETH in the private balance: the wait for the lock's block counts down from its send, and never says less than a minute plus what follows)
     pay: BigInt(rec.amount), get: BigInt(rec.evmAmount || 0), steps: stepsOf('b2e', at, state), etaSecs: state !== 'working' || eta == null || late ? 0 : rec.phase === 'broadcast' && rec.broadcastAt ? 420 + Math.max(60, 600 - Math.max(0, now() - Number(rec.broadcastAt))) : eta, at: rec.created,
     refundAt: state === 'working' && lockAt ? lockAt + rec.csvBlocks * 600 : null, lockTxid: rec.lock ? rec.lock.txid : null, error: rec.lastError || null, provider: rec.providerName || null,
@@ -233,7 +235,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   const got = rec.takenGot != null && BigInt(rec.takenGot) > 0n ? BigInt(rec.takenGot)
     : rec.take && rec.lockValue != null && rec.take.fee != null && !rec.takenBy && BigInt(rec.lockValue) > BigInt(rec.take.fee) ? BigInt(rec.lockValue) - BigInt(rec.take.fee) : null;
   return {
-    id: rec.id, dir: 'e2b', state, title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
+    id: rec.id, dir: 'e2b', state, calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
     pay: rec.offer ? BigInt(rec.offer.evm.amount) : 0n, get: rec.offer ? BigInt(rec.offer.btc.value) : 0n, got, steps: stepsOf('e2b', at, state),
     etaSecs: state !== 'working' ? 0 : rec.phase === 'accepted' && rec.offer ? (!Number(rec.lockConfs) && longWait(tip, rec.phaseAt, now()) ? 0 : confsLeft(confsForSats(rec.offer.btc.value), rec.lockConfs) + REV_AFTER.accepted) : revLeft(rec, eta, now()), at: rec.created,
     // (the take of the BTC was signed ahead and published where a watcher reads it: said only when that publish was answered, dapp/fastbridge-el.js protect)
@@ -786,7 +788,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
       const need = confsForSats(q.btcValue ?? 0), confs = Number(q.lockConfs) || 0, seen = !q.gaveUp && !!q.lockTxid;
       const waitFor = waitWords(need);
       out.push({
-        id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
+        id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', calm: !!q.gaveUp, title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
         detail: q.gaveUp ? `${String(q.gaveUp).replace(/\.$/, '')}. Nothing of yours was locked.`
           : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later. Your ETH is locked after that.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), SAFE_REV))
             : `Its lock goes out first and waits for ${waitFor}, about ten minutes. Your ETH is locked only after that.`,
