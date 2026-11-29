@@ -108,6 +108,19 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ADD_ETH_STUB = `export const makeAddEth = () => ({ warm() {}, pending: () => null, relayWords: () => '', resume: () => new Promise(() => {}), balance: async () => ({ wei: String(10n * 10n ** 18n) }),
   start: ({ units, onStep }) => { (window.__add ||= { starts: [] }).starts.push(String(units)); onStep && onStep('confirm', { wei: String(BigInt(units) * 10n ** 10n), tip: 100000000000000n, from: '0x' + '12'.repeat(20) }); return new Promise(() => {}); } });`;
+// A class the lane gives the line under its button must not also be a class the front page styles with a layout: the lane's note was called 'hint', the front page has a
+// pill of that name (inline-flex, one line, no wrap, a fixed 28 px, a border and an entrance animation), and on the front page the note took all of that on and ran past
+// the card, widening the whole page to 578 px on a 390 px phone. (The lane's own harness has no front-page CSS, so only a look at the two files can say it.)
+{
+  const lane = readFileSync(join(SH, '..', '..', 'dapp', 'swap', 'atomic.js'), 'utf8'), front = readFileSync(join(SH, '..', '..', 'dapp', 'index.html'), 'utf8');
+  const used = new Set([...lane.matchAll(/say\([^;\n]*?, '([a-z-]+)'\)/g)].map((m) => m[1]).concat([...lane.matchAll(/L\.cls === '([a-z-]+)'/g)].map((m) => m[1]), ['err', 'warn', 'ok']));
+  const LAYOUT = /(^|;|\s)(display|white-space|height|min-height|flex|border|border-radius|padding|animation|position|overflow)\s*:/;
+  const clash = [];
+  for (const c of used) for (const m of front.matchAll(new RegExp(`^\\.${c}(?![\\w-])[^{}\\n]*\\{([^}]*)\\}`, 'gm'))) if (LAYOUT.test(m[1])) clash.push(`.${c}: ${m[0].slice(0, 70)}`);
+  ok(used.has('qnote') && !used.has('hint'), `the lane's note has a class of its own (${[...used].join(', ')})`);
+  ok(clash.length === 0, `no class the lane gives its status line is a front-page class with a layout (${clash.join(' | ') || 'none'})`);
+}
+
 const b = await chromium.launch();
 const text = async (page, sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };

@@ -115,7 +115,7 @@
 .swc #atomic .pt-say { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--mute); white-space: normal; overflow-wrap: anywhere; }
 .swc #atomic .pt-say:empty { display: none; }
 .swc #atomic .pt-say.err { color: var(--err); }
-.swc #atomic .q.hint { color: var(--ink); }
+.swc #atomic .q.qnote { color: var(--ink); }
 .swc #atomic .q small { display: block; margin-top: 2px; color: var(--mute); font-size: 11.5px; }
 .swc #atomic .q .safe { display: block; margin-top: 6px; color: var(--ink); }
 .swc #atomic .q code { overflow-wrap: anywhere; font: 12px var(--mono); }

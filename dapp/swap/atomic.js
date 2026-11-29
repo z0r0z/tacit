@@ -240,6 +240,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
 
   // an amount's length, for a page that sizes it to its field (--n)
   const fit = (el) => el.style.setProperty('--n', String(Math.max(5, String(el.tagName === 'INPUT' ? el.value : el.textContent).length)));
+  // (the class of the line under the button: 'err', 'warn', 'ok', or 'qnote', the note of what one press will do. It is not called 'hint': the front page has a pill of that name,
+  // one line of no-wrap text in a fixed height, which the note took on there and ran past the card on a phone)
   const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('a-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; };
   const sides = () => SIDES[L.dir].map((k) => COINS[k]);
   // Where the ETH of a swap of ETH comes from: the private balance (tETH, the default), or the connected wallet's own ETH, which one press adds to the private
@@ -742,10 +744,10 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
     // what one press does, and what its deposit from the wallet shows on chain, said under the button
-    if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'hint')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'hint');
-    else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'hint')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'hint');
-    else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'hint');
-    else if (gt.act !== 'unlock' && gt.act !== 'oneclick' && gt.act !== 'bpress' && L.cls === 'hint') say('');
+    if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
+    else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'qnote');
+    else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'qnote');
+    else if (gt.act !== 'unlock' && gt.act !== 'oneclick' && gt.act !== 'bpress' && L.cls === 'qnote') say('');
     paintPayTo();
     // (nothing of a press under way changes under it: the amount and the way round wait for it)
     $('a-amt').disabled = !!L.chain;
@@ -757,7 +759,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
     else if (gt.short && !L.busy) say(esc(gt.short), 'warn');
     // (a large fee is asked to be accepted only when the button asks it: while BTC or ETH is still to be added, it is said, not asked)
-    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'hint'); }
+    else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote'); }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
   }
 
