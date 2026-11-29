@@ -1343,7 +1343,7 @@ function tcardGo(side, tab = null) {
   if (ctx.TACP.act) tpgAct(null);
   if (side === 'btc') { tacPoolOpen(tab || ctx.TPOOL.api?.view()[0] || 'shield'); return true; }
   ctx.TCARD.side = 'chain'; ctx.TPOOL.open = false;
-  if (tab) { ctx.TCARD.tab = tab; if (tab !== 'shield') TCD_FILL.at = 0; }
+  if (tab) { if (tab !== ctx.TCARD.tab) tcardStatusClear(); ctx.TCARD.tab = tab; if (tab !== 'shield') TCD_FILL.at = 0; }
   tcard(); syncLink();
   return true;
 }
@@ -1801,6 +1801,9 @@ function tcardStakeFocus(filled) {
   if (filled) a.select();
 }
 const tcardClear = () => { const a = $('#tcd-amt'); if (a) clearField(a); };
+// The line under the button is how the last press ended. It stays across the redraws a run makes (the page keeps it by the element's id), and goes when the card
+// moves on to another action, so a Send tab never says "Shielded." under its own button. The progress steps above it already belong to one tab.
+const tcardStatusClear = () => { delete FLASH['tcd-st']; const st = $('#tcd-st'); if (st) st.textContent = ''; };
 const tcardAfter = () => {
   if (ctx.TCARD.link && ctx.TCARD.tab === 'send') { ctx.TCARD.link = null; if (/^#to=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
   rerender('tac'); tcardQuoteSoon();
@@ -1859,7 +1862,7 @@ document.addEventListener('click', (e) => {
   }
   if (d.tcdSide) { tcardGo(d.tcdSide); if (e.detail === 0) $(`[data-tcd-side="${d.tcdSide}"]`)?.focus(); return; }
   if (d.tcdTab) { tcardGo('chain', d.tcdTab); if (e.detail === 0) $(`#tcd-t-${d.tcdTab}`)?.focus(); return; }
-  if (d.tcdDest) { if (tpgBusy('#tpg-card')) return; ctx.TCARD.dest = d.tcdDest; tcard(); $(`[data-tcd-dest="${ctx.TCARD.dest}"]`)?.focus(); return; }
+  if (d.tcdDest) { if (tpgBusy('#tpg-card')) return; if (ctx.TCARD.dest !== d.tcdDest) tcardStatusClear(); ctx.TCARD.dest = d.tcdDest; tcard(); $(`[data-tcd-dest="${ctx.TCARD.dest}"]`)?.focus(); return; }
   const busyNow = $('#tcd-go')?.getAttribute('aria-busy') === 'true';
   if (busyNow && !PERMIT_WAIT.cancel) return;
   if (busyNow) PERMIT_WAIT.cancel();
@@ -1890,7 +1893,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   const n = list[(j + list.length) % list.length];
   if (n.dataset.tcdTab) { tcardGo('chain', n.dataset.tcdTab); $(`#tcd-t-${n.dataset.tcdTab}`)?.focus(); }
-  else { if (tpgBusy('#tpg-card')) return; ctx.TCARD.dest = n.dataset.tcdDest; tcard(); $(`[data-tcd-dest="${ctx.TCARD.dest}"]`)?.focus(); }
+  else { if (tpgBusy('#tpg-card')) return; if (ctx.TCARD.dest !== n.dataset.tcdDest) tcardStatusClear(); ctx.TCARD.dest = n.dataset.tcdDest; tcard(); $(`[data-tcd-dest="${ctx.TCARD.dest}"]`)?.focus(); }
 });
 function tpgKnown(lanes) {
   if (!lanes || !S.key || !chainOn()) return null;
