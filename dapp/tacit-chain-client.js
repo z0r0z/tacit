@@ -32,6 +32,41 @@ export function sharesWorth(units, rate) {
   return n;
 }
 
+/// The most one spend of `kind` ('pay', or an exit: 'withdraw', 'hop') can carry out of notes worth `top` shares, after the leader's fee (`feeSh`
+/// shares) and, for a payment, the pool's share.
+export function reachOf(kind, top, rate, feeSh) {
+  const avail = BigInt(top) - BigInt(feeSh) - (kind === 'pay' ? poolShare(rate) : 0n);
+  if (avail <= 0n) return 0n;
+  if (kind === 'pay') return worthOf(avail, rate);
+  let lo = 0n, hi = worthOf(avail, rate);
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (sharesToPay(mid, rate) <= avail) lo = mid; else hi = mid - 1n; }
+  return lo;
+}
+
+/// A spend proves two notes at most, so more than the two largest hold is sent by first merging notes: the two largest into one, again, each merge a
+/// payment to oneself that costs the leader's fee and the pool's share. A merge helps only while the next note is worth more than that cost. How many
+/// merges one send of `units` takes (`values`: the notes' shares): 0 when the two largest already carry it, null when no number of merges does.
+export function mergeSteps(kind, values, units, rate, feeSh) {
+  const cost = BigInt(feeSh) + poolShare(rate), u = BigInt(units);
+  let vs = values.map(BigInt).sort((a, b) => (b > a ? 1 : -1)), steps = 0;
+  for (;;) {
+    const top = (vs[0] ?? 0n) + (vs[1] ?? 0n);
+    if (reachOf(kind, top, rate, feeSh) >= u) return steps;
+    if (vs.length < 3 || vs[2] <= cost) return null;
+    vs = [top - cost, ...vs.slice(2)].sort((a, b) => (b > a ? 1 : -1));
+    steps++;
+  }
+}
+
+/// The most one send of `kind` can carry out of notes worth `values` once they are merged as far as that pays: the largest notes whose worth is more
+/// than a merge costs, less those merges' fees, and the send's own.
+export function mostOf(kind, values, rate, feeSh) {
+  const vs = values.map(BigInt).sort((a, b) => (b > a ? 1 : -1)), cost = BigInt(feeSh) + poolShare(rate);
+  let top = (vs[0] ?? 0n) + (vs[1] ?? 0n);
+  for (let i = 2; i < vs.length && vs[i] > cost; i++) top += vs[i] - cost;
+  return reachOf(kind, top, rate, feeSh);
+}
+
 /// Whether a deposit's `amount` no longer buys its `shares` at `rate` (the contract's `_stale`): every later block prices at that rate or a higher one,
 /// so no block can take the deposit in (a posted spend is passed over too) and the contract sends it back at once instead of after RECLAIM_AFTER.
 export const depositStale = (d, rate) => BigInt(d.amount) * (BigInt(rate.shares) + VIRTUAL) < BigInt(d.shares) * (BigInt(rate.pool) + VIRTUAL);
@@ -126,7 +161,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   if (!cfg) throw new Error('tacit chain: not deployed');
   const call = async (sig, args = '') => strip(await rpcCall('eth_call', [{ to: cfg.blocks, data: '0x' + sel(sig) + args }, 'latest']));
   const api = async (method, path, body, base = cfg.leader) => {
-    const r = await fetchImpl(base + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetchImpl(base + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(method === 'GET' ? 30e3 : 90e3) });
     const j = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, ...j };
   };
@@ -315,9 +350,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       return ride ? [...ins, ride] : ins;
     }
     if (settling() > 0n && balance() >= need) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
-    throw new Error(balance() >= need ? 'that amount spans more than two of your chain notes: move part of it first' : 'more than you hold on the tacit chain, with its fees');
+    throw new Error(balance() >= need ? 'that amount is more than your notes carry once they are merged, with the fees of merging: send a little less' : 'more than you hold on the tacit chain, with its fees');
   }
-  const topTwo = () => owned().map((n) => BigInt(n.value)).sort((a, b) => (b > a ? 1 : -1)).slice(0, 2).reduce((a, b) => a + b, 0n);
 
   const pkey = () => `tacit-chain-pending-v1:${cfg.blocks.toLowerCase()}:${lane()}`;
   const kept = () => { try { return JSON.parse(storage?.getItem(pkey()) || '[]'); } catch { return []; } };
@@ -406,6 +440,30 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return made;
   }
   const AHEAD_MS = 8 * 60e3;
+  // Before a send the two largest notes cannot carry: merges them (the two largest into one, a payment to oneself that lands before the next
+  // starts) until they can, so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each merge, then
+  // `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
+  async function combine(kind, units, o = {}) {
+    await ready();
+    const u = BigInt(units || 0n);
+    let done = 0;
+    for (;;) {
+      const [r, f] = await Promise.all([rate(), feeNow()]);
+      const feeSh = f.units > 0n ? sharesWorth(f.units, r) : 0n, need = mergeSteps(kind, owned().map((n) => BigInt(n.value)), u, r, feeSh);
+      if (!need) { if (done) o.onCombine?.({ done }); return done; }
+      if (settling() > 0n || held().length) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
+      if (done >= 64) throw new Error('your notes are too many to merge in one go: send a little less');
+      o.onCombine?.({ step: done + 1, steps: done + need });
+      const ns = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)).slice(0, 2), pool = poolShare(r), out = feeOut(f, r);
+      const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
+      const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
+      await submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true } });
+      // the merged note is read before the next step counts the notes
+      const mine = (spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0')));
+      for (let i = 0; i < 10 && mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k)); i++) { await new Promise((ok) => setTimeout(ok, 1500)); await scan().catch(() => {}); }
+      done++;
+    }
+  }
   async function preparePay(to, amount, o = {}) {
     await ready();
     const [r, f] = await Promise.all([rate(), feeNow()]);
@@ -544,11 +602,11 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
         const arrives = sh > feeSh ? worthOf(sh - feeSh, r) : 0n;
         return { fee: f.units, holders: u > arrives + f.units ? u - arrives - f.units : 0n, arrives, most: null, cap: f.shieldCap, sweepFee: f.sweepFee };
       }
-      const avail = topTwo() - feeSh - (kind === 'pay' ? poolShare(r) : 0n), first = worthOf(owned().reduce((m, n) => (BigInt(n.value) > m ? BigInt(n.value) : m), 0n), r);
-      if (kind === 'pay') return { fee: f.units, holders: worthOf(poolShare(r), r), most: avail > 0n ? worthOf(avail, r) : 0n, first };
-      let lo = 0n, hi = avail > 0n ? worthOf(avail, r) : 0n;
-      while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (sharesToPay(mid, r) <= avail) lo = mid; else hi = mid - 1n; }
-      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most: lo, first };
+      const values = owned().map((n) => BigInt(n.value)), first = worthOf(values.reduce((m, v) => (v > m ? v : m), 0n), r);
+      const most = mostOf(kind, values, r, feeSh), steps = u > 0n && u <= most ? mergeSteps(kind, values, u, r, feeSh) : 0;
+      const merge = steps ? { steps, fee: worthOf(BigInt(steps) * (feeSh + poolShare(r)), r) } : null;
+      if (kind === 'pay') return { fee: f.units, holders: worthOf(poolShare(r), r), most, first, merge };
+      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most, first, merge };
     },
     async shield(amount, { onProgress } = {}) {
       await ready();
@@ -590,12 +648,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     sweepCalldata: (d, back) => '0x' + sel('sweep(uint256,uint256,bytes32,bytes32,bytes32,bytes32)') + depWords(d) + strip(back),
     sweepWithPermitCalldata: (d, p) => '0x' + sel('sweepWithPermit(uint256,uint256,bytes32,bytes32,bytes32,bytes32,address,uint256,uint256,uint8,bytes32,bytes32)') + depWords(d)
       + strip(p.back).padStart(64, '0') + strip(p.owner).padStart(64, '0') + word(p.fee) + word(p.deadline) + word(p.v) + strip(p.r).padStart(64, '0') + strip(p.s).padStart(64, '0'),
-    pay: async (to, amount, o = {}) => send(await preparePay(to, amount, o), o),
-    withdraw: async (to, amount, o = {}) => send(await prepareWithdraw(to, amount, o), o),
-    preparePay, prepareWithdraw, fresh, send,
+    pay: async (to, amount, o = {}) => { await combine('pay', amount, o); return send(await preparePay(to, amount, o), o); },
+    withdraw: async (to, amount, o = {}) => { await combine('withdraw', amount, o); return send(await prepareWithdraw(to, amount, o), o); },
+    preparePay, prepareWithdraw, fresh, send, combine,
     warm: async () => { await ready(); const s = await Promise.resolve(system()); await s.ready?.(); },
     async hop(commit, amount, o = {}) {
-      await ready();
+      await combine('hop', amount, o);
       const [r, f] = await Promise.all([rate(), feeNow()]);
       const shares = sharesToPay(amount, r), out = feeOut(f, r);
       const done = await submit(await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), op: hopOp(commit) }, onProgress: o.onProgress }), {}, { ...o, kind: 'hop', units: amount, base: f.base, meta: { commit } });

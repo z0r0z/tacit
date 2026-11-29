@@ -270,7 +270,7 @@ async function submitAdvance(from, to, { notes = [], ctx = '' } = {}) {
 // endpoint isn't available — the cycle then follows the explorer tip instead of pacing.
 async function reflectionAttested() {
   try {
-    const r = await fetch(`${CFG.workerBase}/reflection/state?network=${CFG.network}`, { headers: { authorization: `Bearer ${CFG.boxToken}` } });
+    const r = await fetch(`${CFG.workerBase}/reflection/state?network=${CFG.network}`, { headers: { authorization: `Bearer ${CFG.boxToken}` }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok) return null;
     const j = await r.json();
     return Number.isFinite(Number(j.attestedHeight)) ? Number(j.attestedHeight) | 0 : null;

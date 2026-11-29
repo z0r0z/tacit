@@ -1,9 +1,9 @@
 import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
 
-const TACIT_URL = '/tacit.js?cb=b57e6e40';
-const SECRET_URL = '/sats/secret.js?cb=4a43ebd0';
-const ETH_URL = '/sats/eth.js?cb=ba8b1386';
+const TACIT_URL = '/tacit.js?cb=fda398a1';
+const SECRET_URL = '/sats/secret.js?cb=5633485c';
+const ETH_URL = '/sats/eth.js?cb=89d50d72';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
 
 const SHARED_NET = 'tacit-network-v1';
@@ -908,7 +908,14 @@ let pollN = 0;
 function startPoll() { if (!pollTimer && T?.wallet.pub) pollTimer = setInterval(poll, POLL_MS); }
 function stopPoll() { clearInterval(pollTimer); pollTimer = null; }
 
+// one read of the statuses at a time: a slow explorer outlasts the interval
+let polling = false;
 async function poll() {
+  if (polling) return;
+  polling = true;
+  try { await pollOnce(); } finally { polling = false; }
+}
+async function pollOnce() {
   if (document.hidden || !T?.wallet.pub || working) return;
   pollN++;
   const gen = keyGen;
@@ -924,7 +931,12 @@ async function poll() {
     }
   }
   if (gen !== keyGen || !T.wallet.pub) return;
-  if (changed) { saveActivity(a); renderActivity(); await refresh(); return; }
+  if (changed) {
+    // a send tracked during the reads stays on the list: the results go onto the stored one
+    const stored = loadActivity();
+    for (const x of stored) { const r = a.find((y) => y.txid === x.txid); if (r) { x.height = r.height; x.dropped = r.dropped; } }
+    saveActivity(stored); renderActivity(); await refresh(); return;
+  }
   if (satsTotal === 0 || a.some((x) => !x.height && !x.dropped) || pollN % 9 === 0) await refreshSats();
 }
 

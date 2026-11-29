@@ -133,6 +133,21 @@ test('getLogs from before the node\'s kept history is refused with an error (nev
   } finally { stop(); }
 });
 
+test('/health reports how full the disk is, as a share and nothing else, only when a probe directory is set; a failing probe says null', async () => {
+  const seen = [];
+  const statfs = (p) => { seen.push(p); return { blocks: 1000, bfree: 400, bavail: 380 }; };   // 600 used of 980 usable = 61.2%, as df rounds up
+  const on = await start({ diskProbe: '/probe', statfs });
+  try {
+    const h = await (await fetch(on.base.replace(/\/eth$/, '') + '/health')).json();
+    assert.deepEqual(h.disk, { usedPct: 62 }); assert.deepEqual(seen, ['/probe']);
+    assert.ok(!/probe/.test(JSON.stringify(h)), 'the path itself is not in the answer');
+  } finally { on.stop(); }
+  const off = await start({ statfs });
+  try { assert.equal((await (await fetch(off.base.replace(/\/eth$/, '') + '/health')).json()).disk, undefined, 'no probe set, no disk field'); } finally { off.stop(); }
+  const bad = await start({ diskProbe: '/probe', statfs: () => { throw new Error('ENOENT'); } });
+  try { assert.deepEqual((await (await fetch(bad.base.replace(/\/eth$/, '') + '/health')).json()).disk, { usedPct: null }); } finally { bad.stop(); }
+});
+
 test('eth_getProof is answered near the head only: latest and the newest few blocks pass; older blocks, finalized, safe, earliest and junk are refused', async () => {
   const { base, stop } = await start({ proofMaxDepth: 12 });
   try {
@@ -147,6 +162,22 @@ test('eth_getProof is answered near the head only: latest and the newest few blo
     const h = await (await fetch(base.replace(/\/eth$/, '') + '/health')).json();
     assert.ok((h.refusedBy['eth_getProof:depth'] || 0) >= 7, 'refusals are counted by name');
   } finally { stop(); }
+});
+
+test('eth_getProof: a holder of an internal key may ask further back (the relay proves against the finalized block, 64 to 96 blocks behind); a visitor still may not', async () => {
+  const { base, stop } = await start({ proofMaxDepth: 12, internalProofDepth: 128, internalKeys: [KEY] });
+  try {
+    const hex = (n) => '0x' + n.toString(16);
+    const proof = async (at, headers = {}) => (await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), [], at]), headers)).json());
+    const key = { 'x-tacit-key': KEY };
+    for (const back of [0, 12, 13, 96, 128]) assert.equal((await proof(hex(eth.head - back), key)).error, undefined, `keyed, ${back} back passes`);
+    for (const back of [129, 2400]) { const r = await proof(hex(eth.head - back), key); assert.equal(r.error?.code, -32602, `keyed, ${back} back is refused`); assert.match(r.error.message, /newest 128 blocks/); }
+    for (const at of ['finalized', 'safe', 'earliest', 'junk']) assert.equal((await proof(at, key)).error?.code, -32602, `keyed, ${at} is still refused (a number is needed to bound the work)`);
+    for (const back of [13, 96, 128]) { const r = await proof(hex(eth.head - back)); assert.equal(r.error?.code, -32602, `a visitor, ${back} back is refused`); assert.match(r.error.message, /newest 12 blocks/); }
+    assert.equal((await proof(hex(eth.head - 100), { 'x-tacit-key': 'not-the-key' })).error?.code, -32602, 'a wrong key is a visitor');
+  } finally { stop(); }
+  const never = await start({ proofMaxDepth: 12, internalKeys: [KEY] });   // no internal depth given: the default is deeper than the visitors' 12
+  try { assert.equal((await (await rpc(never.base, one('eth_getProof', ['0x' + '11'.repeat(20), [], '0x' + (eth.head - 100).toString(16)]), { 'x-tacit-key': KEY })).json()).error, undefined, 'the default internal depth reaches 100 back'); } finally { never.stop(); }
 });
 
 test('the browser: text/plain body (no preflight), CORS only for allowed origins, on errors too', async () => {

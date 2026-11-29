@@ -165,6 +165,13 @@ const down = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'
 ok('an unreachable Discord is reported, nonce still pending', !down.ok && /socket hang up/.test(down.reason)
   && (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending', down);
 
+// a person the moderators are holding out (/jail) cannot verify their way back in: no grant is made, and the link stays pending
+{ await env.REGISTRY_KV.put(`mod:q:${G}:${U}`, JSON.stringify({ roles: [], role: '1', at: Date.now() }));
+  const callsBefore = call; reply = () => new Response(null, { status: 204 });
+  const held = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
+  ok('a person held by the moderators is refused the holder role, with a plain reason, and no grant is made', !held.ok && held.status === 403 && /on hold/.test(held.reason) && call === callsBefore, held);
+  ok('and their link stays pending, so they can verify after they are let out', (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending');
+  await env.REGISTRY_KV.delete(`mod:q:${G}:${U}`); }
 reply = () => new Response(null, { status: 204 });
 const good = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
 ok('an accepted grant succeeds', good.ok === true, good);

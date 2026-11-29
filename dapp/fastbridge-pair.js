@@ -139,26 +139,34 @@ const checking = (dir, rec, providerName = null) => ({
 // A Bitcoin block that is slow: said once the newest block is `SLOW_BLOCK_SECS` old (`tip`: { height, at } as the explorers give the newest block), with what it
 // means for the swap. Blocks come at random: about every ten minutes on average, and now and then an hour or more goes by without one; fees cannot hurry that.
 export const SLOW_BLOCK_SECS = 900;
+// A reading of the newest block (`tip.readAt`: when it was read) older than this is not read any more: the page cannot reach the explorers (its own connection, or all of
+// them down), and what it last saw says nothing of Bitcoin now. A card then says so, not that Bitcoin has gone this long without a block (it said "No Bitcoin block for
+// 36 min" for half an hour of a laptop with no connection, 2026-11-29, while the swap's take had been mined at once). A tip with no `readAt` is taken as fresh.
+export const TIP_STALE_SECS = 180;
+export const tipStale = (tip, nowSecs) => !!tip && Number(tip.readAt) > 0 && nowSecs - Number(tip.readAt) > TIP_STALE_SECS;
 export function slowBlockLine(tip, nowSecs, safe) {
+  if (tipStale(tip, nowSecs)) return `Can’t reach the Bitcoin explorers just now (last read ${Math.max(1, Math.floor((nowSecs - Number(tip.readAt)) / 60))} min ago). It tries again by itself. ${safe}`;
   if (!tip || !(Number(tip.at) > 0) || nowSecs - Number(tip.at) < SLOW_BLOCK_SECS) return '';
   return `No Bitcoin block for ${Math.floor((nowSecs - Number(tip.at)) / 60)} min. Blocks come every 10 min on average; gaps of an hour happen. ${safe}`;
 }
 // Bitcoin busy: a backlog (after a long gap between blocks, say) makes a payment at a low fee wait several blocks, whatever its own rate. Said while the next block asks
 // `BUSY_FEE` sat/vB or more (`tip.fee`, as the explorers give it): words only. The page raises the fee of its own payments by itself, within a small limit.
 export const BUSY_FEE = 5;
-export function busyLine(tip) {
+export function busyLine(tip, nowSecs = null) {
+  if (nowSecs != null && tipStale(tip, nowSecs)) return '';
   const f = tip && Number(tip.fee);
   if (!(f >= BUSY_FEE)) return '';
   return `Bitcoin is busy: the next block takes about ${Math.round(f)} sat/vB or more, and a payment below that waits for a few blocks. This page raises the fee of its own payments by itself, within a small limit.`;
 }
 // A block that came after a payment went out, without it: a backlog after a slow block takes the higher fees first. `sentAt` is when it went out (seconds); a
 // block's time can run a minute or two off the clock, so a block within two minutes of the send is not counted. `who` is whose fee is raised, by whom.
-export function missedLine(tip, sentAt, who) {
+export function missedLine(tip, sentAt, who, nowSecs = null) {
+  if (nowSecs != null && tipStale(tip, nowSecs)) return '';
   if (!tip || !(Number(tip.at) > 0) || !(Number(sentAt) > 0) || Number(tip.at) < Number(sentAt) + 120) return '';
   return `A block came without ${who === 'provider' ? 'the provider’s BTC' : 'your BTC payment'}: Bitcoin is busy and that block took higher fees first. ${who === 'provider' ? 'The provider raises its fee by itself' : 'This page raises its fee by itself'}, so it should be in one of the next blocks.`;
 }
 // While a wait for a block runs long (the newest block is slow, or a block came without the payment) no countdown is given: the card says why instead
-const longWait = (tip, sentAt, nowSecs) => !!(slowBlockLine(tip, nowSecs, '') || missedLine(tip, sentAt, ''));
+const longWait = (tip, sentAt, nowSecs) => !!(slowBlockLine(tip, nowSecs, '') || missedLine(tip, sentAt, '', nowSecs));
 const SAFE_FWD = 'Your swap is safe: if it does not finish, your BTC returns to your address.';
 const SAFE_REV = 'Your swap is safe: nothing of yours moves until the provider’s BTC is confirmed.';
 const SAFE_TAKE = 'The BTC is yours: it only has to confirm, with hours to spare.';
@@ -167,19 +175,21 @@ const SAFE_TAKE = 'The BTC is yours: it only has to confirm, with hours to spare
 const confsLeft = (need, confs) => Math.max(1, Number(need) - Math.max(0, Number(confs) || 0)) * 600;
 const join = (...xs) => xs.filter(Boolean).join(' ');
 
+// (`calm` on a card that stopped: nothing of the user's moved or was sent, so there is nothing to do about it: the page shows it quietly, and does not count it as one that
+// needs attention. A card that stopped after something was sent is not calm.)
 export function describeFwd(rec, now = () => Math.floor(Date.now() / 1000), tip = null) {
   if (rec.checking) return checking('b2e', rec, rec.providerName || null);
   // (a lock found again from the key says nothing of the provider sending ETH until an offer was seen: fastbridge-bl.js 'offered')
   if (rec.claimFromKey && rec.phase === 'offered' && !rec.offerSeen) return { ...checking('b2e', rec, rec.providerName || null), title: 'Checking your swap…', detail: 'Found again from your key. The provider has not shown an offer for it yet. If none comes, your BTC returns to your Bitcoin address.', checking: false };
   const [at, title, detail0, eta] = FWD_SAYS[rec.phase] || [0, rec.phase, '', null];
-  const detail = rec.phase === 'broadcast' ? join(detail0, missedLine(tip, rec.broadcastAt, 'you') || busyLine(tip), slowBlockLine(tip, now(), SAFE_FWD)) : detail0;
+  const detail = rec.phase === 'broadcast' ? join(detail0, missedLine(tip, rec.broadcastAt, 'you', now()) || busyLine(tip, now()), slowBlockLine(tip, now(), SAFE_FWD)) : detail0;
   const late = rec.phase === 'broadcast' && longWait(tip, rec.broadcastAt, now());
   const state = FWD_DONE.has(rec.phase) ? 'done' : rec.phase === 'refunded' ? 'returned' : rec.phase === 'aborted' ? 'stopped' : 'working';
   const lockAt = rec.lockAt || rec.confirmedAt || null;
   // a claim the relay could not prove (it proves a claim only with a private input) is sent again while there is time, and the page says so
   const text = rec.phase === 'refund-wait' ? withWhy(detail, rec.why) : rec.phase === 'claiming' && rec.claimFailures ? `${detail} ${CLAIM_AGAIN}` : detail;
   return {
-    id: rec.id, dir: 'b2e', state, title, detail: andNodes(text, rec, now()),
+    id: rec.id, dir: 'b2e', state, calm: rec.phase === 'aborted', title, detail: andNodes(text, rec, now()),
     // (what is left, to the ETH in the private balance: the wait for the lock's block counts down from its send, and never says less than a minute plus what follows)
     pay: BigInt(rec.amount), get: BigInt(rec.evmAmount || 0), steps: stepsOf('b2e', at, state), etaSecs: state !== 'working' || eta == null || late ? 0 : rec.phase === 'broadcast' && rec.broadcastAt ? 420 + Math.max(60, 600 - Math.max(0, now() - Number(rec.broadcastAt))) : eta, at: rec.created,
     refundAt: state === 'working' && lockAt ? lockAt + rec.csvBlocks * 600 : null, lockTxid: rec.lock ? rec.lock.txid : null, error: rec.lastError || null, provider: rec.providerName || null,
@@ -211,7 +221,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   if (rec.phase === 'accepted' && rec.offer) {
     const need = confsForSats(rec.offer.btc.value), confs = Number(rec.lockConfs) || 0;
     title = 'Provider sent BTC';
-    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more. Your ETH goes in after that${rec.pre ? ' and is made ready meanwhile' : ''}.`, (!confs && missedLine(tip, rec.phaseAt, 'provider')) || busyLine(tip), slowBlockLine(tip, now(), SAFE_REV));
+    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more. Your ETH goes in after that${rec.pre ? ' and is made ready meanwhile' : ''}.`, (!confs && missedLine(tip, rec.phaseAt, 'provider', now())) || busyLine(tip, now()), slowBlockLine(tip, now(), SAFE_REV));
   } else if (rec.phase === 'locking') detail = lockingWords(rec, detail);
   else if (rec.phase === 'taking') detail = join(detail, slowBlockLine(tip, now(), SAFE_TAKE));
   // (a swap found again from the key whose provider has not yet taken its pool offer is said as being told, not as waiting for a claim: tellRecovered)
@@ -225,7 +235,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   const got = rec.takenGot != null && BigInt(rec.takenGot) > 0n ? BigInt(rec.takenGot)
     : rec.take && rec.lockValue != null && rec.take.fee != null && !rec.takenBy && BigInt(rec.lockValue) > BigInt(rec.take.fee) ? BigInt(rec.lockValue) - BigInt(rec.take.fee) : null;
   return {
-    id: rec.id, dir: 'e2b', state, title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
+    id: rec.id, dir: 'e2b', state, calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
     pay: rec.offer ? BigInt(rec.offer.evm.amount) : 0n, get: rec.offer ? BigInt(rec.offer.btc.value) : 0n, got, steps: stepsOf('e2b', at, state),
     etaSecs: state !== 'working' ? 0 : rec.phase === 'accepted' && rec.offer ? (!Number(rec.lockConfs) && longWait(tip, rec.phaseAt, now()) ? 0 : confsLeft(confsForSats(rec.offer.btc.value), rec.lockConfs) + REV_AFTER.accepted) : revLeft(rec, eta, now()), at: rec.created,
     // (the take of the BTC was signed ahead and published where a watcher reads it: said only when that publish was answered, dapp/fastbridge-el.js protect)
@@ -778,9 +788,9 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
       const need = confsForSats(q.btcValue ?? 0), confs = Number(q.lockConfs) || 0, seen = !q.gaveUp && !!q.lockTxid;
       const waitFor = waitWords(need);
       out.push({
-        id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
+        id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', calm: !!q.gaveUp, title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
         detail: q.gaveUp ? `${String(q.gaveUp).replace(/\.$/, '')}. Nothing of yours was locked.`
-          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later. Your ETH is locked after that.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider') : '', slowBlockLine(tipSeen, now(), SAFE_REV))
+          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later. Your ETH is locked after that.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), SAFE_REV))
             : `Its lock goes out first and waits for ${waitFor}, about ten minutes. Your ETH is locked only after that.`,
         pay: BigInt(q.evmAmount ?? 0), get: BigInt(q.btcValue ?? 0), steps: stepsOf('e2b', 0, q.gaveUp ? 'returned' : 'working'),
         etaSecs: q.gaveUp ? 0 : seen && !confs && longWait(tipSeen, q.startedAt, now()) ? 0 : seen ? confsLeft(need, confs) + REV_AFTER.accepted : revLeft({ phase: 'accepted', phaseAt: q.startedAt }, REV_SAYS.accepted[3] + 60, now()),
@@ -795,7 +805,7 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
   async function readTip() {
     if (now() - tipAt < 30 || !btc.tip || !btc.blockTime) return;
     tipAt = now();
-    tipRead ||= (async () => { try { const h = await btc.tip(); tipSeen = { height: h, at: await btc.blockTime(h), fee: btc.feeRate ? await Promise.resolve().then(() => btc.feeRate(0)).catch(() => null) : null }; } catch { /* read again in 30 s */ } })().finally(() => { tipRead = null; });
+    tipRead ||= (async () => { try { const h = await btc.tip(); tipSeen = { height: h, at: await btc.blockTime(h), readAt: now(), fee: btc.feeRate ? await Promise.resolve().then(() => btc.feeRate(0)).catch(() => null) : null }; } catch { /* read again in 30 s */ } })().finally(() => { tipRead = null; });
     await tipRead;
   }
   const WAITS = new Set(['broadcast', 'accepted', 'taking']);

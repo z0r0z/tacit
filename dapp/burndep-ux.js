@@ -1004,7 +1004,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('burndep-ux: no fetch implementation');
     const url = `${workerBase}${path}${path.includes('?') ? '&' : '?'}network=${network}`;
-    const res = await f(url, method === 'GET' ? undefined : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) {
       const j = await res.json().catch(() => null);
       const said = (j && (j.error || j.reason)) || (res.status === 404 ? 'not found' : `the service answered ${res.status}`);
@@ -1017,7 +1017,7 @@ export function makeBurnDepositUx(deps) {
   async function fetchChainText(path) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('burndep-ux: no fetch implementation');
-    const res = await f(`${workerBase}/chain${path}${path.includes('?') ? '&' : '?'}network=${network}`);
+    const res = await f(`${workerBase}/chain${path}${path.includes('?') ? '&' : '?'}network=${network}`, { signal: AbortSignal.timeout(30e3) });
     if (!res.ok) throw Object.assign(new Error(`burndep-ux: chain read failed (${res.status})`), { status: res.status });
     return (await res.text()).trim().replace(/^0x/, '');
   }
@@ -1038,7 +1038,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     for (const base of f ? DIRECT_EXPLORERS : []) {
       try {
-        const res = await f(`${base}/tx/${id}/status`);
+        const res = await f(`${base}/tx/${id}/status`, { signal: AbortSignal.timeout(15e3) });
         if (res.status === 404) { answered = true; break; }
         if (!res.ok) { failure = failure || new Error(`${base} answered ${res.status}`); continue; }
         const s = await res.json().catch(() => null);
@@ -1054,7 +1054,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f || !txid) return 'unknown';
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`);
+      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return 'absent';
       if (!res.ok) return 'unknown';
       const j = await res.json().catch(() => null);
@@ -1074,7 +1074,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     for (const base of f ? DIRECT_EXPLORERS : []) {
       try {
-        const res = await f(`${base}/tx/${id}/outspend/${vout}`);
+        const res = await f(`${base}/tx/${id}/outspend/${vout}`, { signal: AbortSignal.timeout(15e3) });
         if (!res.ok) { failure = failure || new Error(`${base} answered ${res.status}`); continue; }
         const got = read(await res.json().catch(() => null));
         if (got) return got;

@@ -167,7 +167,7 @@ export function makePoolMaker({ tacit, deps, cfg, store, mk, logger = log, now =
     try { const r = await fetch(u, { cache: 'no-store', signal: AbortSignal.timeout?.(20_000) }); return r.ok ? await r.json() : null; } catch { return null; }
   };
   const getJson = async (p) => {
-    const r = await fetch(esplora + p);
+    const r = await fetch(esplora + p, { signal: AbortSignal.timeout(20_000) });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`esplora ${p}: HTTP ${r.status}`);
     return r.json();
@@ -177,7 +177,7 @@ export function makePoolMaker({ tacit, deps, cfg, store, mk, logger = log, now =
   const mainSpk = () => tacit.p2wpkhScript(tacit.wallet.pub);   // the exit notes pay this key
   const makerSpk = tacit.p2wpkhScript(mk.key.pub);              // the coins it pays from
   const poolGet = mk.poolGet || (async (p) => {
-    const r = await fetch(cfg.poolApi + p);
+    const r = await fetch(cfg.poolApi + p, { signal: AbortSignal.timeout(20_000) });
     const j = await r.json().catch(() => null);
     if (!r.ok) throw Object.assign(new Error(j?.error || `pool ${p}: HTTP ${r.status}`), { status: r.status });
     return j;

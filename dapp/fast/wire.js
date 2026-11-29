@@ -502,7 +502,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     if (sum < want) throw new Error('your TAC on Bitcoin does not cover that amount in one go');
     const pair = binder.bindTransfer({ asset: hexToBytes(TAC_ASSET), notes: picked, sizes: sum > want ? [want, sum - want] : [want], satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
-    return { txid: pair.revealTxid };
+    return { txid: pair.revealTxid, rest: sum > want ? sum - want : 0n };
   }
 
   // MOVE: one ready bound note into the key's private balance, the relay settling it for a fee from the note

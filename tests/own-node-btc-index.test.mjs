@@ -209,6 +209,7 @@ test('syncing bitcoind is 503; electrs down is a 502 for address reads while tra
   try {
     const h = await (await fetch(b.root + '/health')).json();
     assert.equal(h.ok, false); assert.equal(h.btc.indexBehind, 5);
+    assert.ok(h.btc.tipAgeSec >= 0 && h.btc.tipAgeSec < 300, 'how old the newest block is: ' + h.btc.tipAgeSec);
   } finally { ex.indexTip = TIP; b.stop(); }
   const dead = net.createServer(); const dp = await listen(dead); await new Promise((r) => dead.close(r));
   const c = await start({ electrumUrl: `tcp://127.0.0.1:${dp}` });

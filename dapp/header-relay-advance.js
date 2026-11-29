@@ -28,7 +28,7 @@ export function makeHeaderRelayAdvance({
   const reverseHex = (h) => h.replace(/^0x/, '').toLowerCase().match(/../g).reverse().join('');
 
   async function rpc(method, params) {
-    const res = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': bodyType(rpcUrl) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    const res = await fetchImpl(rpcUrl, { method: 'POST', headers: { 'content-type': bodyType(rpcUrl) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20000) });
     const j = await res.json();
     if (j.error) throw new Error(`${method}: ${j.error.message}`);
     return j.result;
@@ -37,14 +37,14 @@ export function makeHeaderRelayAdvance({
   const tipHeight = async () => Number(BigInt(await ethCall(SEL_TIP_HEIGHT)));
 
   async function esplora(path) {
-    const res = await fetchImpl(esploraUrl + path);
+    const res = await fetchImpl(esploraUrl + path, { signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(`esplora ${path}: ${res.status}`);
     return (await res.text()).trim();
   }
 
   async function reflectionStatus() {
     try {
-      const res = await fetchImpl(statusUrl);
+      const res = await fetchImpl(statusUrl, { signal: AbortSignal.timeout(10000) });
       return res.ok ? await res.json() : null;
     } catch { return null; }
   }

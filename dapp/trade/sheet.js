@@ -43,6 +43,8 @@ const CSS = `
 .wc-qr { margin: 0 auto 14px; width: 224px; padding: 10px; background: #fff; border-radius: 8px; }
 .wc-qr svg { display: block; width: 100%; height: auto; }
 .addr-s { font-size: 11.5px; overflow-wrap: anywhere; }
+/* an address to copy (the Add sats sheet's): all of it shows, on as many lines as it takes (it was cut off at the sheet's edge on a phone), and a tap selects it whole */
+.bsheet .addr code { display: block; font: 500 12.5px/1.45 var(--mono, ui-monospace, monospace); white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
 
 /* Which wallet signs: the front page's list, an icon and a name on each row */
 .bsheet .picker { display: grid; gap: 8px; }

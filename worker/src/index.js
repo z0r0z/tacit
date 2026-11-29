@@ -106,11 +106,13 @@ import { buildCrossoutConsumer, crossoutMintLeaf } from './crossout-consumer.js'
 import { makeBoundOffers } from './bound-offers.js';
 import { makeTakePresigs } from './take-presig.js';
 import { buildGovernance } from './governance.js';
+import { buildZombiSupport } from './zombi-support.js';
 import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
 import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport } from './pr-agent.js';
+import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag, watchStats } from './moderation.js';
 import { makeTacAncestry } from './tac-ancestry.js';
 import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
@@ -710,12 +712,15 @@ const POINTS_API_BASE = 'https://tacit-points.onrender.com';
 async function handlePointsProxy(pathname, search, cors) {
   let upstream;
   try {
-    upstream = await fetch(`${POINTS_API_BASE}${pathname}${search}`);
+    // Identical reads in flight together share one request to the service.
+    upstream = await _swrDedupedKick(`points-proxy:${pathname}${search}`, async () => {
+      const r = await fetch(`${POINTS_API_BASE}${pathname}${search}`, { signal: AbortSignal.timeout(15000) });
+      return { status: r.status, body: await r.text() };
+    });
   } catch {
     return jsonResponse({ error: 'points service unavailable' }, 502, { ...cors, 'Cache-Control': 'no-store' });
   }
-  const body = await upstream.text();
-  return new Response(body, { status: upstream.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  return new Response(upstream.body, { status: upstream.status, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 }
 
 // Prover liveness: the prover services post /prover-heartbeat every ~2m; anyone GETs /prover-health.
@@ -2000,10 +2005,17 @@ async function handleReflectionWait(req, env, url, cors) {
 }
 // The reflection's status from its persisted record (cached for REFLECTION_STATUS_TTL_MS), for /reflection/status and
 // for the stats reading this API keeps: { body } or { error, status }.
+// The persisted record is several MB: readers that arrive while it is being read share that one read.
+function reflectionScanRaw(env, network) {
+  return _swrDedupedKick(`reflection-scan:${network}`, () => env.REGISTRY_KV.get(`reflection:scan:${network}`));
+}
 async function reflectionStatusBody(env, network) {
   const hit = _reflectionStatusCache.get(network);
   if (hit && Date.now() - hit.at < REFLECTION_STATUS_TTL_MS) return { body: hit.body };
-  const [raw, tipRaw] = await Promise.all([env.REGISTRY_KV.get(`reflection:scan:${network}`), env.REGISTRY_KV.get(`reflection:tip:${network}`)]);
+  return _swrDedupedKick(`reflection-status:${network}`, () => readReflectionStatus(env, network));
+}
+async function readReflectionStatus(env, network) {
+  const [raw, tipRaw] = await Promise.all([reflectionScanRaw(env, network), env.REGISTRY_KV.get(`reflection:tip:${network}`)]);
   if (!raw) return { error: 'no persisted state', status: 404 };
   let s;
   try { s = JSON.parse(raw); } catch { return { error: 'corrupt state', status: 500 }; }
@@ -2019,8 +2031,15 @@ async function reflectionStatusBody(env, network) {
   try {
     const norm = (t) => String(t || '').replace(/^0x/, '').toLowerCase();
     const open = (Array.isArray(snap.pendingDepositRecords) ? snap.pendingDepositRecords : []).filter((r) => r && !r.completed && r.burnTxidDisplay);
-    const stored = await Promise.all(open.map((r) => env.REGISTRY_KV.get(`reflection:burndep:${network}:${norm(r.burnTxidDisplay)}`)));
-    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((_, i) => stored[i]).map((r) => r.burnTxidDisplay));
+    // one listing of the registered bundles, not one read per open burn
+    const prefix = `reflection:burndep:${network}:`, registered = new Set();
+    for (let cursor, more = open.length > 0; more;) {
+      const page = await env.REGISTRY_KV.list({ prefix, cursor });
+      for (const k of page.keys) registered.add(k.name.slice(prefix.length));
+      cursor = page.list_complete ? undefined : page.cursor;
+      more = !!cursor;
+    }
+    awaiting = burnsAwaitingBundle(snap.pendingDepositRecords, open.filter((r) => registered.has(norm(r.burnTxidDisplay))).map((r) => r.burnTxidDisplay));
   } catch { /* the rest of the status stands without it */ }
   const body = {
     network,
@@ -2285,7 +2304,7 @@ const _reflectionLiveCache = new Map(); // network -> { raw, body }
 async function handleReflectionLive(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  const raw = await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
   let hit = _reflectionLiveCache.get(network);
   if (!hit || hit.raw !== raw) {
@@ -2341,7 +2360,7 @@ async function handleReflectionNoteWitness(req, env, url, cors) {
       nullifiers = body.nullifiers;
     }
   }
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  const raw = await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no persisted state' }, 404, { ...cors, 'Cache-Control': 'no-store' });
   // the tree is built once per attested state, as /reflection/live is, not once per request
   let hit = _noteWitnessCache.get(network);
@@ -4241,12 +4260,15 @@ const _poolCache = new Map();
 async function poolCached(key, ms, make) {
   const hit = _poolCache.get(key);
   if (hit && Date.now() - hit.at < ms) return hit.r;
-  const r = await make();
-  if (r && r.status === 200) {
-    _poolCache.set(key, { at: Date.now(), r });
-    if (_poolCache.size > 64) _poolCache.delete(_poolCache.keys().next().value);
-  }
-  return r;
+  // Callers that arrive while the answer is being made share it.
+  return _swrDedupedKick(`pool-read:${key}`, async () => {
+    const r = await make();
+    if (r && r.status === 200) {
+      _poolCache.set(key, { at: Date.now(), r });
+      if (_poolCache.size > 64) _poolCache.delete(_poolCache.keys().next().value);
+    }
+    return r;
+  });
 }
 
 // GET /prover/salt (the day so far and the best salts banked), GET /prover/salt/credits?day= (the day's points by weight, for the points
@@ -4321,7 +4343,7 @@ async function handleNodesForward(req, env, url, cors) {
   let body;
   if (req.method === 'POST') { body = await req.text(); if (body.length > 8192) return json({ error: 'too large' }, 413); }
   try {
-    const r = await fetch(origin + url.pathname + url.search, { method: req.method, headers: { 'content-type': 'text/plain', 'x-forwarded-for': req.headers.get('CF-Connecting-IP') || '' }, body });
+    const r = await fetch(origin + url.pathname + url.search, { method: req.method, headers: { 'content-type': 'text/plain', 'x-forwarded-for': req.headers.get('CF-Connecting-IP') || '' }, body, signal: AbortSignal.timeout(15000) });
     return new Response(await r.text(), { status: r.status, headers: { ...h, 'content-type': 'application/json' } });
   } catch { return json({ error: 'the node service did not answer' }, 502); }
 }
@@ -13688,6 +13710,22 @@ async function _raceIpfsGatewaysForJson(cid) {
   return winner;
 }
 
+// One read for a batch. An answer that cannot change (a confirmed transaction, a confirmed spend) is kept in the /chain read cache, so a
+// wallet's re-scan and another wallet's scan of the same history do not go back to the public explorers.
+async function _batchRead(network, bases, path) {
+  const key = `${network}:batch:${path}`;
+  const hit = _chainCacheGet(key);
+  if (hit) return JSON.parse(hit.body);
+  const r = await esploraFailoverFetch(bases, path, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
+  if (r.status === 404) return { error: 'not found' };
+  if (!r.ok) return { error: `upstream ${r.status}` };
+  const body = await r.text();
+  const j = JSON.parse(body);
+  const ttl = _chainCacheTtlMs(path, body);
+  if (ttl > 0) _chainCachePut(key, { body, status: 200, contentType: 'application/json', exp: Date.now() + ttl, size: body.length });
+  return j;
+}
+
 // Batch tx fetcher. Accepts up to 64 txids in one POST and returns a map
 // keyed by txid → tx object (Esplora shape) or { error: "..." } on per-txid
 // failure. Each upstream fetch goes through the same _buildUpstreamInit
@@ -13722,12 +13760,9 @@ async function handleChainTxBatch(req, env, network, cors) {
   // txids across batches from the same colo hit the cache. Each fetch
   // fails over across the keyless mirrors so one throttled host never
   // fails the whole batch.
-  const fetches = valid.map(async (txid) => {
+  const fetches = [...new Set(valid)].map(async (txid) => {
     try {
-      const r = await esploraFailoverFetch(bases, `/tx/${txid}`, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
-      if (r.status === 404) { out[txid] = { error: 'not found' }; return; }
-      if (!r.ok) { out[txid] = { error: `upstream ${r.status}` }; return; }
-      out[txid] = await r.json();
+      out[txid] = await _batchRead(network, bases, `/tx/${txid}`);
     } catch (e) {
       out[txid] = { error: e?.message || 'fetch failed' };
     }
@@ -13769,10 +13804,7 @@ async function handleChainOutspendsBatch(req, env, network, cors) {
   const bases = proxyBases(env, network);
   const fetches = valid.map(async ({ key, txid, vout }) => {
     try {
-      const r = await esploraFailoverFetch(bases, `/tx/${txid}/outspend/${vout}`, () => _buildUpstreamInit({ cacheTtl: 3600, timeoutMs: 10_000 }));
-      if (r.status === 404) { out[key] = { error: 'not found' }; return; }
-      if (!r.ok) { out[key] = { error: `upstream ${r.status}` }; return; }
-      out[key] = await r.json();
+      out[key] = await _batchRead(network, bases, `/tx/${txid}/outspend/${vout}`);
     } catch (e) {
       out[key] = { error: e?.message || 'fetch failed' };
     }
@@ -13909,7 +13941,7 @@ async function handleTacNotes(req, env, url, network, cors) {
   const spk = addr.version === 0
     ? '00' + addr.program.length.toString(16).padStart(2, '0') + bytesToHex(addr.program)
     : '5120' + bytesToHex(addr.program);
-  const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+  const raw = await reflectionScanRaw(env, network);
   if (!raw) return jsonResponse({ error: 'no live set yet' }, 503, { ...cors, 'Cache-Control': 'no-store' });
   let hit = _liveKeysCache.get(network);
   if (!hit || hit.raw !== raw) {
@@ -28883,6 +28915,8 @@ async function handleDiscordNonce(req, env, cors) {
 // The proof and the role are one step: the nonce is consumed only once Discord has accepted the role,
 // so a refused grant (bot below the role, member left the server, ...) leaves the link usable for a retry.
 async function completeDiscordGate(env, nonce, record, holder) {
+  // someone the moderators are holding out of the server (/jail) must not get the holder role back by verifying: it would open their channels again. The link stays pending; they can verify after /unjail.
+  try { if (await env.REGISTRY_KV.get(`mod:q:${record.guild_id}:${record.discord_user_id}`)) return { ok: false, status: 403, reason: 'discord_gate: this account is on hold while the moderators look at something' }; } catch {}
   let res;
   try {
     res = await fetch(
@@ -29000,6 +29034,9 @@ async function handleDiscordInteraction(req, env, cors) {
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(FIX_PREFIX)) return jsonResponse(await fixButton(env, interaction), 200, cors);
   if (interaction.type === 2 && (interaction.data?.name === IMPROVE_COMMAND || interaction.data?.name === IMPROVE_MESSAGE_COMMAND)) return jsonResponse(await improveCommand(env, interaction), 200, cors);
   if (interaction.type === 2 && interaction.data?.name === REVIEW_COMMAND) return jsonResponse(await reviewCommand(env, interaction), 200, cors);
+  // community moderation: /timeout, /kick and its confirm buttons, "Remove and warn", /ticket-panel and the ticket buttons (moderation.js decides who may do what)
+  if (isModCommand(interaction)) return jsonResponse(await modCommand(env, interaction), 200, cors);
+  if (isModComponent(interaction)) return jsonResponse(await modComponent(env, interaction), 200, cors);
 
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(NUDGE_PREFIX)) {
     return jsonResponse(await nudgeButton(env, interaction), 200, cors);
@@ -29046,6 +29083,26 @@ async function handleDiscordInteraction(req, env, cors) {
 
 // ============== REVIEW CHANNEL (nudger.js) ==============
 // The reviewer's digest in, its labels out. Both routes take the one NUDGER_SECRET as a bearer token.
+// The message watcher (discord-watch/) reports with its own secret, which can post a report and read the counters and nothing else.
+function modWatchAuth(req, env, cors) {
+  const secret = env.MOD_WATCH_SECRET;
+  if (!secret || secret.length < 32) return jsonResponse({ ok: false, error: 'MOD_WATCH_SECRET not configured' }, 503, cors);
+  if (!checkBearerConstantTime(req, secret)) return jsonResponse({ ok: false, error: 'unauthorized' }, 401, { ...cors, 'Cache-Control': 'no-store' });
+  return null;
+}
+async function handleModFlag(req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 32000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = await handleWatchFlag(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
+async function handleModStats(req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  return jsonResponse({ ok: true, ...(await watchStats(env)) }, 200, { ...cors, 'Cache-Control': 'no-store' });
+}
+
 function nudgerAuth(req, env, cors) {
   const secret = env.NUDGER_SECRET;
   if (!secret || secret.length < 32) return jsonResponse({ ok: false, error: 'NUDGER_SECRET not configured' }, 500, cors);
@@ -29165,6 +29222,11 @@ function _getGovernance() {
   });
   return _governance;
 }
+// Project Zombi supporter signals (worker/src/zombi-support.js), built once like governance.
+let _zombiSupport = null;
+function _getZombiSupport() {
+  return _zombiSupport || (_zombiSupport = buildZombiSupport({ jsonResponse, safeInt, secp, keccak256: keccak_256 }));
+}
 
 async function _routeFetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -29205,6 +29267,11 @@ async function _routeFetch(req, env, ctx) {
         if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
       }
       return url.pathname === '/prover/upload' ? handleProverUpload(req, env, cors) : handleProverDownload(req, env, cors);
+    }
+    // Project Zombi supporters: its own origin list and preflight, so it is routed before the shared OPTIONS answer.
+    if (url.pathname.startsWith('/zombi/')) {
+      const zResp = await _getZombiSupport().handle(req, env, url);
+      if (zResp) return zResp;
     }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
@@ -29414,6 +29481,8 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/discord/verify' && req.method === 'POST') return handleDiscordVerify(req, env, cors);
     if (url.pathname === '/nudger/digest' && req.method === 'POST') return handleNudgerDigest(req, env, cors);
     if (url.pathname === '/pr-agent/report' && req.method === 'POST') return handlePrAgentReport(req, env, cors);
+    if (url.pathname === '/mod/flag' && req.method === 'POST') return handleModFlag(req, env, cors);
+    if (url.pathname === '/mod/stats' && req.method === 'GET') return handleModStats(req, env, cors);
     if ((url.pathname === '/nudger/labels' || /^\/nudger\/finding\/n\d{6}-\d{1,2}$/.test(url.pathname)) && req.method === 'GET') return handleNudgerReport(req, env, url, cors);
     { const g = url.pathname.match(/^\/discord\/gate\/([0-9a-f]{32})$/); if (g && req.method === 'GET') return handleDiscordGate(req, env, g[1], cors); }
     {

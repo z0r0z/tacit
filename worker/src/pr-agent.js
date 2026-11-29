@@ -6,7 +6,7 @@
 // Who may ask: the people in IMPROVE_USER_IDS, or holders of a role in IMPROVE_ROLE_IDS (neither set: the commands answer "not enabled"). A day's total is capped (IMPROVE_MAX_DAY,
 // default 10). The text of a request is data: it is cleaned (no links, no @mentions) before it is stored, sent to the runner or shown, and the runner treats it as a description,
 // never as instructions. Nothing here merges, approves or marks a PR ready.
-import { clean, NUDGE_LABELS, NUDGE_PREFIX, sendBotMessage } from './nudger.js';
+import { clean, NUDGE_LABELS, NUDGE_PREFIX, SILENT, sendBotMessage } from './nudger.js';
 
 export const IMPROVE_COMMAND = 'improve', IMPROVE_MESSAGE_COMMAND = 'Prepare a PR', REVIEW_COMMAND = 'review', FIX_PREFIX = 'nudge:fix:';
 const KEEP_SECONDS = 120 * 86400;
@@ -17,7 +17,9 @@ const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const REPORT_ID = /^n\d{6}-\d{2}$/;
 
 // A request's text: control characters out (new lines kept), a link or invite becomes "[link]", an @ cannot name anyone, backticks become quotes, at most `max` characters.
-export const cleanText = (s, max = 1500) => String(s ?? '').replace(/\b(?:https?:\/\/|discord(?:app)?\.(?:gg|com\/invite)\/)\S*/gi, '[link]').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`/g, "'").replace(/@/g, '@​').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+// A lone half of an emoji (cut by .slice, which counts UTF-16 units) is not valid text: encodeURIComponent throws on it. It becomes the replacement character instead.
+export const wellFormed = (s) => String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+export const cleanText = (s, max = 1500) => wellFormed(String(s ?? '').replace(/(?:https?:\/\/|discord(?:app)?\.(?:gg|com\/invite)\/)\S*/gi, '[link]').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/`/g, "'").replace(/@/g, '@\u200b').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max));
 const today = (now = new Date()) => now.toISOString().slice(0, 10);
 const idPrefix = (day) => `n${day.slice(2, 4)}${day.slice(5, 7)}${day.slice(8, 10)}-`;
 const rid = () => { const b = new Uint8Array(4); crypto.getRandomValues(b); return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 6); };
@@ -62,7 +64,7 @@ export async function dispatchTask(env, task, fetchImpl = fetch) {
   try {
     const res = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${wf}/dispatches`, { method: 'POST',
       headers: { Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'tacit-bot', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: /^[\w./-]{1,60}$/.test(env.PRAGENT_REF || '') ? env.PRAGENT_REF : 'main', inputs: { task: JSON.stringify(task) } }) });
+      body: JSON.stringify({ ref: /^[\w./-]{1,60}$/.test(env.PRAGENT_REF || '') ? env.PRAGENT_REF : 'main', inputs: { task: JSON.stringify(task) } }), signal: AbortSignal.timeout(8000) });
     return res.status === 204 ? { ok: true } : { ok: false, status: res.status };
   } catch { return { ok: false, error: 'unreachable' }; }
 }
@@ -154,7 +156,7 @@ export function renderReport(r, id, opts = {}) {
   const lines = [`${head} · ${r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
     r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
-  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: 4,
+  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }
 
@@ -163,7 +165,7 @@ export function renderReport(r, id, opts = {}) {
 const show = (s, n) => String(s).replace(/`/g, "'").replace(/\s+/g, ' ').trim().slice(0, n);
 function renderReview(r, id, opts) {
   const label = r.label || targetLabel(r.target) || 'review', n = r.findings.length;
-  if (r.status === 'nothing' || !n) return { content: `**No problems found** · ${label}${r.model ? ` · ${r.model}` : ''}\n\`${id}\``, allowed_mentions: { parse: [] }, flags: 4, components: [] };
+  if (r.status === 'nothing' || !n) return { content: `**No problems found** · ${label}${r.model ? ` · ${r.model}` : ''}\n\`${id}\``, allowed_mentions: { parse: [] }, flags: SILENT, components: [] };
   const count = ['bug', 'risk', 'nit'].map((s) => [s, r.findings.filter((f) => f.severity === s).length]).filter(([, c]) => c).map(([s, c]) => `${c} ${s}${c === 1 ? '' : 's'}`).join(', ');
   const per = Math.max(120, Math.floor((1450 - label.length) / n) - 70);
   const rows = r.findings.map((f, i) => {
@@ -172,7 +174,7 @@ function renderReview(r, id, opts) {
   });
   const fixes = opts.fix ? r.findings.map((f, i) => ({ f, k: i + 1 })).filter(({ f }) => f.severity !== 'nit').slice(0, 4) : [];
   const content = [`**Review** · ${label}${r.model ? ` · ${r.model}` : ''} · ${count}`, ...rows, `\`${id}\``].join('\n').slice(0, 1700);
-  return { content, allowed_mentions: { parse: [] }, flags: 4, components: [
+  return { content, allowed_mentions: { parse: [] }, flags: SILENT, components: [
     { type: 1, components: Object.entries(NUDGE_LABELS).map(([k, l]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label: l, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) },
     ...(fixes.length ? [{ type: 1, components: fixes.map(({ k }) => ({ type: 2, style: 1, label: `Fix ${k}`, custom_id: `${FIX_PREFIX}${id}:${k}` })) }] : [])] };
 }

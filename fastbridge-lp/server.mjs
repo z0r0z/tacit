@@ -204,7 +204,7 @@ if (C.refill !== false && !DRY) {
   const word = (a) => BigInt(a).toString(16).padStart(64, '0');
   const readNum = async (data) => BigInt(await ux.rpc('eth_call', [{ to: token, data }, 'latest']));
   const stateFile = resolve(data, 'refill.json');
-  const { readFileSync: readF, writeFileSync: writeF } = await import('node:fs');
+  const { readFileSync: readF, writeFileSync: writeF, renameSync: renameF } = await import('node:fs');
   const minEth = wei(rc.minEth ?? '0');                             // a floor for the ETH it keeps; what it needs follows the gas price (below)
   const REFILL_GAS = 1_500_000n;                                    // a pull, a deposit and a settle sent from this address, with room
   const refill = makeRefill({
@@ -234,7 +234,7 @@ if (C.refill !== false && !DRY) {
       } catch (e) { if (deposited) e.deposited = sent.txHash; throw e; }
     },
     load: async () => { try { return JSON.parse(readF(stateFile, 'utf8')); } catch { return {}; } },
-    save: async (s) => writeF(stateFile, JSON.stringify(s)),
+    save: async (s) => { writeF(stateFile + '.tmp', JSON.stringify(s)); renameF(stateFile + '.tmp', stateFile); },
     config: { lowWater: wei(rc.lowWaterTac ?? 3000), chunk: wei(rc.chunkTac ?? 5000), minShield: wei(rc.minShieldTac ?? 100), maxPerDay: wei(rc.maxPerDayTac ?? 20000), minIntervalSecs: rc.minIntervalSecs ?? 1800, afterShieldSecs: rc.afterShieldSecs ?? 60 },
     log, alert, address: acct.address,
   });

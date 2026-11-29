@@ -34638,9 +34638,28 @@ function _govPickTacUtxos(targetX) {
   }
   return sum >= targetX ? picks : null;
 }
+// What one proof can show: the envelope names at most CER_ELIGIBILITY_MAX_OUTPOINTS coins, so the most it can prove is the sum of the largest
+// few, which is less than the balance when the TAC sits in many coins.
+function _govTacCoins() {
+  const cache = (typeof _holdingsCache !== 'undefined') ? _holdingsCache : null;
+  const entry = cache?.holdings?.get(CANONICAL_TAC_ASSET_ID_HEX);
+  const amounts = (entry && Array.isArray(entry.utxos) ? entry.utxos : []).map((u) => BigInt(u.amount))
+    .sort((a, b) => (b > a ? 1 : b < a ? -1 : 0));
+  const sum = (xs) => xs.reduce((t, a) => t + a, 0n);
+  return {
+    coins: amounts.length, total: sum(amounts), maxCoins: CER_ELIGIBILITY_MAX_OUTPOINTS,
+    provable: sum(amounts.slice(0, CER_ELIGIBILITY_MAX_OUTPOINTS)),
+  };
+}
 function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
   const picks = _govPickTacUtxos(tier);
-  if (!picks) throw new Error(`could not cover tier ${tier / _GOV_TAC_BASE} TAC from your UTXOs`);
+  if (!picks) {
+    const c = _govTacCoins(), t = tier / _GOV_TAC_BASE;
+    const fail = (code, msg) => Object.assign(new Error(`could not cover tier ${t} TAC: ${msg}`), { code, tier, ...c });
+    if (!c.coins) throw fail('gov-no-coins', 'your TAC coins have not been read');
+    if (c.total >= tier) throw fail('gov-too-many-coins', `a proof combines at most ${c.maxCoins} coins and your ${c.maxCoins} largest hold less`);
+    throw fail('gov-short', 'your coins hold less');
+  }
   const bytes = _buildCeremonyEligibilityEnvelope({
     tacUtxos: picks, holderPubBytes: wallet.pub, holderPrivBytes: wallet.priv,
     expiryHeight, scopeId, sigDomain, thresholdX: tier,
@@ -34704,6 +34723,7 @@ function governanceApi() {
     },
     deriveProposalId: _govDeriveProposalId,
     highestTier: _govHighestTier,
+    tacCoins: _govTacCoins,
 
     async readTacBalance({ rescan = false } = {}) {
       if (rescan || _ammCerReadTacBalance() === null) { try { await scanHoldings(true); } catch {} }
