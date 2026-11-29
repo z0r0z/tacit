@@ -168,6 +168,9 @@ services:
       INTERNAL_TRACE: ${INTERNAL_TRACE:-1}
       TRACE_POOLS: ${TRACE_POOLS:-0x000000000Ed1eabD231Be41d93b719056F7febFC}
       TRUST_PROXY: "1"
+      DISK_PROBE_PATH: /probe
+    volumes:
+      - ${CHAIN_DIR:-/srv/chain}/probe:/probe:ro     # an EMPTY directory on the chain disk: /health reports the disk's fill from it (the gateway never sees chain data, the jwt secret or .env)
     logging: *logging
 
   caddy:

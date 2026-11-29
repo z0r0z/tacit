@@ -133,6 +133,21 @@ test('getLogs from before the node\'s kept history is refused with an error (nev
   } finally { stop(); }
 });
 
+test('/health reports how full the disk is, as a share and nothing else, only when a probe directory is set; a failing probe says null', async () => {
+  const seen = [];
+  const statfs = (p) => { seen.push(p); return { blocks: 1000, bfree: 400, bavail: 380 }; };   // 600 used of 980 usable = 61.2%, as df rounds up
+  const on = await start({ diskProbe: '/probe', statfs });
+  try {
+    const h = await (await fetch(on.base.replace(/\/eth$/, '') + '/health')).json();
+    assert.deepEqual(h.disk, { usedPct: 62 }); assert.deepEqual(seen, ['/probe']);
+    assert.ok(!/probe/.test(JSON.stringify(h)), 'the path itself is not in the answer');
+  } finally { on.stop(); }
+  const off = await start({ statfs });
+  try { assert.equal((await (await fetch(off.base.replace(/\/eth$/, '') + '/health')).json()).disk, undefined, 'no probe set, no disk field'); } finally { off.stop(); }
+  const bad = await start({ diskProbe: '/probe', statfs: () => { throw new Error('ENOENT'); } });
+  try { assert.deepEqual((await (await fetch(bad.base.replace(/\/eth$/, '') + '/health')).json()).disk, { usedPct: null }); } finally { bad.stop(); }
+});
+
 test('eth_getProof is answered near the head only: latest and the newest few blocks pass; older blocks, finalized, safe, earliest and junk are refused', async () => {
   const { base, stop } = await start({ proofMaxDepth: 12 });
   try {

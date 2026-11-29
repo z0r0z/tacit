@@ -146,6 +146,22 @@ schedule; not worth the extra steps.
 The snapshot's state is trusted only until the next block: reth recomputes the state root of every block after it, so a bad snapshot stops the
 node instead of serving wrong answers. Box ready: Ethereum within the first day, Bitcoin in ~1–1.5 days.
 
+## Alerting
+
+Render's `tacit-monitor` cron (every 5 minutes, `worker-relay/src/lib/node-box-health.js`) reads `https://node.tacit.finance/health` (retried three times before the box is called unreachable) and the browser gateway's `/health`.
+A **critical** fails the run, which is the page (Render's cron-failure mail); a **warning** is logged and posted to `ALERT_WEBHOOK_URL` when one is set.
+
+| what | warning | critical |
+|---|---|---|
+| box unreachable or unreadable | | yes |
+| Ethereum head age (`eth.ageSec`) | 120 s | 600 s, or reth/lighthouse unreachable |
+| chain disk (`disk.usedPct`, from an empty probe directory on it) | 85% | 93% |
+| Bitcoin (only with `NODE_BOX_BTC=1` on the monitor, set once the first sync is done) | syncing again; index 4+ blocks behind; no block for 2 h | node or electrs not answering; index 19+ behind; no block for 4 h |
+| browser gateway (`tacit-node-gw`) down or its Ethereum head over 300 s old | yes (never a page: pages fall back to public nodes) | |
+
+`/health` also reports `btc.tipAgeSec` and `disk.usedPct`: two numbers and nothing about who asked or what. The gateway sees only an EMPTY `probe/` directory on the chain disk (read-only), never chain data, the jwt secret or `.env`.
+Not covered by an alert: new client releases and hard forks (versions are pinned by digest: watch the reth, lighthouse and Bitcoin Core release pages), and a pending OS reboot (stop the containers first, `docker compose stop`, so reth can flush: the OS waits ~90 s, reth wants up to 5 minutes).
+
 ## Acceptance (node-check, from any machine with Node 22)
 
 ```

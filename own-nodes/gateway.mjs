@@ -21,6 +21,7 @@
 // after ten idle minutes; the key is not stored, so a restart makes the table unreadable. /health carries counts only.
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
 const READ_METHODS = {
   // method: cost in budget units
@@ -78,6 +79,8 @@ export function makeGateway(o = {}) {
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
     electrumUrl: o.electrumUrl || '',
+    // /health reports how full this disk is (a share, nothing else) when pointed at an EMPTY directory on it: the monitor alerts on it
+    diskProbe: o.diskProbe || '', statfs: o.statfs || fs.statfsSync,
   };
   let tracing = 0;
   const idKey = crypto.randomBytes(32);
@@ -340,7 +343,8 @@ export function makeGateway(o = {}) {
   // A node that is still syncing, or whose newest block is hours old, must not answer a tip: the header relay would read a stale one as the chain's.
   const btcFresh = () => cached('btc:fresh', 10_000, async () => {
     const i = await btcRpc('getblockchaininfo');
-    return { ok: !i.initialblockdownload && Date.now() / 1000 - i.time < 3 * 3600, blocks: i.blocks, headers: i.headers, progress: i.verificationprogress };
+    const age = Math.max(0, Math.round(Date.now() / 1000 - i.time));
+    return { ok: !i.initialblockdownload && age < 3 * 3600, blocks: i.blocks, headers: i.headers, progress: i.verificationprogress, age };
   });
   const FEE_TARGETS = [1, 2, 3, 4, 6, 10, 20, 144, 1008];
   async function handleBtcShim(req, res, internal, path) {
@@ -436,8 +440,12 @@ export function makeGateway(o = {}) {
         if (out.eth.ageSec == null || out.eth.ageSec > 120) out.ok = false;
       } catch { out.eth = { error: 'unreachable' }; out.ok = false; }
     }
+    if (cfg.diskProbe) {
+      try { const s = cfg.statfs(cfg.diskProbe); const used = s.blocks - s.bfree, total = used + s.bavail; out.disk = { usedPct: total > 0 ? Math.ceil((100 * used) / total) : null }; }
+      catch { out.disk = { usedPct: null }; }
+    }
     if (!cfg.btcUpstream && cfg.btcRpcUrl) {
-      try { const b = await btcFresh(); out.btc = { tip: b.blocks, syncing: !b.ok, ...(b.ok ? {} : { headers: b.headers, progress: Number(b.progress.toFixed(4)) }) }; if (!b.ok) out.ok = false; }
+      try { const b = await btcFresh(); out.btc = { tip: b.blocks, syncing: !b.ok, tipAgeSec: b.age, ...(b.ok ? {} : { headers: b.headers, progress: Number(b.progress.toFixed(4)) }) }; if (!b.ok) out.ok = false; }
       catch { out.btc = { error: 'unreachable' }; out.ok = false; }
       if (cfg.electrumUrl && out.btc.tip != null) {
         // the address index: how many blocks electrs is behind bitcoind (more than 2 and address reads would miss the newest transactions)
@@ -497,6 +505,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
     electrumUrl: e.ELECTRUM_URL || '',
+    diskProbe: e.DISK_PROBE_PATH || '',
   });
   server.listen(Number(e.PORT) || 8080, '0.0.0.0', () => console.log(`gateway up (eth ${e.ETH_UPSTREAM ? 'on' : 'off'}, btc ${e.BTC_ESPLORA_UPSTREAM ? 'esplora' : e.BTC_RPC_URL ? (e.ELECTRUM_URL ? 'bitcoind+electrs' : 'pruned-rpc') : 'off'})`));
 }

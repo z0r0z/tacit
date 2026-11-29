@@ -260,6 +260,10 @@ export const CFG = {
   praxisUrl: opt('PRAXIS_URL', 'https://tacit-praxis-ceremony.onrender.com').replace(/\/$/, ''),
   praxisStallWarnSecs: num('PRAXIS_STALL_WARN_SECS', 2 * 60 * 60),
   praxisStallCriticalSecs: num('PRAXIS_STALL_CRITICAL_SECS', 3 * 60 * 60),
+  // our own node box and the browser gateway (src/lib/node-box-health.js); NODE_BOX_URL='' turns the check off, NODE_BOX_BTC=1 once Bitcoin is wanted on it
+  nodeBoxUrl: opt('NODE_BOX_URL', 'https://node.tacit.finance').replace(/\/$/, ''),
+  nodeGatewayUrl: opt('NODE_GATEWAY_URL', 'https://tacit-node-gw.onrender.com').replace(/\/$/, ''),
+  nodeBoxBtc: opt('NODE_BOX_BTC', '0') === '1',
   proveFailuresCritical: num('PROVE_FAILURES_CRITICAL', 4),
   proverBoardQuietSecs: num('PROVER_BOARD_QUIET_SECS', 600),
   // The monitor warns on a proof the pool refused from a board worker within this many seconds (two 5-minute runs), not on the lifetime count.

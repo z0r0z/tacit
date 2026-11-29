@@ -75,3 +75,12 @@ test('bitcoind\'s ceiling leaves room for its page cache beside the dbcache (a 1
   const ceilingGb = Number(/mem_limit: (\d+)g/.exec(seg)[1]), dbcacheMb = Number(/-dbcache=\$\{BTC_DBCACHE:-(\d+)\}/.exec(seg)[1]);
   assert.ok(ceilingGb * 1024 >= dbcacheMb + 12 * 1024, `ceiling ${ceilingGb} GB vs dbcache ${dbcacheMb} MB: at least 12 GB must remain for the page cache and the process itself`);
 });
+
+test('the gateway mounts one EMPTY probe directory read-only for the disk figure, never the chain data, the jwt secret or .env', () => {
+  const seg = compose.slice(compose.indexOf('\n  gateway:'), compose.indexOf('\n  caddy:'));
+  const mounts = [...seg.matchAll(/^\s+- (\S+:\S+)/gm)].map((m) => m[1]);
+  assert.deepEqual(mounts, ['${CHAIN_DIR:-/srv/chain}/probe:/probe:ro']);
+  assert.match(seg, /DISK_PROBE_PATH: \/probe/);
+  assert.match(read('bootstrap.sh'), /mkdir -p "\$CHAIN_DIR"\/\{[^}]*\bprobe\b/, 'bootstrap creates it');
+});
+
