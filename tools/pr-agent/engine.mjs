@@ -86,6 +86,16 @@ export function taskContext(task, repo) {
     const g = task.gap || {}, lines = read(String(g.file || '')); if (!lines) return '';
     const at = Number(g.line) || 1, a = Math.max(1, at - 20), b = Math.min(lines.length, at + 20);
     const parts = [`The code around line ${at} of ${g.file} (lines ${a}-${b} of ${lines.length}):\n${numbered(lines.slice(a - 1, b), a)}`];
+    // which function the line is in, and where that function is called from: a model otherwise searches for the route or the caller turn after turn
+    let fn = null, fnLine = 0;
+    for (let i = Math.min(at, lines.length) - 1; i >= 0 && !fn; i--) {
+      const m = /^(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/.exec(lines[i]) || /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\(|function\b|[A-Za-z_$][\w$]*\s*=>)/.exec(lines[i]);
+      if (m) { fn = m[1]; fnLine = i + 1; }
+    }
+    if (fn) {
+      const calls = git('grep', '-n', '-F', '-e', `${fn}(`, '--', String(g.file)).split('\n').filter((l) => l && !l.startsWith(`${g.file}:${fnLine}:`)).slice(0, 4).map((l) => (l.length > 220 ? `${l.slice(0, 220)} ...` : l));
+      parts.push(`That line is inside ${fn} (it starts at line ${fnLine}).${calls.length ? ` It is called from:\n${calls.join('\n')}` : ' Nothing else in that file calls it by that name.'}`);
+    }
     const t = read(String((g.tests || [])[0] || '')); if (t) parts.push(`One test that already imports it (${g.tests[0]}), to copy the way it builds its inputs:\n${numbered(t.slice(0, 70), 1)}`);
     return parts.join('\n\n');
   }
@@ -310,7 +320,7 @@ export async function runReview({ repo, noweb, task, model, limits = {}, say = (
   return { ...sum, summary: sum.summary.slice(0, 300), passes, skippedPasses: skipped, findings: findings.map(({ key, ...f }) => f), tokens: sum.promptTokens + sum.genTokens, wallMs: Date.now() - t0, log };
 }
 
-const MAX_CUT_OFF = 3, WARN_STREAK = 3, STOP_STREAK = 6;   // the same call this many times in a row: a sharper word, then the end (one run made the same run_test call 33 times)
+const MAX_CUT_OFF = 3, WARN_STREAK = 3, STOP_STREAK = 6, STOP_REPEATS = 8, NUDGE_AT = 12;   // the same call this many times in a row: a sharper word, then the end (one run made the same run_test call 33 times)
 const CUT_OFF_EDIT = 'Your last tool call was too long and was cut off before it ended, so nothing was done. Make smaller calls: a call must stay under about 40 lines. To make a test, create the file with only its imports and the first check, then add each further check with a replace call of its own; to change code, edit one small piece per call.';
 const CUT_OFF_REVIEW = 'Your last tool call was too long and was cut off before it ended, so nothing was recorded. Make it shorter: one sentence for the claim, the line you point at as quote, and no old or new text.';
 // Runs the loop. Leaves the model's edits in the working tree. -> { finish, turns, summary, calls, toolErrors, repeats, compactions, cutOff, badCalls, tokens, log }
@@ -359,10 +369,11 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
     } catch (e) { rec.toolErrors++; out = `error: ${e.message}`; }
     if (!repeatedNow) streak = 0;
     else if (streak === WARN_STREAK) out += `\n[You have made this same call ${streak} times in a row and its answer will not change: stop. ${review ? 'Record a finding with add_finding, or call finish.' : 'Your next call must be an edit (replace or create_file), or finish.'}]`;
+    if (task.kind === 'testgap' && rec.turns === NUDGE_AT && !rec.calls.create_file && !finished) out += `\n[${NUDGE_AT} steps used and no test file yet: copy the shape of the example test and create_file a first version now, then improve it with run_test]`;
     const left = L.turns - rec.turns; if (left === 12 || left === 4 || (review && left === 2)) out += review ? `\n[${left} steps left: record what you have found with add_finding now, then call finish]` : `\n[${left} steps left: if you know what to change, edit now; call finish when done]`;
     push({ role: 'tool', tool_call_id: call.id || `call_${rec.turns}`, content: clip(out, name === 'get_diff' ? DIFF_RESULT_CAP : 4000) });
     say(`turn ${rec.turns}: ${name}${finished ? ' (finish)' : ''}`);
-    if (streak >= STOP_STREAK) { rec.finish = 'stuck'; break; }   // it will not stop by itself: end the run instead of spending every turn left
+    if (streak >= STOP_STREAK || rec.repeats >= STOP_REPEATS) { rec.finish = 'stuck'; break; }   // it will not stop by itself: end the run instead of spending every turn left
     if (finished) { rec.finish = 'finish'; break; }
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.6 && compact(messages)) rec.compactions++;
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.88) { rec.finish = 'context'; break; }

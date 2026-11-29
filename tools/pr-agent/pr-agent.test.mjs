@@ -425,5 +425,21 @@ try {
     const r = await cli(root, req(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
     check('a model that repeats the same call is warned at the third repeat and stopped at the sixth, instead of being left to spend every turn', r.result?.finish === 'stuck' && r.result.status === 'nothing' && r.result.turns === 7 && /same call 3 times in a row/.test(tr) && !/same call 4 times/.test(tr) && /Your next call must be an edit/.test(tr), JSON.stringify({ f: r.result?.finish, s: r.result?.status, t: r.result?.turns })); }
   check('a run that was stopped for repeating itself, with nothing edited, is "nothing" and says why; with an edit the gates still judge it', decide({ finish: 'stuck', summary: '' }, null).status === 'nothing' && /repeating/.test(decide({ finish: 'stuck', summary: '' }, null).note));
+  // what the third real run taught: tell the model which function the line is in and who calls it, nudge it to write the test by step 12, and stop a run that keeps asking for what it has already seen
+  { const API = 'export default { fetch(req) { return handleThing(req); } };\nasync function handleThing(req) {\n  const n = (req && req.n) || 0;\n  return n;\n}\n';
+    const root = mkGapRepo('src/api.mjs', API, 'api', "import w from '../src/api.mjs';\nconsole.log(typeof w);\n");
+    const ctx = taskContext({ kind: 'testgap', gap: { file: 'src/api.mjs', line: 3, tests: ['tests/api.test.mjs'] } }, root);
+    check('the context of a test-gap task says which function the line is in, where it starts, and where it is called from (the first thing a model otherwise spends turns searching for)', /That line is inside handleThing \(it starts at line 2\)/.test(ctx) && /It is called from:\nsrc\/api\.mjs:1:/.test(ctx) && !/src\/api\.mjs:2:/.test(ctx.split('It is called from:')[1] || ''), ctx.slice(ctx.indexOf('That line'), ctx.indexOf('That line') + 220));
+    const alone = taskContext({ kind: 'testgap', gap: { file: GAP_FILE, line: 1, tests: [] } }, mkGapRepo());
+    check('when nothing else in the file calls the function by name, it says that', /That line is inside inRange \(it starts at line 1\)\. Nothing else in that file calls it by that name\./.test(alone), alone.slice(alone.indexOf('That line'), alone.indexOf('That line') + 160));
+    const outside = taskContext({ kind: 'testgap', gap: { file: 'src/flat.mjs', line: 2, tests: [] } }, mkGapRepo('src/flat.mjs', 'const a = 1;\n// a comment\nexport const b = 2;\n', 'flat', "import '../src/flat.mjs';\n"));
+    check('a line that is in no function adds no "inside" sentence', !/That line is inside/.test(outside)); }
+  { const root = mkGapRepo(); script = Array.from({ length: 14 }, (_, i) => call('read_file', { path: GAP_FILE, start: 1, end: 1 + i }));
+    const r = await cli(root, gapTask(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+    check('at step 12, with no test file yet, a test-gap task is told to write a first version now (and not before)', /12 steps used and no test file yet/.test(tr[11] || '') && !/steps used and no test file/.test(tr[10] || '') && !/steps used and no test file/.test(tr[12] || ''), (tr[11] || '').slice(-120)); }
+  { const root = mkRepo(); okCalls = 0; requests.length = 0; const X = call('read_file', { path: 'src/add.mjs' });
+    script = [X, ...Array.from({ length: 10 }, (_, i) => [call('read_file', { path: 'src/greet.mjs', start: 1, end: 1 + i }), X]).flat()];
+    const r = await cli(root, req(), ['--dry-run']);
+    check('a model that keeps asking for what it already has is stopped after eight such repeats in all, even with other calls between them (the same-call-in-a-row rule alone would never fire)', r.result?.finish === 'stuck' && r.result.repeats === 8 && r.result.turns <= 19, JSON.stringify({ f: r.result?.finish, rep: r.result?.repeats, t: r.result?.turns })); }
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);
