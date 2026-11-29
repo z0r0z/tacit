@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://api.tacit.finance; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://api.tacit.finance https://node.tacit.finance; form-action 'none'; base-uri 'none'">
 <meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0a">
@@ -12,7 +12,7 @@
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?cb=bbd7adb5" integrity="sha384-zPjT9gD2OC8Kvq/05vCoJjhIfZqjewlmt28q6o22L1s8U0qUDpkB0PSzEu2CdyOH">
+<link rel="stylesheet" href="assets/style.css?cb=6830054f" integrity="sha384-HnBAWACxo4UTBYXamGffg0DI8/RLPGFh+p6sbYd7A4wTEf4+xgonKesHbnGzz6bN">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#plan">Skip to the content</a>
@@ -47,6 +47,7 @@
   <div class="wrap">
     <h1 class="title"><span class="t1">PROJECT</span> <span class="t2">ZOMBI</span></h1>
     <p class="tagline">A rescue plan for Bitcoin and Ethereum if their keys ever break. Watch it, play it, check it.</p>
+    <p class="node-live" data-node-live hidden><span class="nl-dot" aria-hidden="true"></span><span class="nl-k">Live from Tacit&rsquo;s nodes</span> <span class="nl-v"></span></p>
 
     <figure class="stage">
       <div class="screen">
@@ -137,7 +138,7 @@
       <h2 id="fork-h">The rescue fork</h2>
       <p class="intro">If keys break before a chain has upgraded, the <b>Tacit (Zombi) chain</b> is the lifeboat: a fork from a published checkpoint, with every balance carried over.</p>
       <ol class="fork">
-        <li class="fork-c fork-live"><span class="fork-k">Live</span><h3>Rehearse</h3><p>Weekly checkpoints from Tacit&rsquo;s own nodes, and every rule in the simulator.</p>
+        <li class="fork-c fork-live"><span class="fork-k">Live</span><h3>Rehearse</h3><p>Weekly checkpoints from Tacit&rsquo;s own nodes, and every rule in the simulator.</p><p class="node-live node-live-card" data-node-live data-node-ckpt hidden><span class="nl-dot" aria-hidden="true"></span><span class="nl-v"></span></p>
           <details class="acc"><summary>More</summary><div class="acc-b"><p>The rules run today in the simulator, with real post-quantum signatures. Tacit&rsquo;s own Bitcoin and Ethereum nodes publish a checkpoint every week that anyone can recompute on their own node.</p></div></details>
           <a class="fork-a" href="https://node.tacit.finance/checkpoints/latest.json" rel="noopener noreferrer">See the latest checkpoint</a></li>
         <li class="fork-c fork-next"><span class="fork-k">Next</span><h3>Practice</h3><p>A public devnet where node operators, wallets and exchanges drill it.</p>
@@ -663,7 +664,7 @@
 </template>
 
 <script src="assets/lane.js?cb=c656a0c6" integrity="sha384-qy5tlBQEHYwEOaxz7aVofaRk7goQ9+kcYI4gLLPdkiuUJuUipXn3kYap6Pxco2ML" defer></script>
-<script src="assets/page.js?cb=96a3668e" integrity="sha384-tR1Is/yEX/+PRhgNv6hryJbduCE2DQTFfx+lbuahoJSx3WM5GvG1RLqM5h7Az/Yy" defer data-sim="assets/sim.js?cb=2ada60e6" data-sim-sri="sha384-X7XEaiXc/cp9m2Q3kGh4O0+sax/Sy4inWdYXP4DgU3apAG/wm9fRymnLtryy/qHY" data-evidence="assets/evidence.js?cb=2a08c3eb" data-evidence-sri="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN" data-lab="assets/lab.js?cb=8b5634e9" data-lab-sri="sha384-q677xhg3dK1vQf4ncLnJGbIBuLJE4SshUCHjotP4iAqczx4fSii7f+EC4JZOAQeL"></script>
+<script src="assets/page.js?cb=7c6adee4" integrity="sha384-M+tcoLJvBIXaCsTBgZB8Ic1lBk6ryA+9mclgjY0MlfU2uSBtQQZ18CxPPRkcjHPY" defer data-sim="assets/sim.js?cb=2ada60e6" data-sim-sri="sha384-X7XEaiXc/cp9m2Q3kGh4O0+sax/Sy4inWdYXP4DgU3apAG/wm9fRymnLtryy/qHY" data-evidence="assets/evidence.js?cb=2a08c3eb" data-evidence-sri="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN" data-lab="assets/lab.js?cb=8b5634e9" data-lab-sri="sha384-q677xhg3dK1vQf4ncLnJGbIBuLJE4SshUCHjotP4iAqczx4fSii7f+EC4JZOAQeL"></script>
 <script src="assets/support.js?cb=578fdf59" integrity="sha384-q1JncGEqyeHPAfkrY81pgIKAp0HWVs4pYIzpK2JjwGgSNEgyQatmH80/E/+WgZL/" defer></script>
 </body>
 </html>
