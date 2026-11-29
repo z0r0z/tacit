@@ -38,10 +38,10 @@ function slowGet(url, { headers = {}, timeoutMs }) {
   });
 }
 // `{}` when the API refuses; with `status`, `{ unavailable: <HTTP status> }`, for a caller that must tell a refusal from "nothing to do".
-// `patientMs`: the answer is minutes of work, wait that long for it (slowGet).
-async function getJson(path, { status = false, patientMs = 0 } = {}) {
+// `patientMs`: the answer is minutes of work, wait that long for it (slowGet). `timeoutMs`: a read the caller can do without gives up after that long.
+async function getJson(path, { status = false, patientMs = 0, timeoutMs = 0 } = {}) {
   let res;
-  try { res = patientMs > 0 ? await slowGet(`${CFG.workerBase}${path}`, { headers: auth(), timeoutMs: patientMs }) : await fetch(`${CFG.workerBase}${path}`, { headers: auth() }); }
+  try { res = patientMs > 0 ? await slowGet(`${CFG.workerBase}${path}`, { headers: auth(), timeoutMs: patientMs }) : await fetch(`${CFG.workerBase}${path}`, { headers: auth(), ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) }); }
   catch (e) { throw whyFailed(e); }
   if (!res.ok) return status ? { unavailable: res.status } : {};
   try { return await res.json(); } catch { return {}; }
@@ -74,7 +74,7 @@ export async function reflectionJob({ maxBlocks = 0 } = {}) {
 // carries on as it did before it read this.
 export async function reflectionAttestedHeight() {
   try {
-    const h = Number((await getJson(`/reflection/state?network=${encodeURIComponent(CFG.network)}`))?.attestedHeight);
+    const h = Number((await getJson(`/reflection/state?network=${encodeURIComponent(CFG.network)}`, { timeoutMs: 15_000 }))?.attestedHeight);
     return Number.isFinite(h) && h > 0 ? h | 0 : null;
   } catch { return null; }
 }

@@ -1060,7 +1060,8 @@ async function zRouterRefundTo(txHash, sender) {
   return sum;
 }
 // The getLogs span each L2's zRouter scan last managed, kept across cycles.
-const ZROUTER_SPANS = new Map();
+const ZROUTER_SPANS = new Map(), ZROUTER_WINS = new Map();
+const ZROUTER_REGROW_AFTER = 20;   // calls that must work at a narrowed span before it is widened again
 async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = true }) {
   const cursorBlock = store.loadZrouterCursor(chainId);
   const latest = await client.getBlockNumber();
@@ -1144,8 +1145,21 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
     if (why === 'rate') { log(`zRouter getLogs on chain ${chainId} was rate limited at block ${from}; resuming next cycle`); return; }
     if (wide <= 50) throw err;
     ZROUTER_SPANS.set(chainId, Math.max(50, Math.floor(wide / 2)));
+    ZROUTER_WINS.delete(chainId);
     log(`zRouter getLogs failed on chain ${chainId} over ${wide} blocks (${err?.shortMessage || err?.message || err}); trying ${ZROUTER_SPANS.get(chainId)} per call`);
     return;
+  }
+  // A span narrowed for a cap that has since been lifted is widened again, so one refusal does not leave a chain crawling for ever. A call that read
+  // fewer blocks than the span (the scan is at the head) says nothing about the cap.
+  if (!signal1 && ZROUTER_SPANS.has(chainId) && confirmedTip - from + 1n >= BigInt(ZROUTER_SPANS.get(chainId))) {
+    const wins = (ZROUTER_WINS.get(chainId) ?? 0) + 1;
+    if (wins < ZROUTER_REGROW_AFTER) ZROUTER_WINS.set(chainId, wins);
+    else {
+      ZROUTER_WINS.delete(chainId);
+      const wider = ZROUTER_SPANS.get(chainId) * 2;
+      if (wider >= logChunk) ZROUTER_SPANS.delete(chainId); else ZROUTER_SPANS.set(chainId, wider);
+      log(`zRouter getLogs on chain ${chainId} is answering again; trying ${ZROUTER_SPANS.get(chainId) ?? logChunk} per call`);
+    }
   }
   for (const evt of logs) {
     if (byTxHash.has(evt.transactionHash)) continue;
@@ -1804,6 +1818,10 @@ function startHttp(store, evmState) {
           ok: true,
           lastScannedBlock: cursor ? cursor.lastScannedBlock.toString() : null,
           ethDepositCount: cursor ? cursor.ethDepositCount : 0,
+          // The three cursors below (and weiname's) name the newest log their address has emitted, not how far the scan has looked: a quiet
+          // contract reads far behind the head while its scan is current. `pagedScanOkAt` is when each such scan last finished a cycle (epoch
+          // seconds, null until its first), which is what shows one that has stopped.
+          pagedScanOkAt: Object.fromEntries(PAGED_SCANNERS().map((n) => [n, scanOkAt[n] ?? null])),
           // Privacy Pools scan is a separate backfill (see scanPrivacyPoolCycle) — surfaced here so a stalled
           // or still-catching-up scan is visible without a dedicated endpoint.
           ppLastScannedBlock: ppCursor != null ? ppCursor.toString() : null,
