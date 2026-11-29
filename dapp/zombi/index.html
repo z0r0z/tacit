@@ -12,7 +12,7 @@
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?cb=7947517d" integrity="sha384-9KWPlWYptDX12M7wO+Uc+QNzcLna5k6zoDkWpsplzzrKxpBUQMwXxMVCldiuwM6w">
+<link rel="stylesheet" href="assets/style.css?cb=bbd7adb5" integrity="sha384-zPjT9gD2OC8Kvq/05vCoJjhIfZqjewlmt28q6o22L1s8U0qUDpkB0PSzEu2CdyOH">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#plan">Skip to the content</a>
@@ -58,12 +58,12 @@
       </div>
       <div class="hero-ctl">
         <ol class="chapters" id="lane-chapters" aria-label="Jump to a chapter">
-          <li data-t="0"><button type="button"><span>1</span> Before Q-day</button></li>
-          <li data-t="14"><button type="button"><span>2</span> Q-day</button></li>
+          <li data-t="0"><button type="button" aria-label="Chapter 1: before Q-day"><span>1</span> Before</button></li>
+          <li data-t="14"><button type="button" aria-label="Chapter 2: Q-day"><span>2</span> Q-day</button></li>
         </ol>
         <div class="stage-ctl">
           <button type="button" id="lane-toggle" class="px-btn small" aria-pressed="false">Pause</button>
-          <button type="button" id="lane-music" class="px-btn small music-btn" aria-pressed="false">&#9834; Music off</button>
+          <button type="button" id="lane-music" class="px-btn small music-btn" aria-pressed="false" aria-label="Music off">&#9834; Off</button>
         </div>
       </div>
       <figcaption class="stage-ui">
@@ -390,7 +390,7 @@
   <section class="sec sec-chain" id="chain" aria-labelledby="chain-h">
     <div class="wrap">
       <h2 id="chain-h">Play the Tacit (Zombi) chain</h2>
-      <p class="intro">Walk Alice, Bob and Carol through the six mechanisms, then play Mallory and try to steal. Real post-quantum signatures (<a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">SLH-DSA</a>, <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">ML-DSA</a>), checked in your browser.</p>
+      <p class="intro">Walk Alice, Bob and Carol through the six mechanisms, then try to steal as Mallory. Real post-quantum signatures (<a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">SLH-DSA</a>, <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">ML-DSA</a>), checked in your browser.</p>
       <div class="zc" id="zc">
         <div class="zc-lanes">
           <div class="zc-names" aria-hidden="true"><span class="n-btc">BTC</span><span class="n-eth">ETH</span><span class="n-z">ZOMBI</span></div>
@@ -662,7 +662,7 @@
   </details>
 </template>
 
-<script src="assets/lane.js?cb=511fc4e7" integrity="sha384-OVK9QG2qsGfZm0UQnRpOICgAS1xouZM57S8JebeRNFruwYYKI25DDdMwYjwQwsLA" defer></script>
+<script src="assets/lane.js?cb=c656a0c6" integrity="sha384-qy5tlBQEHYwEOaxz7aVofaRk7goQ9+kcYI4gLLPdkiuUJuUipXn3kYap6Pxco2ML" defer></script>
 <script src="assets/page.js?cb=96a3668e" integrity="sha384-tR1Is/yEX/+PRhgNv6hryJbduCE2DQTFfx+lbuahoJSx3WM5GvG1RLqM5h7Az/Yy" defer data-sim="assets/sim.js?cb=2ada60e6" data-sim-sri="sha384-X7XEaiXc/cp9m2Q3kGh4O0+sax/Sy4inWdYXP4DgU3apAG/wm9fRymnLtryy/qHY" data-evidence="assets/evidence.js?cb=2a08c3eb" data-evidence-sri="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN" data-lab="assets/lab.js?cb=8b5634e9" data-lab-sri="sha384-q677xhg3dK1vQf4ncLnJGbIBuLJE4SshUCHjotP4iAqczx4fSii7f+EC4JZOAQeL"></script>
 <script src="assets/support.js?cb=578fdf59" integrity="sha384-q1JncGEqyeHPAfkrY81pgIKAp0HWVs4pYIzpK2JjwGgSNEgyQatmH80/E/+WgZL/" defer></script>
 </body>
