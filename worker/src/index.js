@@ -106,6 +106,7 @@ import { buildCrossoutConsumer, crossoutMintLeaf } from './crossout-consumer.js'
 import { makeBoundOffers } from './bound-offers.js';
 import { makeTakePresigs } from './take-presig.js';
 import { buildGovernance } from './governance.js';
+import { buildZombiSupport } from './zombi-support.js';
 import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
@@ -29221,6 +29222,11 @@ function _getGovernance() {
   });
   return _governance;
 }
+// Project Zombi supporter signals (worker/src/zombi-support.js), built once like governance.
+let _zombiSupport = null;
+function _getZombiSupport() {
+  return _zombiSupport || (_zombiSupport = buildZombiSupport({ jsonResponse, safeInt, secp, keccak256: keccak_256 }));
+}
 
 async function _routeFetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -29261,6 +29267,11 @@ async function _routeFetch(req, env, ctx) {
         if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests — retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
       }
       return url.pathname === '/prover/upload' ? handleProverUpload(req, env, cors) : handleProverDownload(req, env, cors);
+    }
+    // Project Zombi supporters: its own origin list and preflight, so it is routed before the shared OPTIONS answer.
+    if (url.pathname.startsWith('/zombi/')) {
+      const zResp = await _getZombiSupport().handle(req, env, url);
+      if (zResp) return zResp;
     }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 

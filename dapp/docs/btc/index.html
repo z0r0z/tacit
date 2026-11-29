@@ -538,7 +538,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <h3>ETH to Bitcoin</h3>
   <ol class="steps">
-    <li><b>Press Swap.</b> If your private ETH balance is too small, the page first deposits ETH from your wallet in one transaction. The deposit is public, but nothing on chain links it to the swap.</li>
+    <li><b>Choose where the ETH comes from, and press Swap.</b> By default the swap is paid from your private ETH balance, and if that is too small the page first deposits the rest from your wallet in one transaction. To pay from your wallet’s own ETH instead, tap the ETH coin under From and choose “ETH, your wallet”: one press then deposits exactly the amount and swaps it, and your private balance is left as it is. The deposit is public, but nothing on chain links it to the swap. A link can open the page that way, with an amount: <code>tacit.finance/?from=ETH&amp;to=BTC&amp;amt=0.05&amp;from-at=wallet</code>.</li>
     <li><b>Wait for the provider’s BTC.</b> The provider locks its BTC first, and the page waits for that lock to confirm: one block for smaller swaps, more for larger ones. Then the page locks your ETH, the provider claims it, and the page takes the BTC.</li>
     <li><b>Done in about 20–30 minutes.</b> The BTC is at your Tacit Bitcoin address (bc1q…), minus the network fee of the take. Send it on to any wallet or exchange.</li>
   </ol>

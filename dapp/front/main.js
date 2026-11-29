@@ -1797,7 +1797,7 @@ const render = {}, load = {};
 const tacCtx = () => ({ $, $$, ADDR, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=680a8ec2').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=71d8b89a').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -2021,10 +2021,11 @@ function chainScan(force = false) {
   const mine = CH;
   if (mine.scanP) return force ? mine.scanP.then(() => (CH === mine ? chainScan(true) : null)) : mine.scanP;
   if (!force && mine.at && Date.now() - mine.at < 30e3) return Promise.resolve(mine.bal);
-  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
+  const p = mine.scanP = chainClient().then((c) => c.scan().then(() => { mine.settling = !!c.settling?.(); mine.sh = c.balance?.() ?? null; return Promise.all([c.worth(), c.incoming ? c.incoming().catch(() => null) : null]); }))
     .then(([b, inc]) => { mine.bal = b; mine.err = null; chainIncoming(mine, inc); return b; }, (e) => { mine.err = e; return null; })
     .finally(() => { mine.scanP = null; mine.at = Date.now(); if (CH === mine) { try { if (hxSendChainAuto()) { const f = document.activeElement?.id; paintHx(); if (f) document.getElementById(f)?.focus(); } hxBalPaint(); dashSoon();
-      if (!!mine.settling !== !!mine.settlingSeen) { mine.settlingSeen = !!mine.settling; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
+      // quotes are priced from the notes a scan has read: a quote asked for before it (a first visit on this device has none) must not outlive it, and one made while a payment settles is stale once that lands
+      if (!!mine.settling !== !!mine.settlingSeen || mine.sh !== mine.shSeen) { mine.settlingSeen = !!mine.settling; mine.shSeen = mine.sh; mine.qs?.clear?.(); HX.q = null; hxQuote(); if (TACP.on) tcardQuoteSoon(); } } catch { } } });
   return p;
 }
 function chainIncoming(mine, inc) {
@@ -13374,6 +13375,15 @@ async function chainShieldTake(c, units, again) {
   } else { CHS.key = null; CHS.p = null; }
   return c.shield(units);
 }
+// What the wallet holds in public TAC is read on a 60 s clock (the card's balance and the Your Tacit total each keep their own), and only a page that ticks it
+// reads it again. A move that changes it (a shield takes TAC out of the wallet, an exit puts it back) reads it now and once more a little later, since a node
+// can still answer from the block before: without that the total counted the shielded TAC twice (in the wallet and on the chain) until the page was reloaded.
+const TAC_PUBLIC_AGAIN_MS = 15e3;
+function tacPublicAgain() {
+  const go = () => { hxWalletBals(true); loadTacHoldings(true).catch(() => {}).then(() => dashSoon()); };
+  go();
+  setTimeout(go, TAC_PUBLIC_AGAIN_MS);
+}
 function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = () => {}) {
   const mark = `l${Date.now()}${Math.random().toString(36).slice(2, 6)}`, got = fmt(arrives, 8, 4);
   say(st, html`<span class="ok">${lead}</span> About ${got} TAC is on its way. <span class="mute" data-landing="${mark}">Arriving in about a minute…</span>`);
@@ -13382,7 +13392,7 @@ function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = ()
     done();
     if (at()) say(st, html`<span class="ok">Shielded.</span> About ${got} TAC is on the Tacit chain.${hash ? html` ${txLink(hash)}` : ''}`);
     toast('Shielded to the Tacit chain');
-    hxWalletBals(true);
+    tacPublicAgain();
     dashSoon();
     chainClient().then(chainKeptRead).catch(() => {});
     chainSettle((b) => b > was).then(() => after?.(), () => {});
@@ -13449,7 +13459,7 @@ function chainSentLine(st, lead, landing, exitTo = null) {
     if (exitTo && r?.tx) chainClient().then(async (c) => {
       for (let i = 0; i < 24 && at(); i++) {
         const tx = await c.paidOutTx(exitTo, r.tx);
-        if (tx) { const e2 = at(); if (e2) mount(e2, html`Settled on Ethereum <span class="ok">✓</span> ${txLink(r.tx)} · Paid out <span class="ok">✓</span> ${txLink(tx)}`); return; }
+        if (tx) { const e2 = at(); if (e2) mount(e2, html`Settled on Ethereum <span class="ok">✓</span> ${txLink(r.tx)} · Paid out <span class="ok">✓</span> ${txLink(tx)}`); tacPublicAgain(); return; }
         await sleep(5000);
       }
     }).catch(() => {});
@@ -14238,7 +14248,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8b1bed63').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=fbb1b5bb').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14881,7 +14891,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=ff82fab6')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=220ddcdb')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

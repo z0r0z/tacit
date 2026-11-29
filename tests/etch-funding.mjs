@@ -107,6 +107,14 @@ console.log('A key opened with a Bitcoin wallet, with no sats:');
   ok(/bc1qtestaddress/.test(await text(page, '.bsheet .addr')) && !!(await page.$('.bsheet [data-copy]')), 'beside the address to copy');
   await page.waitForSelector('.bsheet svg.qr');
   await shot(page, 'fund-sheet');
+  ok(/That is the 4,000 sats this needs, with a little over in case the fee rises\./.test(await text(page, '.bsheet p')), 'the sheet says why it asks for a little more than the button said (5,000 for the 4,000 needed)');
+  // all of the address shows on a phone (it was cut off at the sheet's edge), the QR and the address wrapping rather than overflowing
+  for (const w of [390, 320]) {
+    await page.setViewportSize({ width: w, height: 860 });
+    const fit = await page.evaluate(() => { const sheet = document.querySelector('.bsheet-in').getBoundingClientRect(), c = document.querySelector('.bsheet .addr code'), r = c.getBoundingClientRect(); return { inside: r.left >= sheet.left - 1 && r.right <= sheet.right + 1, whole: c.scrollWidth <= c.clientWidth + 1, lines: Math.round(r.height / parseFloat(getComputedStyle(c).lineHeight)) }; });
+    ok(fit.inside && fit.whole, `at ${w} px the whole address is inside the sheet, on ${fit.lines} lines (${JSON.stringify(fit)})`);
+  }
+  await page.setViewportSize({ width: 1100, height: 1000 });
   ok(true, 'a code of the address to scan');
   ok((await page.$eval('.bsheet [data-open]', (a) => a.getAttribute('href'))) === 'bitcoin:bc1qtestaddress0000000000000000000000000?amount=0.00005000', 'and a link that opens a wallet app with the amount filled in');
   ok((await calls(page, 'sendSats')).length === 0, 'nothing is sent by opening it');

@@ -518,6 +518,20 @@ for (const scheme of ['light', 'dark']) {
   await page.close();
 }
 
+console.log('the amount field reads what is pasted as the number it means');
+{
+  const { page, errs } = await fresh({});
+  await listed(page);
+  const cases = ['0.05', '0,05', '1e-3', '5E-4', 'Amount: 1e-3 BTC', '2.5e-1', '1e30', '\uFF11\uFF12', '\u0661\u0662\u066B\u0665', '\u0660.\u0660\u0665', 'abc', '0.0500000001', '0.05 BTC'];
+  const got = await page.evaluate(async (cs) => { const a = await import('/swap/atomic.js'); return cs.map(a.cleanAmt); }, cases);
+  ok(JSON.stringify(got) === JSON.stringify(['0.05', '0.05', '0.001', '0.0005', '0.001', '0.25', '', '12', '12.5', '0.05', '', '0.05000000', '0.05']), `the sanitizer: a comma is the point, scientific notation is the number (1e-3 was 13), digits of other scripts are digits, text round a number is left out (${JSON.stringify(got)})`);
+  await page.focus('#a-amt'); await page.keyboard.insertText('5e-4');
+  await page.waitForFunction(() => document.querySelector('#a-amt').value === '0.0005', null, { timeout: 5000 });
+  ok(true, 'a pasted 5e-4 is 0.0005 in the field');
+  ok(errs.length === 0, 'no page errors');
+  await page.close();
+}
+
 console.log('One press: the connected wallet\u2019s own ETH is shown, counted by Max, and checked');
 {
   RPCV.balance = 14n * 10n ** 15n;
@@ -612,8 +626,22 @@ console.log('From the wallet: the From coin chooses where the ETH comes from, a 
   const rows = await page.$$eval('#a-srcm [data-src]', (bs) => bs.map((b) => `${b.dataset.src}:${b.getAttribute('aria-selected')}:${b.textContent.replace(/\s+/g, ' ').trim()}`));
   ok(rows.length === 2 && /^private:true:tETHyour private balance1$/.test(rows[0]) && /^wallet:false:ETHyour wallet1$/.test(rows[1]), `it lists the private balance (tETH) and the wallet's ETH, each with what it holds (${rows})`);
   await SHOT(page, 'src-menu');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'private'), 'opened, the focus is on the row in use');
+  await page.keyboard.press('ArrowDown');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'the down arrow moves to the next row');
+  await page.keyboard.press('ArrowDown');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'private'), 'and wraps round');
+  await page.keyboard.press('End');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'End goes to the last');
+  await page.waitForTimeout(6500);
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'a repaint of the lane (it polls) does not take the focus off the row');
   await page.keyboard.press('Escape');
   ok(await page.$eval('#a-srcm', (e) => e.hidden), 'Escape closes it');
+  ok(await page.evaluate(() => document.activeElement?.id === 'a-pay-coin') && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'false', 'Escape gives the focus back to the coin, which says it is closed');
+  await page.focus('#a-pay-coin'); await page.keyboard.press('ArrowDown');
+  ok(!(await page.$eval('#a-srcm', (e) => e.hidden)) && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'true', 'the down arrow on the coin opens it, and the coin says it is open');
+  await page.click('#a-amt');
+  ok((await page.$eval('#a-srcm', (e) => e.hidden)) && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'false', 'a click elsewhere closes it, and the coin says so (it kept saying open)');
   await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="wallet"]');
   await page.waitForFunction(() => document.querySelector('#a-pay-coin use')?.getAttribute('href') === '#tk-eth', null, { timeout: 5000 });
   ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')) && /Balance 1 ETH in your wallet · 1 ETH private/.test(await text(page, '#a-bal')), `the wallet's ETH is the source: the public ETH mark, its balance first (${await text(page, '#a-bal')})`);

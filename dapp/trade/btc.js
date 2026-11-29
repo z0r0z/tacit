@@ -1,6 +1,6 @@
 import { makeBtcSession, short } from '/trade/btc-session.js?cb=ab47d67b';
-import { overlay, esc } from '/trade/sheet.js?cb=d857446c';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=ce1ac266';
+import { overlay, esc } from '/trade/sheet.js?cb=9e48db86';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=27502281';
 import { count } from '/metrics.js?cb=48a20c0d';
 import { notesAt } from '/trade/ext-notes.js?cb=e050b7c2';
 
@@ -84,9 +84,9 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const connected = session.key?.mode === 'btc' && !!session.T?.extWallet?.state;
     const money = (n) => { const f = fiat(n); return `${n.toLocaleString('en-US')} sats${f ? ` (${f})` : ''}`; };
     const uri = `bitcoin:${addr}${send ? `?amount=${(send / 1e8).toFixed(8)}` : ''}`;
-    o.body.innerHTML = `<p style="margin:0 0 12px">${send ? `Send about ${esc(money(send))}` : 'Send sats'} to your Tacit wallet’s Bitcoin address, from any Bitcoin wallet or exchange.</p>
+    o.body.innerHTML = `<p style="margin:0 0 12px">${send ? `Send about ${esc(money(send))}` : 'Send sats'} to your Tacit wallet’s Bitcoin address, from any Bitcoin wallet or exchange.${send && send > lack && lack > 0 ? ` That is the ${esc(lack.toLocaleString('en-US'))} sats this needs, with a little over in case the fee rises.` : ''}</p>
       ${send && (connected || session.btcSeen()) ? `<button class="btn" type="button" data-send>Send ${esc(money(send))} from ${connected && session.T.extWallet.state.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet'}</button>` : ''}
-      <div style="display:flex;gap:14px;align-items:center;margin:14px 0 4px"><span data-qr style="flex:none;line-height:0"></span><p class="addr" style="margin:0;min-width:0"><code>${esc(addr)}</code></p></div>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:14px 0 4px"><span data-qr style="flex:none;line-height:0"></span><p class="addr" style="margin:0;flex:1 1 160px;min-width:min(160px,100%)"><code>${esc(addr)}</code></p></div>
       <div class="bsheet-actions"><button class="btn ghost" type="button" data-copy>Copy address</button><a class="btn ghost" href="${esc(uri)}" data-open>Open in a wallet app</a></div>
       <p class="note" data-st role="status" style="margin:12px 0 0">Waiting for the sats to arrive…</p>`;
     const st = o.body.querySelector('[data-st]'), say = (t) => { st.textContent = t; };
