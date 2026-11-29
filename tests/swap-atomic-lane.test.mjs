@@ -106,12 +106,14 @@ const FAKE = `
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ADD_ETH_STUB = `export const makeAddEth = () => ({ warm() {}, pending: () => null, relayWords: () => '', resume: () => new Promise(() => {}), balance: async () => ({ wei: String(10n * 10n ** 18n) }),
+  start: ({ units, onStep }) => { (window.__add ||= { starts: [] }).starts.push(String(units)); onStep && onStep('confirm', { wei: String(BigInt(units) * 10n ** 10n), tip: 100000000000000n, from: '0x' + '12'.repeat(20) }); return new Promise(() => {}); } });`;
 const b = await chromium.launch();
 const text = async (page, sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
 // a page on the harness. `ads`: what the board lists; `stubs`: the wallet module, the opener and the pair client are stood in for.
-async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true } = {}) {
+async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme });
   const seen = [], errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -131,6 +133,8 @@ async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, heig
   const app = readFileSync(join(SH, 'app.js'), 'utf8');
   if (!app.includes('card.load(new URLSearchParams(location.search));')) throw new Error('the harness app has changed: the card hook has nowhere to go');
   await page.route(/\/swap\/app\.js(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: app.replace('card.load(new URLSearchParams(location.search));', 'window.__card = card; card.load(new URLSearchParams(location.search));') }));
+  // the wallet's deposit (btc/add-eth.js) stood in for: a wallet of 10 ETH, and a deposit that asks to be confirmed in the wallet and is never answered
+  if (addEth) await page.route(/\/btc\/add-eth\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: ADD_ETH_STUB }));
   if (stubs) {
     await page.addInitScript(FAKE);
     await page.route(/\/trade\/btc\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: BTC_STUB }));
@@ -688,6 +692,26 @@ console.log('a phone width, and the dark scheme');
   await page.evaluate(() => window.__atom.release());
   await page.waitForFunction(() => /Swap BTC → ETH/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
   ok(!(await page.$eval('#a-go', (e) => e.disabled)), 'once the balance is read, the swap is offered');
+  await page.close();
+}
+
+console.log('one press from the card: one Cancel, and the wallet as the source adds exactly the amount');
+{
+  const { page } = await fresh({ ads: [ad()], addEth: true });
+  await open(page); await page.click('#a-go');
+  await page.waitForFunction(() => /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 40000 });
+  await page.click('#a-flip');
+  await page.waitForFunction(() => /ETH in your wallet/.test(document.querySelector('#a-bal').textContent), null, { timeout: 40000 });
+  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="wallet"]');
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')), 'the wallet is chosen on the card');
+  await type(page, '1');
+  await page.waitForFunction(() => document.querySelector('#a-go').dataset.act === 'oneclick', null, { timeout: 8000 });
+  ok(/^Swap 1 ETH → BTC$/.test(await text(page, '#a-go')), 'with 4 ETH private, the wallet source is still the one press that adds the amount');
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Confirm in your wallet/.test(document.querySelector('#a-q').textContent), null, { timeout: 8000 });
+  ok((await page.evaluate(() => window.__add.starts.join(','))) === '100000000', 'it asks the wallet to deposit exactly the amount (1 ETH in pool units), not the shortfall (there is none)');
+  ok((await page.$$('#atomic [data-press-cancel]')).length === 1 && !!(await page.$('#a-q [data-press-cancel]')) && !!(await page.$('#a-sent [data-rec="press"]')), 'while it waits for the wallet there is one Cancel (in the line under the button), the card under it has none');
+  await SHOT(page, 'lane-press-wallet');
   await page.close();
 }
 

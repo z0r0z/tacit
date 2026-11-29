@@ -654,28 +654,38 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
           : locked ? `Keep this page open until your BTC arrives. If you close it, come back by ${r.takeBy ? clockText(r.takeBy, now()) : by} at the latest to receive your BTC: after that the provider can take its BTC back and keep the ETH you sent. Coming back sooner is better; the BTC is yours the moment the provider claims.${r.watched ? ' Your BTC is also protected if you close this page: a watcher can finish the take.' : ''}` : 'Keep this page open.';
       const steps = (r.steps || []).map((s) => `<li class="${esc(s.state)}" data-step="${esc(s.key)}"><i aria-hidden="true"></i>${esc(s.title)}</li>`).join('');
       // (a press may be cancelled only while that costs the provider nothing: before it is asked, which is before the deposit is mined, or while new numbers wait)
-      const cancel = r.press && !L.chain.cancelled && (L.chain.phase === 'paused' || (L.chain.phase === 'adding' && !L.chain.mined)) ? ' <button class="link cx" type="button" data-press-cancel>Cancel</button>' : '';
+      // (a card that lists its swaps under the button has Cancel in the line above it already: one Cancel, not two side by side; a page with a list of its own, apart, keeps both)
+      const cancel = r.press && recsHost && !L.chain.cancelled && (L.chain.phase === 'paused' || (L.chain.phase === 'adding' && !L.chain.mined)) ? ' <button class="link cx" type="button" data-press-cancel>Cancel</button>' : '';
       const legs = r.batch && Array.isArray(r.batch.legs) ? `<details class="legs"><summary>${esc(r.batch.legs.length)} parts, one per provider</summary><ul>${r.batch.legs.map((l) => `<li data-leg="${esc(l.id)}" class="${esc(l.state)}"><b>${esc(l.provider || 'Provider')}</b> ${esc(`${fmt(l.pay)} ${COINS.btc.sym} → ${l.state === 'returned' || l.state === 'stopped' ? 'returned' : `${l.state === 'done' && l.got > 0n ? '' : 'about '}${fmt(l.state === 'done' && l.got > 0n ? l.got : l.get)} ${COINS.eth.sym}`}`)}<br><small>${esc([l.title, l.detail, l.state === 'working' && l.refundAt ? `If it stops, this part’s BTC returns ${untilText(l.refundAt, now())} at the latest.` : ''].filter(Boolean).join('. ').replace(/\.\./g, '.'))}</small></li>`).join('')}</ul></details>` : '';
       return `<div class="${cls}${r.press ? ' press' : ''}" data-rec="${esc(r.id)}"><span><i class="dot" aria-hidden="true"></i><b>${esc(r.title)}</b></span><span>${eta ? esc(eta) : ''}${r.state === 'working' || r.press ? cancel : ` <button class="link" type="button" data-dismiss="${esc(r.id)}" aria-label="Dismiss">×</button>`}</span>
         ${what ? `<span class="what">${esc(what)}</span>` : ''}${steps ? `<ol class="stp${r.steps.length === 5 ? ' s5' : ''}">${steps}</ol>` : ''}${r.detail || back ? `<small>${esc([r.detail, back].filter(Boolean).join(' '))}${lockAt}</small>` : ''}${legs}${sure ? `<small class="sure">${esc(sure)}</small>` : ''}${r.stuck && r.slow ? `<small class="slow">${esc(r.slow)} <button class="link" type="button" data-check-again="${esc(r.id)}">Check again</button></small>` : ''}${stay && !r.press ? `<small class="stay${by ? ' by' : ''}">${esc(stay)}</small>` : ''}${payLine(r)}${nextSteps(r)}</div>`;
     }).join('');
   }
   // The choice of where the ETH comes from, opened from the From coin: the private balance (tETH) and the wallet's own ETH, each with what it holds
+  const doc0 = host.ownerDocument || document;
+  let srcWas = false;
   function paintSrc() {
     const m = $('a-srcm'), open = !!L.srcOpen && pickable();
     $('a-pay').classList.toggle('srcopen', open);
+    if (pickable()) $('a-pay-coin').setAttribute('aria-expanded', String(open));
     m.hidden = !open;
+    const opened = open && !srcWas; srcWas = open;
     if (!open) return;
     const priv = heldOf('eth');
     const row = (src, mark, name, sub, bal) => `<button type="button" role="option" class="srcr" data-src="${src}" aria-selected="${L.src === src}"><svg class="tk" aria-hidden="true"><use href="#${mark}"/></svg><span><b>${name}</b><small>${sub}</small></span><em class="num">${bal}</em></button>`;
-    m.innerHTML = row('private', 'tk-teth', 'tETH', 'your private balance', priv == null ? '' : fmt(priv)) + row('wallet', 'tk-eth', 'ETH', 'your wallet', L.pub == null ? '' : fmt(L.pub))
+    // (drawn again only when it changed: a repaint with the same rows must not take the focus off the one the keyboard is on)
+    const html = row('private', 'tk-teth', 'tETH', 'your private balance', priv == null ? '' : fmt(priv)) + row('wallet', 'tk-eth', 'ETH', 'your wallet', L.pub == null ? '' : fmt(L.pub))
       + '<p class="srcn">From your wallet, your ETH is added to your private balance first, then swapped.</p>';
+    if (m.dataset.h !== html) { const at = doc0.activeElement?.closest?.('[data-src]')?.dataset.src; m.innerHTML = html; m.dataset.h = html; if (at) m.querySelector(`[data-src="${at}"]`)?.focus?.({ preventScroll: true }); }
+    // opened: the focus goes to the row in use, so the keyboard can choose from there (arrow keys: the key handler)
+    if (opened) (m.querySelector('[aria-selected="true"]') || m.querySelector('[data-src]'))?.focus?.({ preventScroll: true });
   }
   const chooseSrc = (src) => {
     L.srcOpen = false;
     if (L.busy || L.chain || (src !== 'private' && src !== 'wallet')) { paint(); return; }
     if (src !== L.src) { L.src = src; L.sticky = false; if (L.cls === 'err' || L.cls === 'warn') say(''); onState(); }
     paint();
+    $('a-pay-coin').focus?.({ preventScroll: true });
   };
   function paint() {
     if (!mounted) return;
@@ -1212,6 +1222,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   host.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.id === 'a-amt' && !$('a-go').disabled) $('a-go').click();
     if ((e.key === 'Enter' || e.key === ' ') && e.target.id === 'a-pay-coin' && pickable()) { e.preventDefault(); if (!L.busy && !L.chain) { L.srcOpen = !L.srcOpen; paint(); } }
+    if (e.key === 'ArrowDown' && e.target.id === 'a-pay-coin' && pickable() && !L.busy && !L.chain) { e.preventDefault(); L.srcOpen = true; paint(); }
+    if (L.srcOpen && e.target.closest?.('#a-srcm') && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const rows = [...$('a-srcm').querySelectorAll('[data-src]')], at = rows.indexOf(e.target.closest('[data-src]'));
+      rows[e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus?.();
+    }
     if (e.key === 'Escape' && L.srcOpen) { L.srcOpen = false; paint(); $('a-pay-coin').focus?.(); }
   });
   // a click outside the lane closes the choice
