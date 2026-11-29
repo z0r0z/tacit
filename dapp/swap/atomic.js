@@ -24,7 +24,7 @@
 // to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 
-const BTC_MODULE = '/trade/btc.js?cb=008ffd43';
+const BTC_MODULE = '/trade/btc.js?cb=d859071e';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=34f7074d';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
@@ -163,7 +163,7 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
         const priv = bitcoin?.session.unlocked ? T?.wallet?.priv : null;
         if (!priv) return null;
         const hex = typeof priv === 'string' ? priv : [...priv].map((b) => b.toString(16).padStart(2, '0')).join('');
-        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c268c3d8'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]);
+        const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c1d7f532'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]);
         let lane; try { lane = l ? l.chainLane(hex) : undefined; } catch { lane = undefined; }
         return u.unifiedAddress(hex, lane).address;
       } catch { return null; }

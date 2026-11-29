@@ -105,7 +105,7 @@ test('a batch is vetted item by item and answered in the order it came, whatever
 });
 
 test('getLogs wider than the cap is refused with the range error; the cap, a block hash and a short range pass', async () => {
-  const { base, stop } = await start({ logsMaxSpan: 50_000 });
+  const { base, stop } = await start({ logsMaxSpan: 50_000, logsMinBlock: 0 });
   try {
     const hex = (n) => '0x' + n.toString(16);
     const wide = await (await rpc(base, one('eth_getLogs', [{ fromBlock: hex(1), toBlock: hex(50_001) }]))).json();
@@ -118,6 +118,34 @@ test('getLogs wider than the cap is refused with the range error; the cap, a blo
     assert.equal(far.error?.code, -32602, 'earliest to latest is the whole chain');
     const byHash = await (await rpc(base, one('eth_getLogs', [{ blockHash: '0x' + '11'.repeat(32) }]))).json();
     assert.equal(byHash.error, undefined);
+  } finally { stop(); }
+});
+
+test('getLogs from before the node\'s kept history is refused with an error (never an empty answer); the floor itself and later pass', async () => {
+  const { base, stop } = await start({ logsMinBlock: 25_998_000 });
+  try {
+    const hex = (n) => '0x' + n.toString(16);
+    const logs = async (f) => (await (await rpc(base, one('eth_getLogs', [f]))).json());
+    for (const f of [{ fromBlock: hex(25_997_999), toBlock: hex(25_998_100) }, { fromBlock: 'earliest', toBlock: hex(25_998_100) }, { fromBlock: hex(1), toBlock: hex(2) }]) {
+      const r = await logs(f); assert.equal(r.error?.code, -32602, JSON.stringify(f)); assert.match(r.error.message, /starts at block 25998000/);
+    }
+    for (const f of [{ fromBlock: hex(25_998_000), toBlock: hex(25_998_100) }, { fromBlock: hex(25_998_736), toBlock: 'latest' }, { toBlock: 'latest' }, { blockHash: '0x' + '11'.repeat(32) }]) assert.equal((await logs(f)).error, undefined, JSON.stringify(f));
+  } finally { stop(); }
+});
+
+test('eth_getProof is answered near the head only: latest and the newest few blocks pass; older blocks, finalized, safe, earliest and junk are refused', async () => {
+  const { base, stop } = await start({ proofMaxDepth: 12 });
+  try {
+    const hex = (n) => '0x' + n.toString(16);
+    const proof = async (at) => (await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), [], at]))).json());
+    for (const at of ['latest', 'pending', hex(eth.head), hex(eth.head - 12)]) assert.equal((await proof(at)).error, undefined, String(at) + ' passes');
+    for (const at of [hex(eth.head - 13), hex(eth.head - 2400), 'finalized', 'safe', 'earliest', 'junk', hex(1)]) {
+      const r = await proof(at);
+      assert.equal(r.error?.code, -32602, String(at) + ' is refused'); assert.match(r.error.message, /newest 12 blocks/);
+    }
+    assert.equal((await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), []]))).json()).error, undefined, 'no block given means latest');
+    const h = await (await fetch(base.replace(/\/eth$/, '') + '/health')).json();
+    assert.ok((h.refusedBy['eth_getProof:depth'] || 0) >= 7, 'refusals are counted by name');
   } finally { stop(); }
 });
 
@@ -188,7 +216,7 @@ test('whoami: off by default, and when on it tells the caller only its own conne
 });
 
 test('/health says what is refused by method NAME and range, and nothing about who asked or with what', async () => {
-  const { base, stop } = await start({ trustProxy: true });
+  const { base, stop } = await start({ trustProxy: true, logsMinBlock: 0 });
   try {
     const who = '0x' + 'cd'.repeat(20);
     await rpc(base, one('eth_sendRawTransaction', ['0x02' + 'ab'.repeat(40)]), { 'x-forwarded-for': '198.51.100.99' });

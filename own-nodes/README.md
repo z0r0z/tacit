@@ -45,7 +45,7 @@ The older **light profile** (`light/`: Nethermind's light client + a pruned bitc
 | all headers | every node | ~15 GB |
 | block bodies + tx-hash lookup from block 25,998,000 | log scans from the pool's deploy block (25,998,736) name transactions by hash; any of our txs by hash | ~42 GB |
 | receipts from block 25,998,000 | `eth_getLogs` back to the deploy block, 50,000-block spans | ~28 GB |
-| state history, last **100,800 blocks (~14 days)** | `debug_traceTransaction` of a claim needs the state before its block; claims are read hours to ~2 days after landing, so 14 days is 7x the need. It costs ~3.6 GB per 50,000 blocks (28 days would be ~20 GB). Also covers the vault keeper's `eth_getProof` ~8 h back | ~10 GB |
+| state history, last **100,800 blocks (~14 days)** | `debug_traceTransaction` of a claim needs the state before its block; claims are read hours to ~2 days after landing, so 14 days is 7x the need. It costs ~3.6 GB per 50,000 blocks (28 days would be ~20 GB). A proof this far back is NOT practical on reth v2.11.0 (measured on the box: 0.2–0.45 s per block of age, so 9–18 minutes for 2,400 blocks): `eth_getProof` is quick only within ~50 blocks, and the vault keeper keeps a public node for old proofs | ~10 GB |
 | indices rebuilt for the above | tx lookup, history | ~10–20 GB |
 | lighthouse (checkpoint sync, back-fill to the weak-subjectivity period, blobs pruned) | consensus | ~150–250 GB |
 
@@ -154,7 +154,7 @@ node tools/node-check.mjs --btc-rpc http://tacit:<BTC_RPC_PASS>@127.0.0.1:8332  
 curl -s https://node.tacit.finance/health      # 200 only when the Ethereum head is <2 min old, bitcoind is synced and electrs is ≤2 blocks behind
 ```
 
-Roles: `eth-reads`, `eth-proofs` (proof 2,400 blocks back), `eth-wide-logs` (logs from the deploy block equal an archive's), `eth-browser`
+Roles: `eth-reads`, `eth-proofs` (proof 2,400 blocks back; reth v2.11.0 takes minutes, so this role fails on our box and the vault keeper keeps its public node), `eth-wide-logs` (logs from the deploy block equal an archive's), `eth-browser`
 (CORS, text/plain, no admin/debug/txpool, tracing refused to visitors), **`eth-trace`** (a recent pool transaction and one ~2 days old traced with
 the dapp's own tracer through the keyed path, pool calls equal to public tracers'), `btc-reads`, **`btc-index`** (a transaction whole, its
 outspends and merkle proof, an address's stats, utxo and every history page compared with mempool.space/blockstream), `btc-browser`,
@@ -187,8 +187,7 @@ decide whether shallow reads should still prefer it) and raise its `eth_getLogs`
 `confidential-recovery-btc.js`, `btcswap-page.js`, `burndep-ux.js`, `fastbridge-btc.js`, `weld/stats/read.js`). Same host, so the CSP does not
 change. `ALLOW_BROADCAST=1` only after a test broadcast of one of our transactions relays.
 
-Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: vault keeper `RPC`, `BTC_POOL_ESPLORA`,
-header relay `--esplora`, `SOURCE_EXECUTION_RPC`/`SOURCE_PROOF_RPC`). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
+Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: `BTC_POOL_ESPLORA`, header relay `--esplora`, `SOURCE_EXECUTION_RPC`; not the vault keeper's `RPC` or `SOURCE_PROOF_RPC`, which need old `eth_getProof` and keep a public node). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
 
 **Rollback**: restore `ETH_UPSTREAM` to the noted Vast URL (while the Vast box exists; after that, delete `ETH_UPSTREAM`/`BTC_ESPLORA_UPSTREAM`
 so the Render gateway answers 404 and the pages use the next node in their lists) and deploy; drop the box from `FB_LP_*`; revert (c)'s commit.
@@ -218,5 +217,5 @@ Verified on the laptop: the gateway, trace path and esplora index against stub n
 end to end through the gateway against a real `reth v2.11.0 --dev` node with the compose RPC flags and this `reth.toml` (pool tracer, callTracer,
 a reverted subframe dropped, visitors refused); `reth config` parses `reth.toml`; the snapshot `--with-*` flags exist in v2.11.0 and match
 `reth.toml` (test); every image digest was read from its registry. **Not run here** (no Docker daemon or disk): the images, the snapshot download,
-the sync, lighthouse↔reth, electrs v0.12.1 against Core 30.5, the build-time signature checks. `node-check` on the box is what says whether they
+the sync, lighthouse↔reth. The first run on the box (2026-11-28) found three things the stubs could not: electrs v0.12.1 needs Core 31+ and `rest=1` (the Dockerfile now builds Core 31.3), and it takes its password from its config file, not the environment (the compose entrypoint writes that file at start). `node-check` on the box is what says whether they
 came out right; nothing in production changes until a consumer is pointed at the box.

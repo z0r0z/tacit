@@ -7,7 +7,7 @@
 //
 //   node tools/pr-agent/pr-agent.mjs --task task.json --out out/ --chat-url https://tacit-helpdesk.onrender.com/agent/chat --token-env AGENT_SECRET [--deliver none|pr|report|both]
 //   node tools/pr-agent/pr-agent.mjs --auto-touchup --out out/ ...      pick the files changed in the last days and look for one obvious mistake
-//   task.json: { "id": "r-1a2b3c", "kind": "request" | "finding" | "touchup", "text": "…", "finding": { file, line, claim, old, new }, "files": [...], "source": { "via": "discord", "ref": "…" } }
+//   task.json: { "id": "r-1a2b3c", "kind": "request" | "finding" | "touchup" | "review", "target": { "type": "pr" | "commit" | "file", "value": "123" | "3f2a9c1" | "worker/src/x.js" } (review), "text": "…", "finding": { file, line, claim, old, new }, "files": [...], "source": { "via": "discord", "ref": "…" } }
 //   --repo DIR (default .)  --base REV (default HEAD)  --build-cmd "npm run build && npm run build:verify"  --turns 40  --max-lines 150  --dry-run (no push, no PR, no post)
 //   --report-api URL --report-secret-env NAME      where the Discord report goes (the API's /pr-agent/report)
 // RUN IT ONLY IN A THROWAWAY CHECKOUT (a CI runner): the model's edits and the tests it runs execute there. It exits 0 for every outcome; look at out/result.json.
@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAgent, NO_WRITE, NO_READ, isTestPath } from './engine.mjs';
+import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from './engine.mjs';
 import { checkPatch } from './gates.mjs';
 import { deliverPr, postReport, reportPayload, prTitle } from './deliver.mjs';
 
@@ -23,11 +23,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
 const flag = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
 const has = (n) => argv.includes(n);
-const repo = resolve(flag('--repo', '.')), out = resolve(flag('--out', 'pr-agent-out')), base = flag('--base', 'HEAD');
+const repo = resolve(flag('--repo', '.')), out = resolve(flag('--out', 'pr-agent-out'));
 const noweb = resolve(flag('--noweb', join(HERE, '..', 'noweb.cjs')));
 const dry = has('--dry-run'), deliver = flag('--deliver', 'none');
 const say = (t) => console.error(`${new Date().toISOString().slice(11, 19)} ${t}`);
 const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 });
+// the commit the run starts from, as a hash: 'HEAD' would move when a review checks out a pull request, and the run must end where it began
+const base = git('rev-parse', '--verify', '-q', flag('--base', 'HEAD')).stdout.trim() || flag('--base', 'HEAD');
 const reset = (rev) => { git('checkout', '-q', '-f', '--detach', rev); git('clean', '-fdq', '-e', 'node_modules'); };
 
 // the files changed lately that a bot may write and a person would read: what an autonomous pass looks at
@@ -35,6 +37,50 @@ export function recentFiles(days = 3, max = 8) {
   const r = git('log', `--since=${days} days ago`, '--no-merges', '--name-only', '--pretty=format:', '--', 'dapp', 'worker', 'worker-relay', 'server', 'helpdesk', 'tools');
   const count = new Map(); for (const f of (r.stdout || '').split('\n').filter(Boolean)) if (/\.(m?js|cjs)$/.test(f) && !isTestPath(f) && !NO_WRITE.test(f) && !NO_READ.test(f) && !/(^|\/)(vendor|generated)\//.test(f)) count.set(f, (count.get(f) || 0) + 1);
   return [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, max).map(([f]) => f);
+}
+
+// What a review looks at: the code as the change leaves it checked out, and the diff of the change. A review only reads; nothing here runs the code under review.
+// target: { type: 'pr' | 'commit' | 'file', value } -> { diff, files, label } or { error }. `base` is the commit the checkout started on (main).
+const MAX_DIFF = 300000;
+export const validTarget = (t) => !!t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value)))
+  || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value)))
+  || (t.type === 'file' && /^[\w][\w./@-]{0,159}$/.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value))));
+export function prepareTarget({ repo, target, base = 'HEAD', context = 3 }) {
+  const g = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 128 << 20 });
+  if (!validTarget(target)) return { error: 'the review target is not a pull request number, a commit hash or a file path' };
+  const cut = (d) => (d.length > MAX_DIFF ? `${d.slice(0, MAX_DIFF)}\n[the rest of the diff is cut: it is longer than ${MAX_DIFF} characters]` : d);
+  const names = (...a) => g('diff', '--name-only', ...a).stdout.split('\n').filter(Boolean);
+  if (target.type === 'file') {
+    const abs = join(repo, target.value);
+    let ok = false; try { ok = insideRepo(repo, abs) && readFileSync(abs).length < 400000; } catch {}
+    return ok ? { diff: '', files: [target.value], label: `file ${target.value}` } : { error: `${target.value} is not a readable file in the repository` };
+  }
+  if (target.type === 'pr') {
+    const ref = `refs/review/pr-${Number(target.value)}`;
+    let r = g('fetch', '-q', '--no-tags', '--depth=200', 'origin', `+pull/${Number(target.value)}/head:${ref}`);
+    if (r.status !== 0) return { error: `pull request #${Number(target.value)} could not be fetched` };
+    let mb = g('merge-base', base, ref); if (mb.status !== 0) { g('fetch', '-q', '--no-tags', '--deepen=1000', 'origin', `${base}`); g('fetch', '-q', '--no-tags', '--deepen=1000', 'origin', `+pull/${Number(target.value)}/head:${ref}`); mb = g('merge-base', base, ref); }
+    if (mb.status !== 0) return { error: `could not find where pull request #${Number(target.value)} branched from main` };
+    const from = mb.stdout.trim(), diff = g('diff', '--no-color', `--unified=${context}`, from, ref).stdout;
+    if (!diff.trim()) return { error: `pull request #${Number(target.value)} changes nothing against main` };
+    g('checkout', '-q', '-f', '--detach', ref);
+    return { diff: cut(diff), files: names(from, ref), label: `pull request #${Number(target.value)}` };
+  }
+  let rev = g('rev-parse', '--verify', '-q', `${target.value}^{commit}`);
+  if (rev.status !== 0) { g('fetch', '-q', '--no-tags', '--depth=2', 'origin', target.value); rev = g('rev-parse', '--verify', '-q', 'FETCH_HEAD^{commit}'); }
+  if (rev.status !== 0) return { error: `commit ${target.value} was not found` };
+  const sha = rev.stdout.trim(); const hasParent = g('rev-parse', '--verify', '-q', `${sha}^`).status === 0;
+  const diff = hasParent ? g('diff', '--no-color', `--unified=${context}`, `${sha}^`, sha).stdout : g('show', '--no-color', '--format=', `--unified=${context}`, sha).stdout;
+  if (!diff.trim()) return { error: `commit ${sha.slice(0, 10)} changes no files` };
+  g('checkout', '-q', '-f', '--detach', sha);
+  return { diff: cut(diff), files: hasParent ? names(`${sha}^`, sha) : names('--root', sha), label: `commit ${sha.slice(0, 10)}` };
+}
+
+// A review's outcome: its findings if it made any (even if it ran out of room after them), "nothing" when it finished with none, an error when it stopped without either.
+export function decideReview(agent) {
+  if (agent.findings?.length) return { status: 'review', note: agent.finish === 'finish' ? undefined : 'the review ran out of room: these are the findings it made before that' };
+  if (agent.finish === 'finish') return { status: 'nothing' };
+  return { status: 'error', note: agent.finish === 'error' ? agent.error : `the review ended (${agent.finish}) before it reported anything` };
 }
 
 export function decide(agent, check) {
@@ -53,7 +99,8 @@ async function main() {
   let task;
   if (has('--auto-touchup')) { const files = recentFiles(Number(flag('--days', 3))); task = { id: `t-${Date.now().toString(36)}`, kind: 'touchup', files, source: { via: 'autonomous pass' } }; if (!files.length) { writeFileSync(join(out, 'result.json'), JSON.stringify({ id: task.id, kind: 'touchup', status: 'nothing', summary: 'NOTHING: no recently changed files', gates: [] }, null, 1)); say('no recently changed files'); return; } }
   else { try { task = JSON.parse(readFileSync(flag('--task', 'task.json'), 'utf8')); } catch (e) { console.error(`cannot read the task: ${e.message}`); process.exit(2); } }
-  if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding or touchup'); process.exit(2); }
+  if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup', 'review'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding, touchup or review'); process.exit(2); }
+  if (task.kind === 'review' && !validTarget(task.target)) { console.error('a review needs a target: { type: pr | commit | file, value }'); process.exit(2); }
   if (task.kind === 'request' && !String(task.text || '').trim()) { console.error('a request needs text'); process.exit(2); }
   const chatUrl = flag('--chat-url', process.env.PR_AGENT_CHAT_URL || ''); if (!chatUrl) { console.error('give --chat-url (the gateway /agent/chat, or any OpenAI-compatible chat-completions URL)'); process.exit(2); }
   const token = process.env[flag('--token-env', 'AGENT_SECRET')] || '';
@@ -69,6 +116,13 @@ async function main() {
       if (dry || !api || !secret) { writeFileSync(join(out, 'report.json'), JSON.stringify(payload, null, 1)); say(dry ? 'dry run: report written, not sent' : 'no report API or secret: report written, not sent'); }
       else { try { const r = await postReport({ api, secret, payload }); say(`report ${r.ok ? 'sent' : 'REFUSED'} (${r.status})`); result.reported = r.ok; } catch (e) { say(`report failed: ${e.message}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
     }
+    // tell the gateway how the attempt ended: the machines that served its turns are paid by that. Not on a dry run, and not when nothing was served (the gateway was unavailable).
+    // (a review that reported findings pays as a suggestion: the gateway knows no other kind of report)
+    const paid = result.status === 'review' ? 'suggestion' : result.status;
+    if (!dry && /\/agent\/chat$/.test(chatUrl) && token && ['pr', 'suggestion', 'nothing'].includes(paid)) {
+      try { const r = await fetch(chatUrl.replace(/\/chat$/, '/outcome'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ attempt: task.id, status: paid }), signal: AbortSignal.timeout(20000) }); say(`outcome reported (${r.status})`); }
+      catch (e) { say(`outcome not reported: ${e.message}`); }
+    }
     if (!has('--keep')) reset(base);
     console.log(JSON.stringify({ id: result.id, status: result.status, title: result.title, prUrl: result.prUrl }));
   };
@@ -81,6 +135,20 @@ async function main() {
   }
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
+  if (task.kind === 'review') {
+    // inline (the default): the diff, numbered, is in the prompt and the model records findings without reading code; explore: it reads and searches freely. Measured on real bug-introducing commits: see the README.
+    const style = flag('--review-style', 'inline') === 'explore' ? 'explore' : 'inline';
+    const prep = prepareTarget({ repo, target: task.target, base, context: style === 'inline' ? 12 : 3 });
+    if (prep.error) { Object.assign(result, { status: 'error', summary: prep.error, target: task.target }); say(prep.error); return finishUp(); }
+    task = { ...task, diff: prep.diff, files: prep.files };
+    const agent = await runReview({ repo, noweb, style, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
+    writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
+    const d = decideReview(agent);
+    Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? d.note : ''), title: `${prep.label}: ${agent.findings.length} finding${agent.findings.length === 1 ? '' : 's'}`, target: task.target, label: prep.label, findings: agent.findings,
+      files: prep.files, turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, node: agent.node, wallMs: agent.wallMs, passes: agent.passes, skippedPasses: agent.skippedPasses });
+    say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${agent.findings.length} findings`);
+    return finishUp();
+  }
   const agent = await runAgent({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
   writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
   const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), requireFailBefore: !has('--allow-weak-test') }, say });

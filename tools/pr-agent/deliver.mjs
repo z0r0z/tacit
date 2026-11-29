@@ -50,6 +50,7 @@ export function reportPayload({ task, result, prUrl }) {
   const failed = (result.gates || []).filter((g) => !g.ok);
   return { id: String(task.id).slice(0, 40), kind: task.kind, status: result.status, title: defang(result.title || prTitle(result.summary), 90),
     text: defang(result.summary, 700), failedGates: failed.map((g) => `${g.gate}: ${defang(g.note, 120)}`).slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
+    ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,
     source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined };
 }

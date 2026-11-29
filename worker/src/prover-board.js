@@ -57,7 +57,8 @@ export const PROVER_BOARD = Object.freeze({
   // worker's `client`: the network it asks from, as the relay's queue counts senders): only that place may answer it, and one place races one
   // job at a time under an address without holding up the same address elsewhere.
   // A Bitcoin batch is not raced: it is tens of minutes on a large GPU, so the machines that prove it take turns, one to a batch. A batch
-  // goes to the machine longest since its last turn of those waiting for one (asked for work in the last turnSeenMs, proving nothing), and
+  // goes to the machine longest since its last turn of those waiting for one (asked for work in the last turnSeenMs, proving nothing; machines
+  // that have never had a turn go in the order the board first saw them), and
   // a machine asking from a place whose last turn was refused, given back or not answered goes after the others for turnTroubleMs, whatever
   // address it names. A turn not answered leaves the batch to the prover network once the relay stops waiting, as a batch nobody took would.
   // Batches also go by record: bestPct of them (chosen by the batch's id) go to the fastest machines that have one, in turn among the bestOf
@@ -673,7 +674,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
         if (t - j.postedAt >= PROVER_BOARD.drawOfferMs || !j.drawPick || j.drawPick === worker.name) return false;   // the offer has ended, no one is drawn yet, or this is the one drawn
         continue;                                                      // drawn: another machine's
       }
-      if (PROVER_BOARD.turnPrograms.includes(j.program)) { if (racers.length) continue; return false; }   // another machine's turn
+      if (PROVER_BOARD.turnPrograms.includes(j.program)) { if (racers.length || j.candidates.length) continue; return false; }   // another machine's turn, or its answer waits on the relay's check
       return false;
     }
     return true;
@@ -782,7 +783,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
           }
         }
         if (PROVER_BOARD.turnPrograms.includes(j.program)) {
-          if (racers.length) continue;                                   // another machine's turn
+          if (racers.length || (j.race || []).length) continue;          // another machine's turn, or its answer waits on the relay's check
           ws = ws || await workers();
           trouble = trouble || (storage.getTrouble && await storage.getTrouble()) || {};
           if (nextTurn(ws, open, j, trouble) !== worker.name) continue;
@@ -859,7 +860,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
 
   // Whose turn a batch is: of the machines that prove its program, asked for work in the last turnSeenMs, are proving nothing and have not
   // had this batch, the one longest since its last turn; one asking from a place with a refused, given-back or unanswered turn in the last
-  // turnTroubleMs (`troubles`, by place) after the rest, and the name breaks a tie. A batch that goes by record (byRecord) goes, in the same
+  // turnTroubleMs (`troubles`, by place) after the rest, then the one the board saw first, and the name breaks a tie. A batch that goes by record (byRecord) goes, in the same
   // order, to the bestOf fastest of those with a record and no trouble, and in turn to all when fewer than two of them are waiting (a lane of
   // one is no ranking: it would hand every such batch to whichever machine happened to take the first, however slow, and a faster machine could
   // not earn a record; in turn, a machine that has never had a turn comes first, which is how the others earn theirs).
@@ -868,7 +869,7 @@ export function makeProverBoard({ storage: raw, hash, now, lock, memory, cfg = P
     const trouble = (w) => { const at = w.client ? troubles[w.client] : null; return at != null && t - at < PROVER_BOARD.turnTroubleMs ? 1 : 0; };
     const waiting = Object.entries(ws).filter(([n, w]) => w.community && (w.programs || []).includes(j.program) && t - (w.lastSeen || 0) < PROVER_BOARD.turnSeenMs
       && !busy.has(n) && !(j.raced || []).includes(n));
-    const inTurn = ([na, a], [nb, b]) => trouble(a) - trouble(b) || (a.lastTurnAt || 0) - (b.lastTurnAt || 0) || (na < nb ? -1 : na > nb ? 1 : 0);
+    const inTurn = ([na, a], [nb, b]) => trouble(a) - trouble(b) || (a.lastTurnAt || 0) - (b.lastTurnAt || 0) || (a.firstSeen || 0) - (b.firstSeen || 0) || (na < nb ? -1 : na > nb ? 1 : 0);
     if (byRecord(j)) {
       const fastest = waiting.filter(([, w]) => !trouble(w) && hasRecord(w))
         .sort(([na, a], [nb, b]) => a.batchRate - b.batchRate || (na < nb ? -1 : na > nb ? 1 : 0)).slice(0, best.of);

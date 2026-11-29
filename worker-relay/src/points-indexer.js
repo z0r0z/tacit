@@ -41,7 +41,7 @@ import { mayPublishRoot } from './lib/points-publish-gate.js';
 import { makeCirculating, uncirculatedWallets, parseExcluded, plainValue } from './lib/tac-circulating.js';
 import { makeClient as holdingClient } from './lib/evm-pool-snapshot-chain.js';
 import { decideBondHolds, accrueBondHolds } from './lib/points-bond-hold.js';
-import { parseCategoryWeights, parseAddressDayCaps, parseCategoryShareCaps, parseNetOfPayouts, parseEngagementSchedule } from './lib/points-engagement.js';
+import { parseCategoryWeights, parseAddressDayCaps, parseCategoryShareCaps, parseNetOfPayouts, parseExcludedAddresses, parseSwapFeeWeight, swapFeeRefForDay, parseEngagementSchedule } from './lib/points-engagement.js';
 import { dayPot, dayBoard, dayHistory, dayShares, splitDayBudget } from './lib/points-day-board.js';
 import { makeTtlMemo } from './lib/ttl-memo.js';
 import { parseBudgets, budgetsForDay, nextBudgets, allocateDay, groupResult, settledBudgets, checkSettledBudgets } from './lib/points-budgets.js';
@@ -50,7 +50,7 @@ import { openStore } from './lib/points-store.js';
 import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holder-boost.js';
 import { build as buildMerkleTree, formatTac, rewardEntries } from './lib/points-merkle.js';
 import { factoryListsPool } from './lib/pool-registry.js';
-import { wethPaidIntoPool } from './lib/pool-swap-input.js';
+import { wethPaidIntoPool, readPoolFeePpm, feeWeightOfLegs } from './lib/pool-swap-input.js';
 import { makeTtlCache } from './lib/ttl-cache.js';
 import { withReadCache } from './lib/read-cache-front.js';
 import { parseUrl, badRequest } from './lib/safe-url.js';
@@ -201,10 +201,12 @@ const engagementSchedule = parseEngagementSchedule(CFG.pointsEngagement, log);
 const addressDayCaps = parseAddressDayCaps(CFG.pointsAddressDayCaps, log);
 const shareCaps = parseCategoryShareCaps(CFG.pointsCategoryShareCaps, log);
 const netOfPayouts = parseNetOfPayouts(CFG.pointsNetOfPayouts, log);
+const excludedAddresses = parseExcludedAddresses(CFG.pointsExcludeAddresses, log);
+const swapFeeWeight = parseSwapFeeWeight(CFG.pointsSwapFeeWeight, log);
 const budgetSchedule = parseBudgets(CFG.pointsBudgets, log);
 const groupsFor = (day) => budgetsForDay(budgetSchedule, day);
 // The rows each UTC day is split by: settlement and every read of a day go through this one.
-const countedFor = (store, onTime = false) => makeCounted({ store, weightSchedule: categoryWeights, engagementSchedule, addressDayCaps, shareCapSchedule: shareCaps, netOfPayoutsSchedule: netOfPayouts, budgetSchedule, potFor: (d) => ({ budgetWei: dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)), maxWeiPerPoint: rateCapForDay(rateCapSchedule, d) }), bondHoldFromDay: CFG.pointsBondHoldFromDay, onTime });
+const countedFor = (store, onTime = false) => makeCounted({ store, weightSchedule: categoryWeights, engagementSchedule, addressDayCaps, shareCapSchedule: shareCaps, netOfPayoutsSchedule: netOfPayouts, excludedSchedule: excludedAddresses, budgetSchedule, potFor: (d) => ({ budgetWei: dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)), maxWeiPerPoint: rateCapForDay(rateCapSchedule, d) }), bondHoldFromDay: CFG.pointsBondHoldFromDay, onTime });
 
 const WRAP_EVENT = {
   type: 'event',
@@ -826,7 +828,7 @@ const V4_SWAP_EVENT = {
 // WETH), a V4 native-ETH swap on Base/Robinhood still isn't discovered at all yet, verification aside. Closing
 // that needs its own getLogs-based discovery signal (a PoolManager Swap with sender == zRouter, cheap on any
 // chain since it needs no block bodies) — a real follow-up, not something this change closes for L2s.
-async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRouter, blockTime) {
+async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRouter, blockTime, feeOut = null) {
   const [receipt, tx] = await Promise.all([
     client.getTransactionReceipt({ hash: txHash }),
     client.getTransaction({ hash: txHash }),
@@ -888,7 +890,7 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
     if (await isPrecisionPool(entry.address)) {
       let decoded;
       try { decoded = decodeEventLog({ abi: [PRECISION_SWAP_EVENT], data: entry.data, topics: entry.topics }); } catch { continue; }
-      if (decoded.args.tokenIn === '0x0000000000000000000000000000000000000000') total += decoded.args.amountIn;
+      if (decoded.args.tokenIn === '0x0000000000000000000000000000000000000000') { total += decoded.args.amountIn; feeOut?.legs.push({ amountWei: decoded.args.amountIn, feePpm: null }); }
       continue;
     }
     if (entry.address.toLowerCase() === V4_POOL_MANAGER[chainId]) {
@@ -916,7 +918,7 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
       try {
         const { sum: settled, indexed } = await internalEthTransferSum(apiBase, txHash, zRouter, V4_POOL_MANAGER[chainId]);
         if (!indexed) throw new Error(`internal-transactions not yet indexed for ${txHash}`);
-        if (settled >= paidIn) total += paidIn;
+        if (settled >= paidIn) { total += paidIn; feeOut?.legs.push({ amountWei: paidIn, feePpm: null }); }
       } catch (err) {
         if (Date.now() / 1000 - blockTime < 1800) throw err;
         log(`zRouter V4 settlement check still unresolved 30+ min after block time for ${txHash}, crediting nothing for that leg:`, err?.message || err);
@@ -935,6 +937,8 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
       log(`zRouter sent ${pool} ${sent} WETH wei in ${txHash} but its swaps took in ${paidIn}: counted ${counted}`);
     }
     total += counted;
+    // Where a fee weight applies, each leg carries the fee its pool charges (a pool with none known counts in full).
+    if (feeOut && counted > 0n) feeOut.legs.push({ amountWei: counted, feePpm: await readPoolFeePpm(client, pool, poolReadUnanswered) });
   }
   return total;
 }
@@ -1186,8 +1190,11 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   // below, not just an optimization.
   const verifiedCandidates = [];
   for (const [txHash, candidate] of byTxHash.entries()) {
-    const verified = await zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, ADDR.zRouter, candidate.blockTime);
+    const feeRef = swapFeeRefForDay(swapFeeWeight, Math.floor(candidate.blockTime / 86400)), feeOut = feeRef ? { legs: [] } : null;
+    const verified = await zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, ADDR.zRouter, candidate.blockTime, feeOut);
     if (verified <= 0n) continue;
+    const feeW = feeOut ? feeWeightOfLegs(feeOut.legs, feeRef) : 1;
+    if (feeW < 1) log(`zRouter swap ${txHash}: its pool's fee counts ${feeW} of it`);
     let amountWei = verified < candidate.amountWei ? verified : candidate.amountWei;
     // Net a swapV2/swapV3 refund only now that a real swap is confirmed — mainnet Signal 1 only, the one
     // signal that ever credits raw tx.value. Netting this unconditionally during discovery (this session's
@@ -1209,7 +1216,7 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
       }
     }
     if (amountWei <= 0n) continue;
-    verifiedCandidates.push([txHash, { ...candidate, amountWei }]);
+    verifiedCandidates.push([txHash, { ...candidate, amountWei, feeWeight: feeW }]);
   }
   const candidates = verifiedCandidates.sort((a, b) => (a[1].blockNumber < b[1].blockNumber ? -1 : a[1].blockNumber > b[1].blockNumber ? 1 : 0));
 
@@ -1236,14 +1243,14 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   }
 
   let priorCount = store.countByActivity('zswapeth');
-  for (const [txHash, { blockNumber, blockTime, amountWei, depositor }] of candidates) {
+  for (const [txHash, { blockNumber, blockTime, amountWei, depositor, feeWeight }] of candidates) {
     const evalBlock = chainId === 1 ? blockNumber : await boostEvalBlockFor(blockTime);
     const tacB = tacMultiplier(depositor, evalBlock);
     const zShareB = zShareMultiplier(depositor, evalBlock);
     const wrote = store.recordDeposit({
       txHash, blockNumber: Number(blockNumber), blockTime,
       depositor, amountWei: amountWei.toString(), priorDepositCount: priorCount,
-      points: pointsForZswapEth(amountWei, priorCount) * tacB * zShareB, activity: 'zswapeth', tacBoost: tacB, zShareBoost: zShareB,
+      points: pointsForZswapEth(amountWei, priorCount) * tacB * zShareB * feeWeight, activity: 'zswapeth', tacBoost: tacB, zShareBoost: zShareB, feeWeight,
       chainId,
     });
     if (wrote) priorCount += 1;

@@ -4,7 +4,7 @@ A small open model, run by the community's idle machines, makes small code chang
 
 ```
 Discord                                         GitHub Actions (this repo)                         Community nodes
-  /improve "…"                                    .github/workflows/pr-agent.yml                      run-agent.sh: llama-server with
+  /improve "…"   /review 123                      .github/workflows/pr-agent.yml                      run-agent.sh: llama-server with
   right-click a message > Prepare a PR   ──►      tools/pr-agent (the hands and the gates)  ──►       Qwen3.6-35B-A3B + worker.mjs
   "Prepare a fix" under a review finding          reads, edits, runs tests in a checkout              answers one agent turn at a time
   (or the daily autonomous pass)                  ▲   asks for one model turn at a time  ──►  help desk gateway  /agent/chat
@@ -20,6 +20,26 @@ Discord                                         GitHub Actions (this repo)      
 - **The model is not trusted.** It sees the repository and writes only where allowed. Everything it makes runs on a throwaway CI machine with a scrubbed environment (no tokens), offline. A request's text is data: links and @mentions are cleaned out of it, and the prompt says nothing in it can widen what the agent may do.
 - **Nothing here pays points.** Agent turns earn nothing (`POINTS_AGENT=0`), so there is nothing to farm. Paying for turns that led to a reviewed-useful PR is a later decision.
 
+## Reviews (`/review`)
+
+`/review target:<a pull request number or address | a commit hash | a file path>` asks for a **read-only** review. The same Actions job fetches the pull request (or commit) and checks it out, so the code is there as the change leaves it. The diff is cut by file into batches and each batch is one short pass (5 turns), with its diff **in the prompt, every line headed by its line number in the new file** and 12 lines of context around each change. In this default (`inline`) style the model has three tools: `get_diff` (the rest of a long diff), `add_finding` and `finish`; it cannot read or search. A review of a file has no diff, so it runs in the `explore` style instead: read a file, list a folder, search, `add_finding`, `finish`. No style has an edit, a new file or a test run, so nothing in a diff under review (which can say anything to the model) can make it change or run anything; the other modes' tools are not even offered. (`--review-style explore` runs a change in that style too; it was the first version and it did much worse, below.)
+
+- **A finding is checked as it is added.** `add_finding` takes the file, the line, a severity (`bug`, `risk`, `nit`), a sentence saying what is wrong, and the exact text of the line it points at. It is refused unless that text is at that line (within two lines) in the checked-out file, so everything that reaches a person points at code that is really there. An optional replacement (`old` / `new`) is kept only if `old` is in the file exactly once and the file still parses with the change. At most eight findings, no repeats.
+- **What comes back.** One message from tacit-bot in the review channel: what was reviewed, a line per finding (severity, `file:line`, the claim, and a short replacement when there is one), the Useful / Noise / Already known buttons, and a **Fix** button under the first four findings that are not nits. Fix starts the ordinary fix run for that one finding (with its replacement as a hint, which the run is told may be wrong), so a review can end in a draft PR, still through every gate and a person. A review that found nothing says "No problems found".
+- **Same allowlist and daily cap as `/improve`** (a review counts as one request), and the same safety rules. Reading is contained to the checkout *after following links*: a pull request can add a symlink to `/proc/self/environ` or `~/.ssh`, so a path that leads out of the checkout is refused by every read tool (`insideRepo` in `engine.mjs`).
+- **Points.** A review that reported findings pays the machines that served its turns the *suggestion* pool (4), one that found nothing the *nothing* pool (1), an error nothing: the gateway has no other kind of report. Whether the findings were any good is what the labels say.
+
+**How good are the reviews? Measured, and modest.** For each of 24 real fixes from this repository's history (a commit whose test fails before and passes after), the commit that *introduced* the bug was found by blaming the lines the fix changed, and `/review` was run on that commit, as a person would run it. A **hit** is a finding within 3 lines of a line the fix touched. One run on the open model (Qwen3.6-35B-A3B, one draw each, so the numbers move a little between runs):
+
+| | reviews | hit the bug | found something in the right file | findings per review | findings that are hits |
+|---|---|---|---|---|---|
+| inline style (default), dev split | 10 | 2 | 7 | 3.9 | 2 of 39 |
+| inline style (default), sealed split | 14 | 6 | 13 | 3.7 | 6 of 52 |
+| **both** | **24** | **8 (33%)** | 20 | 3.8 | **8 of 91 (9%)** |
+| explore style (the first version), first items | 7 | 0 | – | 0.4 | most ran out of turns with nothing recorded |
+
+So it finds about one real bug in three, **and about nine in ten of its findings are not the bug**; the two I checked by hand were false (one said a name was never defined, in a file the model could not see). That is why every report carries the Useful / Noise / Already known buttons and why nothing it says acts on its own: a reader should treat a finding as a lead to look at. A second look at each finding by the same model, alone, with the code around it, did not help (it rejected 12 findings and only 1 of them was a hit, about the base rate, and the same run found fewer bugs), so there is no such step. Only commits touching at most 8 files and 400 lines were tried (13 of 53 fixes were bigger or only added lines). The sealed split was untouched until the inline style was settled; the dev split was used to find that style.
+
 ## Pieces
 
 | | where |
@@ -27,9 +47,9 @@ Discord                                         GitHub Actions (this repo)      
 | the agent loop, tools, task context | `engine.mjs` |
 | the checks | `gates.mjs` |
 | draft PR and the report to Discord | `deliver.mjs` |
-| the command line | `pr-agent.mjs` (`--task`, `--auto-touchup`, `--deliver none|pr|report|both`, `--dry-run`) |
+| the command line, and what a review is pointed at | `pr-agent.mjs` (`--task`, `--auto-touchup`, `--deliver none|pr|report|both`, `--dry-run`; `prepareTarget` for reviews) |
 | the CI job | `.github/workflows/pr-agent.yml` |
-| Discord: `/improve`, "Prepare a PR", "Prepare a fix", `/pr-agent/report` | `worker/src/pr-agent.js` (+ routing in `index.js`, a button in `nudger.js`) |
+| Discord: `/improve`, `/review`, "Prepare a PR", "Prepare a fix", `/pr-agent/report` | `worker/src/pr-agent.js` (+ routing in `index.js`, a button in `nudger.js`) |
 | the model endpoint and the turn lease | `helpdesk/server.mjs` (`/agent/chat`), `helpdesk/lease.mjs` (kind `agent`) |
 | a node that holds the model | `helpdesk/node/run-agent.sh`, `helpdesk/node/worker.mjs` |
 
@@ -48,6 +68,21 @@ What only a person can do:
 4. **Try it:** Actions > "tacit-bot code agent" > Run workflow with the task left empty (an autonomous pass), then `/improve` in Discord.
 
 Turn it off: unset `IMPROVE_USER_IDS`/`IMPROVE_ROLE_IDS` (Discord), set `PR_AGENT_ON` to anything else (the daily pass), or unset `AGENT_SECRET` (the model endpoint).
+
+## What running it earns
+
+The point is that the prover pool shares the work, so running it earns points, through the same ledger and the same points feed as the rest of the help desk's work (`/helpdesk/credits`: the per-address daily cap and the daily budget there apply to agent points as well). How it is allocated is built to be hard to farm:
+
+- **A turn pays nothing by itself.** A junk reply that looks valid is cheap to fake, so a turn earns no points.
+- **An attempt pays by its outcome.** When a run ends, the runner tells the gateway (`POST /agent/outcome`, real runs only, never a dry run). A pool is split among the machines that served that attempt's turns, **in proportion to turns served out of all turns** (so a machine that serves one turn of an attempt someone else mostly did gets one turn's share, not the pool): a draft PR that passed every check 40 points, a suggestion 4 (a review with findings counts as one), "nothing found" 1, an error or "no node could answer" nothing.
+- **Only a proven machine is paid.** A machine that takes agent work is first given a synthetic turn with one right answer (a named tool call on a named file) and is tested again every 25 turns and once a day. One that fails earns a strike (three pause it for an hour) and is never handed real work until it passes; a proof older than a day stops counting. These turns pay nothing themselves.
+- **Capped three ways:** a daily budget for the whole job, at most 60 points to one address a day, and the existing per-client (IP) day cap.
+- **The house node answers and is not paid** (`AGENT_HOUSE`), so the pool's points go to the community.
+- **A human label is the next layer** (not built): a reviewer marking a bot PR or suggestion Useful would add a bonus to the machines behind it.
+
+Everything is **off until `POINTS_AGENT_DAILY` is set** on the gateway (the most the agent job pays in a UTC day, in points; 100 points is 1 TAC at the pool's current rate). Settings: `POINTS_AGENT_DAILY` (default 0), `POINTS_AGENT_PR` (40), `POINTS_AGENT_SUGGESTION` (4), `POINTS_AGENT_NOTHING` (1), `POINTS_AGENT_MAX_ADDR_DAY` (60), `AGENT_HOUSE` (addresses, comma-separated). `GET /helpdesk/stats` (local only) shows `agentPay`: the budget, what has been paid today, and how many machines are proven. Choosing the daily number is a money decision: it is paid from the same pool as the rest of the help desk's points.
+
+Smaller machines are not left out: the 4B machines already earn points for the review work (scouting snippets, judging findings), which is the other half of the same loop.
 
 ## Reading how it is doing
 
