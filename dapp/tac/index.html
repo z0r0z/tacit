@@ -16,7 +16,7 @@
 <script async src="/front-guard.js?cb=6924ffa7"></script>
 <script src="/front-route.js?cb=e49f3ba4"></script>
 <script type="module" src="/px-strip.js?cb=bbada019" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=742292f4" as="style">
+<link rel="preload" href="/swap/card.css?cb=a68c715e" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=e0e10c94">
+<link rel="modulepreload" href="/front/main.js?cb=5e99d27f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -795,6 +795,7 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 @media (hover: hover) { .hx-next button:hover { background: var(--field); } }
 .hx-qr { display: flex; justify-content: center; margin: 12px 0 0; } .hx-qr[hidden] { display: none; } .hx-qr svg { width: 168px; height: 168px; border-radius: 12px; }
 .hx-mode button[aria-checked="true"], .hx-more button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+@media (pointer: coarse) { .hx-mode button { min-height: 44px; } .hx-h button { position: relative; } .hx-h button::after { content: ''; position: absolute; inset: -5px 0; } }      /* a finger's size: the tab strips were 34 px high; the tile's own strip keeps its look and gains the hit area */
 .boost { padding: 1px 5px; font: 500 10.5px var(--mono); font-style: normal; letter-spacing: .04em; color: var(--ink); background: color-mix(in srgb, var(--orange) 26%, transparent); }
 
 /* TAC: one calm coin above its title; it turns to show Bitcoin on its back, then Ethereum. */
@@ -2111,6 +2112,7 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
 .toast { border-radius: 12px; max-width: 520px; padding: 10px 16px; font-size: 13px; color: var(--card); background: var(--ink); pointer-events: auto; box-shadow: var(--lift); animation: rise .2s ease-out; }
 .toast.bad, .toast.error { background: var(--err); color: var(--card); }
 .toast a, .toast .link { color: inherit; font-size: inherit; margin-left: 4px; }
+@media (max-width: 539px) { .toasts { inset: auto 16px calc(65px + env(safe-area-inset-bottom)) 16px; } }      /* on a phone a toast stands on the bar (57 px) like the buttons pinned above it, not over its labels */
 
 @media (max-width: 640px) {
   .top { gap: 12px; }
@@ -2268,7 +2270,7 @@ html:not([data-page="spx"]) {
 }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=742292f4" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=a68c715e" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -3061,6 +3063,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=e0e10c94"></script>
+<script type="module" src="/front/main.js?cb=5e99d27f"></script>
 </body>
 </html>

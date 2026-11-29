@@ -164,6 +164,8 @@
 .swc .ff #max.over .mx { color: inherit; }
 @media (hover: hover) { .swc .ff #max:hover .mx { border-color: color-mix(in srgb, currentColor 55%, transparent); } }
 @media (hover: hover) { .swc .ff button:hover { color: var(--ink); text-decoration-color: currentColor; } }
+/* the balance and its Max are small to touch (24 px): a finger's 44 px, the extra drawn out of margins so the card does not grow */
+@media (pointer: coarse) { .swc .ff #max, .swc .ff #hx-max { box-sizing: border-box; min-height: 44px; margin-block: -10px; padding: 10px 8px; margin-inline: -8px; } }
 .swc .quick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .swc .ff > #pay-side:has(> .quick), .swc .ff > #hx-bal:has(> .quick) { order: -1; margin-left: 0; margin-right: auto; }
 .swc .quick button { min-height: 26px; padding: 3px 10px; font: 12px var(--mono); color: var(--mute); text-decoration: none; background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .15s, color .15s; }
