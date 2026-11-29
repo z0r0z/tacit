@@ -420,5 +420,10 @@ try {
     await cli(root, req(), ['--dry-run']); const asst = (requests[1]?.body.messages || []).find((m) => m.role === 'assistant' && m.tool_calls);
     check('what the model said before a call is kept short in the history it is shown again (4,500 characters came back as under 800)', !!asst && asst.content.length < 800 && /more characters cut/.test(asst.content), asst?.content?.length); }
   check('the prompts tell the model not to explain between calls: that text used up the turn and cut the call off', /Do not explain or think aloud between calls/.test(SYSTEM) && /Do not explain between calls/.test(REVIEW_SYSTEM_INLINE) && /do not explain between calls/.test(REVIEW_SYSTEM));
+  // a model that makes the same call over and over (one run made the same run_test call 33 times and spent every turn): warned at the third repeat, stopped at the sixth
+  { const root = mkRepo(); okCalls = 0; noNode = 0; requests.length = 0; script = Array.from({ length: 14 }, () => call('read_file', { path: 'src/add.mjs' }));
+    const r = await cli(root, req(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+    check('a model that repeats the same call is warned at the third repeat and stopped at the sixth, instead of being left to spend every turn', r.result?.finish === 'stuck' && r.result.status === 'nothing' && r.result.turns === 7 && /same call 3 times in a row/.test(tr) && !/same call 4 times/.test(tr) && /Your next call must be an edit/.test(tr), JSON.stringify({ f: r.result?.finish, s: r.result?.status, t: r.result?.turns })); }
+  check('a run that was stopped for repeating itself, with nothing edited, is "nothing" and says why; with an edit the gates still judge it', decide({ finish: 'stuck', summary: '' }, null).status === 'nothing' && /repeating/.test(decide({ finish: 'stuck', summary: '' }, null).note));
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

@@ -79,4 +79,17 @@ const RANGE_TEST = "import { inRange } from '../src/range.mjs';\nif (!inRange(5)
   const r2 = findGap({ repo: root, noweb: NOWEB, files: ['src/page.mjs'], maxMutants: 4 });
   check('a file a test only mentions is still searched when it is the only one', r2.tried >= 1 && (!r2.gap || r2.gap.importable === false)); }
 
+// ---- a name is matched as a path token, and a generated or minified file is left alone (what the second real run taught)
+{ const root = mkRepo({ 'src/support.js': 'export const a = (n) => n > 1;\n', 'tests/zombi.test.mjs': "// worker/src/zombi-support.js is another file\nimport '../src/zombi-support.js';\n", 'tests/real.test.mjs': "import { a } from '../src/support.js';\nconsole.log(a(2));\n" });
+  check('relatedTests: "support.js" is not "zombi-support.js"', JSON.stringify(relatedTests(root, 'src/support.js')) === '["tests/real.test.mjs"]', JSON.stringify(relatedTests(root, 'src/support.js')));
+  check('importsFile: the same, a test that imports zombi-support.js does not import support.js', importsFile(root, 'src/support.js', ['tests/zombi.test.mjs']) === false && importsFile(root, 'src/support.js', ['tests/real.test.mjs']) === true); }
+{ const min = '(()=>{var a=1;' + 'x'.repeat(400) + '})();\n', root = mkRepo({ 'src/bundle.mjs': min + 'export const b = (n) => n >= 1;\n' + min, 'tests/bundle.test.mjs': "import { b } from '../src/bundle.mjs';\nconsole.log(b(2));\n" });
+  const r = findGap({ repo: root, noweb: NOWEB, files: ['src/bundle.mjs'] });
+  check('a generated or minified file is left alone, and it says so', r.gap === null && r.tried === 0 && r.notes.some((n) => /generated or minified/.test(n)), r.notes.join(' | ')); }
+{ const filler = Array.from({ length: 20 }, (_, i) => '// filler ' + i).join('\n') + '\n', head = 'export const f = (n) => n + 1;\n' + filler;
+  const root = mkRepo({ 'src/long.mjs': head + 'export const g = (n) => n >= 0;\n', 'tests/long.test.mjs': "import { g } from '../src/long.mjs';\nconsole.log(g(1));\n" }, '2020-01-02T03:04:05');
+  W(root, 'src/long.mjs', head + 'export const g = (n) => n >= 0; // ' + 'x'.repeat(400) + '\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'change one line');
+  const r = findGap({ repo: root, noweb: NOWEB, files: ['src/long.mjs'] });
+  check('a very long line is not planted in, even in an ordinary file (the one line changed lately is long, so there is nothing to plant)', r.gap === null && r.tried === 0 && r.notes.some((n) => /no plantable change/.test(n)), r.notes.join(' | ')); }
+
 process.exit(fails ? 1 : (console.log('\nmutants: all tests passed'), 0));
