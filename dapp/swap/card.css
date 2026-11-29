@@ -39,7 +39,7 @@
 .swc .snt > div { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 14px; }
 .swc .snt b { font-weight: 500; color: var(--ink); } .swc .snt .what { grid-column: 1 / -1; color: var(--ink); } .swc .snt small { grid-column: 1 / -1; font-size: 12px; } .swc .snt a { color: var(--ink); }
 .swc .snt .dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--orange); }
-.swc .snt .ok .dot { background: var(--ok); } .swc .snt .warn .dot { background: var(--warn); }
+.swc .snt .ok .dot { background: var(--ok); } .swc .snt .warn .dot { background: var(--warn); } .swc .snt .idle .dot { background: var(--faint, var(--mute)); }
 .swc .snt .wait .dot { animation: swc-snt-pulse 1.8s ease-in-out infinite; } @keyframes swc-snt-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .swc .snt .wait .dot { animation: none; } }
 .swc .snt button.link { padding: 0 2px; font: 14px/1 var(--mono); color: var(--mute); background: none; border: 0; cursor: pointer; }

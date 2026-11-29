@@ -518,6 +518,22 @@ for (const scheme of ['light', 'dark']) {
   await page.close();
 }
 
+console.log('Your swaps: a swap that stopped before anything moved is "stopped", not "needs attention"');
+{
+  const steps = "['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'].map((title, i) => ({ key: ['lock', 'match', 'claim', 'take'][i], title, state: 'todo' }))";
+  const rec = (id, extra) => `{ id: '${id}', dir: 'b2e', state: 'stopped', title: 'Stopped', detail: 'The quote ran out before your BTC was sent, so it never left your Bitcoin address.', pay: 26000n, get: 0n, steps: ${steps}, etaSecs: 0, at: Math.floor(Date.now() / 1000) - 600, refundAt: null, backBy: null${extra || ''} }`;
+  const { page } = await fresh({ init: `window.__atom.recs = [${rec('swCalm', ', calm: true')}];` });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#mine-list [data-rec="swCalm"]'), null, { timeout: 15000 });
+  ok(await page.$eval('#mine-list [data-rec="swCalm"]', (e) => e.classList.contains('idle')) && (await raw(page, '#mine-sum')) === '1 stopped', `a calm stop is one stopped, not one that needs attention (${await raw(page, '#mine-sum')})`);
+  await page.close();
+  const w = await fresh({ init: `window.__atom.recs = [${rec('swWarn')}];` });
+  await w.page.click('#a-go');
+  await w.page.waitForFunction(() => document.querySelector('#mine-list [data-rec="swWarn"]'), null, { timeout: 15000 });
+  ok(/1 needs attention/.test(await raw(w.page, '#mine-sum')), `a stop that is not calm still needs attention (${await raw(w.page, '#mine-sum')})`);
+  await w.page.close();
+}
+
 console.log('the amount field reads what is pasted as the number it means');
 {
   const { page, errs } = await fresh({});

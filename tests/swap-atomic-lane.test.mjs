@@ -719,6 +719,20 @@ console.log('one press from the card: one Cancel, and the wallet as the source a
   await page.close();
 }
 
+console.log('a swap that stopped before anything moved is shown quietly');
+{
+  const { page } = await fresh({ ads: [ad()] });
+  await open(page);
+  const steps = ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'].map((title, i) => ({ key: ['lock', 'match', 'claim', 'take'][i], title, state: 'todo' }));
+  await atom(page, `(A.recs = [{ id: 'calm1', dir: 'b2e', state: 'stopped', calm: true, title: 'Stopped', detail: 'The quote ran out before your BTC was sent, so it never left your Bitcoin address.', pay: 26000n, get: 0n, steps: ${JSON.stringify(steps)}, etaSecs: 0, at: Math.floor(Date.now() / 1000), refundAt: null, backBy: null }, { id: 'lost1', dir: 'e2b', state: 'stopped', title: 'Lost', detail: 'Something to look at.', pay: 800000n, get: 22000n, steps: ${JSON.stringify(steps)}, etaSecs: 0, at: Math.floor(Date.now() / 1000), refundAt: null, backBy: null }], 0)`);
+  await page.click('#a-go');                                      // (the records are read when the wallet opens)
+  await page.waitForFunction(() => document.querySelector('#a-sent [data-rec="calm1"]'), null, { timeout: 40000 });
+  ok(await page.$eval('#a-sent [data-rec="calm1"]', (e) => e.classList.contains('idle') && !e.classList.contains('warn')), 'a swap that stopped with nothing moved is a quiet card (idle), not a warning');
+  ok(await page.$eval('#a-sent [data-rec="lost1"]', (e) => e.classList.contains('warn') && !e.classList.contains('idle')), 'one that stopped otherwise is still a warning');
+  ok(await page.$eval('#a-sent [data-rec="calm1"] .dot', (e) => getComputedStyle(e).backgroundColor !== getComputedStyle(document.querySelector('#a-sent [data-rec="lost1"] .dot')).backgroundColor), 'and its dot is not the warning colour');
+  await page.close();
+}
+
 await b.close();
 server.close();
 console.log(`\n${n} checks passed${fails ? `, ${fails} FAILED` : ''}`);

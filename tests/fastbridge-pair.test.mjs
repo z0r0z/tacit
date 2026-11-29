@@ -880,6 +880,18 @@ test('a Bitcoin reading the page can no longer refresh is said as that, not as B
   assert.match(describeRev(rev, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 2, readAt: t0 + 100 }).detail, /Can’t reach the Bitcoin explorers just now/, 'the other direction says it too');
 });
 
+test('a swap that stopped before anything was sent is calm; one that stopped after, or was lost, is not', () => {
+  const t0 = 3_000_000;
+  const fwd = (o) => describeFwd({ id: 'a'.repeat(72), role: 'bl', phase: 'aborted', why: 'the lock was not sent before the quote ran out', amount: '26000', evmAmount: '900000', provider: 'p', created: t0, csvBlocks: 96, ...o }, () => t0 + 60, null);
+  const rev = (o) => describeRev({ id: 'b'.repeat(72), role: 'el', phase: 'aborted', why: 'quote expired', created: t0, offer: { btc: { value: '22000' }, evm: { amount: '800000' } }, ...o }, () => t0 + 60, null);
+  assert.deepEqual([fwd({}).state, fwd({}).calm], ['stopped', true], 'BTC for ETH: the lock was never sent, nothing moved');
+  assert.deepEqual([rev({}).state, rev({}).calm], ['stopped', true], 'ETH for BTC: aborted with no lock sent');
+  assert.equal(rev({ lock: { lockLeaf: '0x1', jobId: 'job' } }).calm, false, 'aborted after the ETH lock was sent to be proved: not calm');
+  assert.equal(rev({ phase: 'lost' }).calm, false, 'a lost swap is not calm');
+  assert.equal(rev({ phase: 'refunded' }).calm, false, 'a returned swap is as it was');
+  assert.equal(fwd({ phase: 'broadcast' }).calm, false, 'one under way is not');
+});
+
 let passed = 0;
 for (const [name, fn] of tests) {
   const t0 = Date.now();
