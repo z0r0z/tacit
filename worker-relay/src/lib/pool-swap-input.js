@@ -37,3 +37,32 @@ export function wethPaidIntoPool(logs, pool, wethIsToken0) {
   }
   return total;
 }
+
+// The fee a V3-style pool charges, in millionths of the amount paid in (500 = 0.05%), read from the pool's own fee(). A pool with no fee()
+// (a V2 pair, Aerodrome V2) answers null and counts in full. A node that does not answer throws (`unanswered(err)`), so the cycle tries again
+// and a real swap is never weighed on a failed read.
+const FEE_ABI = [{ type: 'function', name: 'fee', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint24' }] }];
+export async function readPoolFeePpm(client, pool, unanswered = () => false) {
+  try {
+    const n = Number(await client.readContract({ address: pool, abi: FEE_ABI, functionName: 'fee' }));
+    return Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
+  } catch (err) {
+    if (unanswered(err)) throw err;
+    return null;
+  }
+}
+
+// The share of a leg's ETH that counts: a pool charging at least `refPpm` counts in full, a cheaper one in proportion to its fee, so what an
+// address earns follows what its swaps cost. Nothing is weighed when no reference applies or the pool's fee is not known.
+export const feeWeight = (feePpm, refPpm) => (!(refPpm > 0) || feePpm == null ? 1 : Math.min(1, feePpm / refPpm));
+
+// legs: [{ amountWei, feePpm }] (feePpm null where not known). The share of the swap's ETH that counts, each leg at its own weight.
+export function feeWeightOfLegs(legs, refPpm) {
+  let total = 0n, scaled = 0n;
+  for (const { amountWei, feePpm } of legs) {
+    if (amountWei <= 0n) continue;
+    total += amountWei;
+    scaled += amountWei * BigInt(Math.round(feeWeight(feePpm, refPpm) * 1_000_000));
+  }
+  return total > 0n ? Number(scaled / total) / 1e6 : 1;
+}

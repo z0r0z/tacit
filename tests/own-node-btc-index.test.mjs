@@ -220,6 +220,19 @@ test('syncing bitcoind is 503; electrs down is a 502 for address reads while tra
   } finally { c.stop(); }
 });
 
+test('/health answers within seconds when electrs accepts the connection but never answers (still syncing)', async () => {
+  const socks = new Set();
+  const hang = net.createServer((s) => { socks.add(s); s.on('error', () => {}); });   // accepts, never replies
+  const hp = await listen(hang);
+  const g = await start({ electrumUrl: `tcp://127.0.0.1:${hp}` });
+  try {
+    const t0 = Date.now();
+    const h = await (await fetch(g.root + '/health')).json();
+    assert.ok(Date.now() - t0 < 8000, 'took ' + (Date.now() - t0) + ' ms');
+    assert.equal(h.ok, false); assert.equal(h.btc.indexBehind, null);
+  } finally { g.stop(); for (const s of socks) s.destroy(); hang.close(); }
+});
+
 test('the electrum client survives electrs restarting', async () => {
   const e = makeElectrum(`tcp://127.0.0.1:${exPort}`, { timeoutMs: 2000 });
   try {

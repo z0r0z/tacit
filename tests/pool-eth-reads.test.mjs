@@ -51,13 +51,14 @@ test('a node that resets is passed over, and rests for the next page: it is aske
   assert.equal(w2.asked[0][0], ETH_NODES[1], 'a new page of the visit starts from the node that answered');
 });
 
-test('a cheap latest-state read is asked of the light node first, and passed on when that node resets', async () => {
+test('a read is asked of our own node first, and passed on when that node resets', async () => {
   mem.clear();
-  const light = ETH_NODES.find((u) => u.includes('tacit-node-gw'));
-  const w = world({ ...only(ETH_NODES[0], () => '0x12') });
-  assert.equal(await w.ux().rpc('eth_blockNumber', []), '0x12', 'the light node resets, the first public node answers');
-  assert.equal(w.asked[0][0], light, 'the light node is asked first');
-  assert.ok(w.asked.length >= 2 && w.asked[1][0] === ETH_NODES[0], 'and the read is passed to the next node, as with any node that resets');
+  const ours = ETH_NODES.find((u) => u.includes('tacit-node-gw'));
+  assert.equal(ours, ETH_NODES[0], 'our node is the first of the list');
+  const w = world({ ...only(ETH_NODES[1], () => '0x12') });
+  assert.equal(await w.ux().rpc('eth_blockNumber', []), '0x12', 'our node resets, the next node answers');
+  assert.equal(w.asked[0][0], ours, 'our node is asked first');
+  assert.ok(w.asked.length >= 2 && w.asked[1][0] === ETH_NODES[1], 'and the read is passed to the next node, as with any node that resets');
 });
 
 test('a log node that says its allowance is spent for hours is not asked again by the next scans of the visit, and the rest is remembered', async () => {
@@ -119,14 +120,14 @@ test('two readers in a page (the same module loaded twice) ask the nodes for a r
   assert.equal(w.asked.filter(([, m]) => m === 'eth_getLogs').length, 4, 'one more read, for both');
 });
 
-test('a deep read of logs goes to the shared key before the nodes a browser gets 429s from (mevblocker, BuidlGuidl: last resorts)', async () => {
+test('a deep read of logs goes to our own node first (45,000 blocks, kept from block 25,998,000), and the nodes a browser gets 429s from (mevblocker, BuidlGuidl: last resorts) are not asked while it serves', async () => {
   mem.clear();
   const head = 30_000_000;
   const w = world(Object.fromEntries(ETH_LOG_NODES.map((u) => [u, (method) => (method === 'eth_blockNumber' ? '0x' + head.toString(16) : method === 'eth_getLogs' ? [] : '0x0')])));
   await w.ux().fetchEvents({ fromBlock: head - 30_000, toBlock: head });
   const first = w.asked.find(([, m]) => m === 'eth_getLogs')[0];
-  assert.ok(first.includes('nodereal'), 'the shared key is the first asked for a range publicnode will not serve: ' + first);
-  assert.ok(w.asked.filter(([u, m]) => m === 'eth_getLogs' && /mevblocker|buidlguidl/.test(u)).length === 0, 'and the 429 nodes are not asked at all while it served');
+  assert.ok(first.includes('tacit-node-gw'), 'our node is the first asked for a 30,000-block range: ' + first);
+  assert.ok(w.asked.filter(([u, m]) => m === 'eth_getLogs' && /mevblocker|buidlguidl|nodereal/.test(u)).length === 0, 'and neither the 429 nodes nor the shared key are asked at all while it served');
 });
 
 test('log nodes are tried wide first, the shared key among the wide ones last; the nodes of a few blocks follow, and the last resorts come after all of them', async () => {

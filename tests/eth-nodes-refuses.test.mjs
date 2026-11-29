@@ -133,10 +133,11 @@ await test('retired or origin-blocked mainnet endpoints stay out of the browser 
   }
 });
 
-await test('reads go in JSON-RPC batches only to the nodes measured to take them, at their size; the light node (no history) and the rest get none', () => {
+await test('reads go in JSON-RPC batches only to the nodes measured to take them, at their size; the rest get none', () => {
   assert.equal(batchSize('https://ethereum-rpc.publicnode.com'), 50);
   assert.equal(batchSize('https://rpc.mevblocker.io'), 25);
-  for (const u of [BUIDLGUIDL, NODEREAL, 'https://tacit-node-gw.onrender.com/eth', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://example.org']) assert.equal(batchSize(u), 0, u);
+  for (const u of [BUIDLGUIDL, NODEREAL, 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://example.org']) assert.equal(batchSize(u), 0, u);
+  assert.equal(batchSize('https://tacit-node-gw.onrender.com/eth'), 20, 'our full node takes the gateway\'s batch of 20');
 });
 
 await test('the cBTC history reads (45,000-block ranges) are not turned away from the node that has served them', () => {
