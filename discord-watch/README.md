@@ -160,9 +160,39 @@ a moment for the reports on their way.
 | `AGENT_CHAT_URL` | default `https://tacit-helpdesk.onrender.com/agent/chat` |
 | `WATCH_MIN_CONFIDENCE` | 0 to 1, default 0.7 |
 | `WATCH_MODEL_PER_MIN` | model calls a minute, default 10 |
+| `WATCH_STATS_MINUTES` | a log line of counts every this many minutes, default 15, `0` for none (see below) |
 
 A misconfigured service prints what is wrong (never a value) and exits 1. Log lines carry
-ids and rule names only: no message text, no names and no secret.
+ids, rule names and the counts of the stats line only: no message text, no names and no secret.
+
+## The stats line
+
+The service logs nothing for an ordinary message (no text is ever logged), so a quiet log could
+mean a quiet server or a watcher that hears nothing. Every `WATCH_STATS_MINUTES` it writes one
+line of counts instead, and starts counting again:
+
+```
+stats 15m gateway=ready seen=9 checked=9 bots=0 staff=0 empty=0 ignored=0 edits=0 model=0 flagged=0 failed=0 dropped=0 errors=0
+```
+
+| | |
+| --- | --- |
+| `gateway` | `ready` when the connection to Discord is up, `not-ready` when it is not |
+| `seen` | every message and edit handed to the watcher in the window; `seen` = `checked` + `bots` + `staff` + `empty` + `ignored` + `errors` |
+| `checked` | the rules read the text |
+| `bots` | set aside: a bot, a webhook, a system message, this bot's own message, another server |
+| `staff` | set aside: staff (see above) |
+| `empty` | set aside: no text typed (a picture or sticker alone) |
+| `ignored` | set aside: an ignored channel or a ticket channel |
+| `edits` | how many of `seen` were edits |
+| `model` | times the model tier was asked |
+| `flagged` | reports the API took |
+| `failed` | reports the API refused or did not answer |
+| `dropped` | reports the queue limits turned away |
+| `errors` | messages that broke on the way (nothing is reported for them) |
+
+`gateway=ready` with `seen` above 0 shows messages are arriving; `checked` above 0 shows the
+rules are reading them. The line is counts only: no text, no names, no ids.
 
 ## Run it
 
@@ -184,7 +214,8 @@ restart.
 1. Create the secret (a long random string) and set it as `MOD_WATCH_SECRET` on **both** the
    API and this service. The API answers 503 until it has one.
 2. Turn on the Message Content Intent, set this server's own invite codes in
-   `WATCH_ALLOW_INVITES`, then set `MOD_WATCH_ON=1`.
+   `WATCH_ALLOW_INVITES`, then set `MOD_WATCH_ON=1`. Within `WATCH_STATS_MINUTES` the first
+   `stats` line shows `gateway=ready` and how many messages it has been handed.
 3. Leave `MOD_WATCH_AUTODELETE` unset on the API at first. Every delete-class report then
    shows up in the mod-log as a flag, with Remove and warn, Remove and time out, and Ignore
    buttons. Watch how many are wrong (`GET /mod/stats` counts them per rule).

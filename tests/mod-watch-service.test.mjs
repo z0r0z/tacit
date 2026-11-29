@@ -5,7 +5,7 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { makeWatcher, cutSnippet } from '../discord-watch/watcher.mjs';
+import { makeWatcher, cutSnippet, tallyLine, startTallyLog } from '../discord-watch/watcher.mjs';
 import { makeJudge, parseVerdict, makeLimiter, SYSTEM_PROMPT, LABELS } from '../discord-watch/llm.mjs';
 import { loadConfig } from '../discord-watch/config.mjs';
 import { plainMessage, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
@@ -377,6 +377,64 @@ const QUIET = 'Why would anyone ask you to send your seed phrase?';
   ok('a thread in an ignored channel is ignored too; a thread in any other is looked at', ignored === 0 && requests.length === 1); }
 { const c = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, WATCH_ALLOW_HOSTS: 'onrender.com, github.io, tacit-x.onrender.com' });
   ok('the name of a hosting platform in WATCH_ALLOW_HOSTS is refused (it would let anybody\'s page on it through) and named; the exact host is fine', c.problems.filter((p) => /hosting platform/.test(p)).length === 2 && c.config.allowHosts.size === 1 && c.config.allowHosts.has('tacit-x.onrender.com'), c.problems); }
+
+// ---- the counter: what the watcher did, in counts only, so a log with nothing in it can be told from a watcher that hears nothing
+const tallyOf = (o) => ({ seen: 0, checked: 0, bots: 0, staff: 0, empty: 0, ignored: 0, edits: 0, model: 0, flagged: 0, failed: 0, dropped: 0, errors: 0, ...o });
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+{ reset(); const w = watcher(); w.takeTally();
+  await w.handle(msg({ content: 'good morning everyone' }));                              // read, nothing to report
+  await w.handle(msg({ content: ASK }));                                                  // read, and reported
+  await w.handle(msg({ content: 'a bot speaking', authorBot: true }));                    // a bot
+  await w.handle(msg({ content: 'our own bot', authorId: BOT }));                         // this bot's own message
+  await w.handle(msg({ content: 'another server', guildId: '900000000000000099' }));      // another server
+  await w.handle(msg({ content: 'in the review room', channelId: IGN }));                 // an ignored channel
+  await w.handle(msg({ content: ASK, authorId: MOD }));                                   // staff
+  await w.handle(msg({ content: '   ' }));                                                // nothing typed (a picture alone)
+  await w.handle(msg({ content: 'a fixed typo', edited: true }));                         // an edit, read
+  const t = w.takeTally();
+  ok('every message is counted once, by what became of it: read, a bot (or our own, or another server), an ignored channel, staff, nothing typed; an edit counts again, and a report the API took is flagged',
+    same(t, tallyOf({ seen: 9, checked: 3, bots: 3, staff: 1, empty: 1, ignored: 1, edits: 1, flagged: 1 })), t);
+  ok('seen is exactly the sum of what the rules read and every way a message is set aside', t.seen === t.checked + t.bots + t.staff + t.empty + t.ignored + t.errors);
+  ok('taking the counts starts them again from nothing', same(w.takeTally(), tallyOf({}))); }
+{ reset(); const w = watcher(); w.takeTally();
+  await w.handle(msg({ content: INSULT, authorId: 'u2' }));                               // the model is asked, says fine
+  judgeAnswer = () => ({ label: 'scam', confidence: 0.95, reason: 'asks for keys' }); await w.handle(msg({ content: INSULT, authorId: 'u5' }));   // the model is asked, says scam
+  judgeAnswer = () => new Error('model exploded'); await w.handle(msg({ content: INSULT, authorId: 'u7' }));                                          // the model breaks
+  const t = w.takeTally();
+  ok('the model is counted each time it is actually asked, a verdict that is a report counts as flagged, and a message that breaks is an error (not read)', same(t, tallyOf({ seen: 3, checked: 2, model: 3, flagged: 1, errors: 1 })), t); }
+{ reset(); const w = watcher({}, null); w.takeTally(); reply = () => ({ status: 401, body: { ok: false } }); await w.handle(msg({ content: ASK, authorId: 'u3' }));
+  const t = w.takeTally();
+  ok('a report the API refuses is counted as failed, not as flagged', same(t, tallyOf({ seen: 1, checked: 1, failed: 1 })), t); }
+{ reset(); const w = watcher({}, null); w.takeTally(); reply = () => ({ status: 200, body: { ok: true, handled: 'flagged' }, delay: 5 });
+  await Promise.all(Array.from({ length: 15 }, () => w.handle(msg({ content: DM, authorId: 'u6' }))));
+  const t = w.takeTally();
+  ok('a flood from one person: ten reports are made, the other five are dropped by the queue limit, and all fifteen were read', same(t, tallyOf({ seen: 15, checked: 15, flagged: 10, dropped: 5 })), t); }
+{ reset(); const w = watcher(); w.takeTally(); await w.handle(null); await w.handle(undefined);
+  ok('handle given nothing is counted as set aside and does not throw', same(w.takeTally(), tallyOf({ seen: 2, bots: 2 }))); }
+{ const T = tallyOf({ seen: 9, checked: 3, bots: 3, staff: 1, empty: 1, ignored: 1, edits: 1, flagged: 1 });
+  ok('the line is plain key=count pairs in one fixed order, with the window and the state of the connection', tallyLine(T, { minutes: 15 }) === 'stats 15m gateway=ready seen=9 checked=3 bots=3 staff=1 empty=1 ignored=1 edits=1 model=0 flagged=1 failed=0 dropped=0 errors=0', tallyLine(T, { minutes: 15 }));
+  ok('and says so when the connection is not up', /^stats 15m gateway=not-ready seen=9 /.test(tallyLine(T, { minutes: 15, ready: false })));
+  const odd = tallyLine({ seen: -4, checked: 2.9, bots: 'x', staff: NaN, empty: Infinity, ignored: null, text: 'SECRETMARKER123', name: 'NameMarker' }, { minutes: 'soon' });
+  ok('nothing else gets into it: a missing, negative, fractional or non-numeric count becomes a whole number from 0, an unknown field is never printed, and the line is only words, digits, = and spaces', /^stats 0m gateway=ready( [a-z]+=\d+)+$/.test(odd) && /checked=2 /.test(odd) && !/MARKER|Marker/.test(odd) && /^stats \d+m gateway=(ready|not-ready)( [a-z]+=\d+)+$/.test(tallyLine(undefined, {})), odd);
+  reset(); const w = watcher(); w.takeTally(); await w.handle(msg({ content: `SECRETMARKER123 ${ASK}`, authorUsername: 'NameMarker' }));
+  ok('after real messages with a marker in the text and the name, the line has neither', !/SECRETMARKER123|NameMarker|test-secret-value/.test(tallyLine(w.takeTally(), { minutes: 15 }))); }
+{ const lines = [], timers = [], cancelled = []; let n = 0; const take = () => tallyOf({ seen: ++n }), every = (fn, ms) => { timers.push({ fn, ms }); return 77; };
+  const stop = startTallyLog({ take, say: (l) => lines.push(l), minutes: 15, ready: () => true, every, cancel: (id) => cancelled.push(id) });
+  ok('it starts one timer, for every 15 minutes', timers.length === 1 && timers[0].ms === 15 * 60000);
+  timers[0].fn(); timers[0].fn();
+  ok('each tick writes one line and takes the counts (so each line covers its own window only)', lines.length === 2 && / seen=1 /.test(lines[0]) && / seen=2 /.test(lines[1]) && lines.every((l) => /^stats 15m gateway=ready /.test(l)), lines);
+  stop(); ok('stopping it cancels that timer', cancelled.join() === '77');
+  const off = []; const noop = startTallyLog({ take, say: () => {}, minutes: 0, every: (fn, ms) => { off.push(ms); return 1; } }), none = startTallyLog({ take, say: () => {}, minutes: undefined, every: (fn, ms) => { off.push(ms); return 1; } });
+  ok('0 minutes, or nothing, starts no timer at all', off.length === 0 && typeof noop === 'function' && typeof none === 'function' && noop() === undefined);
+  const down = []; startTallyLog({ take, say: (l) => down.push(l), minutes: 5, ready: () => false, every: (fn) => { fn(); return 1; }, cancel: () => {} });
+  ok('while the connection is down the line says not-ready', down.length === 1 && /gateway=not-ready/.test(down[0]), down);
+  let threw = false; startTallyLog({ take, say: () => { throw new Error('log broke'); }, minutes: 5, every: (fn) => { try { fn(); } catch { threw = true; } return 1; }, cancel: () => {} }); startTallyLog({ take: () => { throw new Error('take broke'); }, say: () => {}, minutes: 5, every: (fn) => { try { fn(); } catch { threw = true; } return 1; }, cancel: () => {} });
+  ok('a log that fails, or counts that cannot be taken, never throws out of the timer', threw === false);
+  const real = startTallyLog({ take, say: () => {}, minutes: 1 }); real(); ok('with the real timers it starts and stops cleanly (and never holds the process open)', typeof real === 'function'); }
+{ const e = { MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET };
+  ok('WATCH_STATS_MINUTES is 15 unless set, 0 turns the line off, and anything that is not a whole number of minutes from 0 to 1440 is named as a problem (and the default stands)',
+    loadConfig(e).config.statsMinutes === 15 && loadConfig({ ...e, WATCH_STATS_MINUTES: '0' }).config.statsMinutes === 0 && loadConfig({ ...e, WATCH_STATS_MINUTES: '5' }).config.statsMinutes === 5 && loadConfig(e).problems.length === 0
+    && ['2.5', '-1', '1441', 'often'].every((v) => { const c = loadConfig({ ...e, WATCH_STATS_MINUTES: v }); return c.problems.some((p) => p.includes('WATCH_STATS_MINUTES')) && c.config.statsMinutes === 15; })); }
 
 // ---- the entry point, run for real (no network and no discord.js are touched on either of these two paths)
 { const ENTRY = fileURLToPath(new URL('../discord-watch/index.mjs', import.meta.url));

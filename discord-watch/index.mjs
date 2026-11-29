@@ -2,7 +2,7 @@
 // It only REPORTS. All the logic lives in watcher.mjs, rules.mjs, llm.mjs and adapter.mjs, which the tests cover; this file is only the wiring to discord.js and the reconnect loop.
 // No token and no message text is ever logged.
 import { loadConfig } from './config.mjs';
-import { makeWatcher } from './watcher.mjs';
+import { makeWatcher, startTallyLog } from './watcher.mjs';
 import { makeJudge } from './llm.mjs';
 import { FATAL, explainClose, plainMessage, readEdit } from './adapter.mjs';
 
@@ -24,7 +24,9 @@ if (problems.length) { for (const p of problems) say(`settings problem: ${p}`); 
 const { Client, Events, GatewayIntentBits, Partials, Options } = await import('discord.js');   // only now: a switched-off or misconfigured service does not need it
 
 watcher = makeWatcher({ config, judge: config.agentSecret ? makeJudge({ config }) : null, log: say });
-say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s)`);
+say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s), ${config.statsMinutes > 0 ? `a stats line every ${config.statsMinutes} min` : 'no stats line'}`);
+// one line of counts every WATCH_STATS_MINUTES (no text, no names, no ids): how many messages it was handed, how many the rules read, how many were flagged, and whether the connection is up
+startTallyLog({ take: watcher.takeTally, say, minutes: config.statsMinutes, ready: () => !!current?.isReady?.() });
 
 let backoff = 5000;
 while (!stopping) {
