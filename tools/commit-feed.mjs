@@ -6,7 +6,7 @@
 //   GITHUB_EVENT_PATH         set by Actions: the push event as JSON. It is read here, in node, and never put into a shell command.
 //
 // A message is one line per commit, `[abc1234](<commit url>) first line of the commit message`, in the order they were pushed: the text is the message as written (the repo's
-// commit lines are netspek). Only what Discord would act on is neutralised: markdown, links, mentions (allowed_mentions is empty, so nothing pings) and link previews (off); the
+// commit lines are netspek). Only what Discord would act on is neutralised: markdown, links, mentions (allowed_mentions is empty, so nothing pings), link previews (off) and notifications (the message is silent: members see it, nobody is pinged or chirped at); the
 // invisible characters that can disguise text (zero-width, bidirectional controls) are dropped. More than 10 commits in one push show the first 10 and "+N more" with the
 // compare link. A message never passes 1900 characters and a push never makes more than 3 messages.
 //
@@ -16,6 +16,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const MAX_LINES = 10, MAX_MESSAGES = 3, MAX_CHARS = 1900, MAX_TEXT = 200;
+// Discord message flags: no link previews, and SILENT (the message shows in the channel and marks it unread, but sends no push or desktop notification and makes no sound)
+export const SUPPRESS_EMBEDS = 4, SUPPRESS_NOTIFICATIONS = 4096;
 export const WEBHOOK_RE = /^https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\/\d{17,20}\/[A-Za-z0-9_-]{20,100}$/;
 
 // What a commit message may not carry into the feed: control characters and the invisible ones that disguise text (zero-width, bidirectional controls, the byte order mark).
@@ -77,7 +79,7 @@ export async function post(webhook, content, { fetchImpl = fetch, sleep = (ms) =
   for (;;) {
     let res;
     try {
-      res = await fetchImpl(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content, allowed_mentions: { parse: [] }, flags: 4 }), signal: AbortSignal.timeout(15000) });
+      res = await fetchImpl(webhook, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content, allowed_mentions: { parse: [] }, flags: SUPPRESS_EMBEDS | SUPPRESS_NOTIFICATIONS }), signal: AbortSignal.timeout(15000) });
     } catch { if (broke++ < 1) { await sleep(1000); continue; } throw new Error('Discord could not be reached'); }
     if (res.ok) return;
     if (res.status === 429 && slow++ < 3) {
