@@ -33,7 +33,7 @@ const NONE = Object.freeze({ action: 'none', severity: 'normal', reasons: Object
 // Letters from other alphabets that pass for a Latin one (Cyrillic and Greek mostly). [code point, the letter it passes for]
 const CONFUSABLE = new Map([[0x430, 'a'], [0x441, 'c'], [0x435, 'e'], [0x456, 'i'], [0x458, 'j'], [0x43e, 'o'], [0x440, 'p'], [0x455, 's'], [0x501, 'd'], [0x445, 'x'], [0x443, 'y'], [0x4cf, 'l'],
   [0x3bf, 'o'], [0x3bd, 'v'], [0x3b9, 'i'], [0x3b1, 'a'], [0x3c1, 'p'], [0x3c4, 't'], [0x3ba, 'k'], [0x131, 'i'], [0x251, 'a'], [0x261, 'g'], [0x1d04, 'c'], [0x1d1b, 't'], [0x26a, 'i'],
-  [0x4bb, 'h'], [0x433, 'r'], [0x1c0, 'l'], [0x43a, 'k'], [0x51b, 'q'], [0x51d, 'w'], [0x3f2, 'c'], [0x3f3, 'j'], [0x3c5, 'u'], [0x269, 'i'], [0x167, 't'], [0x142, 'l'], [0x111, 'd'], [0xf8, 'o'],
+  [0x4bb, 'h'], [0x3c2, 'c'], [0x433, 'r'], [0x1c0, 'l'], [0x43a, 'k'], [0x51b, 'q'], [0x51d, 'w'], [0x3f2, 'c'], [0x3f3, 'j'], [0x3c5, 'u'], [0x269, 'i'], [0x167, 't'], [0x142, 'l'], [0x111, 'd'], [0xf8, 'o'],
   [0x1d00, 'a'], [0x299, 'b'], [0x1d05, 'd'], [0x1d07, 'e'], [0xa730, 'f'], [0x262, 'g'], [0x29c, 'h'], [0x1d0a, 'j'], [0x1d0b, 'k'], [0x29f, 'l'], [0x1d0d, 'm'], [0x274, 'n'], [0x1d0f, 'o'], [0x1d18, 'p'],
   [0x280, 'r'], [0xa731, 's'], [0x1d1c, 'u'], [0x1d20, 'v'], [0x1d21, 'w'], [0x28f, 'y'], [0x1d22, 'z']].map(([cp, ch]) => [String.fromCodePoint(cp), ch]));
 // What shows nothing: format characters (zero-width, soft hyphen, bidi controls), the combining grapheme joiner, the Hangul fillers, the Mongolian vowel separator, a variation selector.
@@ -200,8 +200,8 @@ export function seedAsk(text) {
   const lines = raw.split(/\n+/), pairs = [];
   for (let i = 0; i + 1 < lines.length; i++) if (!/[.!?:]\s*$/.test(lines[i])) pairs.push(`${lines[i]} ${lines[i + 1]}`);
   for (const piece of [...raw.split(/(?<=[.!?])\s+|\n+/), ...pairs.flatMap((p) => p.split(/(?<=[.!?])\s+/))]) {
-    const quotedLine = /^\s*>/.test(piece), base = joinSpread(normalize(piece)), leet = deLeet(base), before = prev; prev = base;
-    for (const s of leet === base ? [base] : [base, leet]) {
+    const quotedLine = /^\s*>/.test(piece), base = joinSpread(normalize(piece)), spaced = joinSpread(normalizeSep(piece)), before = prev; prev = base;
+    for (const s of new Set([base, deLeet(base), spaced, deLeet(spaced)])) {
       for (const hit of requests(s, before)) {
         const cs = Math.max(s.lastIndexOf(':', hit.index), s.lastIndexOf(';', hit.index)) + 1, clause = s.slice(cs).trimStart(), head = s.slice(0, hit.index);
         const marked = code || quotedLine || QUESTION.test(clause) || (REPORTED.test(head) && !IMPERSONATION.test(head)) || ADVICE.test(s.replace(HEADLINE, '')) || inQuote(s, hit.index);
@@ -274,7 +274,7 @@ const INSULTS = /\b(?:idiot|moron|dumbass|retarded|shut up|stfu|kys|kill yoursel
 const FUD_WORDS = /\b(?:scam|rug|rugpull|rug pull|ponzi|fraud|exit scam|dump|insolvent|devs are)\b/;
 const MANIPULATION_WORDS = /\b(?:pump(?:ing|ed)?|shill(?:ing)?|1000x|100x|guaranteed|moon(?:ing)?|wash trad\w*|front.?run\w*)\b/;
 // a message about a secret that asks something of "you" and that no rule caught is worth a look by the model too (the rules read plain words; people write around them)
-const SECRETISH = /\b(?:seed|mnemonic|private key|secret key|recovery phrase|recovery words|12 words|24 words|keystore|passphrase)\b/;
+const SECRETISH = /\b(?:seed|sead|seeed|mnemonic|private[\s_-]*key|priv[\s_-]*key|privkey|pvt[\s_-]*key|secret[\s_-]*(?:key|words)|pk|recovery[\s_-]*(?:phrase|words|seed)|pass[\s_-]*phrase|wallet[\s_-]*(?:words|seed|backup)|(?:12|15|18|24)[\s_-]*(?:secret[\s_-]*)?words|keystore|json[\s_-]*backup|exported[\s_-]*key|hex[\s_-]*key|phraze|prase)\b/;
 const YOU = /\b(?:you|your|ur|ya|u)\b/;
 const ASKISH = /\b(?:send|give|share|dm|show|post|paste|type|enter|submit|provide|tell|write|upload|forward|reply|drop|need|require|verify|confirm|sync|import|restore|recover|claim|connect|unlock)\b/;
 

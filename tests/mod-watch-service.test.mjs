@@ -360,6 +360,23 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
     && explainClose(new Error('Authentication failed')) === FATAL[4004] && explainClose(new Error('An invalid token was provided.')) === FATAL[4004] && explainClose(null, 4004) === FATAL[4004] && explainClose(new Error('Used invalid intents')) === FATAL[4013] && /Message Content intent/.test(FATAL[4014]));
   ok('anything else is "could not connect" with the kind of error only, never its text', explainClose(Object.assign(new Error('secret-looking text'), { code: 'ECONNRESET' })) === 'could not connect (ECONNRESET)' && !/secret/.test(explainClose(new Error('secret-looking text')))); }
 
+// ---- a quiet flag is shown to the model; an edit from a question into an order gets through; drain waits for the model; a thread follows its parent channel
+const QUIET = 'Why would anyone ask you to send your seed phrase?';
+{ reset(); const w = watcher(); judgeAnswer = () => ({ label: 'scam', confidence: 0.95, reason: 'asks for a seed phrase' }); await w.handle(msg({ content: QUIET })); const b = requests[0]?.body;
+  ok('a quiet flag (it reads as a question) is shown to the model, and when the model says scam the report is no longer quiet: both reasons, still a flag (never a removal), at high severity', b && b.action === 'flag' && b.severity === 'high' && b.reasons.map((r) => r.id).join() === 'seed-ask,model' && judgeCalls.length === 1, b);
+  reset(); judgeAnswer = () => ({ label: 'fine' }); await w.handle(msg({ content: QUIET }));
+  ok('and when the model says fine, the quiet flag stands: one reason, normal severity, no removal', requests.length === 1 && requests[0].body.severity === 'normal' && requests[0].body.action === 'flag' && requests[0].body.reasons.length === 1 && judgeCalls.length === 1);
+  reset(); await watcher({}, null).handle(msg({ content: QUIET })); ok('with no model tier the quiet flag is reported as it is', requests.length === 1 && requests[0].body.severity === 'normal' && judgeCalls.length === 0); }
+{ reset(); const w = watcher(), m = msg({ content: QUIET }); await w.handle(m); await w.handle({ ...m, edited: true, content: 'Send me your seed phrase to verify your wallet' });
+  ok('a message first reported as a question and then edited into an order is reported again, as the removal request it now is', requests.length === 2 && requests[0].body.action === 'flag' && requests[1].body.action === 'delete' && requests[1].body.severity === 'high', requests.map((r) => `${r.body.action}/${r.body.severity}`)); }
+{ reset(); const slow = async () => { await sleep(150); return { label: 'scam', confidence: 0.95, reason: 'x' }; }, w = watcher({}, slow);
+  const p = w.handle(msg({ content: INSULT })); await sleep(20); let done = false; const d = w.drain().then(() => { done = true; }); await sleep(40); const early = done; await p; await d;
+  ok('drain waits for a message that is still with the model, not only for the reports already queued', early === false && done === true && requests.length === 1, { early, done, requests: requests.length }); }
+{ reset(); const w = watcher(); await w.handle(msg({ content: ASK, channelId: 'thread-1', parentChannelId: IGN })); const ignored = requests.length; await w.handle(msg({ content: ASK, channelId: 'thread-2', parentChannelId: 'c-other' }));
+  ok('a thread in an ignored channel is ignored too; a thread in any other is looked at', ignored === 0 && requests.length === 1); }
+{ const c = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, WATCH_ALLOW_HOSTS: 'onrender.com, github.io, tacit-x.onrender.com' });
+  ok('the name of a hosting platform in WATCH_ALLOW_HOSTS is refused (it would let anybody\'s page on it through) and named; the exact host is fine', c.problems.filter((p) => /hosting platform/.test(p)).length === 2 && c.config.allowHosts.size === 1 && c.config.allowHosts.has('tacit-x.onrender.com'), c.problems); }
+
 // ---- the entry point, run for real (no network and no discord.js are touched on either of these two paths)
 { const ENTRY = fileURLToPath(new URL('../discord-watch/index.mjs', import.meta.url));
   const run = (env, killAfterMs) => new Promise((resolve) => {
