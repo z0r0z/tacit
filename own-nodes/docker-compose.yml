@@ -186,6 +186,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ${CHAIN_DIR:-/srv/chain}/caddy:/data
+      - ${CHAIN_DIR:-/srv/chain}/checkpoints:/srv/checkpoints:ro
     ports:
       - "80:80"
       - "443:443"

@@ -219,6 +219,15 @@ On the box, `docker compose down` stops everything without touching chain data.
 - **Older history** (earlier logs, older traces): lower the `before`/`distance` values in `reth.toml` and resync that part (`reth download`
   with the matching `--with-*` flags, or from scratch).
 
+## Checkpoints
+
+`checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
+(`gettxoutsetinfo hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
+It only reads. The UTXO hash walks the whole chainstate (a few minutes of disk reads), so it runs weekly at a quiet hour:
+
+    echo '30 3 * * 0 root /opt/tacit/own-nodes/checkpoint.sh >> /var/log/tacit-checkpoint.log 2>&1' > /etc/cron.d/tacit-checkpoint
+
 ## What the nodes see (the privacy line)
 
 A visitor's request carries their IP and, for balance reads, a wallet address: the same exposure as the public nodes they replace, and the

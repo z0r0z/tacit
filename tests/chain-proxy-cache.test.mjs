@@ -130,5 +130,31 @@ console.log('\nthe chain tip and fees come from our own node when one is set:');
   globalThis.fetch = prev;
 }
 
+console.log('\nwith an address index behind our node, transactions and addresses come from it too, on mainnet only:');
+{
+  const own = { ...env, OWN_ESPLORA: 'https://own.test/btc/api', OWN_ESPLORA_INDEX: '1' };
+  const seen = [];
+  const prev = globalThis.fetch;
+  const TX = 'c3'.repeat(32);
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://own.test/')) { seen.push(String(url)); if (String(url).includes('/tx/' + 'd4'.repeat(32))) return new Response('Transaction not found', { status: 404 }); return new Response('{"txid":"' + TX + '"}', { status: 200, headers: { 'Content-Type': 'application/json' } }); }
+    return prev(url, init);
+  };
+  let before = upstreamCalls;
+  const r = await worker.default.fetch(new Request('https://api.test/chain/tx/' + TX + '?network=mainnet&idx=1'), own, { waitUntil() {} });
+  ok('a mainnet transaction is answered by our node, with no public explorer asked', r.status === 200 && (await r.text()).includes(TX) && upstreamCalls === before, seen.join());
+  before = upstreamCalls; seen.length = 0;
+  const a = await worker.default.fetch(new Request('https://api.test/chain/address/bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq/utxo?network=mainnet&idx=2'), own, { waitUntil() {} });
+  ok('an address read is answered by our node', a.status === 200 && seen.some((u) => u.endsWith('/address/bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq/utxo')) && upstreamCalls === before);
+  seen.length = 0;
+  await worker.default.fetch(new Request('https://api.test/chain/tx/' + TX + '?network=signet&idx=3'), own, { waitUntil() {} });
+  ok('a signet read never asks our mainnet node', seen.length === 0, seen.join());
+  before = upstreamCalls; seen.length = 0;
+  const m = await worker.default.fetch(new Request('https://api.test/chain/tx/' + 'd4'.repeat(32) + '?network=mainnet&idx=4'), own, { waitUntil() {} });
+  const mb = await m.text();
+  ok('a transaction our node does not know falls through to the public explorers', seen.length === 1 && (upstreamCalls > before || m.status === 429) && !mb.includes('Transaction not found'), `${m.status} ${upstreamCalls - before} ${mb.slice(0, 60)}`);
+  globalThis.fetch = prev;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

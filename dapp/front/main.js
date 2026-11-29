@@ -7954,11 +7954,78 @@ function paintFarmChips(pools) {
   HINT_POOL = hintFarm(pools) || (best ? { spec: best.spec, poolId: best.poolId, apr: best.apr, icons: best.icons, name: best.name } : null);
   paintHints();
   if (!el) return;
-  const shown = chips.filter((c) => !c.off);   // a farm priced off the market stays on the farm page, not on the front page
-  const view = html`<span class="fms-k" aria-hidden="true">Farms</span>${shown.map((c) => html`<a href="${c.href}" title="${c.name}, ${c.kind}: put ETH in with one transaction${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>APR${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`)}`;
-  if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
-  el.classList.toggle('on', shown.length > 0);
+  FMS_SHOWN = chips.filter((c) => !c.off);   // a farm priced off the market stays on the farm page, not on the front page
+  fmsPaint();
 }
+// The live numbers under the tile: the Tacit chain's yield first (what TAC shielded there earns), then the farms' APR
+let FMS_SHOWN = [];
+function fmsPaint() {
+  const el = $('#fms'), shown = FMS_SHOWN;
+  if (!el) return;
+  const view = html`<span class="fms-k" aria-hidden="true">Earn</span>${chainChip()}${shown.map((c) => html`<a href="${c.href}" title="${c.name}, ${c.kind}: put ETH in with one transaction${c.off ? `. Off the market: its price for the other coin is ${pctFmt(c.off.gap * 100)} ${c.off.dear ? 'above' : 'below'} the market’s, and a zap swaps half of the deposit at it. Adding both coins together swaps nothing` : c.impact >= 0.05 ? `. A small pool: a ${HINT_ETH} ETH deposit moves its price ${pctFmt(c.impact * 100)}` : ''}"><span class="pair">${c.icons.map((i) => icoHtml(i))}</span><b class="num">${c.apr >= 10000 ? '10,000+' : Math.round(c.apr).toLocaleString('en-US')}%</b><small>APR${c.off ? html` · <i class="fms-thin fms-off">off the market</i>` : c.impact >= 0.05 ? html` · <i class="fms-thin">small pool</i>` : ''}</small></a>`)}`;
+  if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
+  el.classList.toggle('on', shown.length > 0 || !!chainChip());
+}
+// ---- the Tacit chain's yield on the first screen ----
+// The same figure as TAC's page (chain/live.js pace(): the past 7 days' fees paid into the pool over today's pool, compounded daily), read from the rollup's block pages when the page is idle and kept
+// for half an hour. A window the pages do not cover (a gap, a chain younger than a week) gives null and the first screen says nothing rather than a figure TAC's page would not.
+const CHY = { key: 'tacit-chain-yield-v1', ttl: 30 * 60e3, day: 7200, pages: 12, unit: 100000000n, p: null };
+function chainYieldOf(hist, headEth) {   // hist: the blocks newest first ({ height, ethBlock, pool, shares }) -> { apy, per } or null
+  if (!hist.length || !(headEth > 0)) return null;
+  const from = headEth - 7 * CHY.day;
+  let sum = 0n, before = null;
+  for (let i = 0; i < hist.length; i++) {
+    const b = hist[i], was = hist[i + 1];
+    if (b.ethBlock < from) { before = b; break; }
+    if ((!was && b.height > 1) || (was && was.height !== b.height - 1)) return null;
+    const bp = was ? BigInt(was.pool) : 0n, bs = was ? BigInt(was.shares) : 0n, fee = BigInt(b.pool) + CHY.unit - (BigInt(b.shares) + CHY.unit) * (bp + CHY.unit) / (bs + CHY.unit);
+    if (fee > 0n) sum += fee;
+  }
+  const pool = BigInt(hist[0].pool), secs = before ? (headEth - before.ethBlock) * 12 : 0;
+  if (!before || pool <= 0n || secs <= 0) return null;
+  const per = Number(sum) / Number(pool);
+  return { apy: Math.pow(1 + per * 86400 / secs, 365) - 1, per };
+}
+async function chainYieldLoad() {
+  try { const hit = JSON.parse(localStorage.getItem(CHY.key) || 'null'); if (hit && Number.isFinite(hit.apy) && Date.now() - hit.at < CHY.ttl) return hit; } catch { }
+  const page = async (before) => {
+    const r = await fetch(`${API}/prover/rollup?${before != null ? `before=${before}&` : ''}limit=100`, { signal: AbortSignal.timeout(15e3) });
+    if (!r.ok) throw new Error(`rollup ${r.status}`);
+    const j = await r.json();
+    return { blocks: Array.isArray(j?.rollup) ? j.rollup : [], first: Number.isInteger(j?.first) ? j.first : 1 };
+  };
+  const top = await page(null), have = new Map(top.blocks.map((b) => [b.height, b]));
+  if (!top.blocks.length) return null;
+  const headEth = Number(BigInt(await rpc('eth_blockNumber').catch(() => '0x0'))) || top.blocks[0].ethBlock;
+  let got = 1, y = null;
+  while (got < CHY.pages) {
+    const hist = [...have.values()].sort((a, b) => b.height - a.height), low = hist[hist.length - 1].height;
+    y = chainYieldOf(hist, headEth);
+    if (y || low <= top.first) break;
+    const n = Math.min(5, CHY.pages - got), next = await Promise.all(Array.from({ length: n }, (_, k) => page(low - 100 * k)));   // heights are one apart, so the pages below are known at once
+    for (const r of next) for (const b of r.blocks) have.set(b.height, b);
+    got += n;
+  }
+  y ||= chainYieldOf([...have.values()].sort((a, b) => b.height - a.height), headEth);
+  if (!y) return null;
+  const v = { apy: y.apy, per: y.per, at: Date.now() };
+  try { localStorage.setItem(CHY.key, JSON.stringify(v)); } catch { }
+  return v;
+}
+function chainYieldKick() {
+  if (TACP.on || CHY.p || navigator.connection?.saveData) return;     // TAC's page reads its own, with its chart
+  const set = (v) => { if (v && !TACP.yld) { TACP.yld = { young: false, apy: v.apy, ppm: null }; fmsPaint(); } };
+  try { const hit = JSON.parse(localStorage.getItem(CHY.key) || 'null'); if (hit && Number.isFinite(hit.apy) && Date.now() - hit.at < CHY.ttl) { set(hit); return; } } catch { }
+  const go = () => { CHY.p = chainYieldLoad().then(set, () => {}); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 6000 }); else setTimeout(go, 2500);
+}
+function chainChip() {
+  const y = TACP.yld;
+  if (!y || y.young || !(y.apy > 0)) return '';
+  const v = y.apy * 100, t = v < 0.1 ? '<0.1' : v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US');
+  return html`<a href="/tac/#private" class="fms-chain" title="Tacit chain: TAC shielded there earns a share of every fee on it, no lock. ${t}% a year is the past 7 days’ fees over today’s pool, compounded: what the chain paid, not a promise"><span class="pair">${icoHtml('tk-tac')}</span><b class="num">${t}%</b><small>APY · Tacit chain</small></a>`;
+}
+setTimeout(chainYieldKick, 0);
 // What putting `eth` of ETH into a pool by a zap costs, as { impact, loss } (lp-zap.js zapEntry): the swap's price move on its half, and the pool's price against the market's
 function zapEntryOf(p, eth, { split = true } = {}) {
   const x = FARM.precision, half = eth / 2, side = Number(p.reserves?.reserveA || 0) / 1e8 + (split && zapTkB(p) === 'TAC' && x?.value ? Number(x.value) / 2e18 : 0);
