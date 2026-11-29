@@ -148,6 +148,7 @@ async function main() {
     const days = Number(flag('--gap-days', 3));
     const found = findGap({ repo, noweb, files: recentFiles(days, 12), days, maxMutants: Number(flag('--gap-mutants', 8)), wallMs: Number(flag('--gap-wall-min', 12)) * 60000, say });
     for (const n of found.notes) say(n);
+    result.search = { tried: found.tried, importable: found.gap ? !!found.gap.importable : null, notes: found.notes.slice(0, 8) };   // (kept in the result: the run log is hard to get at, and a pass that found nothing should say why)
     if (found.gap) { task = { ...task, gap: found.gap, files: [found.gap.file] }; say(`a test gap: ${found.gap.file}:${found.gap.line} (${found.gap.op}): every test that mentions the file still passes with that bug planted`); }
     else {
       const files = recentFiles(days);

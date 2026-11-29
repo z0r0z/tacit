@@ -96,19 +96,29 @@ export function relatedTests(repo, file, max = 4) {
   return (r.stdout || '').split('\n').filter((t) => t && t !== file && isRunnableTest(t)).sort((a, b) => Number(basename(b).includes(stem)) - Number(basename(a).includes(stem)) || a.localeCompare(b)).slice(0, max);
 }
 
+// Does a test IMPORT this very file (it is a unit under test), or only mention it (it reads the file's text, or loads a page script in a harness)? A model can write a test for the first kind;
+// the second is where the first real run lost its way (a 15,000-line page script, a function that cannot be imported).
+export function importsFile(repo, file, tests) {
+  const base = basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?:from\\s*|import\\s*\\(\\s*|require\\s*\\(\\s*|import\\s+)['"][^'"]*${base}['"]`);
+  return tests.some((t) => { try { return re.test(readFileSync(join(repo, t), 'utf8')); } catch { return false; } });
+}
+
 // The search. For each recently changed file that tests mention (and whose tests pass as they are): plant one bug at a time in the lines changed lately, run those tests, and stop at the
 // first bug they all still pass with. The file is put back after every try. Bounded: `maxMutants` tries in all, `perFile` in a file, `wallMs` of time.
 export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile = 3, wallMs = 12 * 60000, say = () => {} }) {
   const { runTest } = makeHands({ repo, noweb });
   const t0 = Date.now(), notes = []; let tried = 0;
   const rank = (s) => createHash('sha1').update(s).digest('hex');
-  for (const file of files) {
+  // the files a test imports come first (the order of `files`, which is by how often they changed, decides among those)
+  const plan = files.map((file, i) => { const tests = existsSync(join(repo, file)) ? relatedTests(repo, file) : []; return { file, i, tests, importable: tests.length > 0 && importsFile(repo, file, tests) }; })
+    .sort((a, b) => Number(b.importable) - Number(a.importable) || a.i - b.i);
+  for (const { file, tests, importable } of plan) {
     if (tried >= maxMutants || Date.now() - t0 > wallMs) break;
     const abs = join(repo, file); if (!existsSync(abs)) continue;
     const orig = readFileSync(abs, 'utf8'), lines = orig.split('\n'), masked = maskCode(orig).split('\n');
     const changed = changedLines(repo, file, days).filter((n) => n >= 1 && n <= lines.length);
     if (!changed.length) { notes.push(`${file}: no line changed in the last ${days} days`); continue; }
-    const tests = relatedTests(repo, file);
     if (!tests.length) { notes.push(`${file}: no test mentions it`); continue; }
     const base = tests.map((t) => runTest(t)), broken = base.find((r) => !r.ok);
     if (broken) { notes.push(`${file}: ${broken.rel} fails before any change`); continue; }
@@ -121,7 +131,7 @@ export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile 
       let survived = false;
       try { writeFileSync(abs, mutated); survived = tests.every((t) => runTest(t).ok); } finally { writeFileSync(abs, orig); }
       say(`planted ${m.op} at ${file}:${m.line}: ${survived ? 'SURVIVED every test' : 'a test noticed'}`);
-      if (survived) return { gap: { file, line: m.line, op: m.op, old: m.old, new: m.new, tests }, tried, notes };
+      if (survived) return { gap: { file, line: m.line, op: m.op, old: m.old, new: m.new, tests, importable }, tried, notes };
     }
     if (!here) notes.push(`${file}: no plantable change in the lines changed lately`);
   }

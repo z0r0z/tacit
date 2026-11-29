@@ -35,18 +35,19 @@ const NEWTEST_WEAK = "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0
 // the scripted model + the endpoints around it: /agent/chat (a script of tool calls), /agent/status, and /pr-agent/report (collects what is posted)
 let script = [], nodes = 1; const requests = [], reports = [];
 const outcomes = [];   // what the runner told the gateway about how attempts ended (POST /agent/outcome)
-let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
+let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0, noNode = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
 const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
   const json = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url === '/agent/status') return json({ ok: true, nodes, queued: 0, models: ['qwen3.6-35b-a3b'] });
   if (req.url === '/agent/outcome') { outcomes.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true, credited: 0 }); }
   if (req.url === '/pr-agent/report') { reports.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true }); }
   if (req.url === '/agent/chat' && (flaky > 0 || okCalls >= failAfter)) { if (flaky > 0) flaky--; res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><head><title>502</title></head><body>bad gateway</body></html>'); }
+  if (req.url === '/agent/chat' && noNode > 0) { noNode--; res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no node could answer' })); }   // nobody can take a turn right now
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
     if (step.text !== undefined) return json({ choices: [{ message: { role: 'assistant', content: step.text } }], usage: { prompt_tokens: 500, completion_tokens: 20 }, swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4' } });
-    return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: step.raw !== undefined ? step.raw : JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
+    return json({ choices: [{ message: { role: 'assistant', content: step.say ?? '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: step.raw !== undefined ? step.raw : JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
       swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4', miner: '0x' + 'ab'.repeat(20) } }); }
   json({ error: 'nope' }, 404); }); }).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
@@ -407,5 +408,17 @@ try {
     check('when the tests notice every bug planted, the pass falls back to the touch-up pass (one model turn, and its result is a touch-up)', r.result?.kind === 'touchup' && r.result.status === 'nothing' && requests.length === q0 + 1, JSON.stringify({ k: r.result?.kind, s: r.result?.status, q: requests.length - q0, se: r.se.slice(-200) })); }
   { const root = mkRepo(); const q0 = requests.length; const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
     check('with no gap and nothing changed lately in the places an autonomous pass looks, it says so and asks the model nothing', r.result?.status === 'nothing' && /no test gap and no recently changed files/.test(r.result.summary || '') && requests.length === q0, r.result?.summary); }
+  // ---- what the first real test-gap run taught: patience for a missing node, no long commentary, a short history
+  { const root = mkRepo(); okCalls = 0; failAfter = Infinity; flaky = 0; badJson = 0; noNode = 6; requests.length = 0;
+    script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const left = noNode; noNode = 0;
+    check('"no node could answer" is waited out, more than the three quick tries a bad call gets: the run still ends as a PR', r.result?.status === 'pr' && r.result.finish === 'finish' && left === 0, JSON.stringify({ s: r.result?.status, f: r.result?.finish, err: r.result?.error, left })); }
+  { const root = mkRepo(); okCalls = 0; noNode = 50; script = [];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const left = noNode; noNode = 0;
+    check('and when no node ever comes the run ends as an error after ten waits (eleven asks), saying why, and does not wait for ever', r.result?.status === 'error' && /no node could answer/.test(r.result.error || '') && 50 - left === 11, JSON.stringify({ s: r.result?.status, asks: 50 - left })); }
+  { const root = mkRepo(); okCalls = 0; noNode = 0; requests.length = 0; script = [{ ...call('read_file', { path: 'src/add.mjs' }), say: 'thinking aloud '.repeat(300) }, call('finish', { summary: 'NOTHING: nothing to change' })];
+    await cli(root, req(), ['--dry-run']); const asst = (requests[1]?.body.messages || []).find((m) => m.role === 'assistant' && m.tool_calls);
+    check('what the model said before a call is kept short in the history it is shown again (4,500 characters came back as under 800)', !!asst && asst.content.length < 800 && /more characters cut/.test(asst.content), asst?.content?.length); }
+  check('the prompts tell the model not to explain between calls: that text used up the turn and cut the call off', /Do not explain or think aloud between calls/.test(SYSTEM) && /Do not explain between calls/.test(REVIEW_SYSTEM_INLINE) && /do not explain between calls/.test(REVIEW_SYSTEM));
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

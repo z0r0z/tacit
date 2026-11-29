@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { maskCode, mutantsOfLine, applyMutant, parses, changedLines, relatedTests, findGap } from './mutants.mjs';
+import { maskCode, mutantsOfLine, applyMutant, parses, changedLines, relatedTests, findGap, importsFile } from './mutants.mjs';
 
 const NOWEB = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'noweb.cjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -69,5 +69,14 @@ const RANGE_TEST = "import { inRange } from '../src/range.mjs';\nif (!inRange(5)
   check('a file whose test already fails is skipped (the test cannot say anything about a bug)', r.gap === null && r.tried === 0 && r.notes.some((n) => /fails before any change/.test(n)), r.notes.join(' | ')); }
 { const root = mkRepo({ 'src/range.mjs': RANGE, 'tests/range-basic.test.mjs': RANGE_TEST }, '2020-01-02T03:04:05'); const r = findGap({ repo: root, noweb: NOWEB, files: ['src/range.mjs'] });
   check('lines that were not changed lately are not looked at', r.gap === null && r.tried === 0 && r.notes.some((n) => /no line changed/.test(n)), r.notes.join(' | ')); }
+
+// ---- a file a test imports comes before one a test only mentions
+{ const PAGE = 'export const big = (n) => n > 5;\n', READS = "import { readFileSync } from 'node:fs';\nif (!readFileSync(new URL('../src/page.mjs', import.meta.url), 'utf8').includes('big')) process.exit(1);\nconsole.log('ok');\n";
+  const root = mkRepo({ 'src/page.mjs': PAGE, 'tests/page.test.mjs': READS, 'src/range.mjs': RANGE, 'tests/range-basic.test.mjs': RANGE_TEST });
+  check('importsFile: a test that imports the file counts, a test that only reads its text does not', importsFile(root, 'src/range.mjs', ['tests/range-basic.test.mjs']) === true && importsFile(root, 'src/page.mjs', ['tests/page.test.mjs']) === false);
+  const r = findGap({ repo: root, noweb: NOWEB, files: ['src/page.mjs', 'src/range.mjs'], maxMutants: 1 });
+  check('the search tries the file a test imports first, though it is listed second, and says so in the gap', r.gap?.file === 'src/range.mjs' && r.gap.importable === true, JSON.stringify(r.gap && { file: r.gap.file, importable: r.gap.importable }));
+  const r2 = findGap({ repo: root, noweb: NOWEB, files: ['src/page.mjs'], maxMutants: 4 });
+  check('a file a test only mentions is still searched when it is the only one', r2.tried >= 1 && (!r2.gap || r2.gap.importable === false)); }
 
 process.exit(fails ? 1 : (console.log('\nmutants: all tests passed'), 0));
