@@ -1,8 +1,8 @@
 # stuck TAC: order book
 
-Pull request title: `stuck TAC: <name>`
+Pull request title: `stuck TAC: fuluyan8866`
 
-Payout Ethereum address: `<PAYOUT-ETHEREUM-ADDRESS>`
+Payout Ethereum address: `0x601Cb7712F86a279d0fBd5F6bAD26407DdEA1c26` (`rengelao9.wei`)
 
 Option B. A fast-bridge provider that takes any TAC ends up holding Bitcoin notes the regular bridge cannot burn (a pool exit, opcode 0x6d, or a history over the proof's bound). This loop sells those notes on the Bitcoin order book the trade page already uses, at a floor in the provider's own config, and buys back notes the bridge can carry. It does not change the pool, the verifying key, ads, or quotes. It is off unless `FB_LP_STUCK_BOOK` is `dry` or `on`.
 
