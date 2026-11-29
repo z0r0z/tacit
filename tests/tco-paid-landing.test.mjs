@@ -18,6 +18,6 @@ ok(ctx.TCO.paid.tx === '0xabc123', 'and the Ethereum transaction that landed it'
 const paint = src.slice(src.indexOf('function tcoPaidPaint'), src.indexOf('const tickSvg'));
 ok(/in Tacit block <b class="num">\$\{p\.height\}<\/b>/.test(paint), 'the block is named as the Tacit chain’s');
 ok(/\$\{p\.tx \? html` \$\{txLink\(p\.tx\)\}` : ''\}/.test(paint), 'the transaction is shown as a link when it is known');
-ok(/, txLink \} = ctx;/.test(src.split('\n')[3]) && /, txLink, get CH\(\)/.test(main), 'txLink is handed to the TAC page by the page’s context');
+ok(/[ ,]txLink[ ,][^\n]*\} = ctx;/.test(src.split('\n')[3]) && /, txLink[ ,][^\n]*get CH\(\)/.test(main), 'txLink is handed to the TAC page by the page’s context');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
