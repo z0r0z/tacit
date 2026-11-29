@@ -637,7 +637,7 @@ console.log('From the wallet: the From coin chooses where the ETH comes from, a 
   await page.click('#a-go');
   await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 15000 });
   ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap' && /Ethereum, private/.test(await text(page, '#a-pay-at')) && (await page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'by default the ETH is paid from the private balance (tETH), as before');
-  ok(await page.$eval('#a-pay-coin', (e) => e.classList.contains('pick') && e.getAttribute('aria-haspopup') === 'listbox'), 'the From coin is a choice (a caret, a button for the keyboard)');
+  ok(await page.$eval('#a-pay-coin', (e) => e.classList.contains('srcpick') && e.getAttribute('aria-haspopup') === 'listbox'), 'the From coin is a choice (a caret, a button for the keyboard)');
   await page.click('#a-pay-coin');
   const rows = await page.$$eval('#a-srcm [data-src]', (bs) => bs.map((b) => `${b.dataset.src}:${b.getAttribute('aria-selected')}:${b.textContent.replace(/\s+/g, ' ').trim()}`));
   ok(rows.length === 2 && /^private:true:tETHyour private balance1$/.test(rows[0]) && /^wallet:false:ETHyour wallet1$/.test(rows[1]), `it lists the private balance (tETH) and the wallet's ETH, each with what it holds (${rows})`);
