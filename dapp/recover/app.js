@@ -1,4 +1,4 @@
-import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=9e17ec3c';
+import { HISTORICAL_MESSAGES, inspectStorage, decryptPrivkey, signatureResult, addressActivity } from '/recover/core.js?cb=53009598';
 import { createRecoveryUI } from '/recover/ui.js?cb=0018dc94';
 
 const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
