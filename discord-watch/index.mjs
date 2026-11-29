@@ -21,14 +21,16 @@ if (!on) {
   await stopped; process.exit(0);
 }
 if (problems.length) { for (const p of problems) say(`settings problem: ${p}`); say('not starting: fix the settings above'); process.exit(1); }
-const { Client, Events, GatewayIntentBits, Partials } = await import('discord.js');   // only now: a switched-off or misconfigured service does not need it
+const { Client, Events, GatewayIntentBits, Partials, Options } = await import('discord.js');   // only now: a switched-off or misconfigured service does not need it
 
 watcher = makeWatcher({ config, judge: config.agentSecret ? makeJudge({ config }) : null, log: say });
 say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s)`);
 
 let backoff = 5000;
 while (!stopping) {
-  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent], partials: [Partials.Message, Partials.Channel] });
+  // (small caches: a big server must not grow this process without limit; a member that has gone from the cache is fetched again when an edit needs it)
+  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent], partials: [Partials.Message, Partials.Channel],
+    makeCache: Options.cacheWithLimits({ MessageManager: 50, GuildMemberManager: 500, UserManager: 500, ThreadManager: 50, ReactionManager: 0, PresenceManager: 0 }) });
   current = client; config.botUserId = null;
   let closedWith = null, closed = () => {};
   const gone = new Promise((resolve) => { closed = resolve; });
