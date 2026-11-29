@@ -711,7 +711,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const [p0, g] = sides(), [pk, gk] = SIDES[L.dir], wlt = fromWallet(), p = wlt ? WALLET_COIN : p0, pick = pickable();
     // (the From coin is a choice of where the ETH comes from when the page can add it from the wallet: a caret says so)
     $('a-pay-coin').innerHTML = coin(p) + (pick ? '<span class="car" aria-hidden="true"></span>' : ''); $('a-get-coin').innerHTML = coin(g);
-    $('a-pay-coin').classList.toggle('pick', pick);
+    $('a-pay-coin').classList.toggle('srcpick', pick);          // (not 'pick': the front page's .pick is a flex row with a 12 px top margin, which put this coin 8 px lower than the other)
     if (pick) { $('a-pay-coin').setAttribute('role', 'button'); $('a-pay-coin').setAttribute('tabindex', '0'); $('a-pay-coin').setAttribute('aria-haspopup', 'listbox'); $('a-pay-coin').setAttribute('aria-expanded', String(!!L.srcOpen)); $('a-pay-coin').setAttribute('aria-label', `Pay with ${wlt ? 'ETH from your wallet' : 'private ETH'}: choose`); }
     else { for (const a of ['role', 'tabindex', 'aria-haspopup', 'aria-expanded']) $('a-pay-coin').removeAttribute(a); $('a-pay-coin').setAttribute('aria-label', `Pay with ${p.sym}`); L.srcOpen = false; }
     $('a-get-coin').setAttribute('aria-label', `Get ${g.sym}`);
