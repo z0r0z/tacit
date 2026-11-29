@@ -5196,17 +5196,21 @@ function ownEsploraServes(env, network, path) {
   if (network !== 'mainnet' || !String(env.OWN_ESPLORA || '').trim()) return false;
   return OWN_ESPLORA_PATHS.test(path) || (env.OWN_ESPLORA_INDEX === '1' && OWN_ESPLORA_INDEX_PATHS.test(path));
 }
+// One slow or failed answer from our node and it is skipped for a minute: a busy index (a compaction, a restart) costs readers one
+// timeout, not one per read. A 404 is an answer (a transaction it has not seen yet) and does not count.
+const _ownDownUntil = new Map(); // base -> skip until (ms)
 async function _ownEsplora(env, path, network) {
   if (!ownEsploraServes(env, network, path)) return null;
   const base = String(env.OWN_ESPLORA).trim().replace(/\/+$/, '');
+  if (Date.now() < (_ownDownUntil.get(base) || 0)) return null;
   try {
-    const r = await fetch(base + path, { signal: AbortSignal.timeout(OWN_ESPLORA_PATHS.test(path) ? 4000 : 8000) });
-    if (!r.ok) return null;
+    const r = await fetch(base + path, { signal: AbortSignal.timeout(OWN_ESPLORA_PATHS.test(path) ? 3000 : 5000) });
+    if (!r.ok) { if (r.status !== 404) _ownDownUntil.set(base, Date.now() + 60_000); return null; }
     const body = await r.text();
     if (!body || /^\s*[<{]/.test(body) && /"error"|<html/i.test(body)) return null;
     _upCount.set('own ' + path.split('/')[1], (_upCount.get('own ' + path.split('/')[1]) || 0) + 1);
     return { body, contentType: r.headers.get('Content-Type') || 'text/plain' };
-  } catch { return null; }
+  } catch { _ownDownUntil.set(base, Date.now() + 60_000); return null; }
 }
 // When every explorer is cooling, one request in each 1.5 s is still let through to the one that recovers soonest (the rest are refused at once): refusing
 // everything until the last cooldown ran out turned a few slow answers into a blackout for every reader, and a probe is how the cooldowns end early.

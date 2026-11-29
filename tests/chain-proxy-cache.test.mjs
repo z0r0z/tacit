@@ -132,12 +132,12 @@ console.log('\nthe chain tip and fees come from our own node when one is set:');
 
 console.log('\nwith an address index behind our node, transactions and addresses come from it too, on mainnet only:');
 {
-  const own = { ...env, OWN_ESPLORA: 'https://own.test/btc/api', OWN_ESPLORA_INDEX: '1' };
+  const own = { ...env, OWN_ESPLORA: 'https://own2.test/btc/api', OWN_ESPLORA_INDEX: '1' };
   const seen = [];
   const prev = globalThis.fetch;
   const TX = 'c3'.repeat(32);
   globalThis.fetch = async (url, init) => {
-    if (String(url).startsWith('https://own.test/')) { seen.push(String(url)); if (String(url).includes('/tx/' + 'd4'.repeat(32))) return new Response('Transaction not found', { status: 404 }); return new Response('{"txid":"' + TX + '"}', { status: 200, headers: { 'Content-Type': 'application/json' } }); }
+    if (String(url).startsWith('https://own2.test/')) { seen.push(String(url)); if (String(url).includes('/tx/' + 'd4'.repeat(32))) return new Response('Transaction not found', { status: 404 }); return new Response('{"txid":"' + TX + '"}', { status: 200, headers: { 'Content-Type': 'application/json' } }); }
     return prev(url, init);
   };
   let before = upstreamCalls;
@@ -153,6 +153,19 @@ console.log('\nwith an address index behind our node, transactions and addresses
   const m = await worker.default.fetch(new Request('https://api.test/chain/tx/' + 'd4'.repeat(32) + '?network=mainnet&idx=4'), own, { waitUntil() {} });
   const mb = await m.text();
   ok('a transaction our node does not know falls through to the public explorers', seen.length === 1 && (upstreamCalls > before || m.status === 429) && !mb.includes('Transaction not found'), `${m.status} ${upstreamCalls - before} ${mb.slice(0, 60)}`);
+  globalThis.fetch = prev;
+}
+
+console.log('\nafter our node fails once it is skipped for a minute:');
+{
+  const own = { ...env, OWN_ESPLORA: 'https://own3.test/btc/api', OWN_ESPLORA_INDEX: '1' };
+  let asked = 0;
+  const prev = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { if (String(url).startsWith('https://own3.test/')) { asked++; throw new Error('timeout'); } return prev(url, init); };
+  await worker.default.fetch(new Request('https://api.test/chain/tx/' + 'e5'.repeat(32) + '?network=mainnet&brk=1'), own, { waitUntil() {} });
+  await worker.default.fetch(new Request('https://api.test/chain/tx/' + 'e6'.repeat(32) + '?network=mainnet&brk=2'), own, { waitUntil() {} });
+  await worker.default.fetch(new Request('https://api.test/chain/blocks/tip/height?network=mainnet&brk=3'), own, { waitUntil() {} });
+  ok('one failure, then the next reads go straight to the public explorers', asked === 1, 'asked ' + asked);
   globalThis.fetch = prev;
 }
 
