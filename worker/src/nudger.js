@@ -6,6 +6,8 @@
 // digest went out, so a retried digest posts nothing twice and a half-posted one still shows in the report).
 
 export const NUDGE_PREFIX = 'nudge:';
+// Every message the bot posts to the review channel is SILENT: no previews (SUPPRESS_EMBEDS, 4) and no push or desktop notification for anyone (SUPPRESS_NOTIFICATIONS, 4096). Members can still read it; their own notification settings no longer matter.
+export const SILENT = 4 | 4096;
 export const NUDGE_LABELS = Object.freeze({ useful: 'Useful', noise: 'Noise', known: 'Already known' });
 
 const MAX_FINDINGS = 8, MAX_BODY = 40_000, KEEP_SECONDS = 120 * 86400, MAX_REPORT_DAYS = 120;
@@ -70,7 +72,7 @@ export function renderFinding(f, opts = {}) {
   return {
     content: lines.join('\n').slice(0, 1900),
     allowed_mentions: { parse: [] },
-    flags: 4,
+    flags: SILENT,
     components: [{ type: 1, components: [...Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${f.id}` })),
       ...(opts.fix ? [{ type: 2, style: 1, label: 'Prepare a fix', custom_id: `${NUDGE_PREFIX}fix:${f.id}` }] : [])] }],
   };
@@ -79,10 +81,10 @@ export function renderFinding(f, opts = {}) {
 export const renderQuiet = (day, reviewed, unit = 'commit') => ({
   content: `Nothing worth a look today: ${reviewed} ${unit}${reviewed === 1 ? '' : 's'} reviewed (${day}).`,
   allowed_mentions: { parse: [] },
-  flags: 4,
+  flags: SILENT,
 });
 
-export const renderPing = () => ({ content: 'The review channel is connected.', allowed_mentions: { parse: [] }, flags: 4 });
+export const renderPing = () => ({ content: 'The review channel is connected.', allowed_mentions: { parse: [] }, flags: SILENT });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
