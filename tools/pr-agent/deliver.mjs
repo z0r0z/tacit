@@ -12,6 +12,7 @@ export const branchOf = (id) => `bot/${String(id).toLowerCase().replace(/[^a-z0-
 
 export function prBody({ task, result }) {
   const asked = task.kind === 'finding' ? `A reviewer's finding: ${defang(task.finding?.claim, 600)} (${defang(task.finding?.file, 120)}${task.finding?.line ? ':' + defang(task.finding.line, 12) : ''})`
+    : task.kind === 'testgap' ? `An autonomous pass planted a one-line bug at ${defang(task.gap?.file, 120)}:${defang(task.gap?.line, 12)} (a change to \`${defang(String(task.gap?.new || '').trim(), 160)}\`) and found that every test that mentions the file still passes with it (${(task.gap?.tests || []).slice(0, 4).map((t) => defang(t, 100)).join(', ') || 'none found'}). This adds the test that was missing: it passes on the real code and fails with that bug.`
     : task.kind === 'touchup' ? 'An autonomous touch-up pass over recently changed files.' : `A request${task.source?.via ? ` from ${defang(task.source.via, 40)}` : ''}: ${defang(task.text, 800)}`;
   const rows = (result.gates || []).map((g) => `| ${g.gate} | ${g.ok ? 'pass' : '**no**'} | ${defang(g.note, 200).replace(/\|/g, '/')} |`).join('\n');
   return [`Opened by tacit-bot as a **draft**. A person must read this before anything is merged; nothing here merges itself.`, '',
@@ -48,7 +49,7 @@ export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 
 // What the Discord side is told (the API turns it into a message from tacit-bot): the outcome, a short text, which checks failed, and the PR address if there is one.
 export function reportPayload({ task, result, prUrl }) {
   const failed = (result.gates || []).filter((g) => !g.ok);
-  return { id: String(task.id).slice(0, 40), kind: task.kind, status: result.status, title: defang(result.title || prTitle(result.summary), 90),
+  return { id: String(task.id).slice(0, 40), kind: task.kind === 'testgap' ? 'touchup' : task.kind, status: result.status, title: defang(result.title || prTitle(result.summary), 90),
     text: defang(result.summary, 700), failedGates: failed.map((g) => `${g.gate}: ${defang(g.note, 120)}`).slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
     ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,

@@ -14,6 +14,8 @@ export const NO_WRITE = /^(contracts|ceremony-phase2|audit)\/|^dapp\/circuits\/|
 // matters is that there is nothing in the environment to send.)
 export const scrubbedEnv = () => ({ PATH: process.env.PATH || '/usr/bin:/bin', HOME: os.tmpdir(), TMPDIR: os.tmpdir(), LANG: process.env.LANG || 'C.UTF-8', CI: '1', NODE_NO_WARNINGS: '1' });
 export const isTestPath = (p) => /(^|\/)tests?\//.test(p) || /\.test\.m?js$/.test(p);
+// a file the gates may run as a test: not a helper, a fixture or data that sits in a tests folder
+export const isRunnableTest = (p) => isTestPath(p) && /\.m?js$/.test(p) && !/(^|\/)(lib|fixtures?|helpers?|data)\//.test(p) && !/(^|\/)_/.test(p.split('/').pop());
 // A path that, once symlinks are followed, leaves the checkout (a change under review can add a link to /proc/self/environ or ~/.ssh): not readable. A path that does not exist yet is fine.
 export function insideRepo(repo, abs) {
   try { const root = realpathSync(repo), real = realpathSync(abs); return real === root || real.startsWith(root + sep); } catch (e) { return e.code === 'ENOENT'; }
@@ -57,6 +59,10 @@ export function taskPrompt(task, context = '') {
     const f = task.finding || {};
     return withContext(`A reviewer flagged this and you are to check it:\nfile: ${quote(f.file)}  line: ${quote(f.line)}\nclaim: ${quote(f.claim)}\n${f.old ? `suggested replacement of:\n${quote(f.old)}\nwith:\n${quote(f.new)}\n` : ''}\nRead the code. If the claim is real, make the smallest correct fix (the suggestion may be wrong). If it is not real, change nothing and call finish with "NOTHING: why".`);
   }
+  if (task.kind === 'testgap') {
+    const g = task.gap || {};
+    return withContext(`This is a test-writing task. Somebody could make this one-line change in ${quote(g.file)} (line ${quote(g.line)}) and none of the tests that mention the file would fail:\nbefore: ${quote(String(g.old || '').trim())}\nafter:  ${quote(String(g.new || '').trim())}\nTests that still pass with the change: ${(g.tests || []).slice(0, 4).join(', ') || 'none found'}.\n\nWrite ONE short test in a new file (tests/<topic>.test.mjs) that PASSES on the real code and FAILS when line ${quote(g.line)} is changed as shown: it must call the real code with an input for which the two versions give different answers. Nothing else may be changed (an edit outside a test file is refused). Read the code around the line first, then one of the tests above to see how it builds its inputs, and check yours with run_test. If the two versions can never behave differently, call finish with "NOTHING: equivalent change" and say why. Otherwise finish with a one-line title for the test.`);
+  }
   if (task.kind === 'touchup') {
     return withContext(`This is an autonomous touch-up pass. Files changed recently:\n${(task.files || []).slice(0, 8).join('\n')}\n\nLook in them for ONE obvious mistake you are sure of: a typo in text a user sees, a missing await, an undefined variable, a wrong comparison, a swallowed error. Fix it with the smallest change. If you are not sure of anything, change nothing and call finish with "NOTHING: nothing obvious". Do not refactor, rename or reformat.`);
   }
@@ -75,6 +81,13 @@ export function taskContext(task, repo) {
     const f = task.finding || {}, lines = read(String(f.file || '')); if (!lines) return '';
     const at = Number(f.line) || 0, a = at ? Math.max(1, at - 40) : 1, b = Math.min(lines.length, at ? at + 60 : 120);
     return `The code the finding points at (${f.file}, lines ${a}-${b} of ${lines.length}):\n${numbered(lines.slice(a - 1, b), a)}`;
+  }
+  if (task.kind === 'testgap') {
+    const g = task.gap || {}, lines = read(String(g.file || '')); if (!lines) return '';
+    const at = Number(g.line) || 1, a = Math.max(1, at - 20), b = Math.min(lines.length, at + 20);
+    const parts = [`The code around line ${at} of ${g.file} (lines ${a}-${b} of ${lines.length}):\n${numbered(lines.slice(a - 1, b), a)}`];
+    const t = read(String((g.tests || [])[0] || '')); if (t) parts.push(`One test that already imports it (${g.tests[0]}), to copy the way it builds its inputs:\n${numbered(t.slice(0, 70), 1)}`);
+    return parts.join('\n\n');
   }
   if (task.kind === 'touchup') {
     const parts = [];
@@ -145,13 +158,14 @@ export function makeReviewTools({ repo, diff, findings, max = 8 }) {
   };
 }
 
-export function makeHands({ repo, noweb }) {
+export function makeHands({ repo, noweb, testsOnly = false }) {   // testsOnly: a task that only adds a test (a test-gap task) may not change any other file
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 });
   function safe(p, { write = false } = {}) {
     if (typeof p !== 'string' || !p || p.includes('\0') || p.startsWith('/') || p.split('/').includes('..')) throw new Error('path must be relative to the repository root and stay inside it');
     const rel = p.replace(/^\.\//, '');
     if (NO_READ.test(rel)) throw new Error(`${rel} is not available`);
     if (write && NO_WRITE.test(rel)) throw new Error(`${rel} may not be changed by this tool`);
+    if (write && testsOnly && !isTestPath(rel)) throw new Error(`${rel} is not a test file: this task only adds a test, and nothing else may be changed`);
     const abs = join(repo, rel);
     if (!insideRepo(repo, abs)) throw new Error(`${rel} is not available`);
     return { rel, abs };
@@ -301,7 +315,7 @@ const CUT_OFF_REVIEW = 'Your last tool call was too long and was cut off before 
 export async function runAgent({ repo, noweb, task, model, limits = {}, say = () => {}, findings = [] }) {
   const L = { turns: 40, wallMs: 25 * 60000, ctx: 32768, maxTokens: 2048, temperature: 0.2, ...limits };
   const review = task.kind === 'review', style = review && task.style === 'inline' ? 'inline' : 'explore';
-  const hands = makeHands({ repo, noweb });
+  const hands = makeHands({ repo, noweb, testsOnly: task.kind === 'testgap' });
   const rtools = review ? makeReviewTools({ repo, diff: task.diff, findings }) : null;
   const tools = !review ? hands.tools : style === 'inline' ? { finish: hands.tools.finish, ...rtools } : { read_file: hands.tools.read_file, list_dir: hands.tools.list_dir, search: hands.tools.search, finish: hands.tools.finish, ...rtools };
   const messages = [{ role: 'system', content: review ? (style === 'inline' ? REVIEW_SYSTEM_INLINE : REVIEW_SYSTEM) : SYSTEM }, { role: 'user', content: taskPrompt(task, taskContext(task, repo)) }];

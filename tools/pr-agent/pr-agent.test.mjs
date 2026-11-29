@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
-import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
+import { decide, recentFiles, validTarget, decideReview, validGap } from './pr-agent.mjs';
 import { checkPatch } from './gates.mjs';
 import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
@@ -358,5 +358,54 @@ try {
     const b = await cli(root, { id: 'v-bad2', kind: 'review', target: { type: 'pr', value: 'x' } }, ['--deliver', 'none']);
     const c = await cli(root, { id: 'v-bad3', kind: 'review' }, ['--deliver', 'none']);
     check('a review with a protected path, a bad number or no target is refused at the start (exit 2), before any model call', a.code === 2 && b.code === 2 && c.code === 2 && requests.length === q0); }
+
+  // ---- a test-gap task: a one-line bug is planted, the test the model writes must pass on the real code and FAIL with that bug, and nothing else may change
+  const NOWEB = path.join(HERE, '..', 'noweb.cjs'), GAP_FILE = 'tools/range.mjs', GAP_OLD = 'export const inRange = (n) => n >= 0 && n <= 10;';
+  const mkGapRepo = (file = GAP_FILE, src = GAP_OLD + '\n', testName = 'range-basic', testSrc = "import { inRange } from '../tools/range.mjs';\nif (!inRange(5) || inRange(-5)) { console.error('basic'); process.exit(1); }\nconsole.log('ok');\n") => {
+    const root = mkdtempSync(path.join(tmp, 'gap-')); sh(root, 'init', '-q', '-b', 'main'); sh(root, 'config', 'user.name', 't'); sh(root, 'config', 'user.email', 't@t');
+    W(root, file, src); W(root, 'tests/' + testName + '.test.mjs', testSrc); sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'base'); return root; };
+  const GAP = { file: GAP_FILE, line: 1, op: 'cmp-bound', old: GAP_OLD, new: GAP_OLD.replace('n >= 0', 'n > 0'), tests: ['tests/range-basic.test.mjs'] };
+  const gapTask = () => ({ id: 'g-' + Math.random().toString(36).slice(2, 8), kind: 'testgap', gap: GAP, source: { via: 'autonomous pass' } });
+  const KILLS = "import { inRange } from '../tools/range.mjs';\nconst bad = [[0, true], [10, true], [11, false], [-1, false]].filter(([n, want]) => inRange(n) !== want);\nif (bad.length) { console.error('wrong: ' + JSON.stringify(bad)); process.exit(1); }\nconsole.log('ok');\n";
+  const SAME = "import { inRange } from '../tools/range.mjs';\nif (!inRange(5) || inRange(-5)) process.exit(1);\nconsole.log('ok');\n";
+  function cliAuto(root, flagName, extra = []) {
+    const out = path.join(root, '..', 'out-' + path.basename(root)); mkdirSync(out, { recursive: true });
+    return new Promise((resolve) => { const p = spawn(process.execPath, [CLI, flagName, '--repo', root, '--out', out, '--chat-url', BASE + '/agent/chat', '--token-env', 'TEST_AGENT_SECRET', '--turns', '20', ...extra], { env: { ...process.env, TEST_AGENT_SECRET: 'secret-for-the-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let so = '', se = ''; p.stdout.on('data', (d) => (so += d)); p.stderr.on('data', (d) => (se += d));
+      p.on('close', (code) => { let result = null; try { result = JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')); } catch {} resolve({ code, so, se, out, result }); }); });
+  }
+  { const root = mkGapRepo(); script = [call('read_file', { path: GAP_FILE }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('run_test', { file: 'tests/range-edge.test.mjs' }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cli(root, gapTask(), ['--dry-run', '--deliver', 'both']);
+    check('a test that passes on the real code and fails with the planted bug becomes a PR, and the change is that test alone', r.result?.status === 'pr' && r.result.files.join() === 'tests/range-edge.test.mjs' && r.result.gates.every((g) => g.ok), JSON.stringify(r.result?.gates));
+    check('the gates are the test-gap ones, by name (and not the fix ones)', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests are named so that CI runs them', 'only tests changed', 'new tests pass', 'new test fails with the planted bug'].every((n) => gate(r, n)?.ok) && !gate(r, 'new tests fail without the fix'));
+    check('the planted bug is not left in the file', readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n' && sh(root, 'status', '--porcelain').stdout.trim() === '');
+    const body = readFileSync(path.join(r.out, 'pr-body.md'), 'utf8');
+    check('the PR text says what was planted and that this adds the missing test, and the Discord report goes out as a touch-up (a kind the API knows)', /planted a one-line bug at tools\/range\.mjs:1/.test(body) && /adds the test that was missing/.test(body) && JSON.parse(readFileSync(path.join(r.out, 'report.json'), 'utf8')).kind === 'touchup');
+    const u = requests.at(-1).body.messages[1].content;
+    check('the model was given the task: the line, the change, a test to copy, and the rule that nothing else changes', /test-writing task/.test(u) && u.includes('n > 0') && /range-basic\.test\.mjs/.test(u) && /Nothing else may be changed/.test(u) && /inputs/.test(u)); }
+  { const root = mkGapRepo(); script = [call('create_file', { path: 'tests/range-same.test.mjs', content: SAME }), call('finish', { summary: 'another inRange test' })];
+    const r = await cli(root, gapTask(), ['--dry-run']);
+    check('a test that still passes with the planted bug is caught: a suggestion, not a PR', r.result?.status === 'suggestion' && gate(r, 'new test fails with the planted bug')?.ok === false && /still passes with the bug/.test(gate(r, 'new test fails with the planted bug').note) && r.result.weakTest === true, gate(r, 'new test fails with the planted bug')?.note); }
+  { const root = mkGapRepo(); script = [call('replace', { path: GAP_FILE, old: 'n >= 0', new: 'n >= 1' }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('finish', { summary: 'cover the edges' })];
+    const r = await cli(root, gapTask(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+    check('a test-gap task cannot change the code under test: the edit is refused, and the test alone still makes the PR', /only adds a test/.test(tr[0] || '') && r.result?.status === 'pr' && readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n', tr[0]?.slice(0, 100)); }
+  { const root = mkGapRepo(); W(root, GAP_FILE, GAP_OLD.replace('n >= 0', 'n >= 1') + '\n'); W(root, 'tests/range-edge.test.mjs', KILLS);
+    const g = checkPatch({ repo: root, noweb: NOWEB, limits: {}, mutant: GAP }).gates;
+    check('the gate refuses a change to the code under test even if something got it past the tool', g.find((x) => x.gate === 'only tests changed')?.ok === false && g.find((x) => x.gate === 'new test fails with the planted bug')?.ok === false, JSON.stringify(g.map((x) => x.gate + ':' + x.ok))); }
+  { const root = mkGapRepo(); script = [call('finish', { summary: 'NOTHING: equivalent change, n is never 0 here' })];
+    const r = await cli(root, gapTask(), ['--dry-run']);
+    check('"NOTHING: equivalent change" is an outcome like any other, not an error', r.result?.status === 'nothing'); }
+  { const root = mkGapRepo(); const a = await cli(root, { id: 'g-bad1', kind: 'testgap' }, ['--dry-run']), b = await cli(root, { id: 'g-bad2', kind: 'testgap', gap: { ...GAP, file: '../etc/passwd' } }, ['--dry-run']), c = await cli(root, { id: 'g-bad3', kind: 'testgap', gap: { ...GAP, new: GAP.old } }, ['--dry-run']);
+    check('a test-gap task with no gap, a path outside the repository, or a "bug" that changes nothing is refused at the start (exit 2)', a.code === 2 && b.code === 2 && c.code === 2); }
+  check('validGap takes one line of a repository file and another line for it, and nothing else', validGap(GAP) && !validGap(null) && !validGap({ ...GAP, file: 'a/../b.mjs' }) && !validGap({ ...GAP, file: '/etc/passwd' }) && !validGap({ ...GAP, file: '.env' }) && !validGap({ ...GAP, line: 0 }) && !validGap({ ...GAP, line: 1.5 }) && !validGap({ ...GAP, new: GAP.old }) && !validGap({ ...GAP, old: 'x'.repeat(700) }));
+  { const root = mkGapRepo(); script = [call('read_file', { path: GAP_FILE }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('run_test', { file: 'tests/range-edge.test.mjs' }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('the autonomous pass finds the gap itself (a bug planted in the lines changed lately that the existing test passes with), asks for the test, and the result is a PR', r.result?.status === 'pr' && r.result.kind === 'testgap' && r.result.gap?.file === GAP_FILE && r.result.files.join() === 'tests/range-edge.test.mjs', JSON.stringify({ s: r.result?.status, k: r.result?.kind, gap: r.result?.gap, se: r.se.slice(-300) }));
+    check('and the file it planted bugs in is exactly as it was', readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n'); }
+  { const root = mkGapRepo('tools/neg.mjs', 'export const neg = (n) => n < 0;\n', 'neg', "import { neg } from '../tools/neg.mjs';\nif (neg(-1) !== true || neg(0) !== false || neg(1) !== false) process.exit(1);\nconsole.log('ok');\n"); script = [call('finish', { summary: 'NOTHING: nothing obvious' })]; const q0 = requests.length;
+    const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('when the tests notice every bug planted, the pass falls back to the touch-up pass (one model turn, and its result is a touch-up)', r.result?.kind === 'touchup' && r.result.status === 'nothing' && requests.length === q0 + 1, JSON.stringify({ k: r.result?.kind, s: r.result?.status, q: requests.length - q0, se: r.se.slice(-200) })); }
+  { const root = mkRepo(); const q0 = requests.length; const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('with no gap and nothing changed lately in the places an autonomous pass looks, it says so and asks the model nothing', r.result?.status === 'nothing' && /no test gap and no recently changed files/.test(r.result.summary || '') && requests.length === q0, r.result?.summary); }
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

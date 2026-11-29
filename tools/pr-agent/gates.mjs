@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
-import { NO_WRITE, NO_READ, isTestPath, makeHands, scrubbedEnv } from './engine.mjs';
+import { NO_WRITE, NO_READ, isTestPath, isRunnableTest, makeHands, scrubbedEnv } from './engine.mjs';
+import { applyMutant } from './mutants.mjs';
 
 export const DEFAULTS = { maxFiles: 5, maxLines: 150, maxTestFiles: 3, maxTestLines: 300, maxRelated: 6, requireFailBefore: true };
-const isRunnableTest = (p) => isTestPath(p) && /\.m?js$/.test(p) && !/(^|\/)(lib|fixtures?|helpers?|data)\//.test(p) && !/(^|\/)_/.test(p.split('/').pop());
 
 // Syntax of one changed file as the code that runs it reads it: dapp/*.js are browser ES modules, which `node --check` on a .js file would read as CommonJS, so it is checked as .mjs.
 function syntaxOf(repo, rel) {
@@ -17,7 +17,8 @@ function syntaxOf(repo, rel) {
 }
 
 // checkPatch: the model's edits are in the working tree (not committed); HEAD is the base. -> { ok, gates:[{gate, ok, note}], patch, files, lines, weakTest }
-export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () => {} }) {
+// mutant: { file, line, old, new } for a test-gap task (the change must be ONLY a test, and it must fail with that planted bug put into the file); null for every other task.
+export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () => {}, mutant = null }) {
   const L = { ...DEFAULTS, ...limits };
   const { runTest, git } = makeHands({ repo, noweb });
   const gates = []; const add = (gate, ok, note = '') => { gates.push({ gate, ok: !!ok, note }); return !!ok; };
@@ -43,10 +44,25 @@ export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () =
   const addedNames = git('diff', '--cached', '--name-only', '--diff-filter=A').stdout.split('\n').filter(Boolean), orphans = addedNames.filter((p) => isRunnableTest(p) && !/\.test\.mjs$/.test(p));
   const ok4 = add('new tests are named so that CI runs them', !orphans.length, orphans.length ? `${orphans[0]} would never run in CI: name it <topic>.test.mjs` : addedNames.some(isRunnableTest) ? 'named *.test.mjs' : 'no new test file');
   const base = { ok: ok1 && ok2 && ok3 && ok4, weakTest: false };
-  if (!base.ok) { for (const g of ['new tests pass', 'new tests fail without the fix', 'related tests still pass', 'build']) add(g, false, 'skipped: an earlier gate failed'); return { ...base, gates, patch: snap.patch, files: snap.names, lines: snap.lines }; }
+  if (!base.ok) { for (const g of (mutant ? ['only tests changed', 'new tests pass', 'new test fails with the planted bug', 'build'] : ['new tests pass', 'new tests fail without the fix', 'related tests still pass', 'build'])) add(g, false, 'skipped: an earlier gate failed'); return { ...base, gates, patch: snap.patch, files: snap.names, lines: snap.lines }; }
 
   const newTests = snap.names.filter((p) => isRunnableTest(p) && existsSync(join(repo, p)));
   const srcChanged = snap.names.filter((p) => !isTestPath(p) && existsSync(join(repo, p)));
+  if (mutant) {
+    // A test-gap task: nothing but a test may change, the test must pass on the real code, and it must FAIL when the planted bug is put into the file: that is what makes it the missing test.
+    add('only tests changed', !srcChanged.length, srcChanged.length ? `${srcChanged[0]} is not a test: this task only adds a test` : 'only test files');
+    const runs = newTests.map((p) => runTest(p));
+    add('new tests pass', newTests.length > 0 && runs.every((r) => r.ok), newTests.length ? runs.map((r) => `${r.rel}: ${r.ok ? 'pass' : r.timedOut ? 'timed out' : 'FAIL'}`).join('; ') : 'no test was added');
+    let killed = [], why = '';
+    if (!srcChanged.length && newTests.length && runs.every((r) => r.ok)) {
+      const abs = join(repo, mutant.file), orig = existsSync(abs) ? readFileSync(abs, 'utf8') : null, mutated = orig == null ? null : applyMutant(orig, mutant);
+      if (mutated == null) why = `the planted bug no longer applies to ${mutant.file}:${mutant.line}`;
+      else { try { writeFileSync(abs, mutated); killed = newTests.filter((p) => !runTest(p).ok); } finally { writeFileSync(abs, orig); } }
+    }
+    add('new test fails with the planted bug', killed.length > 0, killed.length ? `${killed[0]} fails with the bug at ${mutant.file}:${mutant.line}` : why || (newTests.length && runs.every((r) => r.ok) ? `every new test still passes with the bug at ${mutant.file}:${mutant.line}, so it proves nothing` : 'skipped: an earlier gate failed'));
+    add('build', true, 'not needed: only a test was added');
+    return { ok: gates.every((g) => g.ok), gates, patch: snap.patch, files: snap.names, lines: snap.lines, weakTest: newTests.length > 0 && !killed.length && runs.every((r) => r.ok) };
+  }
   // 1. tests the agent added or changed must pass with its change
   const newRuns = newTests.map((p) => runTest(p));
   add('new tests pass', newRuns.every((r) => r.ok), newTests.length ? newRuns.map((r) => `${r.rel}: ${r.ok ? 'pass' : r.timedOut ? 'timed out' : 'FAIL'}`).join('; ') : 'none added');
