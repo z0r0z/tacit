@@ -21,7 +21,7 @@ if (process.argv[2] === 'panel') {
   console.error('Missing required env vars: DISCORD_TOKEN, DISCORD_CLIENT_ID');
   process.exit(1);
 } else {
-  // PUT replaces the app's whole command list, so every command it should keep is here. /improve, /review and the "Prepare a PR" message command start tacit-bot's code agent
+  // PUT replaces the app's whole command list, so every command it should keep is here. /improve, /review and the "Prepare a PR" message command start tacit-bot's code agent; the moderation commands are in worker/src/moderation.js
   // (worker/src/pr-agent.js); default_member_permissions "0" hides them from everyone but administrators until a server admin opens them up under Server Settings > Integrations.
   const commands = [{
     name: 'verify',
@@ -38,6 +38,36 @@ if (process.argv[2] === 'panel') {
     default_member_permissions: '0',
     dm_permission: false,
     options: [{ type: 3, name: 'target', description: 'A pull request number, a commit hash, or a file path', required: true, min_length: 1, max_length: 200 }],
+  }, {
+    // community moderation (worker/src/moderation.js): shown by default only to members who hold the matching Discord permission; the worker also checks MOD_USER_IDS / MOD_ROLE_IDS
+    name: 'timeout',
+    description: 'Mute a member for a while (0 minutes lifts it)',
+    default_member_permissions: String(1n << 40n),
+    dm_permission: false,
+    options: [
+      { type: 6, name: 'member', description: 'Who to mute', required: true },
+      { type: 4, name: 'minutes', description: 'How long, in minutes (0 lifts a timeout, at most 10080 = 7 days)', required: true, min_value: 0, max_value: 10080 },
+      { type: 3, name: 'reason', description: 'Why (goes in the audit log and the mod log)', max_length: 200 },
+    ],
+  }, {
+    name: 'kick',
+    description: 'Remove a member from the server (asks you to confirm first)',
+    default_member_permissions: String(1n << 1n),
+    dm_permission: false,
+    options: [
+      { type: 6, name: 'member', description: 'Who to remove', required: true },
+      { type: 3, name: 'reason', description: 'Why (goes in the audit log and the mod log)', max_length: 200 },
+    ],
+  }, {
+    name: 'Remove and warn',
+    type: 3,   // a message command: right-click a message, Apps > Remove and warn
+    default_member_permissions: String(1n << 13n),
+    dm_permission: false,
+  }, {
+    name: 'ticket-panel',
+    description: 'Post the Open a ticket button in this channel',
+    default_member_permissions: String(1n << 4n),
+    dm_permission: false,
   }, {
     name: 'Prepare a PR',
     type: 3,   // a message command: right-click a message, Apps > Prepare a PR
