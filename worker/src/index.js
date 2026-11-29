@@ -3528,10 +3528,10 @@ const QUOTE_RELAY_FEE_ASSETS = {
   // spends settling a transfer or an exit stays under it across an ordinary range of gas prices, not only the lowest,
   // and in line with the minimum the other assets' published floors carry. The settle gate refuses a fee
   // under the op's cost AFTER the job was accepted, so a floor set for the quietest gas of the month fails the day
-  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts lower and asks again at
-  // twice that when refused (confidential-pool-ux.js), so it is unchanged. No figure here may be turned into a price
-  // per TAC: the reference stays in the deployment's configuration.
-  cTAC:  { minUnderlying: 4000000000000000000n },  // 4 TAC
+  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts at half of it and asks again
+  // at twice that when refused (confidential-pool-ux.js). No figure here may be turned into a price per TAC: the
+  // reference stays in the deployment's configuration.
+  cTAC:  { minUnderlying: 1500000000000000000n },  // 1.5 TAC
 };
 function handleConfidentialQuote(req, env, url, cors) {
   const assets = _CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || [];
