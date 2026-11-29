@@ -1,6 +1,6 @@
 // viem clients + the minimal ABIs the relay calls on-chain.
 
-import { createPublicClient, createWalletClient, custom, http, getAddress } from 'viem';
+import { createPublicClient, createWalletClient, custom, fallback, http, getAddress } from 'viem';
 import { mainnet } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { CFG, ADDR } from './config.js';
