@@ -29,6 +29,7 @@ on:
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
+      - 'tools/commit-feed.mjs'
       - '.github/workflows/js-suites.yml'
   pull_request:
     branches: [main]
@@ -39,6 +40,7 @@ on:
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
+      - 'tools/commit-feed.mjs'
       - '.github/workflows/js-suites.yml'
   workflow_dispatch:
 
