@@ -19,7 +19,7 @@ function rig() {
   const c = { scan: async () => {}, settling: () => state.settling, balance: () => state.shares, worth: async () => state.bal, incoming: async () => null };
   const env = {
     chainOn: () => true, S: { key: { pubHex: 'k' } }, get CH() { return CH; }, chainReset: () => {}, chainClient: async () => c, chainIncoming: () => {},
-    hxSendChainAuto: () => false, document: { activeElement: null, getElementById: () => null }, paintHx: () => {}, hxBalPaint: () => {}, dashSoon: () => {},
+    hxSendChainAuto: () => false, hxSendAuto: () => false, document: { activeElement: null, getElementById: () => null }, paintHx: () => {}, hxBalPaint: () => {}, dashSoon: () => {},
     HX: { q: 'old' }, hxQuote: () => { log.quotes++; }, TACP: { on: true }, tcardQuoteSoon: () => { log.cardQuotes++; },
   };
   const names = Object.keys(env);
