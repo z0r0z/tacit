@@ -12,6 +12,7 @@ import { privBytes } from './confidential-recovery.js';
 
 export const ESPLORA_BASES = [
   'https://mempool.space/api',
+  'https://tacit-node-gw.onrender.com/btc/api',
   'https://blockstream.info/api',
   'https://mempool.emzy.de/api',
   'https://mempool.bitaroo.net/api',

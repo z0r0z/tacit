@@ -18,7 +18,7 @@ const EVERY = 75e3;                                                             
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const memory = { get: read, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is a convenience */ } } };
 // Bitcoin's history for an address: mempool.space, then Blockstream (both are in this page's connect-src)
-const EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 async function esplora(path) {
   let last = null;
   for (const base of EXPLORERS) {

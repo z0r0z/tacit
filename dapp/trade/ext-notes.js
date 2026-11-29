@@ -8,7 +8,7 @@
 //
 //   const r = await notesAt(address, { fetchImpl, bases })   -> { carriers: [{ txid, vout, value }], coins: n }     throws when the address cannot be read in full
 
-const BASES = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const BASES = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 const MAGIC = [0x54, 0x41, 0x43, 0x49, 0x54];                       // "TACIT"
 const MAX_COINS = 400;
 
