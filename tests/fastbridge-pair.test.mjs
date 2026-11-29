@@ -5,7 +5,7 @@
 //   node tests/fastbridge-pair.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { makePairClient, SATS_ASSET, ETH_ASSET, rateOf, describeFwd, describeRev, busyLine, missedLine } from '../dapp/fastbridge-pair.js';
+import { makePairClient, SATS_ASSET, ETH_ASSET, rateOf, describeFwd, describeRev, busyLine, missedLine, tipStale } from '../dapp/fastbridge-pair.js';
 import { saveCopy, loadCopy, signed } from '../dapp/fast/pair-keep.js';
 import { makeLocalStore } from '../dapp/fastbridge-client.js';
 import { secp, hmac, sha256 as sha256h } from '../dapp/vendor/tacit-deps.min.js';
@@ -865,6 +865,19 @@ test('a long wait for a block gives no countdown (the card says why): a slow blo
   assert.equal(rm.etaSecs, 0, 'the provider\'s lock missed a block: no countdown');
   assert.match(rm.detail, /A block came without the provider’s BTC.*The provider raises its fee by itself/);
   assert.ok(describeRev({ ...rev, lockConfs: 1 }, () => t0 + 1500, { height: 11, at: t0 + 1200, fee: 4 }).etaSecs > 0, 'once confirmed, the countdown is back for what follows');
+});
+
+test('a Bitcoin reading the page can no longer refresh is said as that, not as Bitcoin going without a block', () => {
+  const t0 = 2_000_000, rec = { id: 'a'.repeat(72), role: 'bl', phase: 'broadcast', phaseAt: t0, broadcastAt: t0, amount: '26000', evmAmount: '900000', provider: 'p', created: t0, csvBlocks: 96 };
+  const fresh = describeFwd(rec, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 9, readAt: t0 + 2950 });
+  assert.match(fresh.detail, /No Bitcoin block for 51 min/, 'a current reading of a slow block says so, as before');
+  const stale = describeFwd(rec, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 9, readAt: t0 + 100 });
+  assert.match(stale.detail, /Can’t reach the Bitcoin explorers just now \(last read 48 min ago\)\. It tries again by itself\. Your swap is safe/, 'a reading last made 48 minutes ago says the explorers cannot be reached');
+  assert.doesNotMatch(stale.detail, /No Bitcoin block for|Bitcoin is busy|A block came without/, 'and says nothing of Bitcoin from what it saw then');
+  assert.equal(stale.etaSecs, 0, 'with no countdown');
+  assert.ok(tipStale({ readAt: 1000 }, 1181) && !tipStale({ readAt: 1000 }, 1180) && !tipStale({ at: 5 }, 9999) && !tipStale(null, 5), 'stale after three minutes; a reading with no time, or none, is not');
+  const rev = { id: 'b'.repeat(72), role: 'el', phase: 'accepted', phaseAt: t0, created: t0, offer: { btc: { value: '22000' }, evm: { amount: '800000' } }, lockConfs: 0 };
+  assert.match(describeRev(rev, () => t0 + 3000, { height: 10, at: t0 - 60, fee: 2, readAt: t0 + 100 }).detail, /Can’t reach the Bitcoin explorers just now/, 'the other direction says it too');
 });
 
 let passed = 0;
