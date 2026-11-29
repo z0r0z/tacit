@@ -77,10 +77,11 @@ async function modLog(env, text, fetchImpl) {
   const r = await discord(env, 'POST', `/channels/${env.MOD_LOG_CHANNEL_ID}/messages`, { body: { content: String(text).slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT } }, fetchImpl);
   return r.ok ? 'sent' : 'failed';
 }
-async function logged(env, text, fetchImpl) {
-  let t; const timer = new Promise((r) => { t = setTimeout(() => r('slow'), 1200); });
-  try { return await Promise.race([modLog(env, text, fetchImpl), timer]); } finally { clearTimeout(t); }
+async function raced(promise, ms = 1200) {
+  let t; const timer = new Promise((r) => { t = setTimeout(() => r('slow'), ms); });
+  try { return await Promise.race([promise, timer]); } finally { clearTimeout(t); }
 }
+const logged = (env, text, fetchImpl) => raced(modLog(env, text, fetchImpl));
 const logNote = (state) => ({ sent: '', unset: ' (not logged: MOD_LOG_CHANNEL_ID is not set)', failed: ' (the mod-log post failed: check the bot can write there)', slow: '' }[state] ?? '');
 const actor = (user) => `${nameOf(user)} (${user.id})`;
 
@@ -120,7 +121,7 @@ export async function modCommand(env, interaction, fetchImpl = fetch) {
     if (!(await underHourlyCap(env, who.user.id))) return reply('You have used this hour\'s allowance of moderation actions here. Wait, or do it in Discord directly.');
     if (name === MOD_COMMANDS.timeout) return await timeoutMember(env, interaction, who, fetchImpl);
     if (name === MOD_COMMANDS.kick) return await kickAsk(env, interaction, who);
-    if (name === MOD_COMMANDS.strikes) return await strikesCommand(env, interaction);
+    if (name === MOD_COMMANDS.strikes) return await strikesCommand(env, interaction, who, fetchImpl);
     if (name === MOD_COMMANDS.quarantine) return await quarantine(env, interaction, who, fetchImpl);
     if (name === MOD_COMMANDS.release) return reply((await releaseMember(env, interaction.guild_id, String(opt(interaction, 'member') || ''), who.user, fetchImpl)).msg);
     return await removeAndWarn(env, interaction, who, fetchImpl);
@@ -136,8 +137,8 @@ async function timeoutMember(env, interaction, who, fetchImpl) {
   const r = await discord(env, 'PATCH', `/guilds/${interaction.guild_id}/members/${target}`, { body: { communication_disabled_until: until }, reason: `${actor(who.user)}: ${reason}` }, fetchImpl);
   if (!r.ok) return reply(`Not done. ${why(r)}`);
   const strike = mins ? await strikeAndMaybeReview(env, interaction.guild_id, target, tname, 'a timeout', fetchImpl) : null;
-  const state = await logged(env, `${mins ? `**Timeout** · <@${target}> (${tname}) for ${mins} min` : `**Timeout lifted** · <@${target}> (${tname})`} · by <@${who.user.id}>${strike ? ` · strike ${strike.count} of ${strike.limit}` : ''}\nReason: ${reason}`, fetchImpl);
-  return reply(`${mins ? `Timed out ${tname} for ${mins} minutes.` : `Lifted the timeout on ${tname}.`}${strike ? strikeNote(strike) : ''}${logNote(state)}`);
+  const state = await logged(env, `${mins ? `**Timeout** · <@${target}> (${tname}) for ${mins} min` : `**Timeout lifted** · <@${target}> (${tname})`} · by <@${who.user.id}>${strike ? strikeLog(strike) : ''}\nReason: ${reason}`, fetchImpl);
+  return reply(`${mins ? `Timed out ${tname} for ${mins} minutes.` : `Lifted the timeout on ${tname}.`}${strike ? strikeNote(strike, env) : ''}${logNote(state)}`);
 }
 
 // Step one of a kick: nothing happens yet; the same moderator is shown two buttons, valid for ten minutes.
@@ -166,77 +167,120 @@ async function removeAndWarn(env, interaction, who, fetchImpl) {
   if (dm.ok && dm.json.id) told = (await discord(env, 'POST', `/channels/${dm.json.id}/messages`, { body: { content: WARNING, allowed_mentions: { parse: [] } } }, fetchImpl)).ok;
   // the removed text goes in a code block: it can be a scam link or an invite, and no moderator should be one click from it
   const strike = await strikeAndMaybeReview(env, interaction.guild_id, String(author.id), aname, 'a removed message', fetchImpl);
-  const state = await logged(env, `**Message removed** · by <@${who.user.id}> · author <@${author.id}> (${aname}) · in <#${m.channel_id}> · strike ${strike.count} of ${strike.limit}${told ? '' : ' · could not DM them'}\n\`\`\`\n${snippet}\n\`\`\``, fetchImpl);
+  const state = await logged(env, `**Message removed** · by <@${who.user.id}> · author <@${author.id}> (${aname}) · in <#${m.channel_id}>${strikeLog(strike)}${told ? '' : ' · could not DM them'}\n\`\`\`\n${snippet}\n\`\`\``, fetchImpl);
   // the moderator may now add a timeout to the removal: the same person, ten minutes, no second strike (it is one offence)
-  const nonce = rand(8);
-  await env.REGISTRY_KV.put(`mod:t:${nonce}`, JSON.stringify({ target: String(author.id), name: aname, mod: String(who.user.id), guild: interaction.guild_id }), { expirationTtl: 600 });
+  const nonce = rand(8); let offer = true;
+  try { await env.REGISTRY_KV.put(`mod:t:${nonce}`, JSON.stringify({ target: String(author.id), name: aname, mod: String(who.user.id), guild: interaction.guild_id }), { expirationTtl: 600 }); } catch (e) { offer = false; console.error('timeout choice not stored:', e?.message); }
   const btn = (label, id, style = 1) => ({ type: 2, style, label, custom_id: `mod:to:${id}:${nonce}` });
-  return { type: 4, data: { content: `Removed the message by ${aname}${told ? ' and told them' : ' (I could not DM them)'}.${strikeNote(strike)} Time them out as well?${logNote(state)}`, flags: 64, allowed_mentions: { parse: [] },
-    components: [{ type: 1, components: [btn('Timeout 1 h', '60'), btn('Timeout 24 h', '1440'), btn('Timeout 7 d', '10080'), btn('No timeout', 'no', 2)] }] } };
+  return { type: 4, data: { content: `Removed the message by ${aname}${told ? ' and told them' : ' (I could not DM them)'}.${strikeNote(strike, env)}${offer ? ' Time them out as well?' : ' (Use /timeout if they need one.)'}${logNote(state)}`, flags: 64, allowed_mentions: { parse: [] },
+    ...(offer ? { components: [{ type: 1, components: [btn('Timeout 1 h', '60'), btn('Timeout 24 h', '1440'), btn('Timeout 7 d', '10080'), btn('No timeout', 'no', 2)] }] } : {}) } };
 }
 
-// ---- strikes: what has been done to a person (a removed message, a timeout) in the last 30 days. The third brings it to the reviewers; only they can start a kick from it, and a kick is still confirmed.
-const STRIKE_MS = 30 * 86400000, strikeKey = (guild, user) => `mod:s:${guild}:${user}`, strikeLimit = (env) => Math.max(1, Number(env.MOD_STRIKES_FOR_REVIEW) || 3);
+// ---- strikes: what has been done to a person (a removed message, a timeout) in the last 30 days. Removals and timeouts within ten minutes of each other are ONE offence (one strike): cleaning up a raid
+// must not read as a dozen. The third strike brings it to the reviewers once a day at most; only they can start a kick from it, and a kick is still confirmed.
+const STRIKE_MS = 30 * 86400000, SAME_OFFENCE_MS = 10 * 60000, strikeKey = (guild, user) => `mod:s:${guild}:${user}`, strikeLimit = (env) => Math.max(1, Number(env.MOD_STRIKES_FOR_REVIEW) || 3);
 async function strikesOf(env, guild, user, now = Date.now()) {
   try { return JSON.parse((await env.REGISTRY_KV.get(strikeKey(guild, user))) || '[]').filter((t) => now - t < STRIKE_MS); } catch { return []; }
 }
-const strikeNote = (s) => ` Strike ${s.count} of ${s.limit} in 30 days.${s.notified === 'sent' ? ' The reviewers have been asked to look at a kick.' : s.notified ? ` That reaches the limit, but nobody could be notified (${s.notified === 'unset' ? 'MOD_LOG_CHANNEL_ID is not set' : 'the notice did not post'}).` : ''}`;
+const strikeLog = (s) => (s.failed ? ' · strike not recorded' : ` · strike ${s.count} of ${s.limit}${s.same ? ' (same offence)' : ''}`);
+const strikeNote = (s, env) => (s.failed ? ' (The strike could not be recorded.)' : ` Strike ${s.count} of ${s.limit} in 30 days${s.same ? ' (the same offence as a few minutes ago, so no extra strike)' : ''}.`
+  + (s.notified === 'sent' || s.notified === 'slow' ? (list(env.MOD_USER_IDS).length ? ' The reviewers have been asked to look at a kick.' : ' A notice is in the mod-log.')
+    : s.notified === 'already' ? ' The reviewers were already asked today.' : s.notified === 'jailed' ? '' : s.notified ? ` That reaches the limit, but nobody could be notified (${s.notified === 'unset' ? 'MOD_LOG_CHANNEL_ID is not set' : 'the notice did not post'}).` : ''));
+// A strike is bookkeeping: if the store fails AFTER the action succeeded, the action still stands and still gets logged.
 async function strikeAndMaybeReview(env, guild, target, name, why2, fetchImpl) {
-  const now = Date.now(), times = [...(await strikesOf(env, guild, target, now)), now], limit = strikeLimit(env);
-  await env.REGISTRY_KV.put(strikeKey(guild, target), JSON.stringify(times), { expirationTtl: 31 * 86400 });
-  const out = { count: times.length, limit, notified: null };
-  if (times.length >= limit) out.notified = await notifyReviewers(env, { target, name, guild, text: `**Review for a kick**: <@${target}> (${name}) now has ${times.length} strikes in the last 30 days (the latest: ${why2}). Press Review kick to decide, or leave it.`, buttons: [{ id: 'rk', style: 4, label: 'Review kick' }] }, fetchImpl);
-  return out;
+  const limit = strikeLimit(env);
+  try {
+    const now = Date.now(), times = await strikesOf(env, guild, target, now), same = times.length > 0 && now - times[times.length - 1] < SAME_OFFENCE_MS, next = same ? times : [...times, now];
+    if (!same) await env.REGISTRY_KV.put(strikeKey(guild, target), JSON.stringify(next), { expirationTtl: 31 * 86400 });
+    const out = { count: next.length, limit, notified: null, same };
+    if (!same && next.length >= limit) {
+      if (await env.REGISTRY_KV.get(`mod:q:${guild}:${target}`)) out.notified = 'jailed';                       // already held out: the reviewers know
+      else if (await env.REGISTRY_KV.get(`mod:rn:${guild}:${target}`)) out.notified = 'already';                // asked in the last day
+      else {
+        out.notified = await notifyReviewers(env, { target, name, guild, reason: `repeated violations: ${next.length} strikes in 30 days (the latest: ${why2})`, text: `**Review for a kick**: <@${target}> (${name}) now has ${next.length} strikes in the last 30 days (the latest: ${why2}). Press Review kick to decide, or leave it.`, buttons: [{ id: 'rk', style: 4, label: 'Review kick' }] }, fetchImpl);
+        if (out.notified === 'sent' || out.notified === 'slow') await env.REGISTRY_KV.put(`mod:rn:${guild}:${target}`, '1', { expirationTtl: 86400 });
+      }
+    }
+    return out;
+  } catch (e) { console.error('strike bookkeeping failed:', e?.message); return { count: 0, limit, notified: null, failed: true }; }
 }
-// The one message in the mod-log that is NOT silent: it pings only the people in MOD_USER_IDS, and carries the buttons the reviewers press. -> 'sent' | 'unset' | 'failed'
-async function notifyReviewers(env, { target, name, guild, text, buttons }, fetchImpl) {
+// The one message in the mod-log that is NOT silent: it pings only the people in MOD_USER_IDS, and carries the buttons the reviewers press. -> 'sent' | 'unset' | 'failed' | 'slow' (still posting)
+async function notifyReviewers(env, { target, name, guild, text, buttons, reason }, fetchImpl) {
   if (!snowflake(env.MOD_LOG_CHANNEL_ID)) return 'unset';
   const nonce = rand(8), reviewers = list(env.MOD_USER_IDS);
-  await env.REGISTRY_KV.put(`mod:rk:${nonce}`, JSON.stringify({ target, name, guild }), { expirationTtl: 7 * 86400 });
-  const r = await discord(env, 'POST', `/channels/${env.MOD_LOG_CHANNEL_ID}/messages`, { body: { content: `${reviewers.map((id) => `<@${id}>`).join(' ')} ${text}`.trim().slice(0, 1900), allowed_mentions: { parse: [], users: reviewers }, flags: 4,
-    components: [{ type: 1, components: buttons.map((b) => ({ type: 2, style: b.style, label: b.label, custom_id: `mod:${b.id}:${nonce}` })) }] } }, fetchImpl);
-  return r.ok ? 'sent' : 'failed';
+  await env.REGISTRY_KV.put(`mod:rk:${nonce}`, JSON.stringify({ target, name, guild, reason }), { expirationTtl: 7 * 86400 });
+  return raced(discord(env, 'POST', `/channels/${env.MOD_LOG_CHANNEL_ID}/messages`, { body: { content: `${reviewers.map((id) => `<@${id}>`).join(' ')} ${text}`.trim().slice(0, 1900), allowed_mentions: { parse: [], users: reviewers }, flags: 4,
+    components: [{ type: 1, components: buttons.map((b) => ({ type: 2, style: b.style, label: b.label, custom_id: `mod:${b.id}:${nonce}` })) }] } }, fetchImpl).then((r) => (r.ok ? 'sent' : 'failed')));
 }
-async function strikesCommand(env, interaction) {
+async function strikesCommand(env, interaction, who, fetchImpl) {
   const target = String(opt(interaction, 'member') || ''); if (!snowflake(target)) return reply('Pick a member.');
   const name = nameOf(interaction.data.resolved?.users?.[target]), times = await strikesOf(env, interaction.guild_id, target);
-  if (opt(interaction, 'clear') === true) { await env.REGISTRY_KV.delete(strikeKey(interaction.guild_id, target)); return reply(`Cleared ${times.length} strike${times.length === 1 ? '' : 's'} for ${name}.`); }
+  if (opt(interaction, 'clear') === true) {
+    // forgiving is the reviewers' call, and it leaves a trace
+    const reviewers = list(env.MOD_USER_IDS); if (reviewers.length && !reviewers.includes(String(who.user.id))) return reply('Only the reviewers can clear strikes.');
+    await env.REGISTRY_KV.delete(strikeKey(interaction.guild_id, target)); await env.REGISTRY_KV.delete(`mod:rn:${interaction.guild_id}:${target}`);
+    await logged(env, `**Strikes cleared** · <@${target}> (${name}) · ${times.length} removed · by <@${who.user.id}>`, fetchImpl);
+    return reply(`Cleared ${times.length} strike${times.length === 1 ? '' : 's'} for ${name}.`);
+  }
   return reply(times.length ? `${name} has ${times.length} strike${times.length === 1 ? '' : 's'} in the last 30 days (the limit that brings it to the reviewers is ${strikeLimit(env)}): ${times.map((t) => `<t:${Math.floor(t / 1000)}:R>`).join(', ')}.` : `${name} has no strikes in the last 30 days.`);
 }
 
 // ---- jail: a person's roles are taken off and kept, and the jail role (which can see one channel only) is put on, until /unjail. For someone the moderators need to look at, not to punish.
+// Why the roles come off: Discord lets ANY of a member's roles allow a channel that another role denies, so the jail role's denies alone would not hide a channel a kept role opens. What cannot be taken off
+// (roles Discord manages, such as a booster role) stays, so a channel opened to one of those is still visible: the setup script lists such channels.
+const jailing = new Set();   // one jail or unjail of one person at a time in this process
+const joinedAfter = (member, rec) => (Date.parse(member?.joined_at) || 0) > rec.at;   // they left and came back since: the saved roles belong to a membership that no longer exists
 async function quarantine(env, interaction, who, fetchImpl) {
   const role = env.MOD_QUARANTINE_ROLE_ID, guild = interaction.guild_id, target = String(opt(interaction, 'member') || '');
   if (!snowflake(role)) return reply('Jail is not set up yet: it needs a role for it (MOD_QUARANTINE_ROLE_ID).');
   const bad = targetProblem(env, interaction, target); if (bad) return reply(bad);
-  if (await env.REGISTRY_KV.get(`mod:q:${guild}:${target}`)) return reply('That person is already jailed. /unjail lets them out.');
+  const lock = `${guild}:${target}`; if (jailing.has(lock)) return reply('That is already being handled.');
+  jailing.add(lock);
+  try { return await quarantineLocked(env, interaction, who, fetchImpl, role, guild, target); } finally { jailing.delete(lock); }
+}
+async function quarantineLocked(env, interaction, who, fetchImpl, role, guild, target) {
   const [m, all] = await Promise.all([discord(env, 'GET', `/guilds/${guild}/members/${target}`, {}, fetchImpl), discord(env, 'GET', `/guilds/${guild}/roles`, {}, fetchImpl)]);
   if (m.status === 404) return reply('That person is not in this server.');
   if (!m.ok || !all.ok || !Array.isArray(all.json)) return reply(`Not done. ${why(m.ok ? all : m)}`);
   const stillBad = await memberProblem(env, guild, m.json, fetchImpl, all.json); if (stillBad) return reply(`Not done. ${stillBad}`);
-  const managed = new Set(all.json.filter((r) => r.managed).map((r) => r.id)), have = m.json.roles || [];
+  const key = `mod:q:${guild}:${target}`, have = m.json.roles || [], raw = await env.REGISTRY_KV.get(key), old = raw ? JSON.parse(raw) : null, current = old && !joinedAfter(m.json, old) ? old : null;
   const name = nameOf(interaction.data.resolved?.users?.[target]), reason = cleanText(opt(interaction, 'reason') || '', 200) || 'no reason given';
-  await env.REGISTRY_KV.put(`mod:q:${guild}:${target}`, JSON.stringify({ roles: have.filter((r) => r !== role && !managed.has(r)), name, by: String(who.user.id), at: Date.now(), reason }), { expirationTtl: 90 * 86400 });
-  const r = await discord(env, 'PATCH', `/guilds/${guild}/members/${target}`, { body: { roles: [role, ...have.filter((x) => managed.has(x))] }, reason: `jailed by ${actor(who.user)}: ${reason}` }, fetchImpl);
-  if (!r.ok) { await env.REGISTRY_KV.delete(`mod:q:${guild}:${target}`); return reply(`Not done. ${why(r)}`); }
+  if (have.includes(role)) return reply(current ? 'That person is already jailed. /unjail lets them out.' : 'That person already has the jail role, but I have no record of their other roles (so /unjail could not give any back). Take the role off in Discord when you are done.');
+  const managed = new Set(all.json.filter((r) => r.managed).map((r) => r.id)), kept = have.filter((x) => managed.has(x)), prev = have.filter((x) => x !== role && !managed.has(x));
+  const saved = { roles: [...new Set([...(current?.roles || []), ...prev])], role, name, by: String(who.user.id), at: Date.now(), reason };
+  await env.REGISTRY_KV.put(key, JSON.stringify(saved), { expirationTtl: 400 * 86400 });   // the hold has no end of its own, so the saved roles must outlive any reasonable one
+  const r = await discord(env, 'PATCH', `/guilds/${guild}/members/${target}`, { body: { roles: [role, ...kept] }, reason: `jailed by ${actor(who.user)}: ${reason}` }, fetchImpl);
+  if (!r.ok) {
+    if (!retriable(r) || r.status === 429) { if (current) await env.REGISTRY_KV.put(key, raw, { expirationTtl: 400 * 86400 }); else await env.REGISTRY_KV.delete(key); return reply(`Not done. ${why(r)}`); }   // Discord said no: nothing changed
+    return reply(`Not confirmed. ${why(r)} The person may or may not be jailed; their roles are saved. Run /jail again, or /unjail, to sort it out.`);                 // it may have said yes: the saved roles stay
+  }
   if (snowflake(env.MOD_QUARANTINE_CHANNEL_ID)) await discord(env, 'POST', `/channels/${env.MOD_QUARANTINE_CHANNEL_ID}/messages`, { body: { content: `<@${target}> the moderators have paused your access to the rest of the server while they look at something. Wait here: a moderator will talk to you.`, allowed_mentions: { parse: [], users: [target] } } }, fetchImpl);
-  const state = await notifyReviewers(env, { target, name, guild, text: `**Jailed** · <@${target}> (${name}) · by <@${who.user.id}>\nReason: ${reason}\nUnjail them, or review a kick.`, buttons: [{ id: 'rel', style: 3, label: 'Unjail' }, { id: 'rk', style: 4, label: 'Review kick' }] }, fetchImpl);
-  return reply(`${name} is jailed: their roles are kept and come back with /unjail.${state === 'sent' ? ' The reviewers have been told.' : state === 'unset' ? ' (nobody was told: MOD_LOG_CHANNEL_ID is not set)' : ' (the notice to the reviewers failed to post)'}`);
+  const state = await notifyReviewers(env, { target, name, guild, reason: `jailed: ${reason}`, text: `**Jailed** · <@${target}> (${name}) · by <@${who.user.id}>\nReason: ${reason}\nUnjail them, or review a kick.`, buttons: [{ id: 'rel', style: 3, label: 'Unjail' }, { id: 'rk', style: 4, label: 'Review kick' }] }, fetchImpl);
+  return reply(`${name} is jailed: their roles are kept and come back with /unjail.${state === 'sent' || state === 'slow' ? ' The reviewers have been told.' : state === 'unset' ? ' (nobody was told: MOD_LOG_CHANNEL_ID is not set)' : ' (the notice to the reviewers failed to post)'}`);
 }
-// -> { msg } : gives the roles back, from what was kept, keeping any role the person was given meanwhile and dropping any that no longer exists
+// -> { msg }. The jail role comes off first (if that fails nothing else has changed), then the kept roles go back ONE AT A TIME: a role the person was given meanwhile is never dropped, a role that no longer
+// exists, is managed, or has become a moderator role since is skipped and reported, and a role above the bot's is refused by Discord and reported. Someone who left and came back gets nothing restored.
 async function releaseMember(env, guild, target, user, fetchImpl) {
   if (!snowflake(target)) return { msg: 'Pick a member.' };
-  const raw = await env.REGISTRY_KV.get(`mod:q:${guild}:${target}`); if (!raw) return { msg: 'That person is not jailed.' };
-  const rec = JSON.parse(raw), role = env.MOD_QUARANTINE_ROLE_ID;
-  const [m, all] = await Promise.all([discord(env, 'GET', `/guilds/${guild}/members/${target}`, {}, fetchImpl), discord(env, 'GET', `/guilds/${guild}/roles`, {}, fetchImpl)]);
-  if (m.status === 404) { await env.REGISTRY_KV.delete(`mod:q:${guild}:${target}`); return { msg: `${rec.name} has left the server; the jail record is cleared.` }; }
-  if (!m.ok || !all.ok || !Array.isArray(all.json)) return { msg: `Not done. ${why(m.ok ? all : m)}` };
-  const exist = new Set(all.json.map((r) => r.id)), roles = [...new Set([...(m.json.roles || []).filter((r) => r !== role), ...rec.roles.filter((r) => exist.has(r))])];
-  const r = await discord(env, 'PATCH', `/guilds/${guild}/members/${target}`, { body: { roles }, reason: `unjailed by ${actor(user)}` }, fetchImpl);
-  if (!r.ok) return { msg: `Not done. ${why(r)}` };
-  await env.REGISTRY_KV.delete(`mod:q:${guild}:${target}`);
-  await logged(env, `**Unjailed** · <@${target}> (${rec.name}) · by <@${user.id}>`, fetchImpl);
-  return { msg: `Unjailed ${rec.name}: their roles are back.` };
+  const lock = `${guild}:${target}`; if (jailing.has(lock)) return { msg: 'That is already being handled.' };
+  jailing.add(lock);
+  try {
+    const key = `mod:q:${guild}:${target}`, raw = await env.REGISTRY_KV.get(key); if (!raw) return { msg: 'That person is not jailed.' };
+    const rec = JSON.parse(raw), jailRoles = [...new Set([rec.role, env.MOD_QUARANTINE_ROLE_ID].filter(snowflake))];
+    const [m, all] = await Promise.all([discord(env, 'GET', `/guilds/${guild}/members/${target}`, {}, fetchImpl), discord(env, 'GET', `/guilds/${guild}/roles`, {}, fetchImpl)]);
+    if (m.status === 404) { await env.REGISTRY_KV.delete(key); return { msg: `${rec.name} has left the server; the jail record is cleared.` }; }
+    if (!m.ok || !all.ok || !Array.isArray(all.json)) return { msg: `Not done. ${why(m.ok ? all : m)}` };
+    const current = m.json.roles || [];
+    for (const id of jailRoles) if (current.includes(id)) { const d = await discord(env, 'DELETE', `/guilds/${guild}/members/${target}/roles/${id}`, { reason: `unjailed by ${actor(user)}` }, fetchImpl); if (!d.ok && d.status !== 404) return { msg: `Not done. ${why(d)}` }; }
+    if (joinedAfter(m.json, rec)) { await env.REGISTRY_KV.delete(key); return { msg: `${rec.name} left and came back since they were jailed: the jail role is off and the record is cleared, but their old roles were NOT given back (they belonged to the earlier membership).` }; }
+    const byId = new Map(all.json.map((r) => [r.id, r])), restorable = [], skipped = [];
+    for (const id of rec.roles.filter((x) => !current.includes(x))) { const r = byId.get(id); if (!r) skipped.push('a role that no longer exists'); else if (r.managed || (BigInt(r.permissions || 0) & STAFF_MASK) !== 0n) skipped.push(plain(r.name, 30) || 'a role'); else restorable.push(r); }
+    const results = await Promise.all(restorable.map((r) => discord(env, 'PUT', `/guilds/${guild}/members/${target}/roles/${r.id}`, { reason: `unjailed by ${actor(user)}` }, fetchImpl)));
+    results.forEach((x, i) => { if (!x.ok) skipped.push(plain(restorable[i].name, 30) || 'a role'); });
+    await env.REGISTRY_KV.delete(key);
+    await logged(env, `**Unjailed** · <@${target}> (${rec.name}) · by <@${user.id}> · ${results.filter((x) => x.ok).length} role${results.filter((x) => x.ok).length === 1 ? '' : 's'} back${skipped.length ? `; not restored: ${skipped.join(', ')}` : ''}`, fetchImpl);
+    return { msg: `Unjailed ${rec.name}: ${results.filter((x) => x.ok).length} role${results.filter((x) => x.ok).length === 1 ? '' : 's'} back.${skipped.length ? ` Not restored (check them in Discord): ${skipped.join(', ')}.` : ''}` };
+  } finally { jailing.delete(lock); }
 }
 
 // ---- tickets -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -274,7 +318,7 @@ export async function modComponent(env, interaction, fetchImpl = fetch) {
 
 // The timeout offered after a removal: same moderator, and the person is looked at again as Discord has them now.
 async function timeoutChoice(env, interaction, choice, nonce, fetchImpl) {
-  const key = `mod:t:${nonce}`, raw = await env.REGISTRY_KV.get(key); if (!raw) return update('That choice has expired. Use /timeout.');
+  const key = `mod:t:${nonce}`, raw = await env.REGISTRY_KV.get(key); if (!raw) return update('That choice has expired. Use /timeout (within ten minutes of the removal it is still the same strike).');
   const rec = JSON.parse(raw), user = userOf(interaction);
   if (String(user.id) !== rec.mod) return reply('Only the moderator who removed the message can choose.');
   const who = mayModerate(env, interaction); if (!who.ok) return reply(who.why);
@@ -301,7 +345,7 @@ async function reviewButton(env, interaction, verb, nonce, fetchImpl) {
   if (interaction.guild_id !== rec.guild) return reply('That notice belongs to another server.');
   if (verb === 'rel') return reply((await releaseMember(env, rec.guild, rec.target, user, fetchImpl)).msg);
   if (reviewers.length && !reviewers.includes(String(user.id))) return reply('Only the reviewers can start a kick from this notice.');
-  return kickPrompt(env, { target: rec.target, name: rec.name, reason: 'repeated violations (see the mod-log)', mod: String(user.id), guild: rec.guild });
+  return kickPrompt(env, { target: rec.target, name: rec.name, reason: cleanText(rec.reason || 'repeated violations (see the mod-log)', 200), mod: String(user.id), guild: rec.guild });
 }
 
 async function kickConfirm(env, interaction, verb, nonce, fetchImpl) {
@@ -323,6 +367,7 @@ async function kickConfirm(env, interaction, verb, nonce, fetchImpl) {
     await env.REGISTRY_KV.delete(key);
     if (r.status === 404) return update(`${rec.name} is not in the server any more.`);
     if (!r.ok) return update(`Not done. ${why(r)}`);
+    try { await env.REGISTRY_KV.delete(`mod:q:${rec.guild}:${rec.target}`); } catch {}   // a kicked person who comes back is a new member: nothing saved for the old one applies
     const state = await logged(env, `**Kick** · <@${rec.target}> (${rec.name}) · by <@${user.id}>\nReason: ${rec.reason}`, fetchImpl);
     return update(`Kicked ${rec.name}.${logNote(state)}`);
   } finally { kickLocks.delete(nonce); }

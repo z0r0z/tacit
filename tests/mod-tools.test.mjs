@@ -262,6 +262,7 @@ ok('without DISCORD_GUILD_ID nothing is enabled (a moderator named by id would o
 
 // ---- the ladder: a removal offers a timeout, strikes count for 30 days, the third goes to the reviewers (a kick is still confirmed), and quarantine holds someone out while the moderators look
 const SK = '600000000000000031', logsMatching = (re) => of('POST', `/channels/${LOG}/messages`).filter((c) => re.test(c.body.content));
+const ageStrikes = async (id, minutes) => { const k = `mod:s:${G}:${id}`; const t = JSON.parse((await env.REGISTRY_KV.get(k)) || '[]').map((x) => x - minutes * 60000); await env.REGISTRY_KV.put(k, JSON.stringify(t)); };   // time passing between offences
 const strikesCmd = (id, extra = [], o = {}) => slash('strikes', [{ name: 'member', type: 6, value: id }, ...extra], { resolved: resolvedFor(id, { name: 'spammer' }), ...o });
 reset(); const rm1 = await removeCmd(SK); const btns = rm1.data.components?.[0]?.components || [];
 ok('a removal counts a strike and offers Timeout 1 h / 24 h / 7 d / No timeout, privately to the moderator; nothing is timed out yet', /Strike 1 of 3/.test(rm1.data.content) && rm1.data.flags === 64 && btns.map((b) => b.label).join() === 'Timeout 1 h,Timeout 24 h,Timeout 7 d,No timeout' && of('PATCH', '/').length === 0, rm1.data);
@@ -270,14 +271,16 @@ const to24 = await click(btns[1].custom_id); const pt = of('PATCH', `/guilds/${G
 ok('choosing 24 h times the person out for 24 hours, logs it as part of the same offence, and the buttons go', pt && Math.abs(Date.parse(pt.body.communication_disabled_until) - Date.now() - 86400000) < 5000 && /Timed out spammer for 24 hours/.test(to24.data.content) && to24.data.components.length === 0 && logsMatching(/after a removed message/).length === 1);
 ok('that did not add a second strike (a removal and its timeout are one offence)', /has 1 strike /.test((await strikesCmd(SK)).data.content));
 reset(); ok('and the choice is spent: pressing it again does nothing', /expired/.test((await click(btns[1].custom_id)).data.content) && calls.length === 0);
-reset(); const rm2 = await removeCmd(SK); const none = await click(rm2.data.components[0].components[3].custom_id);
+reset(); const same = await removeCmd(SK);
+ok('a second removal within ten minutes is the SAME offence: no extra strike (cleaning up a raid must not read as a dozen)', /Strike 1 of 3/.test(same.data.content) && /same offence/.test(same.data.content));
+await ageStrikes(SK, 15); reset(); const rm2 = await removeCmd(SK); const none = await click(rm2.data.components[0].components[3].custom_id);
 ok('No timeout leaves it at the removal and the warning', /Left it at the removal/.test(none.data.content) && of('PATCH', '/').length === 0 && /Strike 2 of 3/.test(rm2.data.content));
-reset(); const rm3 = await removeCmd(SK); const notice = logsMatching(/Review for a kick/)[0];
+await ageStrikes(SK, 15); reset(); const rm3 = await removeCmd(SK); const notice = logsMatching(/Review for a kick/)[0];
 ok('the third strike asks the reviewers: a notice in the mod-log that is NOT silent, pings only the reviewers, and carries a Review kick button', /Strike 3 of 3/.test(rm3.data.content) && /asked to look at a kick/.test(rm3.data.content) && notice && notice.body.flags === 4 && notice.body.allowed_mentions.parse.length === 0 && notice.body.allowed_mentions.users.join() === MODU && notice.body.content.includes(`<@${MODU}>`) && notice.body.components[0].components[0].label === 'Review kick', notice?.body);
 const rk = notice.body.components[0].components[0].custom_id; reset();
 ok('only a reviewer can press Review kick (a moderator by role cannot, a stranger cannot), and nothing is called', /Only the reviewers/.test((await click(rk, { user: ROLEMOD, roles: [ROLE] })).data.content) && /Only the moderators/.test((await click(rk, { user: MEMBER })).data.content) && calls.length === 0);
 const askKick = await click(rk, { user: MODU });
-ok('the reviewer pressing it gets the ordinary kick confirmation (Kick / Cancel), and nobody is kicked yet', /Kick \*\*spammer\*\*/.test(askKick.data.content) && askKick.data.components[0].components.map((b) => b.label).join() === 'Kick,Cancel' && of('DELETE', '/').length === 0);
+ok('the reviewer pressing it gets the ordinary kick confirmation (Kick / Cancel) with the real reason, and nobody is kicked yet', /Kick \*\*spammer\*\*/.test(askKick.data.content) && /repeated violations: 3 strikes in 30 days \(the latest: a removed message\)/.test(askKick.data.content) && askKick.data.components[0].components.map((b) => b.label).join() === 'Kick,Cancel' && of('DELETE', '/').length === 0);
 const doneKick = await click(askKick.data.components[0].components[0].custom_id, { user: MODU });
 ok('and confirming it kicks, with the reason, through the same checks', /Kicked spammer/.test(doneKick.data.content) && of('DELETE', `/guilds/${G}/members/${SK}`).length === 1);
 // strikes age out after 30 days
@@ -304,16 +307,18 @@ env.MOD_QUARANTINE_ROLE_ID = QROLE; env.MOD_QUARANTINE_CHANNEL_ID = QCH;
 reset(); answer = stage; const q = await quarantine(); const qp = of('PATCH', `/guilds/${G}/members/${Q1}`)[0];
 ok('jail takes the person\'s roles off and puts only the quarantine role (and any role Discord manages, such as a booster role) on', /pumper is jailed/.test(q.data.content) && qp && JSON.stringify(qp.body.roles) === JSON.stringify([QROLE, MANAGED]) && /jailed by mod01/.test(reason(qp)) && !reason(qp).includes('evil.example'), qp?.body);
 ok('their roles are kept for later, the person is told in the quarantine channel, and the reviewers are pinged with Unjail and Review kick', JSON.parse(await env.REGISTRY_KV.get(`mod:q:${G}:${Q1}`)).roles.join() === `${R1},${R2}` && of('POST', `/channels/${QCH}/messages`)[0]?.body.content.includes(`<@${Q1}>`) && logsMatching(/\*\*Jailed\*\*/)[0]?.body.components[0].components.map((b) => b.label).join() === 'Unjail,Review kick' && logsMatching(/\*\*Jailed\*\*/)[0].body.flags === 4);
-reset(); answer = stage; ok('a second jailing of the same person is refused', /already jailed/.test((await quarantine()).data.content) && of('PATCH', '/').length === 0);
+memberRoles = [QROLE, MANAGED]; reset(); answer = stage; ok('a second jailing of the same person is refused', /already jailed/.test((await quarantine()).data.content) && of('PATCH', '/').length === 0);
 // release: what they were given meanwhile stays, a role that no longer exists is dropped
 memberRoles = [QROLE, MANAGED, '800000000000000064']; roleList = roleList.filter((r) => r.id !== R2).concat([{ id: '800000000000000064', permissions: '0' }]);
-reset(); answer = stage; const rel = await release(); const rp = of('PATCH', `/guilds/${G}/members/${Q1}`)[0];
-ok('/unjail puts the roles back (keeping the one they were given meanwhile, dropping the one that no longer exists) and takes the quarantine role off', /Unjailed pumper/.test(rel.data.content) && rp && [...rp.body.roles].sort().join() === [MANAGED, '800000000000000064', R1].sort().join() && !rp.body.roles.includes(QROLE) && (await env.REGISTRY_KV.get(`mod:q:${G}:${Q1}`)) === null && logsMatching(/Unjailed/).length === 1, rp?.body);
+reset(); answer = stage; const rel = await release(); const NEWR = '800000000000000064';
+ok('/unjail takes the jail role off first, then puts the kept roles back one at a time: it keeps the role they were given meanwhile untouched, skips the one that no longer exists and says so', /Unjailed pumper: 1 role back/.test(rel.data.content) && /no longer exists/.test(rel.data.content)
+  && of('DELETE', `/guilds/${G}/members/${Q1}/roles/${QROLE}`).length === 1 && of('PUT', `/guilds/${G}/members/${Q1}/roles/${R1}`).length === 1 && of('PUT', `/guilds/${G}/members/${Q1}/roles/${R2}`).length === 0 && of('PUT', `/guilds/${G}/members/${Q1}/roles/${NEWR}`).length === 0
+  && of('PATCH', '/').length === 0 && (await env.REGISTRY_KV.get(`mod:q:${G}:${Q1}`)) === null && logsMatching(/Unjailed/).length === 1, rel.data.content);
 reset(); answer = stage; ok('unjailing someone who is not jailed says so', /not jailed/.test((await release()).data.content));
 // the notice's Release button
 memberRoles = [R1]; roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0' }, { id: QROLE, permissions: '0' }]; reset(); answer = stage; await quarantine();
 const relBtn = logsMatching(/\*\*Jailed\*\*/)[0].body.components[0].components[0].custom_id; memberRoles = [QROLE]; reset(); answer = stage;
-ok('a stranger cannot press Unjail; a moderator can, and it lets the person out', /Only the moderators/.test((await click(relBtn, { user: MEMBER })).data.content) && /Unjailed pumper/.test((await click(relBtn, { user: ROLEMOD, roles: [ROLE] })).data.content) && of('PATCH', '/').length === 1);
+ok('a stranger cannot press Unjail; a moderator can, and it lets the person out', /Only the moderators/.test((await click(relBtn, { user: MEMBER })).data.content) && /Unjailed pumper/.test((await click(relBtn, { user: ROLEMOD, roles: [ROLE] })).data.content) && of('DELETE', `/guilds/${G}/members/${Q1}/roles/${QROLE}`).length === 1 && of('PUT', `/guilds/${G}/members/${Q1}/roles/${R1}`).length === 1);
 // refusals
 reset(); answer = stage; const refusedQ = [await quarantine(MODU, { resolved: resolvedFor(MODU) }), await quarantine(TARGET, { resolved: resolvedFor(TARGET, { roles: [ROLE] }) }), await quarantine(ADMIN_T, { resolved: resolvedFor(ADMIN_T, { perms: '8' }) })];
 ok('it will not jail yourself, a moderator or an administrator, and calls nothing', refusedQ.every((r) => /yourself|moderation team|moderator or administrator/.test(r.data.content)) && calls.length === 0);
@@ -324,6 +329,51 @@ const q3 = await quarantine(Q3, { resolved: resolvedFor(Q3) });
 ok('if Discord refuses, nothing is remembered and the moderator is told', /Not done\. Discord refused/.test(q3.data.content) && (await env.REGISTRY_KV.get(`mod:q:${G}:${Q3}`)) === null);
 reset(); answer = (m, p) => (m === 'GET' && /\/members\/\d+$/.test(p) ? { status: 404, json: {} } : stage(m, p)); const Q4 = '600000000000000044';
 ok('someone who has left the server is reported as such', /not in this server/.test((await quarantine(Q4, { resolved: resolvedFor(Q4) })).data.content) && of('PATCH', '/').length === 0);
+// ---- what the second independent review found
+const resetState = () => { memberRoles = [R1]; roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0', name: 'holder' }, { id: QROLE, permissions: '0' }]; };
+const joinedLater = (m, p) => (m === 'GET' && /\/members\/\d+$/.test(p) ? { status: 200, json: { user: { id: p.split('/').pop() }, roles: [], joined_at: new Date(Date.now() + 60000).toISOString() } } : stage(m, p));
+const J1 = '600000000000000051'; resetState(); reset(); answer = stage; await quarantine(J1);
+reset(); answer = joinedLater; const back = await release(J1);
+ok('a person who left and came back after being jailed gets none of their old roles (they belonged to the earlier membership); the record is cleared', /left and came back/.test(back.data.content) && of('PUT', '/').length === 0 && (await env.REGISTRY_KV.get(`mod:q:${G}:${J1}`)) === null, back.data.content);
+const J1b = '600000000000000052'; resetState(); reset(); answer = stage; await quarantine(J1b); reset(); answer = joinedLater; const rejail = await quarantine(J1b);
+ok('and /jail on such a person is not refused as "already jailed": the old record is not theirs', !/already jailed/.test(rejail.data.content) && of('PATCH', '/').length === 1, rejail.data.content);
+const J2 = '600000000000000053'; resetState(); reset(); answer = stage; await quarantine(J2); reset(); answer = stage; const kk = await kick({}, J2); await click(kk.data.components[0].components[0].custom_id);
+ok('kicking a jailed person clears their jail record (if they come back they are a new member)', of('DELETE', `/guilds/${G}/members/${J2}`).length === 1 && (await env.REGISTRY_KV.get(`mod:q:${G}:${J2}`)) === null);
+const J3 = '600000000000000054'; resetState(); reset(); answer = (m, p) => (m === 'PATCH' ? { status: 500, json: {} } : stage(m, p)); const amb = await quarantine(J3);
+ok('if Discord does not confirm the jailing (a 500) the roles are KEPT and the moderator is told to check, not told it failed cleanly', /Not confirmed/.test(amb.data.content) && JSON.parse(await env.REGISTRY_KV.get(`mod:q:${G}:${J3}`)).roles.join() === R1);
+const J4 = '600000000000000055'; memberRoles = [QROLE]; roleList = [{ id: G, permissions: '0' }, { id: QROLE, permissions: '0' }]; reset(); answer = stage; const noRec = await quarantine(J4);
+ok('someone who already has the jail role but has no saved roles is not "jailed again": nothing is overwritten with an empty list', /no record of their other roles/.test(noRec.data.content) && (await env.REGISTRY_KV.get(`mod:q:${G}:${J4}`)) === null && of('PATCH', '/').length === 0);
+const J5 = '600000000000000056'; resetState(); reset(); answer = stage; await quarantine(J5); memberRoles = [R2]; roleList = [{ id: G, permissions: '0' }, { id: R2, permissions: '0' }, { id: QROLE, permissions: '0' }]; reset(); answer = stage; await quarantine(J5);
+ok('if the jail role was taken off by hand and the person is jailed again, the roles saved the first time are kept and joined by the new ones', JSON.parse(await env.REGISTRY_KV.get(`mod:q:${G}:${J5}`)).roles.sort().join() === [R1, R2].sort().join());
+// unjail: a role that has become a moderator role, a managed one, and one Discord refuses are not given back, and the reply names them
+const J6 = '600000000000000057', RS = '800000000000000071', RM = '800000000000000072', RX = '800000000000000073';
+memberRoles = [R1, RS, RM, RX]; roleList = [{ id: G, permissions: '0' }, { id: R1, permissions: '0', name: 'holder' }, { id: RS, permissions: '0', name: 'helper' }, { id: RM, permissions: '0', managed: true, name: 'booster' }, { id: RX, permissions: '0', name: 'vip' }, { id: QROLE, permissions: '0' }];
+reset(); answer = stage; await quarantine(J6);
+// (the saved list holds only what jailing could take: managed roles stay on the person, so RM was never saved.) While they were held, the 'helper' role was edited into a moderator role:
+roleList = roleList.map((r) => (r.id === RS ? { ...r, permissions: String(1n << 1n) } : r));
+memberRoles = [QROLE, RM]; reset(); answer = (m, p) => (m === 'PUT' && p.endsWith(`/roles/${RX}`) ? { status: 403, json: {} } : stage(m, p)); const un6 = await release(J6);
+ok('unjail gives back the ordinary role, does NOT give back a role that has become a moderator role since, and reports the one Discord refused', of('PUT', `/guilds/${G}/members/${J6}/roles/${R1}`).length === 1 && of('PUT', `/guilds/${G}/members/${J6}/roles/${RS}`).length === 0 && /1 role back/.test(un6.data.content) && /helper/.test(un6.data.content) && /vip/.test(un6.data.content), un6.data.content);
+// the jail role named at jailing time is the one removed, even if the setting has changed since
+const J7 = '600000000000000058'; resetState(); reset(); answer = stage; await quarantine(J7); env.MOD_QUARANTINE_ROLE_ID = '800000000000000099'; memberRoles = [QROLE]; reset(); answer = stage; await release(J7); env.MOD_QUARANTINE_ROLE_ID = QROLE;
+ok('unjail removes the jail role that was used at the time, even if MOD_QUARANTINE_ROLE_ID has changed since', of('DELETE', `/guilds/${G}/members/${J7}/roles/${QROLE}`).length === 1);
+// notices: once a day at most, and not for someone already jailed
+const SP = '600000000000000061'; const now0 = Date.now(); await env.REGISTRY_KV.put(`mod:s:${G}:${SP}`, JSON.stringify([now0 - 3 * 3600000, now0 - 2 * 3600000, now0 - 3600000])); reset();
+const sp4 = await removeCmd(SP); await ageStrikes(SP, 15); reset(); const sp5 = await removeCmd(SP);
+ok('the reviewers are asked once, not at every strike after the limit: the 4th strike pings them, the 5th that day does not', /Strike 4 of 3/.test(sp4.data.content) && /asked to look at a kick/.test(sp4.data.content) && /Strike 5 of 3/.test(sp5.data.content) && /already asked today/.test(sp5.data.content) && logsMatching(/Review for a kick/).length === 0);
+const SJ = '600000000000000062'; resetState(); reset(); answer = stage; await quarantine(SJ); await env.REGISTRY_KV.put(`mod:s:${G}:${SJ}`, JSON.stringify([now0 - 3 * 3600000, now0 - 2 * 3600000, now0 - 3600000])); reset(); answer = null;
+const spj = await removeCmd(SJ);
+ok('and not for someone who is already jailed (the reviewers know)', /Strike 4 of 3/.test(spj.data.content) && !/asked to look/.test(spj.data.content) && logsMatching(/Review for a kick/).length === 0);
+// clearing strikes: the reviewers only, and logged
+const SC = '600000000000000063'; await env.REGISTRY_KV.put(`mod:s:${G}:${SC}`, JSON.stringify([Date.now() - 1000])); reset();
+ok('clearing strikes is for the reviewers: a moderator by role is refused and nothing is cleared', /Only the reviewers can clear/.test((await strikesCmd(SC, [{ name: 'clear', type: 5, value: true }], { user: ROLEMOD, roles: [ROLE] })).data.content) && /has 1 strike /.test((await strikesCmd(SC)).data.content));
+reset(); const cleared = await strikesCmd(SC, [{ name: 'clear', type: 5, value: true }]);
+ok('and when a reviewer clears them it is logged with who did it', /Cleared 1 strike /.test(cleared.data.content) && /Strikes cleared/.test(logsMatching(/Strikes cleared/)[0]?.body.content || '') && logsMatching(/Strikes cleared/)[0].body.content.includes(`<@${MODU}>`));
+// a failure of the strike store AFTER the action must not turn the action into an error
+const realPut = env.REGISTRY_KV.put.bind(env.REGISTRY_KV); const SF = '600000000000000064';
+env.REGISTRY_KV.put = async (k, ...rest) => { if (/^mod:s:/.test(k) || /^mod:t:/.test(k)) throw new Error('store down'); return realPut(k, ...rest); };
+reset(); const kvT = await timeout(10, { resolved: resolvedFor(SF) }, SF); reset(); const kvR = await removeCmd(SF);
+env.REGISTRY_KV.put = realPut;
+ok('if the store fails after a timeout or a removal, the action still stands and is logged: the moderator is told only that the strike could not be recorded', /Timed out/.test(kvT.data.content) && /could not be recorded/.test(kvT.data.content) && /Removed the message/.test(kvR.data.content) && /could not be recorded/.test(kvR.data.content) && !kvR.data.components && /strike not recorded/.test(logsMatching(/Message removed/)[0]?.body.content || ''), [kvT.data.content, kvR.data.content]);
 delete env.MOD_QUARANTINE_ROLE_ID; delete env.MOD_QUARANTINE_CHANNEL_ID; reset();
 
 // ---- the commands are registered, with the Discord limits respected

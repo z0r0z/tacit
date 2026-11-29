@@ -28884,6 +28884,8 @@ async function handleDiscordNonce(req, env, cors) {
 // The proof and the role are one step: the nonce is consumed only once Discord has accepted the role,
 // so a refused grant (bot below the role, member left the server, ...) leaves the link usable for a retry.
 async function completeDiscordGate(env, nonce, record, holder) {
+  // someone the moderators are holding out of the server (/jail) must not get the holder role back by verifying: it would open their channels again. The link stays pending; they can verify after /unjail.
+  try { if (await env.REGISTRY_KV.get(`mod:q:${record.guild_id}:${record.discord_user_id}`)) return { ok: false, status: 403, reason: 'discord_gate: this account is on hold while the moderators look at something' }; } catch {}
   let res;
   try {
     res = await fetch(
