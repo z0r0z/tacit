@@ -8968,7 +8968,7 @@ async function joinNow({ run, p, z, sd, btn, line, sheet = 'farm', moved = () =>
       const had = new Set([...(P.scan?.[kO]?.notes || []), ...(P.scan?.[kS]?.notes || [])].map(kNote));
       const fresh = await t.quoteRoute({ asset0: nS.asset, amountIn: z.x, path: z.path, fee: z.fr });
       if (!fresh || fresh.amountOut < z.minOut) throw new Error(z.split ? 'The price moved since this was quoted. Check the new quote and press again.' : `The price moved while your ${unitS} note was made. The note is ready: check the new quote and press again.`);
-      tell(`Step ${of - 2} of ${of} · The relay is proving your swap…`);
+      tell(`Step ${z.split ? 1 : of - 2} of ${of} · The relay is proving your swap…`);
       const args = { inNote: nS, amountIn: z.x, path: z.path, minOut: z.minOut, split }, swapWait = () => run.wait({ step: `Swap for ${unitO}`, doing }, 15 * 60e3);
       try {
         await proveOr({ run, types: ['route'], held: true, label: doing, sheet, after: loadFarms, status: line, tell, wait: swapWait, carry: `press Max, then ${btn}, to put both sides in`,
@@ -9004,7 +9004,7 @@ async function joinNow({ run, p, z, sd, btn, line, sheet = 'farm', moved = () =>
       const pairs = (n) => { const over = BigInt(n.value) - need; return over >= 0n && over <= fee && over * 10000n <= BigInt(n.value) * 40n; };
       const near = (n) => { const d = BigInt(n.value) - need; return (d < 0n ? -d : d) * 10000n <= BigInt(n.value) * 40n; };
       const made = z.split ? freeNotes(P.scan?.[kS]?.notes).find((n) => !had.has(kNote(n)) && BigInt(n.value) === z.add && near(n)) : null;
-      if (!made) tell(`Step ${of - 1} of ${of} · Making a note of ${fmt(need, 8, dp[kS])} ${unitS} to pair with it…`);
+      if (!made) tell(`${z.split ? '' : `Step ${of - 1} of ${of} · `}Making a note of ${fmt(need, 8, dp[kS])} ${unitS} to pair with it…`);
       const nS2 = made || await noteFor(run, t, priv, need, pairs, line(), kS);
       if (made) run.take(kNote(made));
       [nA, nB] = inA ? [nS2, nO] : [nO, nS2]; a = BigInt(nA.value); b = BigInt(nB.value);
