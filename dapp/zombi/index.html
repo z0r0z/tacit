@@ -11,7 +11,7 @@
 <meta name="description" content="Project Zombi by Tacit: applied research and a playground for rescuing Bitcoin and Ethereum if their keys ever break. One specification for both chains, soft forks on Bitcoin and a hard fork on Ethereum, a prepare-now path and a rescue-on-the-day path, a Tacit (Zombi) chain you can play in your browser with real post-quantum signatures, and a signed roll call.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="assets/style.css" integrity="sha384-8/W4W5GjRT4Ozt9D2BB61fwi1+e65EOSScd506PkkPv48FIyPBDGZ+UxKN0E/SLP">
+<link rel="stylesheet" href="assets/style.css" integrity="sha384-gJquZB9sE23GOhmxIt0TU6fROuCWbNGmtySAruVAQtakjE7pE0MFHR1gSiOTapFG">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#chain">Skip to the content</a>
@@ -61,6 +61,7 @@
             <li data-t="16.6"><button type="button">Join</button></li>
           </ol>
           <button type="button" id="lane-toggle" class="px-btn small" aria-pressed="false">Pause</button>
+          <button type="button" id="lane-music" class="px-btn small music-btn" aria-pressed="false" aria-label="Music">&#9834; Music off</button>
         </div>
         <p id="lane-desc" class="sr">Animated simulation. An Ethereum lane in blue and a Bitcoin lane in orange add blocks one by one. Keys break and new blocks crack. Both chains mark a checkpoint: commitments made before it are the ones that count. One specification then runs on both chains, and the golden Tacit (Zombi) lane rehearses both from checkpoints any node can recompute, while more nodes join. The golden lane is the Tacit (Zombi) chain, a simulation.</p>
       </figcaption>
@@ -647,7 +648,7 @@
 
 <script src="assets/evidence.js" integrity="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN"></script>
 <script src="assets/lab.js" integrity="sha384-GfwRtp/zvFjCbZVt5NBVd10ErW25tWNJ5Q3I6/AxCZshUwBP8jPfq1HtKtOz6+d9"></script>
-<script src="assets/lane.js" integrity="sha384-fuA2GxBtnzbuT/duqmSP8VumQP+Qc33jdyP+9VUnyyG/orjuxUqghMgOkIhEpPxR"></script>
+<script src="assets/lane.js" integrity="sha384-HJsVWRlz+sL7Hw5FLdqMyjP8F5fxrctvltNustjfO1Nfuv1z2VKEkHxLgYC2lase"></script>
 <script src="assets/support.js" integrity="sha384-h8pseCXzsis9/VnWdwypPxU8m3v/Timb1O43i08UoB6vtBTOA5Cp1aYK1C1ZQ/BY"></script>
 </body>
 </html>
