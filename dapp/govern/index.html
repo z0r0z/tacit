@@ -6,13 +6,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src https://api.tacit.finance 'self' https: http://127.0.0.1:* http://localhost:* wss://relay.walletconnect.org; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit gov</title>
-<meta name="description" content="Signal proposals for TAC holders, voted with TAC on Bitcoin and Ethereum.">
+<meta name="description" content="Signal proposals for TAC holders, voted with TAC on Bitcoin, Ethereum and the Tacit chain.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/govern/">
 <meta property="og:url" content="https://tacit.finance/govern/">
 <meta property="og:title" content="tacit gov">
-<meta property="og:description" content="Signal proposals for TAC holders, voted with TAC on Bitcoin and Ethereum.">
+<meta property="og:description" content="Signal proposals for TAC holders, voted with TAC on Bitcoin, Ethereum and the Tacit chain.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=7c992865">
+<link rel="modulepreload" href="/govern/app.js?cb=b6e0391c">
 <link rel="modulepreload" href="/trade/connect.js?cb=1a3bf99b">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -63,7 +63,7 @@
   --paper: #E8E0CC; --card: #F2EBD4; --field: #FAF6EA;
   --ink: #1A1A1A; --mute: #625C4F;
   --hair: rgba(26,26,26,.12); --hair-2: rgba(26,26,26,.28);
-  --orange: #f7931a; --ok: #0a7234; --warn: #9a4a00; --err: #b8341d;
+  --orange: #f7931a; --ok: #0a7234; --warn: #9a4a00; --err: #b8341d; --chain: #1c6f8c;
   --scrim: rgba(26,26,26,.36); --lift: 0 22px 44px -28px rgba(26,26,26,.45);
   --sheet-shadow: 0 40px 90px -40px rgba(0,0,0,.6);
   --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -76,7 +76,7 @@
     --paper: #15130E; --card: #1F1C15; --field: #191711;
     --ink: #EDE5CF; --mute: #A39B85;
     --hair: rgba(237,229,207,.12); --hair-2: rgba(237,229,207,.28);
-    --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c;
+    --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c; --chain: #6cc3de;
     --scrim: rgba(0,0,0,.6); --lift: 0 22px 44px -28px rgba(0,0,0,.9);
     --sheet-shadow: 0 40px 90px -40px rgba(0,0,0,.6);
     color-scheme: dark;
@@ -205,6 +205,11 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .src { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); cursor: pointer; }
 .src.on { border-color: var(--ink); }
 .src.off { cursor: default; opacity: .78; }
+/* the Tacit chain row, when it holds TAC that counts and has not voted yet: the one to add */
+.src.hot { border-color: var(--chain); background: color-mix(in srgb, var(--chain) 7%, var(--field)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--chain) 45%, transparent) inset, 0 10px 26px -18px var(--chain); }
+.src .tags { display: inline-flex; align-items: center; gap: 6px; }
+.src .new { font-style: normal; font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; background: var(--chain); color: var(--paper); }
+.src small.fine { opacity: .85; }
 .src input { accent-color: var(--ink); margin: 0; flex: none; }
 .src-b { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .src-b .lane { justify-self: start; }
@@ -251,8 +256,9 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .lane { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 10.5px; letter-spacing: .03em; }
 .lane.b { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
 .lane.e { color: var(--ink); background: var(--hair); }
+.lane.c { color: var(--chain); background: color-mix(in srgb, var(--chain) 14%, transparent); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
-.dot.b { background: var(--orange); } .dot.e { background: var(--ink); }
+.dot.b { background: var(--orange); } .dot.e { background: var(--ink); } .dot.c { background: var(--chain); }
 /* the list */
 .prop { gap: 8px; padding: 16px 18px; }
 .prop b { font-size: 14.5px; line-height: 1.35; }
@@ -280,6 +286,7 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .track { display: flex; height: 10px; border-radius: 5px; }
 .track i.b { background: var(--orange); }
 .track i.e { background: var(--ink); }
+.track i.c { background: var(--chain); }
 .opts { display: grid; gap: 8px; margin-bottom: 4px; }
 .opt { padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); transition: border-color .15s; }
 .opt input { accent-color: var(--ink); margin: 0; }
@@ -618,7 +625,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <main>
     <section class="hero" aria-labelledby="h">
       <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>gov</em></span></h1>
-      <p class="sub">Signal proposals for TAC holders. Ask a question; holders on Bitcoin and Ethereum answer with their TAC.</p>
+      <p class="sub">Signal proposals for TAC holders. Ask a question; holders on Bitcoin, Ethereum and the Tacit chain answer with their TAC.</p>
       <noscript><p class="note">This page needs JavaScript.</p></noscript>
     </section>
 
@@ -651,6 +658,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=7c992865"></script>
+<script type="module" src="/govern/app.js?cb=b6e0391c"></script>
 </body>
 </html>

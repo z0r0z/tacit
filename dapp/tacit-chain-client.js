@@ -1,6 +1,6 @@
 import { sha256, keccak_256, hmac, concatBytes, secp } from './vendor/tacit-deps.min.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-poseidon.min.js';
-import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL } from './tacit-chain-wallet.js';
+import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, needShares } from './tacit-chain-wallet.js';
 import { makeChainMemoWorkers } from './confidential-chain-memo-workers.js';
 import { chainSeed, rootSeed, keptRoot, keepRoot } from './tacit-chain-lane.js';
 
@@ -25,6 +25,40 @@ const be8 = (n) => { const o = new Uint8Array(8); new DataView(o.buffer).setBigU
 export const keyMessageDated = (key, address, at) => sha256(concatBytes(te.encode('tacit-chain-key-v2'), key, address, be8(at)));
 
 export { chainSeed };
+
+/// The balance tiers a governance vote proves (worker GOV_TIERS), in TAC units (1e-8).
+export const GOV_TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * 10n ** 8n);
+export const GOV_MAX_PROOFS = 4, GOV_PROOF_NOTES = 2;
+export const GOV_BALLOT_MS = 8 * 60e3;
+const tierAt = (shares, rate, cap) => {
+  const w = worthOf(shares, rate);
+  let t = null;
+  for (const x of GOV_TIERS) if (x <= w && (cap == null || x <= cap)) t = x;
+  return t;
+};
+/// How a ballot spends a holder's notes: `values` are the notes' shares, rate the snapshot's { pool, shares }. Each proof takes the largest note left, and
+/// the next one only if that raises its tier; a further proof is made only if it adds at least `minGainPct` percent of what the ballot has so far (a
+/// proof takes tens of seconds). With `maxTier` there is one proof, the best pair, at most at that tier. → { proofs: [{ tier, shares, idx: [index into
+/// `values`] }], weight } (weight: the sum of the tiers, what the ballot counts for).
+export function planBallot(values, rate, { maxTier = null, maxProofs = GOV_MAX_PROOFS, minGainPct = 10n } = {}) {
+  const vs = values.map(BigInt);
+  const order = vs.map((_, i) => i).sort((a, b) => (vs[b] > vs[a] ? 1 : vs[b] < vs[a] ? -1 : a - b));
+  const proofs = [];
+  let weight = 0n, at = 0;
+  while (at < order.length && proofs.length < maxProofs) {
+    const a = order[at], b = order[at + 1];
+    const one = tierAt(vs[a], rate, maxTier);
+    const two = b === undefined ? null : tierAt(vs[a] + vs[b], rate, maxTier);
+    const take = two != null && (one == null || two > one) ? { tier: two, idx: [a, b] } : one != null ? { tier: one, idx: [a] } : null;
+    if (!take) break;
+    if (proofs.length && take.tier * 100n < weight * BigInt(minGainPct)) break;
+    proofs.push({ ...take, shares: needShares(take.tier, rate) });
+    weight += take.tier;
+    at += take.idx.length;
+    if (maxTier != null) break;
+  }
+  return { proofs, weight };
+}
 
 export function sharesWorth(units, rate) {
   let n = sharesFor(units, rate, 0n);
@@ -208,27 +242,30 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
     throw new Error('tacit chain: this Tacit address has not opened the Tacit chain yet');
   }
-  let w = null, prover = null, assetHex = null, rootNow = root;
+  let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;
   // me: the keys new notes go to. old: the keys from before the PQ ID (made from the Tacit key), still read and spent; null with no PQ ID.
   // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold.
   let me = null, old = null, elsewhere = false;
   const sets = () => (old ? [me, old] : [me]);
   const allNotes = () => sets().flatMap((K) => K.st.notes);
-  const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [] } });
+  const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [], spent: [], hist: false } });
   // (the keys from before a PQ ID name the spends and hops kept here, so those stay where they were)
   const lane = () => (old || me).lane;
   const notesKey = (K) => `tacit-chain-notes-v1:${cfg.blocks.toLowerCase()}:${K.lane}`;
   const leavesKey = () => `tacit-chain-leaves-v1:${cfg.blocks.toLowerCase()}`;
   const nullifiersKey = () => `tacit-chain-nullifiers-v1:${cfg.blocks.toLowerCase()}`;
   const save = () => {
-    for (const K of sets()) { try { storage?.setItem(notesKey(K), JSON.stringify({ next: K.st.next, notes: K.st.notes.map((n) => ({ ...n, value: String(n.value), leaf: String(n.leaf) })) })); } catch {} }
+    // (spent notes are kept too, for the notes a governance vote counts as they stood at a proposal's snapshot; `hist`: the notes were read from the
+    // first one on, so none that was spent has been missed)
+    const rec = (n) => ({ ...n, value: String(n.value), leaf: String(n.leaf) });
+    for (const K of sets()) { try { storage?.setItem(notesKey(K), JSON.stringify({ next: K.st.next, hist: !!K.st.hist, notes: K.st.notes.map(rec), spent: (K.st.spent || []).map(rec) })); } catch {} }
     try { storage?.setItem(leavesKey(), w.leavesKept()); } catch {}
     try { storage?.setItem(nullifiersKey(), w.nullifiersKept()); } catch {}
   };
   const loadSet = (K) => {
     try {
       const j = JSON.parse(storage?.getItem(notesKey(K)) || 'null');
-      if (j) { K.st.notes = j.notes.map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.next = j.next; }
+      if (j) { K.st.notes = j.notes.map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.next = j.next; K.st.spent = (j.spent || []).map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.hist = !!j.hist; }
     } catch {}
   };
   const load = () => {
@@ -241,6 +278,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function ready() {
     if (w) return;
     const [chain, asset] = await Promise.all([call('CHAIN()'), call('TAC_ASSET()')]);
+    chainHex = '0x' + chain;
     w = makeChainWallet({ poseidon, prover: { prove: async (i, o) => (await proverP()).prove(i, o) }, chain: '0x' + chain, asset: BigInt('0x' + asset), openMany: memoWorkers });
     const before = keyset(w.keys(chainSeed(priv)));
     if (rootNow === undefined) rootNow = keptRoot(priv, storage)?.root ?? null;
@@ -253,8 +291,14 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     await ready();
     for (const K of sets()) {
       const r = await w.scan(K.k, leader, { from: K.st.next, known: K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) })) });
+      const from = K.st.next, stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
       K.st.next = Math.max(K.st.next, r.next);
-      K.st.notes = r.notes.map((n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier }));
+      K.st.notes = r.notes.map(stored);
+      // a note found spent moves to the spent list (by its leaf); a scan from the first note has seen them all
+      const gone = new Map((K.st.spent || []).map((n) => [leafKey(n.leaf), n]));
+      for (const n of r.spent) gone.set(leafKey(n.leaf), stored(n));
+      K.st.spent = [...gone.values()];
+      if (from === 0) K.st.hist = true;
     }
     save();
     return balance();
@@ -496,8 +540,102 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   const depWords = (d) => word(d.shares) + word(d.amount) + strip(d.cx) + strip(d.cy) + strip(d.body);
 
+  // ── governance: a vote counts the notes as they stood at a proposal's snapshot ──
+  // The snapshot is the API's (GET /governance/proposal/:id/chain): { eth_block, height, note_root, leaves, nullifiers, pool, shares, chain, asset }. It is
+  // checked here against what this client reads from the chain itself (the chain's binding and asset), and the tree built for a proof must hash to its
+  // note_root, which the API read from Ethereum.
+  const hex64 = (h) => /^0x[0-9a-fA-F]{64}$/.test(String(h || ''));
+  function checkSnapshot(snap) {
+    const bad = (m) => Object.assign(new Error(`tacit chain: the snapshot ${m}`), { code: 'gov-snapshot' });
+    if (!snap || !hex64(snap.note_root)) throw bad('has no note root');
+    if (!Number.isSafeInteger(snap.leaves) || snap.leaves < 0 || !Number.isSafeInteger(snap.nullifiers) || snap.nullifiers < 0) throw bad('has no counts');
+    let pool, shares;
+    try { pool = BigInt(snap.pool); shares = BigInt(snap.shares); } catch { throw bad('has no share price'); }
+    if (pool < 0n || shares < 0n) throw bad('has no share price');
+    if (snap.chain != null && strip(snap.chain) !== strip(chainHex)) throw bad('is for another chain');
+    if (snap.asset != null && BigInt(snap.asset) !== BigInt('0x' + assetHex)) throw bad('is for another asset');
+    return { rate: { pool, shares }, leaves: snap.leaves };
+  }
+  // Every note the keys ever held, spent ones too: older notes are read once from the first, as a scan of a device that had only the unspent ones.
+  async function history() {
+    await ready();
+    let fresh = false;
+    for (const K of sets()) {
+      if (K.st.hist) continue;
+      const r = await w.scan(K.k, leader, { from: 0, known: [] });
+      const stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
+      K.st.next = Math.max(K.st.next, r.next);
+      K.st.notes = r.notes.map(stored);
+      K.st.spent = r.spent.map(stored);
+      K.st.hist = true; fresh = true;
+    }
+    if (fresh) save();
+  }
+  // The notes that count at the snapshot (made by then, not spent by then; one spent since still counts) and how a ballot would use them. `sync`: read
+  // the leader's nullifiers again first; `rescan`: read the older history if this device lacks it (a pass over the whole chain's notes).
+  async function govNotes(snap, { maxTier = null, sync = true, rescan = true } = {}) {
+    await ready();
+    const { rate: at, leaves } = checkSnapshot(snap);
+    const needsRescan = sets().some((K) => !K.st.hist);
+    if (needsRescan && rescan) await history();
+    if (sync) await w.syncNullifiers(leader).catch(() => null);
+    const before = w.nullifierPrefix(snap.nullifiers);
+    if (!before) throw Object.assign(new Error('the Tacit chain’s leader has not read the chain up to this proposal’s snapshot yet'), { code: 'gov-leader-behind' });
+    const seen = new Set(), notes = [];
+    for (const K of sets()) {
+      for (const n of [...K.st.notes, ...(K.st.spent || [])]) {
+        const key = leafKey(n.leaf);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!(n.index < leaves) || BigInt(n.value) === 0n || before.has('0x' + strip(n.nullifier))) continue;
+        notes.push({ index: n.index, value: BigInt(n.value), leaf: n.leaf, nullifier: strip(n.nullifier), s: hexBytes(n.s), ...(K === old ? { k: old.k } : {}) });
+      }
+    }
+    notes.sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : a.index - b.index));
+    const plan = planBallot(notes.map((n) => n.value), at, { maxTier });
+    const used = new Set(plan.proofs.flatMap((p) => p.idx));
+    const worth = (n) => worthOf(n.value, at);
+    return { notes, at, plan, used, worth, needsRescan: needsRescan && !rescan };
+  }
+  // What a ballot would count for, without proving: { eligible, worthUnits, proofs: [{ tier, notes }], weight, usedNotes, leftUnits (what notes left out hold),
+  // nullifiers (of every eligible note, for finding this holder's vote), needsRescan }. Holds no secret.
+  async function govPlan({ snapshot, maxTier = null, sync = true, rescan = true } = {}) {
+    const g = await govNotes(snapshot, { maxTier, sync, rescan });
+    const worthUnits = g.notes.reduce((t, n) => t + g.worth(n), 0n);
+    const left = g.notes.filter((_, i) => !g.used.has(i)).reduce((t, n) => t + g.worth(n), 0n);
+    return {
+      eligible: g.notes.length, worthUnits,
+      proofs: g.plan.proofs.map((p) => ({ tier: p.tier, notes: p.idx.length })), weight: g.plan.weight,
+      usedNotes: g.used.size, leftUnits: maxTier == null ? left : 0n,
+      nullifiers: g.notes.map((n) => '0x' + n.nullifier), needsRescan: g.needsRescan,
+    };
+  }
+  // The ballot's proofs, made one after the other: [{ tier, proof, publics, exit: { v, r } }], what the API's `proofs` carries. `onProgress({ proof, of, phase })`.
+  // `issued` is signed into every proof, and the API takes a ballot only within ten minutes of it, so it is fixed once, before the first proof, and a
+  // ballot whose proofs took longer than GOV_BALLOT_MS since is not sent: the holder votes again with a fresh time.
+  async function voteProofs({ proposalId, choice, issued, snapshot, maxTier = null, onProgress } = {}) {
+    await ready();
+    if (!/^[0-9a-f]{64}$/i.test(String(proposalId || ''))) throw new Error('tacit chain: a proposal id');
+    const stale = () => Date.now() - Number(issued) * 1000 > GOV_BALLOT_MS && Object.assign(new Error('That took longer than a vote can wait. Vote again to start it fresh.'), { code: 'gov-stale' });
+    if (!Number.isSafeInteger(Number(issued)) || Number(issued) <= 0) throw new Error('tacit chain: a ballot time');
+    if (stale()) throw stale();
+    const g = await govNotes(snapshot, { maxTier, sync: true, rescan: true });
+    if (!g.plan.proofs.length) throw Object.assign(new Error('no Tacit chain TAC counts at this proposal’s snapshot'), { code: 'gov-none' });
+    const tree = await w.snapshotTree(leader, snapshot.leaves, snapshot.note_root);
+    const out = [];
+    for (let i = 0; i < g.plan.proofs.length; i++) {
+      const p = g.plan.proofs[i];
+      onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase: 'start' });
+      const body = voteBodyBytes({ chain: chainHex, id: proposalId, choice, issued, exitShares: p.shares });
+      const made = await w.voteSpend(me.k, { inputs: p.idx.map((j) => g.notes[j]), tree, root: snapshot.note_root, exitShares: p.shares, body, onProgress: (phase) => onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase }) });
+      out.push({ tier: String(p.tier), proof: made.proof, publics: made.publics, exit: made.exit });
+      if (stale()) throw stale();
+    }
+    return out;
+  }
+
   return {
-    ready, scan, balance, rate, fee: feeAt,
+    ready, scan, balance, rate, fee: feeAt, govPlan, voteProofs,
     paidOutTx: (to, landingTx) => paidOutTxOf({ cfg, rpcCall }, to, landingTx),
     shieldCap: async () => (await feeNow()).shieldCap,
     leaderNow: async () => { const f = await pick(); return { base: f.base, routed: f.base !== cfg.leader }; },

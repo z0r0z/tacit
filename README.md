@@ -294,7 +294,7 @@ collected as relay fees is never sold, and a tenth of the relay's fee income fun
 open market for the protocol reserve.
 
 TAC also governs: holders vote on proposals that the ops multisig carries out, either privately by proving a Bitcoin
-TAC balance tier or in the open with an Ethereum wallet's exact ERC-20 balance, weighed at a snapshot taken
+or Tacit-chain TAC balance tier or in the open with an Ethereum wallet's exact ERC-20 balance, weighed at a snapshot taken
 when each proposal opens. Proposing, voting and the reserve's flows are in [`docs/TAC.md`](./docs/TAC.md).
 
 ## Points and farms
