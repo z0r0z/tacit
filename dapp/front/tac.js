@@ -1385,6 +1385,8 @@ const tcdAmt = () => html`<div class="lbl"><label for="tcd-amt">Amount</label><s
   <div class="amt"><input id="tcd-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>`;
 const tcdRow = (k, v) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`;
 const tcdRows = (...rows) => html`<dl class="tcd-rows">${rows.filter(Boolean)}</dl>`;
+// a send takes two notes at most, so notes it cannot reach are merged first (the quote counts the merges)
+const tcdMerge = (q) => (q?.merge ? tcdRow('Combines notes', html`<span>${q.merge.steps} ${q.merge.steps === 1 ? 'step' : 'steps'} first</span><span class="mute">about <span class="num">${fmt(q.merge.fee, 8, 4)}</span> TAC, a minute each</span>`) : null);
 const tcdHave = (text) => { const el = $('#tcd-have'); if (el && el.textContent !== text) el.textContent = text; };
 function tcdGas(way, sf, units) {
   if (S.address && (HXWB.who !== S.address || !HXWB.at)) return tcdRow('Gas', html`<span class="sk" style="--w:11ch"></span>`);
@@ -1706,7 +1708,7 @@ async function tcardChainCost(units, eth, head, to = null) {
   if (most != null && units > most && ctx.CH.settling && held != null && units < held) return [html`${head}<br>Your last payment is settling: this one goes once it lands, in about a minute.`, true];
   if (most != null && units > most) return [html`${head}<br>${tcdErr(held != null && units <= held && most > 0n ? `With its fees, up to ${t4(most)} TAC.` : (held == null ? 'Reading your balance…' : `You hold ${t4(held)} TAC on the Tacit chain.`))}${tcardMove(units)}`, false];
   if (to && !ctx.CH.settling) chainAhead(to, units);
-  return [html`<p class="tcd-say">${head}</p>${tcdRows(tcdRow('Fee', q ? html`<span><span class="num">${t4(q.holders + q.fee)}</span> TAC</span><span class="mute"><span class="num">${t4(q.holders)}</span> of it to holders</span>` : 'a small fee'),
+  return [html`<p class="tcd-say">${head}</p>${tcdRows(tcdRow('Fee', q ? html`<span><span class="num">${t4(q.holders + q.fee)}</span> TAC</span><span class="mute"><span class="num">${t4(q.holders)}</span> of it to holders</span>` : 'a small fee'), tcdMerge(q),
     tcdRow('Arrives', eth ? 'in their wallet, in about a minute' : html`<span>in seconds, <b>private</b></span>`))}`, true];
 }
 async function tcardSendSay(units, my) {
@@ -1753,7 +1755,7 @@ async function tcardOutSay(units) {
   if (most != null && units > most) return [tcdErr(held != null && units <= held && most > 0n ? `With its fees, up to ${t4(most)} TAC.` : (held == null ? 'Reading your balance…' : `You hold ${t4(held)} TAC on the Tacit chain.`)), false];
   if (dest === 'wallet' && S.address && !ctx.CH.settling) chainAhead(S.address, units);
   return [html`<p class="tcd-say">${where}</p>${tcdRows(tcdRow('Arrives', html`<span><b class="num">${t4(units)} TAC</b>${dest === 'wallet' ? ` in ${your()}` : ', private'}</span>`),
-    tcdRow('Fee', q ? html`<span><span class="num">${t4(q.holders + q.fee)}</span> TAC on top</span>` : 'a small fee, on top'), tcdRow('Takes', dest === 'btc' ? 'Two steps, about 10 minutes' : 'About a minute'))}`, true];
+    tcdRow('Fee', q ? html`<span><span class="num">${t4(q.holders + q.fee)}</span> TAC on top</span>` : 'a small fee, on top'), tcdMerge(q), tcdRow('Takes', dest === 'btc' ? 'Two steps, about 10 minutes' : 'About a minute'))}`, true];
 }
 // The most the open tab can take, in the chain's units (null while what the account holds is not read): what a shield can bring in with the leader's fee
 // and room for it moving, up to the cap; what the chain holds, less its fees, for the other tabs.
