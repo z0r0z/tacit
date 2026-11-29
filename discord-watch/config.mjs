@@ -3,7 +3,8 @@
 //   MOD_WATCH_ON       the watcher does nothing (and stays alive) unless this is exactly "1"; the other settings are only checked when it is on
 //   required when on:  DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, MOD_WATCH_SECRET
 //   optional:          MOD_WATCH_API, MOD_USER_IDS, MOD_ROLE_IDS, WATCH_IGNORE_CHANNELS, NUDGER_CHANNEL_ID, MOD_LOG_CHANNEL_ID, MOD_QUARANTINE_CHANNEL_ID (these three are ignored channels too),
-//                      WATCH_NEW_MEMBER_DAYS, WATCH_ALLOW_INVITES, AGENT_CHAT_URL, AGENT_SECRET (no model tier without it), WATCH_MIN_CONFIDENCE, WATCH_MODEL_PER_MIN
+//                      WATCH_NEW_MEMBER_DAYS, WATCH_ALLOW_INVITES, WATCH_ALLOW_HOSTS (sites that are ours or that the community links to: never called a lookalike of ours),
+//                      AGENT_CHAT_URL, AGENT_SECRET (no model tier without it), WATCH_MIN_CONFIDENCE, WATCH_MODEL_PER_MIN
 const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const snowflake = (v) => /^\d{17,20}$/.test(String(v ?? ''));
 
@@ -11,6 +12,8 @@ export function loadConfig(env = process.env) {
   const problems = [], on = String(env.MOD_WATCH_ON ?? '').trim() === '1';
   const need = (k) => { const v = String(env[k] ?? '').trim(); if (on && !v) problems.push(`${k} is not set`); return v; };
   const ids = (k) => { const l = list(env[k]); for (const id of l) if (!snowflake(id)) problems.push(`${k} has something that is not a Discord id`); return l.filter(snowflake); };
+  // a host is written plainly (example.org), no scheme and no path; anything else is reported, never guessed at
+  const hosts = (k) => list(env[k]).map((h) => h.toLowerCase()).filter((h) => { const good = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(h); if (!good) problems.push(`${k} has something that is not a plain host name (write example.org, no https:// and no path)`); return good; });
   const num = (k, d, lo, hi) => { const raw = String(env[k] ?? '').trim(); if (!raw) return d; const n = Number(raw); if (!Number.isFinite(n) || n < lo || n > hi) { problems.push(`${k} must be a number from ${lo} to ${hi}`); return d; } return n; };
   const url = (k, d) => { const raw = String(env[k] ?? '').trim() || d; try { const u = new URL(raw); if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('not https'); return raw.replace(/\/+$/, ''); } catch { problems.push(`${k} must be an https address`); return d; } };
 
@@ -20,7 +23,7 @@ export function loadConfig(env = process.env) {
   const config = {
     token, guildId, secret, apiUrl: url('MOD_WATCH_API', 'https://api.tacit.finance'),
     modUserIds: ids('MOD_USER_IDS'), modRoleIds: ids('MOD_ROLE_IDS'), ignoreChannels: new Set(ignore),
-    newMemberDays: num('WATCH_NEW_MEMBER_DAYS', 7, 0, 365), allowInvites: new Set(list(env.WATCH_ALLOW_INVITES).map((c) => c.toLowerCase())),
+    newMemberDays: num('WATCH_NEW_MEMBER_DAYS', 7, 0, 365), allowInvites: new Set(list(env.WATCH_ALLOW_INVITES).map((c) => c.toLowerCase())), allowHosts: new Set(hosts('WATCH_ALLOW_HOSTS')),
     agentChatUrl: url('AGENT_CHAT_URL', 'https://tacit-helpdesk.onrender.com/agent/chat'), agentSecret: String(env.AGENT_SECRET ?? '').trim(),
     minConfidence: num('WATCH_MIN_CONFIDENCE', 0.7, 0, 1), modelPerMinute: num('WATCH_MODEL_PER_MIN', 10, 1, 120),
   };

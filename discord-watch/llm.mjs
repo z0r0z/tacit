@@ -62,7 +62,8 @@ export function makeJudge({ config = {}, fetchImpl = fetch, now = Date.now } = {
     if (!cfg.agentChatUrl || !cfg.agentSecret) return FINE('no model configured');
     if (!(await limiter.acquire())) return FINE('busy');
     try {
-      const safe = clampText(String(text ?? '').replace(/<\/?message>/gi, '[message]'), 800);
+      // (any spelling of the tag that delimits the message is taken out of it: spaces inside, a missing ">", full-width brackets)
+      const safe = clampText(String(text ?? '').normalize('NFKC').replace(/<\s*\/?\s*message[^>]*>?/gi, '[message]'), 800);
       const channel = String(ctx.channelName ?? '').replace(/[^a-z0-9_-]/gi, '').slice(0, 40);
       const days = Number.isFinite(Number(ctx.joinedDays)) && ctx.joinedDays != null ? `${Math.floor(Number(ctx.joinedDays))} days ago` : 'an unknown time ago';
       const res = await fetchImpl(cfg.agentChatUrl, {

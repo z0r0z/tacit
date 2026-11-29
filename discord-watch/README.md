@@ -39,7 +39,7 @@ phrase"), questions ("how do I import my seed phrase") and ordinary writing.
 | --- | --- | --- |
 | `seed-ask` | delete | asking someone for their seed phrase, recovery phrase, private key or 12/24 words ("send me your seed phrase", "verify your recovery phrase to claim"); not warnings, questions or a message that is only a code block |
 | `seed-posted` | delete | 12 or more words in a row that are all on the BIP39 list, at least 8 different, so ordinary writing does not match |
-| `phish-typosquat` | delete | a link to a lookalike of our site (a host containing `tacit` that is not `tacit.finance`) or of Discord (not its real domains), or the `https://tacit.finance@evil.example` trick |
+| `phish-typosquat` | delete | a link to a lookalike of our site or of Discord (not its real domains), or the `https://tacit.finance@evil.example` trick. A lookalike is a host with `tacit` in it that is not one of ours (`tacit.finance`, `tacitscan.io`, `tacit.wei.limo`, `tacit.gwei.limo` and their subdomains, plus `WATCH_ALLOW_HOSTS`), also when it is spelled with a Cyrillic or Greek letter, an accent, or a digit or `l` for a letter (`tаcit`, `tac1t`, `taclt`). Punctuation and formatting stuck to a link (`https://tacit.finance,`, `**https://tacit.finance**`, `\|\|https://…\|\|`) are not part of the host |
 | `phish-link` | flag | a link shortener or throwaway domain together with claim, airdrop, verify or giveaway wording |
 | `invite-spam` | flag | an invite to another server from a member who joined less than `WATCH_NEW_MEMBER_DAYS` ago, unless the invite code is in `WATCH_ALLOW_INVITES` |
 | `mass-mention` | flag | 5 or more different people mentioned, or `@everyone` / `@here` |
@@ -97,8 +97,13 @@ The API answers `200 { ok, handled: "removed" | "flagged" | "duplicate" | "skipp
 the API side). A network error or a 5xx is tried once more; a 4xx never is. The call times
 out after 8 seconds. The service never throws out of its message handler.
 
-The same person saying the same thing in the same channel is reported once per five
-minutes, and an edit is reported again only if it adds a reason.
+An edit is reported again only if it adds a reason. Every other message is a report of its
+own, so that a spammer's second and third message are not left standing: the API folds a
+second report about the same person and offence into the first notice (Remove then takes
+every one of them down), and with automatic removal on it sees each one. One person's
+reports for the same reasons are sent one at a time, in order, because the API can only
+fold a report into a notice that already exists; more than ten waiting for one person is
+dropped (the API keeps ten per notice), and another person is never held up behind them.
 
 ## Settings
 
@@ -113,6 +118,7 @@ minutes, and an edit is reported again only if it adds a reason.
 | `WATCH_IGNORE_CHANNELS` | comma separated channel ids to skip; `NUDGER_CHANNEL_ID`, `MOD_LOG_CHANNEL_ID` and `MOD_QUARANTINE_CHANNEL_ID` are skipped too |
 | `WATCH_NEW_MEMBER_DAYS` | how long a member counts as new for `invite-spam` and `shill` (default 7) |
 | `WATCH_ALLOW_INVITES` | comma separated invite codes that are fine to post |
+| `WATCH_ALLOW_HOSTS` | comma separated plain host names (`example.org`, no `https://`, no path) that are ours or that the community links to on purpose, so they are never called a lookalike of ours (a subdomain is covered too); add one when a legitimate link is being flagged |
 | `AGENT_SECRET` | the agent gateway's secret; without it, no model tier |
 | `AGENT_CHAT_URL` | default `https://tacit-helpdesk.onrender.com/agent/chat` |
 | `WATCH_MIN_CONFIDENCE` | 0 to 1, default 0.7 |
