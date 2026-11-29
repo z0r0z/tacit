@@ -6,13 +6,13 @@
 #   block bodies + tx-hash lookup from the pool's deploy block   ~42 GB   the pool/vault/cBTC readers scan logs from 25,998,736, and a log names its
 #                                                                         transaction by hash, which comes from the body; any of our txs by hash
 #   receipts from the pool's deploy block                        ~28 GB   eth_getLogs back to the deploy block at 50,000-block spans
-#   state history, last 100,800 blocks (~14 days)                ~10 GB   debug_traceTransaction of a claim needs the state before its block: claims are
-#                                                                         read hours to ~2 days after landing, so 14 days is 7x the need for ~10 GB
-#                                                                         (it is ~0.73 + 2.85 GB per 50,000 blocks; 28 days would be ~20 GB). It also
-#                                                                         does NOT make eth_getProof that far back quick (reth v2.11.0: minutes), so old proofs stay on a public node.
+#   state history, last 648,000 blocks (~90 days)               ~47 GB   debug_traceTransaction of a claim needs the state before its block, and 90 days
+#                                                                         covers every trace a support case asks for (~0.73 + 2.85 GB per 50,000 blocks).
+#                                                                         Widening it keeps more from here on; what was pruned before stays gone. It does
+#                                                                         NOT make eth_getProof that far back quick (reth v2.11.0: minutes), so old proofs stay on a public node.
 #   indices rebuilt for the above (tx lookup, history)          ~10-20 GB
 #   senders: not kept (recovered when needed)
-# Total ~380-390 GB today, growing ~1 GB a day (bodies + receipts since a fixed block): ~350 GB a year. An archive is ~1.9 TB compressed.
+# Total ~420-430 GB once the history window fills, growing ~1 GB a day (bodies + receipts since a fixed block): ~350 GB a year. An archive is ~1.9 TB compressed.
 #
 # Pre-deploy bodies and receipts are dropped. If a consumer ever needs earlier logs or transactions, lower the three `before` values and resync.
 [prune]
@@ -23,5 +23,5 @@ sender_recovery = "full"
 transaction_lookup = { before = 25_998_000 }
 bodies_history = { before = 25_998_000 }
 receipts = { before = 25_998_000 }
-account_history = { distance = 100_800 }
-storage_history = { distance = 100_800 }
+account_history = { distance = 648_000 }
+storage_history = { distance = 648_000 }

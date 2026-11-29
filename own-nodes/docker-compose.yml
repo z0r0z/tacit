@@ -27,7 +27,7 @@ services:
     profiles: [eth-snapshot]
     image: ghcr.io/paradigmxyz/reth:v2.11.0@sha256:b3925840bbaaa63e58832deacf6bd05e080a47a3ded27e40d255de8f54a04b04
     # reth's own snapshot (snapshots.reth.rs), only the parts reth.toml keeps: state + headers, bodies and receipts from the pool's deploy block, state
-    # history for the last 100,800 blocks. ~212 GB to download instead of executing 26M blocks. The state is checked by reth itself from the next
+    # history for the last 648,000 blocks. ~212 GB to download instead of executing 26M blocks. The state is checked by reth itself from the next
     # block on (its root must match the header's), so a bad snapshot stops the node rather than serving wrong answers.
     command:
       - download
@@ -36,7 +36,7 @@ services:
       - --non-interactive
       - --with-txs-since=25998000
       - --with-receipts-since=25998000
-      - --with-state-history-distance=100800
+      - --with-state-history-distance=648000
     volumes:
       - ${CHAIN_DIR:-/srv/chain}/reth:/data
     logging: *logging
