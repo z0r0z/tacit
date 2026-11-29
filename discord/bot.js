@@ -69,6 +69,30 @@ if (process.argv[2] === 'panel') {
     default_member_permissions: String(1n << 4n),
     dm_permission: false,
   }, {
+    name: 'strikes',
+    description: 'See, or clear, what has been done to a member in the last 30 days',
+    default_member_permissions: String(1n << 40n),
+    dm_permission: false,
+    options: [
+      { type: 6, name: 'member', description: 'Whose strikes', required: true },
+      { type: 5, name: 'clear', description: 'Clear their strikes instead of showing them' },
+    ],
+  }, {
+    name: 'jail',
+    description: 'Hold a member out of the community channels while moderators look (see /unjail)',
+    default_member_permissions: String(1n << 28n),
+    dm_permission: false,
+    options: [
+      { type: 6, name: 'member', description: 'Who to hold', required: true },
+      { type: 3, name: 'reason', description: 'Why (goes in the audit log and the mod log)', max_length: 200 },
+    ],
+  }, {
+    name: 'unjail',
+    description: 'Let a jailed member back in with their roles',
+    default_member_permissions: String(1n << 28n),
+    dm_permission: false,
+    options: [{ type: 6, name: 'member', description: 'Who to let back in', required: true }],
+  }, {
     name: 'Prepare a PR',
     type: 3,   // a message command: right-click a message, Apps > Prepare a PR
     default_member_permissions: '0',
