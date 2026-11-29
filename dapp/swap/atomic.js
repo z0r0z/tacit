@@ -24,7 +24,7 @@
 // to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 
-const BTC_MODULE = '/trade/btc.js?cb=ff82fab6';
+const BTC_MODULE = '/trade/btc.js?cb=220ddcdb';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=8423e195';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
@@ -60,6 +60,23 @@ const BTC_BOOK = '/trade/tac/?lane=btc', WALLET_SHEET = '/#wallet';
 export function addUnits(amount, available) { const a = BigInt(amount), have = available == null ? 0n : BigInt(available); return a <= 0n || have >= a ? 0n : have > 0n ? a - have : a; }
 
 const tidy = (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+// The amount field takes a number only: digits, one point (a comma is taken as one), at most DEC decimals (what the swap reads). A paste is cleaned the same way, and read
+// as the number it means first: digits of other scripts (fullwidth, Arabic-Indic, Devanagari...) are the digits they are, and a whole value in scientific notation (what a
+// calculator or a sheet copies for a small amount: 5e-4) is that number, with whatever text is round it left out. (It was stripped of its e and sign, and 1e-3
+// became 13.)
+const asciiDigits = (v) => String(v).normalize('NFKC').replace(/\p{Nd}/gu, (ch) => {
+  if (ch >= '0' && ch <= '9') return ch;
+  const c = ch.codePointAt(0); let z = c;
+  while (z > 0 && /\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--;          // (the digits of a script run in tens from its zero)
+  return String((c - z) % 10);
+});
+export const cleanAmt = (v) => {
+  let s = asciiDigits(v).trim().replace(/[,\u066B]/g, '.');                // (a comma, or the Arabic decimal separator, is the point)
+  const sci = /(\d+\.?\d*|\.\d+)e([+-]?\d{1,3})(?!\d)/i.exec(s);        // a number in scientific notation, wherever it is in what was pasted
+  if (sci) { const n = Number(`${sci[1]}e${sci[2]}`); s = Number.isFinite(n) && n < 1e12 ? tidy(n.toFixed(DEC)) : ''; }
+  const t = s.replace(/[^\d.]/g, ''), i = t.indexOf('.');
+  return i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '').slice(0, DEC);
+};
 export const fmt = (v) => tidy(fmtUnits(v, DEC, DEC));
 // A most to show: four significant figures, rounded down (so the figure shown can always be swapped; 0.18973122 reads 0.1897)
 const mostOf = (v) => { const n = BigInt(v), cut = BigInt(Math.max(0, n.toString().length - 4)); return (n / 10n ** cut) * 10n ** cut; };
@@ -1212,7 +1229,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   function dismiss(id) { const s = dismissed(); s.add(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...s].slice(-50))); } catch { /* storage is a convenience */ } paintRecs(); }
   const setAmt = (v) => { L.amt = v; L.sticky = false; if (L.cls === 'err' && !L.busy) say(''); onState(); requote(); };
   // the field takes a number only: digits, one point (a comma is taken as one), at most DEC decimals (what the swap reads); a paste is cleaned the same way
-  const cleanAmt = (v) => { const t = String(v).replace(/,/g, '.').replace(/[^\d.]/g, ''), i = t.indexOf('.'); return i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '').slice(0, DEC); };
   host.addEventListener('input', (e) => {
     if (e.target.id !== 'a-amt') return;
     const el = e.target, v = cleanAmt(el.value);
