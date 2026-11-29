@@ -3,7 +3,7 @@
 // Fail open: any error, timeout, refusal or unreadable answer means "fine", and a message is simply not judged when the model is busy. It cannot hold up the watcher.
 //
 // makeJudge({ config, fetchImpl }) -> async judge(text, ctx) -> { label, confidence, reason, skipped? }
-//   config: { agentChatUrl, agentSecret, minConfidence (0.7), modelPerMinute (10), queueMax (20), windowMs (60000), concurrency (2), timeoutMs (20000), maxWaitMs (90000) }
+//   config: { agentChatUrl, agentSecret, minConfidence (0.7), modelPerMinute (10), queueMax (20), windowMs (60000), concurrency (2), timeoutMs (20000), maxWaitMs (90000), statusTtlMs (15000), statusTimeoutMs (3000) }
 //   ctx: { messageId, channelName, joinedDays }
 
 export const LABELS = Object.freeze(['fine', 'scam', 'manipulation', 'fud', 'harassment']);
@@ -56,12 +56,34 @@ export function makeLimiter({ perWindow = 10, windowMs = 60000, queueMax = 20, c
 }
 
 export function makeJudge({ config = {}, fetchImpl = fetch, now = Date.now } = {}) {
-  const cfg = { minConfidence: 0.7, modelPerMinute: 10, queueMax: 20, windowMs: 60000, concurrency: 2, timeoutMs: 20000, maxWaitMs: 90000, ...config };
+  const cfg = { minConfidence: 0.7, modelPerMinute: 10, queueMax: 20, windowMs: 60000, concurrency: 2, timeoutMs: 20000, maxWaitMs: 90000, statusTtlMs: 15000, statusTimeoutMs: 3000, ...config };
   const limiter = makeLimiter({ perWindow: cfg.modelPerMinute, windowMs: cfg.windowMs, queueMax: cfg.queueMax, concurrency: cfg.concurrency, maxWaitMs: cfg.maxWaitMs, now });
+  // The gateway keeps a turn that no node has picked up for twenty minutes, even after this side has given up on it, and a stale turn holds one of its few places (the pull-request runner uses the same ones)
+  // and then a node's time. So before asking, ask the gateway whether a node can take a turn right now (an agent node is online and nothing is waiting); if not, nothing is queued and the message is
+  // simply not judged. The answer is kept for statusTtlMs, and callers that arrive together share one question.
+  const statusUrl = /\/chat\/?$/.test(cfg.agentChatUrl || '') ? cfg.agentChatUrl.replace(/\/chat\/?$/, '/status') : null;
+  let status = { at: -Infinity, free: false, pending: null };
+  async function nodeFree() {
+    if (!statusUrl) return true;                                        // an address the status cannot be derived from: ask anyway
+    if (status.pending) return status.pending;
+    if (now() - status.at < cfg.statusTtlMs) return status.free;
+    status.pending = (async () => {
+      let free = false;
+      try {
+        const res = await fetchImpl(statusUrl, { headers: { authorization: `Bearer ${cfg.agentSecret}` }, signal: AbortSignal.timeout(cfg.statusTimeoutMs) });
+        if (res.ok) { const j = await res.json(); free = j?.ok === true && Number(j.nodes) >= 1 && Number(j.queued) === 0; }
+      } catch { /* the gateway cannot be reached: nothing to ask */ }
+      status = { at: now(), free, pending: null };
+      return free;
+    })();
+    return status.pending;
+  }
+
   return async function judge(text, ctx = {}) {
     if (!cfg.agentChatUrl || !cfg.agentSecret) return FINE('no model configured');
     if (!(await limiter.acquire())) return FINE('busy');
     try {
+      if (!(await nodeFree())) return FINE('no node free');
       // (any spelling of the tag that delimits the message is taken out of it: spaces inside, a missing ">", full-width brackets)
       const safe = clampText(String(text ?? '').normalize('NFKC').replace(/<\s*\/?\s*message[^>]*>?/gi, '[message]'), 800);
       const channel = String(ctx.channelName ?? '').replace(/[^a-z0-9_-]/gi, '').slice(0, 40);
