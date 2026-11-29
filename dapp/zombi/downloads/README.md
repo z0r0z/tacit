@@ -115,3 +115,4 @@ The model step is single-threaded JavaScript; the 1.10 figure is sampling noise 
 - `tests/model.test.mjs`
 - `artifacts/`: `evidence.json`, `evidence.json.sha256`, `raw/`, `bitcoin-core-verification.json`
 - `site/`: the self-contained static website (open `site/index.html` through any static file server)
+- The page's scripts and stylesheet (`assets/*.js`, `assets/style.css`) are minified esbuild bundles. The readable sources are in this tarball: `src/browser.js` (the evidence replay, `assets/lab.js`), `site-src/sim-ui.js` and `src/zombi-chain.js` (the simulator, `assets/sim.js`), `site-src/support.js` (the roll call, `assets/support.js`), `site-src/lane.js`, `site-src/page-entry.js` and `site-src/style.css`. `scripts/build-site.mjs` rebuilds them with the esbuild pinned in `package-lock.json`; `assets/evidence.js` is the exact text of `evidence.json`.

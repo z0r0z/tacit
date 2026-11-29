@@ -38,6 +38,7 @@ import { ipBucket } from './ip-bucket.js';
 import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { TAC as PRECISION_TAC, FARM, POOL } from '../../dapp/trade/farm-read.js';
 import { readPrecisionTacStake } from '../../dapp/discord/holdings.js';
+import { buildGovChain } from './gov-chain.js';
 
 const enc = (s) => new TextEncoder().encode(s);
 
@@ -102,6 +103,7 @@ export function buildGovernance(deps) {
     pinFileToIpfs, filebaseConfigured,
     CANONICAL_TAC_ASSET_ID_HEX,
     evmPool, confidentialPoolAddrFor,   // EVM-lane (cTAC) resolver — optional
+    chainLane,                          // TAC held on the Tacit chain (worker/src/gov-chain.js) — optional
   } = deps;
 
   // ---- domains / scopes (distinct from ceremony so no cross-surface replay) ----
@@ -119,6 +121,8 @@ export function buildGovernance(deps) {
   const _NULLIFIER_SPENT_SLOT = '00'.repeat(31) + '46'; // uint256(70)
   const _nullifierSpentSlot = (nul) =>
     keccak256 ? '0x' + bytesToHex(keccak256(hexToBytes(nul + _NULLIFIER_SPENT_SLOT))) : null;
+  // The Tacit-chain lane: absent unless index.js wires a chain and a Halo2 verifier (the API runs on plain Node, where the wasm loads).
+  const chain = chainLane ? buildGovChain({ tiers: GOV_TIERS, keccak256, ...chainLane }) : null;
   const GOV_CATEGORIES = ['collateral-engine', 'spec-amendment', 'parameter', 'treasury', 'general'];
   const GOV_MIN_CHOICES = 2;
   const GOV_MAX_CHOICES = 8;
@@ -523,7 +527,19 @@ export function buildGovernance(deps) {
   }
   // A vote record holds the holder's own weight and the delegators its delegate was counting; a delegator who has voted on the proposal
   // since is left out, so the same TAC is never counted twice. The weight of the result is own plus the delegators still counted.
+  function dedupeChain(records) {
+    const mine = records.filter((r) => r.kind === 'private-chain').sort((a, b) => (b.issued || 0) - (a.issued || 0) || (b.voted_at || 0) - (a.voted_at || 0));
+    if (mine.length < 2) return records;
+    const taken = new Set(), drop = new Set();
+    for (const r of mine) {
+      const nfs = r.nfs || [];
+      if (nfs.some((x) => taken.has(x))) { drop.add(r); continue; }
+      for (const x of nfs) taken.add(x);
+    }
+    return drop.size ? records.filter((r) => !drop.has(r)) : records;
+  }
   function effectiveVotes(records) {
+    records = dedupeChain(records);
     const voted = new Set(records.filter((r) => r.kind === 'public').map((r) => String(r.voter || '').toLowerCase()));
     return records.map((r) => {
       if (!r.delegators || !r.delegators.length) return r;
@@ -534,10 +550,12 @@ export function buildGovernance(deps) {
   }
 
   // ---- tally / proposal lifecycle helpers -----------------------------------
-  function emptyTally(n) { return { totals: new Array(n).fill('0'), voters: 0, total_weight: '0', public_voters: 0, private_voters: 0, delegated_weight: '0' }; }
+  function emptyTally(n) { return { totals: new Array(n).fill('0'), voters: 0, total_weight: '0', public_voters: 0, private_voters: 0, chain_voters: 0, delegated_weight: '0' }; }
   function statusOf(p) { return p.finalized ? 'closed' : (nowS() >= p.voting_ends_at ? 'ended' : 'active'); }
 
-  function proposalPublicView(p, includeVotes, votes) {
+  // a chain vote's proofs stay in the stored record (and the pinned result); the live list shows how many
+  const slimVote = (v) => { if (v.kind !== 'private-chain' || !v.proofs) return v; const { proofs, ...rest } = v; return { ...rest, proofs_n: proofs.length }; };
+  function proposalPublicView(p, includeVotes, votes, env = null) {
     const v = {
       id: p.id, network: p.network, schema: p.schema,
       title: p.title, body: p.body, choices: p.choices, category: p.category,
@@ -550,8 +568,9 @@ export function buildGovernance(deps) {
       tally: p.tally, status: statusOf(p),
       finalized: !!p.finalized, result: p.result || null, result_cid: p.result_cid || null,
       execution: p.execution || null,
+      chain_vote: !!(chain && env && chain.enabled(env, p.network)),
     };
-    if (includeVotes) v.votes = votes || [];
+    if (includeVotes) v.votes = (votes || []).map(slimVote);
     return v;
   }
 
@@ -574,7 +593,7 @@ export function buildGovernance(deps) {
   // ====================== route handlers ======================================
   async function listProposals(env, network, url, cors) {
     const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
-    const out = (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false));
+    const out = (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env));
     out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     const status = url.searchParams.get('status');
     const filtered = status ? out.filter((p) => p.status === status) : out;
@@ -591,7 +610,7 @@ export function buildGovernance(deps) {
       votes = effectiveVotes(await getAll(env.REGISTRY_KV, vl.keys));
       votes.sort((a, b) => (b.voted_at || 0) - (a.voted_at || 0));
     }
-    return jsonResponse({ proposal: proposalPublicView(p, votes !== null, votes) }, 200, cors);
+    return jsonResponse({ proposal: proposalPublicView(p, votes !== null, votes, env) }, 200, cors);
   }
 
   async function createProposal(req, env, network, cors) {
@@ -710,7 +729,7 @@ export function buildGovernance(deps) {
     };
     await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(record));
     await env.UPLOAD_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
-    return jsonResponse({ ok: true, id: idHex, cid: pinned.cid, proposal: proposalPublicView(record, false) }, 200, cors);
+    return jsonResponse({ ok: true, id: idHex, cid: pinned.cid, proposal: proposalPublicView(record, false, null, env) }, 200, cors);
   }
 
   async function castVote(req, env, network, idHex, cors) {
@@ -724,11 +743,19 @@ export function buildGovernance(deps) {
     try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
     const choice = body.choice | 0;
     if (choice < 0 || choice >= p.choices.length) return jsonResponse({ error: 'choice out of range' }, 400, cors);
-    const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : 'private');
+    const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : (body.kind === 'private-chain' ? 'private-chain' : 'private'));
 
-    let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null;
+    let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, ballot = null;
 
-    if (kind === 'private-eth') {
+    if (kind === 'private-chain') {
+      if (!chain) return jsonResponse({ error: 'chain voting is not enabled here' }, 501, cors);
+      const v = await chain.verifyBallot(env, network, p, idHex, { ...body, choice });
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
+      ballot = v;
+      voterId = chain.voterLabel(v.nfs);
+      voterKey = 'chain-' + bytesToHex(sha256(enc(v.nfs[0]))).slice(0, 32);
+      weight = v.weight; tier = v.tier;
+    } else if (kind === 'private-eth') {
       const envelopeHex = String(body.weight_envelope || '').toLowerCase();
       if (!/^[0-9a-f]+$/.test(envelopeHex)) return jsonResponse({ error: 'weight_envelope (hex) required' }, 400, cors);
       let envBytes;
@@ -781,13 +808,31 @@ export function buildGovernance(deps) {
 
     // The weight checks above can run past the deadline; a vote is stored only while the window is open.
     if (nowS() >= p.voting_ends_at) return jsonResponse({ error: 'voting window has ended' }, 409, cors);
-    const existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
+    let existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
+    const replaced = [];
+    if (ballot) {
+      // a ballot replaces the earlier ones it shares a note with, and only when its signed time is newer: an old one posted again cannot undo it
+      const keys = await listAllKeys(env.REGISTRY_KV, vKey(network, idHex, 'chain-'), 500);
+      const mine = new Set(ballot.nfs);
+      for (const rec of await Promise.all(keys.map(async (k) => ({ k: k.name, r: await env.REGISTRY_KV.get(k.name, 'json') })))) {
+        if (!rec.r || !(rec.r.nfs || []).some((x) => mine.has(x))) continue;
+        const same = rec.r.choice === choice && rec.r.issued === body.issued && JSON.stringify(rec.r.nfs) === JSON.stringify(ballot.nfs);
+        if (same) return jsonResponse({ ok: true, unchanged: true, weight: String(rec.r.weight), tier: rec.r.tier, revote: false, tally: p.tally, chain: { proofs: (rec.r.proofs || []).length, notes: rec.r.nfs.length } }, 200, cors);
+        if ((rec.r.issued || 0) >= body.issued) return jsonResponse({ error: 'a newer vote from these notes is recorded' }, 409, cors);
+        replaced.push(rec.k);
+        existing = existing || rec.r;
+      }
+    }
     const record = {
       proposal_id: idHex, network, kind, choice, weight: weight.toString(),
       tier: tier !== null ? tier.toString() : null, voter: voterId, outpoints,
       voted_at: nowS(), revote: !!existing,
     };
     if (delegators && delegators.length) record.delegators = delegators;
+    if (ballot) {
+      Object.assign(record, { nfs: ballot.nfs, issued: body.issued, proofs: ballot.proofs });
+      for (const k of replaced) if (k !== vKey(network, idHex, voterKey)) await env.REGISTRY_KV.delete(k);
+    }
     await env.REGISTRY_KV.put(vKey(network, idHex, voterKey), JSON.stringify(record));
 
     // running tally — recompute from the live vote set (authoritative, immune
@@ -801,6 +846,7 @@ export function buildGovernance(deps) {
     const mine = votes.find((v) => v.voter === voterId && v.kind === record.kind);
     const counted = mine ? big(mine.weight) : weight;
     const extra = mine && mine.delegators ? { own_weight: weight.toString(), delegated_weight: mine.delegated_weight, delegators: mine.delegators.length } : {};
+    if (ballot) extra.chain = { proofs: ballot.proofs.length, notes: ballot.nfs.length };
     return jsonResponse({ ok: true, weight: counted.toString(), tier: tier !== null ? tier.toString() : null, revote: !!existing, tally, ...extra }, 200, cors);
   }
 
@@ -808,7 +854,7 @@ export function buildGovernance(deps) {
   async function tallyOf(env, network, idHex, nChoices) {
     const t = emptyTally(nChoices);
     const totals = new Array(nChoices).fill(0n);
-    let total = 0n, pub = 0, priv = 0, voters = 0, deleg = 0n;
+    let total = 0n, pub = 0, priv = 0, chn = 0, voters = 0, deleg = 0n;
     const keys = await listAllKeys(env.REGISTRY_KV, vPrefix(network, idHex), GOV_MAX_VOTES_SNAPSHOT);
     const votes = effectiveVotes(await getAll(env.REGISTRY_KV, keys));
     for (const rec of votes) {
@@ -817,11 +863,11 @@ export function buildGovernance(deps) {
       if (ci < 0 || ci >= nChoices) continue;
       totals[ci] += w; total += w; voters += 1;
       if (rec.delegated_weight) deleg += big(rec.delegated_weight);
-      if (rec.kind === 'public') pub += 1; else priv += 1;
+      if (rec.kind === 'public') pub += 1; else if (rec.kind === 'private-chain') chn += 1; else priv += 1;
     }
     t.totals = totals.map((x) => x.toString());
     t.total_weight = total.toString();
-    t.voters = voters; t.public_voters = pub; t.private_voters = priv; t.delegated_weight = deleg.toString();
+    t.voters = voters; t.public_voters = pub; t.private_voters = priv; t.chain_voters = chn; t.delegated_weight = deleg.toString();
     return { tally: t, votes };
   }
   const recomputeTally = async (env, network, idHex, nChoices) => (await tallyOf(env, network, idHex, nChoices)).tally;
@@ -905,6 +951,23 @@ export function buildGovernance(deps) {
     p.execution = { tx_hash: txHash, block: parseInt(receipt.blockNumber, 16), timestamp: ts, recorded_at: nowS() };
     await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(p));
     return jsonResponse({ ok: true, execution: p.execution }, 200, cors);
+  }
+
+  // GET /governance/proposal/:id/chain: the Tacit chain as it stood at the proposal's Ethereum snapshot (what a holder proves against)
+  async function getChain(env, network, idHex, cors) {
+    if (!chain) return jsonResponse({ error: 'chain voting is not enabled here' }, 501, cors);
+    const p = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
+    if (!p) return jsonResponse({ error: 'proposal not found' }, 404, cors);
+    const r = await chain.snapshotFor(env, network, p);
+    if (!r.ok) return jsonResponse({ error: r.reason, ...(r.preparing ? { preparing: true, retry_after: r.retry_after } : {}) }, r.status || 502, cors);
+    return jsonResponse({ ok: true, snapshot: r.snapshot, tiers: GOV_TIERS.map(String) }, 200, cors);
+  }
+  // the cron tick: keep the chain index current and the open proposals' snapshots built, so a first vote does not wait for either
+  async function chainWarm(env, network = 'mainnet') {
+    if (!chain || !chain.enabled(env, network)) return;
+    await chain.advance(env, network, { budgetMs: 90_000 });
+    const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
+    for (const p of await getAll(env.REGISTRY_KV, list.keys)) if (!p.finalized && nowS() < p.voting_ends_at && Number.isInteger(p.eth_snapshot_block)) await chain.snapshotFor(env, network, p);
   }
 
   // ---- delegation routes -------------------------------------------------------
@@ -994,6 +1057,8 @@ export function buildGovernance(deps) {
     if (m && req.method === 'GET') return getProposal(env, network, m[1], url, cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/vote$/);
     if (m && req.method === 'POST') return castVote(req, env, network, m[1], cors);
+    m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/chain$/);
+    if (m && req.method === 'GET') return getChain(env, network, m[1], cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/finalize$/);
     if (m && req.method === 'POST') return finalize(env, network, m[1], cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/execution$/);
@@ -1001,5 +1066,5 @@ export function buildGovernance(deps) {
     return null;   // not a governance route — let index.js fall through
   }
 
-  return { handle, publicTacHolder, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
+  return { handle, publicTacHolder, chainWarm, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
 }

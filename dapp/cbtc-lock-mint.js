@@ -19,6 +19,7 @@ const SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036414
 // its own timeout so one unresponsive host can't stall every attempt.
 function makeEsplora(bases = [
   'https://mempool.space/api',
+  'https://tacit-node-gw.onrender.com/btc/api',
   'https://blockstream.info/api',
   'https://mempool.emzy.de/api',
   'https://mempool.bitaroo.net/api',

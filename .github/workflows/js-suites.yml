@@ -25,18 +25,22 @@ on:
     paths:
       - 'worker/**'
       - 'worker-relay/**'
+      - 'discord-watch/**'
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
+      - 'tools/commit-feed.mjs'
       - '.github/workflows/js-suites.yml'
   pull_request:
     branches: [main]
     paths:
       - 'worker/**'
       - 'worker-relay/**'
+      - 'discord-watch/**'
       - 'tests/**'
       - 'tools/run-js-suites.mjs'
       - 'tools/noweb.cjs'
+      - 'tools/commit-feed.mjs'
       - '.github/workflows/js-suites.yml'
   workflow_dispatch:
 

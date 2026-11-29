@@ -8,7 +8,8 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
-import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
+import { decide, recentFiles, validTarget, decideReview, validGap } from './pr-agent.mjs';
+import { checkPatch } from './gates.mjs';
 import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
@@ -34,18 +35,19 @@ const NEWTEST_WEAK = "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0
 // the scripted model + the endpoints around it: /agent/chat (a script of tool calls), /agent/status, and /pr-agent/report (collects what is posted)
 let script = [], nodes = 1; const requests = [], reports = [];
 const outcomes = [];   // what the runner told the gateway about how attempts ended (POST /agent/outcome)
-let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
+let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0, noNode = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
 const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
   const json = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url === '/agent/status') return json({ ok: true, nodes, queued: 0, models: ['qwen3.6-35b-a3b'] });
   if (req.url === '/agent/outcome') { outcomes.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true, credited: 0 }); }
   if (req.url === '/pr-agent/report') { reports.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true }); }
   if (req.url === '/agent/chat' && (flaky > 0 || okCalls >= failAfter)) { if (flaky > 0) flaky--; res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><head><title>502</title></head><body>bad gateway</body></html>'); }
+  if (req.url === '/agent/chat' && noNode > 0) { noNode--; res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no node could answer' })); }   // nobody can take a turn right now
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
     if (step.text !== undefined) return json({ choices: [{ message: { role: 'assistant', content: step.text } }], usage: { prompt_tokens: 500, completion_tokens: 20 }, swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4' } });
-    return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
+    return json({ choices: [{ message: { role: 'assistant', content: step.say ?? '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: step.raw !== undefined ? step.raw : JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
       swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4', miner: '0x' + 'ab'.repeat(20) } }); }
   json({ error: 'nope' }, 404); }); }).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
@@ -68,7 +70,7 @@ try {
   { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('run_test', { file: 'tests/add-new.test.mjs' }), call('finish', { summary: 'add returns the sum of its arguments' })];
     const r = await cli(root, req(), ['--dry-run', '--deliver', 'both']);
     check('a good fix with a test that fails before and passes after becomes a PR', r.result?.status === 'pr' && r.result.gates.every((g) => g.ok), JSON.stringify(r.result?.gates));
-    check('every gate is named and passed', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests pass', 'related tests still pass', 'new tests fail without the fix', 'build'].every((n) => gate(r, n)?.ok));
+    check('every gate is named and passed', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests are named so that CI runs them', 'new tests pass', 'related tests still pass', 'new tests fail without the fix', 'build'].every((n) => gate(r, n)?.ok));
     check('the patch holds the fix and the new test', /a \+ b/.test(readFileSync(path.join(r.out, 'patch.diff'), 'utf8')) && r.result.files.includes('tests/add-new.test.mjs') && r.result.files.includes('src/add.mjs'));
     check('the related existing test was found and run', /^1 run/.test(gate(r, 'related tests still pass').note), gate(r, 'related tests still pass').note);
     check('the result says which model and size of node answered', r.result.node?.model === 'qwen3.6-35b-a3b-q4' && r.result.node?.tier === 'big');
@@ -192,9 +194,41 @@ try {
     const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' });
     check('a 500 "Failed to parse tool call arguments" is retried and the run still ends as a PR', r.result?.status === 'pr' && r.result.finish === 'finish', JSON.stringify({ s: r.result?.status, f: r.result?.finish, note: r.result?.note }));
     check('the retry used a different seed from the one that failed (the same one would fail the same way)', badSeeds.length === 1 && goodSeeds[0] !== badSeeds[0], `failed seed ${badSeeds[0]}, retried with ${goodSeeds[0]}`); }
-  { const root = mkRepo(); okCalls = 0; badJson = 50; script = [];   // it never writes valid JSON: three more draws, then an error in plain words
+  { const root = mkRepo(); okCalls = 0; badJson = 50; script = [];   // it never writes valid JSON: three more draws, then (up to three times) a message that the call was too long, then an error in plain words
     const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); badJson = 0;
-    check('a model that never writes valid tool-call JSON ends the run as an error after three more tries, not forever', r.result?.status === 'error' && /parse tool call/i.test(r.result.summary || ''), r.result?.summary?.slice(0, 80)); }
+    check('a model that never writes valid tool-call JSON still ends the run as an error, after being told three times that its call was too long: not forever', r.result?.status === 'error' && r.result.finish === 'error' && r.result.cutOff === 3 && /parse tool call/i.test(r.result.summary || ''), JSON.stringify({ s: r.result?.status, cutOff: r.result?.cutOff, sum: r.result?.summary?.slice(0, 60) }));
+    check('and the reason it stopped is kept in the result, not thrown away', /parse tool call/i.test(r.result?.error || ''), r.result?.error); }
+  // a call too long for one turn: the endpoint cannot read it (four draws, all cut off). The run used to die there with every turn so far lost; now the model is told, and goes on
+  { const root = mkRepo(); okCalls = 0; failAfter = Infinity; flaky = 0; badJson = 4; requests.length = 0;
+    script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const told = requests[0]?.body.messages.at(-1);
+    check('a call the endpoint could not read after every draw does not end the run: it is told to make smaller calls, and the run goes on to a PR', r.result?.status === 'pr' && r.result.finish === 'finish' && r.result.cutOff === 1, JSON.stringify({ s: r.result?.status, f: r.result?.finish, cutOff: r.result?.cutOff }));
+    check('what it is told says the call was cut off, and how to write the long thing in pieces', told?.role === 'user' && /too long and was cut off/.test(told.content) && /under about 40 lines/.test(told.content) && /first check/.test(told.content), told?.content?.slice(0, 80)); }
+  // the other way a cut-off call arrives: the endpoint hands over arguments that stop mid-string. The engine's own parse fails; the model was shown a bare "Unterminated string" and wrote the same call again
+  { const root = mkRepo(); okCalls = 0; badJson = 0; requests.length = 0;
+    script = [{ name: 'replace', raw: '{"path":"src/add.mjs","old":"a - b","new":"a + b' }, ...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run']); const toolMsg = requests[1]?.body.messages.at(-1);
+    check('a tool call whose arguments stop mid-string is answered with what happened and what to do, is counted, and the run still ends as a PR', r.result?.status === 'pr' && r.result.badCalls === 1 && toolMsg?.role === 'tool' && /cut off by the length limit/.test(toolMsg.content) && /smaller pieces/.test(toolMsg.content), JSON.stringify({ s: r.result?.status, bad: r.result?.badCalls, msg: toolMsg?.content?.slice(0, 120) })); }
+  // tests have their own size budget: a test that proves a one-line fix is often longer than the fix
+  { const lines = (n) => Array.from({ length: n }, (_, i) => `// check ${i}`).join('\n') + '\n';
+    { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE + lines(200) }), call('finish', { summary: 'add returns the sum' })];
+      const r = await cli(root, req(), ['--dry-run']);
+      check('a 200-line test beside a one-line fix is not "too big": the code and the tests are counted apart', r.result?.status === 'pr' && gate(r, 'small')?.ok === true && /tests: 1 file\(s\), 203 lines/.test(gate(r, 'small').note) && /2 changed lines/.test(gate(r, 'small').note), gate(r, 'small')?.note); }
+    { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE + lines(400) }), call('finish', { summary: 'add returns the sum' })];
+      const r = await cli(root, req(), ['--dry-run']);
+      check('but a 400-line test is still too big, and the gate says which budget it broke', r.result?.status === 'suggestion' && gate(r, 'small')?.ok === false && /tests: 1 file\(s\), 403 lines \(limits 3 \/ 300\)/.test(gate(r, 'small').note), gate(r, 'small')?.note); } }
+  // a new test must be named so that CI runs it: create_file refuses any other name, and the gate stops one that got in some other way
+  { const root = mkRepo(); script = [call('create_file', { path: 'tests/add-new.js', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'x' })];
+    const r = await cli(root, req(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+    check('create_file refuses a test name CI would never run, and says what to name it', /named like tests\/<topic>\.test\.mjs/.test(tr[0] || '') && !existsSync(path.join(root, 'tests/add-new.js')), tr[0]?.slice(0, 120)); }
+  { const root = mkRepo(); W(root, 'tests/orphan.js', NEWTEST_FAILS_BEFORE); W(root, 'src/add.mjs', 'export const add = (a, b) => a + b;\n');
+    const g = checkPatch({ repo: root, noweb: undefined, limits: {} }).gates.find((x) => x.gate === 'new tests are named so that CI runs them');
+    check('and the gate stops a new test file named some other way: it passes here and would never run in CI', g?.ok === false && /would never run in CI/.test(g.note), g?.note);
+    const root2 = mkRepo(); W(root2, 'tests/fine.test.mjs', NEWTEST_FAILS_BEFORE); W(root2, 'src/add.mjs', 'export const add = (a, b) => a + b;\n');
+    const g2 = checkPatch({ repo: root2, noweb: undefined, limits: {} }).gates.find((x) => x.gate === 'new tests are named so that CI runs them');
+    check('while one named *.test.mjs is fine', g2?.ok === true && /named \*\.test\.mjs/.test(g2.note), g2?.note); }
+  check('the prompt tells the model to keep calls small, to name the test so CI runs it, to keep it short and reuse an existing test\'s helpers, and to read the return shape first',
+    /Keep every tool call small/.test(SYSTEM) && /tests\/<topic>\.test\.mjs so that CI runs it/.test(SYSTEM) && /about 60 lines/.test(SYSTEM) && /reusing the way it builds its fake inputs/.test(SYSTEM) && /exactly what shape it returns/.test(SYSTEM));
   check('the prompt says what a real test must do: import the real code, not copy its logic', /import the real module and call the real code/.test(SYSTEM));
   check('it asks for a test on every behavior change, an extracted function when the code cannot be imported, the awkward inputs, and an honest SUGGEST when no real test is possible',
     /Every change to behavior needs a test/.test(SYSTEM) && /move just that logic into a small exported function/.test(SYSTEM) && /not a number, negative, very large/.test(SYSTEM) && /call finish with "SUGGEST: "/.test(SYSTEM));
@@ -325,5 +359,71 @@ try {
     const b = await cli(root, { id: 'v-bad2', kind: 'review', target: { type: 'pr', value: 'x' } }, ['--deliver', 'none']);
     const c = await cli(root, { id: 'v-bad3', kind: 'review' }, ['--deliver', 'none']);
     check('a review with a protected path, a bad number or no target is refused at the start (exit 2), before any model call', a.code === 2 && b.code === 2 && c.code === 2 && requests.length === q0); }
+
+  // ---- a test-gap task: a one-line bug is planted, the test the model writes must pass on the real code and FAIL with that bug, and nothing else may change
+  const NOWEB = path.join(HERE, '..', 'noweb.cjs'), GAP_FILE = 'tools/range.mjs', GAP_OLD = 'export const inRange = (n) => n >= 0 && n <= 10;';
+  const mkGapRepo = (file = GAP_FILE, src = GAP_OLD + '\n', testName = 'range-basic', testSrc = "import { inRange } from '../tools/range.mjs';\nif (!inRange(5) || inRange(-5)) { console.error('basic'); process.exit(1); }\nconsole.log('ok');\n") => {
+    const root = mkdtempSync(path.join(tmp, 'gap-')); sh(root, 'init', '-q', '-b', 'main'); sh(root, 'config', 'user.name', 't'); sh(root, 'config', 'user.email', 't@t');
+    W(root, file, src); W(root, 'tests/' + testName + '.test.mjs', testSrc); sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'base'); return root; };
+  const GAP = { file: GAP_FILE, line: 1, op: 'cmp-bound', old: GAP_OLD, new: GAP_OLD.replace('n >= 0', 'n > 0'), tests: ['tests/range-basic.test.mjs'] };
+  const gapTask = () => ({ id: 'g-' + Math.random().toString(36).slice(2, 8), kind: 'testgap', gap: GAP, source: { via: 'autonomous pass' } });
+  const KILLS = "import { inRange } from '../tools/range.mjs';\nconst bad = [[0, true], [10, true], [11, false], [-1, false]].filter(([n, want]) => inRange(n) !== want);\nif (bad.length) { console.error('wrong: ' + JSON.stringify(bad)); process.exit(1); }\nconsole.log('ok');\n";
+  const SAME = "import { inRange } from '../tools/range.mjs';\nif (!inRange(5) || inRange(-5)) process.exit(1);\nconsole.log('ok');\n";
+  function cliAuto(root, flagName, extra = []) {
+    const out = path.join(root, '..', 'out-' + path.basename(root)); mkdirSync(out, { recursive: true });
+    return new Promise((resolve) => { const p = spawn(process.execPath, [CLI, flagName, '--repo', root, '--out', out, '--chat-url', BASE + '/agent/chat', '--token-env', 'TEST_AGENT_SECRET', '--turns', '20', ...extra], { env: { ...process.env, TEST_AGENT_SECRET: 'secret-for-the-test' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let so = '', se = ''; p.stdout.on('data', (d) => (so += d)); p.stderr.on('data', (d) => (se += d));
+      p.on('close', (code) => { let result = null; try { result = JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')); } catch {} resolve({ code, so, se, out, result }); }); });
+  }
+  { const root = mkGapRepo(); script = [call('read_file', { path: GAP_FILE }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('run_test', { file: 'tests/range-edge.test.mjs' }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cli(root, gapTask(), ['--dry-run', '--deliver', 'both']);
+    check('a test that passes on the real code and fails with the planted bug becomes a PR, and the change is that test alone', r.result?.status === 'pr' && r.result.files.join() === 'tests/range-edge.test.mjs' && r.result.gates.every((g) => g.ok), JSON.stringify(r.result?.gates));
+    check('the gates are the test-gap ones, by name (and not the fix ones)', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests are named so that CI runs them', 'only tests changed', 'new tests pass', 'new test fails with the planted bug'].every((n) => gate(r, n)?.ok) && !gate(r, 'new tests fail without the fix'));
+    check('the planted bug is not left in the file', readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n' && sh(root, 'status', '--porcelain').stdout.trim() === '');
+    const body = readFileSync(path.join(r.out, 'pr-body.md'), 'utf8');
+    check('the PR text says what was planted and that this adds the missing test, and the Discord report goes out as a touch-up (a kind the API knows)', /planted a one-line bug at tools\/range\.mjs:1/.test(body) && /adds the test that was missing/.test(body) && JSON.parse(readFileSync(path.join(r.out, 'report.json'), 'utf8')).kind === 'touchup');
+    const u = requests.at(-1).body.messages[1].content;
+    check('the model was given the task: the line, the change, a test to copy, and the rule that nothing else changes', /test-writing task/.test(u) && u.includes('n > 0') && /range-basic\.test\.mjs/.test(u) && /Nothing else may be changed/.test(u) && /inputs/.test(u)); }
+  { const root = mkGapRepo(); script = [call('create_file', { path: 'tests/range-same.test.mjs', content: SAME }), call('finish', { summary: 'another inRange test' })];
+    const r = await cli(root, gapTask(), ['--dry-run']);
+    check('a test that still passes with the planted bug is caught: a suggestion, not a PR', r.result?.status === 'suggestion' && gate(r, 'new test fails with the planted bug')?.ok === false && /still passes with the bug/.test(gate(r, 'new test fails with the planted bug').note) && r.result.weakTest === true, gate(r, 'new test fails with the planted bug')?.note); }
+  { const root = mkGapRepo(); script = [call('replace', { path: GAP_FILE, old: 'n >= 0', new: 'n >= 1' }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('finish', { summary: 'cover the edges' })];
+    const r = await cli(root, gapTask(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+    check('a test-gap task cannot change the code under test: the edit is refused, and the test alone still makes the PR', /only adds a test/.test(tr[0] || '') && r.result?.status === 'pr' && readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n', tr[0]?.slice(0, 100)); }
+  { const root = mkGapRepo(); W(root, GAP_FILE, GAP_OLD.replace('n >= 0', 'n >= 1') + '\n'); W(root, 'tests/range-edge.test.mjs', KILLS);
+    const g = checkPatch({ repo: root, noweb: NOWEB, limits: {}, mutant: GAP }).gates;
+    check('the gate refuses a change to the code under test even if something got it past the tool', g.find((x) => x.gate === 'only tests changed')?.ok === false && g.find((x) => x.gate === 'new test fails with the planted bug')?.ok === false, JSON.stringify(g.map((x) => x.gate + ':' + x.ok))); }
+  { const root = mkGapRepo(); script = [call('finish', { summary: 'NOTHING: equivalent change, n is never 0 here' })];
+    const r = await cli(root, gapTask(), ['--dry-run']);
+    check('"NOTHING: equivalent change" is an outcome like any other, not an error', r.result?.status === 'nothing'); }
+  { const root = mkGapRepo(); const a = await cli(root, { id: 'g-bad1', kind: 'testgap' }, ['--dry-run']), b = await cli(root, { id: 'g-bad2', kind: 'testgap', gap: { ...GAP, file: '../etc/passwd' } }, ['--dry-run']), c = await cli(root, { id: 'g-bad3', kind: 'testgap', gap: { ...GAP, new: GAP.old } }, ['--dry-run']);
+    check('a test-gap task with no gap, a path outside the repository, or a "bug" that changes nothing is refused at the start (exit 2)', a.code === 2 && b.code === 2 && c.code === 2); }
+  check('validGap takes one line of a repository file and another line for it, and nothing else', validGap(GAP) && !validGap(null) && !validGap({ ...GAP, file: 'a/../b.mjs' }) && !validGap({ ...GAP, file: '/etc/passwd' }) && !validGap({ ...GAP, file: '.env' }) && !validGap({ ...GAP, line: 0 }) && !validGap({ ...GAP, line: 1.5 }) && !validGap({ ...GAP, new: GAP.old }) && !validGap({ ...GAP, old: 'x'.repeat(700) }));
+  { const root = mkGapRepo(); script = [call('read_file', { path: GAP_FILE }), call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('run_test', { file: 'tests/range-edge.test.mjs' }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('the autonomous pass finds the gap itself (a bug planted in the lines changed lately that the existing test passes with), asks for the test, and the result is a PR', r.result?.status === 'pr' && r.result.kind === 'testgap' && r.result.gap?.file === GAP_FILE && r.result.files.join() === 'tests/range-edge.test.mjs', JSON.stringify({ s: r.result?.status, k: r.result?.kind, gap: r.result?.gap, se: r.se.slice(-300) }));
+    check('and the file it planted bugs in is exactly as it was', readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n'); }
+  { const root = mkGapRepo('tools/neg.mjs', 'export const neg = (n) => n < 0;\n', 'neg', "import { neg } from '../tools/neg.mjs';\nif (neg(-1) !== true || neg(0) !== false || neg(1) !== false) process.exit(1);\nconsole.log('ok');\n"); script = [call('finish', { summary: 'NOTHING: nothing obvious' })]; const q0 = requests.length;
+    const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('when the tests notice every bug planted, the pass falls back to the touch-up pass (one model turn, and its result is a touch-up)', r.result?.kind === 'touchup' && r.result.status === 'nothing' && requests.length === q0 + 1, JSON.stringify({ k: r.result?.kind, s: r.result?.status, q: requests.length - q0, se: r.se.slice(-200) })); }
+  { const root = mkRepo(); const q0 = requests.length; const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('with no gap and nothing changed lately in the places an autonomous pass looks, it says so and asks the model nothing', r.result?.status === 'nothing' && /no test gap and no recently changed files/.test(r.result.summary || '') && requests.length === q0, r.result?.summary); }
+  // ---- what the first real test-gap run taught: patience for a missing node, no long commentary, a short history
+  { const root = mkRepo(); okCalls = 0; failAfter = Infinity; flaky = 0; badJson = 0; noNode = 6; requests.length = 0;
+    script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const left = noNode; noNode = 0;
+    check('"no node could answer" is waited out, more than the three quick tries a bad call gets: the run still ends as a PR', r.result?.status === 'pr' && r.result.finish === 'finish' && left === 0, JSON.stringify({ s: r.result?.status, f: r.result?.finish, err: r.result?.error, left })); }
+  { const root = mkRepo(); okCalls = 0; noNode = 50; script = [];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const left = noNode; noNode = 0;
+    check('and when no node ever comes the run ends as an error after ten waits (eleven asks), saying why, and does not wait for ever', r.result?.status === 'error' && /no node could answer/.test(r.result.error || '') && 50 - left === 11, JSON.stringify({ s: r.result?.status, asks: 50 - left })); }
+  { const root = mkRepo(); okCalls = 0; noNode = 0; requests.length = 0; script = [{ ...call('read_file', { path: 'src/add.mjs' }), say: 'thinking aloud '.repeat(300) }, call('finish', { summary: 'NOTHING: nothing to change' })];
+    await cli(root, req(), ['--dry-run']); const asst = (requests[1]?.body.messages || []).find((m) => m.role === 'assistant' && m.tool_calls);
+    check('what the model said before a call is kept short in the history it is shown again (4,500 characters came back as under 800)', !!asst && asst.content.length < 800 && /more characters cut/.test(asst.content), asst?.content?.length); }
+  check('the prompts tell the model not to explain between calls: that text used up the turn and cut the call off', /Do not explain or think aloud between calls/.test(SYSTEM) && /Do not explain between calls/.test(REVIEW_SYSTEM_INLINE) && /do not explain between calls/.test(REVIEW_SYSTEM));
+  // a model that makes the same call over and over (one run made the same run_test call 33 times and spent every turn): warned at the third repeat, stopped at the sixth
+  { const root = mkRepo(); okCalls = 0; noNode = 0; requests.length = 0; script = Array.from({ length: 14 }, () => call('read_file', { path: 'src/add.mjs' }));
+    const r = await cli(root, req(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+    check('a model that repeats the same call is warned at the third repeat and stopped at the sixth, instead of being left to spend every turn', r.result?.finish === 'stuck' && r.result.status === 'nothing' && r.result.turns === 7 && /same call 3 times in a row/.test(tr) && !/same call 4 times/.test(tr) && /Your next call must be an edit/.test(tr), JSON.stringify({ f: r.result?.finish, s: r.result?.status, t: r.result?.turns })); }
+  check('a run that was stopped for repeating itself, with nothing edited, is "nothing" and says why; with an edit the gates still judge it', decide({ finish: 'stuck', summary: '' }, null).status === 'nothing' && /repeating/.test(decide({ finish: 'stuck', summary: '' }, null).note));
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

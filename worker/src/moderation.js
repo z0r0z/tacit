@@ -343,9 +343,10 @@ export async function handleWatchFlag(env, body, fetchImpl = fetch) {
   // say, is removed like any other
   const wantsAuto = flag.action === 'delete' && env.MOD_WATCH_AUTODELETE === '1' && flag.reasons.every((r) => r.source === 'rule') && flag.reasons.some((r) => AUTO_RULES.has(r.id));
   const earlier = await kv.get(kAuthor);   // the nonce of the notice made for this person and rule a few minutes ago, if any
+  let earlierRec = null; if (earlier) { try { const raw = await kv.get(`mod:f:${earlier}`); if (raw) earlierRec = JSON.parse(raw); } catch {} }
   if (earlier && !wantsAuto) {
     // the same offence again (the same text in another channel): one notice. Its record learns the extra message, so Remove takes them all down.
-    try { const raw = await kv.get(`mod:f:${earlier}`); if (raw) { const rec = JSON.parse(raw); if (rec.kind === 'flag' && (rec.extra || []).length < 10) { rec.extra = [...(rec.extra || []), { channel: flag.channel, message: flag.message }]; await kv.put(`mod:f:${earlier}`, JSON.stringify(rec), { expirationTtl: 3 * 86400 }); } } } catch {}
+    try { if (earlierRec) { const rec = earlierRec; if (rec.kind === 'flag' && (rec.extra || []).length < 10) { rec.extra = [...(rec.extra || []), { channel: flag.channel, message: flag.message }]; await kv.put(`mod:f:${earlier}`, JSON.stringify(rec), { expirationTtl: 3 * 86400 }); } } } catch {}
     return { status: 200, body: { ok: true, handled: 'duplicate' } };
   }
   const urgent = flag.severity === 'high' || flag.action === 'delete', minute = Math.floor(Date.now() / 60000), kRate = `mod:fr:${urgent ? 'u' : 'n'}:${minute}`, n = Number(await kv.get(kRate)) || 0;
@@ -353,7 +354,7 @@ export async function handleWatchFlag(env, body, fetchImpl = fetch) {
   await kv.put(kRate, String(n + 1), { expirationTtl: 120 });
   watching.add(lock); await kv.put(kMsg, 'pending', { expirationTtl: 120 });
   try {
-    const out = await processFlag(env, flag, { wantsAuto, copyOnly: !!earlier && wantsAuto, ruleKey }, fetchImpl);
+    const out = await processFlag(env, flag, { wantsAuto, copyOnly: wantsAuto && earlierRec?.kind === 'auto', ruleKey }, fetchImpl);
     if (out.status === 200) { await kv.put(kMsg, '1', { expirationTtl: 86400 }); if (out.nonce) await kv.put(kAuthor, out.nonce, { expirationTtl: 300 }); } else await kv.delete(kMsg);   // a failure is not remembered, so the watcher's retry is not lost
     return { status: out.status, body: out.body };
   } catch (e) { await kv.delete(kMsg); console.error('watch report failed:', e?.message); return { status: 502, body: { ok: false, error: 'could not handle the report' } }; }
@@ -403,7 +404,9 @@ async function processFlag(env, flag, { wantsAuto, copyOnly }, fetchImpl) {
   if (copyOnly) { for (const r of flag.reasons) await bump(env, r.id, 'removed'); return { status: 200, body: { ok: true, handled: 'removed' } }; }   // another copy of what was just removed: taken down, but no second DM, strike or log
   let told = false;
   if (!gone) { const dm = await discord(env, 'POST', '/users/@me/channels', { body: { recipient_id: flag.author.id } }, fetchImpl); if (dm.ok && dm.json.id) told = (await discord(env, 'POST', `/channels/${dm.json.id}/messages`, { body: { content: flag.reasons.some((r) => r.id === 'seed-posted') ? SEED_WARNING : AUTO_WARNING, allowed_mentions: { parse: [] } } }, fetchImpl)).ok; }
-  const strike = gone ? null : await strikeAndMaybeReview(env, flag.guild, flag.author.id, flag.author.name, 'an automatically removed message', fetchImpl);
+  // (a person whose own recovery phrase was removed is the victim, not the offender: no strike)
+  const victim = flag.reasons.every((r) => r.id === 'seed-posted');
+  const strike = gone || victim ? null : await strikeAndMaybeReview(env, flag.guild, flag.author.id, flag.author.name, 'an automatically removed message', fetchImpl);
   for (const r of flag.reasons) await bump(env, r.id, 'removed');
   await kv.put(`mod:f:${nonce}`, JSON.stringify({ kind: 'auto', guild: flag.guild, author: flag.author.id, name: flag.author.name, rules: flag.reasons.map((r) => r.id), strikeAt: strike?.at || null }), { expirationTtl: 3 * 86400 });
   const sent = await post(`**Removed automatically** · ${person} in <#${flag.channel}>${strike ? strikeLog(strike) : ''}${gone ? ' · it was already gone' : told ? '' : ' · could not DM them'}\nWhy: ${labels}\n\`\`\`\n${flag.snippet}\n\`\`\``,

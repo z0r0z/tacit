@@ -109,7 +109,13 @@ export function buildZombiSupport(deps) {
     const dailyLimit = safeInt(env.ZOMBI_DAILY_LIMIT, 30, { min: 0 });
     const prior = safeInt(await env.UPLOAD_KV.get(rlKey), 0, { min: 0 });
     if (prior >= dailyLimit) return jsonResponse({ error: 'too many signatures from this connection today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
+    // and one cap for everyone, so throwaway keys behind many connections cannot grow the list without end
+    const allKey = `zombi:rl:${day}:all`;
+    const globalLimit = safeInt(env.ZOMBI_GLOBAL_DAILY_LIMIT, 5000, { min: 0 });
+    const allPrior = safeInt(await env.UPLOAD_KV.get(allKey), 0, { min: 0 });
+    if (allPrior >= globalLimit) return jsonResponse({ error: 'the roll call is full for today, try again tomorrow' }, 429, { ...c, 'Retry-After': '3600' });
     await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 90000 });
+    await env.UPLOAD_KV.put(allKey, String(allPrior + 1), { expirationTtl: 90000 });
 
     let body;
     try { body = await req.json(); } catch { return jsonResponse({ error: 'expected a JSON body' }, 400, c); }
@@ -153,20 +159,26 @@ export function buildZombiSupport(deps) {
     const kv = env.REGISTRY_KV;
     const key = sKey('eth', signer);
     const old = await kv.get(key, 'json');
+    // The mint form carries no time, and its signature is public once the wallet mints (it is the mint's calldata), so anyone can
+    // replay it. It may add a supporter once; it never rewrites one (a new handle or a fresh place at the top needs the timed form).
+    if (mint && old) return jsonResponse({ ok: true, supporter: view(old), count: await count(env) }, 200, c);
     const rec = { chain: 'eth', address: checksum(signer), handle, at: new Date().toISOString() };
     await kv.put(key, JSON.stringify(rec));
-    await kv.put(tKey(rec), '1');
+    await kv.put(tKey(rec), '1', { metadata: view(rec) });
+    firstPage = null;
     if (old) { const ok = tKey(old); if (ok !== tKey(rec)) await kv.delete(ok); }
     else await kv.put(COUNT_KEY, String(safeInt(await kv.get(COUNT_KEY), 0, { min: 0 }) + 1));
     return jsonResponse({ ok: true, supporter: view(rec), count: await count(env) }, 200, c);
   }
 
+  let firstPage = null; // { at, limit, body } for ten seconds: the page polls the first page, and every visitor asks for it
   async function listSupporters(env, url, c) {
     const rawLimit = url.searchParams.get('limit');
     const limit = rawLimit === null ? 100 : Number(rawLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) return jsonResponse({ error: 'limit must be 1 to 200' }, 400, c);
     const kv = env.REGISTRY_KV;
     let cursor = url.searchParams.get('cursor') || undefined;
+    if (!cursor && firstPage && firstPage.kv === kv && firstPage.limit === limit && Date.now() - firstPage.at < 10_000) return jsonResponse(firstPage.body, 200, { ...c, 'Cache-Control': 'no-store' });
     const supporters = [];
     // stale index entries are skipped, so a page may need more than one list call
     for (let guard = 0; guard < 5 && supporters.length < limit; guard++) {
@@ -174,7 +186,8 @@ export function buildZombiSupport(deps) {
       for (let i = 0; i < page.keys.length; i += 8) {
         const batch = page.keys.slice(i, i + 8).map(async (k) => {
           const [, , inv, chain, a] = k.name.split(':');
-          const r = await kv.get(sKey(chain, a), 'json');
+          // the index entry carries the row (written with it); older entries without it are read from the record
+          const r = k.metadata && k.metadata.address && k.metadata.at ? k.metadata : await kv.get(sKey(chain, a), 'json');
           return r && String(INV_BASE - Date.parse(r.at)).padStart(13, '0') === inv ? r : null;
         });
         for (const r of await Promise.all(batch)) if (r) supporters.push(view(r));
@@ -182,7 +195,9 @@ export function buildZombiSupport(deps) {
       cursor = page.list_complete ? null : page.cursor;
       if (!cursor) break;
     }
-    return jsonResponse({ count: await count(env), supporters, cursor: cursor || null }, 200, { ...c, 'Cache-Control': 'no-store' });
+    const body = { count: await count(env), supporters, cursor: cursor || null };
+    if (!url.searchParams.get('cursor')) firstPage = { kv, at: Date.now(), limit, body };
+    return jsonResponse(body, 200, { ...c, 'Cache-Control': 'no-store' });
   }
 
   async function getSupporter(env, addr, c) {

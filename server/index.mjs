@@ -94,6 +94,21 @@ server.memGuard = memGuard;
 // Late-wired for the same reason srv.memGuard is: worker/src/index.js only ever sees `env`, never `srv`,
 // and a pre-request memory check (handleReflectionJob) needs it there.
 env.memGuard = memGuard;
+// Chain-TAC governance votes (worker/src/gov-chain.js) are Halo2 spend proofs: checked here against the chain's pinned spend key, in process through the
+// same wasm the wallets prove with. Built on the first vote, so a service that never sees one never loads it.
+let chainVerifier = null;
+env.chainSpendVerify = async ({ proof, publics }) => {
+  chainVerifier ||= (async () => {
+    const { makeBtcPoolVerifier } = await import('../worker-relay/src/lib/btc-pool-verify.js');
+    const v = makeBtcPoolVerifier({ network: 'mainnet', log: (m) => console.log(`[tacit-api] ${m}`) });
+    if (!v.enabled) throw new Error(v.reason);
+    await v.ready();
+    return v;
+  })();
+  let v;
+  try { v = await chainVerifier; } catch (e) { chainVerifier = null; throw e; }
+  return v.verify({ proof, publics });
+};
 if (process.env.DATABASE_URL) {
   const { runReflectionJob } = await import('./reflection-job-thread.mjs');
   env.assembleReflectionJobOffThread = runReflectionJob;

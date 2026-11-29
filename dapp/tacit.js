@@ -56821,10 +56821,12 @@ function _btcMarketCtx(aid) {
         unlocked: !!wallet.priv,
         sats: Number.isFinite(_walletCardState.balance) ? _walletCardState.balance : null,
         assetBase: h && typeof h.balance === 'bigint' ? h.balance : (_holdingsCache && wallet.priv ? 0n : null),
+        assetNotes: h && Array.isArray(h.utxos) ? h.utxos.map((u) => u.amount) : (_holdingsCache && wallet.priv ? [] : null),
         bridged: bridgedAtTaprootCount(),
       };
     },
     unlock: async () => { await ensurePrivkey(); },
+    feeRate: () => getFeeRate(),
     fundSats: () => { document.getElementById('btn-buy-btc')?.click(); },
     takenIds: () => _btcMarketTaken,
     flags: {

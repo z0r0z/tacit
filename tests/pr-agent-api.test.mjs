@@ -101,6 +101,16 @@ ok('when GitHub refuses the run the asker is told so, plainly', /could not start
 ghStatus = 204; delete env.GITHUB_DISPATCH_TOKEN;
 ok('with no GitHub token configured the asker is told it cannot start', /could not start/.test((await slash('Fix the typo in the pool page footer text again')).data.content));
 env.GITHUB_DISPATCH_TOKEN = 'ghs_' + 'x'.repeat(30);
+// a request that could not be started gives its place in the day's count back (found by the code agent's own autonomous pass: the count was taken first, so a failing dispatch used up the day)
+{ const capNow = async () => Number(await env.REGISTRY_KV.get(`pra:cap:${new Date().toISOString().slice(0, 10)}`)) || 0;
+  const before = await capNow(); ghStatus = 403;
+  await slash('Fix the typo in the pool page footer text, a try GitHub refuses'); const afterImprove = await capNow();
+  await msgCmd('The relay fee label on /swap/ still says "gas"; it should say "network fee" (a try GitHub refuses).'); const afterMsg = await capNow();
+  delete env.GITHUB_DISPATCH_TOKEN; await slash('Fix the typo in the pool page footer text, a try with no token'); const afterNoToken = await capNow();
+  env.GITHUB_DISPATCH_TOKEN = 'ghs_' + 'x'.repeat(30); ghStatus = 204;
+  await slash('Fix the typo in the pool page footer text, this one starts'); const afterOk = await capNow();
+  ok('a request that GitHub refuses, or that has no token to go with, does not use up the day: /improve and the message command both leave the count where it was', afterImprove === before && afterMsg === before && afterNoToken === before, { before, afterImprove, afterMsg, afterNoToken });
+  ok('and one that starts is still counted', afterOk === before + 1, { before, afterOk }); }
 
 // ---- the Prepare a fix button
 const fid = 'n261128-3';

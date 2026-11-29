@@ -3528,10 +3528,10 @@ const QUOTE_RELAY_FEE_ASSETS = {
   // spends settling a transfer or an exit stays under it across an ordinary range of gas prices, not only the lowest,
   // and in line with the minimum the other assets' published floors carry. The settle gate refuses a fee
   // under the op's cost AFTER the job was accepted, so a floor set for the quietest gas of the month fails the day
-  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts lower and asks again at
-  // twice that when refused (confidential-pool-ux.js), so it is unchanged. No figure here may be turned into a price
-  // per TAC: the reference stays in the deployment's configuration.
-  cTAC:  { minUnderlying: 4000000000000000000n },  // 4 TAC
+  // gas rises. Static, not AMM-quoted (thin pool, manipulable). The dapp's own table starts at half of it and asks again
+  // at twice that when refused (confidential-pool-ux.js). No figure here may be turned into a price per TAC: the
+  // reference stays in the deployment's configuration.
+  cTAC:  { minUnderlying: 1500000000000000000n },  // 1.5 TAC
 };
 function handleConfidentialQuote(req, env, url, cors) {
   const assets = _CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || [];
@@ -5186,20 +5186,31 @@ function _countUp(url) {
   } catch {}
 }
 function _upStats() { return { sinceSec: Math.round((Date.now() - _upStartedAt) / 1000), calls: Object.fromEntries([..._upCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24)) }; }
-// Our own Bitcoin node (a pruned bitcoind behind the node gateway, OWN_ESPLORA) answers the few reads it can for free, before any public explorer is asked: the chain tip, the fee
-// estimates and a block's hash by height. These are what every page polls, and none of them needs an index.
+// Our own Bitcoin node (bitcoind behind the node gateway, OWN_ESPLORA) answers reads before any public explorer is asked, on mainnet only.
+// A pruned node answers the chain tip, the fee estimates and a block's hash by height. With an address index behind it (OWN_ESPLORA_INDEX=1,
+// bitcoind + electrs) it also answers transactions, outspends, addresses, script histories and blocks. Any miss, error or slow answer falls
+// through to the public explorers, so our node only ever removes load.
 const OWN_ESPLORA_PATHS = /^\/(blocks\/tip\/(height|hash)|fee-estimates|block-height\/\d+)$/;
-async function _ownEsplora(env, path) {
-  const base = String(env.OWN_ESPLORA || '').replace(/\/+$/, '');
-  if (!base || !OWN_ESPLORA_PATHS.test(path)) return null;
+const OWN_ESPLORA_INDEX_PATHS = /^\/(tx\/[0-9a-f]{64}(\/(outspend\/\d+|outspends|status|hex))?|address\/[a-zA-Z0-9]{14,90}(\/(utxo|txs|txs\/mempool|txs\/chain(\/[0-9a-f]{64})?))?|scripthash\/[0-9a-f]{64}\/txs(\/chain\/[0-9a-f]{64})?|block\/[0-9a-f]{64}(\/txids)?|v1\/fees\/recommended)$/i;
+function ownEsploraServes(env, network, path) {
+  if (network !== 'mainnet' || !String(env.OWN_ESPLORA || '').trim()) return false;
+  return OWN_ESPLORA_PATHS.test(path) || (env.OWN_ESPLORA_INDEX === '1' && OWN_ESPLORA_INDEX_PATHS.test(path));
+}
+// One slow or failed answer from our node and it is skipped for a minute: a busy index (a compaction, a restart) costs readers one
+// timeout, not one per read. A 404 is an answer (a transaction it has not seen yet) and does not count.
+const _ownDownUntil = new Map(); // base -> skip until (ms)
+async function _ownEsplora(env, path, network) {
+  if (!ownEsploraServes(env, network, path)) return null;
+  const base = String(env.OWN_ESPLORA).trim().replace(/\/+$/, '');
+  if (Date.now() < (_ownDownUntil.get(base) || 0)) return null;
   try {
-    const r = await fetch(base + path, { signal: AbortSignal.timeout(4000) });
-    if (!r.ok) return null;
+    const r = await fetch(base + path, { signal: AbortSignal.timeout(OWN_ESPLORA_PATHS.test(path) ? 3000 : 5000) });
+    if (!r.ok) { if (r.status !== 404) _ownDownUntil.set(base, Date.now() + 60_000); return null; }
     const body = await r.text();
-    if (!body || /^\s*[<{]/.test(body) && /error/i.test(body)) return null;
+    if (!body || /^\s*[<{]/.test(body) && /"error"|<html/i.test(body)) return null;
     _upCount.set('own ' + path.split('/')[1], (_upCount.get('own ' + path.split('/')[1]) || 0) + 1);
     return { body, contentType: r.headers.get('Content-Type') || 'text/plain' };
-  } catch { return null; }
+  } catch { _ownDownUntil.set(base, Date.now() + 60_000); return null; }
 }
 // When every explorer is cooling, one request in each 1.5 s is still let through to the one that recovers soonest (the rest are refused at once): refusing
 // everything until the last cooldown ran out turned a few slow answers into a blackout for every reader, and a probe is how the cooldowns end early.
@@ -14051,7 +14062,7 @@ async function _handleChainProxyUncached(req, env, network, cors) {
   // extras) so a throttled or blocked host rotates through every healthy leg,
   // not just a single blockstream fallback. Path-hashed start spreads load
   // across the hosts while keeping each path sticky for edge-cache coherence.
-  { const own = await _ownEsplora(env, path);
+  { const own = await _ownEsplora(env, path, network);
     if (own) { const h = new Headers(cors); h.set('Content-Type', own.contentType); h.set('X-Chain-Source', 'own'); return new Response(own.body, { status: 200, headers: h }); } }
   const proxyUpstreamBases = proxyBases(env, network);
   const allCoolingMs = _allUpstreamsCoolingMs(proxyUpstreamBases);
@@ -29219,6 +29230,19 @@ function _getGovernance() {
     CANONICAL_TAC_ASSET_ID_HEX,
     evmPool: _evmPool,
     confidentialPoolAddrFor: (net) => (_CONFIDENTIAL_DEPLOYMENTS?.[net]?.pool || null),
+    // TAC held on the Tacit chain votes through a Halo2 spend proof that is never landed (worker/src/gov-chain.js). The verifier is the host's:
+    // plain Node (server/index.mjs) sets env.chainSpendVerify; without it the lane stays off.
+    chainLane: {
+      blocks: TACIT_BLOCKS, from: TACIT_BLOCKS_FROM, landedTopic: T_TACIT_LANDED,
+      rpc: async (env, method, params) => {
+        let last = null;
+        for (const rpc of ETH_LOG_NODES.slice(0, 3)) { try { return await _ethRpcOrThrow(rpc, method, params); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node answered');
+      },
+      ethCallAt: _ethCallAt, ethCall: _ethCall,
+      verify: async (env, args) => (typeof env.chainSpendVerify === 'function' ? env.chainSpendVerify(args) : null),
+      verifyReady: (env) => typeof env.chainSpendVerify === 'function',
+    },
   });
   return _governance;
 }
@@ -32694,6 +32718,8 @@ export default {
       for (const net of cronNetworks(env)) await autoSweepStrandedBurns(env, net, { tickIdx: idx }).catch((e) => _logCronError(env, 'burnAutoSweep', net, e));
     })());
     ctx.waitUntil(poolSnapshotTick(env).catch((e) => _logCronError(env, 'poolSnapshot', 'mainnet', e)));
+    // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
+    ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.
     ctx.waitUntil(farmActivityTick(env).catch((e) => _logCronError(env, 'farmActivity', 'mainnet', e)));
     // The Tacit transaction archive catches itself up (tacArchiveCatchUp), on a waitUntil of its own so it never delays a stage below and never throws into the tick.

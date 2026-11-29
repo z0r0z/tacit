@@ -75,7 +75,7 @@ const W = conn.W;
 $('#wallet-chip').hidden = false;
 
 const get = (url) => fetch(url, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api'];
+const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api'];
 async function esplora(path, text = false) {
   let missing = 0;
   for (const base of BTC_NODES) {

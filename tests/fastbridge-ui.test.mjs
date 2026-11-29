@@ -573,10 +573,13 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   assert.equal(m.$('fx-st').className, 'status err');
   assert.equal(m.$('fx-recv').hidden, true, 'no quote is shown for a lock that would be refused');
   assert.equal(m.$('fx-go').disabled, true);
+  assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
+  assert.equal(m.$('fx-sell').querySelector('a').getAttribute('href'), '/trade/tac/?lane=btc');
   // a history that could not be read is said, and the quote stays: the press looks again
   mode = 'unread'; typeIn(m, '101'); await until(() => release, 'the second check'); release(); release = null;
   await until(() => /Could not read this TAC’s history/.test(m.$('fx-st').textContent), 'the read said');
   assert.equal(m.$('fx-recv').hidden, false, 'the quote stands'); assert.equal(m.$('fx-go').disabled, false);
+  assert.equal(m.$('fx-sell').hidden, true, 'a history that could not be read is not a refusal: no sale is suggested');
   // and a lock that passes is offered as before
   mode = 'fine'; typeIn(m, '102'); await until(() => release, 'the third check'); release(); release = null;
   await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))), 'the fee row'); assert.doesNotMatch(m.$('fx-st').textContent, /Checking|Nothing was locked/);

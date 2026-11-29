@@ -45,7 +45,7 @@ The older **light profile** (`light/`: Nethermind's light client + a pruned bitc
 | all headers | every node | ~15 GB |
 | block bodies + tx-hash lookup from block 25,998,000 | log scans from the pool's deploy block (25,998,736) name transactions by hash; any of our txs by hash | ~42 GB |
 | receipts from block 25,998,000 | `eth_getLogs` back to the deploy block, 50,000-block spans | ~28 GB |
-| state history, last **100,800 blocks (~14 days)** | `debug_traceTransaction` of a claim needs the state before its block; claims are read hours to ~2 days after landing, so 14 days is 7x the need. It costs ~3.6 GB per 50,000 blocks (28 days would be ~20 GB). A proof this far back is NOT practical on reth v2.11.0 (measured on the box: 0.2–0.45 s per block of age, so 9–18 minutes for 2,400 blocks): `eth_getProof` is quick only within ~50 blocks, and the vault keeper keeps a public node for old proofs | ~10 GB |
+| state history, last **648,000 blocks (~90 days)** | `debug_traceTransaction` of a claim needs the state before its block; 90 days covers any support case. It costs ~3.6 GB per 50,000 blocks, and the window fills going forward (pruned history does not come back). A proof this far back is NOT practical on reth v2.11.0 (measured on the box: 0.2–0.45 s per block of age, so 9–18 minutes for 2,400 blocks): `eth_getProof` is quick only within ~50 blocks, and the vault keeper keeps a public node for old proofs | ~47 GB |
 | indices rebuilt for the above | tx lookup, history | ~10–20 GB |
 | lighthouse (checkpoint sync, back-fill to the weak-subjectivity period, blobs pruned) | consensus | ~150–250 GB |
 
@@ -102,7 +102,7 @@ schedule; not worth the extra steps.
 
 **Monthly, today vs after**: today the light profile costs the Vast box `tacit-light-nodes` 62117599 (~$97/mo) + `tacit-node-gw` on Render
 (~$7/mo) ≈ **$104/mo** and serves latest-state reads only. After: auction box **~€50–90/mo** (AX102 ~€110–130) + the same Render gateway
-($7) ≈ the same money, with full log history from the pool's deploy block, 14 days of state history, traces, and Bitcoin history.
+($7) ≈ the same money, with full log history from the pool's deploy block, 90 days of state history, traces, and Bitcoin history.
 
 ## The owner's steps
 
@@ -218,6 +218,15 @@ On the box, `docker compose down` stops everything without touching chain data.
 - **If a node dies**: every consumer falls back to the public list it had. Fix at leisure; do not point consumers at a half-synced node.
 - **Older history** (earlier logs, older traces): lower the `before`/`distance` values in `reth.toml` and resync that part (`reth download`
   with the matching `--with-*` flags, or from scratch).
+
+## Checkpoints
+
+`checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
+(`gettxoutsetinfo hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
+It only reads. The UTXO hash walks the whole chainstate (a few minutes of disk reads), so it runs weekly at a quiet hour:
+
+    echo '30 3 * * 0 root /opt/tacit/own-nodes/checkpoint.sh >> /var/log/tacit-checkpoint.log 2>&1' > /etc/cron.d/tacit-checkpoint
 
 ## What the nodes see (the privacy line)
 

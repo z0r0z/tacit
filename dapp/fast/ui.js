@@ -58,6 +58,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     </div>
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
+    <p class="alt" id="fx-sell" hidden>Or sell it for sats on Bitcoin: <a href="/trade/tac/?lane=btc">trade TAC on Bitcoin</a>.</p>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -77,6 +78,9 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     const e = $('fx-st');
     e.textContent = S.note || (S.sess && !S.busy ? problem(parseTac(S.amt)) : '');
     e.className = `status${S.bad && S.note ? ' err' : ''}`;
+    // a refusal of this TAC's history leaves the bridge no way out, so the page says where it can be sold instead
+    const sell = $('fx-sell');
+    if (sell) sell.hidden = !(S.note && S.note === S.lineageNote);
   }
 
   const others = () => S.providers.filter((p) => !(keyS.unlocked && keyS.key && p.id === keyS.key.pubHex));
@@ -637,7 +641,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   function wording(e) {
     const m = e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e || '');
     if (slowNet(e)) return 'Ethereum is slow to answer right now. This page tries again on its own.';
-    if (e && e.code === 'lineage') return lineageText(e);
+    if (e && e.code === 'lineage') return (S.lineageNote = lineageText(e));
     if (e && e.code === 'lineage_unread') return 'Could not read this TAC’s history from Bitcoin just now, so nothing was locked. Press again to try once more.';
     if (/already part of a swap/.test(m)) return 'This note is already in a bridge.';
     if (/do not cover the amount/.test(m)) return 'Your TAC on Bitcoin does not cover that amount in one go.';

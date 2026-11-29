@@ -25,6 +25,8 @@ const OLD_ADDR = '1Q2TWHE3GMdB6BZKafqwxXtWAWgFt5Jvm3';          // the block-170
 const POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';     // the confidential pool: its claims are what the trace path reads
 const TRACE_REFS = ['https://eth.drpc.org', 'https://ethereum-json-rpc.stakely.io', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
 const noAsm = (x) => JSON.parse(JSON.stringify(x, (k, v) => (k.endsWith('_asm') ? undefined : v)));
+// mempool.space adds sigops to a transaction; plain esplora (and every page) does without it
+const noAsmSigops = (x) => JSON.parse(JSON.stringify(x, (k, v) => (k.endsWith('_asm') || k === 'sigops' ? undefined : v)));
 const mask = (s) => String(s).replace(/\/k\/[^/]+\//g, '/k/***/');
 const ETH_REFS = ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io', 'https://mainnet.rpc.buidlguidl.com'];
 const BTC_REFS = ['https://mempool.space/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api'];
@@ -166,7 +168,7 @@ export async function runChecks(o) {
         add(X, id, !ref ? 'warn' : JSON.stringify(ref.v) === JSON.stringify(mine) ? 'pass' : 'fail', ref ? `vs ${new URL(ref.u).host}` : 'no reference answered');
       } catch (e) { add(X, id, 'fail', e.message); }
     };
-    await same('a transaction, whole (fee, prevouts, status)', `/tx/${OLD_TX.id}`, noAsm);
+    await same('a transaction, whole (fee, prevouts, status)', `/tx/${OLD_TX.id}`, noAsmSigops);
     await same('its outspends', `/tx/${OLD_TX.id}/outspends`);
     await same('its merkle proof', `/tx/${OLD_TX.id}/merkle-proof`);
     await same('address stats', `/address/${OLD_ADDR}`, (j) => j.chain_stats);

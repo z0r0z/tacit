@@ -1025,7 +1025,7 @@ export function makeBurnDepositUx(deps) {
   function list(walletPub) { return loadAll(walletPub); }
   function abandon(walletPub, id) { saveAll(walletPub, loadAll(walletPub).filter((r) => r.id !== id)); }
 
-  const DIRECT_EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+  const DIRECT_EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
   async function txMined(txid) {
     const id = stripHex(txid);
     const mined = (s) => (s.confirmed === true && Number.isInteger(Number(s.block_height)) ? { state: 'mined', height: Number(s.block_height) } : { state: 'notmined' });

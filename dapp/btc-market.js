@@ -1,7 +1,7 @@
 
 import {
   DUST, buildBook, planBuy, planSell, withinBounds, ladderLevels, foldFarAsks, FAR_ASK_RATIO, listingShape,
-  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT,
+  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT, listSatsNeeded,
 } from './btc-book.js';
 
 const REFRESH_MS = 10_000;
@@ -90,7 +90,7 @@ function createMarket(host, ctx) {
   const prefKey = `tacit-btc-market-v1:${aid}`;
   const pref = LS.get(prefKey, {});
   const S = {
-    book: null, bookSig: '', levelsSig: '',
+    book: null, bookSig: '', levelsSig: '', feeRate: 0, feeRateAt: 0,
     bids: [], stats: null, loadedOnce: false,
     side: pref.side === 'sell' ? 'sell' : 'buy',
     type: pref.type === 'limit' ? 'limit' : 'market',
@@ -665,7 +665,7 @@ function createMarket(host, ctx) {
       if (p.overBase > 0n) html += `<div class="bm-q bm-note">Includes ${fmtAmount(p.overBase, dec, 4)} ${T} extra — offers are sold in whole pieces.</div>`;
       const big = p.skipped.find((s) => s.reason === 'too-big' && s.ask.unit < p.avgUnit);
       if (big && o.spendSats != null) html += `<div class="bm-q bm-muted">A cheaper piece (${fmtAmount(big.ask.amount, dec, 4)} ${T} at ${fmtUnit(big.ask.unit)}) needs ${fmtSats(big.ask.sats)} sats.</div>`;
-      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers the seller confirms — usually seconds.</div>`;
+      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers a seller confirms, usually in seconds. A seller has to be online: if one does not answer in 30 seconds the page moves on to the next offer, and the small network fee for setting your coin aside is not returned.</div>`;
       el.quote.innerHTML = html;
       if (m && m.unlocked && m.sats != null && m.sats < p.sats + p.feesEst) { needSats(p.sats + p.feesEst, m.sats); return; }
       setGo(`Review buy`, true, 'review');
@@ -743,11 +743,18 @@ function createMarket(host, ctx) {
     }
     html += row('Listed as', sh.k >= 2 ? `${sh.k} pieces of ${fmtAmount(sh.perLotBase, dec, 4)} ${T}` : 'one piece');
     html += existingOrderNote('sell', o.unit);
+    // Listing part of a note, or in pieces, costs sats on Bitcoin before it lists (btc-book.js listSatsNeeded); a whole note costs none.
+    const cost = m?.unlocked ? listSatsNeeded({ notes: freeNotes(m), amountBase: sh.listedBase, k: sh.k, feeRate: S.feeRate }) : null;
+    if (cost && cost.sats > 0) {
+      html += row('Network fees', `≈ ${fmtSats(cost.sats)} sats`, 'muted');
+      html += `<div class="bm-q bm-note">${cost.cut ? `No note of yours holds exactly ${fmtAmount(sh.listedBase, dec, 4)} ${T}, so it is cut out first` : `Listing it in ${sh.k} pieces splits it first`}: about ${fmtSats(cost.sats)} sats for the Bitcoin fees, paid from your balance here${m.sats != null && m.sats >= cost.sats ? '' : ' (the fees are paid before it lists)'}.</div>`;
+    }
     if (q.crosses) html += `<div class="bm-q bm-note">Bids already pay ${fmtUnit(q.bestSellable)} or more — a <button type="button" class="bm-link" data-act="to-market">market sell</button> gets you that now.</div>`;
     html += `<div class="bm-q bm-muted">Buyers take it without you online. Cancel any time (one network fee).</div>`;
     el.quote.innerHTML = html;
     const freeList = m?.unlocked ? freeBase(m) : null;
     if (freeList != null && o.base > freeList) { setGo(`Not enough ${asset0.ticker}`, false); return; }
+    if (cost && cost.sats > 0 && m.sats != null && m.sats < cost.sats) { needSats(cost.sats, m.sats); return; }
     setGo('Review listing', true, 'review');
   }
 
@@ -808,6 +815,27 @@ function createMarket(host, ctx) {
       mine.push({ id: 'sell:' + iid, side: 'sell', amount: BigInt(sale.amount), unit: sale.unit, sats: sale.sats, lock: BigInt(sale.amount), status: sellStatusText(sale), action: sale.state === 'posted' ? 'cancel' : null, kind: 'sale', raw: { intent_id: iid } });
     }
     return mine;
+  }
+
+  // The notes a listing could be cut from or listed whole: the wallet's, less one for each of its own open listings. null when the context does not say.
+  function freeNotes(m) {
+    if (!Array.isArray(m?.assetNotes)) return null;
+    const left = [...m.assetNotes];
+    for (const r of myOrderRows()) {
+      if (r.side !== 'sell' || !(r.lock > 0n)) continue;
+      const i = left.findIndex((n) => BigInt(n) === r.lock);
+      if (i >= 0) left.splice(i, 1);
+    }
+    return left;
+  }
+  // The fee rate the listing estimate uses: the context's, asked at most once a minute (without one the estimate is a flat sum).
+  async function loadFeeRate() {
+    if (typeof ctx.feeRate !== 'function' || Date.now() - S.feeRateAt < 60_000) return;
+    S.feeRateAt = Date.now();
+    try {
+      const r = Number(await withTimeout(Promise.resolve(ctx.feeRate()), 8000));
+      if (r > 0 && r !== S.feeRate) { S.feeRate = r; if (!S.destroyed && S.side === 'sell' && S.type === 'limit') paintQuote(); }
+    } catch { /* the flat sum stands */ }
   }
 
   function lockedBase() { return myOrderRows().reduce((t, r) => t + r.lock, 0n); }
@@ -1044,6 +1072,7 @@ function createMarket(host, ctx) {
       rebuildBook();
       paintAll();
       paintChart();
+      loadFeeRate();
     })().finally(() => { inflight = null; });
     return inflight;
   }
@@ -1211,6 +1240,7 @@ function createMarket(host, ctx) {
         ${row('Average price', `${fmtUnit(p.avgUnit)} sats/${T}`)}
         ${row('Limits', `at most ${fmtUnit(maxUnit)} sats/${T} · ${fmtSats(maxSats)} sats`)}
         <p class="bm-q bm-muted">If an offer is taken before you, the page moves to the next one — only within these limits. Otherwise it stops and nothing more is spent.</p>
+        ${p.fills.some((f) => !f.ask.instant) ? `<p class="bm-q bm-muted">Offers marked “seller confirms” need their seller online. If one does not answer in 30 seconds, nothing is bought from it and the small network fee for setting your coin aside is not returned.</p>` : ''}
         ${stepsHtml(p.fills.map((f) => ({ status: 'queued', label: fillLabel(f), note: f.ask.instant ? '' : 'seller confirms' })))}`);
       md.buttons([{ label: 'Cancel', onClick: close }, { label: 'Buy now', primary: true, onClick: () => { clearTimeout(prepTimer); runBuy(md, p, bounds, o); } }]);
       prepareAfterDwell(p.fills.map((f) => f.ask.raw));

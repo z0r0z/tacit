@@ -55,8 +55,8 @@
 .swc.atom > :not(.mode):not(#atomic):not(.sr) { display: none; }
 .swc #atomic .coin { cursor: default; }
 /* the From coin of a swap of ETH is a choice of where the ETH comes from: the private balance (tETH) or the wallet's own ETH */
-.swc #atomic .coin.pick { cursor: pointer; }
-.swc #atomic .coin.pick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.swc #atomic .coin.srcpick { cursor: pointer; }
+.swc #atomic .coin.srcpick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swc #atomic #a-pay { position: relative; }
 .swc #atomic #a-pay.srcopen { z-index: 4; }
 .swc #atomic .srcm { position: absolute; z-index: 5; right: 10px; top: calc(100% - 8px); width: min(320px, calc(100% - 20px)); display: grid; gap: 2px; padding: 6px; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: 14px; box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .5); }
@@ -115,7 +115,7 @@
 .swc #atomic .pt-say { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--mute); white-space: normal; overflow-wrap: anywhere; }
 .swc #atomic .pt-say:empty { display: none; }
 .swc #atomic .pt-say.err { color: var(--err); }
-.swc #atomic .q.hint { color: var(--ink); }
+.swc #atomic .q.qnote { color: var(--ink); }
 .swc #atomic .q small { display: block; margin-top: 2px; color: var(--mute); font-size: 11.5px; }
 .swc #atomic .q .safe { display: block; margin-top: 6px; color: var(--ink); }
 .swc #atomic .q code { overflow-wrap: anywhere; font: 12px var(--mono); }
@@ -164,6 +164,8 @@
 .swc .ff #max.over .mx { color: inherit; }
 @media (hover: hover) { .swc .ff #max:hover .mx { border-color: color-mix(in srgb, currentColor 55%, transparent); } }
 @media (hover: hover) { .swc .ff button:hover { color: var(--ink); text-decoration-color: currentColor; } }
+/* the balance and its Max are small to touch (24 px): a finger's 44 px, the extra drawn out of margins so the card does not grow */
+@media (pointer: coarse) { .swc .ff #max, .swc .ff #hx-max { box-sizing: border-box; min-height: 44px; margin-block: -10px; padding: 10px 8px; margin-inline: -8px; } }
 .swc .quick { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .swc .ff > #pay-side:has(> .quick), .swc .ff > #hx-bal:has(> .quick) { order: -1; margin-left: 0; margin-right: auto; }
 .swc .quick button { min-height: 26px; padding: 3px 10px; font: 12px var(--mono); color: var(--mute); text-decoration: none; background: none; border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 999px; cursor: pointer; transition: border-color .15s, color .15s; }

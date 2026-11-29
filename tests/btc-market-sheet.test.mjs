@@ -32,12 +32,12 @@ export const listingsFx = (opts = {}) => {
 };
 export const bidsFx = () => fx.bids.intents.map((b) => ({ ...b, expiry: now() + 30 * 86400, created_at: now() - 100 }));
 
-export async function mk({ listings = listingsFx(), bids = bidsFx(), me = null, markUnit = 150, lastTradeTs = null, flags = {}, exec = {}, trades = [], pref = null, ls = {} } = {}) {
+export async function mk({ listings = listingsFx(), bids = bidsFx(), me = null, markUnit = 150, lastTradeTs = null, flags = {}, exec = {}, trades = [], pref = null, ls = {}, ctxPatch = null } = {}) {
   localStorage.clear();
   for (const [k, v] of Object.entries(ls)) localStorage.setItem(k, JSON.stringify(v));
   if (pref) localStorage.setItem(`tacit-btc-market-v1:${AID}`, JSON.stringify(pref));
   const calls = { take: [], batch: [], sell: [], bid: [], list: [], toast: [], cancel: [] };
-  const state = { listings, bids, me, markUnit, lastTradeTs: lastTradeTs ?? now() - 3600, loads: 0 };
+  const state = { listings, bids, me, markUnit, lastTradeTs: lastTradeTs ?? now() - 3600, loads: 0, ctxPatch };
   const ctx = {
     aid: AID,
     asset: () => ({ ticker: 'TAC', decimals: 8, identityHtml: '<b>TAC</b>', iconHtml: '', markUnit: state.markUnit, change24h: 0, lastTradeTs: state.lastTradeTs, vol24Sats: 1000, mcapSats: null, holders: 5 }),
@@ -282,6 +282,62 @@ await run('far asks fold', async () => {
   const flat = await mk({ listings: near, bids: [], markUnit: 900 });
   ok(!flat.$('asks').querySelector('.bm-fold') && askRows(flat).length === 3, 'a book with no far asks has no fold row');
   flat.destroy();
+});
+
+await run('listing sats', async () => {
+  const T8 = 10n ** 8n, notes = [100n * T8];
+  const list = async (m, amount, price = '200') => { m.click('[data-act=side][data-v=sell]'); m.click('[data-act=type][data-v=limit]'); await m.settle(); m.type('limit-price', price); m.type('amount', amount); await m.settle(); };
+  // a whole note is listed by a signature: nothing is asked of the balance, with no sats at all
+  let m = await mk({ listings: [], bids: [], me: meOf({ sats: 0, assetBase: 100n * T8, assetNotes: notes }), markUnit: 200 });
+  await list(m, '100');
+  ok(/Review listing/.test(m.go().text) && !/Network fees/.test(m.quote()), `a whole note needs no sats (${m.go().text})`);
+  // part of a note is cut out first, by a commit and a reveal on Bitcoin: the ticket says so, and asks for the sats before Review
+  await list(m, '40');
+  ok(m.go().kind === 'fund' && /Add 7,000 more sats/.test(m.go().text) && !m.go().disabled, `part of a note asks for the sats of the cut (${m.go().text})`);
+  ok(/No note of yours holds exactly 40 TAC/.test(m.quote()) && /Network fees\s*≈ 7,000 sats/.test(m.quote()), `and says why and how many (${m.quote().slice(0, 140)})`);
+  m.state.me = meOf({ sats: 50000, assetBase: 100n * T8, assetNotes: notes }); await m.ctl.refresh({ soft: true }); await m.settle();
+  ok(/Review listing/.test(m.go().text) && /Network fees/.test(m.quote()), 'with the sats it is a Review, the fees still said');
+  // in pieces, a note of exactly the pieces' total is fanned out by a second pair of transactions
+  m.state.me = meOf({ sats: 100, assetBase: 99n * T8, assetNotes: [99n * T8] }); await m.ctl.refresh({ soft: true }); await m.settle();
+  await list(m, '99', '1000');
+  ok(/splits it first/.test(m.quote()) && /Network fees\s*≈ 5,000 sats/.test(m.quote()) && !/cut out first/.test(m.quote()), `a note listed in pieces says it splits first (${m.quote().slice(0, 160)})`);
+  ok(m.go().kind === 'fund' && /Add 4,900 more sats/.test(m.go().text), `and asks for the sats when the balance is short (${m.go().text})`);
+  m.state.me = meOf({ sats: 50000, assetBase: 99n * T8, assetNotes: [99n * T8] }); await m.ctl.refresh({ soft: true }); await m.settle();
+  ok(/Review listing/.test(m.go().text), 'and is a Review once there are');
+  // a note that does not add up to the pieces' total (three pieces of 100 come to 99.99999999) is cut first and then fanned out
+  m.state.me = meOf({ sats: 0, assetBase: 100n * T8, assetNotes: notes }); await m.ctl.refresh({ soft: true }); await m.settle();
+  await list(m, '100', '1000');
+  ok(/cut out first/.test(m.quote()) && /Add 12,000 more sats/.test(m.go().text), `a note that must be cut and fanned asks for both (${m.go().text})`);
+  // a notes list the context does not give is not guessed at
+  m.state.me = meOf({ sats: 0, assetBase: 100n * T8 }); await m.ctl.refresh({ soft: true }); await m.settle();
+  await list(m, '40');
+  ok(/Review listing/.test(m.go().text) && !/Network fees/.test(m.quote()), 'with no notes list there is no warning');
+  m.destroy();
+  // the fee rate sizes it
+  m = await mk({ listings: [], bids: [], me: meOf({ sats: 0, assetBase: 100n * T8, assetNotes: notes }), markUnit: 200, ctxPatch: { feeRate: async () => 10 } });
+  await m.settle(); await list(m, '40');
+  ok(/Add 12,000 more sats/.test(m.go().text), `at 10 sat/vB the cut asks more than the flat sum (${m.go().text})`);
+  m.destroy();
+  // a note already in one of its own open listings is not a note to cut from: 40 is then cut out of the 60
+  m = await mk({ listings: [mkL('mine40', 40, 8000, ME)], bids: [], me: meOf({ sats: 0, assetBase: 100n * T8, assetNotes: [40n * T8, 60n * T8] }), markUnit: 200 });
+  await list(m, '40');
+  ok(m.go().kind === 'fund' && /No note of yours holds exactly 40 TAC/.test(m.quote()), `the listed note does not count as free (${m.go().text})`);
+  m.destroy();
+});
+
+await run('maker-confirm copy', async () => {
+  // an offer a seller confirms needs its seller online, and a coin is set aside before the claim: the quote and the review say so, and a book of pre-signed lots says nothing of it
+  const intents = await mk({ listings: listingsFx({ kind: 'intent' }), bids: [], me: meOf({ sats: 50_000_000 }), markUnit: 150 });
+  intents.ctl.prime({ side: 'buy', type: 'market', spendSats: 5_000_000 }); await intents.settle();
+  ok(/seller has to be online/.test(intents.quote()) && /30 seconds/.test(intents.quote()) && /not returned/.test(intents.quote()), `the quote of a buy that takes a seller-confirmed offer says the seller must be online (${intents.quote().slice(-190)})`);
+  intents.$('go').dispatchEvent(new w.MouseEvent('click', { bubbles: true })); await intents.settle();
+  const review = document.querySelector('.bm-modal')?.textContent.replace(/\s+/g, ' ') || '';
+  ok(/Offers marked .seller confirms. need their seller online/.test(review) && /not returned/.test(review), `and so does its review (${review.slice(0, 80)})`);
+  intents.destroy(); document.querySelectorAll('.bm-modal').forEach((x) => x.remove());
+  const lots = await mk({ listings: listingsFx({ kind: 'preauth' }), bids: [], me: meOf({ sats: 50_000_000 }), markUnit: 150 });
+  lots.ctl.prime({ side: 'buy', type: 'market', spendSats: 5_000_000 }); await lots.settle();
+  ok(!/seller has to be online/.test(lots.quote()), 'a buy from pre-signed lots has no such note');
+  lots.destroy();
 });
 
 console.log(fails ? `\n${fails} FAILED, ${n} ok` : `\n${n} btc-market-sheet checks passed`);
