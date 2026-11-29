@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=b04a6c0c';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=ad44f2eb';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
@@ -19,12 +19,12 @@ const HOUSE = 'https://tacit-fastbridge-pair-lp.onrender.com', FUND_MS = 300000;
 function asked() {
   const q = new URLSearchParams(location.search), f = String(q.get('from') || '').toUpperCase(), t = String(q.get('to') || '').toUpperCase(), d = String(q.get('dir') || '').toLowerCase();
   const dir = d === 'e2b' || (f === 'ETH' && t === 'BTC') ? 'e2b' : 'b2e', a = q.get('amt') || '';
-  return { dir, amt: /^\d{0,12}(?:\.\d{1,8})?$/.test(a) ? a : '' };
+  return { dir, amt: /^\d{0,12}(?:\.\d{1,8})?$/.test(a) ? a : '', src: dir === 'e2b' && String(q.get('from-at') || '').toLowerCase() === 'wallet' ? 'wallet' : 'private' };
 }
 function follow(st) {
   if (!history.replaceState) return;
   const q = new URLSearchParams();
-  if (st.dir === 'e2b') q.set('dir', 'e2b');
+  if (st.dir === 'e2b') { q.set('dir', 'e2b'); if (st.src === 'wallet') q.set('from-at', 'wallet'); }
   if (st.amt && /^\d{0,12}(?:\.\d{1,8})?$/.test(st.amt)) q.set('amt', st.amt);
   const want = `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`;
   if (want !== location.pathname + location.search + location.hash) history.replaceState(null, '', want);
@@ -380,7 +380,7 @@ for (const pre of document.querySelectorAll('.cmd pre')) {
 }
 
 ddWatch();
-if (first.amt) lane.set({ amt: first.amt });
+if (first.amt || first.src === 'wallet') lane.set({ ...(first.amt ? { amt: first.amt } : {}), src: first.src });
 market().catch(() => {});
 lane.show();
 paintChip();

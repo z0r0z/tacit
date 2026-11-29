@@ -478,6 +478,20 @@ console.log('links, the address and a reload');
   await laneUp(lnk.page); await lnk.page.waitForSelector('#a-go');
   ok(await lnk.page.isVisible('#atomic') && /From.*Bitcoin/.test(await text(lnk.page, '#a-pay')), 'a link for BTC to ETH opens it too');
   await lnk.page.close();
+  // the ETH from the wallet's own balance: a link names it (from-at=wallet), the From coin chooses it, and the address keeps the choice
+  const wl = await fresh({ path: '/swap/?from=ETH&to=BTC&to-at=btc&amt=0.05&from-at=wallet', ads: [ad()] });
+  await laneUp(wl.page); await wl.page.waitForSelector('#a-go');
+  ok(/From.*Ethereum, your wallet/.test(await text(wl.page, '#a-pay')) && (await wl.page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-eth' && (await wl.page.inputValue('#a-amt')) === '0.05', 'a link with from-at=wallet opens the lane paying from the wallet\u2019s ETH (the public ETH mark), with its amount');
+  await wl.page.waitForFunction(() => /from-at=wallet/.test(location.search));
+  ok(/amt=0\.05|from-at=wallet/.test(wl.page.url()) && /from-at=wallet/.test(wl.page.url()), `the address keeps the choice (${wl.page.url()})`);
+  await wl.page.click('#a-pay-coin'); await wl.page.click('#a-srcm [data-src="private"]');
+  await wl.page.waitForFunction(() => !/from-at=wallet/.test(location.search));
+  ok(/From.*Ethereum, private/.test(await text(wl.page, '#a-pay')) && (await wl.page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'choosing the private balance (tETH) puts it back, and the address drops it');
+  await wl.page.close();
+  const bw = await fresh({ path: '/swap/?from=BTC&to=ETH&from-at=wallet', ads: [ad()] });
+  await laneUp(bw.page); await bw.page.waitForSelector('#a-go');
+  ok(/From.*Bitcoin/.test(await text(bw.page, '#a-pay')) && !(await bw.page.$eval('#a-pay-coin', (e) => e.classList.contains('pick'))), 'a swap of BTC has no such choice: from-at=wallet is ignored there');
+  await bw.page.close();
 }
 
 console.log('a host that loads another link while the lane is open');

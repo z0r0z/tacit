@@ -598,6 +598,68 @@ console.log('One press: a swap of ETH the private balance is short of (the ETH m
   ok((await page.evaluate(() => window.__add.asked.length)) === 1 && (await atom(page, 'A.calls.start.length')) === 0 && !(await page.evaluate(() => localStorage.getItem('tacit-btc-add-eth-v1:02' + 'ab'.repeat(32)))), 'declined in the wallet: nothing was sent, nothing is kept, and no swap was started');
   await page.close();
 }
+
+console.log('From the wallet: the From coin chooses where the ETH comes from, a link names it, and one press adds exactly the amount and swaps');
+{
+  RPCV.balance = 10n ** 18n;
+  // 1 ETH private and 1 ETH in the wallet: by default the swap is paid from the private balance, and the From coin offers the wallet
+  const { page, errs, csp } = await fresh({ path: '/btc/?dir=e2b&amt=0.05', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 15000 });
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap' && /Ethereum, private/.test(await text(page, '#a-pay-at')) && (await page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'by default the ETH is paid from the private balance (tETH), as before');
+  ok(await page.$eval('#a-pay-coin', (e) => e.classList.contains('pick') && e.getAttribute('aria-haspopup') === 'listbox'), 'the From coin is a choice (a caret, a button for the keyboard)');
+  await page.click('#a-pay-coin');
+  const rows = await page.$$eval('#a-srcm [data-src]', (bs) => bs.map((b) => `${b.dataset.src}:${b.getAttribute('aria-selected')}:${b.textContent.replace(/\s+/g, ' ').trim()}`));
+  ok(rows.length === 2 && /^private:true:tETHyour private balance1$/.test(rows[0]) && /^wallet:false:ETHyour wallet1$/.test(rows[1]), `it lists the private balance (tETH) and the wallet's ETH, each with what it holds (${rows})`);
+  await SHOT(page, 'src-menu');
+  await page.keyboard.press('Escape');
+  ok(await page.$eval('#a-srcm', (e) => e.hidden), 'Escape closes it');
+  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="wallet"]');
+  await page.waitForFunction(() => document.querySelector('#a-pay-coin use')?.getAttribute('href') === '#tk-eth', null, { timeout: 5000 });
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')) && /Balance 1 ETH in your wallet · 1 ETH private/.test(await text(page, '#a-bal')), `the wallet's ETH is the source: the public ETH mark, its balance first (${await text(page, '#a-bal')})`);
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'oneclick' && /^Swap 0\.05 ETH → BTC$/.test(await text(page, '#a-go')), 'with the private balance able to pay it, the button is still the one press that adds the amount from the wallet');
+  const hint = await text(page, '#a-q');
+  ok(/^Adds 0\.05 ETH from your wallet to your private balance, then swaps it\. If the swap stops, the ETH returns to your private balance\./.test(hint) && /The deposit is public\./.test(hint), `and says what it does (${hint})`);
+  ok(/from-at=wallet/.test(page.url()) && /dir=e2b/.test(page.url()) && /amt=0\.05/.test(page.url()), `the address names it, for a link to give (${page.url()})`);
+  await page.click('#a-quick [data-quick]:last-child');
+  const mxw = await page.inputValue('#a-amt');
+  ok(mxw === '0.997', `Max is the wallet's ETH less the 0.003 it keeps back for gas and fees, not the private balance added to it (${mxw})`);
+  await page.fill('#a-amt', '0.05'); await page.dispatchEvent('#a-amt', 'input');
+  await page.waitForFunction(() => /^Swap 0\.05 ETH → BTC$/.test(document.querySelector('#a-go').textContent) && !document.querySelector('#a-go').disabled, null, { timeout: 15000 });
+  await page.click('#a-go');
+  await page.waitForFunction(() => window.__atom.calls.start.length === 1, null, { timeout: 15000 });
+  const add = await page.evaluate(() => window.__add);
+  ok(add.wraps.length === 1 && add.wraps[0].wei === '50000000000000000' && add.asked.length === 1, `one wallet transaction of exactly the amount, though the private balance held enough (${JSON.stringify(add.wraps)})`);
+  ok((await atom(page, 'A.calls.coming[0]')) === '5000000', `the swap starts once the deposit is mined, which it names as coming (${await atom(page, 'A.calls.coming[0]')})`);
+  ok(errs.length === 0 && csp.length === 0, `no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+{
+  // a link that names the wallet opens on it, with the amount quoted once the wallet is open; one that does not leaves the private balance
+  const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 0n;' });
+  await page.waitForFunction(() => document.querySelector('#a-pay-coin use')?.getAttribute('href') === '#tk-eth', null, { timeout: 10000 });
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')) && (await page.inputValue('#a-amt')) === '0.05', 'a link with from-at=wallet opens on the wallet’s ETH with the amount in the field');
+  await page.click('#a-go');
+  await page.waitForFunction(() => /^Swap 0\.05 ETH → BTC$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
+  ok((await atom(page, 'A.calls.quote.length')) >= 1 && (await atom(page, 'A.calls.quote.at(-1).amount')) === '5000000', 'once the wallet is open the amount is quoted, and the one press is offered');
+  await page.close();
+  const b = await fresh({ path: '/btc/?dir=e2b&amt=0.05', init: 'window.__atom.bal.eth = 0n;' });
+  ok(/Ethereum, private/.test(await text(b.page, '#a-pay-at')) && !/from-at/.test(b.page.url()), 'a link without it is paid from the private balance');
+  await b.page.close();
+}
+{
+  // the wallet holds too little: the button says so, and the line under it gives the numbers
+  RPCV.balance = 10n ** 16n;
+  const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Not enough ETH', null, { timeout: 15000 });
+  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\.$/.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
+  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="private"]');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 5000 });
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap', 'and the private balance, which holds enough, is one choice away');
+  await page.close();
+  RPCV.balance = 10n ** 18n;
+}
 {
   // Cancel, while it costs the provider nothing: the deposit sent but not mined, so the provider has not been asked
   const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05', scheme: 'dark', init: 'window.__atom.bal.eth = 0n; window.__add.holdReceipt = true;' });
