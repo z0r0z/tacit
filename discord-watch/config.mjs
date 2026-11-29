@@ -19,6 +19,7 @@ export function loadConfig(env = process.env) {
 
   const token = need('DISCORD_BOT_TOKEN'), guildId = need('DISCORD_GUILD_ID'), secret = need('MOD_WATCH_SECRET');
   if (guildId && !snowflake(guildId)) problems.push('DISCORD_GUILD_ID must be a Discord id');
+  if (on && secret && secret.length < 32) problems.push('MOD_WATCH_SECRET must be at least 32 characters (the API refuses a shorter one)');
   const ignore = [...ids('WATCH_IGNORE_CHANNELS'), ...['NUDGER_CHANNEL_ID', 'MOD_LOG_CHANNEL_ID', 'MOD_QUARANTINE_CHANNEL_ID'].map((k) => String(env[k] ?? '').trim()).filter(snowflake)];
   const config = {
     token, guildId, secret, apiUrl: url('MOD_WATCH_API', 'https://api.tacit.finance'),

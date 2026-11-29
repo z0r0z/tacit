@@ -30,6 +30,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.on('listening', r));
 const API = `http://127.0.0.1:${server.address().port}`;
 
+const LONG_SECRET = 'a-long-shared-secret-of-at-least-32-characters';
 const judgeCalls = []; let judgeAnswer = () => ({ label: 'fine' });
 const judge = async (text, ctx) => { judgeCalls.push({ text, ctx }); const a = judgeAnswer(text, ctx); if (a instanceof Error) throw a; return a; };
 const base = { guildId: G, apiUrl: API, secret: SECRET, botUserId: BOT, modUserIds: [MOD], modRoleIds: [ROLE], ignoreChannels: new Set([IGN]), newMemberDays: 7, allowInvites: new Set(['goodcode']), retryDelayMs: 0 };
@@ -241,18 +242,19 @@ for (const [why, st] of [['no agent node is online', { ok: true, nodes: 0, queue
   ok('with MOD_WATCH_ON unset the service is off and is not asked for anything else', off.on === false && off.problems.length === 0);
   const on = loadConfig({ MOD_WATCH_ON: '1' });
   ok('switched on without its settings it names each one missing, and none of their values', on.on && ['DISCORD_BOT_TOKEN', 'DISCORD_GUILD_ID', 'MOD_WATCH_SECRET'].every((k) => on.problems.some((p) => p.includes(k))));
-  const good = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: 's', MOD_USER_IDS: MOD, MOD_ROLE_IDS: ROLE, NUDGER_CHANNEL_ID: '300000000000000001', MOD_LOG_CHANNEL_ID: '300000000000000002',
+  const good = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, MOD_USER_IDS: MOD, MOD_ROLE_IDS: ROLE, NUDGER_CHANNEL_ID: '300000000000000001', MOD_LOG_CHANNEL_ID: '300000000000000002',
     MOD_QUARANTINE_CHANNEL_ID: '300000000000000003', WATCH_IGNORE_CHANNELS: '300000000000000004, 300000000000000005', WATCH_ALLOW_INVITES: 'GoodCode, Other', WATCH_NEW_MEMBER_DAYS: '14', WATCH_MIN_CONFIDENCE: '0.8', WATCH_MODEL_PER_MIN: '5', AGENT_SECRET: 'a' });
   ok('a full set of settings loads: defaults for the API and gateway addresses, the review, mod-log, jail and listed channels all ignored, invite codes lower-cased', good.problems.length === 0 && good.config.apiUrl === 'https://api.tacit.finance' && good.config.agentChatUrl === 'https://tacit-helpdesk.onrender.com/agent/chat'
     && good.config.ignoreChannels.size === 5 && good.config.allowInvites.has('goodcode') && good.config.newMemberDays === 14 && good.config.minConfidence === 0.8 && good.config.modelPerMinute === 5 && good.config.agentSecret === 'a', good.problems);
-  const noAgent = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: 's' });
+  const noAgent = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET });
   ok('without AGENT_SECRET there is no model tier', noAgent.problems.length === 0 && noAgent.config.agentSecret === '');
   const bad = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'TOKENVALUE-q81z', DISCORD_GUILD_ID: 'not-an-id', MOD_WATCH_SECRET: 'SECRETVALUE-m47k', AGENT_SECRET: 'AGENTVALUE-t29w', MOD_USER_IDS: 'x1', WATCH_MIN_CONFIDENCE: '7', MOD_WATCH_API: 'http://api.example.com', WATCH_MODEL_PER_MIN: 'many' });
   ok('wrong settings are each named: a bad server id, a bad user id, a number out of range, a non-number, a plain-http API address', ['DISCORD_GUILD_ID', 'MOD_USER_IDS', 'WATCH_MIN_CONFIDENCE', 'MOD_WATCH_API', 'WATCH_MODEL_PER_MIN'].every((k) => bad.problems.some((p) => p.includes(k))), bad.problems);
-  ok('a local API address is allowed over plain http (for tests)', loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: 's', MOD_WATCH_API: 'http://127.0.0.1:8787/' }).config.apiUrl === 'http://127.0.0.1:8787');
-  const withHosts = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: 's', WATCH_ALLOW_HOSTS: 'Tacit-API.onrender.com, docs.example.org' });
+  ok('a watcher secret shorter than 32 characters is named as a problem up front (the API would answer 503), without printing it, and a long one is fine', bad.problems.some((p) => /MOD_WATCH_SECRET must be at least 32/.test(p)) && !bad.problems.some((p) => /SECRETVALUE/.test(p)) && loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET }).problems.length === 0, bad.problems);
+  ok('a local API address is allowed over plain http (for tests)', loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, MOD_WATCH_API: 'http://127.0.0.1:8787/' }).config.apiUrl === 'http://127.0.0.1:8787');
+  const withHosts = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, WATCH_ALLOW_HOSTS: 'Tacit-API.onrender.com, docs.example.org' });
   ok('WATCH_ALLOW_HOSTS is read as plain host names, lower-cased', withHosts.problems.length === 0 && withHosts.config.allowHosts.size === 2 && withHosts.config.allowHosts.has('tacit-api.onrender.com') && withHosts.config.allowHosts.has('docs.example.org'), withHosts.problems);
-  const badHosts = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: 's', WATCH_ALLOW_HOSTS: 'https://example.org/path, ok.example, nodot, -bad-.example' });
+  const badHosts = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, WATCH_ALLOW_HOSTS: 'https://example.org/path, ok.example, nodot, -bad-.example' });
   ok('a host written with a scheme or a path, or a name that is not a host, is named as a problem and left out; unset means an empty list', badHosts.problems.some((p) => p.includes('WATCH_ALLOW_HOSTS')) && badHosts.config.allowHosts.size === 1 && badHosts.config.allowHosts.has('ok.example') && loadConfig({}).config.allowHosts.size === 0, badHosts.problems);
   ok('the settings text never contains a secret value (token, watcher secret, agent secret)', bad.problems.length > 0 && ![...on.problems, ...bad.problems].some((p) => /TOKENVALUE|SECRETVALUE|AGENTVALUE/.test(p)), bad.problems); }
 
