@@ -1,4 +1,4 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=ab47d67b';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=6e826cee';
 import { overlay, esc } from '/trade/sheet.js?cb=9e48db86';
 import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=27502281';
 import { count } from '/metrics.js?cb=48a20c0d';
@@ -169,14 +169,14 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     meState = {
       pubHex: my.pubHex, h160: T.bytesToHex(T.hash160(T.wallet.pub)), unlocked: true,
       sats: raw ? spendable(raw, null) : null,
-      assetBase: kept, address: T.wallet.address(), bridged: meState?.pubHex === my.pubHex ? meState.bridged : undefined,
+      assetBase: kept, assetNotes: !blank && meState?.pubHex === my.pubHex ? meState.assetNotes : undefined, address: T.wallet.address(), bridged: meState?.pubHex === my.pubHex ? meState.bridged : undefined,
     };
     changed(); ctl?.refresh?.({ soft: true });
     T.bridgedAtTaproot().then((b) => { if (session.key !== my || !meState || seq !== meSeq || b.count == null || meState.bridged === b.count) return; meState = { ...meState, bridged: b.count }; changed(); ctl?.refresh?.({ soft: true }); }).catch(() => {});
     holdingsP.then((holdings) => {
       if (session.key !== my || !meState || seq !== meSeq) return;
       const h = holdings instanceof Map ? holdings.get(AID) : null;
-      meState = { ...meState, sats: raw && holdings instanceof Map ? spendable(raw, holdings) : meState.sats, assetBase: h && typeof h.balance === 'bigint' ? h.balance : (holdings ? 0n : kept) };
+      meState = { ...meState, sats: raw && holdings instanceof Map ? spendable(raw, holdings) : meState.sats, assetBase: h && typeof h.balance === 'bigint' ? h.balance : (holdings ? 0n : kept), assetNotes: h && Array.isArray(h.utxos) ? h.utxos.map((x) => x.amount) : (holdings ? [] : meState.assetNotes) };
       changed(); ctl?.refresh?.({ soft: true });
     });
   }
