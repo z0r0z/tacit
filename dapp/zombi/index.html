@@ -8,10 +8,10 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0a">
 <title>Project Zombi</title>
-<meta name="description" content="Project Zombi by Tacit: applied research and a playground for rescuing Bitcoin and Ethereum if their keys ever break. One specification for both chains, soft forks on Bitcoin and a hard fork on Ethereum, a prepare-now path and a rescue-on-the-day path, a Zombi chain you can play in your browser with real post-quantum signatures, and a signed roll call.">
+<meta name="description" content="Project Zombi by Tacit: applied research and a playground for rescuing Bitcoin and Ethereum if their keys ever break. One specification for both chains, soft forks on Bitcoin and a hard fork on Ethereum, a prepare-now path and a rescue-on-the-day path, a Tacit (Zombi) chain you can play in your browser with real post-quantum signatures, and a signed roll call.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="assets/style.css" integrity="sha384-CjUf3k+Sx9DnbmxCFMfcfrNtxM81R5dAaZHKPz/Q3bVbbmh1tawmp6vRmOhaSfEn">
+<link rel="stylesheet" href="assets/style.css" integrity="sha384-8/W4W5GjRT4Ozt9D2BB61fwi1+e65EOSScd506PkkPv48FIyPBDGZ+UxKN0E/SLP">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#chain">Skip to the content</a>
@@ -24,7 +24,6 @@
       <li><a href="#plan">Safety</a></li>
       <li><a href="#proposals">Research</a></li>
       <li><a href="#support">Sign</a></li>
-      <li><a href="#zombis">Mint</a></li>
       <li><a href="#deep">Deep dive</a></li>
       <li><a href="#verify">Verify</a></li>
     </ul>
@@ -39,7 +38,14 @@
     <figure class="stage" aria-labelledby="lane-desc">
       <div class="screen">
         <div class="crt"><canvas id="lane" width="240" height="132" role="img" aria-labelledby="lane-desc"></canvas></div>
-        <div class="screen-bar" aria-hidden="true"><span class="chip-sim">SIMULATION</span><span class="lg lg-eth">ETH</span><span class="lg lg-btc">BTC</span><span class="lg lg-gold">ZOMBI CHAIN</span></div>
+        <div class="screen-bar" aria-hidden="true"><span class="chip-sim">SIMULATION</span><span class="lg lg-eth">ETH</span><span class="lg lg-btc">BTC</span><span class="lg lg-gold">TACIT (ZOMBI) CHAIN</span></div>
+      </div>
+      <div class="sim-row">
+        <button type="button" id="lane-sim" class="px-btn gold sim-btn">&#9654; Simulate Project Zombi</button>
+        <ol class="chapters" id="lane-chapters" aria-label="Jump to a chapter">
+          <li data-t="0"><button type="button"><span>1</span> Before Q-day</button></li>
+          <li data-t="14"><button type="button"><span>2</span> Q-day</button></li>
+        </ol>
       </div>
       <figcaption class="stage-ui">
         <div class="capbox" aria-hidden="true">
@@ -56,15 +62,15 @@
           </ol>
           <button type="button" id="lane-toggle" class="px-btn small" aria-pressed="false">Pause</button>
         </div>
-        <p id="lane-desc" class="sr">Animated simulation. An Ethereum lane in blue and a Bitcoin lane in orange add blocks one by one. Keys break and new blocks crack. Both chains mark a checkpoint: commitments made before it are the ones that count. One specification then runs on both chains, and the golden Zombi lane rehearses both from checkpoints any node can recompute, while more nodes join. The golden lane is the Zombi chain, a simulation.</p>
+        <p id="lane-desc" class="sr">Animated simulation. An Ethereum lane in blue and a Bitcoin lane in orange add blocks one by one. Keys break and new blocks crack. Both chains mark a checkpoint: commitments made before it are the ones that count. One specification then runs on both chains, and the golden Tacit (Zombi) lane rehearses both from checkpoints any node can recompute, while more nodes join. The golden lane is the Tacit (Zombi) chain, a simulation.</p>
       </figcaption>
     </figure>
 
     <div class="hero-copy">
       <p class="lede">Bitcoin and Ethereum sign with the same curve. If it ever breaks, one machine can rob both. <strong>Project Zombi is the way through:</strong> six safety mechanisms, one specification for both chains, and a chain you can play right here.</p>
       <div class="cta">
-        <a class="px-btn gold" href="#chain">Play the simulator</a>
-        <a class="px-btn" href="#zombis">Mint a Zombi</a>
+        <a class="px-btn" href="#chain">Play it hands-on</a>
+        <a class="px-btn" href="#support">Sign the roll call</a>
       </div>
     </div>
   </div>
@@ -73,13 +79,13 @@
 <main>
   <section class="sec sec-chain" id="chain" aria-labelledby="chain-h">
     <div class="wrap">
-      <h2 id="chain-h">Play the Zombi chain</h2>
+      <h2 id="chain-h">Play the Tacit (Zombi) chain</h2>
       <p class="intro">Walk Alice, Bob and Carol through the six safety mechanisms, then play Mallory and try to steal. Hit <b>Run the demo</b> to watch it all happen. Every check uses real signatures (<a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">SLH-DSA</a> and <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">ML-DSA</a> for the new keys) and runs in your browser.</p>
       <div class="zc" id="zc">
         <div class="zc-head"><span class="badge modeled">Zombi rule &middot; proposed</span></div>
         <div class="zc-lanes">
           <div class="zc-names" aria-hidden="true"><span class="n-btc">BTC</span><span class="n-eth">ETH</span><span class="n-z">ZOMBI</span></div>
-          <div class="zc-scroll" tabindex="0" aria-label="Blocks: Bitcoin, Ethereum and the Zombi chain">
+          <div class="zc-scroll" tabindex="0" aria-label="Blocks: Bitcoin, Ethereum and the Tacit (Zombi) chain">
             <ol class="zc-row" id="zc-btc"></ol>
             <ol class="zc-row" id="zc-eth"></ol>
             <ol class="zc-row" id="zc-z"></ol>
@@ -377,7 +383,7 @@
   <section class="sec sec-support" id="support" aria-labelledby="support-h">
     <div class="wrap">
       <h2 id="support-h">Signal support</h2>
-      <p class="intro">Sign one statement with your Ethereum wallet. It puts your address on the Zombi roll call, and the same signature mints your Zombi below.</p>
+      <p class="intro">Sign one statement with your Ethereum wallet. It puts your address on the Zombi roll call. No gas, no funds move.</p>
       <div class="rc" id="rc" data-state="loading">
         <div class="rc-head">
           <span class="rc-title">Roll call</span>
@@ -420,13 +426,19 @@
         </div>
         <p class="rc-soon" id="rc-soon" hidden><span class="rc-soon-h">SUPPORT OPENS SOON</span> The roll call is not open yet. Read the statement now; signing and the supporter list switch on here when it opens.</p>
       </div>
-    </div>
-  </section>
-
-  <section class="sec sec-zombis" id="zombis" aria-labelledby="zombis-h">
-    <div class="wrap">
-      <h2 id="zombis-h">The Zombis</h2>
-      <p class="intro">10,000 pixel Zombis for the people who signed, drawn fully onchain. Each costs only gas. The first hundred need 1 TAC in your wallet, and every hundred after that asks for one more. The TAC never leaves your wallet, so the last Zombis go to the deepest holders.</p>
+      <div class="zb-mini" id="zombis">
+            <article class="zb-card rc-mint" id="rc-mint">
+              <figure class="rc-card"><img src="assets/nft/zombi-card.png" alt="A Zombi PFP, the NFT you mint" width="168" height="168" loading="lazy"></figure>
+              <div class="rc-mint-body">
+                <h3>A Zombi for supporters</h3>
+                <p class="rc-rules">Signed? Your signature also mints a free pixel Zombi PFP, one per wallet, drawn onchain. Hold 1 TAC for the first 100; the bar rises by 1 TAC every 100 mints, up to 10,000. Your TAC stays in your wallet.</p>
+                <p class="rc-next" id="rc-next" hidden></p>
+                <button type="button" class="px-btn gold" id="rc-mint-btn" hidden>Mint your Zombi</button>
+                <p class="rc-mint-state" id="rc-mint-state" role="status" aria-live="polite"></p>
+                <a class="rc-tx" id="rc-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
+              </div>
+            </article>
+        <details class="acc zb-more"><summary>See the five eras</summary><div class="acc-b">
       <ol class="eras-strip" aria-label="The five eras">
         <li class="era"><img src="assets/nft/era-1.png" alt="Zombi #1, Genesis era" width="120" height="120" loading="lazy"><b>Genesis</b><span>#1&ndash;100</span><span class="era-tac">1 TAC</span></li>
         <li class="era"><img src="assets/nft/era-500.png" alt="Zombi #500, Outbreak era" width="120" height="120" loading="lazy"><b>Outbreak</b><span>#101&ndash;1,000</span><span class="era-tac">2&ndash;10 TAC</span></li>
@@ -434,22 +446,12 @@
         <li class="era"><img src="assets/nft/era-7777.png" alt="Zombi #7777, Last Stand era" width="120" height="120" loading="lazy"><b>Last Stand</b><span>#5,001&ndash;9,999</span><span class="era-tac">51&ndash;100 TAC</span></li>
         <li class="era era-final"><img src="assets/nft/era-10000.png" alt="Zombi #10000, Final Zombi era" width="120" height="120" loading="lazy"><b>Final Zombi</b><span>#10,000</span><span class="era-tac">100 TAC</span></li>
       </ol>
-      <div class="zb-grid">
-            <article class="zb-card rc-mint" id="rc-mint">
-              <figure class="rc-card"><img src="assets/nft/zombi-card.png" alt="A Zombi PFP, the NFT you mint" width="168" height="168" loading="lazy"></figure>
-              <div class="rc-mint-body">
-                <h3>Your Zombi</h3>
-                <p class="rc-rules">Free (you pay only gas), one per wallet, 10,000 in all. Sign the statement and hold TAC in the wallet: 1 TAC for the first 100, then 1 more TAC every 100 mints, up to 100 TAC for the Final Zombi. The TAC never leaves your wallet.</p>
-                <p class="rc-next" id="rc-next" hidden></p>
-                <button type="button" class="px-btn gold" id="rc-mint-btn" hidden>Mint your Zombi</button>
-                <p class="rc-mint-state" id="rc-mint-state" role="status" aria-live="polite"></p>
-                <a class="rc-tx" id="rc-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
-              </div>
-            </article>
+        </div></details>
+        <details class="acc zb-more" id="tm-more"><summary>Transmute <span class="acc-sub">for zOrgz holders</span></summary><div class="acc-b">
             <article class="zb-card tm" id="tm">
               <figure class="tm-card"><img src="assets/nft/zorgified.png" alt="Zorgified #5: zOrg #5 fused with Zombi #42" width="168" height="168" loading="lazy"></figure>
               <div class="tm-body">
-                <h3>Transmute <small>for zOrgz holders</small></h3>
+                
                 <p class="rc-rules">Hold a Zombi and a zOrg? Sacrifice the Zombi and it fuses with your zOrg into a <b>Zorgified</b> hybrid that wears your zOrg&rsquo;s own onchain art, infected and scarred, with the Zombi&rsquo;s soul riding along. Your zOrg stays yours and never moves. Each zOrg can be fused once, ever.</p>
                 <div class="tm-form">
                   <label class="rc-field" for="tm-zombi"><span>Your Zombi #</span><span class="rc-input"><input id="tm-zombi" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="42"></span></label>
@@ -460,9 +462,6 @@
                 <a class="rc-tx" id="tm-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
               </div>
             </article>
-      </div>
-      <div class="zorg-show">
-        <h3>Zorgified <small>one per zOrg, ever</small></h3>
         <ul class="zorg-strip" aria-label="Sample Zorgified hybrids">
           <li><img src="assets/nft/zorg-5.png" alt="Zorgified #5: zOrg #5 fused with Zombi #42" width="120" height="120" loading="lazy"><span>Zorgified #5</span><small>zOrg #5 + Zombi #42</small></li>
           <li><img src="assets/nft/zorg-11.png" alt="Zorgified #11: zOrg #11 fused with Zombi #2500" width="120" height="120" loading="lazy"><span>Zorgified #11</span><small>zOrg #11 + Zombi #2500</small></li>
@@ -471,10 +470,13 @@
           <li><img src="assets/nft/zorg-1.png" alt="Zorgified #1: zOrg #1 fused with Zombi #1" width="120" height="120" loading="lazy"><span>Zorgified #1</span><small>zOrg #1 + Zombi #1</small></li>
           <li><img src="assets/nft/zorg-15.png" alt="Zorgified #15: zOrg #15 fused with Zombi #9999" width="120" height="120" loading="lazy"><span>Zorgified #15</span><small>zOrg #15 + Zombi #9999</small></li>
         </ul>
-      </div>
+        </div></details>
       <p class="rc-contract">Contract: <a href="https://etherscan.io/address/0x000000000000765241e6295cd414deabd647a1a1#code" target="_blank" rel="noopener noreferrer"><code>0x0000…a1a1</code></a> on Ethereum, verified on Etherscan.</p>
+      </div>
+
     </div>
   </section>
+
 
   <section class="sec sec-deep" id="deep" aria-labelledby="deep-h">
     <div class="wrap">
@@ -486,10 +488,10 @@
       <div class="brk-grid" id="break-cards"></div>
       <p class="outro">How close is that? A 2026 resource estimate led by Google researchers puts a break of secp256k1 at fewer than half a million physical qubits, running in minutes, on superconducting hardware with a 10<sup>&minus;3</sup> physical error rate (<a href="https://eprint.iacr.org/2026/625" rel="noopener noreferrer">IACR eprint 2026/625</a>). No machine that size exists yet. The time to prepare is before one does.</p>
         </div></details>
-        <details class="acc acc-big"><summary><span class="acc-h">The Zombi chain</span><span class="acc-sub">where this goes</span></summary><div class="acc-b">
+        <details class="acc acc-big"><summary><span class="acc-h">The Tacit (Zombi) chain</span><span class="acc-sub">where this goes</span></summary><div class="acc-b">
       <div class="lane-note">
         
-        <p>Each chain upgrades itself under one shared specification, and both use one checkpoint method: Bitcoin height, block hash and UTXO-set hash; Ethereum finalized block, hash and state root. The Zombi chain is the golden lane that carries both checkpoints and rehearses every move against them. Tacit already runs its own full Bitcoin and Ethereum nodes to publish those checkpoints, and any operator can recompute them on their own node, so nobody has to trust ours.</p>
+        <p>Each chain upgrades itself under one shared specification, and both use one checkpoint method: Bitcoin height, block hash and UTXO-set hash; Ethereum finalized block, hash and state root. The Tacit (Zombi) chain is the golden lane that carries both checkpoints and rehearses every move against them. Tacit already runs its own full Bitcoin and Ethereum nodes to publish those checkpoints, and any operator can recompute them on their own node, so nobody has to trust ours.</p>
       </div>
         </div></details>
         <details class="acc acc-big"><summary><span class="acc-h">Hard questions</span><span class="acc-sub">front-running, block space, replay, ecRecover</span></summary><div class="acc-b">
@@ -509,7 +511,7 @@
             <li><b>Seed-proof statements</b> per chain: BIP-39 to address, the hardened-step rule, bound to destination, chain id and nonce, the common non-standard paths, test vectors, and an independent audit of the STARK backend.</li>
             <li><b>Aggregation</b> with measured throughput, so mass recovery fits in blocks.</li>
             <li><b>A checkpoint file format</b> plus a Merkle accumulator over the Bitcoin UTXO snapshot for inclusion proofs, rehearsed by at least three independent publishers on mainnet values.</li>
-            <li><b>The Zombi chain goes public.</b> A devnet that carries both chains&rsquo; checkpoints and replays every move, open to any node, wallet and researcher.</li>
+            <li><b>The Tacit (Zombi) chain goes public.</b> A devnet that carries both chains&rsquo; checkpoints and replays every move, open to any node, wallet and researcher.</li>
           </ol></div></details>
         </div>
         <div class="road-col road-btc">
@@ -534,7 +536,7 @@
         </div></details>
         <details class="acc acc-big" id="join"><summary><span class="acc-h">Get involved</span><span class="acc-sub">operators, researchers, wallets, everyone</span></summary><div class="acc-b">
       <ul class="join-list">
-        <li><b>Everyone.</b> Play the Zombi chain, try to rob it as Mallory, sign the roll call, mint your Zombi and bring a friend. The more people know there is a way through, the less a scare can do.</li>
+        <li><b>Everyone.</b> Play the Tacit (Zombi) chain, try to rob it as Mallory, sign the roll call, mint your Zombi and bring a friend. The more people know there is a way through, the less a scare can do.</li>
         <li><b>Node operators.</b> Keep your own copies of Bitcoin and Ethereum state and rehearse the checkpoint with us: recompute the hashes, publish them, compare. Every independent copy that matches will make the checkpoint stronger.</li>
         <li><b>Researchers.</b> Break the rule. Every rule in the bundle has failing cases beside its passing one; find the case we missed, and bring attacks, proposals and better checkpoint math.</li>
         <li><b>Wallets and builders.</b> Ship move one: a place for users to register a post-quantum key. The earlier it lands, the more people will walk out on day one.</li>
@@ -645,7 +647,7 @@
 
 <script src="assets/evidence.js" integrity="sha384-SsPUOpQ9RJz0vT/jz4iCWa3HJ90VhIR6ad4XpdqfsSEVHdKe3JKHdRraFLn1RFoN"></script>
 <script src="assets/lab.js" integrity="sha384-GfwRtp/zvFjCbZVt5NBVd10ErW25tWNJ5Q3I6/AxCZshUwBP8jPfq1HtKtOz6+d9"></script>
-<script src="assets/lane.js" integrity="sha384-i6E/abdP2gJkFoXbwyY99cw2ZMRa1OHNWn8T4rW57ZrLCqpPagr8thzVnzEKRnWZ"></script>
-<script src="assets/support.js" integrity="sha384-RPB8SpBf2qOHg2Uol0vJ4qJ9ggKUIVGP5Bs70JIHyxzpUDNhxVDJ0ylB6wqxuXlE"></script>
+<script src="assets/lane.js" integrity="sha384-fuA2GxBtnzbuT/duqmSP8VumQP+Qc33jdyP+9VUnyyG/orjuxUqghMgOkIhEpPxR"></script>
+<script src="assets/support.js" integrity="sha384-h8pseCXzsis9/VnWdwypPxU8m3v/Timb1O43i08UoB6vtBTOA5Cp1aYK1C1ZQ/BY"></script>
 </body>
 </html>

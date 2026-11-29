@@ -647,7 +647,7 @@ Domain: tacit.finance/zombi`;
         done.hidden = false;
         setState("signed");
         stepTo("mint");
-        doneP.textContent = `${short(address)}${s.handle ? ` (@${s.handle})` : ""} signed. Supporter ${count} on the Zombi chain roll call.`;
+        doneP.textContent = `${short(address)}${s.handle ? ` (@${s.handle})` : ""} signed. Supporter ${count} on the Project Zombi roll call.`;
         say("");
         await mintGate();
         (mintBtn.hidden ? share : mintBtn).focus();
