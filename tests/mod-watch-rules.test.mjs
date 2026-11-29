@@ -2,7 +2,9 @@
 // how rules combine, which messages are worth the model's second look, the bounded repeat tracker, and the BIP39 word list the seed-posted rule relies on.
 // Run: `node tests/mod-watch-rules.test.mjs`   (pure: no network, no Discord)
 import { createHash } from 'node:crypto';
-import { evaluate, needsModel, seedAsk, redactSecrets, makeTracker, hostsIn, normalize, fold, RULES } from '../discord-watch/rules.mjs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { evaluate, needsModel, seedAsk, redactSecrets, OUR_HOSTS, makeTracker, hostsIn, normalize, fold, RULES } from '../discord-watch/rules.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 import { BIP39_ENGLISH, BIP39_ENGLISH_SHA256 } from '../dapp/bip39-english.js';
 
@@ -11,6 +13,7 @@ const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${na
 
 const E = (content, ctx = {}, msg = {}) => evaluate({ content, authorId: 'u1', channelId: 'c1', mentionCount: 0, hasEveryone: false, ...msg }, { joinedDays: 3, recent: makeTracker(), now: 1_000_000, ...ctx });
 const ids = (r) => r.reasons.map((x) => x.id);
+const strongAsk = (t) => { const r = E(t); return r.action === 'delete' && r.reasons.some((x) => x.id === 'seed-ask'); };
 const fires = (id, content, ctx, msg) => ids(E(content, ctx, msg)).includes(id);
 
 // characters by code point: look-alikes and invisible characters are never typed in this file, so nothing here can be silently turned into a plain letter
@@ -97,6 +100,26 @@ ok('hostsIn drops the tail stuck to a bare host and keeps a path as it is', JSON
 ok('fold undoes the tricks: punycode, accents and look-alike letters read as the plain host, and a plain host is unchanged', fold(new URL(`https://t${CY_A}cit.finance`).hostname) === 'tacit.finance' && fold(new URL(`https://t${A_ACUTE}cit.finance`).hostname) === 'tacit.finance' && fold('plain.example') === 'plain.example' && fold('xn--') === 'xn--');
 { const hs = hostsIn(`https://t${CY_A}cit.finance/login`);
   ok('a look-alike host is NOT folded when a link is read (it has to stay different from the real one): hostsIn gives its punycode, never tacit.finance', hs.some((h) => h.startsWith('xn--')) && !hs.includes('tacit.finance'), hs); }
+
+// ---- links, round two: our own services, punctuation of other scripts, file names, warnings, masked links, Discord
+const hard1 = (id, content, ctx) => { const r = E(content, ctx); return r.reasons.some((x) => x.id === id) && r.action === 'delete'; };
+const weak1 = (id, content, ctx) => { const r = E(content, ctx); const x = r.reasons.find((y) => y.id === id); return !!x && x.weak === true && r.action === 'flag' && r.severity === 'normal'; };
+ok('every one of our own services and gateways is silent, as a link and as a bare host', OUR_HOSTS.every((h) => !fires('phish-typosquat', `see https://${h}/x`) && !fires('phish-typosquat', `see ${h}`)), OUR_HOSTS.filter((h) => fires('phish-typosquat', `see https://${h}/x`)));
+{ let hosts = [];
+  try { hosts = execFileSync('git', ['grep', '-hoEi', '[a-z0-9-]*tacit[a-z0-9-]*(\\.[a-z0-9-]+)*\\.(onrender\\.com|workers\\.dev|wei\\.is|wei\\.limo|gwei\\.limo|eth\\.limo)', '--', '.', ':(exclude,glob)**/tests/**', ':(exclude,glob)discord-watch/**'], { encoding: 'utf8', cwd: fileURLToPath(new URL('..', import.meta.url)), maxBuffer: 1 << 26 }).split('\n').filter(Boolean).map((h) => h.toLowerCase()); } catch { /* no git here: nothing to compare */ }
+  const unknown = [...new Set(hosts)].filter((h) => !OUR_HOSTS.some((d) => h === d || h.endsWith(`.${d}`)));
+  ok('every platform host of ours that the repo mentions (outside tests) is in OUR_HOSTS: a new service name shows up here and is added', unknown.length === 0, unknown); }
+const PUNCT = [`官网是https://tacit.finance${cp(0xff0c)}大家去看看`, `请访问https://tacit.finance获取更多信息`, `see ${cp(0x201c)}https://tacit.finance${cp(0x201d)} now`, `https://tacit.finance${cp(0x2019)}s docs`, `https://tacit.finance${cp(0x2014)}it is great`, `${cp(0xab)}https://tacit.finance${cp(0xbb)}`, `https://tacit.finance${cp(0x2026)}`, `https://tacit.finance${cp(0x3002)}`];
+ok('the real site with curly quotes, a dash, an ellipsis, guillemets or CJK text and punctuation stuck to it is silent', PUNCT.every((t) => !fires('phish-typosquat', t)), PUNCT.filter((t) => fires('phish-typosquat', t)));
+ok('a file or product name that looks like a domain (TacitBlocks.sol, tacit-prover-macos.zip, Tacit.app, tacit.run) is at most a quiet flag, never a removal; .sol is not a domain at all', !fires('phish-typosquat', 'has anyone read TacitBlocks.sol?') && weak1('phish-typosquat', 'open Tacit.app and click Prove') && weak1('phish-typosquat', 'download tacit-prover-macos.zip now') && weak1('phish-typosquat', 'tacit.run') && hard1('phish-typosquat', 'open https://tacit.app/claim'));
+ok('"tacitus", "tacitly" and "tacitness" are words, not imitations', !fires('phish-typosquat', 'https://tacitus.org/history') && !fires('phish-typosquat', 'tacitly.com') && hard1('phish-typosquat', 'https://tacit-claim.org'));
+ok('a member who warns about a lookalike ("is a scam", "is a phishing site", "do not click") is a quiet flag, one who writes "not a scam" is not, and a link in a code span (not clickable) is a quiet flag too', weak1('phish-typosquat', '@mods this link in my DMs is a scam https://tacit-claim.xyz/x') && weak1('phish-typosquat', 'Scam alert: tacit-claim.xyz is a phishing site, do not click it') && weak1('phish-typosquat', 'careful, `https://tacit-claim.xyz/x` is fake') && hard1('phish-typosquat', 'this is not a scam, claim at https://tacit-claim.xyz/x'));
+ok('a link whose words name one site and whose address is another is a typosquat; an honest masked link is not', hard1('phish-typosquat', '[tacit.finance](https://evil.example/claim)') && hard1('phish-typosquat', '[https://tacit.finance](https://evil.example/claim) claim now') && !fires('phish-typosquat', '[docs](https://tacit.finance/docs)') && !fires('phish-typosquat', '[tacit.finance](https://tacit.finance/docs)') && !fires('phish-typosquat', '[the code](https://github.com/z0r0z/tacit)'));
+const DISCORDS = [`https://d${cp(0x456)}scord.com/invite/abc`, `https://disc${cp(0x43e)}rd.gg/abc`, 'https://discord.com.evil.example/nitro', 'https://discordapp.com.evil.example/x', 'https://discord-app.com/nitro', 'https://discord.gift.evil.example/abc', 'https://support-discord.com/claim', `https://discord${cp(0x43e)}.com/nitro`, 'https://discordd.com/x'];
+ok('lookalikes of the real Discord (a homograph, the real name as a subdomain, discord-app, support-discord, one letter off) are typosquats, and the real Discord links are silent', DISCORDS.every((t) => fires('phish-typosquat', t)) && ['https://discord.com/channels/1/2/3', 'https://discord.gg/abc', 'https://cdn.discordapp.com/attachments/1/2/x.png', 'https://discordapp.com/x', 'https://discord.gift/abc'].every((t) => !fires('phish-typosquat', t)), DISCORDS.filter((t) => !fires('phish-typosquat', t)));
+ok('more look-alike letters read as the Latin ones: stroked and small-capital letters, the lunate sigma that the URL parser turns into another letter', [`https://${cp(0x167)}acit.finance/x`, `https://tac${cp(0x269)}t.finance/x`, `https://tac${cp(0x1c0)}t.finance/x`, `https://ta${cp(0x3f2)}it.finance/x`, `https://t${cp(0x1d00)}cit.finance/x`].every((t) => fires('phish-typosquat', t)));
+ok('a blank character between the words (braille blank, Hangul filler, zero-width space) is a space as well as nothing: the ask is still an ask', [cp(0x2800), cp(0x3164), cp(0x200b)].every((b) => strongAsk(`send${b}me${b}your${b}seed${b}phrase${b}to${b}verify`)) && strongAsk(`send me your se${cp(0x2800)}ed phrase to verify`));
+ok('a free page anybody can make (Google Forms, Notion, Medium) is not an ordinary link: a new member\'s claim page goes to the model', ['https://docs.google.com/forms/d/e/abc/viewform', 'https://notion.so/Claim-123', 'https://medium.com/@x/claim', 'https://sites.google.com/view/claim'].every((u) => E(`claim your airdrop here ${u}`, { joinedDays: 2 }).action === 'model'));
 
 // ---- phish-link
 ok('a shortener or a throwaway domain with claim or airdrop wording fires phish-link, as a flag', fires('phish-link', 'https://bit.ly/x claim your free airdrop') && fires('phish-link', 'mint now at https://something.xyz/go') && fires('phish-link', 'connect wallet: https://cutt.ly/a') && E('https://bit.ly/x claim your free airdrop').action === 'flag');
