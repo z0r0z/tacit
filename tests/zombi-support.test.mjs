@@ -7,12 +7,16 @@ import assert from 'node:assert/strict';
 import * as secp from '@noble/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha256';
+import { hmac } from '@noble/hashes/hmac';
 import { bytesToHex, concatBytes } from '@noble/hashes/utils';
 
 import worker from '../worker/src/index.js';
 import { zombiStatement, zombiMintStatement, ZOMBI_ORIGINS } from '../worker/src/zombi-support.js';
 import { createKVNamespace } from '../server/kv-store.mjs';
 import { createMemDriver } from '../server/driver-mem.mjs';
+
+// noble's synchronous signing needs its HMAC supplied; this suite signs with it (as the other signing suites do), and without this it only passed where some other module had set it
+secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
 
 const enc = (s) => new TextEncoder().encode(s);
 const ctx = { waitUntil() {}, passThroughOnException() {} };

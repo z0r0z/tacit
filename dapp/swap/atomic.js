@@ -25,7 +25,7 @@
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 
 const BTC_MODULE = '/trade/btc.js?cb=220ddcdb';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=8423e195';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=ec15707e';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
@@ -653,7 +653,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     box.hidden = !shown.length;
     onRecs(recs, shown);
     box.innerHTML = shown.map((r) => {
-      const cls = r.state === 'done' ? 'ok' : r.state === 'working' ? 'wait' : 'warn', [pk, gk] = SIDES[r.dir] || SIDES.b2e;
+      const cls = r.state === 'done' ? 'ok' : r.state === 'working' ? 'wait' : r.calm ? 'idle' : 'warn', [pk, gk] = SIDES[r.dir] || SIDES.b2e;
       // both sides, each way; a swap found again from the key, or one whose provider has not offered yet, may not know an amount: that side is named without one
       // (a swap of BTC found again from the key sees only its Bitcoin lock, so its ETH amount is not known)
       const side = (v, k) => (v > 0n ? `${fmt(v)} ${COINS[k].sym}` : COINS[k].sym);

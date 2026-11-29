@@ -4873,14 +4873,14 @@
         ["Thief signs", `${fmt(btc.compromise.transfer.amountSats, 8)} BTC to the attacker`],
         ["Node says", `testmempoolaccept: allowed \u2192 confirmed in block ${btc.compromise.confirmed.height}`],
         ["txid", short(btc.compromise.txid, 8)]
-      ], "The chain checked one thing: a valid signature.", `Control: flip one signature byte and Bitcoin Core refuses it (${btc.control.testmempoolaccept[0]["reject-reason"]}).`),
+      ], "Bitcoin Core accepted the thief\u2019s signature.", `Control: flip one signature byte and Bitcoin Core refuses it (${btc.control.testmempoolaccept[0]["reject-reason"]}).`),
       card("eth", "Ethereum dev chain (anvil)", [
         ["Funded", `${fmt(eth.funding.valueWei, 18)} ETH to the owner, block ${eth.checkpoint.height}`],
         ["Key stolen", "The attacker gets the owner\u2019s test key"],
         ["Thief signs", `${fmt(eth.compromise.transfer.valueWei, 18)} ETH to the attacker`],
         ["Node says", `receipt status ${r.status === "0x1" ? "success" : "failed"}, block ${parseInt(r.blockNumber, 16)}`],
         ["tx", short(eth.compromise.hash, 8)]
-      ], "Same story, same curve, same result.", `Control: flip one signature byte and the node refuses it (\u201C${eth.control.nodeResponse.error ? eth.control.nodeResponse.error.message : "accepted"}\u201D).`)
+      ], "The node accepted the thief\u2019s signature.", `Control: flip one signature byte and the node refuses it (\u201C${eth.control.nodeResponse.error ? eth.control.nodeResponse.error.message : "accepted"}\u201D).`)
     );
   })();
 
@@ -5593,6 +5593,7 @@
     CHECKPOINT: "OP_ZCHECKPOINT",
     TRIGGER: "OP_ZTRIGGER",
     RECOVER: "OP_ZRECOVER",
+    CLAIM: "OP_ZCLAIM",
     SUNSET: "OP_ZSUNSET",
     SPEND: "OP_ZSPEND"
   };
@@ -5600,6 +5601,8 @@
   var H = (s) => sha256(utf8ToBytes(s));
   var hex = bytesToHex;
   var short2 = (h3, n = 8) => h3.length > 2 * n + 1 ? `${h3.slice(0, n)}\u2026${h3.slice(-n)}` : h3;
+  var fromHex = (h3) => Uint8Array.from(h3.match(/../g).map((b) => parseInt(b, 16)));
+  var HEX64 = /^[0-9a-f]{64}$/;
   function deriveKeys(label) {
     const ecSk = H(`zombi-demo:${label}/secp256k1`);
     const slhSeed = concatBytes(H(`zombi-demo:${label}/slh-dsa/a`), H(`zombi-demo:${label}/slh-dsa/b`).slice(0, 16));
@@ -5631,14 +5634,29 @@
   }
   var commitOf2 = (pub) => hex(sha256(pub));
   var payloadBytes2 = (p) => utf8ToBytes(normalizeJson(p));
+  var commitmentFor = (account, classicalPubHex, pqPub, salt) => hex(sha256(utf8ToBytes(normalizeJson({ domain: DOMAIN2, kind: "commit", account, keyHash: commitOf2(fromHex(classicalPubHex)), pq: commitOf2(pqPub), salt }))));
+  var seedTag = (seedHex, path) => hex(H(`zombi-seed:${seedHex}|${path}`));
+  var seedBind = (seedHex, account, newAuth, nonce) => hex(H(`zombi-seed-bind:${seedHex}|${account}|${newAuth}|${nonce}`));
   function createChain() {
-    const keys = { alice: deriveKeys("alice"), bob: deriveKeys("bob"), mallory: deriveKeys("mallory") };
-    const stolen = { alice: keys.alice.ecdsa, bob: keys.bob.ecdsa };
+    const keys = {
+      aliceBtc: deriveKeys("alice/btc"),
+      aliceEth: deriveKeys("alice/eth"),
+      bob: deriveKeys("bob/btc"),
+      carol: deriveKeys("carol/btc"),
+      mallory: deriveKeys("mallory")
+    };
+    const nums = { btc: deriveKeys("nums-standin/btc").ecdsa, eth: deriveKeys("nums-standin/eth").ecdsa };
+    const NUMS_PUB = { btc: hex(nums.btc.pub), eth: hex(nums.eth.pub) };
+    const bobSeed = hex(H("zombi-demo:bob/bip39-seed"));
+    const bobPath = "m/86'/0'/0'/0/0";
+    const stolen = { aliceBtc: keys.aliceBtc.ecdsa, aliceEth: keys.aliceEth.ecdsa, bob: keys.bob.ecdsa, carol: keys.carol.ecdsa };
     const nonceCount = {};
     const nonce = (who) => {
       nonceCount[who] = (nonceCount[who] || 0) + 1;
       return hex(H(`zombi-demo:${who}/nonce/${nonceCount[who]}`)).slice(0, 32);
     };
+    const aliceSalt = hex(H("zombi-demo:alice/btc/salt")).slice(0, 32);
+    const ecAuth = (k) => ({ scheme: "ecdsa", pub: hex(k.ecdsa.pub) });
     const st = {
       height: 0,
       btc: 840,
@@ -5648,29 +5666,32 @@
       sunset: false,
       usedNonces: /* @__PURE__ */ new Set(),
       registry: {},
-      // account -> { commit, height }
+      // account -> [{ commit, height, by, signed }] in order
       accounts: {
-        "btc:alice": { chain: "btc", owner: "alice", label: "Alice \xB7 Bitcoin", balance: "1.00000000 BTC", auth: { scheme: "ecdsa", pub: hex(keys.alice.ecdsa.pub) }, status: "active" },
-        "eth:alice": { chain: "eth", owner: "alice", label: "Alice \xB7 Ethereum", balance: "5.0 ETH", auth: { scheme: "ecdsa", pub: hex(keys.alice.ecdsa.pub) }, status: "active" },
-        "btc:bob": { chain: "btc", owner: "bob", label: "Bob \xB7 Bitcoin (never prepared)", balance: "0.50000000 BTC", auth: { scheme: "ecdsa", pub: hex(keys.bob.ecdsa.pub) }, status: "active" }
+        "btc:alice": { chain: "btc", owner: "alice", label: "Alice \xB7 Bitcoin (hidden key)", balance: "1.00000000 BTC", exposed: false, keyHash: commitOf2(keys.aliceBtc.ecdsa.pub), auth: ecAuth(keys.aliceBtc), status: "active" },
+        "eth:alice": { chain: "eth", owner: "alice", label: "Alice \xB7 Ethereum (key exposed)", balance: "5.0 ETH", exposed: true, auth: ecAuth(keys.aliceEth), status: "active" },
+        "btc:bob": { chain: "btc", owner: "bob", label: "Bob \xB7 Bitcoin (never registered, has his seed)", balance: "0.50000000 BTC", exposed: false, keyHash: commitOf2(keys.bob.ecdsa.pub), seedTag: seedTag(bobSeed, bobPath), auth: ecAuth(keys.bob), status: "active" },
+        "btc:carol": { chain: "btc", owner: "carol", label: "Carol \xB7 Bitcoin (raw key, no seed)", balance: "0.25000000 BTC", exposed: true, auth: ecAuth(keys.carol), status: "active" }
       }
     };
     const blocks = [];
     const events = [];
-    const stateRoot = () => {
+    const stateHash = () => {
       const acc = {};
       for (const [id2, a] of Object.entries(st.accounts)) acc[id2] = { auth: `${a.auth.scheme}:${commitOf2(fromHex(a.auth.pub))}`, balance: a.balance, status: a.status };
       const reg = {};
-      for (const [id2, r] of Object.entries(st.registry)) reg[id2] = { commit: r.commit, height: r.height };
+      for (const [id2, r] of Object.entries(st.registry)) reg[id2] = Object.fromEntries(r.map((e, i) => [String(i).padStart(4, "0"), { commit: e.commit, height: e.height }]));
       return hex(sha256(utf8ToBytes(normalizeJson({ accounts: acc, registry: reg, triggered: st.triggered ? "yes" : "no", sunset: st.sunset ? "yes" : "no" }))));
     };
+    const counted = (account) => st.checkpoint ? (st.registry[account] || []).filter((e) => e.height <= st.checkpoint.height) : [];
+    const prepared = (account) => counted(account).length > 0;
     function record(ev) {
       ev.index = events.length + 1;
       if (ev.accepted) {
         st.height += 1;
         st.btc += 1;
         st.eth += 50;
-        ev.block = { height: st.height, btc: st.btc, eth: st.eth, root: stateRoot() };
+        ev.block = { height: st.height, btc: st.btc, eth: st.eth, root: stateHash() };
         blocks.push(ev);
       }
       events.push(ev);
@@ -5682,10 +5703,8 @@
       const sigs = signWith.map(([scheme, k]) => ({ scheme, pub: k.pub, sig: signers[scheme](msg, k.sk) }));
       return { op, actor, payload: p, sigs };
     }
-    function sigChecks(tx, msg) {
-      return tx.sigs.map((s) => ({ s, ok: verifySig(s.scheme, s.sig, msg, s.pub) }));
-    }
     function submit(tx) {
+      var _a, _b;
       const t0 = (globalThis.performance || Date).now();
       const msg = payloadBytes2(tx.payload);
       const checks = [];
@@ -5693,7 +5712,7 @@
         checks.push({ label, ok: !!ok });
         return !!ok;
       };
-      const sv = sigChecks(tx, msg);
+      const sv = tx.sigs.map((s) => ({ s, ok: verifySig(s.scheme, s.sig, msg, s.pub) }));
       const p = tx.payload;
       const acct = st.accounts[p.account];
       let accepted = false;
@@ -5704,27 +5723,39 @@
       };
       const sigBy = (scheme) => sv.find((x) => x.s.scheme === scheme);
       chk("domain is project-zombi/sim/v1", p.domain === DOMAIN2);
-      if (p.nonce !== void 0) {
+      if (tx.sigs.length && !chk("signed operation carries a nonce", typeof p.nonce === "string" && p.nonce.length > 0)) done(false, "A signed operation must carry a nonce.");
+      if (!reason && p.nonce !== void 0) {
         if (!chk("nonce is fresh", !st.usedNonces.has(`${p.account}:${p.nonce}`))) done(false, "Nonce already used: a replay is refused.");
       }
       if (!reason) switch (tx.op) {
         case OP.REGISTER: {
-          const e = sigBy("ecdsa");
           if (!chk("account exists", acct)) {
             done(false, "Unknown account.");
             break;
           }
-          if (!chk("classical signature valid for the account key", e && e.ok && hex(e.s.pub) === acct.auth.pub)) {
-            done(false, "Not signed by the account key.");
+          if (!chk("no trigger yet", !st.triggered)) {
+            done(false, "Registration closes at the trigger.");
             break;
           }
-          if (!chk("no trigger yet (a classical key carries no authority after it)", !st.triggered)) {
-            done(false, "After the trigger a classical signature alone authorizes nothing, so no new commitment.");
+          if (!chk("commitment is a 32-byte hash", HEX64.test(p.commit || ""))) {
+            done(false, "A commitment is a 32-byte hash.");
             break;
           }
-          chk(st.checkpoint ? "registered after the checkpoint: this commitment will not count" : "registered before the checkpoint: this commitment counts", true);
-          st.registry[p.account] = { commit: p.commit, height: st.height + 1 };
-          done(true, st.checkpoint ? "Recorded, but it sits after the checkpoint, so recovery will ignore it." : "Commitment to a post-quantum key recorded. It will be in the checkpoint.");
+          let signed = false;
+          if (acct.exposed) {
+            const e = sigBy("ecdsa");
+            if (!chk("exposed key: registration signed by the account key", e && e.ok && hex(e.s.pub) === acct.auth.pub)) {
+              done(false, "An exposed key signs its registration. This one is not signed by the account key.");
+              break;
+            }
+            signed = true;
+          } else if (!chk("hidden key: unsigned hash commitment, reveals no key", tx.sigs.length === 0)) {
+            done(false, "A hidden key registers by hash only. A signature would reveal the key.");
+            break;
+          }
+          chk(st.checkpoint ? "confirmed after the checkpoint: this commitment will not count" : "confirmed before the checkpoint: this commitment counts", true);
+          ((_a = st.registry)[_b = p.account] || (_a[_b] = [])).push({ commit: p.commit, height: st.height + 1, by: tx.actor, signed });
+          done(true, st.checkpoint ? "Recorded, but after the checkpoint: recovery will ignore it." : signed ? "Signed commitment recorded. It lands before the checkpoint, so it counts." : "Hash commitment recorded, posted by a relayer. No key was revealed. It lands before the checkpoint, so it counts.");
           break;
         }
         case OP.MIGRATE: {
@@ -5736,6 +5767,10 @@
           }
           if (!chk("account still on its classical key", acct.auth.scheme === "ecdsa")) {
             done(false, "Already migrated.");
+            break;
+          }
+          if (!chk("before the checkpoint (a classical signature cannot re-key after it)", !st.checkpoint)) {
+            done(false, "From the checkpoint on, a classical signature cannot change an account\u2019s lock.");
             break;
           }
           if (!chk("classical signature valid for the account key", e && e.ok && hex(e.s.pub) === acct.auth.pub)) {
@@ -5750,12 +5785,8 @@
             done(false, "The new authority does not match the key that signed.");
             break;
           }
-          if (!chk("no trigger yet", !st.triggered)) {
-            done(false, "Migration with a classical signature closes at the trigger.");
-            break;
-          }
           acct.auth = { scheme: "mldsa", pub: hex(m.s.pub) };
-          done(true, "Same address, new lock: the account now answers only to ML-DSA-44. The old key is inert.");
+          done(true, "Same address, new lock (modeled on EIP-8298 regular code or EIP-8164): the account answers only to ML-DSA-44, and the classical key can no longer send or sign permits.");
           break;
         }
         case OP.CHECKPOINT: {
@@ -5764,9 +5795,12 @@
             break;
           }
           chk(`anchors Bitcoin height ${p.btcHeight} and Ethereum height ${p.ethHeight}`, true);
-          chk("state root recomputed", p.stateRoot === stateRoot());
-          st.checkpoint = { height: st.height + 1, root: p.stateRoot, registry: JSON.parse(JSON.stringify(st.registry)), btc: p.btcHeight, eth: p.ethHeight };
-          done(true, "Both chains pinned. Commitments in this block are the ones that count.");
+          if (!chk("state hash recomputed and matching", p.stateHash === stateHash())) {
+            done(false, "State hash does not match: checkpoint refused.");
+            break;
+          }
+          st.checkpoint = { height: st.height + 1, hash: p.stateHash, btc: p.btcHeight, eth: p.ethHeight };
+          done(true, "Registry cutoff set on both chains. Commitments confirmed by this block count; later ones do not. Nothing is rolled back.");
           break;
         }
         case OP.TRIGGER: {
@@ -5778,9 +5812,19 @@
             done(false, "Already triggered.");
             break;
           }
-          chk("tripwire evidence: a spend of the NUMS point was observed", p.evidence === "nums-tripwire");
+          const ev = p.evidence || {};
+          const okBtc = ev.btc && verifySig("ecdsa", fromHex(ev.btc.sig), H(ev.btc.msg), fromHex(NUMS_PUB.btc));
+          const okEth = ev.eth && verifySig("ecdsa", fromHex(ev.eth.sig), H(ev.eth.msg), fromHex(NUMS_PUB.eth));
+          if (!chk("Bitcoin tripwire: a valid signature under the NUMS key", okBtc)) {
+            done(false, "No valid Bitcoin tripwire evidence: trigger refused.");
+            break;
+          }
+          if (!chk("Ethereum tripwire: a valid transaction from the NUMS address", okEth)) {
+            done(false, "No valid Ethereum tripwire evidence: trigger refused.");
+            break;
+          }
           st.triggered = true;
-          done(true, "Tripwire hit. Classical signatures lose authority over prepared and migrated accounts.");
+          done(true, "Tripwire hit on both chains: someone can solve discrete logs on secp256k1. The pre-agreed freeze comes forward: a classical signature alone now moves nothing. Prepared owners recover; unregistered owners claim with a seed proof.");
           break;
         }
         case OP.RECOVER: {
@@ -5792,30 +5836,85 @@
             done(false, "Recovery opens at the trigger.");
             break;
           }
+          if (!chk("account not already on a post-quantum lock", acct.auth.scheme === "ecdsa")) {
+            done(false, "This account is already on a post-quantum lock.");
+            break;
+          }
           const s = sigBy("slh");
           if (!chk("signed with SLH-DSA (not a classical key)", s)) {
-            done(false, "A classical key cannot recover. Only the committed post-quantum key can.");
-            break;
-          }
-          const reg = st.checkpoint && st.checkpoint.registry[p.account];
-          if (!chk("a commitment for this account is in the checkpoint", reg)) {
-            done(false, "No commitment for this account in the checkpoint.");
-            break;
-          }
-          if (!chk("signing key matches the checkpointed commitment", commitOf2(s.s.pub) === reg.commit)) {
-            done(false, "This key is not the one committed before the checkpoint. A late commitment does not count.");
+            done(false, "A classical key cannot recover. Only the registered post-quantum key can.");
             break;
           }
           if (!chk("SLH-DSA signature valid over the exact payload", s.ok)) {
             done(false, "Signature does not match the payload: tampered.");
             break;
           }
-          if (!chk("new authority is the committed key", p.newAuth === reg.commit)) {
-            done(false, "The new authority must be the committed key.");
+          const o = p.opening || {};
+          const opensKey = typeof o.classicalPub === "string" && /^[0-9a-f]{66}$/.test(o.classicalPub) && (acct.exposed ? o.classicalPub === acct.auth.pub : commitOf2(fromHex(o.classicalPub)) === acct.keyHash);
+          if (!chk("opening reveals this account\u2019s own classical key", opensKey)) {
+            done(false, "The opening does not match this account\u2019s key: a recovery made for one account or chain does not carry to another.");
+            break;
+          }
+          const c = commitmentFor(p.account, o.classicalPub, s.s.pub, String(o.salt || ""));
+          const all = st.registry[p.account] || [];
+          const inCut = counted(p.account);
+          const hit = inCut.find((e) => e.commit === c);
+          if (!chk("a commitment confirmed by the checkpoint opens to this key", hit)) {
+            done(false, all.some((e) => e.commit === c) ? "This commitment was confirmed after the checkpoint. A late commitment does not count." : "No commitment confirmed by the checkpoint opens to this key.");
+            break;
+          }
+          const firstSigned = inCut.find((e) => e.signed);
+          if (acct.exposed && !chk("earliest signed commitment for this account (first wins)", firstSigned === hit)) {
+            done(false, "An earlier commitment for this account wins. This one does not.");
+            break;
+          }
+          if (!chk("new authority is the registered key", p.newAuth === commitOf2(s.s.pub))) {
+            done(false, "The new authority must be the registered key.");
             break;
           }
           acct.auth = { scheme: "slh", pub: hex(s.s.pub) };
-          done(true, "Owner proved it with the committed post-quantum key. The account now answers only to SLH-DSA.");
+          acct.status = "active";
+          done(true, "Owner opened the commitment and signed with the registered post-quantum key. The account now answers only to SLH-DSA.");
+          break;
+        }
+        case OP.CLAIM: {
+          if (!chk("account exists", acct)) {
+            done(false, "Unknown account.");
+            break;
+          }
+          if (!chk("trigger has fired", st.triggered)) {
+            done(false, "Seed-proof claims open at the trigger.");
+            break;
+          }
+          if (!chk("account still on its classical key or in protective recovery", acct.auth.scheme === "ecdsa")) {
+            done(false, "This account is already on a post-quantum lock.");
+            break;
+          }
+          if (!chk("a seed derivation is on record for this address", acct.seedTag)) {
+            done(false, "No seed derives this address: raw keys cannot use the seed path. The coins wait in protective recovery.");
+            break;
+          }
+          const s = sigBy("slh");
+          if (!chk("new post-quantum key signed the claim (proof of possession)", s && s.ok)) {
+            done(false, "The new post-quantum key did not sign this exact claim.");
+            break;
+          }
+          if (!chk("new authority matches the key that signed", p.newAuth === commitOf2(s.s.pub))) {
+            done(false, "The new authority does not match the key that signed.");
+            break;
+          }
+          const pr = p.proof || {};
+          if (!chk("seed proof: the seed derives this address (stand-in for a STARK)", pr.kind === "seed-proof-standin" && typeof pr.seed === "string" && seedTag(pr.seed, String(pr.path)) === acct.seedTag)) {
+            done(false, "The seed proof does not derive this address: forged.");
+            break;
+          }
+          if (!chk("seed proof bound to this destination and nonce", pr.bind === seedBind(pr.seed, p.account, p.newAuth, p.nonce))) {
+            done(false, "The seed proof is bound to a different destination: a copied proof is useless.");
+            break;
+          }
+          acct.auth = { scheme: "slh", pub: hex(s.s.pub) };
+          acct.status = "active";
+          done(true, "Seed proof accepted: the account now answers only to the owner\u2019s new SLH-DSA key. No registration was needed.");
           break;
         }
         case OP.SPEND: {
@@ -5824,7 +5923,7 @@
             break;
           }
           if (!chk("account is not in protective recovery", acct.status !== "protective")) {
-            done(false, "Held in protective recovery after the sunset: it waits for its owner\u2019s seed proof, and a classical key cannot move it.");
+            done(false, "Locked in protective recovery: it waits for its owner\u2019s proof, and a classical key cannot move it.");
             break;
           }
           const s = sigBy(acct.auth.scheme);
@@ -5837,27 +5936,22 @@
             break;
           }
           if (acct.auth.scheme === "ecdsa") {
-            const prepared = st.checkpoint && st.checkpoint.registry[p.account];
-            if (!chk("prepared account: classical spends closed after the checkpoint", !(prepared && st.checkpoint))) {
-              done(false, "This account committed to a post-quantum key before the checkpoint. From the checkpoint on, a classical signature cannot move it.");
+            if (!chk("prepared account: classical spends closed from the checkpoint", !prepared(p.account))) {
+              done(false, "This account registered a post-quantum key before the checkpoint. From the checkpoint on, a classical signature cannot move it.");
               break;
             }
-            if (!chk("no trigger yet (classical-only spends after it are not honored)", !st.triggered)) {
-              done(false, "After the trigger a classical signature alone moves nothing. An unprepared owner claims with a seed proof.");
-              break;
-            }
-            if (!chk("legacy signatures not sunset", !st.sunset)) {
-              done(false, "Legacy signatures are sunset.");
+            if (!chk("no trigger yet (a classical signature alone moves nothing after it)", !st.triggered)) {
+              done(false, "After the trigger a classical signature alone moves nothing. An unregistered owner claims with a seed proof.");
               break;
             }
           }
           acct.balance = p.remaining;
-          done(true, `Paid ${p.amount} to ${p.to}.`);
+          done(true, acct.auth.scheme === "ecdsa" && tx.actor.startsWith("Mallory") ? `Paid ${p.amount} to ${p.to}. Before the trigger the chain cannot tell a thief from the owner: unregistered coins taken now are lost unless a chain chooses to roll back. This is why move 1 matters.` : `Paid ${p.amount} to ${p.to}.`);
           break;
         }
         case OP.SUNSET: {
-          if (!chk("trigger has fired", st.triggered)) {
-            done(false, "Sunset follows the trigger.");
+          if (!chk("trigger has fired (it brings the scheduled flag day forward)", st.triggered)) {
+            done(false, "Sunset follows the trigger in this simulation.");
             break;
           }
           if (!chk("not sunset yet", !st.sunset)) {
@@ -5870,8 +5964,8 @@
             a.status = "protective";
             moved.push(id2);
           }
-          chk(`accounts still on classical keys move to protective recovery (${moved.length}), none burned`, true);
-          done(true, "Bare classical signatures no longer move coins. Unprepared coins wait in protective recovery for a seed proof.");
+          chk(`accounts still on classical keys locked in protective recovery (${moved.length}), none burned`, true);
+          done(true, "Bare classical signatures no longer move coins. Coins no one has proven yet are locked in protective recovery until their owners prove them.");
           break;
         }
         default:
@@ -5881,42 +5975,115 @@
       const ms = Math.round((globalThis.performance || Date).now() - t0);
       return record({ op: tx.op, actor: tx.actor, payload: p, sigs: tx.sigs.map((x, i) => ({ scheme: x.scheme, pub: hex(x.pub), sig: hex(x.sig), ok: sv[i].ok })), checks, accepted, reason, ms });
     }
-    const A = keys.alice;
+    const A = keys.aliceBtc;
+    const AE = keys.aliceEth;
+    const B2 = keys.bob;
     const M = keys.mallory;
-    let aliceRecoverTx = null;
-    const recoverTx = () => {
-      if (!aliceRecoverTx) aliceRecoverTx = build(OP.RECOVER, "Alice", { account: "btc:alice", newAuth: commitOf2(A.slh.pub), nonce: nonce("alice") }, [["slh", A.slh]]);
-      return aliceRecoverTx;
+    const once = (f) => {
+      let v = null;
+      return () => v || (v = f());
+    };
+    const aliceRecoverTx = once(() => build(OP.RECOVER, "Alice", { account: "btc:alice", newAuth: commitOf2(A.slh.pub), nonce: nonce("alice"), opening: { classicalPub: hex(A.ecdsa.pub), salt: aliceSalt } }, [["slh", A.slh]]));
+    const bobClaimTx = once(() => {
+      const n = nonce("bob");
+      const newAuth = commitOf2(B2.slh.pub);
+      return build(OP.CLAIM, "Bob", { account: "btc:bob", newAuth, nonce: n, proof: { kind: "seed-proof-standin", path: bobPath, seed: bobSeed, bind: seedBind(bobSeed, "btc:bob", newAuth, n) } }, [["slh", B2.slh]]);
+    });
+    const evidence = () => {
+      const mb = "zombi-demo: spend of the Bitcoin NUMS output";
+      const me = "zombi-demo: transaction from the Ethereum NUMS address";
+      return { btc: { msg: mb, sig: hex(signers.ecdsa(H(mb), nums.btc.sk)) }, eth: { msg: me, sig: hex(signers.ecdsa(H(me), nums.eth.sk)) } };
     };
     const steps = [
-      { op: OP.REGISTER, title: "Register", run: () => submit(build(OP.REGISTER, "Alice", { account: "btc:alice", commit: commitOf2(A.slh.pub), nonce: nonce("alice") }, [["ecdsa", A.ecdsa]])) },
-      { op: OP.MIGRATE, title: "Migrate", run: () => submit(build(OP.MIGRATE, "Alice", { account: "eth:alice", newAuth: commitOf2(A.mldsa.pub), nonce: nonce("alice") }, [["ecdsa", A.ecdsa], ["mldsa", A.mldsa]])) },
-      { op: OP.CHECKPOINT, title: "Checkpoint", run: () => submit({ op: OP.CHECKPOINT, actor: "Zombi nodes", payload: { domain: DOMAIN2, op: OP.CHECKPOINT, btcHeight: st.btc, ethHeight: st.eth, stateRoot: stateRoot() }, sigs: [] }) },
-      { op: OP.TRIGGER, title: "Trigger", run: () => submit({ op: OP.TRIGGER, actor: "Tripwire", payload: { domain: DOMAIN2, op: OP.TRIGGER, evidence: "nums-tripwire", numsSpend: hex(H("zombi-demo:nums-spend")).slice(0, 32) }, sigs: [] }) },
-      { op: OP.RECOVER, title: "Recover", run: () => submit(recoverTx()) },
+      { op: OP.REGISTER, title: "Register", run: () => submit({ op: OP.REGISTER, actor: "Relayer (for Alice)", payload: { domain: DOMAIN2, op: OP.REGISTER, account: "btc:alice", commit: commitmentFor("btc:alice", hex(A.ecdsa.pub), A.slh.pub, aliceSalt), nonce: nonce("relayer") }, sigs: [] }) },
+      { op: OP.MIGRATE, title: "Migrate", run: () => submit(build(OP.MIGRATE, "Alice", { account: "eth:alice", newAuth: commitOf2(AE.mldsa.pub), nonce: nonce("alice") }, [["ecdsa", AE.ecdsa], ["mldsa", AE.mldsa]])) },
+      { op: OP.CHECKPOINT, title: "Checkpoint", run: () => submit({ op: OP.CHECKPOINT, actor: "Zombi nodes", payload: { domain: DOMAIN2, op: OP.CHECKPOINT, btcHeight: st.btc, ethHeight: st.eth, stateHash: stateHash() }, sigs: [] }) },
+      { op: OP.TRIGGER, title: "Trigger", run: () => submit({ op: OP.TRIGGER, actor: "Tripwire", payload: { domain: DOMAIN2, op: OP.TRIGGER, evidence: evidence() }, sigs: [] }) },
+      { op: OP.RECOVER, title: "Recover", run: () => submit(aliceRecoverTx()) },
+      { op: OP.CLAIM, title: "Recover", run: () => submit(bobClaimTx()) },
       { op: OP.SUNSET, title: "Sunset", run: () => submit({ op: OP.SUNSET, actor: "Zombi rule", payload: { domain: DOMAIN2, op: OP.SUNSET, height: st.height + 1 }, sigs: [] }) }
     ];
     const attacks = {
-      stealBtc: { label: "Spend Alice\u2019s BTC with her stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "btc:alice", to: "mallory", amount: "1.00000000 BTC", remaining: "0 BTC", nonce: nonce("mallory") }, [["ecdsa", stolen.alice]])) },
-      stealEth: { label: "Spend Alice\u2019s ETH with her stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "eth:alice", to: "mallory", amount: "5.0 ETH", remaining: "0 ETH", nonce: nonce("mallory") }, [["ecdsa", stolen.alice]])) },
-      recoverClassical: { label: "Recover Alice\u2019s BTC with the stolen key", run: () => submit(build(OP.RECOVER, "Mallory", { account: "btc:alice", newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory") }, [["ecdsa", stolen.alice]])) },
-      lateCommit: { label: "Register your own key, then recover", run: () => {
-        const r1 = submit(build(OP.REGISTER, "Mallory", { account: "btc:alice", commit: commitOf2(M.slh.pub), nonce: nonce("mallory") }, [["ecdsa", stolen.alice]]));
-        const r2 = submit(build(OP.RECOVER, "Mallory", { account: "btc:alice", newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory") }, [["slh", M.slh]]));
-        return [r1, r2];
+      stealBtc: { after: 3, label: "Spend Alice\u2019s BTC with her stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "btc:alice", to: "mallory", amount: "1.00000000 BTC", remaining: "0 BTC", nonce: nonce("mallory") }, [["ecdsa", stolen.aliceBtc]])) },
+      rekeyBtc: { after: 3, label: "Re-key Alice\u2019s BTC to your own ML-DSA key", run: () => submit(build(OP.MIGRATE, "Mallory", { account: "btc:alice", newAuth: commitOf2(M.mldsa.pub), nonce: nonce("mallory") }, [["ecdsa", stolen.aliceBtc], ["mldsa", M.mldsa]])) },
+      stealEth: { after: 3, label: "Spend Alice\u2019s ETH with her stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "eth:alice", to: "mallory", amount: "5.0 ETH", remaining: "0 ETH", nonce: nonce("mallory") }, [["ecdsa", stolen.aliceEth]])) },
+      lateRegister: { after: 3, label: "Post your own late commitment for Alice\u2019s BTC", run: () => submit({ op: OP.REGISTER, actor: "Mallory", payload: { domain: DOMAIN2, op: OP.REGISTER, account: "btc:alice", commit: commitmentFor("btc:alice", hex(A.ecdsa.pub), M.slh.pub, "mallory"), nonce: nonce("mallory") }, sigs: [] }) },
+      stealBob: { after: 3, label: "Spend Bob\u2019s BTC with his stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "btc:bob", to: "mallory", amount: "0.50000000 BTC", remaining: "0 BTC", nonce: nonce("mallory") }, [["ecdsa", stolen.bob]])) },
+      recoverClassical: { after: 4, label: "Recover Alice\u2019s BTC with the stolen key", run: () => submit(build(OP.RECOVER, "Mallory", { account: "btc:alice", newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory") }, [["ecdsa", stolen.aliceBtc]])) },
+      recoverLate: { after: 4, label: "Recover Alice\u2019s BTC with your late commitment", run: () => submit(build(OP.RECOVER, "Mallory", { account: "btc:alice", newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory"), opening: { classicalPub: hex(A.ecdsa.pub), salt: "mallory" } }, [["slh", M.slh]])) },
+      tamper: { after: 4, label: "Tamper with Alice\u2019s recovery", run: () => {
+        const good = aliceRecoverTx();
+        return submit({ op: OP.RECOVER, actor: "Mallory", payload: { ...good.payload, newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory") }, sigs: good.sigs });
       } },
-      tamper: { label: "Tamper with Alice\u2019s recovery", run: () => {
-        const good = recoverTx();
-        const p = { ...good.payload, newAuth: commitOf2(M.slh.pub), nonce: nonce("mallory") };
-        return submit({ op: OP.RECOVER, actor: "Mallory", payload: p, sigs: good.sigs });
+      forgeSeed: { after: 4, label: "Claim Bob\u2019s BTC with a forged seed proof", run: () => {
+        const n = nonce("mallory");
+        const newAuth = commitOf2(M.slh.pub);
+        const fake = hex(H("mallory guess"));
+        return submit(build(OP.CLAIM, "Mallory", { account: "btc:bob", newAuth, nonce: n, proof: { kind: "seed-proof-standin", path: bobPath, seed: fake, bind: seedBind(fake, "btc:bob", newAuth, n) } }, [["slh", M.slh]]));
       } },
-      replay: { label: "Replay Alice\u2019s recovery", run: () => submit({ ...recoverTx(), actor: "Mallory (replaying Alice\u2019s signed recovery)" }) },
-      stealBob: { label: "Spend Bob\u2019s BTC with his stolen key", run: () => submit(build(OP.SPEND, "Mallory", { account: "btc:bob", to: "mallory", amount: "0.50000000 BTC", remaining: "0 BTC", nonce: nonce("mallory") }, [["ecdsa", stolen.bob]])) }
+      copySeed: { after: 4, label: "Copy Bob\u2019s seed proof from the mempool to your key", run: () => {
+        const bp = bobClaimTx().payload;
+        return submit(build(OP.CLAIM, "Mallory", { account: "btc:bob", newAuth: commitOf2(M.slh.pub), nonce: bp.nonce, proof: bp.proof }, [["slh", M.slh]]));
+      } },
+      replay: { after: 5, label: "Replay Alice\u2019s recovery", run: () => submit({ ...aliceRecoverTx(), actor: "Mallory (replaying Alice\u2019s signed recovery)" }) },
+      crossChain: { after: 5, label: "Replay Alice\u2019s BTC recovery on her ETH account", run: () => {
+        const good = aliceRecoverTx();
+        return submit({ op: OP.RECOVER, actor: "Mallory", payload: { ...good.payload, account: "eth:alice" }, sigs: good.sigs });
+      } }
     };
-    record({ op: OP.GENESIS, actor: "Zombi chain", payload: { domain: DOMAIN2, op: OP.GENESIS }, sigs: [], checks: [{ label: "demo accounts loaded from public seeds", ok: true }], accepted: true, reason: "Alice holds BTC and ETH under one secp256k1 key. Bob never prepared. Mallory holds both classical keys.", ms: 0 });
-    return { st, blocks, events, steps, attacks, keys, short: short2, stateRoot };
+    record({ op: OP.GENESIS, actor: "Zombi chain", payload: { domain: DOMAIN2, op: OP.GENESIS }, sigs: [], checks: [{ label: "demo accounts loaded from public seeds", ok: true }], accepted: true, reason: "Alice holds BTC and ETH under two keys from one seed. Bob never registered but keeps his seed. Carol holds a raw key with no seed. From the checkpoint on, Mallory holds every classical key: the worst case.", ms: 0 });
+    return { st, blocks, events, steps, attacks, keys, short: short2, stateHash, submit, build, commitmentFor, NUMS_PUB, evidence };
   }
-  var fromHex = (h3) => Uint8Array.from(h3.match(/../g).map((b) => parseInt(b, 16)));
+
+  // site-src/moves.mjs
+  var gh = (repo, path) => `https://github.com/${repo}/blob/master/${path}`;
+  var eip = (n) => gh("ethereum/EIPs", `EIPS/eip-${n}.md`);
+  var erc = (n) => gh("ethereum/ERCs", `ERCS/erc-${n}.md`);
+  var SRC = {
+    fips205: ["FIPS 205 (SLH-DSA)", "https://csrc.nist.gov/pubs/fips/205/final"],
+    erc8499: ["ERC-8499", erc(8499)],
+    dropkick: ["DropKick", "https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0"],
+    eip8130: ["EIP-8130", eip(8130)],
+    erc4337: ["ERC-4337", erc(4337)],
+    eip7702: ["EIP-7702", eip(7702)],
+    bip360: ["BIP-360", gh("bitcoin/bips", "bip-0360.mediawiki")],
+    eip8141: ["EIP-8141", "https://eips.ethereum.org/EIPS/eip-8141"],
+    eip8355: ["EIP-8355 (ML-DSA)", eip(8355)],
+    eip8298: ["EIP-8298", eip(8298)],
+    eip8151: ["EIP-8151", eip(8151)],
+    eip8164: ["EIP-8164", eip(8164)],
+    bip362: ["BIP-362 PR", "https://github.com/bitcoin/bips/pull/2294"],
+    gettxoutsetinfo: ["gettxoutsetinfo", "https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/gettxoutsetinfo/"],
+    dumptxoutset: ["dumptxoutset", "https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/dumptxoutset/"],
+    ethFinality: ["Ethereum finality", "https://ethereum.org/developers/docs/consensus-mechanisms/pos/"],
+    ethRpc: ['JSON-RPC "finalized"', "https://ethereum.org/developers/docs/apis/json-rpc/"],
+    tripwire: ["Tripwire (Wuille)", "https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U"],
+    qsave: ["QSAVE", "https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA"],
+    stark86: ["BIP-86 STARK seed proof", "https://groups.google.com/g/bitcoindev/c/Q06piCEJhkI"],
+    eip8425: ["EIP-8425", eip(8425)],
+    buterin: ["Buterin, emergency fork", "https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901"],
+    hourglass: ["Hourglass V2", "https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki"],
+    bip361: ["BIP-361", gh("bitcoin/bips", "bip-0361.mediawiki")],
+    estimate: ["eprint 2026/625", "https://eprint.iacr.org/2026/625"],
+    eip8288: ["EIP-8288", "https://eips.ethereum.org/EIPS/eip-8288"]
+  };
+  var MOVES = [
+    { name: "Register", ops: ["OP_ZREGISTER"], links: ["erc8499", "dropkick", "eip8130", "erc4337", "eip7702", "fips205"] },
+    { name: "Migrate", ops: ["OP_ZMIGRATE"], links: ["bip360", "eip8141", "eip8355", "eip8164", "eip8298", "eip8151", "bip362"] },
+    { name: "Checkpoint", ops: ["OP_ZCHECKPOINT"], links: ["gettxoutsetinfo", "dumptxoutset", "ethFinality", "ethRpc"] },
+    { name: "Trigger", ops: ["OP_ZTRIGGER"], links: ["tripwire"] },
+    { name: "Recover", ops: ["OP_ZRECOVER", "OP_ZCLAIM"], links: ["qsave", "stark86", "eip8425", "buterin", "hourglass"] },
+    { name: "Sunset", ops: ["OP_ZSUNSET"], links: ["bip361", "eip8425", "qsave"] }
+  ];
+  var STEP_LINKS = [
+    ["erc8499", "dropkick", "fips205"],
+    ["eip8298", "eip8164", "eip8355"],
+    ["gettxoutsetinfo", "ethFinality"],
+    ["tripwire"],
+    ["qsave", "dropkick"],
+    ["stark86", "eip8425"],
+    ["bip361", "qsave", "eip8425"]
+  ];
 
   // site-src/sim-ui.js
   var $ = (id2) => document.getElementById(id2);
@@ -5938,15 +6105,18 @@
       stepsEl.replaceChildren();
       atkEl.replaceChildren();
       chain.steps.forEach((s, i) => {
-        const b = h2("button", { type: "button", class: "zc-step", "data-step": String(i) }, h2("span", { class: "zc-n" }, String(i + 1)), h2("span", { class: "zc-op" }, s.op), h2("small", null, STEP_TEXT[i]));
+        const move = MOVES.find((m) => m.ops.includes(s.op));
+        if (!move || move.name !== s.title) throw new Error(`step ${i + 1}: ${s.op} is not a plan move`);
+        const b = h2("button", { type: "button", class: "zc-step", "data-step": String(i) }, h2("span", { class: "zc-n" }, STEP_NO[i]), h2("span", { class: "zc-op" }, s.op, h2("span", { class: "zc-name" }, s.op === OP.CLAIM ? `${move.name} \xB7 seed proof` : s.op === OP.RECOVER ? `${move.name} \xB7 registered key` : move.name)), h2("small", null, STEP_TEXT[i]));
         b.addEventListener("click", () => act(() => {
           const e = s.run();
           nextStep = i + 1;
           if (s.op === OP.RECOVER && e.accepted) recovered = true;
           return e;
         }, `Running ${s.op}\u2026`));
+        const links = h2("p", { class: "zc-src" }, h2("span", { class: "builds-k" }, "Builds on"), " ", STEP_LINKS[i].flatMap((k, j) => [j ? " \xB7 " : null, h2("a", { href: SRC[k][1], rel: "noopener noreferrer" }, SRC[k][0])]));
         stepBtns[i] = b;
-        stepsEl.append(h2("li", null, b));
+        stepsEl.append(h2("li", null, b, links));
       });
       for (const [k, a] of Object.entries(chain.attacks)) {
         const b = h2("button", { type: "button", class: "zc-atk", "data-attack": k }, a.label);
@@ -5961,10 +6131,9 @@
       });
       const ck = nextStep >= 3;
       const tr = nextStep >= 4;
-      const open = { stealBtc: ck, stealEth: ck, recoverClassical: tr, lateCommit: tr, tamper: tr, stealBob: tr, replay: recovered };
-      for (const [k, b] of Object.entries(atkBtns)) b.disabled = locked() || !open[k];
-      hint.textContent = !ck ? "Mallory holds Alice\u2019s and Bob\u2019s classical keys. Her moves open at the checkpoint (step 3)." : !tr ? "More moves open at the trigger (step 4)." : recovered ? "Every move is open. Try them all." : "Replay opens once Alice recovers (step 5).";
-      $("zc-demo").disabled = locked() || nextStep >= 6;
+      for (const [k, b] of Object.entries(atkBtns)) b.disabled = locked() || nextStep < chain.attacks[k].after || k === "lateRegister" && tr;
+      hint.textContent = !ck ? "From the checkpoint on, Mallory holds every classical key. Her moves open at step 3." : !tr ? "Before the trigger the chain cannot tell Mallory from Bob: a theft of his unregistered coins lands. More moves open at the trigger (step 4)." : nextStep < 5 ? "Replays open once Alice recovers (step 5a)." : "Every move is open. Try them all.";
+      $("zc-demo").disabled = locked() || nextStep >= chain.steps.length;
       $("zc-reset").disabled = locked();
     }, laneBlock = function(lane, cls, label, sub, ev) {
       const inner = [h2("span", { class: "zb-l" }, label), sub ? h2("span", { class: "zb-s" }, sub) : null];
@@ -5993,7 +6162,7 @@
         h2("p", { class: "zi-reason" }, ev.reason),
         h2("ul", { class: "zi-checks" }, ev.checks.map((c) => h2("li", { class: c.ok ? "" : "f" }, h2("span", { class: `mk ${c.ok ? "p" : "f"}` }, c.ok ? "PASS" : "FAIL"), " ", c.label))),
         sigRows.length ? h2("ul", { class: "zi-sigs" }, sigRows) : null,
-        h2("details", { class: "tech" }, h2("summary", null, "Payload and state root"), h2("pre", { class: "hex" }, JSON.stringify(ev.payload, null, 1)), ev.accepted ? h2("p", { class: "muted" }, `State root after this block: ${ev.block.root}`) : null)
+        h2("details", { class: "tech" }, h2("summary", null, "Payload and state hash"), h2("pre", { class: "hex" }, JSON.stringify(ev.payload, null, 1)), ev.accepted ? h2("p", { class: "muted" }, `State hash after this block: ${ev.block.root}`) : null)
       );
     }, logLine = function(ev) {
       const li = h2("li", { class: ev.accepted ? "ok" : "no" }, h2("button", { type: "button" }, h2("span", { class: "zl-op" }, ev.op), " ", h2("span", { class: `zl-res ${ev.accepted ? "ok" : "no"}` }, ev.accepted ? `block #${ev.block.height}` : "rejected"), h2("small", null, ev.actor)));
@@ -6056,13 +6225,15 @@
     const logEl = $("zc-log");
     const accEl = $("zc-accounts");
     const STEP_TEXT = [
-      "Alice commits to a post-quantum key for her Bitcoin. She signs with her old key while it still counts.",
-      "Alice moves her Ethereum account to an ML-DSA-44 lock. Same address, new key.",
-      "Zombi nodes pin both chains: Bitcoin and Ethereum heights plus the state root.",
-      "The tripwire fires: a spend of the NUMS point proves classical keys are broken.",
-      "Alice signs with the SLH-DSA key she committed before the checkpoint.",
-      "Bare classical signatures stop. Bob\u2019s unprepared coins wait in protective recovery."
+      "A relayer posts a hash commitment for Alice\u2019s hidden Bitcoin key. No signature, so the key stays hidden.",
+      "Alice moves her exposed Ethereum account to an ML-DSA-44 lock. Same address; the old key retires.",
+      "Zombi nodes fix the registry cutoff on both chains. Nothing is rolled back.",
+      "The tripwires fire: valid signatures under both NUMS keys prove someone can solve discrete logs on secp256k1.",
+      "Alice opens her commitment and signs with the SLH-DSA key she registered before the checkpoint.",
+      "Bob never registered. He claims with a seed proof bound to his own new key.",
+      "Bare classical signatures stop. Carol\u2019s raw key has no seed: her coins are locked in protective recovery until she proves them."
     ];
+    const STEP_NO = ["1", "2", "3", "4", "5a", "5b", "6"];
     const stepBtns = [];
     const atkBtns = {};
     const locked = () => busy || root.dataset.demo === "running";
@@ -6086,7 +6257,7 @@
       return evs;
     }
     async function demo() {
-      const script = [["s", 0], ["s", 1], ["s", 2], ["a", "stealBtc"], ["a", "stealEth"], ["s", 3], ["a", "recoverClassical"], ["a", "lateCommit"], ["a", "tamper"], ["s", 4], ["a", "replay"], ["s", 5], ["a", "stealBob"]];
+      const script = [["s", 0], ["s", 1], ["s", 2], ["a", "stealBtc"], ["a", "rekeyBtc"], ["a", "stealEth"], ["a", "lateRegister"], ["s", 3], ["a", "recoverClassical"], ["a", "recoverLate"], ["a", "tamper"], ["a", "forgeSeed"], ["a", "copySeed"], ["a", "stealBob"], ["s", 4], ["a", "replay"], ["a", "crossChain"], ["s", 5], ["s", 6]];
       root.dataset.demo = "running";
       for (const [k, v] of script) {
         if (k === "s") {
@@ -6094,7 +6265,7 @@
           await act(() => {
             const e = chain.steps[v].run();
             nextStep = v + 1;
-            if (v === 4 && e.accepted) recovered = true;
+            if (chain.steps[v].op === OP.RECOVER && e.accepted) recovered = true;
             return e;
           }, `Running ${chain.steps[v].op}\u2026`);
         } else await act(() => chain.attacks[v].run(), "Mallory is signing\u2026");
@@ -6102,7 +6273,7 @@
       }
       root.dataset.demo = "done";
       gate();
-      status.textContent = "Demo done: six steps accepted, every theft rejected. Click any block to inspect it.";
+      status.textContent = "Demo done: every owner move accepted; every theft, re-key, forgery and replay bounced. Mallory\u2019s late commitment was recorded and ignored. Click any block to inspect it.";
     }
     $("zc-demo").addEventListener("click", () => {
       if (!busy) demo();

@@ -1794,10 +1794,10 @@ function resumeActivity() {
 const render = {}, load = {};
 // TAC's page is front/tac.js: it loads when TAC's page opens (/tac/ preloads it), or when a link to it is pointed at or focused.
 // front-tac:begin
-const tacCtx = () => ({ $, $$, ADDR, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
+const tacCtx = () => ({ $, $$, ADDR, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=71d8b89a').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=818e268a').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -10840,6 +10840,19 @@ function chainCap() {
   const mine = CH;
   return chainClient().then((c) => c.shieldCap()).then((v) => { mine.cap = v; mine.capAt = Date.now(); return v; });
 }
+// What a shield costs the holder in all, against what it carries: the pool's margin (a share of the amount), the leader's fee and the gas the leader pays to send it in
+// for a wallet with no ETH (both fixed, so a small shield bears them as a large share). `q` is the chain's shield quote ({ holders, fee }, units of 1e-8 TAC), `sweepUnits` the gas
+// in the same units (0 when the wallet pays its own). A shield whose costs are half of it or more is not worth making (`block`); over 5% gets a word (`dear`); `worth` is the size
+// from which they come to 5% or less.
+function chainShieldCost(units, q, sweepUnits = 0n) {
+  const u = BigInt(units || 0n);
+  if (u <= 0n || !q || q.fee == null || q.holders == null) return null;
+  const margin = BigInt(q.holders), fixed = BigInt(q.fee) + BigInt(sweepUnits), cost = margin + fixed, pct = Number(cost) / Number(u), rate = Number(margin) / Number(u);
+  return { cost, fixed, pct, worth: rate < 0.05 ? BigInt(Math.ceil(Number(fixed) / (0.05 - rate))) : null, block: pct >= 0.5, dear: pct >= 0.05 };
+}
+const chainCostPct = (c) => { const v = c.pct * 100; return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`; };
+const chainCostWorth = (c) => (c.worth != null ? ` From about ${fmt(c.worth, 8, 2)} TAC the fees come to under 5%.` : '');
+const chainCostBlockLine = (c) => `Too small to be worth it: the fees would be ${chainCostPct(c)} of this shield (${fmt(c.cost, 8, 4)} TAC).${chainCostWorth(c)}`;
 const chainOverCap = (q, units) => q?.cap != null && BigInt(units) > q.cap;
 const chainCapLine = (cap) => `For now the Tacit chain takes up to ${fmt(cap, 8, 4)} TAC a shield.`;
 const chainFeeRow = (q, holders) => (q ? ['Fees', `${fmt(q.holders + q.fee, 8, 4)} TAC`, '', `${fmt(q.holders, 8, 4)} TAC stays with the chain’s holders (${holders}); ${fmt(q.fee, 8, 4)} TAC goes to the leader that lands it`] : null);
@@ -10851,13 +10864,16 @@ async function hxChainQuote(m, units) {
     const held = hxWalletBal('wtac'), signed = hxChainWay() === 'permit', sf = signed && chainOn() ? await chainSweepFee().catch(() => 0n) : 0n;
     const total = units ? units * E10 + sf : 0n, over = !!units && held != null && total > held;
     const fits = over && sf && held > sf ? held - sf : 0n;
-    const overLine = fits ? `With the leader’s fee of ${fmt(sf, 18, 4)} TAC, up to ${fmt(fits, 18, 4)} TAC (Max)${hxChainEth() ? ', or pay the gas in ETH: no fee' : ''}.` : `More than the ${fmt(held ?? 0n, 18, 4)} TAC in ${your()}.`;
+    const overLine = fits ? `With ${fmt(sf, 18, 4)} TAC of gas, up to ${fmt(fits, 18, 4)} TAC (Max)${hxChainEth() ? ', or pay the gas in ETH: no fee' : ''}.` : `More than the ${fmt(held ?? 0n, 18, 4)} TAC in ${your()}.`;
     const q = !over && units && S.key && chainOn() ? await chainQuote('shield', units).catch(() => null) : null;
     if (chainOverCap(q, units)) return { out: '—', go: 'Shield TAC', warn: true, line: chainCapLine(q.cap), rc: [] };
+    const cost = q && units ? chainShieldCost(units, q, sf / E10) : null;
+    if (cost?.block) return { out: '—', go: 'Shield TAC', warn: true, line: chainCostBlockLine(cost), rc: [] };
     if (q && units && !over) chainShieldAhead(units);
     return { out: q ? fmt(q.arrives, 8, 6) : amt, go: 'Shield TAC', warn: over, line: over ? overLine : '',
       rc: over ? [] : [['Arrives', q ? `about ${fmt(q.arrives, 8, 4)} TAC on the Tacit chain` : n('TAC on the Tacit chain, a little less'), '', 'Shares of the chain’s pool, worth a little less than the deposit, and more as the chain’s fees stay with its holders'],
         chainFeeRow(q, 'a small margin'), units && sf ? ['Total', `${fmt(total, 18, 4)} TAC`, '', `${fmt(units, 8, 4)} TAC, and ${fmt(sf, 18, 4)} TAC to the leader that sends it in for you`] : null,
+        cost?.dear ? ['Fees in all', `${fmt(cost.cost, 8, 4)} TAC, ${chainCostPct(cost)} of this`, '', `Mostly fixed, the leader's fee and the gas.${chainCostWorth(cost)}`] : null,
         ['Proof', `on this device, ${chainProveSay()}`], ['Sent', signed ? `one signature in ${your()}, no ETH` : hxChainWay() === 'own' ? `one signature, then one transaction from ${your()}: no fee` : `one transaction from ${your()}`], ['Chain sees', 'a deposit, not whose']] };
   }
   if (m === 'chainin') return hxChainInQuote(units);
@@ -13092,6 +13108,8 @@ async function hxChainShieldGo(units) {
   say(st, '');
   if (wei % E10 !== 0n) return say(st, html`<span class="err">The Tacit chain takes TAC to 8 decimals.</span>`);
   if (held != null && wei > held) return say(st, html`<span class="err">More than the ${fmt(held, 18, 4)} TAC in ${your()}.</span>`);
+  const cost = chainShieldCost(units, await chainQuote('shield', units).catch(() => null), hxChainWay() === 'permit' ? (await chainSweepFee().catch(() => 0n)) / E10 : 0n);
+  if (cost?.block) return say(st, html`<span class="err">${chainCostBlockLine(cost)}</span>`);
   SWC.card?.working?.(true);
   return busy(go, (run) => chainShieldRun(run, st, units, { held, clear: () => SWC.card?.clear?.() })).finally(() => SWC.card?.working?.(false));
 }
@@ -13384,13 +13402,21 @@ function tacPublicAgain() {
   go();
   setTimeout(go, TAC_PUBLIC_AGAIN_MS);
 }
+// What a shield earns, said plainly once it has landed: a share of every fee the chain takes. The TAC page has read the chain's own figure (the past 7 days' fees
+// over today's pool); another page says it without one rather than guess.
+function chainEarnsLine() {
+  const y = TACP.yld;
+  if (!y || y.young || !(y.apy >= 0)) return ' It earns a share of every fee.';
+  const v = y.apy * 100, t = v < 0.1 ? 'under 0.1%' : v < 10 ? `${v.toFixed(1)}%` : `${Math.round(v).toLocaleString('en-US')}%`;
+  return ` It earns a share of every fee: ${t} APY over the past 7 days.`;
+}
 function chainShieldTail(st, lead, arrives, hash, landing, was, after, done = () => {}) {
   const mark = `l${Date.now()}${Math.random().toString(36).slice(2, 6)}`, got = fmt(arrives, 8, 4);
   say(st, html`<span class="ok">${lead}</span> About ${got} TAC is on its way. <span class="mute" data-landing="${mark}">Arriving in about a minute…</span>`);
   const at = () => st?.querySelector?.(`[data-landing="${mark}"]`);
   landing.then(() => {
     done();
-    if (at()) say(st, html`<span class="ok">Shielded.</span> About ${got} TAC is on the Tacit chain.${hash ? html` ${txLink(hash)}` : ''}`);
+    if (at()) say(st, html`<span class="ok">Shielded.</span> About ${got} TAC is on the Tacit chain.${chainEarnsLine()}${hash ? html` ${txLink(hash)}` : ''}`);
     toast('Shielded to the Tacit chain');
     tacPublicAgain();
     dashSoon();
@@ -14248,7 +14274,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=fbb1b5bb').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=0942fa83').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
