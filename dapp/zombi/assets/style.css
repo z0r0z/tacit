@@ -670,3 +670,4 @@ time.rc-at { color: var(--faint); font-size: .74rem; white-space: nowrap; }
 .mechs { align-items: start; }
 .stage .screen:hover { box-shadow: 8px 8px 0 var(--orange-lo), 0 0 0 3px var(--gold-lo); }
 .stage:not([data-mode="story"]) .sim-btn { animation-iteration-count: 6 !important; }
+.rc-privacy b { color: var(--gold); }

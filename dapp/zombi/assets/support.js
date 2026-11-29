@@ -845,7 +845,7 @@ Domain: tacit.finance/zombi`;
           return;
         }
       }
-      setMint("Confirm the mint in your wallet\u2026");
+      setMint("Confirm the mint in your wallet. It sends no ETH and never touches your TAC; you pay only gas.");
       try {
         const hash = await p.request({ method: "eth_sendTransaction", params: [{ from: address, to: ZOMBI_NFT, data: mintCalldata(signature) }] });
         if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("no hash");
