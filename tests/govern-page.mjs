@@ -109,13 +109,20 @@ const b = await chromium.launch({ channel: 'chromium-headless-shell' });
 const tacitStandIn = `export const wallet = { priv: null, pub: null, mode: null };
 export function invalidateHoldingsCache() {}
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+// a wallet whose TAC sits in several coins is set by the test (sessionStorage gov-test-coins: { coins, total, provable }); a proof combines at most 8
+const held = () => { const c = JSON.parse(sessionStorage.getItem('gov-test-coins') || 'null'); return c ? { coins: c.coins, maxCoins: 8, total: BigInt(c.total), provable: BigInt(c.provable) } : { coins: 1, maxCoins: 8, total: 15000000000n, provable: 15000000000n }; };
 export function governanceApi() { return {
-  readTacBalance: async () => 15000000000n,
-  votePrivate: async (id, c, tier) => window.__btcVote(id, c, String(tier), hex(wallet.pub)),
+  readTacBalance: async () => held().total,
+  tacCoins: () => held(),
+  votePrivate: async (id, c, tier) => {
+    const h = held();
+    if (BigInt(tier) > h.provable) throw Object.assign(new Error('could not cover tier'), { code: h.total >= BigInt(tier) ? 'gov-too-many-coins' : 'gov-short', ...h });
+    return window.__btcVote(id, c, String(tier), hex(wallet.pub));
+  },
   createProposal: async (c) => window.__btcPropose(JSON.stringify(c), hex(wallet.pub)),
 }; }`;
 const btcCalls = [];
-async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null } = {}) {
+async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null, coins = null } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   const page = await ctx.newPage();
   const errs = [], csp = [], signed = [];
@@ -170,6 +177,7 @@ async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }
     });
     await page.exposeFunction('__btcPropose', async (json, pubHex) => { btcCalls.push({ kind: 'propose', c: JSON.parse(json), pubHex }); return { ok: true, id }; });
     await page.addInitScript((k) => sessionStorage.setItem('tacit-tab-key-v1', JSON.stringify({ ...k, at: Date.now() })), tacitKey);
+    if (coins) await page.addInitScript((c) => sessionStorage.setItem('gov-test-coins', c), JSON.stringify(coins));
   }
   await page.goto(`${BASE}/govern/${hash}`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#side .eyebrow');
@@ -496,6 +504,41 @@ let id2;
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nor on the delegate page');
   await shot(page, 'gov-phone-delegate');
   await shot(page, 'gov-phone-detail');
+  ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
+}
+
+// 3. a Tacit wallet whose TAC is in many coins: 1,500 TAC in 12 coins, of which the largest 8 hold 900. One proof combines at most 8 coins, so the page
+// offers the tiers those reach (up to ≥ 100, not ≥ 1,000), says why, and a vote at a tier the coins cannot reach is explained, not blamed on the balance
+{
+  const E8 = 100000000n;
+  const split = { coins: 12, total: String(1500n * E8), provable: String(900n * E8) };
+  const priv = bytesToHex(sha256(new TextEncoder().encode('gov-page-split-key')));
+  const key = { mode: 'passkey', priv, pubHex: bytesToHex(secp.getPublicKey(priv, true)), label: 'Tacit', credentialId: 'test' };
+  const { page, errs, csp } = await open(poor, `#${id}`, { tacitKey: key, coins: split });
+  await page.waitForSelector('#ballot');
+  await page.waitForFunction(() => /1,500 TAC/.test(document.querySelector('#side')?.textContent || ''));
+  ok(true, 'the side card still shows the whole balance (1,500 TAC)');
+  const tiers = await page.$$eval('#tier option', (o) => o.map((x) => x.value));
+  ok(JSON.stringify(tiers) === JSON.stringify([1n, 10n, 100n].map((t) => String(t * E8))), `only the tiers the 8 largest coins reach are offered (${tiers.map((t) => Number(BigInt(t) / E8))})`);
+  ok(await page.inputValue('#tier') === String(100n * E8), 'and the highest of them is the one picked');
+  const btcLine = (await page.$$eval('.src', (r) => r.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))).find((t) => /Bitcoin/.test(t)) || '';
+  ok(/1,500 TAC is in 12 coins/.test(btcLine) && /combines up to 8/.test(btcLine) && /up to ≥ 100/.test(btcLine) && /fewer coins/.test(btcLine), `the Bitcoin row says why (${btcLine})`);
+  await shot(page, 'gov-split-wallet');
+  // the coins change after the page read them, so the picked tier is out of reach: the message is about coins, not 'does not hold that much'
+  await page.evaluate((c) => sessionStorage.setItem('gov-test-coins', c), JSON.stringify({ ...split, provable: String(50n * E8) }));
+  await page.click('.opt:has-text("Yes")');
+  await page.click('#vote');
+  await page.waitForFunction(() => /one vote combines/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+  const msg = await text(page, '#step-btc');
+  ok(/12 coins/.test(msg) && /up to 8/.test(msg) && !/does not hold that much/.test(msg), `a tier the coins cannot reach is explained by the coins (${msg})`);
+  ok(!btcCalls.some((c) => c.kind === 'vote' && c.pubHex === key.pubHex), 'and nothing was sent');
+  // back as it was: the vote goes through at the highest tier the coins reach
+  await page.evaluate((c) => sessionStorage.setItem('gov-test-coins', c), JSON.stringify(split));
+  await page.click('#vote');
+  await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+  const bv = btcCalls.find((c) => c.kind === 'vote' && c.pubHex === key.pubHex);
+  ok(bv && bv.tier === String(100n * E8), 'the Bitcoin vote is made at the 100 TAC tier');
   ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
   await page.context().close();
 }
