@@ -325,5 +325,20 @@ await run('listing sats', async () => {
   m.destroy();
 });
 
+await run('maker-confirm copy', async () => {
+  // an offer a seller confirms needs its seller online, and a coin is set aside before the claim: the quote and the review say so, and a book of pre-signed lots says nothing of it
+  const intents = await mk({ listings: listingsFx({ kind: 'intent' }), bids: [], me: meOf({ sats: 50_000_000 }), markUnit: 150 });
+  intents.ctl.prime({ side: 'buy', type: 'market', spendSats: 5_000_000 }); await intents.settle();
+  ok(/seller has to be online/.test(intents.quote()) && /30 seconds/.test(intents.quote()) && /not returned/.test(intents.quote()), `the quote of a buy that takes a seller-confirmed offer says the seller must be online (${intents.quote().slice(-190)})`);
+  intents.$('go').dispatchEvent(new w.MouseEvent('click', { bubbles: true })); await intents.settle();
+  const review = document.querySelector('.bm-modal')?.textContent.replace(/\s+/g, ' ') || '';
+  ok(/Offers marked .seller confirms. need their seller online/.test(review) && /not returned/.test(review), `and so does its review (${review.slice(0, 80)})`);
+  intents.destroy(); document.querySelectorAll('.bm-modal').forEach((x) => x.remove());
+  const lots = await mk({ listings: listingsFx({ kind: 'preauth' }), bids: [], me: meOf({ sats: 50_000_000 }), markUnit: 150 });
+  lots.ctl.prime({ side: 'buy', type: 'market', spendSats: 5_000_000 }); await lots.settle();
+  ok(!/seller has to be online/.test(lots.quote()), 'a buy from pre-signed lots has no such note');
+  lots.destroy();
+});
+
 console.log(fails ? `\n${fails} FAILED, ${n} ok` : `\n${n} btc-market-sheet checks passed`);
 process.exit(fails ? 1 : 0);

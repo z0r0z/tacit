@@ -665,7 +665,7 @@ function createMarket(host, ctx) {
       if (p.overBase > 0n) html += `<div class="bm-q bm-note">Includes ${fmtAmount(p.overBase, dec, 4)} ${T} extra — offers are sold in whole pieces.</div>`;
       const big = p.skipped.find((s) => s.reason === 'too-big' && s.ask.unit < p.avgUnit);
       if (big && o.spendSats != null) html += `<div class="bm-q bm-muted">A cheaper piece (${fmtAmount(big.ask.amount, dec, 4)} ${T} at ${fmtUnit(big.ask.unit)}) needs ${fmtSats(big.ask.sats)} sats.</div>`;
-      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers the seller confirms — usually seconds.</div>`;
+      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers a seller confirms, usually in seconds. A seller has to be online: if one does not answer in 30 seconds the page moves on to the next offer, and the small network fee for setting your coin aside is not returned.</div>`;
       el.quote.innerHTML = html;
       if (m && m.unlocked && m.sats != null && m.sats < p.sats + p.feesEst) { needSats(p.sats + p.feesEst, m.sats); return; }
       setGo(`Review buy`, true, 'review');
@@ -1240,6 +1240,7 @@ function createMarket(host, ctx) {
         ${row('Average price', `${fmtUnit(p.avgUnit)} sats/${T}`)}
         ${row('Limits', `at most ${fmtUnit(maxUnit)} sats/${T} · ${fmtSats(maxSats)} sats`)}
         <p class="bm-q bm-muted">If an offer is taken before you, the page moves to the next one — only within these limits. Otherwise it stops and nothing more is spent.</p>
+        ${p.fills.some((f) => !f.ask.instant) ? `<p class="bm-q bm-muted">Offers marked “seller confirms” need their seller online. If one does not answer in 30 seconds, nothing is bought from it and the small network fee for setting your coin aside is not returned.</p>` : ''}
         ${stepsHtml(p.fills.map((f) => ({ status: 'queued', label: fillLabel(f), note: f.ask.instant ? '' : 'seller confirms' })))}`);
       md.buttons([{ label: 'Cancel', onClick: close }, { label: 'Buy now', primary: true, onClick: () => { clearTimeout(prepTimer); runBuy(md, p, bounds, o); } }]);
       prepareAfterDwell(p.fills.map((f) => f.ask.raw));
