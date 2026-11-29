@@ -73,7 +73,7 @@ export function makeGateway(o = {}) {
     trustProxy: !!o.trustProxy, whoami: !!o.whoami, clientIpHeader: String(o.clientIpHeader || '').toLowerCase(), allowBroadcast: !!o.allowBroadcast, internalSends: !!o.internalSends,
     budget: o.budgetPerMin ?? 600, internalBudget: o.internalBudgetPerMin ?? 60_000,
     maxBatch: o.maxBatch ?? 20, maxBody: o.maxBody ?? 256 * 1024, maxTxBody: o.maxTxBody ?? 1024 * 1024,
-    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, internalProofDepth: o.internalProofDepth ?? 192, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
+    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, internalProofDepth: o.internalProofDepth ?? 128, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
@@ -202,8 +202,8 @@ export function makeGateway(o = {}) {
     if (r.method === 'eth_getProof') {
       // reth answers a proof quickly only within a few blocks of the head (0.5 s at 10 blocks back, 3 to 26 s from 25 to 100, minutes at hours), and each one holds
       // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box. Our own services (an internal
-      // key) may ask further back, as far as the relay's prover does: the finalized block it proves against is 64 to 96 blocks behind the head, and it proves
-      // over a minute or two. Block numbers only: a tag would need the head read first, and the depth is the point.
+      // key) may ask further back, as far as the relay's prover does: the finalized block it proves against is 64 to 96 blocks behind the head. Measured on the
+      // box with Bitcoin still syncing: 64 back 24 s, 96 back 20 s, 150 back past the 30 s upstream timeout, so 128 is as far as an answer is worth waiting for. Block numbers only: a tag would need the head read first, and the depth is the point.
       const at = p[2];
       if (!(at === undefined || at === 'latest' || at === 'pending')) {
         const maxDepth = internal ? Math.max(cfg.internalProofDepth, cfg.proofMaxDepth) : cfg.proofMaxDepth;
