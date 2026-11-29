@@ -131,6 +131,11 @@ services:
     depends_on: [bitcoind]
     mem_limit: 4g
     cpu_shares: 512
+    # electrs 0.12 reads a password from its config file only (never from the environment): write that file at start, from the repo config plus ELECTRS_AUTH
+    entrypoint:
+      - sh
+      - -c
+      - cp /etc/electrs/config.toml /tmp/electrs.toml && printf "auth = \"%s\"\n" "$$ELECTRS_AUTH" >> /tmp/electrs.toml && exec electrs --conf /tmp/electrs.toml
     environment:
       ELECTRS_AUTH: ${BTC_RPC_USER:-tacit}:${BTC_RPC_PASS:?run bootstrap.sh, or fill BTC_RPC_PASS in .env}
     volumes:
@@ -153,6 +158,8 @@ services:
       ALLOW_ORIGINS: ${ALLOW_ORIGINS:-https://tacit.finance,https://www.tacit.finance}
       BUDGET_PER_MIN: ${BUDGET_PER_MIN:-600}
       LOGS_MAX_SPAN: ${LOGS_MAX_SPAN:-50000}
+      PROOF_MAX_DEPTH: ${PROOF_MAX_DEPTH:-12}
+      LOGS_MIN_BLOCK: ${LOGS_MIN_BLOCK:-25998000}
       ALLOW_BROADCAST: ${ALLOW_BROADCAST:-0}
       INTERNAL_KEYS: ${INTERNAL_KEYS:-}
       INTERNAL_SENDS: ${INTERNAL_SENDS:-0}

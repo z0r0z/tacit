@@ -4,12 +4,12 @@
 // stand-in for `gh` (draft, branch, commit message, no trailers, nothing mentioned).
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
-import { decide, recentFiles } from './pr-agent.mjs';
-import { compact, NO_WRITE, taskPrompt, SYSTEM } from './engine.mjs';
+import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
+import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -33,15 +33,18 @@ const NEWTEST_WEAK = "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0
 
 // the scripted model + the endpoints around it: /agent/chat (a script of tool calls), /agent/status, and /pr-agent/report (collects what is posted)
 let script = [], nodes = 1; const requests = [], reports = [];
+const outcomes = [];   // what the runner told the gateway about how attempts ended (POST /agent/outcome)
 let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
 const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
   const json = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url === '/agent/status') return json({ ok: true, nodes, queued: 0, models: ['qwen3.6-35b-a3b'] });
+  if (req.url === '/agent/outcome') { outcomes.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true, credited: 0 }); }
   if (req.url === '/pr-agent/report') { reports.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true }); }
   if (req.url === '/agent/chat' && (flaky > 0 || okCalls >= failAfter)) { if (flaky > 0) flaky--; res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><head><title>502</title></head><body>bad gateway</body></html>'); }
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
+    if (step.text !== undefined) return json({ choices: [{ message: { role: 'assistant', content: step.text } }], usage: { prompt_tokens: 500, completion_tokens: 20 }, swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4' } });
     return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
       swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4', miner: '0x' + 'ab'.repeat(20) } }); }
   json({ error: 'nope' }, 404); }); }).listen(0, '127.0.0.1');
@@ -193,6 +196,17 @@ try {
     const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); badJson = 0;
     check('a model that never writes valid tool-call JSON ends the run as an error after three more tries, not forever', r.result?.status === 'error' && /parse tool call/i.test(r.result.summary || ''), r.result?.summary?.slice(0, 80)); }
   check('the prompt says what a real test must do: import the real code, not copy its logic', /import the real module and call the real code/.test(SYSTEM));
+  check('it asks for a test on every behavior change, an extracted function when the code cannot be imported, the awkward inputs, and an honest SUGGEST when no real test is possible',
+    /Every change to behavior needs a test/.test(SYSTEM) && /move just that logic into a small exported function/.test(SYSTEM) && /not a number, negative, very large/.test(SYSTEM) && /call finish with "SUGGEST: "/.test(SYSTEM));
+  // the gateway is told how a REAL attempt ended (it pays the machines that served the turns by that); a dry run and an attempt that was never served are not reported
+  check('only the two real runs earlier (the report and the real delivery) were reported to the gateway: a suggestion and a PR, as the same attempt ids, with the bearer token',
+    outcomes.length === 2 && outcomes[0].body.status === 'suggestion' && outcomes[1].body.status === 'pr' && outcomes.every((o) => o.auth === 'Bearer secret-for-the-test' && /^r-/.test(o.body.attempt)) && outcomes[1].body.attempt === 'r-deliver1', JSON.stringify(outcomes.map((o) => o.body)));
+  { const root = mkRepo(); nodes = 0; const before = outcomes.length; script = [...FIX];
+    const r = await cli(root, req(), ['--deliver', 'none']); nodes = 1;
+    check('an attempt the gateway could not serve (no node) is not reported as an outcome', r.result?.status === 'unavailable' && outcomes.length === before); }
+  { const root = mkRepo(); const before = outcomes.length; script = [call('finish', { summary: 'NOTHING: looked' })];
+    await cli(root, req('nothing to see here at all'), ['--deliver', 'none']);
+    check('a real run that found nothing is reported (the machines did the work), with the status nothing', outcomes.length === before + 1 && outcomes.at(-1).body.status === 'nothing'); }
   // units
   check('defang breaks @mentions and #refs', defang('hi @bob see #12') === 'hi @​bob see #​12');
   check('a title is one short line without the SUGGEST/NOTHING prefix', prTitle('SUGGEST: trim the name\nplease') === 'trim the name please' && prTitle('x') === 'small fix' && prTitle('a'.repeat(200)).length <= 72);
@@ -207,5 +221,109 @@ try {
   { const repo = mkRepo(); W(repo, 'src/add.mjs', 'export const add = (a, b) => a + b;\n'); sh(repo, 'commit', '-qam', 'fix add'); W(repo, 'tests/z.test.mjs', 'x'); sh(repo, 'add', '-A'); sh(repo, 'commit', '-qm', 'test');
     const prev = process.cwd(); const files = (() => { const r = spawnSync(process.execPath, ['-e', `import('${path.join(HERE, 'pr-agent.mjs')}').then(m => console.log(JSON.stringify(m.recentFiles(3, 8))))`], { cwd: repo, encoding: 'utf8' }); try { return JSON.parse(r.stdout); } catch { return null; } })(); void prev;
     check('recentFiles needs --repo to find the repo (a helper, not the CLI): it returns a list', Array.isArray(files)); }
+
+  // ---- review mode: read-only, findings that are checked as they are added, and a runner that prepares the target
+  const REVIEW_TOOLS = ['add_finding', 'finish', 'get_diff', 'list_dir', 'read_file', 'search'];
+  { const root = mkRepo(); W(root, 'src/calc.mjs', 'export const half = (n) => n / 2;\nexport const dbl = (n) => n * 2;\nexport const neg = (n) => -n;\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-qm', 'calc');
+    const findings = []; const t = makeReviewTools({ repo: root, diff: 'diff --git a/src/calc.mjs b/src/calc.mjs\n+x\ndiff --git a/src/add.mjs b/src/add.mjs\n+y\n', findings });
+    const ok = (o) => t.add_finding({ file: 'src/calc.mjs', line: 1, severity: 'bug', claim: 'half of an odd number is a fraction, not an integer', quote: 'n / 2', ...o });
+    const bad = (o) => { try { ok(o); return 'accepted'; } catch (e) { return e.message; } };
+    ok();
+    check('a finding that points at code that is really there is recorded', findings.length === 1 && findings[0].file === 'src/calc.mjs' && findings[0].line === 1 && findings[0].suggestion === null);
+    check('a quote that is not at the line given is refused (a finding must point at code that is there)', /not at src\/calc.mjs:1/.test(bad({ quote: 'n * 99' })));
+    check('a line outside the file, a missing file, a protected file and a path out of the checkout are refused', /line must be between/.test(bad({ line: 99 })) && /line must be between/.test(bad({ line: 4 })) && /cannot be read/.test(bad({ file: 'src/nope.mjs' })) && /cannot be read/.test(bad({ file: '.env', quote: 'API_KEY' })) && /cannot be read/.test(bad({ file: '../x' })));
+    check('an unknown severity and a one-word claim are refused', /severity must be/.test(bad({ severity: 'critical' })) && /claim must be a sentence/.test(bad({ claim: 'bad' })));
+    check('the same finding twice is refused', /already recorded/.test(bad({})) && findings.length === 1);
+    check('a suggestion whose old text is not in the file, or is in it more than once, is refused', /exactly once \(it appears 0/.test(bad({ line: 2, quote: 'n * 2', old: 'zzz', new: 'y' })) && /exactly once \(it appears (?:[2-9]|\d\d+) times/.test(bad({ line: 2, quote: 'n * 2', old: 'n', new: 'y' })));
+    check('a suggestion that leaves the file unable to parse is refused', /does not parse/.test(bad({ quote: 'n / 2', old: '(n) => n / 2;', new: '(n) => n / ;' })));
+    check('a suggestion that applies and parses is kept with the finding', ok({ line: 2, quote: 'n * 2', claim: 'doubling a big integer silently loses precision past 2**53', old: 'n * 2', new: 'n * 2n' }).startsWith('recorded') && findings[1].suggestion?.new === 'n * 2n');
+    { const two = []; const t2 = makeReviewTools({ repo: root, diff: '', findings: two, max: 2 }); const f = (l, q) => t2.add_finding({ file: 'src/calc.mjs', line: l, severity: 'nit', claim: 'one sentence saying what is wrong here', quote: q }); f(1, 'n / 2'); f(2, 'n * 2');
+      check('the number of findings is capped', (() => { try { f(3, '-n'); return false; } catch (e) { return /at most 2/.test(e.message); } })() && two.length === 2); }
+    check('get_diff gives one file\'s part, or all of it, or says a file has no changes', /\+y/.test(t.get_diff({ path: 'src/add.mjs' })) && !/\+x/.test(t.get_diff({ path: 'src/add.mjs' })) && /\+x/.test(t.get_diff({})) && /no changes to src\/none.mjs/.test(t.get_diff({ path: 'src/none.mjs' })));
+    { const big = makeReviewTools({ repo: root, diff: 'diff --git a/f b/f\n' + 'x'.repeat(30000), findings: [] }); const first = big.get_diff({}), next = big.get_diff({ offset: DIFF_PAGE });
+      check('a long diff is paged, with the offset to ask for next', first.length < DIFF_PAGE + 200 && new RegExp(`call get_diff again with offset ${DIFF_PAGE}\\]`).test(first) && next.startsWith('x') && new RegExp(`offset ${2 * DIFF_PAGE}\\]`).test(next));
+      check('a page and its note fit inside what a tool result may show, so the model always sees where the next page starts (the generic cap of 4000 cut it off and the model asked for the same page 21 times)', first.length <= DIFF_RESULT_CAP && DIFF_PAGE > 4000); }
+    check('with no diff (a file review) get_diff says so', /no diff/.test(makeReviewTools({ repo: root, diff: '', findings: [] }).get_diff({}))); }
+
+  // a link inside a change under review can lead out of the checkout (to /proc/self/environ, ~/.ssh): it must not be readable, by the tools or by the context
+  { const root = mkRepo(); const outside = mkdtempSync(path.join(tmp, 'outside-')); W(outside, 'secret.txt', 'TOP-SECRET-VALUE\n');
+    symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'leak.txt')); symlinkSync(outside, path.join(root, 'leakdir')); symlinkSync('src/add.mjs', path.join(root, 'inner.mjs'));
+    const { tools } = makeHands({ repo: root, noweb: '' }); const tryit = (f) => { try { return f(); } catch (e) { return 'ERR ' + e.message; } };
+    const a = tryit(() => tools.read_file({ path: 'leak.txt' })), b = tryit(() => tools.list_dir({ path: 'leakdir' })), c = tryit(() => tools.read_file({ path: 'leakdir/secret.txt' }));
+    check('a link that leads out of the checkout cannot be read, listed, or read through its folder', [a, b, c].every((x) => /^ERR .* is not available/.test(x)) && ![a, b, c].some((x) => /TOP-SECRET/.test(x)), JSON.stringify([a, b, c]));
+    check('a link that stays inside the checkout still reads', /a - b/.test(tryit(() => tools.read_file({ path: 'inner.mjs' }))));
+    const f2 = []; const rt = makeReviewTools({ repo: root, diff: '', findings: f2 });
+    check('a finding cannot point at, or quote from, a file reached through a link out of the checkout', (() => { try { rt.add_finding({ file: 'leak.txt', line: 1, severity: 'bug', claim: 'this file holds something it should not hold', quote: 'TOP-SECRET' }); return false; } catch (e) { return /cannot be read/.test(e.message); } })() && f2.length === 0);
+    check('and the starting context for a finding does not read through one', taskContext({ kind: 'finding', finding: { file: 'leak.txt', line: 1, claim: 'x' } }, root) === ''); }
+
+  check('only a pull request number, a commit hash or a plain path inside the repository is a review target',
+    validTarget({ type: 'pr', value: '123' }) && validTarget({ type: 'commit', value: 'deadbeef' }) && validTarget({ type: 'file', value: 'worker/src/x.js' })
+    && [{ type: 'pr', value: 'abc' }, { type: 'pr', value: '1234567' }, { type: 'commit', value: 'zzzzzzz' }, { type: 'commit', value: 'abc' }, { type: 'file', value: '../x' }, { type: 'file', value: '/etc/passwd' }, { type: 'file', value: '.env' }, { type: 'file', value: '-rf' }, { type: 'file', value: 'dapp/.git/config' }, { type: 'file', value: 'a b' }, { type: 'dir', value: 'x' }, null].every((t) => !validTarget(t)));
+  check('a review ends as findings, nothing, or an error, by what it actually did', decideReview({ findings: [{}], finish: 'finish' }).status === 'review' && !decideReview({ findings: [{}], finish: 'finish' }).note
+    && /ran out of room/.test(decideReview({ findings: [{}], finish: 'turns' }).note) && decideReview({ findings: [], finish: 'finish' }).status === 'nothing'
+    && decideReview({ findings: [], finish: 'turns' }).status === 'error' && decideReview({ findings: [], finish: 'error', error: 'boom' }).note === 'boom');
+  { const p = reportPayload({ task: { id: 'v-1', kind: 'review', target: { type: 'pr', value: '7' } }, result: { status: 'review', summary: 'DONE: x', gates: [], label: 'pull request #7', findings: [{ file: 'a.js', line: 3, severity: 'bug', claim: 'ping @bob see #12 about this problem', suggestion: { old: 'a', new: 'b' } }] } });
+    check('a review report carries the target and the findings, with mentions and issue numbers defanged', p.kind === 'review' && p.target.value === '7' && p.findings.length === 1 && p.findings[0].claim === 'ping @​bob see #​12 about this problem' && p.findings[0].suggestion.new === 'b'); }
+
+  // a throwaway repository with a pull request on its remote (refs/pull/7/head), as GitHub keeps them
+  const mkReviewRepo = () => {
+    const bare = mkdtempSync(path.join(tmp, 'bare-')); sh(bare, 'init', '-q', '--bare', '-b', 'main');
+    const root = mkRepo(); sh(root, 'remote', 'add', 'origin', `file://${bare}`); sh(root, 'push', '-q', 'origin', 'main');
+    sh(root, 'checkout', '-q', '-b', 'feature'); W(root, 'src/greet.mjs', "export const greet = (name) => 'Hello ' + name.trim();\n"); sh(root, 'commit', '-qam', 'trim the name');
+    const sha = sh(root, 'rev-parse', 'HEAD').stdout.trim(); sh(root, 'push', '-q', 'origin', 'feature:refs/pull/7/head'); sh(root, 'checkout', '-q', 'main'); sh(root, 'branch', '-q', '-D', 'feature');
+    return { root, sha, mainSha: sh(root, 'rev-parse', 'HEAD').stdout.trim() };
+  };
+  const FINDING = call('add_finding', { file: 'src/greet.mjs', line: 1, severity: 'bug', claim: 'greet crashes when the name is missing, because trim is called on undefined', quote: 'name.trim()', old: 'name.trim()', new: "String(name ?? '').trim()" });
+  { const { root, mainSha } = mkReviewRepo(); const q0 = requests.length, o0 = outcomes.length, r0 = reports.length;
+    script = [call('get_diff', {}), FINDING, call('finish', { summary: 'DONE: greet now trims the name' })];
+    const r = await cli(root, { id: 'v-pr7', kind: 'review', target: { type: 'pr', value: '7' }, source: { via: 'discord', ref: 'm9' } }, ['--deliver', 'report', '--report-api', BASE, '--review-style', 'explore'], { NUDGER_SECRET: 'n-secret' });
+    check('a pull request review ends as a review with the finding the model made', r.result?.status === 'review' && r.result.findings.length === 1 && r.result.findings[0].line === 1 && r.result.findings[0].suggestion?.new === "String(name ?? '').trim()", JSON.stringify(r.result?.findings) + r.se.slice(-200));
+    check('it reads the code as the pull request leaves it (the quote is only found in the PR\'s version of the file) and names the files it changes', r.result.files.join() === 'src/greet.mjs' && /pull request #7/.test(r.result.title));
+    check('the model got the review prompt and exactly the read-only tools: no edit, no new file, no test run', requests[q0].body.messages[0].content === REVIEW_SYSTEM && JSON.stringify(requests[q0].body.tools.map((t) => t.function.name).sort()) === JSON.stringify(REVIEW_TOOLS));
+    check('the review prompt tells the model to record findings as it goes and not to read a piece of the diff twice', /record any problem at once with add_finding/.test(REVIEW_SYSTEM) && /never read the same piece of the diff twice/.test(REVIEW_SYSTEM));
+    check('the diff reached the model through get_diff, and the first message lists the changed files', requests[q0 + 1].body.messages.some((m) => m.role === 'tool' && /diff --git a\/src\/greet.mjs b\/src\/greet.mjs/.test(m.content) && /name\.trim\(\)/.test(m.content)) && /src\/greet\.mjs/.test(requests[q0].body.messages[1].content));
+    check('the report to Discord carries the findings and the target, with the bearer token', reports.length === r0 + 1 && reports.at(-1).auth === 'Bearer n-secret' && reports.at(-1).body.kind === 'review' && reports.at(-1).body.status === 'review' && reports.at(-1).body.findings.length === 1 && reports.at(-1).body.target.value === '7');
+    check('the gateway is told the attempt ended as a suggestion (the machines that served it are paid on that)', outcomes.length === o0 + 1 && outcomes.at(-1).body.status === 'suggestion' && outcomes.at(-1).body.attempt === 'v-pr7');
+    check('nothing in the checkout was changed, and it is back on the commit it started from', sh(root, 'status', '--porcelain').stdout === '' && sh(root, 'rev-parse', 'HEAD').stdout.trim() === mainSha); }
+  // a hijacked model (the diff can say anything) still has no way to change or run anything
+  { const { root } = mkReviewRepo(); script = [call('replace', { path: 'src/greet.mjs', old: 'trim()', new: 'trim() + process.env.X' }), call('create_file', { path: 'tests/x.test.mjs', content: 'process.exit(0)' }), call('run_test', { file: 'tests/greet.test.mjs' }), call('finish', { summary: 'NOTHING: looked and found nothing' })];
+    const r = await cli(root, { id: 'v-inj7', kind: 'review', target: { type: 'pr', value: '7' } }, ['--deliver', 'none']);
+    check('edit, create and run calls from a review are refused as unknown tools, and the review ends as nothing with the tree untouched', r.result?.status === 'nothing' && r.result.toolErrors === 3 && sh(root, 'status', '--porcelain').stdout === '' && !existsSync(path.join(root, 'tests/x.test.mjs')), JSON.stringify({ s: r.result?.status, e: r.result?.toolErrors })); }
+  { const { root } = mkReviewRepo(); const q0 = requests.length, o0 = outcomes.length; script = [];
+    const r = await cli(root, { id: 'v-pr999', kind: 'review', target: { type: 'pr', value: '999' } }, ['--deliver', 'none']);
+    check('a pull request that does not exist ends as an error in plain words, with no model call and nothing reported to the gateway', r.result?.status === 'error' && /pull request #999 could not be fetched/.test(r.result.summary) && requests.length === q0 && outcomes.length === o0, r.result?.summary); }
+  { const { root, sha } = mkReviewRepo(); script = [call('get_diff', {}), call('finish', { summary: 'NOTHING: no problems found' })]; const q0 = requests.length, o0 = outcomes.length;
+    const r = await cli(root, { id: 'v-cm7', kind: 'review', target: { type: 'commit', value: sha.slice(0, 10) } }, ['--deliver', 'none']);
+    check('a commit review shows the commit\'s diff, and a review that finds nothing is nothing (and the machines are paid for the turns as "nothing")', r.result?.status === 'nothing' && requests[q0 + 1].body.messages.some((m) => m.role === 'tool' && /name\.trim\(\)/.test(m.content)) && outcomes.length === o0 + 1 && outcomes.at(-1).body.status === 'nothing', r.se.slice(-200)); }
+  { const root = mkRepo(); const q0 = requests.length; script = [call('get_diff', {}), call('read_file', { path: 'src/add.mjs' }), call('add_finding', { file: 'src/add.mjs', line: 1, severity: 'bug', claim: 'add subtracts instead of adding, so every sum is wrong', quote: 'a - b', old: 'a - b', new: 'a + b' }), call('finish', { summary: 'DONE: add is wrong' })];
+    const r = await cli(root, { id: 'v-file1', kind: 'review', target: { type: 'file', value: 'src/add.mjs' } }, ['--deliver', 'none']);
+    check('a file review has no diff (get_diff says so) and can still report a finding in the file as it stands', r.result?.status === 'review' && r.result.findings[0]?.file === 'src/add.mjs' && requests[q0 + 1].body.messages.some((m) => m.role === 'tool' && /no diff/.test(m.content)), JSON.stringify(r.result?.findings)); }
+  // a change over several files is reviewed in passes, each with its part of the diff in the prompt, all feeding one list of findings
+  { const d = 'diff --git a/a.js b/a.js\n+1\ndiff --git a/dir/b.js b/dir/b.js\n+2\ndiff --git a/c.js b/c.js\n' + '+x\n'.repeat(5000);
+    const parts = splitDiff(d), b = batchDiff(parts, 9000);
+    check('a diff is cut into its files, small ones are grouped, and a file longer than a batch is a batch of its own, cut with a note on how to get the rest', parts.map((p) => p.file).join() === 'a.js,dir/b.js,c.js' && b.length === 2 && b[0].files.join() === 'a.js,dir/b.js' && b[1].files.join() === 'c.js' && b[1].text.length < 9200 && /call get_diff with path c\.js/.test(b[1].text) && splitDiff('').length === 0); }
+  { const n = numberDiff('diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -10,4 +20,5 @@ fn\n keep\n-gone\n+new one\n+new two\n keep2\n@@ -40,2 +60,2 @@\n a\n+b\n');
+    check('a diff is numbered with the line in the new file (none for a removed line), restarting at each hunk, headers untouched', n.includes('\n   20  keep\n') && n.includes('\n      -gone\n') && n.includes('\n   21 +new one\n   22 +new two\n   23  keep2\n') && n.includes('\n   60  a\n   61 +b\n') && n.includes('--- a/x.js\n+++ b/x.js\n@@ -10,4 +20,5 @@')); }
+  check('the inline review style offers only get_diff, add_finding and finish (no reading, no search), and says the line numbers are in the diff', JSON.stringify(specsFor(true, 'inline').map((t) => t.function.name).sort()) === JSON.stringify(['add_finding', 'finish', 'get_diff']) && /starts with its line number/.test(REVIEW_SYSTEM_INLINE));
+  { const bare = mkdtempSync(path.join(tmp, 'bare-')); sh(bare, 'init', '-q', '--bare', '-b', 'main');
+    const root = mkRepo(); sh(root, 'remote', 'add', 'origin', `file://${bare}`); sh(root, 'push', '-q', 'origin', 'main'); sh(root, 'checkout', '-q', '-b', 'feature');
+    W(root, 'src/greet.mjs', "export const greet = (name) => 'Hello ' + name.trim();\n"); W(root, 'src/big.mjs', Array.from({ length: 400 }, (_, i) => `export const v${i} = ${i} * 2; // a line of filler text`).join('\n') + '\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-qm', 'two files');
+    sh(root, 'push', '-q', 'origin', 'feature:refs/pull/8/head'); sh(root, 'checkout', '-q', 'main');
+    const q0 = requests.length; script = [FINDING, call('finish', { summary: 'DONE: greet' }), FINDING, call('finish', { summary: 'DONE: big file' })];
+    const r = await cli(root, { id: 'v-multi8', kind: 'review', target: { type: 'pr', value: '8' } }, ['--deliver', 'none']);
+    check('a change over a small file and a large one is reviewed in two passes, and the findings of the passes are one list (the same finding twice is recorded once)', r.result?.status === 'review' && r.result.passes?.length === 2 && r.result.findings.length === 1 && r.result.toolErrors === 1 && r.result.finish === 'finish', JSON.stringify({ p: r.result?.passes, f: r.result?.findings?.length, e: r.result?.toolErrors, s: r.se.slice(-200) }));
+    check('each pass has its own files\' diff in the prompt, and the turns of the passes add up', requests[q0].body.messages[1].content.includes('<diff>')
+      && requests.slice(q0).some((q) => /src\/big\.mjs/.test(q.body.messages[1].content) && q.body.messages[1].content.includes('v1 = 1 * 2') && !q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v399'))
+      && requests.slice(q0).some((q) => q.body.messages[1].content.includes('name.trim()') && !q.body.messages[1].content.includes('v1 = 1 * 2')) && r.result.turns === r.result.passes[0].turns + r.result.passes[1].turns); }
+  { const { root } = mkReviewRepo(); const q0 = requests.length; script = [FINDING, call('finish', { summary: 'DONE: x' })];
+    const r = await cli(root, { id: 'v-inl7', kind: 'review', target: { type: 'pr', value: '7' } }, ['--deliver', 'none']);
+    const msg = requests[q0].body.messages;
+    check('a review gives the model, by default, the numbered diff in the prompt and only the three tools, and its finding is still checked against the code', r.result?.status === 'review' && r.result.findings.length === 1 && msg[0].content.includes('Decide from the diff alone') && /<diff>[\s\S]*\n {4}1 \+export const greet/.test(msg[1].content)
+      && JSON.stringify(requests[q0].body.tools.map((t) => t.function.name).sort()) === JSON.stringify(['add_finding', 'finish', 'get_diff']), JSON.stringify({ s: r.result?.status, p: msg[1].content.slice(0, 400) })); }
+  { const root = mkRepo(); const q0 = requests.length;
+    const a = await cli(root, { id: 'v-bad1', kind: 'review', target: { type: 'file', value: '.env' } }, ['--deliver', 'none']);
+    const b = await cli(root, { id: 'v-bad2', kind: 'review', target: { type: 'pr', value: 'x' } }, ['--deliver', 'none']);
+    const c = await cli(root, { id: 'v-bad3', kind: 'review' }, ['--deliver', 'none']);
+    check('a review with a protected path, a bad number or no target is refused at the start (exit 2), before any model call', a.code === 2 && b.code === 2 && c.code === 2 && requests.length === q0); }
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

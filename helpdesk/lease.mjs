@@ -36,6 +36,9 @@ export function makeLeases(opts = {}) {
     points: { answer: 1, canary: 1, scan: 1, check: 1, agent: 0 },      // credited per unit; the policy is the operator's, set by env in server.mjs
     clientMaxPerDay: 100,                           // points one client (IP hash) can earn in a UTC day, however many addresses it names
     clientIdleMs: 3 * 86400000, statsMiners: 50,    // a client unheard of this long (not banned, no recent strikes) is forgotten; /stats names this many miners, the most points first
+    // Agent points. A turn pays nothing by itself (a junk reply is cheap to fake); an ATTEMPT pays by its outcome, split among the machines that served its turns in proportion to how many
+    // they served, and only to a machine that has recently passed a synthetic turn with a checkable answer (agentCanary). Everything here is off until agentDailyPoints > 0.
+    agentPoints: { pr: 40, suggestion: 4, nothing: 1 }, agentDailyPoints: 0, agentMaxPerAddrDay: 60, agentHouse: [], agentCanary: null, agentCanaryEvery: 25, agentCanaryMaxAgeMs: 86400000,
     agentModels: [], agentLeaseMs: 600000,   // agentModels: the model-name prefixes a node must run to be handed agent turns (none: agent jobs are off); a turn can run for minutes, so its lease is long
     persist: null, ipSalt: '', ...opts };   // persist: a file for bans, strikes and totals, so a restart does not clear them; ipSalt: keys the client hash (empty: a plain hash)
   const ckOf = (ip) => (o.ipSalt ? createHmac('sha256', String(o.ipSalt)).update(String(ip)).digest('hex').slice(0, 16) : hash(ip));
@@ -54,6 +57,9 @@ export function makeLeases(opts = {}) {
   const miner = (a) => { a = a.toLowerCase(); if (!miners.has(a)) miners.set(a, { answered: 0, canaryPass: 0, canaryFail: 0, errors: 0, points: 0, last: 0 }); return miners.get(a); };
   // An agent turn goes only to a node that asked for it, holds a big model whole (tierOf), and says it runs one of the allowed models: the operator names those, nothing else is trusted.
   const agentOk = (nd) => !!(o.agentModels.length && nd && nd.model && tierOf(nd.hw) === 'big' && o.agentModels.some((p) => nd.model.startsWith(p)));
+  const agentTurns = new Map();   // attempt id -> Map(address -> { turns, ms, ck }): who served which attempt's turns, until the attempt is paid
+  const agentDay = { day: -1, emitted: 0, perAddr: new Map() };   // what the agent job has paid out today, in all and per address
+  const creditPts = (ck, addr, pts) => { const c = client(ck), d = dayNo(); if (c.day !== d) { c.day = d; c.dayPoints = 0; } pts = Math.max(0, Math.min(pts, o.clientMaxPerDay - c.dayPoints)); c.dayPoints += pts; miner(addr).points += pts; return pts; };
   const log = (rec) => { if (o.ledger) try { appendFileSync(o.ledger, JSON.stringify({ t: o.now(), ...rec }) + '\n'); } catch {} };
 
   // Points for one unit of work: the configured amount, unless this client has reached its day's cap or is the very client that asked the
@@ -70,9 +76,9 @@ export function makeLeases(opts = {}) {
   const give = (id, job, who) => { const token = randomBytes(16).toString('hex'); leased.set(id, { job, token, addr: who.addr.toLowerCase(), ck: who.ck, expires: o.now() + (job.leaseMs || o.leaseMs), at: o.now() }); job.tries = (job.tries || 0) + 1;
     return { id, lease: token, kind: job.scan ? 'scan' : job.kind, messages: job.messages, max_tokens: job.max_tokens, temperature: job.temperature, ...(job.kind === 'agent' ? { tools: job.tools, seed: job.seed } : {}) }; };   // a skeptic's job goes out as a scan: a node cannot tell the roles apart
 
-  function enqueue(kind, messages, { max_tokens = 300, temperature = 0.2, timeoutMs = 12000, ctxText = '', askerIp = null, tools, seed } = {}) {
+  function enqueue(kind, messages, { max_tokens = 300, temperature = 0.2, timeoutMs = 12000, ctxText = '', askerIp = null, tools, seed, attempt } = {}) {
     return new Promise((resolve, reject) => {
-      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? ckOf(askerIp) : null, ...(kind === 'agent' ? { tools, seed, leaseMs: o.agentLeaseMs } : {}) };
+      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? ckOf(askerIp) : null, ...(kind === 'agent' ? { tools, seed, attempt, leaseMs: o.agentLeaseMs } : {}) };
       job.timer = setTimeout(() => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); leased.delete(job.id); reject(new Error('no node answered in time')); }, timeoutMs);
       queue.push(job); wake();
     });
@@ -101,6 +107,12 @@ export function makeLeases(opts = {}) {
     if (o.canary && kinds.includes('answer') && due) {
       const cj = await o.canary(); c.sinceCanary = 0; c.lastCanary = t;
       if (cj) { const job = { id: randomBytes(8).toString('hex'), kind: 'answer', messages: cj.messages, max_tokens: 300, temperature: 0.2, canary: true, check: cj.check, ctxText: cj.ctxText || '' }; return give(job.id, job, who); }
+    }
+    // An agent node proves itself with a synthetic turn that has one right answer (a named tool call): the first time, after every agentCanaryEvery turns it has served, and once a day.
+    // A node that has not passed one recently is not paid for an attempt. These turns pay nothing themselves and are never shown to anyone.
+    if (o.agentCanary && kinds.includes('agent') && (!nd.agentOkAt || (c.sinceAgentCanary || 0) >= o.agentCanaryEvery || t - nd.agentOkAt > o.agentCanaryMaxAgeMs)) {
+      const cj = o.agentCanary(); c.sinceAgentCanary = 0;
+      if (cj) { const job = { id: randomBytes(8).toString('hex'), kind: 'agent', canary: true, messages: cj.messages, tools: cj.tools, max_tokens: 200, temperature: 0, check: cj.check, leaseMs: o.agentLeaseMs, tries: 0 }; return give(job.id, job, who); }
     }
     const real = pickReal(kinds); if (real) return give(real.id, real, who);
     // Review work: a node that takes `scan` is offered, in turn, a finding to check (another machine's, never its own) and then a snippet to review or an exam. The
@@ -131,7 +143,18 @@ export function makeLeases(opts = {}) {
     if (job.kind === 'agent') {
       // an agent turn is a model's whole reply (words and/or tool calls) as JSON; it is not shown to anyone and not vetted like a visitor's answer, but it must have the shape asked for
       const msg = agentMessage(text);
+      if (job.canary) {   // a synthetic turn: pass or fail, nothing is paid and nobody is shown anything
+        const pass = !!msg && (() => { try { return !!job.check(msg); } catch { return false; } })();
+        if (!pass) { m.canaryFail++; strike(ck, 'agent canary'); log({ ev: 'agent-canary', miner: addr, pass: false }); return { ok: true, points: 0 }; }
+        m.canaryPass++; node(ck, addr).agentOkAt = o.now(); log({ ev: 'agent-canary', miner: addr, pass: true }); return { ok: true, points: 0 };
+      }
       if (!msg) { m.errors++; log({ ev: 'agent-invalid', miner: addr, sample: String(text).slice(0, 120) }); requeue(); return { ok: true, points: 0 }; }
+      if (job.attempt) {   // who served which turn of which attempt, so the attempt's outcome can pay them
+        const mm = agentTurns.get(job.attempt) || new Map(); const key = addr.toLowerCase(), e = mm.get(key) || { turns: 0, ms: 0, ck };
+        e.turns++; e.ms += o.now() - (L.at || o.now()); e.ck = ck; mm.set(key, e); agentTurns.set(job.attempt, mm);
+        while (agentTurns.size > 3000) agentTurns.delete(agentTurns.keys().next().value);   // attempts that were never reported on are forgotten, oldest first
+      }
+      client(ck).sinceAgentCanary = (client(ck).sinceAgentCanary || 0) + 1;
       clearTimeout(job.timer); m.answered++; timed(ck, L); const pts = credit(ck, addr, 'agent', job); if (pts > 0) log({ ev: 'agent', miner: addr, job: job.id, points: pts });
       job.resolve({ message: msg, miner: addr, node: { tier: tierOf(node(ck, addr).hw), model: node(ck, addr).model || null } }); return { ok: true, points: pts };
     }
@@ -179,8 +202,33 @@ export function makeLeases(opts = {}) {
   const capacity = () => { const tiers = { big: 0, small: 0, unknown: 0 }; let ramGb = 0, vramGb = 0; for (const c of online()) { tiers[tierOf(c.hw)]++; if (c.hw) { ramGb += c.hw.ram; vramGb += c.hw.vram; } } return { tiers, ramGb, vramGb }; };
   const stats = () => ({ online: nodesOnline(), queued: queue.length, leased: leased.size, waiting: waiters.length,
     minerCount: miners.size, miners: [...miners.entries()].sort((x, y) => y[1].points - x[1].points).slice(0, o.statsMiners).map(([a, m]) => ({ miner: a.slice(0, 8) + '…' + a.slice(-4), ...m })), banned: [...clients.values()].filter((c) => c.bannedUntil > o.now()).length,
-    capacity: capacity(), agentNodes: online().filter(agentOk).length, nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
-  return { enqueue, lease, submit, nodesOnline, capacity, stats, _queue: queue, _clients: clients, _prune: prune, close: () => { clearInterval(sweep); clearInterval(saver); save(); } };
+    capacity: capacity(), agentNodes: online().filter(agentOk).length, agentPay: { dailyBudget: o.agentDailyPoints, paidToday: agentDay.day === dayNo() ? agentDay.emitted : 0, proven: online().filter((n) => n.agentOkAt && o.now() - n.agentOkAt <= o.agentCanaryMaxAgeMs).length }, nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
+  // The runner reports how an attempt ended: pay the machines that served its turns. Idempotent (the attempt's record is spent), bounded by the day's budget and each address's day, and
+  // closed to the house node, to a machine that is banned, and to one that has not recently passed an agent canary. Returns { ok, credited: [{ miner, points }], note? }.
+  function creditAgent({ attempt, status }) {
+    const mm = agentTurns.get(attempt); if (!mm) return { ok: true, credited: [], note: 'nothing recorded for that attempt (already paid, or never served here)' };
+    agentTurns.delete(attempt);
+    const pool = o.agentPoints[status] || 0;
+    if (!(pool > 0)) return { ok: true, credited: [], note: 'that outcome earns nothing' };
+    if (!(o.agentDailyPoints > 0)) return { ok: true, credited: [], note: 'agent points are switched off' };
+    const day = dayNo(); if (agentDay.day !== day) { agentDay.day = day; agentDay.emitted = 0; agentDay.perAddr = new Map(); }
+    const t = o.now(), eligible = [...mm.entries()].filter(([a, e]) => { const nd = nodes.get(nodeKey(e.ck, a)); return !o.agentHouse.includes(a) && nd?.agentOkAt && t - nd.agentOkAt <= o.agentCanaryMaxAgeMs && (clients.get(e.ck)?.bannedUntil || 0) <= t; });
+    // The pool is divided over ALL the turns served, not just the eligible ones: a machine that serves one turn of an attempt the house node mostly did gets that one turn's share, not the whole pool.
+    // What an ineligible machine's turns would have earned is simply not paid out.
+    const allTurns = [...mm.values()].reduce((n, e) => n + e.turns, 0), turns = eligible.reduce((n, [, e]) => n + e.turns, 0);
+    if (!turns) return { ok: true, credited: [], note: 'no eligible machine served that attempt' };
+    const credited = [];
+    for (const [a, e] of eligible) {
+      let pts = Math.floor((pool * e.turns) / allTurns);
+      pts = Math.min(pts, o.agentMaxPerAddrDay - (agentDay.perAddr.get(a) || 0), o.agentDailyPoints - agentDay.emitted);
+      if (pts <= 0) continue;
+      pts = creditPts(e.ck, a, pts); if (pts <= 0) continue;   // the client's day cap applies as well
+      agentDay.emitted += pts; agentDay.perAddr.set(a, (agentDay.perAddr.get(a) || 0) + pts);
+      log({ ev: 'agent', miner: a, job: attempt, status, points: pts }); credited.push({ miner: a, points: pts });
+    }
+    return { ok: true, credited };
+  }
+  return { enqueue, lease, submit, creditAgent, nodesOnline, capacity, stats, _queue: queue, _clients: clients, _prune: prune, close: () => { clearInterval(sweep); clearInterval(saver); save(); } };
 }
 
 // An agent turn's reply, as a node sends it: JSON text of an assistant message, { content, tool_calls }. Returns the cleaned message or null. Tool calls are kept to

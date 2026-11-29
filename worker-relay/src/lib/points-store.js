@@ -332,14 +332,16 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     // 1 when the row was recorded after its UTC day had already settled (a scanner that was behind past the settle
     // gate's maximum wait). Such a row earned nothing at settlement; lib/points-late-credit.js makes it whole.
     'late INTEGER NOT NULL DEFAULT 0',
+    // The share of the swap's ETH that counted by the fee its pool charged, already folded into `points` (1 when none applied).
+    'fee_weight REAL NOT NULL DEFAULT 1',
   ]) {
     try { db.exec(`ALTER TABLE deposits ADD COLUMN ${col}`); } catch {}
   }
 
   const insertDeposit = db.prepare(`
     INSERT OR IGNORE INTO deposits
-      (tx_hash, block_number, block_time, depositor, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, late)
-    VALUES (@txHash, @blockNumber, @blockTime, @depositor, @amountWei, @priorDepositCount, @points, @tipWei, @tipRecipient, @ppBoosted, @activity, @tacBoost, @zShareBoost, @chainId, @late)
+      (tx_hash, block_number, block_time, depositor, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, late, fee_weight)
+    VALUES (@txHash, @blockNumber, @blockTime, @depositor, @amountWei, @priorDepositCount, @points, @tipWei, @tipRecipient, @ppBoosted, @activity, @tacBoost, @zShareBoost, @chainId, @late, @feeWeight)
   `);
   // `amountWei` here is the address's NEW cumulative total, summed as a BigInt by the caller: SQLite's INTEGER
   // is 64-bit (about 9.2 ETH in wei), which one busy address's running total can pass.
@@ -366,7 +368,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   const totalForStmt = db.prepare(`SELECT address, points, deposit_count, amount_wei FROM totals WHERE address = ?`);
   const countByActivityStmt = db.prepare(`SELECT COUNT(*) AS n FROM deposits WHERE activity = ?`);
   const depositsForStmt = db.prepare(`
-    SELECT tx_hash, block_number, block_time, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id
+    SELECT tx_hash, block_number, block_time, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, fee_weight
     FROM deposits WHERE depositor = ? ORDER BY block_time DESC, block_number DESC LIMIT ?
   `);
   const dayPointsStmt = db.prepare(`
@@ -503,7 +505,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     // A row for a day that has already settled is marked late: the settlement never saw it.
     const settled = loadSettleStateStmt.get()?.last_settled_day;
     const late = settled != null && Math.floor(Number(dep.blockTime) / 86400) <= settled ? 1 : 0;
-    const wrote = insertDeposit.run({ tipWei: null, tipRecipient: null, ppBoosted: 0, activity: 'wrap', tacBoost: 1, zShareBoost: 1, chainId: 1, ...dep, late });
+    const wrote = insertDeposit.run({ tipWei: null, tipRecipient: null, ppBoosted: 0, activity: 'wrap', tacBoost: 1, zShareBoost: 1, chainId: 1, feeWeight: 1, ...dep, late });
     if (wrote.changes === 0) return false; // already recorded (safe to re-scan a chunk after a crash)
     const prior = BigInt(totalAmountStmt.get(dep.depositor)?.amount_wei ?? '0');
     bumpTotals.run({ address: dep.depositor, points: dep.points, amountWei: (prior + BigInt(dep.amountWei)).toString() });

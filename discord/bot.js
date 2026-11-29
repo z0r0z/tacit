@@ -21,7 +21,7 @@ if (process.argv[2] === 'panel') {
   console.error('Missing required env vars: DISCORD_TOKEN, DISCORD_CLIENT_ID');
   process.exit(1);
 } else {
-  // PUT replaces the app's whole command list, so every command it should keep is here. /improve and the "Prepare a PR" message command start tacit-bot's code agent
+  // PUT replaces the app's whole command list, so every command it should keep is here. /improve, /review and the "Prepare a PR" message command start tacit-bot's code agent
   // (worker/src/pr-agent.js); default_member_permissions "0" hides them from everyone but administrators until a server admin opens them up under Server Settings > Integrations.
   const commands = [{
     name: 'verify',
@@ -32,6 +32,12 @@ if (process.argv[2] === 'panel') {
     default_member_permissions: '0',
     dm_permission: false,
     options: [{ type: 3, name: 'text', description: 'What should change?', required: true, min_length: 12, max_length: 1500 }],
+  }, {
+    name: 'review',
+    description: 'Ask tacit-bot to review a pull request, a commit or a file (it only reads and reports)',
+    default_member_permissions: '0',
+    dm_permission: false,
+    options: [{ type: 3, name: 'target', description: 'A pull request number, a commit hash, or a file path', required: true, min_length: 1, max_length: 200 }],
   }, {
     name: 'Prepare a PR',
     type: 3,   // a message command: right-click a message, Apps > Prepare a PR
