@@ -132,6 +132,9 @@ services:
     depends_on: [bitcoind]
     mem_limit: 4g
     cpu_shares: 512
+    # its index database keeps thousands of files open: the container default of 1,024 descriptors stops it answering ("Too many open files")
+    ulimits:
+      nofile: { soft: 524288, hard: 524288 }
     # electrs 0.12 reads a password from its config file only (never from the environment): write that file at start, from the repo config plus ELECTRS_AUTH
     entrypoint:
       - sh
