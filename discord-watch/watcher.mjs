@@ -22,6 +22,22 @@ export const cutSnippet = (content, max = 300) => {
 };
 const plain = (s, max) => Array.from(String(s ?? '')).filter((c) => /[\p{L}\p{N}\p{M} ._-]/u.test(c)).slice(0, max).join('').trim();
 
+// The counter: what the watcher did, in counts only (never a text, a name or an id). index.mjs writes one line of these every WATCH_STATS_MINUTES, so a log with nothing in it can be told from
+// a watcher that hears nothing. `seen` is every message handed in, and seen = checked + bots + staff + empty + ignored + errors; `edits` is a part of `seen` (an edit is counted again).
+const TALLY_KEYS = ['seen', 'checked', 'bots', 'staff', 'empty', 'ignored', 'edits', 'model', 'flagged', 'failed', 'dropped', 'errors'];
+const blankTally = () => Object.fromEntries(TALLY_KEYS.map((k) => [k, 0]));
+const whole = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0; };
+export const tallyLine = (t, { minutes, ready = true } = {}) => `stats ${whole(minutes)}m gateway=${ready ? 'ready' : 'not-ready'} ${TALLY_KEYS.map((k) => `${k}=${whole(t?.[k])}`).join(' ')}`;
+
+// Every `minutes` minutes (0 = never) one line says what was done in that time, and the counts start again. `every` and `cancel` are the timer functions (tests give their own).
+// Returns a function that stops it. A failing log never throws out of the timer.
+export function startTallyLog({ take, say, minutes, ready = () => true, every = setInterval, cancel = clearInterval }) {
+  if (!(minutes > 0)) return () => {};
+  const id = every(() => { try { say(tallyLine(take(), { minutes, ready: !!ready() })); } catch { /* the log itself failed */ } }, minutes * 60000);
+  id?.unref?.();
+  return () => cancel(id);
+}
+
 export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
   const tracker = makeTracker();
@@ -31,6 +47,18 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   const fingerprint = (s) => createHash('sha256').update(String(s)).digest('base64').slice(0, 22);
   const modelUse = new Map();                                           // author id -> times the model was asked about them recently (one member cannot use up the model's budget)
   let pending = 0;                                                      // reports waiting for the API or being sent, in all
+  let tally = blankTally();                                             // since the last takeTally()
+  const NOT_CHECKED = { 'not for us': 'bots', 'own message': 'bots', 'ignored channel': 'ignored', error: 'errors' };   // dealt with before the rules read the text, or broken
+  const count = (message, r) => {
+    tally.seen++; if (message?.edited) tally.edits++;
+    const why = r?.skipped, kind = why === 'empty or staff' ? (String(message?.content ?? '').trim() ? 'staff' : 'empty') : NOT_CHECKED[why];
+    if (kind) { tally[kind]++; return; }
+    tally.checked++;
+    if (why === 'repeat' || why === 'busy') tally.dropped++;            // a report the queue limits turned away
+    else if (r?.reported === true) tally.flagged++;                     // the API took it
+    else if (r?.reported === false) tally.failed++;                     // the API did not
+  };
+  const takeTally = () => { const t = tally; tally = blankTally(); return t; };
   const remember = (map, key, value) => { map.delete(key); map.set(key, value); while (map.size > MAX_REMEMBERED) map.delete(map.keys().next().value); };
   // a line about a problem that keeps happening is written once in a while, not for every message
   const noted = new Map();
@@ -79,6 +107,7 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     if (judgedText.get(m.id) === fp) return { skipped: 'already judged' };
     remember(judgedText, m.id, fp);                                   // before the call, so an edit that arrives while the model is thinking is not asked twice
     if (!modelBudgetLeft(String(m.authorId), t)) return { skipped: 'model budget' };
+    tally.model++;
     const v = await judge(m.content, { messageId: m.id, channelName: name, joinedDays: joined });
     if (v?.skipped && !QUIET_SKIPS.has(v.skipped)) note(`model:${v.skipped}`, `model tier: not judged (${plain(v.skipped, 30)})`);
     if (!(v && v.label !== 'fine' && MODEL_LABELS[v.label])) return {};
@@ -141,12 +170,17 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   // never throws: a failure anywhere means this message is not reported, and nothing else
   const active = new Set();                                             // every message being looked at, from the moment it arrives until its report is done
   async function handle(message) {
-    const p = (async () => { try { return await inner(message); } catch (e) { try { log(`watch error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; } })();
+    const p = (async () => {
+      let r;
+      try { r = await inner(message); } catch (e) { try { log(`watch error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } r = { skipped: 'error' }; }
+      try { count(message, r); } catch { /* the counter never takes a report down with it */ }
+      return r;
+    })();
     active.add(p);
     try { return await p; } finally { active.delete(p); }
   }
 
   // resolves once every message that is being looked at has been dealt with (the service waits for this, briefly, when it is stopped)
   const drain = async () => { while (active.size) await Promise.allSettled([...active]); };
-  return { handle, isStaff, drain };
+  return { handle, isStaff, drain, takeTally };
 }
