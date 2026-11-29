@@ -82,6 +82,12 @@ type Config struct {
 	// AcceptedPerIP: contributions accepted from one client address (an IPv6 /48) over the whole ceremony, after which it
 	// may not join again (0: no limit). Kept in accepted.json, never published.
 	AcceptedPerIP int
+	// PerSource: contributions accepted over the whole ceremony from one transfer address (an IPv6 /48): the address that downloads the head
+	// and uploads the contribution, which is not always the address the place was joined from (a place can be joined through any number of
+	// proxies, while the gigabyte of a slot cannot be moved without showing its source). Once an address has contributed this many times,
+	// its joins, claims, head downloads and uploads are refused, and a place that tries one is dropped so the line moves on (0: no limit).
+	// Requests that arrive from a trusted proxy with no client address are not counted. Kept in sources.json, never published.
+	PerSource int
 	// CommunityEvery reserves every Nth newly available turn for the oldest verified community ticket. Zero disables
 	// the lane. It never moves a ticket whose claim window has begun, so enabling it cannot disturb the live slot.
 	CommunityEvery int
@@ -166,6 +172,7 @@ type ticket struct {
 	uploadFirst   time.Time // when the first part of a chunked upload arrived
 	partBytes     int64     // bytes of the chunked upload stored and confirmed
 	refused       int
+	src           string // the transfer address key the upload came from (counted in sources when the contribution is accepted)
 }
 
 // Coordinator: one contributor at a time, first come first served; an upload becomes the head only if it verifies
@@ -179,6 +186,7 @@ type Coordinator struct {
 	queue     []*ticket
 	bans      []netip.Prefix
 	accepted  map[string]int // contributions accepted per client address key (accepted.json)
+	sources   map[string]int // contributions accepted per transfer address key (sources.json)
 	key       ed25519.PrivateKey
 	finishRes map[string]*finishResult // the outcome of a finish call, by token (parts.go)
 	verifyMu  sync.Mutex               // one check of a contribution at a time (each holds several GB)
@@ -297,6 +305,13 @@ func open(dir string, now func() time.Time) (*Coordinator, error) {
 	if b, err := os.ReadFile(filepath.Join(dir, "accepted.json")); err == nil {
 		if err := json.Unmarshal(b, &c.accepted); err != nil {
 			return nil, fmt.Errorf("accepted.json: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "sources.json")); err == nil {
+		if err := json.Unmarshal(b, &c.sources); err != nil {
+			return nil, fmt.Errorf("sources.json: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -791,6 +806,9 @@ func (c *Coordinator) JoinLane(name, handle, ip, lane string) (string, Status, e
 	if c.AcceptedPerIP > 0 && c.accepted[ipKey(ip)] >= c.AcceptedPerIP {
 		return "", Status{}, refuse(429, fmt.Sprintf("this address has already contributed %d times; thank you", c.accepted[ipKey(ip)]), nil)
 	}
+	if key, ok := c.sourceKeyL(ip); ok && c.PerSource > 0 && c.sources[key] >= c.PerSource {
+		return "", Status{}, refuse(429, fmt.Sprintf("this address has already contributed %d times; thank you", c.sources[key]), nil)
+	}
 	if len(c.queue) >= c.queueCap() {
 		return "", Status{}, refuse(429, "the queue is full; try again later", nil)
 	}
@@ -904,6 +922,52 @@ func (c *Coordinator) Claim(tok string) (Slot, error) {
 	}
 	return Slot{Index: c.state.HeadIndex, SHA256: c.state.HeadSHA256, Size: c.headSize, URL: fmt.Sprintf("/f/phase2-%d", c.state.HeadIndex),
 		Expires: t.Claimed.Add(c.slotCap()).UTC().Format(time.RFC3339)}, nil
+}
+
+// sourceKeyL: the counting key of a transfer address, and whether the address counts at all. An address inside a trusted proxy's range is the proxy,
+// not a person (the proxy sent no client address for that request), and an unreadable one cannot be told apart: neither is counted or refused.
+func (c *Coordinator) sourceKeyL(ip string) (string, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "", false
+	}
+	a = a.Unmap()
+	for _, p := range c.TrustedProxies {
+		if p.Contains(a) {
+			return "", false
+		}
+	}
+	return ipKey(ip), true
+}
+
+// CheckSource is asked before a slot holder's claim, head download or upload is served, with the address the request came from. An address that has
+// already contributed PerSource times is refused and the place is dropped, so the slot passes to the next place at once instead of waiting out a
+// timer. With upload set, the address is remembered as the contribution's source, to be counted if the contribution is accepted. A token that is
+// not in the queue is left to the other checks to refuse.
+func (c *Coordinator) CheckSource(tok, ip string, upload bool) error {
+	if c.PerSource <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, ok := c.sourceKeyL(ip)
+	if !ok {
+		return nil
+	}
+	t, _ := c.findL(tok)
+	if t == nil {
+		return nil
+	}
+	if n := c.sources[key]; n >= c.PerSource {
+		c.logf("queue: %s (%s) left: its transfer address has contributed %d times", short(t.Token), t.Name, n)
+		c.removeL(t)
+		c.expireL()
+		return refuse(403, fmt.Sprintf("this address has already contributed %d times; thank you", n), nil)
+	}
+	if upload {
+		t.src = key
+	}
+	return nil
 }
 
 // Leave the queue.
@@ -1157,6 +1221,17 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 		if b, err := json.Marshal(c.accepted); err == nil {
 			if err := writeFileAtomic(filepath.Join(c.Dir, "accepted.json"), b, 0o600); err != nil {
 				c.logf("could not save accepted.json: %v", err)
+			}
+		}
+	}
+	if owner != nil && owner.src != "" {
+		if c.sources == nil {
+			c.sources = map[string]int{}
+		}
+		c.sources[owner.src]++
+		if b, err := json.Marshal(c.sources); err == nil {
+			if err := writeFileAtomic(filepath.Join(c.Dir, "sources.json"), b, 0o600); err != nil {
+				c.logf("could not save sources.json: %v", err)
 			}
 		}
 	}

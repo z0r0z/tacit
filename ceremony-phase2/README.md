@@ -177,6 +177,18 @@ public key before its randomness (SHA-256 of the signature) is used.
 `coordinator.key` and the files. One place per client address (an IPv6 /48); behind a proxy, the address comes from
 `--client-ip-header`, believed only from `--trusted-proxies`. The operator's endpoints listen on a loopback address only.
 
+`--per-source N` limits how often one transfer address may contribute (0, the default: no limit). A place can be joined
+through any number of proxies, but the gigabyte of a slot (the head's download and the upload) cannot be moved without
+showing where it goes, so the count is kept for that address (an IPv6 /48) in `sources.json`, never published. Once an
+address has contributed N times, its joins, claims, head downloads and uploads are refused, and a place that tries one
+is dropped so the slot goes straight to the next place. A request that arrives from a trusted proxy without a client
+address (the proxy's own) is not counted. Contributions accepted before the flag was turned on are not in the count;
+seed it once from the log, with the coordinator stopped or just before its restart:
+
+```sh
+python3 upkeep/seed-sources.py <ceremony.log> <dir>    # writes <dir>/sources.json from the accepted single-request uploads
+```
+
 API (the token goes in the `X-Ceremony-Token` header, never the URL): `GET /api/head`, `GET /f/phase2-<n>` (byte
 ranges), `POST /api/join`, `GET /api/slot` (poll), `POST /api/claim`, `PUT /api/upload` (exactly the head's size),
 `DELETE /api/leave`, `GET /api/transcript`. A join must be sent as `application/json`. Anyone may download the
