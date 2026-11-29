@@ -6,6 +6,8 @@
 //   /ticket-panel                      posts an "Open a ticket" button; a click opens a private channel for that person, the moderators and the bot; "Close ticket" locks it
 //   /strikes member [clear]            what has been done to a person in the last 30 days; the 3rd strike (MOD_STRIKES_FOR_REVIEW) asks the reviewers (MOD_USER_IDS) to look at a kick
 //   /jail member, /unjail member       holds a person out of the community channels (their roles are taken off and kept) while the moderators look, and gives them back
+//   POST /mod/flag                     reports from the message watcher (discord-watch, an always-on service that reads the server's messages): a notice in the mod-log with Remove / Timeout / Ignore buttons,
+//                                      and, only when MOD_WATCH_AUTODELETE=1, automatic removal of the few kinds of message that are never legitimate (a recovery phrase posted or asked for, a look-alike of our own site)
 //
 // Every action: needs a moderator (MOD_USER_IDS, or a role in MOD_ROLE_IDS) in the community server (DISCORD_GUILD_ID: without it nothing is enabled); refuses staff, bots, anyone holding a
 // moderator or administrator permission, and the bot itself as targets; is capped per moderator per hour (MOD_MAX_PER_HOUR, default 30); goes in Discord's audit log with the moderator's name and id;
@@ -283,6 +285,116 @@ async function releaseMember(env, guild, target, user, fetchImpl) {
   } finally { jailing.delete(lock); }
 }
 
+// ---- reports from the message watcher ---------------------------------------------------------------------------------------------------------------------
+// The watcher (discord-watch/, an always-on service) reads the server's messages and decides locally which ones a moderator should see; it ONLY reports here. This side decides what happens: by default
+// every report becomes a notice in the mod-log with buttons (one click to remove and warn, to remove and time out, or to ignore), and nothing is removed without a moderator. With MOD_WATCH_AUTODELETE=1 a report
+// that asks for removal (a posted or requested recovery phrase, a look-alike of our own site) is removed at once, the author told, a strike counted, and the notice carries a Wrong call button that takes the strike back.
+// Counters of what was flagged, removed, ignored and called wrong are kept per rule (mod:st:<rule>:<event>), so the rules can be tuned on evidence: GET /mod/stats.
+const RULE_ID = /^[a-z0-9-]{2,30}$/, WATCH_RULES = ['seed-ask', 'seed-posted', 'phish-typosquat', 'phish-link', 'invite-spam', 'mass-mention', 'repeat-spam', 'dm-me-scam', 'shill', 'model'], WATCH_EVENTS = ['flagged', 'removed', 'ignored', 'wrong'];
+const SEED_WARNING = 'Your message looked like a wallet recovery phrase, so it was removed. If it was real, treat that wallet as compromised: move your funds to a new wallet now, and never share a recovery phrase with anyone, including the moderators.';
+const AUTO_WARNING = 'A message you posted in the tacit server was removed because it looked like a scam. If you think this was a mistake, open a ticket from the support channel.';
+const bump = async (env, id, event) => { try { const k = `mod:st:${id}:${event}`; await env.REGISTRY_KV.put(k, String((Number(await env.REGISTRY_KV.get(k)) || 0) + 1), { expirationTtl: 120 * 86400 }); } catch {} };
+
+export function parseFlag(b, env) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'body must be an object' };
+  if (!snowflake(env.DISCORD_GUILD_ID) || String(b.guild) !== env.DISCORD_GUILD_ID) return { error: 'wrong server' };
+  for (const k of ['channel', 'message']) if (!snowflake(b[k])) return { error: `${k} must be an id` };
+  if (!snowflake(b.author?.id)) return { error: 'author.id must be an id' };
+  if (!['delete', 'flag'].includes(b.action)) return { error: 'action must be delete or flag' };
+  if (!['high', 'normal'].includes(b.severity)) return { error: 'severity must be high or normal' };
+  const reasons = (Array.isArray(b.reasons) ? b.reasons : []).slice(0, 5).map((r) => (r && typeof r === 'object' && RULE_ID.test(String(r.id)) && ['rule', 'model'].includes(r.source)
+    ? { id: String(r.id), label: plain(r.label, 80) || String(r.id), source: r.source, confidence: Number.isFinite(Number(r.confidence)) ? Math.max(0, Math.min(1, Number(r.confidence))) : null } : null)).filter(Boolean);
+  if (!reasons.length) return { error: 'at least one reason is needed' };
+  return { flag: { guild: String(b.guild), channel: String(b.channel), channelName: plain(b.channelName, 60) || 'channel', message: String(b.message), author: { id: String(b.author.id), name: plain(b.author.username, 40) || 'someone' },
+    snippet: cleanText(b.snippet, 300).replace(/\s*\n+\s*/g, ' '), action: b.action, severity: b.severity, reasons, joinedDays: b.joinedDays != null && Number.isFinite(Number(b.joinedDays)) ? Math.max(0, Math.round(Number(b.joinedDays))) : null } };
+}
+
+// -> { status, body }
+export async function handleWatchFlag(env, body, fetchImpl = fetch) {
+  const { flag, error } = parseFlag(body, env); if (error) return { status: 400, body: { ok: false, error } };
+  if (!env.DISCORD_BOT_TOKEN || !snowflake(env.MOD_LOG_CHANNEL_ID)) return { status: 503, body: { ok: false, error: 'the mod-log channel is not set up' } };
+  const kv = env.REGISTRY_KV, ruleKey = flag.reasons.map((r) => r.id).sort().join('+');
+  const kMsg = `mod:fm:${flag.message}:${ruleKey}`, kAuthor = `mod:fd:${flag.guild}:${flag.author.id}:${ruleKey}`;
+  if ((await kv.get(kMsg)) || (await kv.get(kAuthor))) return { status: 200, body: { ok: true, handled: 'duplicate' } };   // an edited message, or the same offence again within five minutes
+  const minute = Math.floor(Date.now() / 60000), kRate = `mod:fr:${minute}`, n = Number(await kv.get(kRate)) || 0;
+  if (n >= Math.max(1, Number(env.MOD_WATCH_PER_MIN) || 60)) return { status: 429, body: { ok: false, error: 'too many reports this minute' } };   // a flood must not bury the moderators
+  await kv.put(kRate, String(n + 1), { expirationTtl: 120 });
+  const done = async (handled) => { await kv.put(kMsg, '1', { expirationTtl: 86400 }); await kv.put(kAuthor, '1', { expirationTtl: 300 }); return { status: 200, body: { ok: true, handled } }; };   // remembered only once handled, so a retry after a failure is not lost
+  const auto = flag.action === 'delete' && env.MOD_WATCH_AUTODELETE === '1';
+  const labels = flag.reasons.map((r) => `${r.label}${r.source === 'model' ? ` (model, ${Math.round((r.confidence || 0) * 100)}%)` : ''}`).join('; ');
+  const reviewers = list(env.MOD_USER_IDS), nonce = rand(8);
+  const post = (content, components, ping) => discord(env, 'POST', `/channels/${env.MOD_LOG_CHANNEL_ID}/messages`, { body: { content: content.slice(0, 1900), allowed_mentions: ping ? { parse: [], users: reviewers } : { parse: [] }, flags: ping ? 4 : SILENT, components } }, fetchImpl);
+  if (auto) {
+    const m = await discord(env, 'GET', `/guilds/${flag.guild}/members/${flag.author.id}`, {}, fetchImpl);
+    if (m.ok) { const bad = await memberProblem(env, flag.guild, m.json, fetchImpl); if (bad) return { status: 200, body: { ok: true, handled: 'skipped' } }; }   // staff, a bot, a moderator permission: never removed automatically
+    else if (m.status !== 404 && retriable(m)) return { status: 502, body: { ok: false, error: 'Discord did not answer' } };
+    const del = await discord(env, 'DELETE', `/channels/${flag.channel}/messages/${flag.message}`, { reason: `automatic: ${plain(labels, 120)}` }, fetchImpl), gone = del.status === 404;
+    if (!del.ok && !gone) return { status: 502, body: { ok: false, error: `Discord answered ${del.status}` } };
+    let told = false;
+    if (!gone) { const dm = await discord(env, 'POST', '/users/@me/channels', { body: { recipient_id: flag.author.id } }, fetchImpl); if (dm.ok && dm.json.id) told = (await discord(env, 'POST', `/channels/${dm.json.id}/messages`, { body: { content: flag.reasons.some((r) => r.id === 'seed-posted') ? SEED_WARNING : AUTO_WARNING, allowed_mentions: { parse: [] } } }, fetchImpl)).ok; }
+    const strike = gone ? null : await strikeAndMaybeReview(env, flag.guild, flag.author.id, flag.author.name, 'an automatically removed message', fetchImpl);
+    for (const r of flag.reasons) await bump(env, r.id, 'removed');
+    await kv.put(`mod:f:${nonce}`, JSON.stringify({ kind: 'auto', guild: flag.guild, author: flag.author.id, name: flag.author.name, rules: flag.reasons.map((r) => r.id) }), { expirationTtl: 3 * 86400 });
+    const sent = await post(`**Removed automatically** · <@${flag.author.id}> (${flag.author.name}) in <#${flag.channel}>${strike ? strikeLog(strike) : ''}${gone ? ' · it was already gone' : told ? '' : ' · could not DM them'}\nWhy: ${labels}\n\`\`\`\n${flag.snippet}\n\`\`\``,
+      [{ type: 1, components: [{ type: 2, style: 2, label: 'Wrong call', custom_id: `mod:wc:${nonce}` }] }], false);
+    if (!sent.ok) console.error('automatic removal logged nothing:', sent.status);
+    return done('removed');
+  }
+  await kv.put(`mod:f:${nonce}`, JSON.stringify({ kind: 'flag', guild: flag.guild, channel: flag.channel, message: flag.message, author: flag.author.id, name: flag.author.name, rules: flag.reasons.map((r) => r.id) }), { expirationTtl: 3 * 86400 });
+  const high = flag.severity === 'high', btn = (label, id, style = 2) => ({ type: 2, style, label, custom_id: `mod:fl:${id}:${nonce}` });
+  const sent = await post(`${high ? `${reviewers.map((id) => `<@${id}>`).join(' ')} ` : ''}**Flagged** · <@${flag.author.id}> (${flag.author.name}) in <#${flag.channel}>${flag.joinedDays != null ? ` · joined ${flag.joinedDays} d ago` : ''}\nWhy: ${labels}${flag.action === 'delete' ? ' (would be removed automatically: that is switched off)' : ''}\n\`\`\`\n${flag.snippet}\n\`\`\`\nhttps://discord.com/channels/${flag.guild}/${flag.channel}/${flag.message}`,
+    [{ type: 1, components: [btn('Remove and warn', 'rm', 4), btn('Remove + 1 h timeout', 't60'), btn('Remove + 24 h timeout', 't1440'), btn('Ignore', 'ig')] }], high);
+  if (!sent.ok) { await kv.delete(`mod:f:${nonce}`); return { status: 502, body: { ok: false, error: `the notice did not post (${sent.status || 'no answer'})` } }; }
+  for (const r of flag.reasons) await bump(env, r.id, 'flagged');
+  return done('flagged');
+}
+
+// -> { counts: { rule: { flagged, removed, ignored, wrong } }, autodelete }
+export async function watchStats(env) {
+  const counts = {};
+  for (const id of WATCH_RULES) { counts[id] = {}; for (const e of WATCH_EVENTS) counts[id][e] = Number(await env.REGISTRY_KV.get(`mod:st:${id}:${e}`)) || 0; }
+  return { counts, autodelete: env.MOD_WATCH_AUTODELETE === '1' };
+}
+
+const resolved = (interaction, line) => update(`${String(interaction.message?.content || '').slice(0, 1780)}\n_${line}_`);
+// The buttons on a flag notice: Remove and warn / Remove + timeout delete the message (already gone is fine), tell the author, count a strike and (for the timeouts) mute them; Ignore only records that the flag was not an issue.
+async function flagButton(env, interaction, verb, nonce, fetchImpl) {
+  const who = mayModerate(env, interaction); if (!who.ok) return reply(who.why);
+  const key = `mod:f:${nonce}`, raw = await env.REGISTRY_KV.get(key); if (!raw) return update(`${String(interaction.message?.content || '').slice(0, 1780)}\n_That flag has expired._`);
+  const rec = JSON.parse(raw), user = who.user;
+  if (rec.kind !== 'flag' || interaction.guild_id !== rec.guild) return reply('That flag is not for this server.');
+  if (verb === 'ig') { await env.REGISTRY_KV.delete(key); for (const r of rec.rules) await bump(env, r, 'ignored'); return resolved(interaction, `Ignored by ${nameOf(user)}.`); }
+  if (kickLocks.has(`fl:${nonce}`)) return reply('That is already being handled.');
+  kickLocks.add(`fl:${nonce}`);
+  try {
+    if (!(await underHourlyCap(env, user.id))) return reply('You have used this hour\'s allowance of moderation actions here. Wait, or do it in Discord directly.');
+    const m = await discord(env, 'GET', `/guilds/${rec.guild}/members/${rec.author}`, {}, fetchImpl);
+    if (m.ok) { const bad = await memberProblem(env, rec.guild, m.json, fetchImpl); if (bad) { await env.REGISTRY_KV.delete(key); return resolved(interaction, `Not done: ${bad}`); } }
+    const del = await discord(env, 'DELETE', `/channels/${rec.channel}/messages/${rec.message}`, { reason: `${actor(user)}: removed from a flag` }, fetchImpl), gone = del.status === 404;
+    if (!del.ok && !gone) return reply(`Not done. ${why(del)}`);   // the flag stays, so the moderator can press again
+    let told = false;
+    if (!gone) { const dm = await discord(env, 'POST', '/users/@me/channels', { body: { recipient_id: rec.author } }, fetchImpl); if (dm.ok && dm.json.id) told = (await discord(env, 'POST', `/channels/${dm.json.id}/messages`, { body: { content: WARNING, allowed_mentions: { parse: [] } } }, fetchImpl)).ok; }
+    const strike = gone ? null : await strikeAndMaybeReview(env, rec.guild, rec.author, rec.name, 'a removed message', fetchImpl);
+    let timed = '';
+    if (verb !== 'rm' && m.status !== 404) {
+      const mins = verb === 't60' ? 60 : 1440, t = await discord(env, 'PATCH', `/guilds/${rec.guild}/members/${rec.author}`, { body: { communication_disabled_until: new Date(Date.now() + mins * 60000).toISOString() }, reason: `${actor(user)}: after a flagged message` }, fetchImpl);
+      timed = t.ok ? `, timed out ${mins === 60 ? '1 hour' : '24 hours'}` : ` (the timeout failed: ${why(t)})`;
+    }
+    await env.REGISTRY_KV.delete(key); for (const r of rec.rules) await bump(env, r, 'removed');
+    return resolved(interaction, `Handled by ${nameOf(user)}: ${gone ? 'the message was already gone' : told ? 'removed and warned' : 'removed (could not DM them)'}${timed}.${strike ? strikeNote(strike, env) : ''}`);
+  } finally { kickLocks.delete(`fl:${nonce}`); }
+}
+// "Wrong call" under an automatic removal: the strike is taken back (the message cannot be restored) and the rule's wrong-call counter goes up.
+async function wrongCall(env, interaction, nonce) {
+  const who = mayModerate(env, interaction); if (!who.ok) return reply(who.why);
+  const key = `mod:f:${nonce}`, raw = await env.REGISTRY_KV.get(key); if (!raw) return update(`${String(interaction.message?.content || '').slice(0, 1780)}\n_That has expired._`);
+  const rec = JSON.parse(raw); if (rec.kind !== 'auto' || interaction.guild_id !== rec.guild) return reply('That is not for this server.');
+  const times = await strikesOf(env, rec.guild, rec.author);
+  if (times.length) { times.pop(); if (times.length) await env.REGISTRY_KV.put(strikeKey(rec.guild, rec.author), JSON.stringify(times), { expirationTtl: 31 * 86400 }); else await env.REGISTRY_KV.delete(strikeKey(rec.guild, rec.author)); }
+  await env.REGISTRY_KV.delete(key); for (const r of rec.rules) await bump(env, r, 'wrong');
+  return resolved(interaction, `Marked a wrong call by ${nameOf(who.user)}: the strike was taken back. The message cannot be restored.`);
+}
+
 // ---- tickets -------------------------------------------------------------------------------------------------------------------------------------------------
 
 function ticketPanel() {
@@ -312,6 +424,8 @@ export async function modComponent(env, interaction, fetchImpl = fetch) {
     if ((m = id.match(/^mod:kick:(ok|no):([0-9a-f]{16})$/))) return await kickConfirm(env, interaction, m[1], m[2], fetchImpl);
     if ((m = id.match(/^mod:to:(60|1440|10080|no):([0-9a-f]{16})$/))) return await timeoutChoice(env, interaction, m[1], m[2], fetchImpl);
     if ((m = id.match(/^mod:(rk|rel):([0-9a-f]{16})$/))) return await reviewButton(env, interaction, m[1], m[2], fetchImpl);
+    if ((m = id.match(/^mod:fl:(rm|t60|t1440|ig):([0-9a-f]{16})$/))) return await flagButton(env, interaction, m[1], m[2], fetchImpl);
+    if ((m = id.match(/^mod:wc:([0-9a-f]{16})$/))) return await wrongCall(env, interaction, m[1]);
     return reply('Unknown action.');
   } catch (e) { console.error('moderation component failed:', e?.message); return reply('Something went wrong. Check the server before trying again.'); }
 }
