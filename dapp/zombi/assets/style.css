@@ -671,3 +671,29 @@ time.rc-at { color: var(--faint); font-size: .74rem; white-space: nowrap; }
 .stage .screen:hover { box-shadow: 8px 8px 0 var(--orange-lo), 0 0 0 3px var(--gold-lo); }
 .stage:not([data-mode="story"]) .sim-btn { animation-iteration-count: 6 !important; }
 .rc-privacy b { color: var(--gold); }
+
+/* see it: a card plays its moment in the hero */
+.see-it { margin-left: auto; font: 9px/1 var(--pixel); color: var(--ink); background: var(--gold); border: 2px solid var(--gold); padding: 0 10px; min-height: 32px; cursor: pointer; position: relative; z-index: 1; }
+.see-it:hover { background: var(--gold-hi); }
+.mech-later .see-it { background: var(--orange); border-color: var(--orange); }
+/* the rescue fork */
+.fork { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+@media (min-width: 820px) { .fork { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.fork-c { background: var(--panel); border: 3px solid var(--line); border-top: 6px solid var(--gold); padding: 16px; display: grid; gap: 8px; align-content: start; justify-items: start; }
+.fork-next { border-top-color: var(--cream); } .fork-need { border-top-color: var(--orange); }
+.fork-k { font: 9px/1 var(--pixel); text-transform: uppercase; letter-spacing: .5px; padding: 4px 6px; background: var(--gold); color: var(--ink); }
+.fork-next .fork-k { background: var(--cream); } .fork-need .fork-k { background: var(--orange); }
+.fork-c h3 { margin: 0; font: 16px/1.2 var(--pixel); color: var(--cream); }
+.fork-c p { margin: 0; font-size: .92rem; }
+.fork-c .see-it { margin-left: 0; }
+/* proposals: filter by mechanism */
+.pfilter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.pf { font: 9px/1 var(--pixel); background: var(--panel); color: var(--mute); border: 2px solid var(--line); padding: 0 10px; min-height: 34px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.pf span { display: inline-grid; place-items: center; width: 16px; height: 16px; background: var(--line); color: var(--cream); }
+.pf:hover { border-color: var(--gold); color: var(--cream); }
+.pf.on { background: var(--gold); color: var(--ink); border-color: var(--gold); } .pf.on span { background: var(--ink); color: var(--gold); }
+.pp-ms { display: inline-flex; gap: 3px; }
+.pp-m { display: inline-grid; place-items: center; width: 16px; height: 16px; font: 9px/1 var(--pixel); background: var(--line); color: var(--cream); }
+.pp[hidden] { display: none !important; }
+.pf-empty { margin: 0 0 12px; color: var(--cream); font-size: .9rem; border-left: 4px solid var(--gold); padding-left: 12px; }
+.pcol[hidden] { display: none !important; }
