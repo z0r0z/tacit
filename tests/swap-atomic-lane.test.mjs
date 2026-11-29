@@ -320,6 +320,10 @@ console.log('a provider: the switch appears, and the lane opens');
   await page.waitForFunction(() => document.querySelector('#a-sent .ok'), null, { timeout: 9000 });
   ok((await page.$$('#a-sent .stp li.done')).length === 4 && /Done/.test(await text(page, '#a-sent .ok')) && !/If it stops/.test(await text(page, '#a-sent')), 'done: four steps, the swap marked as done, no refund line');
   ok(await page.$('#a-sent [data-dismiss]') !== null, 'a finished swap can be dismissed');
+  // the × is small to look at and large to hit: a finger 8 px off any edge of it still lands on it (the box itself is 12 x 14 px, under the 24 px least of WCAG 2.5.8)
+  await page.$eval('#a-sent [data-dismiss]', (b) => b.scrollIntoView({ block: 'center' }));
+  const reach = await page.$eval('#a-sent [data-dismiss]', (b) => { const r = b.getBoundingClientRect(), at = (x, y) => document.elementFromPoint(x, y) === b; return { left: at(r.left - 8, r.top + r.height / 2), right: at(r.right + 8, r.top + r.height / 2), top: at(r.left + r.width / 2, r.top - 8), bottom: at(r.left + r.width / 2, r.bottom + 8) }; });
+  ok(reach.left && reach.right && reach.top && reach.bottom, `the dismiss button can be hit from 8 px outside each edge (${JSON.stringify(reach)})`);
   // a second swap, which the provider then does not complete: its own lock is returned
   await type(page, '0.02');
   await page.waitForFunction(() => !document.querySelector('#a-go').disabled);
