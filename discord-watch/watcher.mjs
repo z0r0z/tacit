@@ -7,12 +7,13 @@
 // config:  { guildId, apiUrl, secret, botUserId (may be set later), modUserIds, modRoleIds, ignoreChannels (Set), newMemberDays, allowInvites (Set), retryDelayMs, apiTimeoutMs }
 // The report goes to POST {apiUrl}/mod/flag with the bearer secret; see README.md for the body.
 import { createHash } from 'node:crypto';
-import { evaluate, makeTracker } from './rules.mjs';
+import { evaluate, makeTracker, redactSecrets } from './rules.mjs';
 
 // anyone holding one of these is staff as far as the watcher goes: administrator, kick, ban, manage channels / server / messages / roles, moderate members
 const STAFF_MASK = 8n | 2n | 4n | 16n | 32n | 8192n | (1n << 28n) | (1n << 40n);
 const MODEL_LABELS = { scam: 'the model thinks this is a scam', manipulation: 'the model thinks this is market manipulation', fud: 'the model thinks this is FUD', harassment: 'the model thinks this is harassment' };
-const MAX_REMEMBERED = 5000, MAX_QUEUED = 10;
+const MAX_REMEMBERED = 5000, MAX_QUEUED = 10, MAX_PENDING = 100, MODEL_PER_AUTHOR = 3, MODEL_AUTHOR_WINDOW_MS = 10 * 60000, NOTE_EVERY_MS = 5 * 60000;
+const QUIET_SKIPS = new Set(['low confidence', 'busy', 'no model configured']);   // what the model client reports that is normal, not a problem worth a line in the log
 
 // Plain text for a report: control characters become spaces, whitespace collapses, lone halves of an emoji are repaired, and the cut is by CODE POINT so no emoji is ever split.
 export const cutSnippet = (content, max = 300) => {
@@ -28,8 +29,17 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   const lanes = new Map();                                              // author|reasons -> { tail: the last report queued for that person, depth: how many are waiting }
   const judgedText = new Map();                                         // message id -> fingerprint of the text the model was last asked about (an unchanged edit is not asked again)
   const fingerprint = (s) => createHash('sha256').update(String(s)).digest('base64').slice(0, 22);
-  let lastRefusal = 0;
+  const modelUse = new Map();                                           // author id -> times the model was asked about them recently (one member cannot use up the model's budget)
+  let pending = 0;                                                      // reports waiting for the API or being sent, in all
   const remember = (map, key, value) => { map.delete(key); map.set(key, value); while (map.size > MAX_REMEMBERED) map.delete(map.keys().next().value); };
+  // a line about a problem that keeps happening is written once in a while, not for every message
+  const noted = new Map();
+  const note = (key, line, every = NOTE_EVERY_MS) => { const t = now(); if (t - (noted.get(key) ?? -Infinity) < every) return; noted.set(key, t); while (noted.size > 50) noted.delete(noted.keys().next().value); try { log(line); } catch { /* the log itself failed */ } };
+  const modelBudgetLeft = (authorId, t) => {
+    const recent = (modelUse.get(authorId) || []).filter((x) => t - x < MODEL_AUTHOR_WINDOW_MS);
+    if (recent.length >= MODEL_PER_AUTHOR) { modelUse.set(authorId, recent); return false; }
+    recent.push(t); remember(modelUse, authorId, recent); return true;
+  };
 
   const isStaff = (m) => {
     if (cfg.modUserIds.includes(String(m.authorId)) || (m.memberRoleIds || []).some((r) => cfg.modRoleIds.includes(String(r)))) return true;
@@ -39,13 +49,15 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   // One person's reports for the same reasons go out one at a time. The API treats a second report about the same person and offence as part of the first notice (so Remove takes every
   // message down, and automatic removal sees each one), but it can only do that once the first notice exists: two sent together would each make their own. Dropping the later ones instead
   // would leave a spammer's second and third message standing. More than MAX_QUEUED waiting for one person is a flood the API would not keep either.
+  // (And at most MAX_PENDING reports wait or are being sent in all: with the API not answering, thousands of messages must not become thousands of requests.)
   async function inLane(key, work) {
     const lane = lanes.get(key) || { tail: Promise.resolve(), depth: 0 };
     if (lane.depth >= MAX_QUEUED) return { skipped: 'repeat' };
-    lane.depth++; lanes.set(key, lane);
+    if (pending >= MAX_PENDING) { note('pending', `too many reports are waiting for the API (${MAX_PENDING}): new ones are dropped until it answers`); return { skipped: 'busy' }; }
+    lane.depth++; pending++; lanes.set(key, lane);
     const run = lane.tail.then(work);
     lane.tail = run.catch(() => {});                                    // the next one goes whether or not this one failed
-    try { return await run; } finally { if (--lane.depth === 0 && lanes.get(key) === lane) lanes.delete(key); }
+    try { return await run; } finally { pending--; if (--lane.depth === 0 && lanes.get(key) === lane) lanes.delete(key); }
   }
 
   // one POST; a network error or a 5xx is tried once more, a 4xx never
@@ -77,20 +89,27 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
       const fp = fingerprint(m.content);
       if (judgedText.get(m.id) === fp) return { skipped: 'already judged' };
       remember(judgedText, m.id, fp);                                   // before the call, so an edit that arrives while the model is thinking is not asked twice
+      if (!modelBudgetLeft(String(m.authorId), t)) return { skipped: 'model budget' };
       const v = await judge(m.content, { messageId: m.id, channelName: name, joinedDays: joined });
-      if (v && v.label !== 'fine') {
-        const why = plain(v.reason, 80);
-        result = { action: 'flag', severity: v.label === 'scam' ? 'high' : 'normal', reasons: [{ id: `model-${v.label}`, label: `${MODEL_LABELS[v.label]}${why ? `: ${why}` : ''}`, source: 'model', confidence: Math.round(v.confidence * 100) / 100 }] };
+      if (v?.skipped && !QUIET_SKIPS.has(v.skipped)) note(`model:${v.skipped}`, `model tier: not judged (${plain(v.skipped, 30)})`);
+      if (v && v.label !== 'fine' && MODEL_LABELS[v.label]) {
+        // the model's own words are shown in the staff channel outside a code block: no dot, so nothing a stranger's message talked it into saying can turn into a link
+        const why = plain(v.reason, 80).replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+        result = { action: 'flag', severity: v.label === 'scam' ? 'high' : 'normal', reasons: [{ id: 'model', kind: v.label, label: `${MODEL_LABELS[v.label]}${why ? ` - ${why}` : ''}`.slice(0, 80).trim(), source: 'model', confidence: Math.round(v.confidence * 100) / 100 }] };
       } else result = { action: 'none', severity: 'normal', reasons: [] };
     }
     if (!result.reasons.length) return { skipped: 'nothing to report' };
 
     // the same message with the same reasons (an edit) is reported once; another message from the same person is a report of its own, and the API folds it into the first notice
-    const set = result.reasons.map((r) => r.id).sort().join(',');
+    const set = result.reasons.map((r) => (r.kind ? `${r.id}:${r.kind}` : r.id)).sort().join(',');
     if (reportedIds.get(m.id)?.has(set)) return { skipped: 'already reported' };
 
+    // A recovery phrase or a key never leaves this process: a posted one is sent as placeholders (the API only counts the words), and the words of one with a typo in it, which the rules did not
+    // take for a phrase, are masked as well. (The API keeps its own copy of this rule: it never copies a phrase into the log either.)
+    const posted = result.reasons.some((r) => r.id === 'seed-posted'), snippet = cutSnippet(redactSecrets(m.content));
     const body = { guild: m.guildId, channel: m.channelId, channelName: plain(name, 60), message: m.id, author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown' },
-      snippet: cutSnippet(m.content), action: result.action === 'delete' ? 'delete' : 'flag', severity: result.severity, reasons: result.reasons, joinedDays: joined == null ? null : Math.round(joined * 10) / 10 };
+      snippet: posted ? cutSnippet(m.content).split(/\s+/).filter(Boolean).map(() => 'x').join(' ') : snippet, action: result.action === 'delete' ? 'delete' : 'flag', severity: result.severity,
+      reasons: result.reasons.map(({ id, label, source, confidence }) => ({ id, label, source, ...(confidence != null ? { confidence } : {}) })), joinedDays: joined == null ? null : Math.round(joined * 10) / 10 };
     const ids = result.reasons.map((x) => x.id).join('+');
     return inLane(`${m.authorId}|${set}`, async () => {
       if (reportedIds.get(m.id)?.has(set)) return { skipped: 'already reported' };   // the same message, sent again while this one was waiting its turn
@@ -100,7 +119,9 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
         log(`reported rules=${ids} action=${body.action} severity=${body.severity} message=${m.id} channel=${m.channelId} author=${m.authorId} handled=${r.handled || 'ok'}`);
       } else {
         log(`report FAILED rules=${ids} message=${m.id} status=${r.status || 'no answer'}`);
-        if ((r.status === 401 || r.status === 503 || r.status === 400) && t - lastRefusal > 60000) { lastRefusal = t; log(r.status === 401 ? 'the API refused the secret: check MOD_WATCH_SECRET on both services' : r.status === 503 ? 'the API says the watcher is not enabled on its side (MOD_WATCH_SECRET unset there)' : 'the API refused the report as invalid: the two services may be on different versions'); }
+        const why = { 401: 'the API refused the secret: check MOD_WATCH_SECRET on both services', 503: 'the API says the watcher is not ready on its side: MOD_WATCH_SECRET unset there or shorter than 32 characters, or its mod-log channel not set',
+          400: 'the API refused the report as invalid: the two services may be on different versions', 429: 'the API is limiting reports (too many in a minute): some are being dropped' }[r.status];
+        if (why) note(`api:${r.status}`, why, 60000);
       }
       return { reported: r.ok, status: r.status, rules: result.reasons.map((x) => x.id), action: body.action };
     });
@@ -110,5 +131,7 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   async function handle(message) {
     try { return await inner(message); } catch (e) { try { log(`watch error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   }
-  return { handle, isStaff };
+  // resolves once every report that is waiting or being sent has been dealt with (the service waits for this, briefly, when it is stopped)
+  const drain = async () => { while (lanes.size) await Promise.allSettled([...lanes.values()].map((l) => l.tail)); };
+  return { handle, isStaff, drain };
 }

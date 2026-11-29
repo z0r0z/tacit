@@ -36,7 +36,7 @@ const CONFUSABLE = new Map([[0x430, 'a'], [0x441, 'c'], [0x435, 'e'], [0x456, 'i
 // What shows nothing: format characters (zero-width, soft hyphen, bidi controls), the combining grapheme joiner, the Hangul fillers, the Mongolian vowel separator, a variation selector.
 const INVISIBLE = new RegExp(`[\\p{Cf}${[0x34f, 0x115f, 0x1160, 0x180e, 0x3164, 0xffa0].map((c) => String.fromCodePoint(c)).join('')}${String.fromCodePoint(0xfe00)}-${String.fromCodePoint(0xfe0f)}]`, 'gu');
 // Compatibility forms folded to plain ones (full-width letters become ordinary letters), invisible characters gone, lower case, whitespace collapsed. Enough to read a link with.
-const plainText = (s) => String(s ?? '').normalize('NFKC').replace(INVISIBLE, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const plainText = (s) => String(s ?? '').normalize('NFKC').slice(0, MAX_TEXT).replace(INVISIBLE, '').toLowerCase().replace(/\s+/g, ' ').trim();
 // The same, and accents and marks gone, and look-alike letters from other alphabets read as the Latin ones. The word rules read this, so none of those tricks hides a word from them.
 // (Not for links: a look-alike host must stay different from the real one.)
 export const normalize = (s) => Array.from(plainText(s).normalize('NFD').replace(/\p{M}/gu, '')).map((c) => CONFUSABLE.get(c) ?? c).join('');
@@ -171,6 +171,22 @@ function seedPosted(text) {
 }
 
 // ---- the other rules -----------------------------------------------------------------------------------------------------------------------------------------
+// What must never leave this process or be shown to a person: the words of a recovery phrase and a private key. Six or more words in a row from the BIP39 list are masked (a phrase with a typo
+// in it gets past the rules, and would otherwise reach a log or the model), and so are the key formats above.
+export function redactSecrets(text) {
+  let s = String(text ?? '').slice(0, MAX_TEXT).normalize('NFKC').slice(0, MAX_TEXT).replace(INVISIBLE, '');
+  for (const re of KEY_FORMS) s = s.replace(new RegExp(re.source, `${re.flags}g`), '[key]');
+  s = s.replace(/((?:private|priv|secret)[\s_-]*key[^\n]{0,16}?)(?:0x)?[a-f0-9]{64}\b/gi, '$1[key]');
+  const words = [...s.matchAll(/[A-Za-z]+/g)];
+  let out = '', last = 0, i = 0;
+  while (i < words.length) {
+    let j = i;
+    while (j < words.length && WORDSET.has(words[j][0].toLowerCase()) && (j === i || /^[^A-Za-z]*$/.test(s.slice(words[j - 1].index + words[j - 1][0].length, words[j].index)))) j++;
+    if (j - i >= 6) { out += s.slice(last, words[i].index) + '[recovery phrase words]'; last = words[j - 1].index + words[j - 1][0].length; i = j; } else i = Math.max(j, i + 1);
+  }
+  return out + s.slice(last);
+}
+
 // ("contact support" alone is what a how-to says; it counts only when it points somewhere private: Telegram, WhatsApp, a DM)
 const DM_ME = /\b(?:dm me|dm us|pm me|inbox me|message me (?:privately|in private|on dm)|admin will dm|(?:support|admin|moderator|team)(?: team| agent)? (?:will|can) (?:dm|message) you|(?:dm|message) (?:the )?(?:support|admin)|contact (?:our |the )?(?:support|admin|team)\b[^.!?\n]{0,40}\b(?:on|via|through|at|in)\s+(?:telegram|whatsapp|signal|t\.me|wa\.me|dm|private))\b/;
 const NEVER_DM = /\b(?:never|won'?t|will not|do not|don'?t|nobody|no one|not)\b[^.!?\n]{0,25}\b(?:dm|message|contact|inbox|pm)\b/;
