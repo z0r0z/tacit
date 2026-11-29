@@ -502,6 +502,10 @@ export const CFG = {
   // a large one a good machine was still proving. 0 seconds a megabyte is the flat wait.
   btcStateBoardSecsPerMB: num('BTC_STATE_BOARD_SECS_PER_MB', 300),
   btcStateBoardMaxWaitSecs: num('BTC_STATE_BOARD_MAX_WAIT_SECS', 2 * 60 * 60),
+  // A batch no worker has claimed after this long goes to the network (a claimed one keeps the whole wait above). Community machines that prove btc-state claim
+  // within seconds when one is polling and prove a batch in 3 to 5 minutes; the one that sat unclaimed for 81 minutes (2026-11-29) cost the lane that long.
+  // 0 = no cutoff (the whole wait, claimed or not).
+  btcStateBoardUnclaimedSecs: num('BTC_STATE_BOARD_UNCLAIMED_SECS', 10 * 60),
   // The board's limit on a btc-state input (worker/src/prover-board.js maxStdinBytesByProgram). A batch over it is asked for again
   // with fewer blocks (lib/block-cap.js), unless someone waits on the attest; 0 sends it to the network as before.
   btcStateBoardMaxBytes: num('BTC_STATE_BOARD_MAX_BYTES', 16 * 1024 * 1024),
