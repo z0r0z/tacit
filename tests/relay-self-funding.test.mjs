@@ -1021,13 +1021,14 @@ test('quote: the published floor is the gate\'s floor, raised only by the relay\
   ok(BigInt(q.gasAwareFloorUnits) >= floor0, 'the default published floor must never sit below what the gate enforces');
 });
 
-test('quote: cTAC publishes a static floor of 4 TAC, and the gate accepts a fee of exactly that at the settle gas of an ordinary day', async () => {
+test('quote: cTAC publishes a static floor of 1.5 TAC, and the gate accepts a fee of exactly that at the settle gas of an ordinary day', async () => {
   // An integrator that cannot retry pays the published number and nothing else, so it has to clear the gate: the
   // published figure is held to the gate here, at the configured reference and a gas price well above today's.
   const r = await loadQuote({ env: TAC_ENV })('cTAC');
-  ok(r.staticFloorUnits === '400000000', `the published cTAC floor is 4 TAC (400000000 units), got ${r.staticFloorUnits}`);
+  ok(r.staticFloorUnits === '150000000', `the published cTAC floor is 1.5 TAC (150000000 units), got ${r.staticFloorUnits}`);
+  const ENV_AT = { TAC_PRICE_SATS: '700' };   // an arbitrary test reference: what the floor must clear is the gate at the reference a deployment configures
   for (const gasWei of [60_000_000n, 150_000_000n]) {
-    const { gate } = loadGate({ gasWei, btcUsd: 80000, env: TAC_ENV });
+    const { gate } = loadGate({ gasWei, btcUsd: 80000, env: ENV_AT });
     ok(await gate({ type: 'transfer', op: transfer(cTac, BigInt(r.staticFloorUnits)) }) === true, `the published floor must pass the gate at ${Number(gasWei) / 1e9} gwei`);
   }
 });

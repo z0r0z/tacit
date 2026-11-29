@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { oneLine, escapeMd, feedLines, buildMessages, post, main, WEBHOOK_RE, INVISIBLE, MAX_CHARS, MAX_MESSAGES } from '../tools/commit-feed.mjs';
+import { oneLine, escapeMd, feedLines, buildMessages, post, main, WEBHOOK_RE, INVISIBLE, MAX_CHARS, MAX_MESSAGES, SUPPRESS_EMBEDS, SUPPRESS_NOTIFICATIONS } from '../tools/commit-feed.mjs';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${detail !== undefined ? ` - ${JSON.stringify(detail)}` : ''}`); } };
@@ -59,7 +59,8 @@ ok('a commit with an empty message still gets a line', feedLines(push(['']))[0] 
 const res = (status, body, headers = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => { if (body === undefined) throw new Error('no body'); return body; }, headers: { get: (k) => headers[k.toLowerCase()] ?? null } });
 const fakeFetch = (answers) => { const calls = []; const f = async (url, init) => { calls.push({ url, init }); const a = answers[Math.min(calls.length - 1, answers.length - 1)]; if (a instanceof Error) throw a; return a; }; f.calls = calls; return f; };
 { const f = fakeFetch([res(204)]); await post(HOOK, 'hello', { fetchImpl: f, sleep: async () => {} }); const { url, init } = f.calls[0], body = JSON.parse(init.body);
-  ok('a post is one POST of JSON to the webhook address, with no mention allowed anywhere and link previews off', f.calls.length === 1 && url === HOOK && init.method === 'POST' && init.headers['content-type'] === 'application/json' && body.content === 'hello' && Array.isArray(body.allowed_mentions?.parse) && body.allowed_mentions.parse.length === 0 && body.flags === 4, body); }
+  ok('a post is one POST of JSON to the webhook address, with no mention allowed anywhere, link previews off and no notification (silent)', f.calls.length === 1 && url === HOOK && init.method === 'POST' && init.headers['content-type'] === 'application/json' && body.content === 'hello' && Array.isArray(body.allowed_mentions?.parse) && body.allowed_mentions.parse.length === 0 && body.flags === 4100 && (body.flags & 4) === 4 && (body.flags & 4096) === 4096, body); }
+ok('the two flags are Discord\'s own: SUPPRESS_EMBEDS is 1 << 2 and SUPPRESS_NOTIFICATIONS is 1 << 12', SUPPRESS_EMBEDS === 1 << 2 && SUPPRESS_NOTIFICATIONS === 1 << 12);
 { const sleeps = [], f = fakeFetch([res(429, { retry_after: 1.5 }), res(204)]); await post(HOOK, 'x', { fetchImpl: f, sleep: async (ms) => { sleeps.push(ms); } });
   ok('a 429 is waited out for as long as Discord says, then tried again', f.calls.length === 2 && sleeps.join() === '1500', sleeps);
   const s2 = [], f2 = fakeFetch([res(429, { retry_after: 60 }), res(204)]); await post(HOOK, 'x', { fetchImpl: f2, sleep: async (ms) => { s2.push(ms); } });

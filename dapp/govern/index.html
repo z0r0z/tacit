@@ -218,6 +218,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .src small.ok { color: var(--ok); } .src small.err { color: var(--err); }
 .src .tier { width: auto; min-height: 38px; padding: 6px 36px 6px 12px; font-size: 12.5px; background-position: right 12px center; flex: none; }
 .src .linkbtn { flex: none; font-size: 12.5px; }
+/* on a phone the tier menu would squeeze the text into a thin column: it drops to its own line under the text, in line with it */
+@media (max-width: 560px) { .src { flex-wrap: wrap; } .src .tier { flex: 1 1 calc(100% - 28px); margin-left: 28px; } }
 .seg.two-way { grid-template-columns: 1fr 1fr; }
 /* the form */
 .form { display: grid; gap: 20px; }

@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=4251020f"></script>
+<script src="/front-route.js?cb=226fade7"></script>
 <script type="module" src="/px-strip.js?cb=bbada019" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=a68c715e" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=5a85b4f4">
+<link rel="modulepreload" href="/front/main.js?cb=37e53543">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -1449,7 +1449,7 @@ html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
 .tcd-steps li.done .n { background: var(--ok); border-color: var(--ok); color: var(--card); }
 .tcd-steps li.done > span:nth-child(2) { color: var(--mute); }
 .tcd-steps .act { margin-left: auto; }
-.tcd-linkin { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 0; }
+.tcd-linkin { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 14px 20px; margin: 18px 0 0; }
 /* an address's mark */
 .idm { flex: none; display: block; border-radius: 9px; }
 .idm.sk { width: 44px; height: 44px; }
@@ -1569,8 +1569,12 @@ html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
 @media (prefers-reduced-motion: reduce) { .treq-flow .bar::after { animation: none; } .treq-flow .bar i { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .tick circle, .tick path { animation: none; stroke-dashoffset: 0; } .treq-in, .treq-paid, .treq-qr { animation: none; } .tco-tl li.now::before, .treq-st .dot { animation: none; } }
 @media (max-width: 480px) { .tco { padding: 20px 16px 18px; } .treq-in { margin-top: 8px; padding: 26px 16px 18px; } }
-.tcd-linkin input { min-width: 0; padding: 9px 10px; font: inherit; font-size: 16px; color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); }
-@media (max-width: 480px) { .tcd-linkin { grid-template-columns: 1fr; } }
+/* the optional fields: a small label over a hairline like the amount's, so a placeholder never has to explain itself or fit a long line */
+.tcd-opt { display: grid; gap: 2px; min-width: 0; }
+.tcd-opt > span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--mute); }
+.tcd-opt small { font-size: 11px; opacity: .8; }
+.tcd-linkin input { min-width: 0; padding: 8px 0; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair-2); border-radius: 0; text-overflow: ellipsis; }
+.tcd-linkin input:focus-visible { outline: none; border-bottom-color: var(--ink); box-shadow: 0 1px 0 var(--ink); }
 .tcd-nudge { margin: 14px 0 0; padding: 10px 12px; font-size: 13px; background: var(--field); border-left: 2px solid var(--orange); text-wrap: pretty; }
 .tcd-tabs, .tcd .tp > .seg.sub:first-child { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; margin: 18px 0 0; padding: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: none; }
 .tcd-tabs button, .tcd .tp > .seg.sub:first-child button { min-height: 44px; padding: 8px 4px; font: inherit; font-size: 13px; color: var(--mute); background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: pointer; }
@@ -3070,6 +3074,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=5a85b4f4"></script>
+<script type="module" src="/front/main.js?cb=37e53543"></script>
 </body>
 </html>
