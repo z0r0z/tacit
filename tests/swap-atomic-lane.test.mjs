@@ -746,6 +746,19 @@ console.log('a swap that stopped before anything moved is shown quietly');
   await page.close();
 }
 
+console.log('a flow of the card (Shield) leaves the Bitcoin and Ethereum lane');
+{
+  const { page } = await fresh({ ads: [ad()] });
+  await open(page);
+  ok(await page.evaluate(() => window.__card.atomic === true) && await page.isVisible('#atomic'), 'the lane is open');
+  await page.evaluate(() => window.__card.setFlow('shield'));
+  await page.waitForFunction(() => window.__card.atomic === false, null, { timeout: 8000 });
+  ok(!(await page.isVisible('#atomic')) && (await page.evaluate(() => window.__card.flow)) === 'shield', 'entering Shield leaves the lane: the card shows the Shield form, not the swap of BTC for ETH under the Shield caption');
+  await page.evaluate(() => window.__card.setFlow(null));
+  ok(!(await page.isVisible('#atomic')), 'leaving Shield does not bring a stale lane back');
+  await page.close();
+}
+
 await b.close();
 server.close();
 console.log(`\n${n} checks passed${fails ? `, ${fails} FAILED` : ''}`);

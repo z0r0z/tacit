@@ -2912,6 +2912,10 @@ function setFlow(f) {
   if (f === FLOW) return;
   setFlowNow(f);
   if (!f) return;
+  // A flow (Shield, Withdraw) is the card's own pair of places, not a lane: entering one leaves the lane it was on. (The Shield tab kept showing the swap of BTC for ETH, with its own
+  // caption above it, when it was chosen from the lane.)
+  if (S.atomic) setAtomic(false);
+  if (S.btc) setBtc(false);
   if ((f === 'shield' && atOf('pay') !== 'wallet') || !flowFit()) { load(new URLSearchParams(FLOW_PAIR[f])); return; }
   S.amt = fitAmt(S.amt);
   S.q = null; S.mq = null; changed(); paint(); requote(true);
