@@ -29230,6 +29230,19 @@ function _getGovernance() {
     CANONICAL_TAC_ASSET_ID_HEX,
     evmPool: _evmPool,
     confidentialPoolAddrFor: (net) => (_CONFIDENTIAL_DEPLOYMENTS?.[net]?.pool || null),
+    // TAC held on the Tacit chain votes through a Halo2 spend proof that is never landed (worker/src/gov-chain.js). The verifier is the host's:
+    // plain Node (server/index.mjs) sets env.chainSpendVerify; without it the lane stays off.
+    chainLane: {
+      blocks: TACIT_BLOCKS, from: TACIT_BLOCKS_FROM, landedTopic: T_TACIT_LANDED,
+      rpc: async (env, method, params) => {
+        let last = null;
+        for (const rpc of ETH_LOG_NODES.slice(0, 3)) { try { return await _ethRpcOrThrow(rpc, method, params); } catch (e) { last = e; } }
+        throw last || new Error('no Ethereum node answered');
+      },
+      ethCallAt: _ethCallAt, ethCall: _ethCall,
+      verify: async (env, args) => (typeof env.chainSpendVerify === 'function' ? env.chainSpendVerify(args) : null),
+      verifyReady: (env) => typeof env.chainSpendVerify === 'function',
+    },
   });
   return _governance;
 }
@@ -32705,6 +32718,8 @@ export default {
       for (const net of cronNetworks(env)) await autoSweepStrandedBurns(env, net, { tickIdx: idx }).catch((e) => _logCronError(env, 'burnAutoSweep', net, e));
     })());
     ctx.waitUntil(poolSnapshotTick(env).catch((e) => _logCronError(env, 'poolSnapshot', 'mainnet', e)));
+    // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
+    ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.
     ctx.waitUntil(farmActivityTick(env).catch((e) => _logCronError(env, 'farmActivity', 'mainnet', e)));
     // The Tacit transaction archive catches itself up (tacArchiveCatchUp), on a waitUntil of its own so it never delays a stage below and never throws into the tick.

@@ -6275,11 +6275,117 @@
       gate();
       status.textContent = "Demo done: every owner move accepted; every theft, re-key, forgery and replay bounced. Mallory\u2019s late commitment was recorded and ignored. Click any block to inspect it.";
     }
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      reset();
+    };
     $("zc-demo").addEventListener("click", () => {
+      if (!started) start();
       if (!busy) demo();
     });
     $("zc-reset").addEventListener("click", () => reset());
-    setTimeout(reset, 50);
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver((es) => {
+        if (es.some((e) => e.isIntersecting)) {
+          io.disconnect();
+          start();
+        }
+      }, { rootMargin: "600px 0px" });
+      io.observe(root);
+    }
+    setTimeout(start, 1500);
     void selected;
   }
+
+  // site-src/page-ui.js
+  var calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function reveal(id2) {
+    const el = id2 && document.getElementById(id2);
+    if (!el) return null;
+    let opened = false;
+    const open = (d) => {
+      if (!d.open) {
+        d.open = true;
+        opened = true;
+      }
+    };
+    for (let d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) open(d);
+    if (el.tagName === "DETAILS") open(el);
+    return opened ? el : null;
+  }
+  var fromHash = () => {
+    try {
+      reveal(decodeURIComponent(location.hash.slice(1)));
+    } catch {
+    }
+  };
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const el = reveal(a.getAttribute("href").slice(1));
+    if (!el) return;
+    e.preventDefault();
+    try {
+      history.pushState(null, "", a.getAttribute("href"));
+    } catch {
+    }
+    setTimeout(() => el.scrollIntoView({ behavior: calm() ? "auto" : "smooth", block: "start" }), calm() ? 0 : 280);
+  });
+  var jump = document.getElementById("jump");
+  if (jump) {
+    jump.addEventListener("click", (e) => {
+      if (e.target.closest("a")) jump.open = false;
+    });
+    document.addEventListener("click", (e) => {
+      if (jump.open && !jump.contains(e.target)) jump.open = false;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && jump.open) {
+        jump.open = false;
+        jump.querySelector("summary").focus();
+      }
+    });
+  }
+  var props = document.querySelector(".props");
+  if (props) {
+    const pfs = [...props.querySelectorAll(".pf")];
+    const items = [...props.querySelectorAll(".pp")];
+    const more = document.getElementById("pmore");
+    const empty = props.querySelector(".pf-empty");
+    const setShort = (short3) => {
+      props.classList.toggle("is-short", short3);
+      if (more) {
+        more.setAttribute("aria-expanded", String(!short3));
+        more.textContent = short3 ? more.dataset.all : "Show the headline proposals";
+      }
+    };
+    pfs.forEach((b) => b.addEventListener("click", () => {
+      const f = b.dataset.f;
+      props.dataset.f = f;
+      pfs.forEach((x) => {
+        const on = x === b;
+        x.classList.toggle("on", on);
+        x.setAttribute("aria-pressed", String(on));
+      });
+      items.forEach((li) => {
+        li.hidden = f !== "0" && !(li.dataset.m || "").split(" ").includes(f);
+      });
+      if (empty) empty.hidden = items.some((li) => !li.hidden);
+      props.querySelectorAll(".pcol").forEach((c) => {
+        c.hidden = f !== "0" && ![...c.querySelectorAll(".pp")].some((li) => !li.hidden);
+      });
+      if (more) more.hidden = f !== "0";
+    }));
+    if (more) more.addEventListener("click", () => {
+      const short3 = !props.classList.contains("is-short");
+      setShort(short3);
+      if (short3) props.scrollIntoView({ block: "nearest" });
+    });
+  }
+  var people = document.getElementById("rc-people");
+  if (people && window.matchMedia("(min-width: 900px)").matches) people.open = true;
 })();

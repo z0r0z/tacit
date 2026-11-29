@@ -3504,7 +3504,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     for (const [min, bps] of HOLDER_FEE_TIERS) if (whole >= min) return bps;
     return RELAY_FEE_BPS;
   }
-  const CTAC_FEE_FLOOR_UNDERLYING = 2000000000000000000n;
+  const CTAC_FEE_FLOOR_UNDERLYING = 750000000000000000n;
   const RELAY_FEE_ASSETS = {
     cETH:  { usd: 'eth',    minUnderlying: 100000000000000n },
     cUSDC: { usd: 'stable', minUnderlying: 300000n },

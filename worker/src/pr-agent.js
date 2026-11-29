@@ -55,6 +55,12 @@ async function underCap(env, now = new Date()) {
   if (n >= cap) return false;
   await env.REGISTRY_KV.put(key, String(n + 1), { expirationTtl: 3 * 86400 }); return true;
 }
+// A request that could not be started (GitHub refused, no token, unreachable) gives its place in the day's count back: the cap counts runs that started, not attempts. (The code agent's own
+// autonomous pass found this: the count is taken before the dispatch is tried, so a dispatch that kept failing used up the day's requests one by one.)
+async function refundCap(env, now = new Date()) {
+  const key = `pra:cap:${today(now)}`, n = Number(await env.REGISTRY_KV.get(key)) || 0;
+  if (n > 0) await env.REGISTRY_KV.put(key, String(n - 1), { expirationTtl: 3 * 86400 });
+}
 
 // Starts the runner: one workflow_dispatch with the task as one input. Resolves { ok } or { ok: false, status | error }.
 export async function dispatchTask(env, task, fetchImpl = fetch) {
@@ -82,7 +88,7 @@ export async function improveCommand(env, interaction, fetchImpl = fetch) {
   if (!(await underCap(env))) return reply('Today\'s limit for requests has been used. Try again tomorrow.');
   const task = { id: `r-${rid()}`, kind: 'request', text, source: { via: 'discord', ref: ref.slice(0, 60) } };
   const r = await dispatchTask(env, task, fetchImpl);
-  if (!r.ok) return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`);
+  if (!r.ok) { await refundCap(env); return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`); }
   return reply(`Queued as \`${task.id}\`. tacit-bot will try it and post the result in the review channel: a draft PR to read, or a note on what it found. Nothing is merged without a person.`);
 }
 
@@ -94,7 +100,7 @@ export async function reviewCommand(env, interaction, fetchImpl = fetch) {
   if (!(await underCap(env))) return reply('Today\'s limit for requests has been used. Try again tomorrow.');
   const task = { id: `v-${rid()}`, kind: 'review', target, source: { via: 'discord', ref: `${interaction.channel_id}:${interaction.id || ''}`.slice(0, 60) } };
   const r = await dispatchTask(env, task, fetchImpl);
-  if (!r.ok) return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`);
+  if (!r.ok) { await refundCap(env); return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`); }
   return reply(`Queued as \`${task.id}\`: a review of ${targetLabel(target)}. tacit-bot will post what it finds in the review channel. It only reads: nothing is changed.`);
 }
 
@@ -115,7 +121,7 @@ export async function fixButton(env, interaction, fetchImpl = fetch) {
     : { file: cleanText(rec.file, 160), line: Number(rec.line) || 0, claim: cleanText([rec.claim, rec.evidence].filter(Boolean).join(' '), 900) };
   const task = { id: k ? `f-${m[1]}-${k}` : `f-${m[1]}`, kind: 'finding', finding, source: { via: 'review finding', ref: k ? `${m[1]}:${k}` : m[1] } };
   const r = await dispatchTask(env, task, fetchImpl);
-  if (!r.ok) return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`);
+  if (!r.ok) { await refundCap(env); return reply(`I could not start it (${r.status ? `GitHub answered ${r.status}` : r.error}).`); }
   const who2 = String(who.user.id || '').slice(0, 20);
   if (k) rec.fixes = { ...(rec.fixes || {}), [k]: task.id }; else { rec.fix_id = task.id; rec.fix_by = who2; rec.fix_at = Date.now(); }
   await env.REGISTRY_KV.put(key, JSON.stringify(rec), { expirationTtl: KEEP_SECONDS });
