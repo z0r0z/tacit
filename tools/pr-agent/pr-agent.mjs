@@ -145,17 +145,18 @@ async function main() {
     writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
     const d = decideReview(agent);
     Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? d.note : ''), title: `${prep.label}: ${agent.findings.length} finding${agent.findings.length === 1 ? '' : 's'}`, target: task.target, label: prep.label, findings: agent.findings,
-      files: prep.files, turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, node: agent.node, wallMs: agent.wallMs, passes: agent.passes, skippedPasses: agent.skippedPasses });
+      files: prep.files, turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs, passes: agent.passes, skippedPasses: agent.skippedPasses, ...(agent.error ? { error: agent.error } : {}) });
     say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${agent.findings.length} findings`);
     return finishUp();
   }
   const agent = await runAgent({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
   writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
-  const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), requireFailBefore: !has('--allow-weak-test') }, say });
+  const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say });
   if (check.patch) writeFileSync(join(out, 'patch.diff'), check.patch);
   const d = decide(agent, check);
   Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
-    turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, node: agent.node, wallMs: agent.wallMs });
+    turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs,
+    ...(agent.error ? { error: agent.error } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
   say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${result.summary.slice(0, 100)}`);
   await finishUp();
 }
