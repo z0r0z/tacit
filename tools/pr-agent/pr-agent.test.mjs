@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
 import { decide, recentFiles, validTarget, decideReview } from './pr-agent.mjs';
+import { checkPatch } from './gates.mjs';
 import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
@@ -45,7 +46,7 @@ const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) 
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
     if (step.text !== undefined) return json({ choices: [{ message: { role: 'assistant', content: step.text } }], usage: { prompt_tokens: 500, completion_tokens: 20 }, swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4' } });
-    return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
+    return json({ choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${requests.length}`, type: 'function', function: { name: step.name, arguments: step.raw !== undefined ? step.raw : JSON.stringify(step.args) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 40 },
       swarm: { tier: 'big', model: 'qwen3.6-35b-a3b-q4', miner: '0x' + 'ab'.repeat(20) } }); }
   json({ error: 'nope' }, 404); }); }).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
@@ -68,7 +69,7 @@ try {
   { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('run_test', { file: 'tests/add-new.test.mjs' }), call('finish', { summary: 'add returns the sum of its arguments' })];
     const r = await cli(root, req(), ['--dry-run', '--deliver', 'both']);
     check('a good fix with a test that fails before and passes after becomes a PR', r.result?.status === 'pr' && r.result.gates.every((g) => g.ok), JSON.stringify(r.result?.gates));
-    check('every gate is named and passed', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests pass', 'related tests still pass', 'new tests fail without the fix', 'build'].every((n) => gate(r, n)?.ok));
+    check('every gate is named and passed', ['has a change', 'stays out of protected files', 'small', 'parses', 'new tests are named so that CI runs them', 'new tests pass', 'related tests still pass', 'new tests fail without the fix', 'build'].every((n) => gate(r, n)?.ok));
     check('the patch holds the fix and the new test', /a \+ b/.test(readFileSync(path.join(r.out, 'patch.diff'), 'utf8')) && r.result.files.includes('tests/add-new.test.mjs') && r.result.files.includes('src/add.mjs'));
     check('the related existing test was found and run', /^1 run/.test(gate(r, 'related tests still pass').note), gate(r, 'related tests still pass').note);
     check('the result says which model and size of node answered', r.result.node?.model === 'qwen3.6-35b-a3b-q4' && r.result.node?.tier === 'big');
@@ -192,9 +193,41 @@ try {
     const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' });
     check('a 500 "Failed to parse tool call arguments" is retried and the run still ends as a PR', r.result?.status === 'pr' && r.result.finish === 'finish', JSON.stringify({ s: r.result?.status, f: r.result?.finish, note: r.result?.note }));
     check('the retry used a different seed from the one that failed (the same one would fail the same way)', badSeeds.length === 1 && goodSeeds[0] !== badSeeds[0], `failed seed ${badSeeds[0]}, retried with ${goodSeeds[0]}`); }
-  { const root = mkRepo(); okCalls = 0; badJson = 50; script = [];   // it never writes valid JSON: three more draws, then an error in plain words
+  { const root = mkRepo(); okCalls = 0; badJson = 50; script = [];   // it never writes valid JSON: three more draws, then (up to three times) a message that the call was too long, then an error in plain words
     const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); badJson = 0;
-    check('a model that never writes valid tool-call JSON ends the run as an error after three more tries, not forever', r.result?.status === 'error' && /parse tool call/i.test(r.result.summary || ''), r.result?.summary?.slice(0, 80)); }
+    check('a model that never writes valid tool-call JSON still ends the run as an error, after being told three times that its call was too long: not forever', r.result?.status === 'error' && r.result.finish === 'error' && r.result.cutOff === 3 && /parse tool call/i.test(r.result.summary || ''), JSON.stringify({ s: r.result?.status, cutOff: r.result?.cutOff, sum: r.result?.summary?.slice(0, 60) }));
+    check('and the reason it stopped is kept in the result, not thrown away', /parse tool call/i.test(r.result?.error || ''), r.result?.error); }
+  // a call too long for one turn: the endpoint cannot read it (four draws, all cut off). The run used to die there with every turn so far lost; now the model is told, and goes on
+  { const root = mkRepo(); okCalls = 0; failAfter = Infinity; flaky = 0; badJson = 4; requests.length = 0;
+    script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const told = requests[0]?.body.messages.at(-1);
+    check('a call the endpoint could not read after every draw does not end the run: it is told to make smaller calls, and the run goes on to a PR', r.result?.status === 'pr' && r.result.finish === 'finish' && r.result.cutOff === 1, JSON.stringify({ s: r.result?.status, f: r.result?.finish, cutOff: r.result?.cutOff }));
+    check('what it is told says the call was cut off, and how to write the long thing in pieces', told?.role === 'user' && /too long and was cut off/.test(told.content) && /under about 40 lines/.test(told.content) && /first check/.test(told.content), told?.content?.slice(0, 80)); }
+  // the other way a cut-off call arrives: the endpoint hands over arguments that stop mid-string. The engine's own parse fails; the model was shown a bare "Unterminated string" and wrote the same call again
+  { const root = mkRepo(); okCalls = 0; badJson = 0; requests.length = 0;
+    script = [{ name: 'replace', raw: '{"path":"src/add.mjs","old":"a - b","new":"a + b' }, ...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run']); const toolMsg = requests[1]?.body.messages.at(-1);
+    check('a tool call whose arguments stop mid-string is answered with what happened and what to do, is counted, and the run still ends as a PR', r.result?.status === 'pr' && r.result.badCalls === 1 && toolMsg?.role === 'tool' && /cut off by the length limit/.test(toolMsg.content) && /smaller pieces/.test(toolMsg.content), JSON.stringify({ s: r.result?.status, bad: r.result?.badCalls, msg: toolMsg?.content?.slice(0, 120) })); }
+  // tests have their own size budget: a test that proves a one-line fix is often longer than the fix
+  { const lines = (n) => Array.from({ length: n }, (_, i) => `// check ${i}`).join('\n') + '\n';
+    { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE + lines(200) }), call('finish', { summary: 'add returns the sum' })];
+      const r = await cli(root, req(), ['--dry-run']);
+      check('a 200-line test beside a one-line fix is not "too big": the code and the tests are counted apart', r.result?.status === 'pr' && gate(r, 'small')?.ok === true && /tests: 1 file\(s\), 203 lines/.test(gate(r, 'small').note) && /2 changed lines/.test(gate(r, 'small').note), gate(r, 'small')?.note); }
+    { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE + lines(400) }), call('finish', { summary: 'add returns the sum' })];
+      const r = await cli(root, req(), ['--dry-run']);
+      check('but a 400-line test is still too big, and the gate says which budget it broke', r.result?.status === 'suggestion' && gate(r, 'small')?.ok === false && /tests: 1 file\(s\), 403 lines \(limits 3 \/ 300\)/.test(gate(r, 'small').note), gate(r, 'small')?.note); } }
+  // a new test must be named so that CI runs it: create_file refuses any other name, and the gate stops one that got in some other way
+  { const root = mkRepo(); script = [call('create_file', { path: 'tests/add-new.js', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'x' })];
+    const r = await cli(root, req(), ['--dry-run']); const tr = JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+    check('create_file refuses a test name CI would never run, and says what to name it', /named like tests\/<topic>\.test\.mjs/.test(tr[0] || '') && !existsSync(path.join(root, 'tests/add-new.js')), tr[0]?.slice(0, 120)); }
+  { const root = mkRepo(); W(root, 'tests/orphan.js', NEWTEST_FAILS_BEFORE); W(root, 'src/add.mjs', 'export const add = (a, b) => a + b;\n');
+    const g = checkPatch({ repo: root, noweb: undefined, limits: {} }).gates.find((x) => x.gate === 'new tests are named so that CI runs them');
+    check('and the gate stops a new test file named some other way: it passes here and would never run in CI', g?.ok === false && /would never run in CI/.test(g.note), g?.note);
+    const root2 = mkRepo(); W(root2, 'tests/fine.test.mjs', NEWTEST_FAILS_BEFORE); W(root2, 'src/add.mjs', 'export const add = (a, b) => a + b;\n');
+    const g2 = checkPatch({ repo: root2, noweb: undefined, limits: {} }).gates.find((x) => x.gate === 'new tests are named so that CI runs them');
+    check('while one named *.test.mjs is fine', g2?.ok === true && /named \*\.test\.mjs/.test(g2.note), g2?.note); }
+  check('the prompt tells the model to keep calls small, to name the test so CI runs it, to keep it short and reuse an existing test\'s helpers, and to read the return shape first',
+    /Keep every tool call small/.test(SYSTEM) && /tests\/<topic>\.test\.mjs so that CI runs it/.test(SYSTEM) && /about 60 lines/.test(SYSTEM) && /reusing the way it builds its fake inputs/.test(SYSTEM) && /exactly what shape it returns/.test(SYSTEM));
   check('the prompt says what a real test must do: import the real code, not copy its logic', /import the real module and call the real code/.test(SYSTEM));
   check('it asks for a test on every behavior change, an extracted function when the code cannot be imported, the awkward inputs, and an honest SUGGEST when no real test is possible',
     /Every change to behavior needs a test/.test(SYSTEM) && /move just that logic into a small exported function/.test(SYSTEM) && /not a number, negative, very large/.test(SYSTEM) && /call finish with "SUGGEST: "/.test(SYSTEM));

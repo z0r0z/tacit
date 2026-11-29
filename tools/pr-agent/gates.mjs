@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { NO_WRITE, NO_READ, isTestPath, makeHands, scrubbedEnv } from './engine.mjs';
 
-export const DEFAULTS = { maxFiles: 5, maxLines: 150, maxRelated: 6, requireFailBefore: true };
+export const DEFAULTS = { maxFiles: 5, maxLines: 150, maxTestFiles: 3, maxTestLines: 300, maxRelated: 6, requireFailBefore: true };
 const isRunnableTest = (p) => isTestPath(p) && /\.m?js$/.test(p) && !/(^|\/)(lib|fixtures?|helpers?|data)\//.test(p) && !/(^|\/)_/.test(p.split('/').pop());
 
 // Syntax of one changed file as the code that runs it reads it: dapp/*.js are browser ES modules, which `node --check` on a .js file would read as CommonJS, so it is checked as .mjs.
@@ -30,11 +30,19 @@ export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () =
   if (!add('has a change', snap.names.length > 0, snap.names.length ? `${snap.names.length} file(s)` : 'nothing was edited')) return { ok: false, gates, patch: '', files: [], lines: 0, weakTest: false };
   const refuse = snap.names.filter((p) => NO_WRITE.test(p) || NO_READ.test(p));
   const ok1 = add('stays out of protected files', !refuse.length && !snap.binary.length, refuse.length ? `touches ${refuse.slice(0, 3).join(', ')}` : snap.binary.length ? `binary change: ${snap.binary[0]}` : '');
-  const ok2 = add('small', snap.names.length <= L.maxFiles && snap.lines <= L.maxLines, `${snap.names.length} file(s), ${snap.lines} changed lines (limits ${L.maxFiles} / ${L.maxLines})`);
+  // Tests are counted apart from the code they test: a test that proves a three-line fix is often longer than the fix (a run that found a real bug was stopped here because its 173-line
+  // test and 18-line fix came to 191), and a test is the cheapest thing for a person to read.
+  const changed = snap.rows.map((r) => ({ path: r[2], lines: (Number(r[0]) || 0) + (Number(r[1]) || 0) })), prodRows = changed.filter((c) => !isTestPath(c.path)), testRows = changed.filter((c) => isTestPath(c.path));
+  const prodLines = prodRows.reduce((n, c) => n + c.lines, 0), testLines = testRows.reduce((n, c) => n + c.lines, 0);
+  const ok2 = add('small', prodRows.length <= L.maxFiles && prodLines <= L.maxLines && testRows.length <= L.maxTestFiles && testLines <= L.maxTestLines,
+    `${prodRows.length} file(s), ${prodLines} changed lines (limits ${L.maxFiles} / ${L.maxLines}); tests: ${testRows.length} file(s), ${testLines} lines (limits ${L.maxTestFiles} / ${L.maxTestLines})`);
   const code = snap.names.filter((p) => /\.(m?js|cjs)$/.test(p) && existsSync(join(repo, p)));
   const bad = code.map((p) => [p, syntaxOf(repo, p)]).filter(([, r]) => !r.ok);
   const ok3 = add('parses', !bad.length, bad.length ? `${bad[0][0]}: ${bad[0][1].note}` : `${code.length} file(s) checked`);
-  const base = { ok: ok1 && ok2 && ok3, weakTest: false };
+  // a NEW test file must be named so that CI runs it (*.test.mjs): one named anything else passes the gates here and then never runs again
+  const addedNames = git('diff', '--cached', '--name-only', '--diff-filter=A').stdout.split('\n').filter(Boolean), orphans = addedNames.filter((p) => isRunnableTest(p) && !/\.test\.mjs$/.test(p));
+  const ok4 = add('new tests are named so that CI runs them', !orphans.length, orphans.length ? `${orphans[0]} would never run in CI: name it <topic>.test.mjs` : addedNames.some(isRunnableTest) ? 'named *.test.mjs' : 'no new test file');
+  const base = { ok: ok1 && ok2 && ok3 && ok4, weakTest: false };
   if (!base.ok) { for (const g of ['new tests pass', 'new tests fail without the fix', 'related tests still pass', 'build']) add(g, false, 'skipped: an earlier gate failed'); return { ...base, gates, patch: snap.patch, files: snap.names, lines: snap.lines }; }
 
   const newTests = snap.names.filter((p) => isRunnableTest(p) && existsSync(join(repo, p)));
