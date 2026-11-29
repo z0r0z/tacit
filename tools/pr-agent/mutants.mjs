@@ -91,7 +91,8 @@ export function changedLines(repo, file, days = 3) {
 }
 // the existing tests that mention the file (the same search the gates use for "related tests"), those named after it first, at most four: they decide whether a planted bug is noticed
 export function relatedTests(repo, file, max = 4) {
-  const r = spawnSync('git', ['-C', repo, 'grep', '-l', '-F', '-e', basename(file), '--', 'tests', 'worker-relay/tests', 'helpdesk/*.test.mjs', ':(exclude)tests/lib'], { encoding: 'utf8', maxBuffer: 16 << 20 });
+  const esc = basename(file).replace(/[.[\]\\^$*+?(){}|]/g, '\\$&');   // the file's name as a path token: "support.js" is not the tail of "zombi-support.js"
+  const r = spawnSync('git', ['-C', repo, 'grep', '-l', '-E', '-e', `(^|[^[:alnum:]_.-])${esc}([^[:alnum:]_]|$)`, '--', 'tests', 'worker-relay/tests', 'helpdesk/*.test.mjs', ':(exclude)tests/lib'], { encoding: 'utf8', maxBuffer: 16 << 20 });
   const stem = basename(file).replace(/\.[^.]+$/, '');
   return (r.stdout || '').split('\n').filter((t) => t && t !== file && isRunnableTest(t)).sort((a, b) => Number(basename(b).includes(stem)) - Number(basename(a).includes(stem)) || a.localeCompare(b)).slice(0, max);
 }
@@ -100,7 +101,7 @@ export function relatedTests(repo, file, max = 4) {
 // the second is where the first real run lost its way (a 15,000-line page script, a function that cannot be imported).
 export function importsFile(repo, file, tests) {
   const base = basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`(?:from\\s*|import\\s*\\(\\s*|require\\s*\\(\\s*|import\\s+)['"][^'"]*${base}['"]`);
+  const re = new RegExp(`(?:from\\s*|import\\s*\\(\\s*|require\\s*\\(\\s*|import\\s+)['"](?:[^'"]*\\/)?${base}['"]`);
   return tests.some((t) => { try { return re.test(readFileSync(join(repo, t), 'utf8')); } catch { return false; } });
 }
 
@@ -117,8 +118,11 @@ export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile 
     if (tried >= maxMutants || Date.now() - t0 > wallMs) break;
     const abs = join(repo, file); if (!existsSync(abs)) continue;
     const orig = readFileSync(abs, 'utf8'), lines = orig.split('\n'), masked = maskCode(orig).split('\n');
-    const changed = changedLines(repo, file, days).filter((n) => n >= 1 && n <= lines.length);
-    if (!changed.length) { notes.push(`${file}: no line changed in the last ${days} days`); continue; }
+    const longShare = lines.filter((l) => l.length > 300).length / Math.max(1, lines.length);
+    if (longShare > 0.1) { notes.push(`${file}: looks generated or minified (${Math.round(longShare * 100)}% of its lines are over 300 characters)`); continue; }   // (a bundle's one-line "gap" cannot be tested)
+    const recent = changedLines(repo, file, days).filter((n) => n >= 1 && n <= lines.length), changed = recent.filter((n) => lines[n - 1].length <= 300);
+    if (!recent.length) { notes.push(`${file}: no line changed in the last ${days} days`); continue; }
+    if (!changed.length) { notes.push(`${file}: every line changed lately is over 300 characters (no plantable change)`); continue; }
     if (!tests.length) { notes.push(`${file}: no test mentions it`); continue; }
     const base = tests.map((t) => runTest(t)), broken = base.find((r) => !r.ok);
     if (broken) { notes.push(`${file}: ${broken.rel} fails before any change`); continue; }

@@ -310,7 +310,7 @@ export async function runReview({ repo, noweb, task, model, limits = {}, say = (
   return { ...sum, summary: sum.summary.slice(0, 300), passes, skippedPasses: skipped, findings: findings.map(({ key, ...f }) => f), tokens: sum.promptTokens + sum.genTokens, wallMs: Date.now() - t0, log };
 }
 
-const MAX_CUT_OFF = 3;
+const MAX_CUT_OFF = 3, WARN_STREAK = 3, STOP_STREAK = 6;   // the same call this many times in a row: a sharper word, then the end (one run made the same run_test call 33 times)
 const CUT_OFF_EDIT = 'Your last tool call was too long and was cut off before it ended, so nothing was done. Make smaller calls: a call must stay under about 40 lines. To make a test, create the file with only its imports and the first check, then add each further check with a replace call of its own; to change code, edit one small piece per call.';
 const CUT_OFF_REVIEW = 'Your last tool call was too long and was cut off before it ended, so nothing was recorded. Make it shorter: one sentence for the claim, the line you point at as quote, and no old or new text.';
 // Runs the loop. Leaves the model's edits in the working tree. -> { finish, turns, summary, calls, toolErrors, repeats, compactions, cutOff, badCalls, tokens, log }
@@ -323,7 +323,7 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
   const messages = [{ role: 'system', content: review ? (style === 'inline' ? REVIEW_SYSTEM_INLINE : REVIEW_SYSTEM) : SYSTEM }, { role: 'user', content: taskPrompt(task, taskContext(task, repo)) }];
   const log = [...messages], push = (m) => { messages.push(m); log.push(m); };
   const rec = { finish: 'turns', turns: 0, summary: '', calls: {}, toolErrors: 0, repeats: 0, compactions: 0, promptTokens: 0, genTokens: 0, malformed: 0, cutOff: 0, badCalls: 0, error: undefined, node: undefined };
-  const seen = new Set(), t0 = Date.now(); let plain = 0, epoch = 0;   // epoch counts the edits made so far: after one, a read, a search or a test run can give a different answer, so repeating it is not a repeat
+  const seen = new Set(), t0 = Date.now(); let plain = 0, epoch = 0, streak = 0;   // epoch counts the edits made so far: after one, a read, a search or a test run can give a different answer, so repeating it is not a repeat
   while (rec.turns < L.turns) {
     if (Date.now() - t0 > L.wallMs) { rec.finish = 'wall'; break; }
     let res;
@@ -344,7 +344,7 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
       push({ role: 'user', content: 'Use a tool call. When you are done, call finish.' }); continue;
     }
     plain = 0; let finished = false;
-    const call = msg.tool_calls[0]; const name = call.function?.name; let out;
+    const call = msg.tool_calls[0]; const name = call.function?.name; let out, repeatedNow = false;
     try {
       let args;
       try { args = typeof call.function?.arguments === 'string' ? JSON.parse(call.function.arguments || '{}') : (call.function?.arguments || {}); }
@@ -352,14 +352,17 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
       if (!tools[name]) throw new Error(`unknown tool ${name}`);
       const editing = name === 'replace' || name === 'create_file';
       const key = editing || name === 'finish' || name === 'add_finding' ? '' : `${name}:${epoch}:${JSON.stringify(args)}`;
-      if (key && seen.has(key)) { rec.repeats++; throw new Error('you already made this exact call and its result has not changed: try a different search or file, make the edit, or call finish'); }
+      if (key && seen.has(key)) { rec.repeats++; repeatedNow = true; streak++; throw new Error('you already made this exact call and its result has not changed: try a different search or file, make the edit, or call finish'); }
       if (key) seen.add(key);
       const r = tools[name](args); rec.calls[name] = (rec.calls[name] || 0) + 1; if (editing) epoch++;
       if (r && r.done) { finished = true; rec.summary = r.summary; out = 'ok'; } else out = String(r);
     } catch (e) { rec.toolErrors++; out = `error: ${e.message}`; }
+    if (!repeatedNow) streak = 0;
+    else if (streak === WARN_STREAK) out += `\n[You have made this same call ${streak} times in a row and its answer will not change: stop. ${review ? 'Record a finding with add_finding, or call finish.' : 'Your next call must be an edit (replace or create_file), or finish.'}]`;
     const left = L.turns - rec.turns; if (left === 12 || left === 4 || (review && left === 2)) out += review ? `\n[${left} steps left: record what you have found with add_finding now, then call finish]` : `\n[${left} steps left: if you know what to change, edit now; call finish when done]`;
     push({ role: 'tool', tool_call_id: call.id || `call_${rec.turns}`, content: clip(out, name === 'get_diff' ? DIFF_RESULT_CAP : 4000) });
     say(`turn ${rec.turns}: ${name}${finished ? ' (finish)' : ''}`);
+    if (streak >= STOP_STREAK) { rec.finish = 'stuck'; break; }   // it will not stop by itself: end the run instead of spending every turn left
     if (finished) { rec.finish = 'finish'; break; }
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.6 && compact(messages)) rec.compactions++;
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.88) { rec.finish = 'context'; break; }

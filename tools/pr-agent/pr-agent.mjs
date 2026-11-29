@@ -94,6 +94,7 @@ export function decide(agent, check) {
   if (check && check.gates?.[0]?.gate === 'has a change' && !check.files?.length) check = null;
   // a run that was cut off (the gateway went away for good) after it had already edited is still judged by the gates: a patch that passes every one is as reviewable as any other
   if (agent.finish === 'error' && !check) return { status: 'error', note: agent.error };
+  if (agent.finish === 'stuck' && !check) return { status: 'nothing', note: 'the model kept repeating the same call and was stopped' };
   if (check) return check.ok ? { status: 'pr' } : { status: 'suggestion', note: 'a change was written but did not pass every check' };
   if (!sum || /^NOTHING\b/i.test(sum)) return { status: 'nothing' };
   if (/^SUGGEST:/i.test(sum) || sum.length >= 15) return { status: 'suggestion', note: 'no change was made' };
