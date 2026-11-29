@@ -8,10 +8,10 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0a">
 <title>Project Zombi</title>
-<meta name="description" content="Project Zombi by Tacit: a recovery simulation and a proposed coordinated upgrade for Bitcoin and Ethereum: one specification, soft forks on Bitcoin, a hard fork on Ethereum. Recorded test-chain evidence, a recovery rule that runs with real SLH-DSA signatures, a signed roll call of supporters, and a plan to fix both chains together.">
+<meta name="description" content="Project Zombi by Tacit: applied research and a playground for rescuing Bitcoin and Ethereum if their keys ever break. One specification for both chains, soft forks on Bitcoin and a hard fork on Ethereum, a prepare-now path and a rescue-on-the-day path, a Zombi chain you can play in your browser with real post-quantum signatures, and a signed roll call.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/zombi-pixel.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="assets/style.css" integrity="sha384-vubK1y4JMHJHAGZGIDwLFV1t06W3geYW7HDu76WU72LNgEQstMEngL2GA+UhOE6+">
+<link rel="stylesheet" href="assets/style.css" integrity="sha384-LJSr5/J8gOjYSH65ySGr7yZMlZI3Iqv44C1BnTTcbvHVVxypCjh/nBs8Qs3NMgeX">
 </head>
 <body data-evidence-sha256="6f927af9b540f02c064c07f94da1a54c21f83804b002e1f6861671c64134be03">
 <a class="skip" href="#break">Skip to the content</a>
@@ -35,7 +35,7 @@
 <header class="hero" id="top">
   <div class="wrap">
     <h1 class="title"><span class="t1">PROJECT</span> <span class="t2">ZOMBI</span></h1>
-    <p class="tagline">Recovery simulation and proposed united hardfork for Bitcoin and Ethereum.</p>
+    <p class="tagline">A rescue path for Bitcoin and Ethereum if their keys ever break. Applied research you can play.</p>
 
     <figure class="stage" aria-labelledby="lane-desc">
       <div class="screen">
@@ -63,7 +63,8 @@
 
     <div class="hero-copy">
       <p class="lede">Bitcoin and Ethereum sign with the same curve, <strong>secp256k1</strong>. If it ever falls, one machine can attack both chains. So both should carry the fix from one shared specification and switch it on in the same window.</p>
-      <p class="lede">Project Zombi is Tacit&rsquo;s plan for that window and the years before it: <strong>one specification for both chains, landing as soft forks on Bitcoin and a hard fork on Ethereum.</strong> We staged the theft on two test chains, wrote the rule and signed the proofs.</p>
+      <p class="lede">Project Zombi is Tacit&rsquo;s path forward for both chains: <strong>prepare before the break, rescue on the day.</strong> One specification, landing as soft forks on Bitcoin and a hard fork on Ethereum. We staged the theft on two test chains, wrote the rule, signed the proofs and built it into a chain you can play.</p>
+      <p class="lede">That chain is the <strong>Zombi chain</strong>, a Tacit lane that rehearses both networks from checkpoints any node can recompute. Today it runs in your browser. Next it goes public as a devnet anyone can join, and from there it grows into a third chain that ties Bitcoin and Ethereum together.</p>
       <div class="cta">
         <a class="px-btn gold" href="#plan">See the plan</a>
         <a class="px-btn" href="#support">Sign the roll call</a>
@@ -73,60 +74,67 @@
 </header>
 
 <main>
+  <section class="sec sec-path" id="path" aria-labelledby="path-h">
+    <div class="wrap">
+      <h2 id="path-h">There is a path forward</h2>
+      <ol class="path">
+        <li class="path-c"><span class="path-k">Before the break</span><h3>Prepare</h3><p>Commit to a post-quantum key, then move to post-quantum outputs and accounts. While things are calm it costs one ordinary transaction.</p><a href="#plan">Moves 1 and 2</a></li>
+        <li class="path-c"><span class="path-k">If it breaks</span><h3>Rescue</h3><p>A checkpoint every node can recompute, a tripwire no committee controls, and recovery for every owner who prepared or can prove their seed. Nothing is burned and nothing is rolled back.</p><a href="#plan">Moves 3 to 6</a></li>
+        <li class="path-c path-you"><span class="path-k">Right now</span><h3>Join the party</h3><p>Play the Zombi chain, try to steal as Mallory, check the proofs yourself, sign the roll call and mint your Zombi.</p><a href="#chain">Play it</a></li>
+      </ol>
+    </div>
+  </section>
+
   <section class="sec" id="break" aria-labelledby="break-h">
     <div class="wrap">
       <h2 id="break-h">What happens if keys break</h2>
       <p class="intro">We made fresh keys on two local test chains, handed the owner&rsquo;s key to an attacker, and let the attacker sign. Both chains paid the thief on the spot, because a valid signature is the only thing either chain checks.</p>
       <div class="brk-grid" id="break-cards"></div>
-      <p class="outro">A 2026 resource estimate led by Google researchers sizes that break of secp256k1 at fewer than half a million physical qubits, running in minutes (<a href="https://eprint.iacr.org/2026/625" rel="noopener noreferrer">IACR eprint 2026/625</a>).</p>
+      <p class="outro">How close is that? A 2026 resource estimate led by Google researchers puts a break of secp256k1 at fewer than half a million physical qubits, running in minutes, on superconducting hardware with a 10<sup>&minus;3</sup> physical error rate (<a href="https://eprint.iacr.org/2026/625" rel="noopener noreferrer">IACR eprint 2026/625</a>). No machine that size exists yet. The time to prepare is before one does.</p>
     </div>
   </section>
 
   <section class="sec sec-plan" id="plan" aria-labelledby="plan-h">
     <div class="wrap">
       <h2 id="plan-h">The Zombi plan</h2>
-      <p class="intro">Six moves, written once and run on both chains. The first two start years before anyone needs them; the other four wait for the day keys break. Each move names the opcode you play below and the proposals it builds on. <span class="badge modeled">Zombi rule &middot; proposed</span></p>
+      <p class="intro">Six moves, written once and run on both chains. Moves 1 and 2 are the preemptive path and start years before anyone needs them. Moves 3 to 6 are the reactive path, ready for the day keys break. Each move names the opcode you play below and the proposals it builds on. <span class="badge modeled">Zombi rule &middot; proposed</span></p>
       <ol class="moves">
-        <li class="move">
+        <li class="move" data-phase="Before the break">
           <div class="move-k"><span class="move-n">1</span><h3>Register</h3><code class="opc">OP_ZREGISTER</code></div>
-          <div class="move-b"><p>Every holder commits to a post-quantum key now, one per chain from the same BIP-39 phrase, for example a hash-based SLH-DSA key (<a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">FIPS 205</a>). A hidden key registers by an unsigned hash commitment that anyone can relay, so registering never reveals it; an exposed key may sign. On Ethereum the earliest valid commitment wins; on Bitcoin a commitment counts once it is buried before the cutoff.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-8499.md" rel="noopener noreferrer">ERC-8499</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8130.md" rel="noopener noreferrer">EIP-8130</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-4337.md" rel="noopener noreferrer">ERC-4337</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7702.md" rel="noopener noreferrer">EIP-7702</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">FIPS 205 (SLH-DSA)</a></p></div>
+          <div class="move-b"><p class="move-s">Commit to a post-quantum key now. Registering reveals nothing.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>Every holder commits to a post-quantum key now, one per chain from the same BIP-39 phrase, for example a hash-based SLH-DSA key (<a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">FIPS 205</a>). A hidden key registers by an unsigned hash commitment that anyone can relay, so registering never reveals it; an exposed key may sign. On Ethereum the earliest valid commitment wins; on Bitcoin a commitment counts once it is buried before the cutoff.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-8499.md" rel="noopener noreferrer">ERC-8499</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8130.md" rel="noopener noreferrer">EIP-8130</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-4337.md" rel="noopener noreferrer">ERC-4337</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7702.md" rel="noopener noreferrer">EIP-7702</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://csrc.nist.gov/pubs/fips/205/final" rel="noopener noreferrer">FIPS 205 (SLH-DSA)</a></p></div></details></div>
         </li>
         <li class="move">
           <div class="move-k"><span class="move-n">2</span><h3>Migrate</h3><code class="opc">OP_ZMIGRATE</code></div>
-          <div class="move-b"><p>Before any break, owners move to post-quantum outputs and accounts: P2MR with a hash-based leaf on Bitcoin; on Ethereum, frame transactions with ML-DSA plus same-address regular code (EIP-8298), which retires the ECDSA key, or a native ML-DSA key (EIP-8164). A 7702 delegation alone leaves the old key live. Migrating early costs one ordinary transaction.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki" rel="noopener noreferrer">BIP-360</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://eips.ethereum.org/EIPS/eip-8141" rel="noopener noreferrer">EIP-8141</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">EIP-8355 (ML-DSA)</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8164.md" rel="noopener noreferrer">EIP-8164</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8298.md" rel="noopener noreferrer">EIP-8298</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md" rel="noopener noreferrer">EIP-8151</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/bitcoin/bips/pull/2294" rel="noopener noreferrer">BIP-362 PR</a></p></div>
+          <div class="move-b"><p class="move-s">Move to post-quantum outputs and accounts while it costs one ordinary transaction.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>Before any break, owners move to post-quantum outputs and accounts: P2MR with a hash-based leaf on Bitcoin; on Ethereum, frame transactions with ML-DSA plus same-address regular code (EIP-8298), which retires the ECDSA key, or a native ML-DSA key (EIP-8164). A 7702 delegation alone leaves the old key live. Migrating early costs one ordinary transaction.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki" rel="noopener noreferrer">BIP-360</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://eips.ethereum.org/EIPS/eip-8141" rel="noopener noreferrer">EIP-8141</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">EIP-8355 (ML-DSA)</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8164.md" rel="noopener noreferrer">EIP-8164</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8298.md" rel="noopener noreferrer">EIP-8298</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md" rel="noopener noreferrer">EIP-8151</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/bitcoin/bips/pull/2294" rel="noopener noreferrer">BIP-362 PR</a></p></div></details></div>
         </li>
-        <li class="move">
+        <li class="move move-later" data-phase="If it breaks">
           <div class="move-k"><span class="move-n">3</span><h3>Checkpoint</h3><code class="opc">OP_ZCHECKPOINT</code></div>
-          <div class="move-b"><p>One height per chain, fixed before any break. Commitments confirmed by then count, and from then on a classical signature cannot move or re-key a prepared account. Nothing is rolled back; every node will recompute the checkpoint hashes from its own copy. Whether Ethereum also rewinds stolen transactions stays a decision for its own governance.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/gettxoutsetinfo/" rel="noopener noreferrer">gettxoutsetinfo</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/dumptxoutset/" rel="noopener noreferrer">dumptxoutset</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethereum.org/developers/docs/consensus-mechanisms/pos/" rel="noopener noreferrer">Ethereum finality</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethereum.org/developers/docs/apis/json-rpc/" rel="noopener noreferrer">JSON-RPC &quot;finalized&quot;</a></p></div>
+          <div class="move-b"><p class="move-s">Fix one height per chain. Commitments made before it are the ones that count.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>One height per chain, fixed before any break. Commitments confirmed by then count, and from then on a classical signature cannot move or re-key a prepared account. Nothing is rolled back; every node will recompute the checkpoint hashes from its own copy. Whether Ethereum also rewinds stolen transactions stays a decision for its own governance.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/gettxoutsetinfo/" rel="noopener noreferrer">gettxoutsetinfo</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://bitcoincore.org/en/doc/32.0.0/rpc/blockchain/dumptxoutset/" rel="noopener noreferrer">dumptxoutset</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethereum.org/developers/docs/consensus-mechanisms/pos/" rel="noopener noreferrer">Ethereum finality</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethereum.org/developers/docs/apis/json-rpc/" rel="noopener noreferrer">JSON-RPC &quot;finalized&quot;</a></p></div></details></div>
         </li>
         <li class="move">
           <div class="move-k"><span class="move-n">4</span><h3>Trigger</h3><code class="opc">OP_ZTRIGGER</code></div>
-          <div class="move-b"><p>Bitcoin funds a NUMS output and Ethereum publishes a NUMS address, keys nobody can hold. A valid signature from either proves someone can solve discrete logs on secp256k1. On Bitcoin the tripwire then switches off elliptic-curve paths in post-quantum outputs; on both chains the same evidence will bring the scheduled freeze forward. No committee decides.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U" rel="noopener noreferrer">Tripwire (Wuille)</a></p></div>
+          <div class="move-b"><p class="move-s">A key nobody can hold. If it ever signs, the curve is broken and the new rules switch on.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>Bitcoin funds a NUMS output and Ethereum publishes a NUMS address, keys nobody can hold. A valid signature from either proves someone can solve discrete logs on secp256k1. On Bitcoin the tripwire then switches off elliptic-curve paths in post-quantum outputs; on both chains the same evidence will bring the scheduled freeze forward. No committee decides.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U" rel="noopener noreferrer">Tripwire (Wuille)</a></p></div></details></div>
         </li>
         <li class="move">
           <div class="move-k"><span class="move-n">5</span><h3>Recover</h3><code class="opc">OP_ZRECOVER &middot; OP_ZCLAIM</code></div>
-          <div class="move-b"><p>When Zombi runs, a registered owner opens the commitment and signs once with the post-quantum key. An owner who never registered proves in zero knowledge that their BIP-39 seed derives the address, through a hardened step above any key they ever shared, bound to their own destination. Raw keys, lost seeds and threshold custody cannot use the seed path, so they register early. P2PK is released at the Hourglass rate.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/Q06piCEJhkI" rel="noopener noreferrer">BIP-86 STARK seed proof</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901" rel="noopener noreferrer">Buterin, emergency fork</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki" rel="noopener noreferrer">Hourglass V2</a></p></div>
+          <div class="move-b"><p class="move-s">Owners prove the coins are theirs, with a post-quantum key or a proof of their seed.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>When Zombi runs, a registered owner opens the commitment and signs once with the post-quantum key. An owner who never registered proves in zero knowledge that their BIP-39 seed derives the address, through a hardened step above any key they ever shared, bound to their own destination. Raw keys, lost seeds and threshold custody cannot use the seed path, so they register early. P2PK is released at the Hourglass rate.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/Q06piCEJhkI" rel="noopener noreferrer">BIP-86 STARK seed proof</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901" rel="noopener noreferrer">Buterin, emergency fork</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki" rel="noopener noreferrer">Hourglass V2</a></p></div></details></div>
         </li>
         <li class="move">
           <div class="move-k"><span class="move-n">6</span><h3>Sunset</h3><code class="opc">OP_ZSUNSET</code></div>
-          <div class="move-b"><p>A scheduled flag day per chain, BIP-361&rsquo;s phases on Bitcoin and EIP-8425&rsquo;s freeze time on Ethereum, which the tripwire can bring forward. After it, bare classical signatures move nothing. Coins and accounts no one has proven yet are locked in protective recovery until their owners prove them, never burned.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki" rel="noopener noreferrer">BIP-361</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE</a></p></div>
+          <div class="move-b"><p class="move-s">A flag day after which bare classical signatures move nothing. Unproven coins wait for their owners, never burned.</p><details class="acc"><summary>How it works</summary><div class="acc-b"><p>A scheduled flag day per chain, BIP-361&rsquo;s phases on Bitcoin and EIP-8425&rsquo;s freeze time on Ethereum, which the tripwire can bring forward. After it, bare classical signatures move nothing. Coins and accounts no one has proven yet are locked in protective recovery until their owners prove them, never burned.</p><p class="builds"><span class="builds-k">Builds on</span> <a href="https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki" rel="noopener noreferrer">BIP-361</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a><span class="dot" aria-hidden="true"> &middot; </span><a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE</a></p></div></details></div>
         </li>
       </ol>
       <div class="lane-note">
-        <h3>The golden lane</h3>
-        <p>Each chain will upgrade itself under one shared specification, and both will use one checkpoint method: Bitcoin height, block hash and UTXO-set hash; Ethereum finalized block, hash and state root. Tacit nodes will hold mirrors of both checkpoints. Any operator will recompute the hashes on their own node, so the mirrors only save time.</p>
+        <h3>The Zombi chain</h3>
+        <p>Each chain upgrades itself under one shared specification, and both use one checkpoint method: Bitcoin height, block hash and UTXO-set hash; Ethereum finalized block, hash and state root. The Zombi chain is the golden lane that carries both checkpoints and rehearses every move against them. Tacit already runs its own full Bitcoin and Ethereum nodes to publish those checkpoints, and any operator can recompute them on their own node, so nobody has to trust ours.</p>
       </div>
       <h3 class="faq-h">Hard questions</h3>
-      <dl class="faq">
-        <dt>Front-running a migration</dt>
-        <dd>Once keys can be broken, an attacker can re-sign any public key seen in the mempool with a higher fee. After the trigger, hidden-key coins move only by opening a commitment made before the cutoff or by a destination-bound seed proof, and commit, delay, reveal (<a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a>) fixes the spend before the key appears.</dd>
-        <dt>Block space</dt>
-        <dd>An SLH-DSA-128s signature (7,856 B) with its key is about 2,010 vB, so about 500 fit in a block against about 17,000 Taproot key-path inputs; a STARK seed proof (about 1.7 MB) fits about 2. An <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a> recovery takes about 14.27M gas, about 4 per 60M-gas block. Zombi will ship aggregation (<a href="https://eips.ethereum.org/EIPS/eip-8288" rel="noopener noreferrer">EIP-8288</a>-style recursive STARKs) and push migration early, while it costs one ordinary transaction.</dd>
-        <dt>Domain separation</dt>
-        <dd>Every Zombi signature names its chain id or genesis hash, the checkpoint hash, the opcode, the outpoint or address and a nonce, under a FIPS 204/205 context string such as <code>zombi/v1/btc-mainnet</code>. Each chain gets its own post-quantum key from the one phrase, so a signature for one chain is worthless on the other.</dd>
-        <dt>Contracts that check ECDSA</dt>
-        <dd><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a> removes ecRecover at the freeze. Safe multisigs with EOA owners, ECDSA-guarded bridges and permit flows will move to post-quantum signers, such as EIP-1271 signers backed by ML-DSA, before it. Zombi&rsquo;s migration campaign starts with them.</dd>
-      </dl>
+      <div class="faq">
+        <details class="acc acc-q"><summary>Front-running a migration</summary><div class="acc-b"><p>Once keys can be broken, an attacker can re-sign any public key seen in the mempool with a higher fee. After the trigger, hidden-key coins move only by opening a commitment made before the cutoff or by a destination-bound seed proof, and commit, delay, reveal (<a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a>) fixes the spend before the key appears.</p></div></details>
+        <details class="acc acc-q"><summary>Block space</summary><div class="acc-b"><p>An SLH-DSA-128s signature (7,856 B) with its key is about 2,010 vB, so about 500 fit in a block against about 17,000 Taproot key-path inputs; a STARK seed proof (about 1.7 MB) fits about 2. An <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a> recovery takes about 14.27M gas, about 4 per 60M-gas block. Zombi will ship aggregation (<a href="https://eips.ethereum.org/EIPS/eip-8288" rel="noopener noreferrer">EIP-8288</a>-style recursive STARKs) and push migration early, while it costs one ordinary transaction.</p></div></details>
+        <details class="acc acc-q"><summary>Domain separation</summary><div class="acc-b"><p>Every Zombi signature names its chain id or genesis hash, the checkpoint hash, the opcode, the outpoint or address and a nonce, under a FIPS 204/205 context string such as <code>zombi/v1/btc-mainnet</code>. Each chain gets its own post-quantum key from the one phrase, so a signature for one chain is worthless on the other.</p></div></details>
+        <details class="acc acc-q"><summary>Contracts that check ECDSA</summary><div class="acc-b"><p><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a> removes ecRecover at the freeze. Safe multisigs with EOA owners, ECDSA-guarded bridges and permit flows will move to post-quantum signers, such as EIP-1271 signers backed by ML-DSA, before it. Zombi&rsquo;s migration campaign starts with them.</p></div></details>
+      </div>
     </div>
   </section>
 
@@ -154,7 +162,7 @@
           <div class="zc-inspect" id="zc-inspect"></div>
           <div class="zc-log"><h3>Event log</h3><ol id="zc-log"></ol></div>
         </div>
-        <p class="zc-fine">Demo keys come from public seeds, so every run signs the same bytes. SLH-DSA uses the fast SHA2-128f set here (17,088-byte signatures); a chain would use 128s (7,856 bytes) or a smaller hash-based scheme. Two parts are stand-ins: the NUMS keys, which nobody holds on a real chain, and Bob&rsquo;s seed proof, which opens a hash committed with his address where a STARK will prove the same statement without revealing the seed. The state hash covers canonical JSON and is not a Merkle root. Here the trigger brings the freeze forward on both chains at once.</p>
+        <details class="acc zc-fine"><summary>What is real here, and what is a stand-in</summary><div class="acc-b"><p>Demo keys come from public seeds, so every run signs the same bytes. SLH-DSA uses the fast SHA2-128f set here (17,088-byte signatures); a chain would use 128s (7,856 bytes) or a smaller hash-based scheme. Two parts are stand-ins: the NUMS keys, which nobody holds on a real chain, and Bob&rsquo;s seed proof, which opens a hash committed with his address where a STARK will prove the same statement without revealing the seed. The state hash covers canonical JSON and is not a Merkle root. Here the trigger brings the freeze forward on both chains at once.</p></div></details>
       </div>
     </div>
   </section>
@@ -168,145 +176,195 @@
       <ul class="same" aria-label="What both chains share">
         <li><b>Same curve</b> secp256k1</li><li><b>Same hiding</b> a hash, until the key signs anything public</li><li><b>Same seeds</b> BIP-39 / BIP-32, a separate key per chain</li><li><b>Same standards</b> SLH-DSA, ML-DSA</li><li><b>Same two paths</b> early PQ binding, seed proof</li>
       </ul>
-      <p class="pkey"><span class="ph">P</span> before a break <span class="ph">E</span> after one <span class="ph">P+E</span> both</p>
+      <p class="pkey">Tap a proposal to open it. <span class="ph">P</span> before a break <span class="ph">E</span> after one <span class="ph">P+E</span> both</p>
       <div class="pmatrix">
       <div class="pcol pcol-btc">
         <h3 class="pcol-h"><span class="coin coin-btc" aria-hidden="true"></span>Bitcoin</h3>
-        <ol class="plist"><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki" rel="noopener noreferrer">BIP-360, P2MR</a><span class="pp-tag">Draft</span></div>
+        <ol class="plist"><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">BIP-360, P2MR</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">A SegWit v2 output (bc1z) that commits to a script tree: Taproot with the key path removed.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> Bitcoin’s migration target, carrying a hash-based leaf.</p>
-          <p class="pp-by">Hunter Beast, Ethan Heilman, Isabel Foxen Duke</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki" rel="noopener noreferrer">BIP-361, PQ Migration and Legacy Signature Sunset</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Hunter Beast, Ethan Heilman, Isabel Foxen Duke</p><p class="pp-links">Read: <a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki" rel="noopener noreferrer">BIP-360</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">BIP-361, PQ Migration and Legacy Signature Sunset</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">A phased sunset: legacy coins may first only move to PQ outputs, later classical spends need a quantum-safe rescue.</p>
           <p class="pp-use"><span class="verb">Zombi combines</span><span class="ph" title="before a break">P</span> The sunset skeleton, with no-burn rescue plugged into Phase B so a provable owner is never cut off.</p>
-          <p class="pp-by">Jameson Lopp, Christian Papathanasiou, Ian Smith, Joe Ross, Steve Vaile, Pierre-Luc Dallaire-Demers</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE (5 draft BIPs)</a><span class="pp-tag">Mailing-list idea</span></div>
+          <p class="pp-by">Jameson Lopp, Christian Papathanasiou, Ian Smith, Joe Ross, Steve Vaile, Pierre-Luc Dallaire-Demers</p><p class="pp-links">Read: <a href="https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki" rel="noopener noreferrer">BIP-361</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">QSAVE (5 draft BIPs)</span><span class="pp-tag">Mailing-list idea</span></summary>
+          <div class="acc-b">
           <p class="pp-what">After an enforcement height an ECC key alone moves nothing: a seed proof or a pre-committed PQ binding is the second factor, and unprovable coins go to protective recovery, never burned.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before and after a break">P+E</span> The closest match to Zombi’s two recovery paths. Reuse its registry and its no-burn default.</p>
-          <p class="pp-by">James Tagg</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U" rel="noopener noreferrer">Tripwire / Miner Lockdown, &quot;P2XX(-T)(-ML)&quot;</a><span class="pp-tag">Mailing-list idea</span></div>
+          <p class="pp-by">James Tagg</p><p class="pp-links">Read: <a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">bitcoindev</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">Tripwire / Miner Lockdown, &quot;P2XX(-T)(-ML)&quot;</span><span class="pp-tag">Mailing-list idea</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Spend a fixed NUMS point and EC paths in the new output type switch off from the next block.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="after a break">E</span> Bitcoin’s objective trigger: EC paths in PQ outputs switch off from the next block. Extending it to legacy outputs is a separate, pre-agreed soft fork.</p>
-          <p class="pp-by">Pieter Wuille (tripwire credited to Tadge Dryja; lockdown suggested by Sjors Provoost)</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://groups.google.com/g/bitcoindev/c/ARMwWdWcz9A" rel="noopener noreferrer">Quantum landmines + vulnerable-coin auctions</a><span class="pp-tag">Mailing-list idea</span></div>
+          <p class="pp-by">Pieter Wuille (tripwire credited to Tadge Dryja; lockdown suggested by Sjors Provoost)</p><p class="pp-links">Read: <a href="https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U" rel="noopener noreferrer">bitcoindev</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">Quantum landmines + vulnerable-coin auctions</span><span class="pp-tag">Mailing-list idea</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Owners hide proof of legacy-key knowledge; a thief posts collateral and loses it if the owner reveals within 30 days.</p>
           <p class="pp-use"><span class="verb">Zombi watches</span><span class="ph" title="after a break">E</span> A deterrent for the challenge window in the rescue flow.</p>
-          <p class="pp-by">Cory Fields</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a><span class="pp-tag">Mailing-list idea</span></div>
+          <p class="pp-by">Cory Fields</p><p class="pp-links">Read: <a href="https://groups.google.com/g/bitcoindev/c/ARMwWdWcz9A" rel="noopener noreferrer">bitcoindev</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">DropKick</span><span class="pp-tag">Mailing-list idea</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Hidden commitments H(H(w,Q),Q), batched by untrusted aggregators; after a delay the owner reveals w, a PQ signature and an inclusion proof (the proof is under 1 KB; the signature adds its own size, 7,856 B for SLH-DSA-128s).</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before and after a break">P+E</span> The cheap commit/delay/reveal rescue for hashed outputs; its security comes from the reveal delay.</p>
-          <p class="pp-by">conduition</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://groups.google.com/g/bitcoindev/c/Q06piCEJhkI" rel="noopener noreferrer">zk-STARK seed proof for BIP-86</a><span class="pp-tag">Mailing list · working PoC</span></div>
+          <p class="pp-by">conduition</p><p class="pp-links">Read: <a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">bitcoindev</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">zk-STARK seed proof for BIP-86</span><span class="pp-tag">Mailing list · working PoC</span></summary>
+          <div class="acc-b">
           <p class="pp-what">A STARK that a Taproot key came from a BIP-32 seed: about 55 s to prove, 1.7 MB, 1.8 s to verify; it does not yet bind the spending transaction.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="after a break">E</span> The seed-proof path for HD wallets with exposed Taproot keys.</p>
-          <p class="pp-by">Olaoluwa Osuntokun</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki" rel="noopener noreferrer">Hourglass V2</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Olaoluwa Osuntokun</p><p class="pp-links">Read: <a href="https://groups.google.com/g/bitcoindev/c/Q06piCEJhkI" rel="noopener noreferrer">bitcoindev</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">Hourglass V2</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Rate-limits P2PK: one input per block, net 1 BTC out per block.</p>
           <p class="pp-use"><span class="verb">Zombi combines</span><span class="ph" title="after a break">E</span> P2PK, which no proof can cover, is released at a fixed rate: rate-limited, not recovered.</p>
-          <p class="pp-by">Hunter Beast, Michael Casey</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/bitcoin/bips/pull/2294" rel="noopener noreferrer">BIP-362 (proposed), exposure classification</a><span class="pp-tag">Open PR</span></div>
+          <p class="pp-by">Hunter Beast, Michael Casey</p><p class="pp-links">Read: <a href="https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki" rel="noopener noreferrer">Hourglass V2</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">BIP-362 (proposed), exposure classification</span><span class="pp-tag">Open PR</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Classifies every output by key exposure: at rest, on spend, not exposed, undetermined.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> The vocabulary for measuring migration progress.</p>
-          <p class="pp-by">duncan0k (GitHub handle)</p>
+          <p class="pp-by">duncan0k (GitHub handle)</p><p class="pp-links">Read: <a href="https://github.com/bitcoin/bips/pull/2294" rel="noopener noreferrer">PR #2294</a></p>
+          </div></details>
         </li></ol>
       </div>
       <div class="pcol pcol-eth">
         <h3 class="pcol-h"><span class="coin coin-eth" aria-hidden="true"></span>Ethereum</h3>
-        <ol class="plist"><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901" rel="noopener noreferrer">Buterin, quantum-emergency hard fork</a><span class="pp-tag">Research post</span></div>
+        <ol class="plist"><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">Buterin, quantum-emergency hard fork</span><span class="pp-tag">Research post</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Roll back to before visible theft, disable EOA transactions, recover with a STARK of the seed.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="after a break">E</span> The seed-proof idea. Its rollback stays a separate decision for Ethereum governance; Zombi rolls nothing back.</p>
-          <p class="pp-by">Vitalik Buterin</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425, Quantum Freeze and Account Recovery</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Vitalik Buterin</p><p class="pp-links">Read: <a href="https://ethresear.ch/t/how-to-hard-fork-to-save-most-users-funds-in-a-quantum-emergency/18901" rel="noopener noreferrer">ethresear.ch</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8425, Quantum Freeze and Account Recovery</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">At a freeze time protocol secp256k1 signatures and ecRecover stop; unmigrated owners reclaim the same address with a STARK of their BIP-39 seed (about 14.27M gas of frame data).</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before and after a break">P+E</span> Zombi’s Ethereum recovery rule, plus a prepared-commitment path for raw-key owners.</p>
-          <p class="pp-by">Liyi Guo</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://eips.ethereum.org/EIPS/eip-8141" rel="noopener noreferrer">EIP-8141, Frame Transaction</a><span class="pp-tag">Scheduled for Hegotá</span></div>
+          <p class="pp-by">Liyi Guo</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8141, Frame Transaction</span><span class="pp-tag">Scheduled for Hegotá</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Frame transactions: programmable validation and a native off-ramp from elliptic-curve signatures.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> The carrier for PQ accounts and the recovery frame.</p>
-          <p class="pp-by">Vitalik Buterin, lightclient, Felix Lange, Yoav Weiss and six others</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8298.md" rel="noopener noreferrer">EIP-8298, SETCODEFROM</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Vitalik Buterin, lightclient, Felix Lange, Yoav Weiss and six others</p><p class="pp-links">Read: <a href="https://eips.ethereum.org/EIPS/eip-8141" rel="noopener noreferrer">EIP-8141</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8298, SETCODEFROM</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Sets an account’s code from an already deployed contract.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> Same-address migration to PQ wallet code.</p>
-          <p class="pp-by">Liyi Guo, Ben Adams, Carlos Perez, Nicolas Consigny</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md" rel="noopener noreferrer">EIP-8151, Account Code Restricted ecRecover</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Liyi Guo, Ben Adams, Carlos Perez, Nicolas Consigny</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8298.md" rel="noopener noreferrer">EIP-8298</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8151, Account Code Restricted ecRecover</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">ecRecover stops answering for accounts with regular deployed code; EOAs and EIP-7702-delegated accounts still answer.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> With EIP-8298 code adoption (EIP-3607 already blocks ECDSA transactions from such accounts), silences the old key in ecRecover-based permits.</p>
-          <p class="pp-by">Liyi Guo, Nicolas Consigny</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7702.md" rel="noopener noreferrer">EIP-7702, Set Code for EOAs</a><span class="pp-tag">Final</span></div>
+          <p class="pp-by">Liyi Guo, Nicolas Consigny</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md" rel="noopener noreferrer">EIP-8151</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-7702, Set Code for EOAs</span><span class="pp-tag">Final</span></summary>
+          <div class="acc-b">
           <p class="pp-what">EOAs delegate to contract code.</p>
           <p class="pp-use"><span class="verb">Zombi uses</span><span class="ph" title="before a break">P</span> A bridge only: a 7702-delegated account still obeys its ECDSA key until it adopts regular code (EIP-8298) or the EIP-8425 freeze.</p>
-          <p class="pp-by">Vitalik Buterin, Sam Wilson, Ansgar Dietrichs, lightclient</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-4337.md" rel="noopener noreferrer">ERC-4337, Account Abstraction</a><span class="pp-tag">Final</span></div>
+          <p class="pp-by">Vitalik Buterin, Sam Wilson, Ansgar Dietrichs, lightclient</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7702.md" rel="noopener noreferrer">EIP-7702</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">ERC-4337, Account Abstraction</span><span class="pp-tag">Final</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Smart accounts with custom validation, no consensus change.</p>
           <p class="pp-use"><span class="verb">Zombi uses</span><span class="ph" title="before a break">P</span> PQ-signed smart accounts, possible without a fork.</p>
-          <p class="pp-by">Vitalik Buterin, Yoav Weiss, Dror Tirosh and four others</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-7913.md" rel="noopener noreferrer">ERC-7913, Signature Verifiers</a><span class="pp-tag">Final</span></div>
+          <p class="pp-by">Vitalik Buterin, Yoav Weiss, Dror Tirosh and four others</p><p class="pp-links">Read: <a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-4337.md" rel="noopener noreferrer">ERC-4337</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">ERC-7913, Signature Verifiers</span><span class="pp-tag">Final</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Verifies keys that have no Ethereum address.</p>
           <p class="pp-use"><span class="verb">Zombi uses</span><span class="ph" title="before a break">P</span> The verifier interface for PQ keys inside accounts.</p>
-          <p class="pp-by">Hadrien Croubois, Ernesto García, Francisco Giordano, Aryeh Greenberg</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8164.md" rel="noopener noreferrer">EIP-8164, Native Key Delegation</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Hadrien Croubois, Ernesto García, Francisco Giordano, Aryeh Greenberg</p><p class="pp-links">Read: <a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-7913.md" rel="noopener noreferrer">ERC-7913</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8164, Native Key Delegation</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Turns an EOA into an ML-DSA-44 account; the ECDSA key goes permanently inert.</p>
           <p class="pp-use"><span class="verb">Zombi combines</span><span class="ph" title="before a break">P</span> The simple path for users who skip smart accounts.</p>
-          <p class="pp-by">Gregory Markou, James Prestwich</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8130.md" rel="noopener noreferrer">EIP-8130, Keystore Accounts</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Gregory Markou, James Prestwich</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8164.md" rel="noopener noreferrer">EIP-8164</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8130, Keystore Accounts</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">On-chain account configuration with pluggable authenticators.</p>
           <p class="pp-use"><span class="verb">Zombi extends</span><span class="ph" title="before a break">P</span> The account-side PQ commitment registry.</p>
-          <p class="pp-by">Chris Hunter</p>
-        </li><li class="pp">
-          <div class="pp-top"><span class="pp-name">EIP-7932 / EIP-8197 / EIP-8202 (crypto agility)</span><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Chris Hunter</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8130.md" rel="noopener noreferrer">EIP-8130</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-7932 / EIP-8197 / EIP-8202 (crypto agility)</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">An algorithm registry and transaction formats that separate signatures from the body.</p>
           <p class="pp-use"><span class="verb">Zombi follows</span><span class="ph" title="before a break">P</span> Alternatives to frames, tracked.</p>
-          <p class="pp-by">James Kempton / Danno Ferrin, Ron Kahat / Giulio Rebuffo, Ben Adams</p><p class="pp-links"><a href="https://eips.ethereum.org/EIPS/eip-7932" rel="noopener noreferrer">7932</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8197.md" rel="noopener noreferrer">8197</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8202.md" rel="noopener noreferrer">8202</a></p>
-        </li><li class="pp">
-          <div class="pp-top"><span class="pp-name">EIP-8051 / EIP-8355 (ML-DSA), EIP-8052 / EIP-7619 (Falcon)</span><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">James Kempton / Danno Ferrin, Ron Kahat / Giulio Rebuffo, Ben Adams</p><p class="pp-links">Read: <a href="https://eips.ethereum.org/EIPS/eip-7932" rel="noopener noreferrer">7932</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8197.md" rel="noopener noreferrer">8197</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8202.md" rel="noopener noreferrer">8202</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8051 / EIP-8355 (ML-DSA), EIP-8052 / EIP-7619 (Falcon)</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Precompiles that verify NIST lattice signatures (8355: ML-DSA-44/65/87, strict FIPS 204).</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> ML-DSA for accounts; Falcon kept as an option.</p>
-          <p class="pp-by">Renaud Dubois, Simon Masson / Danno Ferrin / Dubois, Masson and five others / Erick Pacheco Pedraza and two others</p><p class="pp-links"><a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8051.md" rel="noopener noreferrer">8051</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">8355</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8052.md" rel="noopener noreferrer">8052</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7619.md" rel="noopener noreferrer">7619</a></p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://eips.ethereum.org/EIPS/eip-8288" rel="noopener noreferrer">EIP-8288, In-mempool aggregation</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Renaud Dubois, Simon Masson / Danno Ferrin / Dubois, Masson and five others / Erick Pacheco Pedraza and two others</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8051.md" rel="noopener noreferrer">8051</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">8355</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8052.md" rel="noopener noreferrer">8052</a> <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-7619.md" rel="noopener noreferrer">7619</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8288, In-mempool aggregation</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Folds frame signatures into one recursive STARK, hash-based signatures first.</p>
           <p class="pp-use"><span class="verb">Zombi watches</span><span class="ph" title="before a break">P</span> The hash-based path, watched closely.</p>
-          <p class="pp-by">Vitalik Buterin, Thomas Coratger</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-8499.md" rel="noopener noreferrer">ERC-8499, Hash-based key derivation from BIP-39</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Vitalik Buterin, Thomas Coratger</p><p class="pp-links">Read: <a href="https://eips.ethereum.org/EIPS/eip-8288" rel="noopener noreferrer">EIP-8288</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">ERC-8499, Hash-based key derivation from BIP-39</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Derives SLH-DSA seeds from a BIP-39 phrase without touching EC math.</p>
           <p class="pp-use"><span class="verb">Zombi adopts</span><span class="ph" title="before a break">P</span> One phrase, a separate PQ key for each chain.</p>
-          <p class="pp-by">Johann Barbie</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8450.md" rel="noopener noreferrer">EIP-8450, PQ Consensus Key Registry</a><span class="pp-tag">Draft</span></div>
+          <p class="pp-by">Johann Barbie</p><p class="pp-links">Read: <a href="https://github.com/ethereum/ERCs/blob/master/ERCS/erc-8499.md" rel="noopener noreferrer">ERC-8499</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EIP-8450, PQ Consensus Key Registry</span><span class="pp-tag">Draft</span></summary>
+          <div class="acc-b">
           <p class="pp-what">Validators register dormant PQ keys now and switch later.</p>
           <p class="pp-use"><span class="verb">Zombi models on</span><span class="ph" title="before a break">P</span> The register-now pattern, for validators.</p>
-          <p class="pp-by">Thomas Coratger, Kevaundray Wedderburn, Tom Wambsgans, Justin Drake</p>
-        </li><li class="pp">
-          <div class="pp-top"><a class="pp-name" href="https://pq.ethereum.org/" rel="noopener noreferrer">EF PQ roadmap</a><span class="pp-tag">Roadmap</span></div>
+          <p class="pp-by">Thomas Coratger, Kevaundray Wedderburn, Tom Wambsgans, Justin Drake</p><p class="pp-links">Read: <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8450.md" rel="noopener noreferrer">EIP-8450</a></p>
+          </div></details>
+        </li><li class="pp"><details class="acc pp-acc">
+          <summary><span class="pp-name">EF PQ roadmap</span><span class="pp-tag">Roadmap</span></summary>
+          <div class="acc-b">
           <p class="pp-what">PQ key registry, precompile and aggregation milestones.</p>
           <p class="pp-use"><span class="verb">Zombi aligns with</span><span class="ph" title="before a break">P</span> Zombi’s Ethereum steps line up with it.</p>
-          <p class="pp-by">EF PQ team</p>
+          <p class="pp-by">EF PQ team</p><p class="pp-links">Read: <a href="https://pq.ethereum.org/" rel="noopener noreferrer">pq.ethereum.org</a></p>
+          </div></details>
         </li></ol>
       </div>
       </div>
-      <h3 class="seq-h">The united sequence</h3>
-      <p class="seq-intro">The same six moves, chain by chain.</p>
-      <ol class="seq">
+      <details class="acc acc-big seq-acc">
+        <summary><span class="seq-h">The united sequence</span><span class="acc-sub">The same six moves, chain by chain</span></summary>
+        <div class="acc-b"><ol class="seq">
           <li class="seq-step"><div class="seq-top"><span class="seq-n">1</span><span class="opc">OP_ZREGISTER</span></div><h4>Register PQ commitments now</h4>
             <p class="seq-btc"><span>BTC</span> Hidden keys: an unsigned DropKick-style hash commitment, aggregated, that anyone can relay. Exposed keys may sign theirs.</p>
             <p class="seq-eth"><span>ETH</span> An EIP-8130-style keystore that accepts relayer-posted commitments; a separate PQ key per chain from one phrase (ERC-8499).</p>
@@ -332,7 +390,8 @@
             <p class="seq-eth"><span>ETH</span> EIP-8425’s freeze time.</p>
             <p class="seq-note">Each chain’s own process sets the dates; the tripwire can bring them forward.</p></li>
           <li class="seq-end"><div class="seq-top"><span class="seq-n">→</span></div><h4>The golden lane</h4><p>One specification on both chains: one phrase, one family of seed-proof circuits, one checkpoint method any node can recompute.</p></li>
-        </ol>
+        </ol></div>
+      </details>
     </div>
     </div>
   </section>
@@ -343,33 +402,31 @@
       <p class="intro">The simulation runs today. Next we ship the pieces a client team can merge, chain by chain, in the open.</p>
       <div class="road">
         <div class="road-col road-shared">
-          <h3>Both chains</h3>
-          <ol>
+          <details class="acc acc-col" open><summary><span class="acc-h">Both chains</span><span class="acc-sub">5 steps</span></summary><div class="acc-b"><ol>
             <li><b>The Zombi spec.</b> Commitment format (domain tag, chain id, target, key hashes, salt), both registration modes, first-wins on Ethereum and a reveal delay on Bitcoin, the registry cutoff, recovery messages with FIPS 204/205 context strings, per-chain key derivation.</li>
             <li><b>Seed-proof statements</b> per chain: BIP-39 to address, the hardened-step rule, bound to destination, chain id and nonce, the common non-standard paths, test vectors, and an independent audit of the STARK backend.</li>
             <li><b>Aggregation</b> with measured throughput, so mass recovery fits in blocks.</li>
             <li><b>A checkpoint file format</b> plus a Merkle accumulator over the Bitcoin UTXO snapshot for inclusion proofs, rehearsed by at least three independent publishers on mainnet values.</li>
-          </ol>
+            <li><b>The Zombi chain goes public.</b> A devnet that carries both chains&rsquo; checkpoints and replays every move, open to any node, wallet and researcher.</li>
+          </ol></div></details>
         </div>
         <div class="road-col road-btc">
-          <h3><span class="coin coin-btc" aria-hidden="true"></span>Bitcoin</h3>
-          <ol>
+          <details class="acc acc-col"><summary><span class="acc-h"><span class="coin coin-btc" aria-hidden="true"></span>Bitcoin</span><span class="acc-sub">5 steps</span></summary><div class="acc-b"><ol>
             <li><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki" rel="noopener noreferrer">BIP-360</a> P2MR plus a post-quantum signature BIP for tapscript.</li>
             <li>A registry and rescue BIP: <a href="https://groups.google.com/g/bitcoindev/c/6SqWPfBf-p0" rel="noopener noreferrer">DropKick</a>-style commitments with the delay rule and header-only inclusion checks, <a href="https://groups.google.com/g/bitcoindev/c/5G38b3JL9fA" rel="noopener noreferrer">QSAVE</a>&rsquo;s second factor for <a href="https://github.com/bitcoin/bips/blob/master/bip-0361.mediawiki" rel="noopener noreferrer">BIP-361</a> Phase B, and a defined protective-recovery output with its exit.</li>
             <li>The <a href="https://groups.google.com/g/bitcoindev/c/aWYtPLVPZ3U" rel="noopener noreferrer">tripwire</a> soft fork with a NUMS key from a public hash-to-curve, scoped to post-quantum outputs; any extension to legacy outputs as its own pre-agreed rule.</li>
             <li>An <a href="https://github.com/cryptoquick/bips/blob/hourglass-v2/bip-hourglass-v2.mediawiki" rel="noopener noreferrer">Hourglass</a> BIP for P2PK, labelled as rate-limited release.</li>
             <li>A signet with measured weights and fees for every spend type, and a mempool policy for reveals.</li>
-          </ol>
+          </ol></div></details>
         </div>
         <div class="road-col road-eth">
-          <h3><span class="coin coin-eth" aria-hidden="true"></span>Ethereum</h3>
-          <ol>
+          <details class="acc acc-col"><summary><span class="acc-h"><span class="coin coin-eth" aria-hidden="true"></span>Ethereum</span><span class="acc-sub">5 steps</span></summary><div class="acc-b"><ol>
             <li><a href="https://eips.ethereum.org/EIPS/eip-8141" rel="noopener noreferrer">EIP-8141</a> with an ML-DSA precompile (<a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8355.md" rel="noopener noreferrer">EIP-8355</a>) and <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8298.md" rel="noopener noreferrer">EIP-8298</a>, so EIP-3607 and <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8151.md" rel="noopener noreferrer">EIP-8151</a> actually retire the ECDSA key; or <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8164.md" rel="noopener noreferrer">EIP-8164</a> native ML-DSA accounts.</li>
             <li>A commitment registry contract (<a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8130.md" rel="noopener noreferrer">EIP-8130</a>-style) that accepts relayer-posted hashes, plus a recovery that opens it beside <a href="https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8425.md" rel="noopener noreferrer">EIP-8425</a>&rsquo;s seed proof.</li>
             <li>Its own NUMS-address tripwire that brings the freeze time forward, with no Bitcoin dependency.</li>
             <li>Extended EIP-8425 paths, an aggregated recovery frame, and a migration campaign for ecRecover-dependent contracts.</li>
             <li>A devnet run with patched clients: register, migrate, freeze, recover, seed-proof claim, and every attack above.</li>
-          </ol>
+          </ol></div></details>
         </div>
       </div>
     </div>
@@ -436,7 +493,14 @@
               <figure class="rc-card"><img src="assets/nft/zombi-card.png" alt="A Zombi PFP, the NFT you mint" width="168" height="168" loading="lazy"></figure>
               <div class="rc-mint-body">
                 <h3>Your Zombi</h3>
-                <p class="rc-rules">Free (you pay only gas), one per wallet. To mint, sign the statement and hold 1 TAC openly in the wallet.</p>
+                <p class="rc-rules">Free (you pay only gas), one per wallet, 10,000 in all. Sign the statement and hold TAC in the wallet: 1 TAC for the first 100, then 1 more TAC every 100 mints, up to 100 TAC for the Final Zombi. The TAC never leaves your wallet.</p>
+                <details class="acc rc-eras"><summary>The five eras</summary><div class="acc-b"><ul class="eras">
+                  <li><b>Genesis</b> #1&ndash;100 &middot; 1 TAC &middot; gold frame</li>
+                  <li><b>Outbreak</b> #101&ndash;1,000 &middot; 2 to 10 TAC</li>
+                  <li><b>Horde</b> #1,001&ndash;5,000 &middot; 11 to 50 TAC</li>
+                  <li><b>Last Stand</b> #5,001&ndash;9,999 &middot; 51 to 100 TAC</li>
+                  <li><b>Final Zombi</b> #10,000 &middot; 100 TAC &middot; all gold, one of one</li>
+                </ul></div></details>
                 <button type="button" class="px-btn gold" id="rc-mint-btn" hidden>Mint your Zombi</button>
                 <p class="rc-mint-state" id="rc-mint-state" role="status" aria-live="polite"></p>
                 <a class="rc-tx" id="rc-tx" href="https://etherscan.io/" target="_blank" rel="noopener noreferrer" hidden>View the transaction on Etherscan</a>
@@ -464,6 +528,7 @@
     <div class="wrap">
       <h2 id="join-h">Join</h2>
       <ul class="join-list">
+        <li><b>Everyone.</b> Play the Zombi chain, try to rob it as Mallory, sign the roll call, mint your Zombi and bring a friend. The more people know there is a way through, the less a scare can do.</li>
         <li><b>Node operators.</b> Keep your own copies of Bitcoin and Ethereum state and rehearse the checkpoint with us: recompute the hashes, publish them, compare. Every independent copy that matches will make the checkpoint stronger.</li>
         <li><b>Researchers.</b> Break the rule. Every rule in the bundle has failing cases beside its passing one; find the case we missed, and bring attacks, proposals and better checkpoint math.</li>
         <li><b>Wallets and builders.</b> Ship move one: a place for users to register a post-quantum key. The earlier it lands, the more people will walk out on day one.</li>
