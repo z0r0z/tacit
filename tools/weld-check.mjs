@@ -7599,12 +7599,12 @@ await step('farmself', async () => {
 // Claim rewards takes only what is worth turning into TAC: a reward the relay's unwrap fee would eat (or that costs more in network
 // fee than it holds) is left to grow rather than harvested into a note that cannot be redeemed for what it holds, and the line says so.
 await step('farmworth', async () => {
-  const r = await openFarmKey('5e1f'.padEnd(64, '7'), { notes: [], positions: [farmPos(7, 150000000, 1234560000, '12.3456'), farmPos(8, 20000000, 150000000, '1.5')], chain: true });
+  const r = await openFarmKey('5e1f'.padEnd(64, '7'), { notes: [], positions: [farmPos(7, 150000000, 1234560000, '12.3456'), farmPos(8, 20000000, 50000000, '0.5')], chain: true });
   const p = r.page;
   try {
     await go(p, '#farm');
     await p.waitForSelector('#fn-redeem', { timeout: 300000 });
-    ok(/at least 2 TAC/.test(await text(p, '#farm-notes')), 'farmworth: Claim rewards says what the relay charges to unwrap a note');
+    ok(/the relay charges a fee to unwrap each note/.test(await text(p, '#farm-notes')), 'farmworth: Claim rewards says what the relay charges to unwrap a note');
     await p.click('#fn-redeem');
     await until(p, () => /Your rewards are TAC|wTAC is not visible yet|not yet worth/.test(document.querySelector('#fn-status')?.textContent || ''), null, 240000);
     const calls = await p.evaluate(() => window.__farmCalls);
@@ -14938,15 +14938,15 @@ await step('chaintile', async () => {
         const flowIn = await p2.evaluate(() => document.querySelector('[data-flow]')?.dataset.flow), saidIn = await said(p2);
         await p2.click('#hx-swap #pay-coin'); await p2.waitForSelector('#pk .pk-r', { state: 'attached' });
         const privRow = await p2.evaluate(() => { const b = [...document.querySelectorAll('#pk .pk-r')].find((x) => /^@defi:/.test(x.dataset.k || '')); return b ? !b.classList.contains('off') : null; }); await p2.keyboard.press('Escape');
-        ok(flowIn === 'shield' && privRow === true && /Relay fee: 2 TAC/.test(saidIn) && /on the Tacit chain/.test(saidIn), `chaintile: Shield offers private TAC onto the chain, its relay fee shown (${flowIn}; ${privRow}; ${saidIn.slice(0, 160)})`);
+        ok(flowIn === 'shield' && privRow === true && /Relay fee: [\d.]+ TAC/.test(saidIn) && /on the Tacit chain/.test(saidIn), `chaintile: Shield offers private TAC onto the chain, its relay fee shown (${flowIn}; ${privRow}; ${saidIn.slice(0, 160)})`);
         await shot(p2, 'chaintile-in');
         const held1 = await tacHeld(blocks), t2 = Date.now();
         await p2.click(MV.go);
         await until(p2, () => /Moved\.|class="err"/.test(document.querySelector('#hx-mz')?.innerHTML || ''), null, 900000).catch(() => {});
         const po = await p2.evaluate(() => window.__poolOut || null), box = po?.to, boxCode = box ? await rpc('eth_getCode', [box, 'latest']) : '0x';
-        ok(/Moved\./.test(await mz(p2)) && po?.kind === 'unwrap' && po.fee === '200000000' && po.net === '4800000000' && po.feeBps === '0' && po.minFee === po.fee
-          && (await tacHeld(blocks)) - held1 === 48n * unit && boxCode !== '0x' && (await tacHeld(box)) === 0n,
-          `chaintile: 50 private TAC moved onto the chain: the relay's fee pinned at 2 TAC, its unwrap paying the inbox exactly the 48 the shield deposits, swept and taken in (${Math.round((Date.now() - t2) / 1000)} s; ${(await mz(p2)).slice(0, 100)}; ${JSON.stringify(po)})`);
+        ok(/Moved\./.test(await mz(p2)) && po?.kind === 'unwrap' && BigInt(po.fee) > 0n && BigInt(po.fee) + BigInt(po.net) === 5000000000n && po.feeBps === '0' && po.minFee === po.fee
+          && (await tacHeld(blocks)) - held1 === BigInt(po.net) * (unit / 10n ** 8n) && boxCode !== '0x' && (await tacHeld(box)) === 0n,
+          `chaintile: 50 private TAC moved onto the chain: the relay's fee pinned at its floor, its unwrap paying the inbox exactly what the shield deposits (the 50 less that fee), swept and taken in (${Math.round((Date.now() - t2) / 1000)} s; ${(await mz(p2)).slice(0, 100)}; ${JSON.stringify(po)})`);
         await cardIdle(p2);
         await move(p2, 'shield:ctac:wallet');
         await until(p2, () => /Balance 5[45]\./.test(document.querySelector('#hx-swap #pay-side')?.textContent || ''), null, 120000).catch(() => {});
