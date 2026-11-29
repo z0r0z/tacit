@@ -4651,6 +4651,8 @@ function xtUsdSoon(r) {
   if (!r || r.usdBusy || (r.usdAt && Date.now() - r.usdAt < (r.usd != null ? 30 * 60e3 : 60e3))) return;
   r.usdBusy = true; r.usdAt = Date.now();
   (async () => {
+    if (r.registered == null) await (r.p || xtResolve(r));      // until the pool has been read the record's decimals are a guess (18): priced from it, an 8-decimal token came out ten billion times too dear, for half an hour
+    if (r.registered == null) return;
     if (!SWC.card) { hxSwap(); await swcLoad().catch(() => {}); }
     const eu = SWC.card?.ethUsd?.(), per = eu ? await xtMarket(r) : null;
     if (eu && per > 0) { r.usd = eu / per; dashSoon(); }
