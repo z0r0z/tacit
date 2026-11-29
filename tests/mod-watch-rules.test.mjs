@@ -133,7 +133,7 @@ ok('empty and very short messages are ignored', ['', '   ', 'hi', 'ok!'].every((
 { const r = E('verify at https://tacit-finance.xyz: send me your seed phrase'); ok('rules combine: both reasons are reported, as a removal request at high severity', ids(r).includes('seed-ask') && ids(r).includes('phish-typosquat') && r.action === 'delete' && r.severity === 'high', r); }
 { const r = E('https://bit.ly/x claim your free airdrop'); ok('flag-only rules give a flag at normal severity, with plain labels and the rule as the source', r.action === 'flag' && r.severity === 'normal' && r.reasons.every((x) => x.source === 'rule' && /\w{4}/.test(x.label)), r); }
 ok('every rule has a stable id, a plain label, and is either delete-class (exactly three) or flag-class', Object.keys(RULES).length === 9 && Object.entries(RULES).filter(([, v]) => v.action === 'delete').map(([k]) => k).sort().join() === 'phish-typosquat,seed-ask,seed-posted' && Object.values(RULES).every((v) => v.label.length > 8));
-ok('normalize folds case, full-width letters and invisible characters', normalize('  ＳＥＥＤ​  Phrase ') === 'seed phrase');
+ok('normalize folds case, full-width letters and invisible characters', normalize(`  ${cp(0xff33, 0xff25, 0xff25, 0xff24)}${ZWSP}  Phrase `) === 'seed phrase');
 
 // ---- the model prefilter
 const M = (content, ctx = {}) => E(content, ctx).action === 'model';
