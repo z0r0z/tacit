@@ -171,6 +171,15 @@ export function buildGovernance(deps) {
     return out.slice(0, cap);
   }
 
+  // The values under these keys, in key order, read eight at a time; a key whose value is gone is left out.
+  async function getAll(kvNs, keys) {
+    const out = [];
+    for (let i = 0; i < keys.length; i += 8) {
+      for (const v of await Promise.all(keys.slice(i, i + 8).map((k) => kvNs.get(k.name, 'json')))) if (v) out.push(v);
+    }
+    return out;
+  }
+
   function u32le(n) { const b = new Uint8Array(4); let v = (n >>> 0); for (let i = 0; i < 4; i++) { b[i] = v & 0xff; v >>>= 8; } return b; }
 
   const voteScopeId = govVoteScopeId;
@@ -565,11 +574,7 @@ export function buildGovernance(deps) {
   // ====================== route handlers ======================================
   async function listProposals(env, network, url, cors) {
     const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
-    const out = [];
-    for (const k of list.keys) {
-      const p = await env.REGISTRY_KV.get(k.name, 'json');
-      if (p) out.push(proposalPublicView(p, false));
-    }
+    const out = (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false));
     out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     const status = url.searchParams.get('status');
     const filtered = status ? out.filter((p) => p.status === status) : out;
@@ -582,10 +587,8 @@ export function buildGovernance(deps) {
     if (!p) return jsonResponse({ error: 'proposal not found' }, 404, cors);
     let votes = null;
     if (url.searchParams.get('votes') === '1') {
-      votes = [];
       const vl = await env.REGISTRY_KV.list({ prefix: vPrefix(network, idHex), limit: 1000 });
-      for (const k of vl.keys) { const rec = await env.REGISTRY_KV.get(k.name, 'json'); if (rec) votes.push(rec); }
-      votes = effectiveVotes(votes);
+      votes = effectiveVotes(await getAll(env.REGISTRY_KV, vl.keys));
       votes.sort((a, b) => (b.voted_at || 0) - (a.voted_at || 0));
     }
     return jsonResponse({ proposal: proposalPublicView(p, votes !== null, votes) }, 200, cors);
@@ -776,6 +779,8 @@ export function buildGovernance(deps) {
       weight = w;
     }
 
+    // The weight checks above can run past the deadline; a vote is stored only while the window is open.
+    if (nowS() >= p.voting_ends_at) return jsonResponse({ error: 'voting window has ended' }, 409, cors);
     const existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
     const record = {
       proposal_id: idHex, network, kind, choice, weight: weight.toString(),
@@ -788,8 +793,9 @@ export function buildGovernance(deps) {
     // running tally — recompute from the live vote set (authoritative, immune
     // to lost read-modify-write races; bounded by GOV_MAX_VOTES_SNAPSHOT).
     const { tally, votes } = await tallyOf(env, network, idHex, p.choices.length);
-    p.tally = tally;
-    await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(p));
+    // The record is read again so a close or an execution link written while this vote was checked is not written over.
+    const cur = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
+    if (cur && !cur.finalized) { cur.tally = tally; await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(cur)); }
 
     // what this vote counts for now: its own TAC and the delegators it carries who have not voted themselves
     const mine = votes.find((v) => v.voter === voterId && v.kind === record.kind);
@@ -804,9 +810,7 @@ export function buildGovernance(deps) {
     const totals = new Array(nChoices).fill(0n);
     let total = 0n, pub = 0, priv = 0, voters = 0, deleg = 0n;
     const keys = await listAllKeys(env.REGISTRY_KV, vPrefix(network, idHex), GOV_MAX_VOTES_SNAPSHOT);
-    const recs = [];
-    for (const k of keys) { const rec = await env.REGISTRY_KV.get(k.name, 'json'); if (rec) recs.push(rec); }
-    const votes = effectiveVotes(recs);
+    const votes = effectiveVotes(await getAll(env.REGISTRY_KV, keys));
     for (const rec of votes) {
       const w = big(rec.weight);
       const ci = rec.choice | 0;

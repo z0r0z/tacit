@@ -62,7 +62,7 @@ async function underHourlyCap(env, userId, now = Date.now()) {
 async function discord(env, method, path, { body, reason } = {}, fetchImpl = fetch) {
   try {
     const headers = { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(reason ? { 'X-Audit-Log-Reason': encodeURIComponent(wellFormed(String(reason).slice(0, 200))) } : {}) };
-    const res = await fetchImpl(`https://discord.com/api/v10${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetchImpl(`https://discord.com/api/v10${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) });
     const text = await res.text(); let json = {}; try { json = text ? JSON.parse(text) : {}; } catch {}
     return { ok: res.ok, status: res.status, json };
   } catch { return { ok: false, status: 0, json: {} }; }

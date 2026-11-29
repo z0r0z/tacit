@@ -87,6 +87,7 @@ let ethHead = 5000;
 const ethCalls = [];
 let ethBalanceAt = () => null;
 let rpcStub = () => null;
+let onTipRead = null;   // runs while a vote's weight is being checked
 
 const gov = buildGovernance({
   jsonResponse: (obj, status = 200) => ({ status, body: obj }),
@@ -109,7 +110,7 @@ const gov = buildGovernance({
     return { vout: vouts, _txid: m && m[1], status: { confirmed: true, block_height: txHeight.get(m && m[1]) ?? 900 } };
   },
   async chainOutspendProbe(_e, _n, txid, vout) { return outspends.get(`${txid}:${vout}`) || { spent: false }; },
-  async fetchTipHeight() { return TIP; },
+  async fetchTipHeight() { if (onTipRead) onTipRead(); return TIP; },
   hash160,
   ethCall: async () => null, keccak256: keccak_256,
   ethBlockNumber: async () => ethHead,
@@ -375,4 +376,40 @@ test('execution: only a verified multisig transaction after the vote can be link
   assert.equal(view.body.proposal.execution.block, 16);
   rpcStub = () => null;
   delete env.GOV_EXEC_TOKEN;
+});
+
+test('a vote that was being checked when the proposal closed does not reopen it', async () => {
+  const { idHex } = await createAt('close during a vote');
+  const key = `gov:p:${NET}:${idHex}`;
+  // the proposal is closed (as finalize writes it) between the vote's weight check and its write
+  const realPut = env.REGISTRY_KV.put;
+  env.REGISTRY_KV.put = async function (k, v, o) {
+    await realPut.call(this, k, v, o);
+    if (k.startsWith(`gov:v:${NET}:${idHex}:`)) {
+      const rec = JSON.parse(env.REGISTRY_KV._m.get(key));
+      env.REGISTRY_KV._m.set(key, JSON.stringify({ ...rec, finalized: true, result: { winner: -1 }, tally: { closed: true } }));
+    }
+  };
+  try {
+    const voted = await castPrivate(idHex, [bigUtxo]);
+    assert.equal(voted.status, 200, JSON.stringify(voted.body));
+  } finally { env.REGISTRY_KV.put = realPut; }
+  const rec = JSON.parse(env.REGISTRY_KV._m.get(key));
+  assert.equal(rec.finalized, true, 'the close stands');
+  assert.deepEqual(rec.tally, { closed: true }, 'the closed tally is left as it was');
+});
+
+test('a vote whose weight check runs past the deadline is not stored', async () => {
+  const { idHex } = await createAt('deadline during a vote');
+  const key = `gov:p:${NET}:${idHex}`;
+  const rec = JSON.parse(env.REGISTRY_KV._m.get(key));
+  rec.voting_ends_at = Math.floor(Date.now() / 1000) + 2;
+  env.REGISTRY_KV._m.set(key, JSON.stringify(rec));
+  const realNow = Date.now;
+  onTipRead = () => { Date.now = () => realNow() + 5000; };
+  try {
+    const voted = await castPrivate(idHex, [bigUtxo]);
+    assert.equal(voted.status, 409, JSON.stringify(voted.body));
+  } finally { onTipRead = null; Date.now = realNow; }
+  assert.equal([...env.REGISTRY_KV._m.keys()].some((k) => k.startsWith(`gov:v:${NET}:${idHex}:`)), false);
 });

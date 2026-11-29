@@ -92,7 +92,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function sendMessage(env, message, fetchImpl) {   // (exported below as sendBotMessage, for the code agent's reports)
   const url = `https://discord.com/api/v10/channels/${env.NUDGER_CHANNEL_ID}/messages`;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
+    let res;
+    try { res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
     if (res.status === 429 && attempt === 0) {
       let wait = 1;
       try { wait = Number((await res.json())?.retry_after) || 1; } catch {}
