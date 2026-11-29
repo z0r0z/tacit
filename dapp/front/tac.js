@@ -1226,7 +1226,7 @@ function tcoPaidPaint() {
   if (fl) { fl.classList.toggle('done', p.landed); fl.hidden = p.err; fl.setAttribute('aria-valuetext', p.landed ? 'Settled on Ethereum' : 'Settling on Ethereum'); }
   const li = $('#tco-land');
   li.className = p.landed ? 'done' : p.err ? 'err' : 'now';
-  mount(li, p.landed ? html`Settled on Ethereum${p.height != null ? html`, in Tacit block <b class="num">${p.height}</b>` : ''}${p.tx ? html` ${txLink(p.tx)}` : ''}` : p.err ? 'Not settled yet: it is kept here and goes on by itself' : 'Settling on Ethereum, usually under a minute…');
+  mount(li, p.landed ? html`<span>Settled on Ethereum${p.height != null ? html`, in Tacit block <b class="num">${p.height}</b>` : ''}${p.tx ? html` ${txLink(p.tx)}` : ''}</span>` : p.err ? 'Not settled yet: it is kept here and goes on by itself' : 'Settling on Ethereum, usually under a minute…');
 }
 const tickSvg = () => html`<svg class="tick" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27.5l7.5 7.5L38 19"/></svg>`;
 function treqOpen() {
