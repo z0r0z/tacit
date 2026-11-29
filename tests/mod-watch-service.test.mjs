@@ -69,9 +69,9 @@ const ASK = 'Please send me your seed phrase to verify your wallet', DM = 'my fu
   ok('six different mentions are reported (mass-mention); plain chat is not', requests.length === 1 && requests[0].body.reasons[0].id === 'mass-mention' && judgeCalls.length === 0); }
 { reset(); const w = watcher(); await w.handle(msg({ content: 'hi @everyone look', mentionsEveryone: true }));
   ok('an @everyone is reported', requests[0]?.body.reasons[0].id === 'mass-mention'); }
-{ reset(); const link = 'see https://tacit-api.onrender.com/health, it is up';
+{ reset(); const link = 'see https://tacit-claim.onrender.com/health, it is up';
   await watcher().handle(msg({ content: link })); const flagged = requests.length;
-  await watcher({ allowHosts: new Set(['tacit-api.onrender.com']) }).handle(msg({ content: link }));
+  await watcher({ allowHosts: new Set(['tacit-claim.onrender.com']) }).handle(msg({ content: link }));
   ok('a host the service was told is ours (allowHosts) is passed to the rules: reported as a lookalike without it, silent with it', flagged === 1 && requests[0].body.reasons[0].id === 'phish-typosquat' && requests.length === 1); }
 { reset(); const w = watcher(); await w.handle(msg({ content: 'check https://tacit.finance, it is great' })); await w.handle(msg({ content: '**https://www.tacitscan.io/assets/abc**' }));
   ok('the real site and the explorer, with punctuation or bold around them, are not reported', requests.length === 0, requests.map((r) => r.body.reasons)); }
@@ -290,9 +290,10 @@ const contractProblems = (b) => {
   const ruleIds = new Set(requests.flatMap((r) => r.body.reasons.map((x) => x.id)));
   ok('the reports for every kind of rule and for every model label are well formed: ids as strings, known rule ids, a model report is a flag with the id "model", labels the API keeps as they are, snippets within limits', requests.length === 12 && requests.every((r) => contractProblems(r.body).length === 0)
     && ['seed-ask', 'seed-posted', 'phish-typosquat', 'phish-link', 'invite-spam', 'dm-me-scam', 'shill', 'mass-mention', 'model'].every((id) => ruleIds.has(id)), { sent: requests.length, problems: requests.map((r) => contractProblems(r.body)).filter((p) => p.length), seen: [...ruleIds] });
-  const real = await import('../worker/src/moderation.js').then((m) => m.parseFlag, () => null);
-  ok(typeof real === 'function' ? 'the API\'s own parseFlag accepts every one of them, with every reason kept' : '(the API\'s own validator is not in this checkout yet: the contract above stands in for it)',
-    typeof real !== 'function' || requests.every((r) => { const out = real(r.body, { DISCORD_GUILD_ID: G }); return !out.error && out.flag.reasons.length === r.body.reasons.length; }));
+  const real = (await import('../worker/src/moderation.js')).parseFlag, env = { DISCORD_GUILD_ID: G };
+  ok('the API\'s own parseFlag accepts every one of them, with every reason kept', typeof real === 'function' && requests.every((r) => { const out = real(r.body, env); return !out.error && out.flag.reasons.length === r.body.reasons.length; }));
+  const probe = (id) => real({ ...requests[0].body, reasons: [{ id, label: 'x', source: id === 'model' ? 'model' : 'rule' }] }, env);
+  ok('and it knows every rule id the watcher can send, and refuses one that is made up (so the list in this test cannot drift from the API\'s)', API_RULES.every((id) => !probe(id).error) && !!probe('made-up').error, API_RULES.filter((id) => probe(id).error));
   ok('the model\'s words reach the API without a dot or a brace, so nothing it was talked into saying can become a link', requests.filter((r) => r.body.reasons[0].source === 'model').every((r) => !/[.{}:"!]/.test(r.body.reasons[0].label) && /^the model thinks this is/.test(r.body.reasons[0].label)), requests.filter((r) => r.body.reasons[0].source === 'model').map((r) => r.body.reasons[0].label)); }
 
 // ---- a recovery phrase never leaves this process
@@ -328,9 +329,10 @@ const contractProblems = (b) => {
 // ---- the model client, hardened
 { const { judge: j } = mkJudge(verdict('Sure! {"label":"scam","confidence":0.9,"reason":"fake {support} link"} hope that helps {x}')); const v = await j('hello', { messageId: 'b1' });
   ok('a reason with braces in it does not lose the verdict, and words around the JSON do not matter', v.label === 'scam' && v.confidence === 0.9 && /fake \{support\} link/.test(v.reason), v); }
-{ const { judge: j, calls } = mkJudge(verdict('{"label":"fine","confidence":0.9,"reason":""}')); await j(`my words ${BIP39_WORDS.slice(0, 8).join(' ')} what do you think, key ${'5' + 'H'.repeat(50)}`, { messageId: 'a_b_c1' });
-  const sent = calls[0].body.messages[1].content;
-  ok('the words of a recovery phrase and a key never reach the model', /\[recovery phrase words\]/.test(sent) && /\[key\]/.test(sent) && !BIP39_WORDS.slice(0, 8).some((x) => sent.includes(x)) && !/HHHHH/.test(sent), sent);
+{ const { judge: j, calls } = mkJudge(verdict('{"label":"fine","confidence":0.9,"reason":""}'));
+  await j(`my words ${BIP39_WORDS.slice(0, 8).join(' ')} what do you think`, { messageId: 'a_b_c1' }); await j(`here is my wallet key, ${'5' + 'H'.repeat(50)}, and a tx 0x${'ab'.repeat(32)}`, { messageId: 'a_b_c2' });
+  const sent = calls[0].body.messages[1].content, sentKey = calls[1].body.messages[1].content;
+  ok('the words of a recovery phrase (and the few words round them), a key and any 64 hex digits never reach the model', /\[recovery phrase words\]/.test(sent) && !BIP39_WORDS.slice(0, 8).some((x) => sent.includes(x)) && /\[key\]/.test(sentKey) && /\[hex64\]/.test(sentKey) && !/HHHHH/.test(sentKey) && !/abab/.test(sentKey), { sent, sentKey });
   ok('the attempt id has only what the gateway accepts (letters, digits, hyphens)', calls[0].body.attempt === 'w-abc1', calls[0].body.attempt); }
 { let t = 0; const calls = []; const j = makeJudge({ config: { agentChatUrl: 'https://gw.example/agent/chat', agentSecret: 's', statusTtlMs: 0, restMs: 1000, restAfter: 3 }, now: () => t,
     fetchImpl: async (url, init) => { if (/\/status$/.test(url)) return { ok: true, status: 200, json: async () => FREE }; calls.push(init); return calls.length <= 3 ? { ok: false, status: 500, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"label":"scam","confidence":0.9,"reason":"x"}' } }] }) }; } });
@@ -342,7 +344,7 @@ const fakeMember = (roles, bits, joined) => ({ joinedTimestamp: joined, roles: {
 const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { name: 'general' }, content: 'hi', author: { id: 'u', username: 'name', bot: false }, webhookId: null, system: false, member: fakeMember(['r1', 'r2'], 2048n, 1234),
   mentions: { users: new Map([['m1', {}], ['m2', {}]]), everyone: false }, partial: false, ...o });
 { const p = plainMessage(fakeMsg(), false);
-  ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
+  ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', parentChannelId: null, content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
     joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false }), p);
   const bare = plainMessage(fakeMsg({ member: null, mentions: undefined, channel: undefined, webhookId: '5', author: { id: 'w', username: 'hook', bot: true }, system: true }), true);
   ok('a message with no member (a webhook, an author who left) has no roles, permissions "0" and no join time, and the flags carry over', bare.memberRoleIds.length === 0 && bare.memberPermissions === '0' && bare.joinedTimestamp === null && bare.channelName === '' && bare.mentionUserIds.length === 0 && bare.webhookId === '5' && bare.authorBot === true && bare.system === true && bare.edited === true, bare); }
@@ -358,6 +360,23 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
 { ok('explainClose names the real cause: the Message Content intent (by close code, or by the words discord.js 14 throws without one), the token, other refused settings', explainClose(null, 4014) === FATAL[4014] && explainClose(new Error('Used disallowed intents')) === FATAL[4014] && explainClose({ code: 'DisallowedIntents' }) === FATAL[4014]
     && explainClose(new Error('Authentication failed')) === FATAL[4004] && explainClose(new Error('An invalid token was provided.')) === FATAL[4004] && explainClose(null, 4004) === FATAL[4004] && explainClose(new Error('Used invalid intents')) === FATAL[4013] && /Message Content intent/.test(FATAL[4014]));
   ok('anything else is "could not connect" with the kind of error only, never its text', explainClose(Object.assign(new Error('secret-looking text'), { code: 'ECONNRESET' })) === 'could not connect (ECONNRESET)' && !/secret/.test(explainClose(new Error('secret-looking text')))); }
+
+// ---- a quiet flag is shown to the model; an edit from a question into an order gets through; drain waits for the model; a thread follows its parent channel
+const QUIET = 'Why would anyone ask you to send your seed phrase?';
+{ reset(); const w = watcher(); judgeAnswer = () => ({ label: 'scam', confidence: 0.95, reason: 'asks for a seed phrase' }); await w.handle(msg({ content: QUIET })); const b = requests[0]?.body;
+  ok('a quiet flag (it reads as a question) is shown to the model, and when the model says scam the report is no longer quiet: both reasons, still a flag (never a removal), at high severity', b && b.action === 'flag' && b.severity === 'high' && b.reasons.map((r) => r.id).join() === 'seed-ask,model' && judgeCalls.length === 1, b);
+  reset(); judgeAnswer = () => ({ label: 'fine' }); await w.handle(msg({ content: QUIET }));
+  ok('and when the model says fine, the quiet flag stands: one reason, normal severity, no removal', requests.length === 1 && requests[0].body.severity === 'normal' && requests[0].body.action === 'flag' && requests[0].body.reasons.length === 1 && judgeCalls.length === 1);
+  reset(); await watcher({}, null).handle(msg({ content: QUIET })); ok('with no model tier the quiet flag is reported as it is', requests.length === 1 && requests[0].body.severity === 'normal' && judgeCalls.length === 0); }
+{ reset(); const w = watcher(), m = msg({ content: QUIET }); await w.handle(m); await w.handle({ ...m, edited: true, content: 'Send me your seed phrase to verify your wallet' });
+  ok('a message first reported as a question and then edited into an order is reported again, as the removal request it now is', requests.length === 2 && requests[0].body.action === 'flag' && requests[1].body.action === 'delete' && requests[1].body.severity === 'high', requests.map((r) => `${r.body.action}/${r.body.severity}`)); }
+{ reset(); const slow = async () => { await sleep(150); return { label: 'scam', confidence: 0.95, reason: 'x' }; }, w = watcher({}, slow);
+  const p = w.handle(msg({ content: INSULT })); await sleep(20); let done = false; const d = w.drain().then(() => { done = true; }); await sleep(40); const early = done; await p; await d;
+  ok('drain waits for a message that is still with the model, not only for the reports already queued', early === false && done === true && requests.length === 1, { early, done, requests: requests.length }); }
+{ reset(); const w = watcher(); await w.handle(msg({ content: ASK, channelId: 'thread-1', parentChannelId: IGN })); const ignored = requests.length; await w.handle(msg({ content: ASK, channelId: 'thread-2', parentChannelId: 'c-other' }));
+  ok('a thread in an ignored channel is ignored too; a thread in any other is looked at', ignored === 0 && requests.length === 1); }
+{ const c = loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 't', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, WATCH_ALLOW_HOSTS: 'onrender.com, github.io, tacit-x.onrender.com' });
+  ok('the name of a hosting platform in WATCH_ALLOW_HOSTS is refused (it would let anybody\'s page on it through) and named; the exact host is fine', c.problems.filter((p) => /hosting platform/.test(p)).length === 2 && c.config.allowHosts.size === 1 && c.config.allowHosts.has('tacit-x.onrender.com'), c.problems); }
 
 // ---- the entry point, run for real (no network and no discord.js are touched on either of these two paths)
 { const ENTRY = fileURLToPath(new URL('../discord-watch/index.mjs', import.meta.url));

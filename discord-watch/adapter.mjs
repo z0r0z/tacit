@@ -21,7 +21,7 @@ export const explainClose = (e, closedWith) => {
 
 // the adapter from a discord.js Message to the plain object the watcher takes
 export const plainMessage = (m, edited) => ({
-  id: m.id, guildId: m.guildId, channelId: m.channelId, channelName: m.channel?.name ?? '', content: m.content ?? '',
+  id: m.id, guildId: m.guildId, channelId: m.channelId, channelName: m.channel?.name ?? '', parentChannelId: m.channel?.isThread?.() ? m.channel.parentId ?? null : null, content: m.content ?? '',
   authorId: m.author?.id, authorUsername: m.author?.username ?? '', authorBot: !!m.author?.bot, webhookId: m.webhookId ?? null, system: !!m.system,
   joinedTimestamp: m.member?.joinedTimestamp ?? null, memberRoleIds: m.member ? [...m.member.roles.cache.keys()] : [],
   memberPermissions: m.member?.permissions?.bitfield != null ? String(m.member.permissions.bitfield) : '0',
