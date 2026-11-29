@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=56182492';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=6cd8b39b';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
@@ -301,7 +301,7 @@ async function withdraw({ id = null, units = null } = {}) {
     if (busy) return;
     const other = o.body.querySelector('input[name="wd-to"]:checked')?.value !== 'own', t = target(), chk = payout.checkAddress(addr.value), v = amount();
     addr.hidden = !other;
-    if (v && v !== feeFor) { const my = ++seq; feeFor = v; fee = null; payout.quote(v).then((f) => { if (my === seq) { fee = f; paint(); } }, () => { if (my === seq) { say.textContent = 'The fee could not be read just now. Try again soon.'; } }); }
+    if (v && v !== feeFor) { const my = ++seq; feeFor = v; fee = null; payout.quote(v).then((f) => { if (my === seq) { fee = f; paint(); } }, () => { if (my === seq) { feeFor = null; say.textContent = 'The fee could not be read just now. Trying again.'; setTimeout(() => { if (my === seq && !busy && o.body.isConnected) paint(); }, 8000); } }); }
     const tooMuch = !fixed && v && max != null && v > max, tooLittle = v && fee && fee.net <= 0n;
     go.disabled = !t || !v || !fee || feeFor !== v || tooMuch || tooLittle;
     say.textContent = other && addr.value.trim() && !chk.ok ? chk.why

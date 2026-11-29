@@ -67,7 +67,7 @@ export function attestOffer(rec, digest) {
 // The latest published proof and the pool's digest, read together. → { rec, digest, offer }
 export async function readProof({ api, call, fetchImpl = webFetch, network = 'mainnet' }) {
   const [r, digest] = await Promise.all([
-    fetchImpl(`${trimSlash(api)}/reflection/proof?network=${network}`).then((x) => { if (!x.ok) throw new Error(`reflection/proof: HTTP ${x.status}`); return x.json(); }),
+    fetchImpl(`${trimSlash(api)}/reflection/proof?network=${network}`, { signal: AbortSignal.timeout(20_000) }).then((x) => { if (!x.ok) throw new Error(`reflection/proof: HTTP ${x.status}`); return x.json(); }),
     call(POOL, SEL_ATTESTED_DIGEST),
   ]);
   const rec = (r && r.proof) || null;
@@ -127,7 +127,7 @@ export function pickSettle(jobs, { costWei = null, marginBps = 0n, nowMs = Date.
 }
 // The board as the API lists it, refused when it names a pool other than POOL: settles go to the pool named here, not by the answer.
 export async function readBoard({ api, fetchImpl = webFetch, limit = 64 }) {
-  const res = await fetchImpl(`${trimSlash(api)}/confidential/open?limit=${Number(limit)}`);
+  const res = await fetchImpl(`${trimSlash(api)}/confidential/open?limit=${Number(limit)}`, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`confidential/open: HTTP ${res.status}`);
   const b = await res.json();
   if (b?.pool && lc(b.pool) !== lc(POOL)) throw new Error(`the board names pool ${b.pool}, not ${POOL}`);
@@ -135,7 +135,7 @@ export async function readBoard({ api, fetchImpl = webFetch, limit = 64 }) {
 }
 // Tells the API a job landed, so it leaves the board and its holder's page reads it settled. → { ok, status } as the API answers.
 export async function reportLanded({ api, fetchImpl = webFetch, jobId, txHash }) {
-  const res = await fetchImpl(`${trimSlash(api)}/confidential/landed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId, txHash }) });
+  const res = await fetchImpl(`${trimSlash(api)}/confidential/landed`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId, txHash }), signal: AbortSignal.timeout(20_000) });
   let body = null;
   try { body = await res.json(); } catch { /* the status alone */ }
   return { ok: res.ok && body?.ok !== false, status: res.status, body };

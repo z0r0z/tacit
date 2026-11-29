@@ -26,7 +26,7 @@ import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=2b503470';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=9bb19e15';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=171b461a';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();
@@ -102,7 +102,7 @@ export async function openPair({ T, ux, priv, pubHex, wallet = null, ask, fetchI
   // (a lock of sats never takes a coin tacit.js finds a note on: its holdings scan, when the page has tacit.js)
   const holdings = T && typeof T.scanHoldings === 'function' ? () => T.scanHoldings() : null;
   // The take of an ETH-for-Bitcoin swap, signed ahead and posted where a watcher reads it (dapp/take-presig.js): true only when the API took it. Best effort.
-  const takePresig = presigBase ? { publish: async (p) => { const r = await fetchImpl(`${presigBase}/take-presig`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ presig: p }) }); if (!r || !r.ok) return false; const j = await r.json().catch(() => null); return !!(j && j.ok === true); } } : null;
+  const takePresig = presigBase ? { publish: async (p) => { const r = await fetchImpl(`${presigBase}/take-presig`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ presig: p }), signal: AbortSignal.timeout(10000) }); if (!r || !r.ok) return false; const j = await r.json().catch(() => null); return !!(j && j.ok === true); } } : null;
   const pair = makePairClient({ btc, evm, seed, stores, discover, counterFor: counterOf, reverseCallFor, feed, ...(now ? { now } : {}), tend, exclusive, memo, strikes, holdings, ...(takePresig ? { takePresig } : {}) });
   const run = ({ everyMs = 15000, onChange = () => {} } = {}) => {
     let busy = false, stopped = false;

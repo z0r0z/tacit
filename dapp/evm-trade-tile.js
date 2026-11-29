@@ -19,6 +19,7 @@ import {
   encErc20Allowance, encErc20Approve, encErc20BalanceOf, decUint256,
 } from './evm-trade-venues.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
+import { hedgedRpc, nodeHealth } from './trade/rpc.js';
 
 const DEBOUNCE_MS = 300;
 // The review's confirm button takes focus when the dialog opens, and Enter in the amount box
@@ -53,23 +54,16 @@ function mainnetRpcs() {
   const d = getConfidentialDeployment('mainnet');
   return (d && Array.isArray(d.rpcs)) ? d.rpcs : [];
 }
+// A node that does not answer is hedged past after a moment and rested for the page, so one hung node does not hold every read of a quote for its whole timeout.
+const lanePassed = nodeHealth({ store: (() => { try { return globalThis.localStorage || null; } catch { return null; } })(), key: 'tacit-lane-rpc-rest-v1', shared: true });
 async function rpcCall(method, params, { retryPasses = 2 } = {}) {
   const urls = mainnetRpcs();
   if (!urls.length) throw new Error('no mainnet RPC endpoints configured');
   let lastErr;
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   for (let pass = 0; pass < retryPasses; pass++) {
     if (pass > 0) await sleep(400 * pass);
-    for (const url of urls) {
-      try {
-        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(12000) });
-        if (!r.ok) { lastErr = new Error(`rpc ${r.status}`); continue; }
-        const j = await r.json();
-        if (j && j.error) { lastErr = Object.assign(new Error(j.error.message || 'rpc error'), { data: j.error.data, code: j.error.code }); continue; }
-        if (!j || !('result' in j)) { lastErr = new Error('rpc: no result'); continue; }
-        return j.result;
-      } catch (e) { lastErr = e; }
-    }
+    try { return await hedgedRpc(urls, method, params, { health: lanePassed, timeoutMs: 12000, lastTimeoutMs: 12000 }); }
+    catch (e) { if (e && e.revert) throw e; lastErr = e; }
   }
   throw lastErr || new Error('all mainnet RPCs failed');
 }
@@ -380,7 +374,7 @@ function createLane(host, opts0) {
       ? Promise.race([v.quoteZQuoter({ dir: d, amountIn: amt, account }).then((r) => r || { venue: VENUES.ZQUOTER, status: 'error' }, () => ({ venue: VENUES.ZQUOTER, status: 'error' })), sleep(ZQUOTER_WAIT_MS).then(() => ({ venue: VENUES.ZQUOTER, status: 'timeout' }))])
       : Promise.resolve(null);
     try {
-      const result = await v.quoteAll({ dir: d, amountIn: amt, account, includeZQuoter: false });
+      const result = await v.quoteAll({ dir: d, amountIn: amt, account, includeZQuoter: false, includeV4: false });
       if (S.destroyed || seq !== S.quoteSeq) return;
       result.zquoter = { venue: VENUES.ZQUOTER, status: 'pending' };
       S.quote = result;
@@ -719,7 +713,7 @@ function createLane(host, opts0) {
       await ensureAllowance(built, addr, approveStep, paint);
 
       signStep.status = 'working'; signStep.note = 're-checking the price'; paint();
-      const fresh = await venues().quoteAll({ dir: d, amountIn: amt, account: addr, includeZQuoter: false });
+      const fresh = await venues().quoteAll({ dir: d, amountIn: amt, account: addr, includeZQuoter: false, includeV4: false });
       if (!fresh.best) throw new Error('No venue can fill this amount right now — nothing was sent.');
       if (fresh.best.amountOut < minOut) {
         const newMin = minOutOf(fresh.best.amountOut, S.slippageBps);
