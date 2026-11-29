@@ -132,8 +132,9 @@ const D1 = '600000000000000031', seedMsg = nextMsg(); reset(); msgAuthor = D1;
 const seed = await post('/mod/flag', flagBody({ message: seedMsg, author: { id: D1, username: 'oops' }, action: 'delete', severity: 'high', snippet: 'a b c d e f g h i j k l', reasons: [{ id: 'seed-posted', label: 'looks like a recovery phrase', source: 'rule' }] })); const autoPost = logPosts()[0];
 ok('with automatic removal on, a report that asks for it is removed AT ONCE, with an audit reason naming the rule', seed.json.handled === 'removed' && of('DELETE', `/channels/${CHAN}/messages/${seedMsg}`).length === 1 && /^automatic: looks like a recovery phrase/.test(reason(of('DELETE', '/channels/')[0])));
 ok('the author gets the recovery-phrase warning (treat the wallet as compromised), in a DM that mentions nobody', /compromised/.test(of('POST', '/channels/dm-channel/messages')[0]?.body.content || '') && of('POST', '/channels/dm-channel/messages')[0].body.allowed_mentions.parse.length === 0);
-ok('a strike is counted, the log says what was removed automatically and why, silently, with a Wrong call button', autoPost && /Removed automatically/.test(autoPost.body.content) && /strike 1 of 3/.test(autoPost.body.content) && autoPost.body.flags === 4100 && autoPost.body.components[0].components[0].label === 'Wrong call');
+ok('no strike is counted for a person whose own recovery phrase was removed (the victim, not the offender); the log says what was removed automatically and why, silently, with a Wrong call button', autoPost && /Removed automatically/.test(autoPost.body.content) && !/strike/i.test(autoPost.body.content) && autoPost.body.flags === 4100 && autoPost.body.components[0].components[0].label === 'Wrong call');
 const D2 = '600000000000000032'; reset(); msgAuthor = D2; const scam = await post('/mod/flag', flagBody({ author: { id: D2, username: 'drain' }, action: 'delete', severity: 'high', snippet: 'verify at tacit-finance.xyz', reasons: [{ id: 'phish-typosquat', label: 'a look-alike of our site', source: 'rule' }] }));
+const scamPost = logPosts()[0];
 ok('another kind gets the generic scam warning', scam.json.handled === 'removed' && /looked like a scam/.test(of('POST', '/channels/dm-channel/messages')[0]?.body.content || ''));
 const D3 = '600000000000000033'; reset(); msgAuthor = D3; const flagOnly = await post('/mod/flag', flagBody({ author: { id: D3, username: 'x' }, action: 'flag', reasons: [{ id: 'shill', label: 'looks like shilling', source: 'rule' }] }));
 ok('a report that only asks for a flag stays a flag even with automatic removal on', flagOnly.json.handled === 'flagged' && of('DELETE', '/').length === 0);
@@ -147,8 +148,10 @@ const D6 = '600000000000000036'; reset(); msgAuthor = D6; answer = (m) => (m ===
 const delFail = await post('/mod/flag', flagBody({ author: { id: D6, username: 'g' }, action: 'delete', severity: 'high', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase', source: 'rule' }] }));
 ok('if Discord fails to delete, the answer is 502 (the watcher retries once) and nothing is logged as done', delFail.status === 502 && logPosts().length === 0);
 // wrong call
-reset(); const wc = await click(autoPost.body.components[0].components[0].custom_id, { content: autoPost.body.content });
+reset(); const wc = await click(scamPost.body.components[0].components[0].custom_id, { content: scamPost.body.content });
 ok('Wrong call under an automatic removal takes the strike back, says so, and cannot be pressed again', /Marked a wrong call by mod01: the strike it counted was taken back/.test(wc.data.content) && wc.data.components.length === 0);
+reset(); const wcVictim = await click(autoPost.body.components[0].components[0].custom_id, { content: autoPost.body.content });
+ok('Wrong call on the removal of a person\'s own recovery phrase (it counted no strike) says so and takes nothing back', /counted no strike/.test(wcVictim.data.content), wcVictim.data.content);
 const strikesNow = await (async () => interact({ type: 2, id: '1', guild_id: G, application_id: BOT, channel_id: LOG, member: { user: { id: MODU, username: 'mod01' }, roles: [] }, data: { name: 'strikes', type: 1, options: [{ name: 'member', type: 6, value: D1 }], resolved: { users: { [D1]: { id: D1, username: 'oops' } } } } }))();
 ok('and that person has no strikes now', /no strikes/.test(strikesNow.data.content));
 ok('a stranger cannot press Wrong call', /Only the moderators/.test((await click(autoPost.body.components[0].components[0].custom_id, { user: MEMBER })).data.content));
@@ -210,6 +213,14 @@ const R4 = '600000000000000402'; msgAuthor = R4; reset(); const ruleAndModel = a
 ok('but one model verdict among the reasons makes the whole report a notice, even next to a rule on the short list', ruleAndModel.json.handled === 'flagged' && of('DELETE', '/').length === 0, ruleAndModel.json);
 const R5 = '600000000000000403'; msgAuthor = R5; reset(); const flagRulesOnly = await post('/mod/flag', autoBody(R5, { reasons: [{ id: 'phish-link', label: 'a shortened link', source: 'rule' }, { id: 'dm-me-scam', label: 'asks people to DM', source: 'rule' }] }));
 ok('and a report that asks for removal with only flag-class rules is a notice', flagRulesOnly.json.handled === 'flagged' && of('DELETE', '/').length === 0, flagRulesOnly.json);
+const Q1 = '600000000000000411'; msgAuthor = Q1; reset();
+const quietFirst = await post('/mod/flag', flagBody({ author: { id: Q1, username: 'q411' }, action: 'flag', severity: 'normal', reasons: [{ id: 'seed-ask', label: 'asks for a seed phrase - maybe a question or a quote', source: 'rule' }] }));
+const firmAfter = await post('/mod/flag', autoBody(Q1));
+ok('a firm removal right after a quiet flag about the same person is a removal in full: deleted, they are told, a strike is counted, and the log says so with a Wrong call button (it is not taken for another copy of an earlier removal)', quietFirst.json.handled === 'flagged' && firmAfter.json.handled === 'removed' && of('DELETE', '/channels/').length === 1 && of('POST', '/channels/dm-channel/messages').length === 1 && logPosts().some((c) => /Removed automatically/.test(c.body.content) && c.body.components?.[0]?.components?.[0]?.label === 'Wrong call') && (await strikeTimes(Q1)).length === 1, { quiet: quietFirst.json, firm: firmAfter.json, deletes: of('DELETE', '/channels/').length, dms: of('POST', '/channels/dm-channel/messages').length, logs: logPosts().map((c) => c.body.content.slice(0, 40)) });
+const Q2 = '600000000000000412'; msgAuthor = Q2; reset(); const q2Msg = nextMsg();
+await post('/mod/flag', autoBody(Q2, { message: q2Msg })); const copy = await post('/mod/flag', autoBody(Q2, { message: nextMsg() }));
+ok('while a second copy of what was just removed (the same person, a firm removal before it) is still only taken down: no second DM, strike or log', copy.json.handled === 'removed' && of('DELETE', '/channels/').length === 2 && of('POST', '/channels/dm-channel/messages').length === 1 && logPosts().filter((c) => /Removed automatically/.test(c.body.content)).length === 1 && (await strikeTimes(Q2)).length === 1);
+await env.REGISTRY_KV.delete(`mod:fa:${Math.floor(Date.now() / 600000)}`);   // (these removals are not counted against the ten-minute brake the later cases depend on)
 // 6. Wrong call takes back THAT strike, once
 const W1 = '600000000000000096'; await env.REGISTRY_KV.put(`mod:s:${G}:${W1}`, JSON.stringify([Date.now() - 3 * 60000])); msgAuthor = W1; reset();
 await post('/mod/flag', autoBody(W1)); const sameOffence = logPosts()[0];
