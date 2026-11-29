@@ -392,6 +392,8 @@ Domain: tacit.finance/zombi`;
   var balanceOfCalldata = (addr) => "0x" + sel("balanceOf(address)") + word(addr.replace(/^0x/, "").toLowerCase());
   var transmuteCalldata = (zombiId, zorgId) => "0x" + sel("transmute(uint256,uint256)") + word(BigInt(zombiId).toString(16)) + word(BigInt(zorgId).toString(16));
   var viewCalldata = (sig) => "0x" + sel(sig);
+  var hasMintedCalldata = (addr) => "0x" + sel("hasMinted(address)") + word(addr.replace(/^0x/, "").toLowerCase());
+  var requiredTacWhole = (id) => id <= 100 ? 1 : 1 + Math.ceil((id - 100) / 100);
   var ERRORS = ["AlreadyMinted()", "InvalidSignature()", "NeedsTac(uint256)", "MintedOut()", "NotAZombi()", "NotZombiOwner()", "NotZorgOwner()", "ZorgAlreadyTransmuted()", "TokenDoesNotExist()", "TokenAlreadyExists()"];
   var ERR_BY_SEL = Object.fromEntries(ERRORS.map((e) => [sel(e), e.replace(/\(.*/, "")]));
   function revertName(e) {
@@ -500,17 +502,37 @@ Domain: tacit.finance/zombi`;
       open = false;
       setState("soon");
       soon.hidden = false;
-      form.hidden = true;
       more.hidden = true;
-      nEl.textContent = "SOON";
-      unitEl.textContent = "roll call opens";
-      empty.textContent = "The list of supporters appears here when the roll call opens.";
+      nEl.textContent = "\xB7\xB7\xB7";
+      unitEl.textContent = "roll call unavailable";
+      empty.textContent = "The supporter list is unavailable right now. You can still sign and mint.";
       empty.hidden = false;
     }, gate = function() {
       if (tmBtn) tmBtn.disabled = !address;
-      connectBtn.disabled = !open || !provider() || !!address;
+      connectBtn.disabled = !provider() || !!address;
       connectBtn.textContent = address ? `Connected ${short(address)}` : "Connect wallet";
-      signBtn.disabled = !open || !address;
+      signBtn.disabled = !address;
+    }, watchWallet = function(p) {
+      if (watching || typeof p.on !== "function") return;
+      watching = true;
+      p.on("accountsChanged", (a) => {
+        const next = Array.isArray(a) && /^0x[0-9a-fA-F]{40}$/.test(a[0] || "") ? a[0].toLowerCase() : null;
+        if (next === address) return;
+        address = next;
+        signature = null;
+        form.hidden = false;
+        done.hidden = true;
+        mintBtn.hidden = true;
+        nextEl.hidden = true;
+        setMint("");
+        showStmt();
+        gate();
+        stepTo(address ? "sign" : "connect");
+        say(address ? `Switched to ${short(address)}. Sign the statement with this account.` : "Wallet disconnected.");
+      });
+      p.on("chainChanged", () => {
+        if (signature) mintGate();
+      });
     };
     const $ = (id) => document.getElementById(id);
     const stmtEl = $("rc-stmt");
@@ -592,15 +614,28 @@ Domain: tacit.finance/zombi`;
         showStmt();
         gate();
         stepTo("sign");
+        watchWallet(p);
         if (/^0x[0-9a-fA-F]{40}$/.test(ZOMBI_NFT) && await onMainnet(p, false)) mintStatus(p);
         say("Connected. Read the statement, add a handle if you like, then sign.");
         try {
           const r = await getJson(`/zombi/supporters/${address}`);
-          if (r.status === 200 && r.body && r.body.address) say("This address is already on the roll call. Sign again to mint with the same statement.", "ok");
+          if (r.status === 200 && r.body && r.body.address) {
+            say("This address is already on the roll call. Sign again to mint.", "ok");
+            if (r.body.handle && !handleIn.value) handleIn.value = r.body.handle;
+          }
         } catch {
         }
       } catch (e) {
         say(e && e.code === 4001 ? "Connection declined in the wallet." : "The wallet did not connect. Try again.", "bad");
+      }
+    }
+    let watching = false;
+    async function sameAccount(p) {
+      try {
+        const a = await p.request({ method: "eth_accounts" });
+        return Array.isArray(a) && String(a[0] || "").toLowerCase() === address;
+      } catch {
+        return true;
       }
     }
     async function sign() {
@@ -621,6 +656,8 @@ Domain: tacit.finance/zombi`;
       try {
         signature = await p.request({ method: "personal_sign", params: ["0x" + bytesToHex(utf8ToBytes(message)), address] });
         if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature)) throw new Error("bad signature");
+        const v = parseInt(signature.slice(-2), 16);
+        if (v < 27) signature = signature.slice(0, -2) + (v + 27).toString(16);
       } catch (e) {
         say(e && e.code === 4001 ? "Signature declined in the wallet. Nothing was sent." : "The wallet did not sign. Nothing was sent.", "bad");
         gate();
@@ -633,7 +670,14 @@ Domain: tacit.finance/zombi`;
       try {
         r = await getJson("/zombi/support", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       } catch {
-        say("The roll call could not be reached. Your signature was not sent; try again in a moment.", "bad");
+        r = null;
+      }
+      if (!r || r.status !== 200 || !r.body || !r.body.ok) {
+        say(!r ? "The roll call could not be reached, so you are not on the list yet. You can still mint below." : r.body && typeof r.body.error === "string" ? `Not added to the roll call: ${r.body.error.slice(0, 200)}. You can still mint below.` : `Not added to the roll call (status ${r.status}). You can still mint below.`, "bad");
+        form.hidden = true;
+        stepTo("mint");
+        await mintGate();
+        if (!mintBtn.hidden) mintBtn.focus();
         gate();
         return;
       }
@@ -653,21 +697,26 @@ Domain: tacit.finance/zombi`;
         (mintBtn.hidden ? share : mintBtn).focus();
         return;
       }
-      say(r.status === 429 ? "Too many signatures right now. Wait a minute and sign again." : r.body && typeof r.body.error === "string" ? `Not added: ${r.body.error.slice(0, 200)}` : `Not added (status ${r.status}). Try again.`, "bad");
-      gate();
     }
     const setMint = (text, kind) => {
       mintState.textContent = text;
       mintState.className = "rc-mint-state" + (kind ? ` ${kind}` : "");
     };
     async function onMainnet(p, ask) {
+      const isMain = (x) => {
+        try {
+          return BigInt(x) === 1n;
+        } catch {
+          return false;
+        }
+      };
       let id;
       try {
-        id = String(await p.request({ method: "eth_chainId" })).toLowerCase();
+        id = await p.request({ method: "eth_chainId" });
       } catch {
         return false;
       }
-      if (id === MAINNET) return true;
+      if (isMain(id)) return true;
       if (!ask) return false;
       try {
         await p.request({ method: "wallet_switchEthereumChain", params: [{ chainId: MAINNET }] });
@@ -675,18 +724,18 @@ Domain: tacit.finance/zombi`;
         return false;
       }
       try {
-        return String(await p.request({ method: "eth_chainId" })).toLowerCase() === MAINNET;
+        return isMain(await p.request({ method: "eth_chainId" }));
       } catch {
         return false;
       }
     }
     async function minted(p) {
-      if (!await onMainnet(p, false)) return null;
+      if (!await onMainnet(p, false)) return "network";
       try {
-        const r = await p.request({ method: "eth_call", params: [{ to: ZOMBI_NFT, data: balanceOfCalldata(address) }, "latest"] });
+        const r = await p.request({ method: "eth_call", params: [{ to: ZOMBI_NFT, data: hasMintedCalldata(address) }, "latest"] });
         return BigInt(r || "0x0") > 0n;
       } catch {
-        return null;
+        return "rpc";
       }
     }
     async function mintGate() {
@@ -703,17 +752,24 @@ Domain: tacit.finance/zombi`;
         return;
       }
       const has = await minted(p);
-      if (has) {
+      if (has === true) {
         root.dataset.mint = "minted";
         mintBtn.hidden = true;
-        setMint("MINTED: this address holds its Zombi.", "ok");
+        setMint("MINTED: this wallet has minted its Zombi.", "ok");
         return;
       }
-      if (has === null) {
+      if (has === "network") {
         root.dataset.mint = "ready";
         mintBtn.hidden = false;
         mintBtn.disabled = false;
         setMint("Your wallet is on another network. Minting switches it to Ethereum mainnet.");
+        return;
+      }
+      if (has === "rpc") {
+        root.dataset.mint = "ready";
+        mintBtn.hidden = false;
+        mintBtn.disabled = false;
+        setMint("Your wallet could not read the contract just now. Minting checks again first.");
         return;
       }
       const st = await mintStatus(p);
@@ -732,7 +788,8 @@ Domain: tacit.finance/zombi`;
       root.dataset.mint = "ready";
       mintBtn.hidden = false;
       mintBtn.disabled = false;
-      setMint("");
+      const soon2 = st && !st.out ? BigInt(requiredTacWhole(Math.min(MAX_SUPPLY, st.id + 5))) * 10n ** 18n : 0n;
+      setMint(st && soon2 > st.need && st.bal < soon2 ? `The bar rises to ${tacText(soon2)} TAC within the next few mints. If others mint first, this one fails; hold ${tacText(soon2)} TAC to be safe.` : "");
     }
     async function ethCall(p, data, from) {
       const tx = { to: ZOMBI_NFT, data };
@@ -762,7 +819,11 @@ Domain: tacit.finance/zombi`;
         mintBtn.disabled = false;
         return;
       }
-      if (await minted(p)) {
+      if (!await sameAccount(p)) {
+        setMint("Your wallet switched accounts. Sign the statement again with this account.", "bad");
+        return;
+      }
+      if (await minted(p) === true) {
         await mintGate();
         return;
       }
@@ -775,7 +836,12 @@ Domain: tacit.finance/zombi`;
         if (why) {
           setMint(why, "bad");
           await mintGate();
-          if (!mintState.textContent) setMint(why, "bad");
+          if (!mintState.textContent || n === "InvalidSignature") setMint(why, "bad");
+          return;
+        }
+        if (/0x[0-9a-f]{8}/i.test(JSON.stringify(e && (e.data || e.error || e.message) || ""))) {
+          setMint("The mint would fail. Nothing was sent.", "bad");
+          mintBtn.disabled = false;
           return;
         }
       }
@@ -812,14 +878,14 @@ Domain: tacit.finance/zombi`;
         return;
       }
       const zombiId = idOf(tmZombi, MAX_SUPPLY);
-      const zorgId = idOf(tmZorg, 99999);
+      const zorgId = idOf(tmZorg, 9999);
       if (!zombiId) {
         setTm("Enter the number of your Zombi (1 to 10,000).", "bad");
         tmZombi.focus();
         return;
       }
       if (zorgId === null) {
-        setTm("Enter the number of your zOrg.", "bad");
+        setTm("Enter the number of your zOrg (0 to 9,999).", "bad");
         tmZorg.focus();
         return;
       }
@@ -830,13 +896,25 @@ Domain: tacit.finance/zombi`;
         tmBtn.disabled = false;
         return;
       }
+      if (!await sameAccount(p)) {
+        setTm("Your wallet switched accounts. Reconnect with the account that holds both.", "bad");
+        tmBtn.disabled = false;
+        return;
+      }
       const data = transmuteCalldata(zombiId, zorgId);
       setTm("Checking your Zombi and zOrg\u2026");
       try {
         await ethCall(p, data, address);
       } catch (e) {
-        const n = revertName(e);
-        const why = { NotAZombi: "That number is not a Zombi. Use your Zombi number (1 to 10,000).", NotZombiOwner: `This wallet does not hold Zombi #${zombiId}.`, TokenDoesNotExist: `Zombi #${zombiId} does not exist (or was already sacrificed).`, NotZorgOwner: `This wallet does not hold zOrg #${zorgId}. Both must be in the connected wallet.`, ZorgAlreadyTransmuted: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.`, TokenAlreadyExists: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.` }[n];
+        let n = revertName(e);
+        if (n === "TokenDoesNotExist") {
+          try {
+            await ethCall(p, "0x" + sel("ownerOf(uint256)") + word(zombiId.toString(16)));
+            n = "NoSuchZorg";
+          } catch {
+          }
+        }
+        const why = { NotAZombi: "That number is not a Zombi. Use your Zombi number (1 to 10,000).", NotZombiOwner: `This wallet does not hold Zombi #${zombiId}.`, TokenDoesNotExist: `Zombi #${zombiId} does not exist (or was already sacrificed).`, NoSuchZorg: `zOrg #${zorgId} does not exist.`, NotZorgOwner: `This wallet does not hold zOrg #${zorgId}. Both must be in the connected wallet.`, ZorgAlreadyTransmuted: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.`, TokenAlreadyExists: `zOrg #${zorgId} has already been fused. Each zOrg transmutes once.` }[n];
         setTm(why || "The transmutation would fail. Check both numbers and that both NFTs are in this wallet.", "bad");
         tmBtn.disabled = false;
         return;

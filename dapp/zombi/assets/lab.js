@@ -5648,7 +5648,7 @@
     const nums = { btc: deriveKeys("nums-standin/btc").ecdsa, eth: deriveKeys("nums-standin/eth").ecdsa };
     const NUMS_PUB = { btc: hex(nums.btc.pub), eth: hex(nums.eth.pub) };
     const bobSeed = hex(H("zombi-demo:bob/bip39-seed"));
-    const bobPath = "m/86'/0'/0'/0/0";
+    const bobPath = "m/84'/0'/0'/0/0";
     const stolen = { aliceBtc: keys.aliceBtc.ecdsa, aliceEth: keys.aliceEth.ecdsa, bob: keys.bob.ecdsa, carol: keys.carol.ecdsa };
     const nonceCount = {};
     const nonce = (who) => {
@@ -5946,7 +5946,7 @@
             }
           }
           acct.balance = p.remaining;
-          done(true, acct.auth.scheme === "ecdsa" && tx.actor.startsWith("Mallory") ? `Paid ${p.amount} to ${p.to}. Before the trigger the chain cannot tell a thief from the owner: unregistered coins taken now are lost unless a chain chooses to roll back. This is why move 1 matters.` : `Paid ${p.amount} to ${p.to}.`);
+          done(true, acct.auth.scheme === "ecdsa" && tx.actor.startsWith("Mallory") ? `Paid ${p.amount} to ${p.to}. Before the trigger the chain cannot tell a thief from the owner: unregistered coins taken now are lost unless a chain chooses to roll back. This is why registering early matters.` : `Paid ${p.amount} to ${p.to}.`);
           break;
         }
         case OP.SUNSET: {
@@ -6031,7 +6031,7 @@
         return submit({ op: OP.RECOVER, actor: "Mallory", payload: { ...good.payload, account: "eth:alice" }, sigs: good.sigs });
       } }
     };
-    record({ op: OP.GENESIS, actor: "Zombi chain", payload: { domain: DOMAIN2, op: OP.GENESIS }, sigs: [], checks: [{ label: "demo accounts loaded from public seeds", ok: true }], accepted: true, reason: "Alice holds BTC and ETH under two keys from one seed. Bob never registered but keeps his seed. Carol holds a raw key with no seed. From the checkpoint on, Mallory holds every classical key: the worst case.", ms: 0 });
+    record({ op: OP.GENESIS, actor: "Tacit (Zombi) chain", payload: { domain: DOMAIN2, op: OP.GENESIS }, sigs: [], checks: [{ label: "demo accounts loaded from public seeds", ok: true }], accepted: true, reason: "Alice holds BTC and ETH under two keys from one seed. Bob never registered but keeps his seed. Carol holds a raw key with no seed. From the checkpoint on, Mallory holds every classical key: the worst case.", ms: 0 });
     return { st, blocks, events, steps, attacks, keys, short: short2, stateHash, submit, build, commitmentFor, NUMS_PUB, evidence };
   }
 
@@ -6068,7 +6068,7 @@
     eip8288: ["EIP-8288", "https://eips.ethereum.org/EIPS/eip-8288"]
   };
   var MOVES = [
-    { name: "Register", ops: ["OP_ZREGISTER"], links: ["erc8499", "dropkick", "eip8130", "erc4337", "eip7702", "fips205"] },
+    { name: "Register", ops: ["OP_ZREGISTER"], links: ["erc8499", "dropkick", "eip8130", "erc4337", "fips205"] },
     { name: "Migrate", ops: ["OP_ZMIGRATE"], links: ["bip360", "eip8141", "eip8355", "eip8164", "eip8298", "eip8151", "bip362"] },
     { name: "Checkpoint", ops: ["OP_ZCHECKPOINT"], links: ["gettxoutsetinfo", "dumptxoutset", "ethFinality", "ethRpc"] },
     { name: "Trigger", ops: ["OP_ZTRIGGER"], links: ["tripwire"] },
@@ -6156,14 +6156,14 @@
     }, show = function(ev) {
       selected = ev;
       const sigRows = ev.sigs.map((s) => h2("li", null, h2("span", { class: `mk ${s.ok ? "p" : "f"}` }, s.ok ? "VALID" : "INVALID"), ` ${SCHEMES[s.scheme]} \xB7 key ${shortHex(s.pub, 6)} (${s.pub.length / 2} B) \xB7 sig ${shortHex(s.sig, 6)} (${s.sig.length / 2} B)`));
-      inspect.replaceChildren(
+      inspect.replaceChildren(...[
         h2("div", { class: "zi-head" }, h2("span", { class: "zi-op" }, ev.op), h2("span", { class: `zi-res ${ev.accepted ? "ok" : "no"}` }, ev.accepted ? "ACCEPTED" : "REJECTED")),
         h2("p", { class: "zi-where" }, ev.accepted ? `Block #${ev.block.height} \xB7 anchors BTC ${ev.block.btc} \xB7 ETH ${ev.block.eth}` : "Bounced: not in any block", ` \xB7 by ${ev.actor}`, ev.ms ? ` \xB7 checked in ${ev.ms} ms` : ""),
         h2("p", { class: "zi-reason" }, ev.reason),
         h2("ul", { class: "zi-checks" }, ev.checks.map((c) => h2("li", { class: c.ok ? "" : "f" }, h2("span", { class: `mk ${c.ok ? "p" : "f"}` }, c.ok ? "PASS" : "FAIL"), " ", c.label))),
         sigRows.length ? h2("ul", { class: "zi-sigs" }, sigRows) : null,
         h2("details", { class: "tech" }, h2("summary", null, "Payload and state hash"), h2("pre", { class: "hex" }, JSON.stringify(ev.payload, null, 1)), ev.accepted ? h2("p", { class: "muted" }, `State hash after this block: ${ev.block.root}`) : null)
-      );
+      ].filter(Boolean));
     }, logLine = function(ev) {
       const li = h2("li", { class: ev.accepted ? "ok" : "no" }, h2("button", { type: "button" }, h2("span", { class: "zl-op" }, ev.op), " ", h2("span", { class: `zl-res ${ev.accepted ? "ok" : "no"}` }, ev.accepted ? `block #${ev.block.height}` : "rejected"), h2("small", null, ev.actor)));
       li.firstChild.addEventListener("click", () => show(ev));
@@ -6231,7 +6231,7 @@
       "The tripwires fire: valid signatures under both NUMS keys prove someone can solve discrete logs on secp256k1.",
       "Alice opens her commitment and signs with the SLH-DSA key she registered before the checkpoint.",
       "Bob never registered. He claims with a seed proof bound to his own new key.",
-      "Bare classical signatures stop. Carol\u2019s raw key has no seed: her coins are locked in protective recovery until she proves them."
+      "Bare classical signatures stop. Carol never registered and her raw key has no seed, so her coins sit in protective recovery, never burned."
     ];
     const STEP_NO = ["1", "2", "3", "4", "5a", "5b", "6"];
     const stepBtns = [];

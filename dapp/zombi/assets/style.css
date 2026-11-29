@@ -657,3 +657,16 @@ time.rc-at { color: var(--faint); font-size: .74rem; white-space: nowrap; }
 
 /* the theme toggle */
 .music-btn[aria-pressed="true"] { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+
+/* release pass: layout, contrast, tap targets */
+:root { --faint: #8a8475; }
+.zb-mini { grid-template-columns: minmax(0, 1fr); }
+.capbox { min-height: 5.4em; }
+@media (max-width: 819px) { .capbox { min-height: 7em; } }
+.road-col .acc > summary, details.more > summary, details.tech summary { padding: 10px 0; }
+.zc-log button { min-height: 40px; }
+.mech { position: relative; }
+.mech .acc:not([open]) > summary::after { content: ""; position: absolute; inset: 0; }
+.mechs { align-items: start; }
+.stage .screen:hover { box-shadow: 8px 8px 0 var(--orange-lo), 0 0 0 3px var(--gold-lo); }
+.stage:not([data-mode="story"]) .sim-btn { animation-iteration-count: 6 !important; }
