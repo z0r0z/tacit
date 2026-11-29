@@ -19,7 +19,7 @@ const REPORT_ID = /^n\d{6}-\d{2}$/;
 // A request's text: control characters out (new lines kept), a link or invite becomes "[link]", an @ cannot name anyone, backticks become quotes, at most `max` characters.
 // A lone half of an emoji (cut by .slice, which counts UTF-16 units) is not valid text: encodeURIComponent throws on it. It becomes the replacement character instead.
 export const wellFormed = (s) => String(s).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
-export const cleanText = (s, max = 1500) => wellFormed(String(s ?? '').replace(/(?:https?:\/\/|discord(?:app)?\.(?:gg|com\/invite)\/)\S*/gi, '[link]').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/`/g, "'").replace(/@/g, '@\u200b').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max));
+export const cleanText = (s, max = 1500) => wellFormed(String(s ?? '').replace(/(?:https?:\/\/|discord(?:app)?\.(?:gg|com\/invite)\/)\S*/gi, '[link]').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/`/g, "'").replace(/@/g, '@\u200b').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, max));
 const today = (now = new Date()) => now.toISOString().slice(0, 10);
 const idPrefix = (day) => `n${day.slice(2, 4)}${day.slice(5, 7)}${day.slice(8, 10)}-`;
 const rid = () => { const b = new Uint8Array(4); crypto.getRandomValues(b); return [...b].map((x) => x.toString(36).padStart(2, '0')).join('').slice(0, 6); };
