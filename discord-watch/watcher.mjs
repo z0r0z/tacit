@@ -73,11 +73,25 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     return { ok: false, status: 0 };
   }
 
+  // What the model makes of a message: { reason, severity } when it says something is wrong, {} when it says fine or could not be asked, { skipped } when it was not asked (an edit it has seen, over its budget).
+  async function askModel(m, name, joined, t) {
+    const fp = fingerprint(m.content);
+    if (judgedText.get(m.id) === fp) return { skipped: 'already judged' };
+    remember(judgedText, m.id, fp);                                   // before the call, so an edit that arrives while the model is thinking is not asked twice
+    if (!modelBudgetLeft(String(m.authorId), t)) return { skipped: 'model budget' };
+    const v = await judge(m.content, { messageId: m.id, channelName: name, joinedDays: joined });
+    if (v?.skipped && !QUIET_SKIPS.has(v.skipped)) note(`model:${v.skipped}`, `model tier: not judged (${plain(v.skipped, 30)})`);
+    if (!(v && v.label !== 'fine' && MODEL_LABELS[v.label])) return {};
+    // the model's own words are shown in the staff channel outside a code block: no dot, so nothing a stranger's message talked it into saying can turn into a link
+    const why = plain(v.reason, 80).replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+    return { severity: v.label === 'scam' ? 'high' : 'normal', reason: { id: 'model', kind: v.label, label: `${MODEL_LABELS[v.label]}${why ? ` - ${why}` : ''}`.slice(0, 80).trim(), source: 'model', confidence: Math.round(v.confidence * 100) / 100 } };
+  }
+
   async function inner(m) {
     if (!m || m.guildId !== cfg.guildId || m.authorBot || m.webhookId || m.system) return { skipped: 'not for us' };
     if (config.botUserId && String(m.authorId) === String(config.botUserId)) return { skipped: 'own message' };   // (read live: the id is learned when the connection is ready)
     const name = String(m.channelName ?? '').toLowerCase();
-    if (cfg.ignoreChannels.has(String(m.channelId)) || name.startsWith('ticket-') || name.startsWith('closed-')) return { skipped: 'ignored channel' };
+    if (cfg.ignoreChannels.has(String(m.channelId)) || (m.parentChannelId && cfg.ignoreChannels.has(String(m.parentChannelId))) || name.startsWith('ticket-') || name.startsWith('closed-')) return { skipped: 'ignored channel' };
     if (!String(m.content ?? '').trim() || isStaff(m)) return { skipped: 'empty or staff' };
 
     const t = now(), joined = m.joinedTimestamp ? Math.max(0, (t - Number(m.joinedTimestamp)) / 86400000) : null;
@@ -86,22 +100,19 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     let result = evaluate(msg, { isStaff: false, joinedDays: joined, now: t, recent: m.edited ? null : tracker, allowInvites: cfg.allowInvites, allowHosts: cfg.allowHosts, config: { newMemberDays: cfg.newMemberDays } });
 
     if (result.action === 'model' && judge) {
-      const fp = fingerprint(m.content);
-      if (judgedText.get(m.id) === fp) return { skipped: 'already judged' };
-      remember(judgedText, m.id, fp);                                   // before the call, so an edit that arrives while the model is thinking is not asked twice
-      if (!modelBudgetLeft(String(m.authorId), t)) return { skipped: 'model budget' };
-      const v = await judge(m.content, { messageId: m.id, channelName: name, joinedDays: joined });
-      if (v?.skipped && !QUIET_SKIPS.has(v.skipped)) note(`model:${v.skipped}`, `model tier: not judged (${plain(v.skipped, 30)})`);
-      if (v && v.label !== 'fine' && MODEL_LABELS[v.label]) {
-        // the model's own words are shown in the staff channel outside a code block: no dot, so nothing a stranger's message talked it into saying can turn into a link
-        const why = plain(v.reason, 80).replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
-        result = { action: 'flag', severity: v.label === 'scam' ? 'high' : 'normal', reasons: [{ id: 'model', kind: v.label, label: `${MODEL_LABELS[v.label]}${why ? ` - ${why}` : ''}`.slice(0, 80).trim(), source: 'model', confidence: Math.round(v.confidence * 100) / 100 }] };
-      } else result = { action: 'none', severity: 'normal', reasons: [] };
+      const a = await askModel(m, name, joined, t);
+      if (a.skipped) return { skipped: a.skipped };
+      result = a.reason ? { action: 'flag', severity: a.severity, reasons: [a.reason] } : { action: 'none', severity: 'normal', reasons: [] };
+    } else if (result.weakOnly && judge) {
+      // all that was found is a quiet flag (it reads as a question, a quote or code, or has only a weak cue): the model gets a look, and if it says scam or worse the flag is no longer quiet.
+      // (Not asked again for an edit it has seen, and not past its budget: then the quiet flag stands.)
+      const a = await askModel(m, name, joined, t);
+      if (a.reason) result = { action: 'flag', severity: a.severity, reasons: [...result.reasons, a.reason] };
     }
     if (!result.reasons.length) return { skipped: 'nothing to report' };
 
     // the same message with the same reasons (an edit) is reported once; another message from the same person is a report of its own, and the API folds it into the first notice
-    const set = result.reasons.map((r) => (r.kind ? `${r.id}:${r.kind}` : r.id)).sort().join(',');
+    const set = result.reasons.map((r) => (r.kind ? `${r.id}:${r.kind}` : `${r.id}${r.weak ? ':weak' : ''}`)).sort().join(',');   // (an edit from a question into an order must get through)
     if (reportedIds.get(m.id)?.has(set)) return { skipped: 'already reported' };
 
     // A recovery phrase or a key never leaves this process: a posted one is sent as placeholders (the API only counts the words), and the words of one with a typo in it, which the rules did not
@@ -128,10 +139,14 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   }
 
   // never throws: a failure anywhere means this message is not reported, and nothing else
+  const active = new Set();                                             // every message being looked at, from the moment it arrives until its report is done
   async function handle(message) {
-    try { return await inner(message); } catch (e) { try { log(`watch error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
+    const p = (async () => { try { return await inner(message); } catch (e) { try { log(`watch error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; } })();
+    active.add(p);
+    try { return await p; } finally { active.delete(p); }
   }
-  // resolves once every report that is waiting or being sent has been dealt with (the service waits for this, briefly, when it is stopped)
-  const drain = async () => { while (lanes.size) await Promise.allSettled([...lanes.values()].map((l) => l.tail)); };
+
+  // resolves once every message that is being looked at has been dealt with (the service waits for this, briefly, when it is stopped)
+  const drain = async () => { while (active.size) await Promise.allSettled([...active]); };
   return { handle, isStaff, drain };
 }

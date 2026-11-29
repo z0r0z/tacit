@@ -1,3 +1,4 @@
+import { SHARED_PLATFORMS } from './rules.mjs';
 // Reads the message watcher's settings from the environment and says what is wrong with them, so a misconfigured service stops with a plain message instead of half working.
 // Nothing here prints a secret. loadConfig(env) -> { on, problems: [string], config }
 //   MOD_WATCH_ON       the watcher does nothing (and stays alive) unless this is exactly "1"; the other settings are only checked when it is on
@@ -13,7 +14,10 @@ export function loadConfig(env = process.env) {
   const need = (k) => { const v = String(env[k] ?? '').trim(); if (on && !v) problems.push(`${k} is not set`); return v; };
   const ids = (k) => { const l = list(env[k]); for (const id of l) if (!snowflake(id)) problems.push(`${k} has something that is not a Discord id`); return l.filter(snowflake); };
   // a host is written plainly (example.org), no scheme and no path; anything else is reported, never guessed at
-  const hosts = (k) => list(env[k]).map((h) => h.toLowerCase()).filter((h) => { const good = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(h); if (!good) problems.push(`${k} has something that is not a plain host name (write example.org, no https:// and no path)`); return good; });
+  const hosts = (k) => list(env[k]).map((h) => h.toLowerCase()).filter((h) => { const good = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(h); if (!good) { problems.push(`${k} has something that is not a plain host name (write example.org, no https:// and no path)`); return false; }
+    // a hosting platform's own name would let anybody's page on it through (tacit-claim.onrender.com): the exact host is wanted
+    if (SHARED_PLATFORMS.includes(h)) { problems.push(`${k} has ${h}, a hosting platform anybody can use: give the exact host (name.${h}) instead`); return false; }
+    return true; });
   const num = (k, d, lo, hi) => { const raw = String(env[k] ?? '').trim(); if (!raw) return d; const n = Number(raw); if (!Number.isFinite(n) || n < lo || n > hi) { problems.push(`${k} must be a number from ${lo} to ${hi}`); return d; } return n; };
   const url = (k, d) => { const raw = String(env[k] ?? '').trim() || d; try { const u = new URL(raw); if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') throw new Error('not https'); return raw.replace(/\/+$/, ''); } catch { problems.push(`${k} must be an https address`); return d; } };
 

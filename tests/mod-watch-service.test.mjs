@@ -328,9 +328,10 @@ const contractProblems = (b) => {
 // ---- the model client, hardened
 { const { judge: j } = mkJudge(verdict('Sure! {"label":"scam","confidence":0.9,"reason":"fake {support} link"} hope that helps {x}')); const v = await j('hello', { messageId: 'b1' });
   ok('a reason with braces in it does not lose the verdict, and words around the JSON do not matter', v.label === 'scam' && v.confidence === 0.9 && /fake \{support\} link/.test(v.reason), v); }
-{ const { judge: j, calls } = mkJudge(verdict('{"label":"fine","confidence":0.9,"reason":""}')); await j(`my words ${BIP39_WORDS.slice(0, 8).join(' ')} what do you think, key ${'5' + 'H'.repeat(50)}`, { messageId: 'a_b_c1' });
-  const sent = calls[0].body.messages[1].content;
-  ok('the words of a recovery phrase and a key never reach the model', /\[recovery phrase words\]/.test(sent) && /\[key\]/.test(sent) && !BIP39_WORDS.slice(0, 8).some((x) => sent.includes(x)) && !/HHHHH/.test(sent), sent);
+{ const { judge: j, calls } = mkJudge(verdict('{"label":"fine","confidence":0.9,"reason":""}'));
+  await j(`my words ${BIP39_WORDS.slice(0, 8).join(' ')} what do you think`, { messageId: 'a_b_c1' }); await j(`here is my wallet key, ${'5' + 'H'.repeat(50)}, and a tx 0x${'ab'.repeat(32)}`, { messageId: 'a_b_c2' });
+  const sent = calls[0].body.messages[1].content, sentKey = calls[1].body.messages[1].content;
+  ok('the words of a recovery phrase (and the few words round them), a key and any 64 hex digits never reach the model', /\[recovery phrase words\]/.test(sent) && !BIP39_WORDS.slice(0, 8).some((x) => sent.includes(x)) && /\[key\]/.test(sentKey) && /\[hex64\]/.test(sentKey) && !/HHHHH/.test(sentKey) && !/abab/.test(sentKey), { sent, sentKey });
   ok('the attempt id has only what the gateway accepts (letters, digits, hyphens)', calls[0].body.attempt === 'w-abc1', calls[0].body.attempt); }
 { let t = 0; const calls = []; const j = makeJudge({ config: { agentChatUrl: 'https://gw.example/agent/chat', agentSecret: 's', statusTtlMs: 0, restMs: 1000, restAfter: 3 }, now: () => t,
     fetchImpl: async (url, init) => { if (/\/status$/.test(url)) return { ok: true, status: 200, json: async () => FREE }; calls.push(init); return calls.length <= 3 ? { ok: false, status: 500, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"label":"scam","confidence":0.9,"reason":"x"}' } }] }) }; } });
@@ -342,7 +343,7 @@ const fakeMember = (roles, bits, joined) => ({ joinedTimestamp: joined, roles: {
 const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { name: 'general' }, content: 'hi', author: { id: 'u', username: 'name', bot: false }, webhookId: null, system: false, member: fakeMember(['r1', 'r2'], 2048n, 1234),
   mentions: { users: new Map([['m1', {}], ['m2', {}]]), everyone: false }, partial: false, ...o });
 { const p = plainMessage(fakeMsg(), false);
-  ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
+  ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', parentChannelId: null, content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
     joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false }), p);
   const bare = plainMessage(fakeMsg({ member: null, mentions: undefined, channel: undefined, webhookId: '5', author: { id: 'w', username: 'hook', bot: true }, system: true }), true);
   ok('a message with no member (a webhook, an author who left) has no roles, permissions "0" and no join time, and the flags carry over', bare.memberRoleIds.length === 0 && bare.memberPermissions === '0' && bare.joinedTimestamp === null && bare.channelName === '' && bare.mentionUserIds.length === 0 && bare.webhookId === '5' && bare.authorBot === true && bare.system === true && bare.edited === true, bare); }

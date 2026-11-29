@@ -213,38 +213,51 @@ export function seedAsk(text) {
   return best;
 }
 
-// 12 or more words in a row that are all on the BIP39 list (and not one word over and over) is a recovery phrase somebody pasted: ordinary writing is full of words that are not on the list.
-// A private key in a format that cannot be mistaken for anything else counts too: an extended key (xprv...), a WIF key, or "private key" next to 64 hex digits (a bare 64 hex string is a
-// transaction hash as often as a key, so on its own it is nothing).
+// A recovery phrase somebody pasted: twelve words in a row of which at least eleven are on the BIP39 list (one may have slipped or be a typo) and at least eight differ. Ordinary writing is full of words that
+// are not on the list ("the", "a", "to", "and"), so it never comes near. A private key in a format that cannot be mistaken for anything else counts too: an extended key (xprv...), a WIF key, or a name
+// for a key ("private key", "my key", "identity key" ...) followed by "is", "=" or ":" and 64 hex digits (a bare 64-hex string is a transaction hash as often as a key, so on its own it is nothing).
 const KEY_FORMS = [/\b[xyzt]prv[1-9a-hj-np-za-km-z]{100,}\b/i, /\b[5KL][1-9A-HJ-NP-Za-km-z]{50,51}\b/];
-const KEY_WORDED = /(?:private|priv|secret)[\s_-]*key[^\n]{0,16}?(?:0x)?[a-f0-9]{64}\b/;
+const KEY_WORDED = /(?:(?:private|priv|secret|signing|identity|export(?:ed)?|tacit|wallet|account)[\s_-]*key|\bmy\s+key)(?:\s+is|\s*[:=])\s*(?:0x)?[a-f0-9]{64}\b/;
 function seedPosted(text) {
-  const raw = String(text ?? '').slice(0, MAX_TEXT);
-  if (KEY_FORMS.some((re) => re.test(raw)) || KEY_WORDED.test(normalize(raw))) return true;
-  const words = normalize(raw).match(/[a-z]+/g) || [];
-  let run = [];
-  const done = () => run.length >= 12 && new Set(run).size >= 8;
-  for (const w of words) {
-    if (WORDSET.has(w)) { run.push(w); if (done()) return true; } else run = [];
+  const raw = String(text ?? '').slice(0, MAX_TEXT), norm = normalize(raw);
+  if (KEY_FORMS.some((re) => re.test(raw)) || KEY_WORDED.test(norm)) return true;
+  const words = norm.match(/[a-z]+/g) || [];
+  for (let i = 0; i + 12 <= words.length; i++) {
+    let hits = 0; const seen = new Set();
+    for (let k = i; k < i + 12; k++) if (WORDSET.has(words[k])) { hits++; seen.add(words[k]); }
+    if (hits >= 11 && seen.size >= 8) return true;
   }
   return false;
 }
 
 // ---- the other rules -----------------------------------------------------------------------------------------------------------------------------------------
-// What must never leave this process or be shown to a person: the words of a recovery phrase and a private key. Six or more words in a row from the BIP39 list are masked (a phrase with a typo
-// in it gets past the rules, and would otherwise reach a log or the model), and so are the key formats above.
+// What must never leave this process or be shown to a person: the words of a recovery phrase and a private key. It is meant to over-mask, not to be exact: a run of six words from the BIP39 list is masked, and so is
+// any stretch of twelve words in which eight are on the list (a phrase with a typo, a swapped word or a few words hidden in it), the key formats above, and any 64 hex digits (a key as often as a transaction
+// hash: nothing of value is lost by hiding either from a log or a model).
 export function redactSecrets(text) {
   let s = String(text ?? '').slice(0, MAX_TEXT).normalize('NFKC').slice(0, MAX_TEXT).replace(INVISIBLE, '');
-  for (const re of KEY_FORMS) s = s.replace(new RegExp(re.source, `${re.flags}g`), '[key]');
-  s = s.replace(/((?:private|priv|secret)[\s_-]*key[^\n]{0,16}?)(?:0x)?[a-f0-9]{64}\b/gi, '$1[key]');
-  const words = [...s.matchAll(/[A-Za-z]+/g)];
-  let out = '', last = 0, i = 0;
-  while (i < words.length) {
+  const words = [...s.matchAll(/[A-Za-z]+/g)], listed = words.map((w) => WORDSET.has(w[0].toLowerCase())), mask = new Array(words.length).fill(false);
+  const gap = (j) => s.slice(words[j - 1].index + words[j - 1][0].length, words[j].index);
+  for (let i = 0; i < words.length;) {
     let j = i;
-    while (j < words.length && WORDSET.has(words[j][0].toLowerCase()) && (j === i || /^[^A-Za-z]*$/.test(s.slice(words[j - 1].index + words[j - 1][0].length, words[j].index)))) j++;
-    if (j - i >= 6) { out += s.slice(last, words[i].index) + '[recovery phrase words]'; last = words[j - 1].index + words[j - 1][0].length; i = j; } else i = Math.max(j, i + 1);
+    while (j < words.length && listed[j] && (j === i || /^[^A-Za-z]*$/.test(gap(j)))) j++;
+    if (j - i >= 6) for (let k = i; k < j; k++) mask[k] = true;
+    i = Math.max(j, i + 1);
   }
-  return out + s.slice(last);
+  for (let i = 0; i + 12 <= words.length; i++) {
+    let n = 0; for (let k = i; k < i + 12; k++) if (listed[k]) n++;
+    if (n >= 8) for (let k = i; k < i + 12; k++) mask[k] = true;
+  }
+  let out = '', last = 0;
+  for (let i = 0; i < words.length;) {
+    if (!mask[i]) { i++; continue; }
+    let j = i; while (j < words.length && mask[j]) j++;
+    out += s.slice(last, words[i].index) + '[recovery phrase words]'; last = words[j - 1].index + words[j - 1][0].length; i = j;
+  }
+  // (the placeholders go in last, so that their own letters are never read as words)
+  let masked = out + s.slice(last);
+  for (const re of KEY_FORMS) masked = masked.replace(new RegExp(re.source, `${re.flags}g`), '[key]');
+  return masked.replace(/(?:0x)?[a-f0-9]{64}\b/gi, '[hex64]');
 }
 
 // ("contact support" alone is what a how-to says; it counts only when it points somewhere private: Telegram, WhatsApp, a DM)
@@ -257,7 +270,7 @@ const PLUMBING = [/\b0x[a-f0-9]{40}\b/, /(?:^|\s)\$(?!(?:tac|tacit|eth|btc|usdc|
 const shilling = (t) => { const hype = HYPE.filter((re) => re.test(t)).length, plumbing = PLUMBING.filter((re) => re.test(t)).length; return hype >= 2 || (hype >= 1 && plumbing >= 1); };
 
 // ---- who is looked at twice -----------------------------------------------------------------------------------------------------------------------------------
-const INSULTS = /\b(?:idiot|moron|dumbass|retard(?:ed)?|shut up|stfu|kys|kill yourself|piece of shit|asshole|bitch|loser|scumbag|trash dev|fuck you|fuck off)\b/;
+const INSULTS = /\b(?:idiot|moron|dumbass|retarded|shut up|stfu|kys|kill yourself|piece of shit|asshole|bitch|loser|scumbag|trash dev|fuck you|fuck off)\b/;
 const FUD_WORDS = /\b(?:scam|rug|rugpull|rug pull|ponzi|fraud|exit scam|dump|insolvent|devs are)\b/;
 const MANIPULATION_WORDS = /\b(?:pump(?:ing|ed)?|shill(?:ing)?|1000x|100x|guaranteed|moon(?:ing)?|wash trad\w*|front.?run\w*)\b/;
 // a message about a secret that asks something of "you" and that no rule caught is worth a look by the model too (the rules read plain words; people write around them)
@@ -336,6 +349,7 @@ export function evaluate(msg, ctx = {}) {
   if (hits.length) {
     const firm = hits.filter((id) => !weak.has(id));   // what a removal or a ping may rest on: a quiet flag never asks for either
     return { action: firm.some((id) => RULES[id].action === 'delete') ? 'delete' : 'flag', severity: firm.some((id) => RULES[id].severity === 'high') ? 'high' : 'normal',
+      ...(firm.length === 0 ? { weakOnly: true } : {}),
       reasons: hits.map((id) => ({ id, label: `${RULES[id].label}${weak.has(id) ? WEAK_LABELS[id] ?? ' - not sure' : ''}`, source: 'rule', ...(weak.has(id) ? { weak: true } : {}) })) };
   }
   return needsModel(msg, ctx) ? { action: 'model', severity: 'normal', reasons: [] } : NONE;
