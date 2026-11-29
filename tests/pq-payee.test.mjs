@@ -47,4 +47,28 @@ await check('a send to an address that names a key: sealed with the key when fou
   assert.deepEqual(ran, [false, true], 'a yes sends it with an ordinary memo');
   assert.equal(kemHash(A.ek).length, 32);
 });
+await check('a caller\'s own reader (range) is used in place of getLogs; the key from a link (book) is found without reading the chain; state says how the last read went', async () => {
+  const seen = [];
+  const P = makePqPayee({ range: async (a, b) => { seen.push([a, b]); return [logOf(A.ek, PQ_FROM + 7)]; }, head: async () => HEAD, getLogs: async () => { throw new Error('getLogs must not be used'); },
+    book: async (k) => (k === hx(B.hash) ? B.ek : null) });
+  assert.equal(P.state.ok, false); assert.equal(P.state.at, 0);
+  assert.equal(hx(await P.find(B.hash)), hx(B.ek), 'from the book, no read');
+  assert.equal(seen.length, 0, 'the chain was not read for it');
+  assert.equal(hx(await P.find(A.hash)), hx(A.ek));
+  assert.deepEqual(seen, [[PQ_FROM, HEAD]], 'read once, from the first block on, by the caller\'s reader');
+  assert.equal(P.state.ok, true); assert.ok(P.state.at > 0);
+  assert.ok(P.keys.has(hx(A.hash)), 'the keys read are on `keys`, for a "published" line');
+  const F = makePqPayee({ range: async () => { throw new Error('down'); }, head: async () => HEAD });
+  assert.equal(await F.find(A.hash, 1500), undefined);
+  assert.equal(F.state.ok, false); assert.ok(F.state.at > 0, 'a failed read is noted (at), so the sheet can say it could not read');
+});
+await check('sealing to others stopped (write false): the key is not looked for, and an unsealed send is asked first', async () => {
+  let read = 0, asked = 0;
+  const P = makePqPayee({ range: async () => { read++; return [logOf(A.ek, PQ_FROM + 1)]; }, head: async () => HEAD, write: () => false, confirmFn: (t) => { asked++; assert.match(t, /paused/); return true; } });
+  const ran = [];
+  await P.send({ kemHash: A.hash }, async (k, plain) => { ran.push([k.ek, plain]); if (!plain) throw Object.assign(new Error('x'), { pqPlain: true }); return 'h'; });
+  assert.equal(read, 0, 'no read');
+  assert.deepEqual(ran, [[null, false], [null, true]]);
+  assert.equal(asked, 1);
+});
 console.log(`${n} checks passed`);

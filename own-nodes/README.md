@@ -81,8 +81,9 @@ The gateway serves esplora's paths from these two (`btc-index.mjs`). Every path 
 
 **Total ≈ 1.6 TB today, ≈ 2 TB in a year**, on 3.84 TB of NVMe.
 
-**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 14 (dbcache 10 GB for the first sync, 2 GB after), electrs 4, gateway 0.5,
-Caddy 0.25: ~51 GB of ceilings. reth's database is memory-mapped; its file pages count against its ceiling and are reclaimed, not killed.
+**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 30 (dbcache 10 GB for the first sync, 2 GB after; the rest is room for its page cache: at a 14 GB ceiling the first
+sync re-read its 11 GB chainstate from disk without end and fell from 1,000 to 20 blocks a minute), electrs 4, gateway 0.5, Caddy 0.25: ~67 GB of ceilings, which is more than the box
+has on purpose: reth's database is memory-mapped and bitcoind reads its own, their file pages count against their ceilings and are reclaimed, not killed.
 CPU is shared by weight (reth 2048, lighthouse/bitcoind/gateway 1024, electrs 512), not capped, so whatever is syncing gets the idle cores.
 
 **Disks: RAID0 across the two NVMe drives** (one ~3.5 TiB volume). Chain data is re-downloadable, the config is this repo plus one `.env`, and
@@ -145,6 +146,22 @@ schedule; not worth the extra steps.
 The snapshot's state is trusted only until the next block: reth recomputes the state root of every block after it, so a bad snapshot stops the
 node instead of serving wrong answers. Box ready: Ethereum within the first day, Bitcoin in ~1–1.5 days.
 
+## Alerting
+
+Render's `tacit-monitor` cron (every 5 minutes, `worker-relay/src/lib/node-box-health.js`) reads `https://node.tacit.finance/health` (retried three times before the box is called unreachable) and the browser gateway's `/health`.
+A **critical** fails the run, which is the page (Render's cron-failure mail); a **warning** is logged and posted to `ALERT_WEBHOOK_URL` when one is set.
+
+| what | warning | critical |
+|---|---|---|
+| box unreachable or unreadable | | yes |
+| Ethereum head age (`eth.ageSec`) | 120 s | 600 s, or reth/lighthouse unreachable |
+| chain disk (`disk.usedPct`, from an empty probe directory on it) | 85% | 93% |
+| Bitcoin (only with `NODE_BOX_BTC=1` on the monitor, set once the first sync is done) | syncing again; index 4+ blocks behind; no block for 2 h | node or electrs not answering; index 19+ behind; no block for 4 h |
+| browser gateway (`tacit-node-gw`) down or its Ethereum head over 300 s old | yes (never a page: pages fall back to public nodes) | |
+
+`/health` also reports `btc.tipAgeSec` and `disk.usedPct`: two numbers and nothing about who asked or what. The gateway sees only an EMPTY `probe/` directory on the chain disk (read-only), never chain data, the jwt secret or `.env`.
+Not covered by an alert: new client releases and hard forks (versions are pinned by digest: watch the reth, lighthouse and Bitcoin Core release pages), and a pending OS reboot (stop the containers first, `docker compose stop`, so reth can flush: the OS waits ~90 s, reth wants up to 5 minutes).
+
 ## Acceptance (node-check, from any machine with Node 22)
 
 ```
@@ -187,7 +204,7 @@ decide whether shallow reads should still prefer it) and raise its `eth_getLogs`
 `confidential-recovery-btc.js`, `btcswap-page.js`, `burndep-ux.js`, `fastbridge-btc.js`, `weld/stats/read.js`). Same host, so the CSP does not
 change. `ALLOW_BROADCAST=1` only after a test broadcast of one of our transactions relays.
 
-Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: `BTC_POOL_ESPLORA`, header relay `--esplora`, `SOURCE_EXECUTION_RPC`; not the vault keeper's `RPC` or `SOURCE_PROOF_RPC`, which need old `eth_getProof` and keep a public node). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
+Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: `BTC_POOL_ESPLORA`, header relay `--esplora`, `SOURCE_EXECUTION_RPC`; not the vault keeper's `RPC`, which needs old `eth_getProof` and keeps a public node; the relay's `SOURCE_PROOF_RPC` proves at the finalized block, 64 to 96 blocks back, and may list ours: the keyed path answers `eth_getProof` up to `INTERNAL_PROOF_DEPTH` (128) blocks back, in 20 to 25 seconds on reth while Bitcoin syncs (150 back passes the gateway's 30 s timeout), while a visitor is held to `PROOF_MAX_DEPTH` (12)). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
 
 **Rollback**: restore `ETH_UPSTREAM` to the noted Vast URL (while the Vast box exists; after that, delete `ETH_UPSTREAM`/`BTC_ESPLORA_UPSTREAM`
 so the Render gateway answers 404 and the pages use the next node in their lists) and deploy; drop the box from `FB_LP_*`; revert (c)'s commit.

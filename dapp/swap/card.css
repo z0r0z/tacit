@@ -51,6 +51,21 @@
 .swc.mv:not(.btc) .mode button[data-mode="bitcoin"], .swc.mv.btc .mode button[data-mode="atomic"] { display: none; }
 .swc.atom > :not(.mode):not(#atomic):not(.sr) { display: none; }
 .swc #atomic .coin { cursor: default; }
+/* the From coin of a swap of ETH is a choice of where the ETH comes from: the private balance (tETH) or the wallet's own ETH */
+.swc #atomic .coin.pick { cursor: pointer; }
+.swc #atomic .coin.pick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.swc #atomic #a-pay { position: relative; }
+.swc #atomic #a-pay.srcopen { z-index: 4; }
+.swc #atomic .srcm { position: absolute; z-index: 5; right: 10px; top: calc(100% - 8px); width: min(320px, calc(100% - 20px)); display: grid; gap: 2px; padding: 6px; background: var(--card); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); border-radius: 14px; box-shadow: 0 18px 40px -16px rgba(0, 0, 0, .5); }
+.swc #atomic .srcm[hidden] { display: none; }
+.swc #atomic .srcr { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 10px; cursor: pointer; }
+.swc #atomic .srcr:hover, .swc #atomic .srcr:focus-visible { background: color-mix(in srgb, var(--ink) 6%, transparent); outline: none; }
+.swc #atomic .srcr[aria-selected="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.swc #atomic .srcr .tk { width: 28px; height: 28px; }
+.swc #atomic .srcr b { display: block; font-weight: 500; font-size: 14px; }
+.swc #atomic .srcr small { display: block; font-size: 12px; color: var(--mute); }
+.swc #atomic .srcr em { font: 13px var(--mono); font-style: normal; color: var(--ink); }
+.swc #atomic .srcn { margin: 4px 8px 2px; font-size: 11.5px; line-height: 1.45; color: var(--mute); }
 .swc .snt.atm .stp { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 6px; margin: 4px 0 2px; padding: 0; list-style: none; }
 .swc .snt.atm .stp li { display: grid; align-content: start; gap: 6px; font-size: 11.5px; line-height: 1.3; color: var(--mute); }
 .swc .snt.atm .stp li i { width: auto; height: 3px; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--ink) 14%, transparent); }

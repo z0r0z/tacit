@@ -20,11 +20,14 @@ export function announcedKey(log) {
   } catch { return null; }
 }
 
-// getLogs(filter) → logs (one eth_getLogs); head() → the latest block number. A range a node refuses is read in smaller ones.
-export function makePqPayee({ getLogs, head, book = async () => null, confirmFn = (t) => globalThis.confirm(t), write = () => true, chunk = 50_000 }) {
+// head() → the latest block number. Logs are read by `getLogs(filter)` (one eth_getLogs; a range a node refuses is read in smaller ones here) or, where the
+// caller has a reader of its own that chunks and retries, by `range(from, to)` → logs (the Pay page's). `book(hashHex)` → a key seen in a payment link, or null.
+// `write()`: false stops sealing to others (the registry's bit 7). `state`: { ok, at } of the last read, for a status line.
+export function makePqPayee({ getLogs, range = null, head, book = async () => null, confirmFn = (t) => globalThis.confirm(t), write = () => true, chunk = 50_000 }) {
   const all = { block: PQ_FROM - 1, keys: new Map(), p: null, ok: false, at: 0 };
   const pq = () => import('/evm-pool-pq.js');
   async function readRange(a, b, out) {
+    if (range) { out.push(...(await range(a, b) || [])); return; }
     let step = chunk;
     for (let x = a; x <= b;) {
       const y = Math.min(b, x + step - 1);
@@ -68,5 +71,5 @@ export function makePqPayee({ getLogs, head, book = async () => null, confirmFn 
       return run(k, true);
     }
   }
-  return { scan, find, keyFor, send, keys: all.keys };
+  return { scan, find, keyFor, send, keys: all.keys, state: all };
 }

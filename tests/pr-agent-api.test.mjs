@@ -48,7 +48,7 @@ const rep = (o = {}) => ({ id: 'r-abc123', kind: 'request', status: 'pr', title:
 ok('a request\'s text loses links and invites, cannot name anyone, and keeps its lines', cleanText('fix it https://evil.example/x and discord.gg/abc @everyone\n\n\n\nsecond `line`') === "fix it [link] and [link] @​everyone\n\nsecond 'line'");
 ok('a report is refused for a bad id, kind or status', [parseReport(null), parseReport({ ...rep(), id: 'x' }), parseReport({ ...rep(), kind: 'rm' }), parseReport({ ...rep(), status: 'merged' }), parseReport([])].every((r) => r.error));
 ok('a PR address that is not a GitHub pull request is dropped, and odd numbers fall back', pr(rep({ prUrl: 'https://evil.example/pull/1' })).report.prUrl === '' && pr(rep({ lines: -4, turns: 'x' })).report.lines === 0 && pr(rep()).report.prUrl === 'https://github.com/z0r0z/tacit/pull/4242');
-{ const m = renderReport(parseReport(rep()).report, 'n261128-20'); ok('a PR message shows the PR, the files and who made it, pings nobody, shows no previews, and has the three labels', m.content.includes('https://github.com/z0r0z/tacit/pull/4242') && m.content.includes('src/add.mjs') && m.content.includes('qwen3.6-35b-a3b-q4') && m.allowed_mentions.parse.length === 0 && m.flags === 4 && m.components[0].components.map((b) => b.custom_id).join() === 'nudge:useful:n261128-20,nudge:noise:n261128-20,nudge:known:n261128-20'); }
+{ const m = renderReport(parseReport(rep()).report, 'n261128-20'); ok('a PR message shows the PR, the files and who made it, pings nobody, shows no previews, and has the three labels', m.content.includes('https://github.com/z0r0z/tacit/pull/4242') && m.content.includes('src/add.mjs') && m.content.includes('qwen3.6-35b-a3b-q4') && m.allowed_mentions.parse.length === 0 && m.flags === 4100 && m.components[0].components.map((b) => b.custom_id).join() === 'nudge:useful:n261128-20,nudge:noise:n261128-20,nudge:known:n261128-20'); }
 
 // ---- the report route
 ok('without NUDGER_SECRET configured the report route refuses', (await post('/pr-agent/report', rep())).status === 500);
@@ -146,7 +146,7 @@ ok('a suggested replacement is code and is kept as it is (backticks included), b
 ok('a target that is not a pull request, commit or path is dropped, and a report that is not a review has no findings', parseReport(rev({ target: { type: 'pr', value: '../1' } })).report.target === null && !('findings' in parseReport(rep()).report));
 { const m = renderReport(pv, 'n261128-30', { fix: true });
   ok('a review message says what was reviewed, counts the findings, gives each one a line (kind, place, claim, and a short replacement), pings nobody and stays short enough to be edited later',
-    m.content.includes('**Review** · pull request #12') && m.content.includes('1 bug, 1 nit') && m.content.includes("1. **bug** `src/a.js:3`") && m.content.includes("change `'Hello ' + name.trim()` to `'Hello ${") && m.content.includes('2. **nit**') && m.content.length <= 1700 && m.allowed_mentions.parse.length === 0 && m.flags === 4, m.content);
+    m.content.includes('**Review** · pull request #12') && m.content.includes('1 bug, 1 nit') && m.content.includes("1. **bug** `src/a.js:3`") && m.content.includes("change `'Hello ' + name.trim()` to `'Hello ${") && m.content.includes('2. **nit**') && m.content.length <= 1700 && m.allowed_mentions.parse.length === 0 && m.flags === 4100, m.content);
   ok('it has the three label buttons, and a Fix button for each finding that is not a nit, with the finding\'s number in its id', m.components.length === 2 && m.components[0].components.length === 3 && m.components[1].components.map((b) => b.custom_id).join() === 'nudge:fix:n261128-30:1' && m.components[1].components[0].label === 'Fix 1');
   ok('with the code agent not enabled there are no Fix buttons', renderReport(pv, 'n261128-30').components.length === 1);
   const many = parseReport(rev({ findings: Array.from({ length: 9 }, (_, i) => ({ file: `src/f${i}.js`, line: i + 1, severity: 'bug', claim: `finding ${i} ` + 'z'.repeat(480), suggestion: { old: 'a', new: 'b' } })) })).report;
@@ -173,6 +173,12 @@ delete env.IMPROVE_MAX_DAY;
 { const { readFileSync } = await import('node:fs'); const src = readFileSync(new URL('../discord/bot.js', import.meta.url), 'utf8');
   const descs = [...src.matchAll(/description: '((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]), names = [...src.matchAll(/^\s+name: '([^']*)'/gm)].map((m) => m[1]);
   ok('every command and option description in discord/bot.js is 1 to 100 characters, and the commands include /review', descs.length >= 5 && descs.every((d) => d.length >= 1 && d.length <= 100) && names.includes('review') && names.includes('improve'), descs.filter((d) => d.length > 100)); }
+
+// every post to the review channel is silent for members (no push or desktop notification: Discord's SUPPRESS_NOTIFICATIONS, 4096) and has no previews (4); the private replies to the person who typed a command are separate (64)
+{ const rr = (o) => parseReport(rev(o)).report, silent = (m) => (m.flags & 4096) === 4096 && (m.flags & 4) === 4 && m.allowed_mentions.parse.length === 0;
+  ok('a PR report, a suggestion, a nothing-to-change, a review with findings and a review that found nothing are all posted silently, and ping nobody', [renderReport(parseReport(rep()).report, 'n261128-20'), renderReport(parseReport(rep({ status: 'suggestion', prUrl: '' })).report, 'n261128-21'), renderReport(parseReport(rep({ status: 'nothing' })).report, 'n261128-22'), renderReport(rr(), 'n261128-23', { fix: true }), renderReport(rr({ status: 'nothing', findings: [] }), 'n261128-24')].every(silent));
+  const { renderFinding, renderQuiet, renderPing } = await import('../worker/src/nudger.js');
+  ok('the code reviewer\'s findings, its quiet digest and its connection ping are silent too', [renderFinding({ id: 'n261128-3', severity: 'low', status: 'candidate', file: 'a.js', line: 1, claim: 'c' }), renderQuiet('2026-11-28', 4), renderPing()].every(silent)); }
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

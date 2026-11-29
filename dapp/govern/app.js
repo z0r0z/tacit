@@ -5,7 +5,7 @@ import { esc } from '/trade/sheet.js?cb=d857446c';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=6d715552';
-import { openBtcWallet } from '/trade/btc-session.js?cb=0a17aa1b';
+import { openBtcWallet } from '/trade/btc-session.js?cb=ab47d67b';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -17,13 +17,14 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 //   Bitcoin: the holder opens their Tacit wallet (an Ethereum wallet's signature, a passkey or a Bitcoin wallet, the site's usual sign-in) and tacit.js,
 //   loaded only then, proves the TAC they held clears a tier without showing the exact amount: the same proof the classic app makes.
 // Each chain's vote is its own, counted in one tally; this page shows the two sides apart.
-const TACIT_URL = '/tacit.js?cb=b6a52dbe';
+const TACIT_URL = '/tacit.js?cb=7fb37bbc';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
   filter: 'active', list: null, loadErr: '', p: null, route: { name: 'list' }, draft: null, choice: undefined, busy: false, note: '', bad: false,
   bal: null, weight: undefined,                                   // Ethereum: TAC now, and at the open proposal's snapshot (18 decimals)
   btc: null, btcReading: false, btcErr: '',                       // Bitcoin: TAC held by the open Tacit wallet (8 decimals)
+  coins: null,                                                    // and how it is held: { coins, provable, maxCoins }, a proof combines at most maxCoins of them
   use: { eth: true, btc: true }, tier: null, from: null,          // the ballot's sources, the Bitcoin tier, and which chain opens a proposal
   steps: {},                                                      // per source, what happened on the last cast
   dg: { avail: undefined, me: null, toYou: null, to: '', rights: 'vote', res: null },   // delegation: whether the API has it, who this wallet points at, who points at it, the form
@@ -39,13 +40,13 @@ const W = conn.W;
 $('#wallet-chip').hidden = false;
 let TS = null;
 const keyS = makeKeySession({
-  moved: (why) => { keyS.lock(); S.btc = null; say(why, true); render(); }, busy: () => S.busy,
+  moved: (why) => { keyS.lock(); S.btc = null; S.coins = null; say(why, true); render(); }, busy: () => S.busy,
   ways: { btc: (k) => TS.turn(() => openBtcWallet(TS.T, { k, tPriv: TS.tPriv, passkey: isPasskeyAvailable() })), btcSeen: () => !!(window.btc_providers?.length || window.XverseProviders?.BitcoinProvider || window.LeatherProvider || window.unisat) },
 });
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 const tacitOn = () => keyS.unlocked;
 const gov = (fn) => TS.withKey((T) => fn(T.governanceApi()));
-keyS.onChange(() => { S.btc = null; S.btcErr = ''; S.tier = null; render(); if (tacitOn()) readBtc(); });
+keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null; render(); if (tacitOn()) readBtc(); });
 const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to vote with the TAC it holds on Bitcoin. Your exact balance stays private.' }).catch(() => {});
 
 // ── data ──
@@ -116,8 +117,8 @@ async function readBtc() {
   const seq = ++btcSeq, pub = keyS.key.pubHex;
   S.btcReading = true; S.btcErr = ''; render();
   try {
-    const v = await gov((g) => g.readTacBalance({ rescan: true }));
-    if (seq === btcSeq && keyS.key?.pubHex === pub) S.btc = BigInt(v || 0);
+    const r = await gov(async (g) => ({ v: await g.readTacBalance({ rescan: true }), c: g.tacCoins ? g.tacCoins() : null }));
+    if (seq === btcSeq && keyS.key?.pubHex === pub) { S.btc = BigInt(r.v || 0); S.coins = r.c; }
   } catch { if (seq === btcSeq) S.btcErr = 'Could not read your Bitcoin TAC. Try again in a moment.'; }
   finally { if (seq === btcSeq) { S.btcReading = false; render(); } }
 }
@@ -128,6 +129,7 @@ const fmtTac = (base) => fmtUnits(big(base), 8, 2);
 const pctOf = (w, sum) => (sum > 0n ? Number((w * 1000n) / sum) / 10 : 0);
 const TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * TAC_BASE);    // the balance tiers a Bitcoin vote proves (worker GOV_TIERS)
 const tiersFor = (v) => TIERS.filter((t) => t <= (v ?? 0n));
+const provableTac = () => (S.coins ? S.coins.provable : S.btc);       // the most one Bitcoin proof can show; the balance when the wallet cannot say
 const floorBtc = BigInt(PROPOSE_FLOOR_TAC) * TAC_BASE, floorEth = BigInt(PROPOSE_FLOOR_TAC) * 10n ** 18n;
 function left(endsAt) {
   const s = endsAt - Math.floor(Date.now() / 1000);
@@ -255,11 +257,14 @@ function sources(p) {
   if (eth.ready || (S.weight === 0n && S.dg.toYou?.count)) eth.line += carried + gone;
   else if (W.account && gone) eth.line += gone;
   if (S.weight === 0n && !S.dg.toYou?.count) eth.ready = false;
-  const opts = tiersFor(S.btc);
+  // a proof combines at most a few coins, so the tiers on offer are the ones the largest coins reach, not the whole balance
+  const opts = tiersFor(provableTac());
+  const split = S.btc != null && opts.length < tiersFor(S.btc).length;
+  const splitNote = !split ? '' : ` Your ${fmtTac(S.btc)} TAC is in ${S.coins.coins} coins and a vote combines up to ${S.coins.maxCoins}, ${opts.length ? `so it can prove up to ≥ ${fmtTac(opts[opts.length - 1])}` : 'which hold under the 1 TAC a vote needs'}. Gathering it into fewer coins would raise that.`;
   const btc = { key: 'btc', ready: tacitOn() && opts.length > 0, mine: mine.btc, opts };
   btc.line = !tacitOn() ? 'Open your Tacit wallet to vote with the TAC it holds.'
     : S.btc == null ? (S.btcReading ? 'Reading your Bitcoin TAC…' : 'Your Bitcoin TAC could not be read.')
-      : !opts.length ? `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.` : 'Proves you hold at least the tier you pick. The amount stays private.';
+      : !opts.length ? (split ? splitNote.trim() : `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.`) : `Proves you hold at least the tier you pick. The amount stays private.${splitNote}`;
   return { eth, btc };
 }
 function detailView() {
@@ -281,7 +286,7 @@ function detailView() {
     const picked = ['eth', 'btc'].filter((k) => S.use[k] && src[k].ready);
     const anyMine = src.eth.mine || src.btc.mine;
     const sel = S.choice ?? (src.eth.mine ? src.eth.mine.choice : src.btc.mine ? src.btc.mine.choice : -1);
-    if (S.tier == null && src.btc.opts.length) S.tier = src.btc.opts[src.btc.opts.length - 1];
+    if (src.btc.opts.length && !src.btc.opts.includes(S.tier)) S.tier = src.btc.opts[src.btc.opts.length - 1];
     const row = (s, name) => {
       const st = S.steps[s.key];
       return `<label class="src${s.ready ? '' : ' off'}${S.use[s.key] && s.ready ? ' on' : ''}">
@@ -332,12 +337,12 @@ function detailView() {
 const DURATIONS = [['86400', '1d'], ['259200', '3d'], ['604800', '7d'], ['1209600', '14d'], ['2592000', '30d']];
 function newView() {
   const d = S.draft || (S.draft = { title: '', body: '', category: 'general', dur: '604800', quorum: '', choices: ['Yes', 'No'] });
-  const ethOk = !!W.account && S.bal != null && S.bal >= floorEth, btcOk = tacitOn() && S.btc != null && S.btc >= floorBtc;
+  const ethOk = !!W.account && S.bal != null && S.bal >= floorEth, btcOk = tacitOn() && S.btc != null && provableTac() >= floorBtc;
   const from = S.from && ((S.from === 'eth' && W.account) || (S.from === 'btc' && tacitOn())) ? S.from : btcOk && !ethOk ? 'btc' : W.account ? 'eth' : tacitOn() ? 'btc' : 'eth';
   const on = from === 'eth' ? !!W.account : tacitOn();
   const known = from === 'eth' ? S.bal != null : S.btc != null;
   const enough = from === 'eth' ? ethOk : btcOk;
-  const label = S.busy ? (from === 'btc' ? 'Proving your TAC…' : 'Waiting for your wallet…') : !on ? (from === 'eth' ? 'Connect wallet' : 'Open Tacit wallet') : known && !enough ? `Needs ${PROPOSE_FLOOR_TAC} TAC to open` : 'Sign and open';
+  const label = S.busy ? (from === 'btc' ? 'Proving your TAC…' : 'Waiting for your wallet…') : !on ? (from === 'eth' ? 'Connect wallet' : 'Open Tacit wallet') : known && !enough ? (from === 'btc' && S.btc >= floorBtc ? `Your largest ${S.coins.maxCoins} coins hold under ${PROPOSE_FLOOR_TAC} TAC` : `Needs ${PROPOSE_FLOOR_TAC} TAC to open`) : 'Sign and open';
   const fromRow = `<div class="seg two-way" role="radiogroup" aria-label="Open from">${[['eth', 'Ethereum wallet'], ['btc', 'Tacit wallet (Bitcoin)']].map(([k, l]) => `<button type="button" role="radio" aria-checked="${from === k}" class="${from === k ? 'on' : ''}" data-from="${k}">${l}</button>`).join('')}</div>`;
   return `<p class="eyebrow"><a href="#">← All proposals</a></p><h2 class="ptitle">New proposal</h2>
     <p class="lede">Put a question to TAC holders. They vote with the TAC they hold, on Bitcoin or Ethereum, for as long as you choose.</p>
@@ -573,6 +578,8 @@ async function finalize() {
 // the API's words, said plainly
 function plain(e) {
   const m = String(e.message || 'Something went wrong.');
+  if (e.code === 'gov-too-many-coins') return `Your TAC is in ${e.coins} coins and one vote combines up to ${e.maxCoins}, so it cannot show that much at once. Pick a lower tier, or gather your TAC into fewer coins.`;
+  if (e.code === 'gov-no-coins') return 'Your Bitcoin TAC could not be read. Try again in a moment.';
   if (/wait \d+ more minute/.test(m)) return `${m.charAt(0).toUpperCase()}${m.slice(1)}.`;
   if (/less than 1 TAC, so there is nothing to delegate/.test(m)) return 'This wallet holds no TAC to delegate.';
   if (/newer delegation/.test(m)) return 'A newer delegation from this wallet is already recorded. Reload and check.';
@@ -580,7 +587,7 @@ function plain(e) {
   if (/needs \d+ TAC held at the snapshot/.test(m)) return `Opening a proposal needs ${PROPOSE_FLOOR_TAC} TAC held a few blocks ago, or handed to you with the right to open proposals. TAC that just arrived counts after a few minutes.`;
   if (/held no TAC at the snapshot/.test(m)) return 'This account held no TAC when the proposal opened, so it has no vote here.';
   if (/not confirmed by the snapshot|spent by the snapshot/.test(m)) return 'Your Bitcoin TAC moved after this proposal opened, so it votes as it stood then. Pick a lower tier, or it has no vote here.';
-  if (/could not cover tier/.test(m)) return 'Your Tacit wallet does not hold that much TAC. Pick a lower tier.';
+  if (/could not cover tier/.test(m)) return 'Your Tacit wallet holds less than that tier. Pick a lower tier.';
   if (/daily limit/.test(m)) return 'Too many proposals from here today. Try again tomorrow.';
   if (/archive RPC|snapshot unavailable|retry shortly|tip/.test(m)) return 'A balance could not be read just now. Try again in a minute.';
   return m;

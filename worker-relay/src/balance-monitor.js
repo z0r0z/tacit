@@ -53,6 +53,7 @@ import { safeErr } from './lib/safe-err.js';
 import { tacitChainVerdict, paymentsWaiting } from './lib/tacit-chain-health.js';
 import { peripheryVerdict } from './lib/periphery-guards.js';
 import { praxisVerdict } from './lib/praxis-health.js';
+import { nodeBoxVerdict, nodeGatewayVerdict, fetchHealth } from './lib/node-box-health.js';
 
 const log = (...a) => console.log(`[monitor ${new Date().toISOString()}]`, ...a);
 
@@ -812,9 +813,19 @@ async function checkPraxis() {
   if (v.log) log(v.log);
 }
 
+// Our own node box (own-nodes/) and the gateway browsers read through: public /health only, no key. Bitcoin is watched once NODE_BOX_BTC=1 (after its first sync).
+async function checkNodeBox() {
+  if (!CFG.nodeBoxUrl) return;
+  const [box, gw] = await Promise.all([fetchHealth(CFG.nodeBoxUrl), CFG.nodeGatewayUrl ? fetchHealth(CFG.nodeGatewayUrl) : null]);
+  const v = nodeBoxVerdict(box, { btc: CFG.nodeBoxBtc });
+  const g = CFG.nodeGatewayUrl ? nodeGatewayVerdict(gw) : { alerts: [], log: null };
+  for (const a of [...v.alerts, ...g.alerts]) await alert(a.level, a.msg, a.extra);
+  log(v.log); if (g.log) log(g.log);
+}
+
 async function main() {
   log(`monitor run — worker=${CFG.workerBase} relay=${relayWallet ? relayWallet.account.address : '(no key on this service — watching by address)'}`);
-  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
+  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
   for (const r of results) if (r.status === 'rejected') log('check threw:', r.reason?.message || r.reason);
   log(`monitor done — ${criticals} critical${criticals === 1 ? '' : 's'}`);
   // Exit non-zero so the cron run is marked failed even with no webhook configured. A check that THREW is

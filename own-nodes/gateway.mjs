@@ -21,6 +21,7 @@
 // after ten idle minutes; the key is not stored, so a restart makes the table unreadable. /health carries counts only.
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
 const READ_METHODS = {
   // method: cost in budget units
@@ -73,11 +74,13 @@ export function makeGateway(o = {}) {
     trustProxy: !!o.trustProxy, whoami: !!o.whoami, clientIpHeader: String(o.clientIpHeader || '').toLowerCase(), allowBroadcast: !!o.allowBroadcast, internalSends: !!o.internalSends,
     budget: o.budgetPerMin ?? 600, internalBudget: o.internalBudgetPerMin ?? 60_000,
     maxBatch: o.maxBatch ?? 20, maxBody: o.maxBody ?? 256 * 1024, maxTxBody: o.maxTxBody ?? 1024 * 1024,
-    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
+    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, internalProofDepth: o.internalProofDepth ?? 128, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
     electrumUrl: o.electrumUrl || '',
+    // /health reports how full this disk is (a share, nothing else) when pointed at an EMPTY directory on it: the monitor alerts on it
+    diskProbe: o.diskProbe || '', statfs: o.statfs || fs.statfsSync,
   };
   let tracing = 0;
   const idKey = crypto.randomBytes(32);
@@ -201,11 +204,14 @@ export function makeGateway(o = {}) {
     }
     if (r.method === 'eth_getProof') {
       // reth answers a proof quickly only within a few blocks of the head (0.5 s at 10 blocks back, 3 to 26 s from 25 to 100, minutes at hours), and each one holds
-      // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box
+      // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box. Our own services (an internal
+      // key) may ask further back, as far as the relay's prover does: the finalized block it proves against is 64 to 96 blocks behind the head. Measured on the
+      // box with Bitcoin still syncing: 64 back 24 s, 96 back 20 s, 150 back past the 30 s upstream timeout, so 128 is as far as an answer is worth waiting for. Block numbers only: a tag would need the head read first, and the depth is the point.
       const at = p[2];
       if (!(at === undefined || at === 'latest' || at === 'pending')) {
+        const maxDepth = internal ? Math.max(cfg.internalProofDepth, cfg.proofMaxDepth) : cfg.proofMaxDepth;
         const n = num(at), h = (await head().catch(() => null))?.number ?? null;
-        if (n == null || (h != null && h - n > cfg.proofMaxDepth)) { noteRefused('eth_getProof:depth'); return { err: rpcError(r.id, -32602, `eth_getProof is limited to the newest ${cfg.proofMaxDepth} blocks here`) }; }
+        if (n == null || (h != null && h - n > maxDepth)) { noteRefused('eth_getProof:depth'); return { err: rpcError(r.id, -32602, `eth_getProof is limited to the newest ${maxDepth} blocks here`) }; }
       }
     }
     return { cost };
@@ -337,7 +343,8 @@ export function makeGateway(o = {}) {
   // A node that is still syncing, or whose newest block is hours old, must not answer a tip: the header relay would read a stale one as the chain's.
   const btcFresh = () => cached('btc:fresh', 10_000, async () => {
     const i = await btcRpc('getblockchaininfo');
-    return { ok: !i.initialblockdownload && Date.now() / 1000 - i.time < 3 * 3600, blocks: i.blocks, headers: i.headers, progress: i.verificationprogress };
+    const age = Math.max(0, Math.round(Date.now() / 1000 - i.time));
+    return { ok: !i.initialblockdownload && age < 3 * 3600, blocks: i.blocks, headers: i.headers, progress: i.verificationprogress, age };
   });
   const FEE_TARGETS = [1, 2, 3, 4, 6, 10, 20, 144, 1008];
   async function handleBtcShim(req, res, internal, path) {
@@ -433,8 +440,12 @@ export function makeGateway(o = {}) {
         if (out.eth.ageSec == null || out.eth.ageSec > 120) out.ok = false;
       } catch { out.eth = { error: 'unreachable' }; out.ok = false; }
     }
+    if (cfg.diskProbe) {
+      try { const s = cfg.statfs(cfg.diskProbe); const used = s.blocks - s.bfree, total = used + s.bavail; out.disk = { usedPct: total > 0 ? Math.ceil((100 * used) / total) : null }; }
+      catch { out.disk = { usedPct: null }; }
+    }
     if (!cfg.btcUpstream && cfg.btcRpcUrl) {
-      try { const b = await btcFresh(); out.btc = { tip: b.blocks, syncing: !b.ok, ...(b.ok ? {} : { headers: b.headers, progress: Number(b.progress.toFixed(4)) }) }; if (!b.ok) out.ok = false; }
+      try { const b = await btcFresh(); out.btc = { tip: b.blocks, syncing: !b.ok, tipAgeSec: b.age, ...(b.ok ? {} : { headers: b.headers, progress: Number(b.progress.toFixed(4)) }) }; if (!b.ok) out.ok = false; }
       catch { out.btc = { error: 'unreachable' }; out.ok = false; }
       if (cfg.electrumUrl && out.btc.tip != null) {
         // the address index: how many blocks electrs is behind bitcoind (more than 2 and address reads would miss the newest transactions)
@@ -490,9 +501,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     logsMaxSpan: Number(e.LOGS_MAX_SPAN) || undefined,
     logsMinBlock: e.LOGS_MIN_BLOCK === undefined || e.LOGS_MIN_BLOCK === '' ? undefined : Number(e.LOGS_MIN_BLOCK),
     proofMaxDepth: e.PROOF_MAX_DEPTH === undefined || e.PROOF_MAX_DEPTH === '' ? undefined : Number(e.PROOF_MAX_DEPTH),
+    internalProofDepth: e.INTERNAL_PROOF_DEPTH === undefined || e.INTERNAL_PROOF_DEPTH === '' ? undefined : Number(e.INTERNAL_PROOF_DEPTH),
     internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
     electrumUrl: e.ELECTRUM_URL || '',
+    diskProbe: e.DISK_PROBE_PATH || '',
   });
   server.listen(Number(e.PORT) || 8080, '0.0.0.0', () => console.log(`gateway up (eth ${e.ETH_UPSTREAM ? 'on' : 'off'}, btc ${e.BTC_ESPLORA_UPSTREAM ? 'esplora' : e.BTC_RPC_URL ? (e.ELECTRUM_URL ? 'bitcoind+electrs' : 'pruned-rpc') : 'off'})`));
 }

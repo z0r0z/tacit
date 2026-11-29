@@ -24,7 +24,7 @@
 // to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
 
-const BTC_MODULE = '/trade/btc.js?cb=4ea77e36';
+const BTC_MODULE = '/trade/btc.js?cb=ff82fab6';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=c87ed15c';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
@@ -190,7 +190,7 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
 export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, provider = () => null, getUx = null, door = null, onState = () => {}, dir = 'b2e', now = nowSecs, recsHost = null, market = null, onRecs = () => {}, shield = null, onBal = () => {}, onOpen = () => {}, onNext = null, payout = null, onKey = () => {} }) {
   // (a swap under way, or a press that is still making the ETH private, keeps the key open: the page has steps to take for it)
   const D = door || bitcoinDoor({ notify, wallet, provider, getUx, onChange: () => keyChanged(), busy: () => !!L.chain || !!L.adding || L.recs.some((r) => r.state === 'working') });
-  const L = { dir: dir === 'e2b' ? 'e2b' : 'b2e', amt: '', q: null, qErr: '', bal: { sats: null, eth: null, ethHeld: null, pending: 0n }, pub: null, recs: [], busy: false, open: false, line: '', cls: '', unlocked: false, loaded: false, terms: null, mk: null, fits: null, chain: null, payTo: { mode: 'private', address: null } };
+  const L = { dir: dir === 'e2b' ? 'e2b' : 'b2e', amt: '', q: null, qErr: '', bal: { sats: null, eth: null, ethHeld: null, pending: 0n }, pub: null, recs: [], busy: false, open: false, line: '', cls: '', unlocked: false, loaded: false, terms: null, mk: null, fits: null, chain: null, payTo: { mode: 'private', address: null }, src: 'private', srcOpen: false };
   let fundAsk = null, addAsk = null, pair = null, pairP = null, pairKey = null, gen = 0, opened = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, marketTimer = 0, recovered = false, recovering = null, lookFailed = false, reading = null, began = null;
   // the swaps started with one press, by id: their first step (the ETH made private) is shown before the swap's own, until the deposit has landed
   const chains = new Map();
@@ -204,6 +204,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       <div class="fh"><span>From</span><span class="where" id="a-pay-at"></span></div>
       <div class="fm"><input class="amt" id="a-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Amount to pay"><span class="coin" id="a-pay-coin"></span></div>
       <div class="ff"><span id="a-bal" class="num"></span><span class="quick" id="a-quick"></span></div>
+      <div class="srcm" id="a-srcm" role="listbox" aria-label="Pay with" hidden></div>
     </div>
     <div class="mid"><button class="flip" id="a-flip" type="button" aria-label="Swap the two sides"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v17m0 0-4-4m4 4 4-4M16 21V4m0 0-4 4m4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
     <div class="f" id="a-get">
@@ -224,6 +225,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   const fit = (el) => el.style.setProperty('--n', String(Math.max(5, String(el.tagName === 'INPUT' ? el.value : el.textContent).length)));
   const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('a-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; };
   const sides = () => SIDES[L.dir].map((k) => COINS[k]);
+  // Where the ETH of a swap of ETH comes from: the private balance (tETH, the default), or the connected wallet's own ETH, which one press adds to the private
+  // balance as a note of exactly the amount and swaps (btc/add-eth.js). The choice is for a swap of ETH only, and for a page with the wallet's deposit (`shield`).
+  const pickable = () => L.dir === 'e2b' && !!shield;
+  const fromWallet = () => pickable() && L.src === 'wallet';
+  const WALLET_COIN = { sym: 'ETH', mark: 'tk-eth', at: 'c-eth', where: 'Ethereum, your wallet' };
   const amountBase = () => { const v = parseUnits(L.amt, DEC); return v && v > 0n ? v : null; };
   // what can go into a swap (confirmed coins; notes less the relay fee to cut one), and what the wallet holds, which is what the balance line says
   const balOf = (k) => (k === 'btc' ? L.bal.sats : L.bal.eth);
@@ -447,6 +453,17 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     // past the limits the press puts the nearest amount that fits in the field (it does not swap)
     if (t && amount < t.min) return { label: `Use the minimum: ${fmt(t.min)} ${c.sym}`, act: 'quick', quick: tidy(plain(t.min, DEC)) };
     if (t && amount > t.max) return { label: `Use the maximum: ${fmtMost(t.max)} ${c.sym}`, act: 'quick', quick: tidy(plain(mostOf(t.max), DEC)) };
+    // The ETH from the wallet: one press adds exactly the amount to the private balance and swaps it, whatever the private balance holds (it is left as it is).
+    // The wallet holds the amount and what it keeps back for the deposit's gas and the relay's tip, or the button says it is short.
+    if (fromWallet()) {
+      if (L.pub != null && L.pub < amount + WALLET_KEEP) return { label: 'Not enough ETH', off: true, short: `You have ${fmt(L.pub)} ETH in your wallet. This swap needs about ${fmt(amount + WALLET_KEEP)} ETH there in all, including fees.` };
+      if (L.qErr) return L.qRetry ? { label: 'Try again', act: 'retry' } : { label: 'No quote', off: true };
+      if (!q) return { label: 'Getting a quote…', off: true };
+      if (q.blocked) return { label: 'Not at this price', off: true };
+      if (q.renewed) return { label: 'Accept the new price', act: 'accept' };
+      if (q.highFee && !q.feeAccepted) return { label: 'Accept the fee', act: 'acceptFee' };
+      return { label: `Swap ${fmt(amount)} ETH → BTC`, act: 'oneclick', add: amount };
+    }
     const held = heldOf(pk), exact = pk === 'eth' && L.fits && L.fits.amt === amount && L.fits.ok;
     if (bal != null && amount > bal && !exact) {
       if (pk === 'btc') {
@@ -643,21 +660,45 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         ${what ? `<span class="what">${esc(what)}</span>` : ''}${steps ? `<ol class="stp${r.steps.length === 5 ? ' s5' : ''}">${steps}</ol>` : ''}${r.detail || back ? `<small>${esc([r.detail, back].filter(Boolean).join(' '))}${lockAt}</small>` : ''}${legs}${sure ? `<small class="sure">${esc(sure)}</small>` : ''}${r.stuck && r.slow ? `<small class="slow">${esc(r.slow)} <button class="link" type="button" data-check-again="${esc(r.id)}">Check again</button></small>` : ''}${stay && !r.press ? `<small class="stay${by ? ' by' : ''}">${esc(stay)}</small>` : ''}${payLine(r)}${nextSteps(r)}</div>`;
     }).join('');
   }
+  // The choice of where the ETH comes from, opened from the From coin: the private balance (tETH) and the wallet's own ETH, each with what it holds
+  function paintSrc() {
+    const m = $('a-srcm'), open = !!L.srcOpen && pickable();
+    $('a-pay').classList.toggle('srcopen', open);
+    m.hidden = !open;
+    if (!open) return;
+    const priv = heldOf('eth');
+    const row = (src, mark, name, sub, bal) => `<button type="button" role="option" class="srcr" data-src="${src}" aria-selected="${L.src === src}"><svg class="tk" aria-hidden="true"><use href="#${mark}"/></svg><span><b>${name}</b><small>${sub}</small></span><em class="num">${bal}</em></button>`;
+    m.innerHTML = row('private', 'tk-teth', 'tETH', 'your private balance', priv == null ? '' : fmt(priv)) + row('wallet', 'tk-eth', 'ETH', 'your wallet', L.pub == null ? '' : fmt(L.pub))
+      + '<p class="srcn">From your wallet, your ETH is added to your private balance first, then swapped.</p>';
+  }
+  const chooseSrc = (src) => {
+    L.srcOpen = false;
+    if (L.busy || L.chain || (src !== 'private' && src !== 'wallet')) { paint(); return; }
+    if (src !== L.src) { L.src = src; L.sticky = false; if (L.cls === 'err' || L.cls === 'warn') say(''); onState(); }
+    paint();
+  };
   function paint() {
     if (!mounted) return;
-    const [p, g] = sides(), [pk, gk] = SIDES[L.dir];
-    $('a-pay-coin').innerHTML = coin(p); $('a-get-coin').innerHTML = coin(g);
-    $('a-pay-coin').setAttribute('aria-label', `Pay with ${p.sym}`); $('a-get-coin').setAttribute('aria-label', `Get ${g.sym}`);
+    const [p0, g] = sides(), [pk, gk] = SIDES[L.dir], wlt = fromWallet(), p = wlt ? WALLET_COIN : p0, pick = pickable();
+    // (the From coin is a choice of where the ETH comes from when the page can add it from the wallet: a caret says so)
+    $('a-pay-coin').innerHTML = coin(p) + (pick ? '<span class="car" aria-hidden="true"></span>' : ''); $('a-get-coin').innerHTML = coin(g);
+    $('a-pay-coin').classList.toggle('pick', pick);
+    if (pick) { $('a-pay-coin').setAttribute('role', 'button'); $('a-pay-coin').setAttribute('tabindex', '0'); $('a-pay-coin').setAttribute('aria-haspopup', 'listbox'); $('a-pay-coin').setAttribute('aria-expanded', String(!!L.srcOpen)); $('a-pay-coin').setAttribute('aria-label', `Pay with ${wlt ? 'ETH from your wallet' : 'private ETH'}: choose`); }
+    else { for (const a of ['role', 'tabindex', 'aria-haspopup', 'aria-expanded']) $('a-pay-coin').removeAttribute(a); $('a-pay-coin').setAttribute('aria-label', `Pay with ${p.sym}`); L.srcOpen = false; }
+    $('a-get-coin').setAttribute('aria-label', `Get ${g.sym}`);
     $('a-pay-at').innerHTML = `<svg class="tk xs" aria-hidden="true"><use href="#${p.at}"/></svg>${esc(p.where)}`;
+    paintSrc();
     $('a-get-at').innerHTML = `<svg class="tk xs" aria-hidden="true"><use href="#${g.at}"/></svg>${esc(g.where)}`;
     const bp = balOf(pk), bg = balOf(gk), hp = heldOf(pk), hg = heldOf(gk);
     // sats that have reached the address and wait for a block are said, so a deposit that has not confirmed yet is not mistaken for a balance that is not there
     const confirming = (k) => (k === 'btc' && L.bal.pending > 0n ? ` · ${fmt(L.bal.pending)} BTC confirming` : '');
     const unread = (k) => (k === 'btc' ? L.unread?.btc : L.unread?.eth);
-    $('a-bal').textContent = !D.unlocked || !pair ? '' : hp == null ? (unread(pk) ? `${p.sym} balance not read yet: trying again` : 'Reading your balance…') : `Balance ${fmt(hp)} ${p.sym}${pk === 'eth' && shield && L.pub > 0n ? ` private · ${fmt(L.pub)} ETH in your wallet` : ''}${confirming(pk)}`;
+    $('a-bal').textContent = !D.unlocked || !pair ? '' : hp == null ? (unread(pk) ? `${p.sym} balance not read yet: trying again` : 'Reading your balance…')
+      : wlt ? (L.pub == null ? `${fmt(hp)} ETH private` : `Balance ${fmt(L.pub)} ETH in your wallet${hp > 0n ? ` · ${fmt(hp)} ETH private` : ''}`)
+        : `Balance ${fmt(hp)} ${p.sym}${pk === 'eth' && shield && L.pub > 0n ? ` private · ${fmt(L.pub)} ETH in your wallet` : ''}${confirming(pk)}`;
     $('a-get-bal').textContent = !D.unlocked || !pair || hg == null ? '' : `Balance ${fmt(hg)} ${g.sym}${confirming(gk)}`;
     const wal = pk === 'eth' && shield && L.pub > WALLET_KEEP ? L.pub - WALLET_KEEP : 0n;
-    const max = bp != null && (bp > 0n || wal > 0n) ? (pk === 'btc' ? bp - BigInt(L.q?.networkFeeSats ?? LOCK_GUESS_SATS) : bp + wal) : 0n;
+    const max = wlt ? wal : bp != null && (bp > 0n || wal > 0n) ? (pk === 'btc' ? bp - BigInt(L.q?.networkFeeSats ?? LOCK_GUESS_SATS) : bp + wal) : 0n;
     // (never more than the providers take in one swap, nor a share under the least they take: each button is an amount that can be swapped)
     const tq = termsFor(L.dir), cap = tq && tq.max >= tq.min ? mostOf(tq.max) : null, top = cap != null && max > cap ? cap : max;
     $('a-quick').innerHTML = top > 0n ? [25, 50, 100].map((n) => [n, n === 100 ? top : (top * BigInt(n)) / 100n]).filter(([, v]) => !tq || v >= tq.min).map(([n, v]) => `<button type="button" data-quick="${tidy(plain(v, DEC))}">${n === 100 ? 'Max' : `${n}%`}</button>`).join('') : '';
@@ -674,7 +715,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
     // what one press does, and what its deposit from the wallet shows on chain, said under the button
-    if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'hint')) say(`${L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'hint');
+    if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'hint')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'hint');
     else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'hint')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'hint');
     else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'hint');
     else if (gt.act !== 'unlock' && gt.act !== 'oneclick' && gt.act !== 'bpress' && L.cls === 'hint') say('');
@@ -1168,9 +1209,18 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (v !== el.value) { const at = Math.max(0, (el.selectionStart ?? v.length) - (el.value.length - v.length)); el.value = v; try { el.setSelectionRange(at, at); } catch {} }
     fit(el); setAmt(v);
   });
-  host.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'a-amt' && !$('a-go').disabled) $('a-go').click(); });
+  host.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.id === 'a-amt' && !$('a-go').disabled) $('a-go').click();
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.id === 'a-pay-coin' && pickable()) { e.preventDefault(); if (!L.busy && !L.chain) { L.srcOpen = !L.srcOpen; paint(); } }
+    if (e.key === 'Escape' && L.srcOpen) { L.srcOpen = false; paint(); $('a-pay-coin').focus?.(); }
+  });
+  // a click outside the lane closes the choice
+  document.addEventListener('click', (e) => { if (L.srcOpen && !host.contains(e.target)) { L.srcOpen = false; if (mounted) paintSrc(); } });
   host.addEventListener('click', (e) => {
     const t = e.target;
+    const sr = t.closest('[data-src]'); if (sr) { chooseSrc(sr.dataset.src); return; }
+    if (t.closest('#a-pay-coin') && pickable()) { if (!L.busy && !L.chain) { L.srcOpen = !L.srcOpen; paint(); } return; }
+    if (L.srcOpen && !t.closest('#a-srcm')) { L.srcOpen = false; paintSrc(); }
     if (t.closest('[data-press-cancel]')) { cancelPress(); return; }
     if (t.closest('[data-pay-retry]')) { payRetry(t.closest('[data-pay-retry]').dataset.payRetry); return; }
     // (a page with no apart list shows the swaps in the lane: their next steps are the page's, as on /btc/)
@@ -1221,12 +1271,13 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     // the Ethereum address the open key makes (the wallet sheet's), or null
     ethAddress: () => { const k = D.key ? D.key() : null; return k && payout ? payout.tacitAddress(k.priv) : null; },
     // the pair and amount a link names
-    set({ dir: d, amt } = {}) {
+    set({ dir: d, amt, src } = {}) {
+      if (src !== undefined && !L.busy && !L.chain) L.src = src === 'wallet' ? 'wallet' : 'private';
       if (d && d !== L.dir && !L.busy && !L.chain) { L.dir = d === 'e2b' ? 'e2b' : 'b2e'; L.q = null; L.qErr = ''; seq++; }
       if (amt !== undefined && !L.busy && !L.chain) { L.amt = String(amt); $('a-amt').value = L.amt; }
       if (mounted) { paint(); if (L.amt) requote(true); }
     },
-    state: () => ({ dir: L.dir, amt: L.amt }),
+    state: () => ({ dir: L.dir, amt: L.amt, src: L.dir === 'e2b' && shield ? L.src : 'private' }),
     get unlocked() { return D.unlocked; },
     // the header chip's: the same sign-in the button opens, the open wallet's address, and a way to lock it
     signIn: () => unlock(),
