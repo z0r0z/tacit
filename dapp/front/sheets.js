@@ -2018,8 +2018,9 @@ function btcReceive(f, status, b) {
   if (!plain) loadPlain().then(() => { if (f.isConnected) rerender('btc'); }).catch(() => {});
   mount(f, html`
     ${keyRow('Bitcoin address', plain, 'Bitcoin address', 'From any wallet or exchange. What arrives here is public. This is the address that pays the fees of a bridge to Bitcoin.', { id: true, qr: true })}
+    ${keyRow('Ethereum address', S.acct?.address || '', 'Ethereum address', 'From any wallet or exchange, on Ethereum. What arrives here is public. This key’s own address; it can also pay Ethereum gas if you choose it.')}
     ${keyRow('Tacit address', S.key.tacit, 'Tacit address', 'From other Tacit wallets only: BTC arrives as a silent payment, and TAC with its amount hidden. An ordinary wallet or an exchange cannot send to it.', { fold: 90, id: true })}
-    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key both addresses are made from, for a Send box that asks for a key.')}
+    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key the Bitcoin and Tacit addresses are made from, for a Send box that asks for a key.')}
     ${keyRow('Silent payments', BTC.sp, 'Silent payment address', 'From any wallet that sends silent payments (BIP‑352).', { fold: 90, id: true })}
     <div class="lbl sep"><span>Got a payment link?</span></div>
     <div class="amt text"><input id="bt-chk" placeholder="Payment link or transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Payment link"><button class="link" type="button" id="bt-chk-go">Check</button></div>
