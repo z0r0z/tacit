@@ -2564,7 +2564,7 @@ function renderFarmNotes(el) {
       ${inNotes || inAccount || owed ? html`<button class="btn ghost" type="button" id="fn-redeem">${owed ? 'Claim rewards' : 'Turn into TAC'}</button>
         ${owed && (inNotes || inAccount) ? html`<button class="btn ghost" type="button" id="fn-turn">Turn harvested into TAC</button>` : ''}
         ${inNotes ? html`<button class="btn ghost" type="button" id="fn-rsend" aria-expanded="${String(RSEND.open)}">Send wTAC</button><div class="lps" id="rsend" hidden></div>` : ''}
-        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges at least 2 TAC to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
+        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges a fee to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
       ${FARM.left && Date.now() - FARM.left.at < 10 * 60e3 ? html`<p class="note" id="fn-left">${FARM.left.n} earned reward${FARM.left.n === 1 ? ' is' : 's are'} not yet worth turning into TAC (the unwrap costs more than ${FARM.left.n === 1 ? 'it returns' : 'they return'}): ${FARM.left.n === 1 ? 'it keeps' : 'they keep'} growing, and Claim rewards takes ${FARM.left.n === 1 ? 'it' : 'them'} once worth it.</p>` : ''}
       ${lps.map(({ p, notes: ns }) => { const n = ns.reduce((a, x) => a + BigInt(x.value), 0n); return html`<div class="kv"><span>${pairName(p.pair)} liquidity, not bonded</span><b>${lpWorth(p, n) || `${n.toLocaleString('en-US')} shares`}</b></div>
         <button class="btn ghost" type="button" data-lpbond="${p.pid}">Farm it</button>
@@ -2945,7 +2945,7 @@ function renderShielded(el, p) {
         <div class="row2"><button class="btn ghost" type="button" data-unbond="${i}" ${locked || unharvested(pos) ? 'disabled' : ''}>${locked ? `Unbond from ${dayFmt(Number(pos.unlockAt))}` : 'Unbond'}</button></div>
         ${unharvested(pos) && !locked ? html`<p class="note">Harvest first: unbonding now would give up the ${pos.pendingTac} TAC this position has earned. A farm pays out every second, so a position soon holds a little more after a harvest; Exit gives that up knowingly.</p>` : ''}
       </details>`; })}
-    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note (at least 2 TAC today), or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
+    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note, or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
       <div class="status" role="status" id="sf-act-${p.pid}"></div>` : ''}
     <div id="sj-${p.pid}"></div>`);
   farmJoin($(`#sj-${p.pid}`, box), p, status, mine.length > 0);

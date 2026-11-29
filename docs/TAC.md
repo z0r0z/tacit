@@ -91,14 +91,18 @@ its live on-chain values, who holds the role, and anything queued to change.
 - **Proposing** takes proof of at least 100 TAC. Proposals and final results are pinned to IPFS.
 - **Voting.** Bitcoin TAC holders vote by proving a balance tier (1 / 10 / 100 / 1,000 / 10,000 / 100,000 TAC)
   without revealing the exact balance. Holders of the public ERC-20 vote by signing with their Ethereum
-  wallet, and their exact balance counts.
+  wallet, and their exact balance counts. TAC held on the [Tacit chain](./TACIT-BLOCKS.md#voting-with-chain-tac)
+  votes with a zero-knowledge proof made on the holder's device: it shows the same tiers, never the amount, and
+  nothing is spent or moved. A vote may combine up to four proofs of two notes each.
 - **Snapshots.** Weight is fixed when a proposal opens: TAC counts only if it was held then and not yet
-  spent, so TAC moved afterwards cannot vote again.
+  spent, so TAC moved afterwards cannot vote again. Ethereum and Tacit-chain TAC are read at the same Ethereum
+  block (TAC on the chain is held by the TacitBlocks contract, so it is in no wallet's ERC-20 balance and
+  cannot be counted twice); Bitcoin TAC at the Bitcoin tip when the proposal opened.
 - **Delegation.** A holder can sign, with their Ethereum wallet, to let another address vote with the TAC in
   that wallet, and optionally open proposals with it. It is one hop (a delegate's own delegation is not followed)
   and counts on proposals that open after it is signed. The holder can vote on any proposal themselves, which
   takes their TAC back from the delegate on that proposal, or take the delegation back at any time. It covers
-  the Ethereum wallet's TAC; TAC on Bitcoin votes from its own key. `GET /governance/delegation?address=0x…&network=mainnet`
+  the Ethereum wallet's TAC; TAC on Bitcoin or on the Tacit chain votes from its own key. `GET /governance/delegation?address=0x…&network=mainnet`
   lists who an address delegates to and who delegates to it.
 - **Execution.** Results are advisory. The ops multisig carries out passed proposals, and each one's page links
   the multisig transaction that did it, checked on-chain, or shows it as still awaiting execution.
