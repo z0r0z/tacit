@@ -58,6 +58,12 @@ const confs = (C.policy.confs || [['0', 1]]).map(([from, n]) => [BigInt(from), n
 const policy = {
   asset: C.asset, minAmount: BigInt(C.quote.minAmount), maxAmount: BigInt(C.quote.maxAmount), feeBps: C.quote.feeBps, flatFee: BigInt(C.quote.flatFee ?? 0), validSecs: C.quote.validSecs ?? 600,
   csvHolder: C.policy.csvHolder ?? 288, csvDesk: C.policy.csvDesk ?? 144, acceptWaitSecs: C.policy.acceptWaitSecs ?? 6 * 3600,
+  // the pre-signed key-path refund (dapp/btcswap-desk.js): offered to holders that ask; all optional
+  ...(C.policy.keyPathRefund === undefined ? {} : { keyPathRefund: !!C.policy.keyPathRefund }),
+  ...(C.policy.presignWaitSecs ? { presignWaitSecs: C.policy.presignWaitSecs } : {}),
+  ...(C.policy.refundFeeMultiplier ? { refundFeeMultiplier: Math.min(10, Math.max(1, Number(C.policy.refundFeeMultiplier))) } : {}),
+  ...(C.policy.refundAnchorSats ? { refundAnchorSats: C.policy.refundAnchorSats } : {}),
+  ...(C.policy.keyPathRefundGraceBlocks ? { keyPathRefundGraceBlocks: C.policy.keyPathRefundGraceBlocks } : {}),
   minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),
 };
 const alert = (o) => { log(o); if (process.env.BTCSWAP_DESK_ALERT_WEBHOOK) fetch(process.env.BTCSWAP_DESK_ALERT_WEBHOOK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) }).catch(() => {}); };

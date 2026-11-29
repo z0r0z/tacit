@@ -20,6 +20,11 @@
     "csvHolder": 288,
     "csvDesk": 144,
     "acceptWaitSecs": 21600,
+    "keyPathRefund": true,
+    "presignWaitSecs": 3600,
+    "refundFeeMultiplier": 2,
+    "refundAnchorSats": 10000,
+    "keyPathRefundGraceBlocks": 6,
     "confs": [["0", 1], ["50000000000", 2], ["100000000000", 3]]
   }
 }

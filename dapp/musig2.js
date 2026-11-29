@@ -152,6 +152,12 @@ export function preVerify({ sPre, sess }) {
   return mulG(sPre).equals(mul(sess.R, sess.sigma).add(mul(sess.keys.Q, modN(sess.e * sess.g))));
 }
 
+// The 64-byte BIP-340 signature of a session with no adaptor point, from partialAgg's s.
+export function sigOf({ s, sess }) {
+  if (sess.T) throw new Error('musig2: an adaptor session needs adapt');
+  return concatBytes(xbytes(sess.Rf), bigintToBytes32(modN(s)));
+}
+
 // The 64-byte BIP-340 signature from the pre-signature and t.
 export function adapt({ sPre, t, sess }) {
   if (!sess.T || !mulG(t).equals(sess.T)) throw new Error('musig2: t does not open this adaptor point');

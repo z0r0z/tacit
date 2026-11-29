@@ -194,6 +194,29 @@ export function makeAdaptorBtcTx({ prims, kit }) {
     return { ...pair, sighash, revealJson: txToJson(pair.revealTx) };
   }
 
+  // REFUND of a two-party lock BY KEY PATH (pre-signed): the whole lock output back to the wallet, with the lock input's
+  // nSequence set to `lock.csvBlocks`, so Bitcoin (BIP68) holds it until the lock is that old, exactly as the refund leaf's
+  // CSV would. The two parties sign it with MuSig2 before the lock is broadcast. A key-path spend binds every output, so the
+  // proof keeps following the note (cxfer-core bitcoin.rs note_spends_bind_outputs); the script-path refund does not.
+  // `anchorSats` adds a plain-sat output to the wallet after the payload outputs: the coin a child spends to bump the fee
+  // (childSats), because the refund's own fee is fixed when it is signed. Returns the prevouts the sighash commits to and the
+  // commit's funding coins, which the caller keeps unspent until the swap ends.
+  function jointRefundTransfer({ asset, lockOut, lock, amount, rLock, satsUtxos, feeRate, anchorSats = 0 }) {
+    let sighash = null, prevouts = null;
+    const input = {
+      txid: lockOut.txid, vout: lockOut.vout, value: lockOut.value ?? DUST, amount, blinding: asBig(rLock), spk: lock.spk, sequence: lock.csvBlocks, witnessSizes: [64],
+      sign: (tx, idx, pv) => { sighash = prims.tapSighashKeyPath(tx, idx, pv, 0x00); prevouts = pv; return [new Uint8Array(64)]; },
+    };
+    if (anchorSats && !(Number.isInteger(anchorSats) && anchorSats > DUST)) throw new Error('adaptor-btc-tx: the refund anchor must be above dust');
+    const extraOutputs = anchorSats ? [{ value: anchorSats, script: own }] : [];
+    const pair = transfer({ asset, inputs: [input], outputs: [selfOut(anchorOf(input), 0, amount)], extraOutputs, satsUtxos, feeRate });
+    return {
+      ...pair, sighash, revealJson: txToJson(pair.revealTx),
+      prevouts: prevouts.map((p) => ({ value: p.value, script: bytesToHex(p.script) })),
+      commitInputs: pair.commitTx.inputs.map((i) => ({ txid: i.txid, vout: i.vout })),
+    };
+  }
+
   // The stored claim with the parties' signature in the lock's witness (vin[1]); refused unless it verifies under the lock.
   function withKeyPathSig({ revealJson, sighash, sig, outputXonly }) {
     if (!verifySchnorr(sig, sighash, outputXonly)) throw new Error('adaptor-btc-tx: the joint signature does not verify under the lock output key');
@@ -347,7 +370,7 @@ export function makeAdaptorBtcTx({ prims, kit }) {
     return { commitTxid: pair.commitTxid, revealTxid: pair.revealTxid };
   }
 
-  return { transfer, lockTransfer, claimTransfer, refundTransfer, jointClaimTransfer, withKeyPathSig, pickSats, lockSats, pickSatsMany, lockSatsMany, claimSats, refundSats, childSats, childVsize, broadcastPair, vsizeOf };
+  return { transfer, lockTransfer, claimTransfer, refundTransfer, jointClaimTransfer, jointRefundTransfer, withKeyPathSig, pickSats, lockSats, pickSatsMany, lockSatsMany, claimSats, refundSats, childSats, childVsize, broadcastPair, vsizeOf };
 }
 
 // A transaction as JSON a record can keep (bytes as hex), and back.

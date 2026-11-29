@@ -12,6 +12,9 @@
 //   - the claim is sent only while `claimLeftBlocks` remain before the desk's refund opens: a claim that confirms after
 //     the desk has refunded would still have published t
 //   - a secret nonce signs once: the partial signature is stored, and the nonce wiped, in the same save, before it is sent
+//   - with policy keyPathRefund (on by default) the offer asks the desk for a key-path refund of its lock; a desk that asks
+//     back (status refundAsk) gets the holder's half of that refund once checkRefundAsk passes. It pays the desk only its own
+//     TAC, after the desk's timelock, so the holder gives nothing up; a desk that never asks runs the swap as before
 //
 // Phases:  built -> broadcast -> offered -> claiming -> claimed -> done
 //          refund path, from any phase before the claim is sent: refund-wait -> refunded       desk-took (the desk opened the lock)
@@ -36,7 +39,7 @@ const WAITING = /confirmation|does not follow/;
 
 export function makeBtcSwapHolder(ctx) {
   const { seed, store, policy, btc, desk } = ctx;
-  const P = { ...S.DEFAULTS, minConfs: 2, offerWaitSecs: 12 * 3600, trackAhead: true, ...policy };
+  const P = { ...S.DEFAULTS, minConfs: 2, offerWaitSecs: 12 * 3600, trackAhead: true, keyPathRefund: true, ...policy };
   const secrets = (rec) => X.deriveSwapSecrets({ seed, swapId: hexToBytes(rec.id) });
   const lockOf = (rec) => S.holderLock({ prims: btc.prims, deskPub: rec.deskPub, T: secrets(rec).T, holderXonly: btc.wallet.xonly, csvBlocks: rec.csvBlocks });
   const jointOf = (rec) => S.jointLock({ prims: btc.prims, holderPub: btc.wallet.pub, deskPub: rec.deskOffer.lock.musigPub, deskXonly: rec.deskOffer.lock.deskXonly, csvBlocks: rec.deskOffer.lock.csvBlocks });
@@ -126,6 +129,24 @@ export function makeBtcSwapHolder(ctx) {
     };
   }
 
+  // The holder's half of the desk's key-path refund. The nonce is made and used in one step and never stored; the half is
+  // stored before it is sent, so a retry sends the same half.
+  async function signRefund(rec, ask) {
+    let rs = rec.refundSigned;
+    if (!rs) {
+      const v = S.checkRefundAsk(ask, { prims: btc.prims, holderPub: btc.wallet.pub, minCsv: P.csvDesk / 2 });
+      if (!v.ok) return rec.refundRefused ? rec : save(rec, { refundRefused: v.reasons.join('; ') });
+      const n = M.nonceGen({ sk: btc.wallet.priv, pk: btc.wallet.pub, aggXonly: v.joint.keys.xonly, msg: v.sighash });
+      const sess = M.session({ keys: v.joint.keys, pubnonces: [n.pubnonce, hexToBytes(strip(ask.deskNonce))], msg: v.sighash });
+      const psig = M.partialSign({ secnonce: n.secnonce, sk: btc.wallet.priv, sess });
+      rs = { pub: hx(n.pubnonce), psig: hx(psig), msg: hx(v.sighash), deskNonce: strip(ask.deskNonce), musigPub: strip(ask.musigPub) };
+      await save(rec, { refundSigned: rs });
+    }
+    const r = await desk.refundSign(rec.id, auth(rec, 'refund-sign', { pubnonce: rs.pub, psig: rs.psig }));
+    if (!r || r.ok !== true) throw new Error('the desk did not take the refund half' + (r && r.error ? ': ' + r.error : ''));
+    return save(rec, { refundSigned: { ...rs, sent: ctx.now() } });
+  }
+
   async function advance(rec) {
     if (['broadcast', 'offered', 'claiming'].includes(rec.phase) && !(rec.claim && rec.claim.sent)) {
       const state = await lockState(rec);
@@ -144,7 +165,7 @@ export function makeBtcSwapHolder(ctx) {
         const sec = secrets(rec);
         const offer = S.makeHolderOffer({
           swapId: hexToBytes(rec.id), asset: rec.asset, value: BigInt(rec.amount), rLock: sec.rLock, txid: rec.lock.txid, vout: rec.lock.vout,
-          csvBlocks: rec.csvBlocks, holderPub: btc.wallet.pub, T: sec.T, deskPub: rec.deskPub, out: BigInt(rec.out),
+          csvBlocks: rec.csvBlocks, holderPub: btc.wallet.pub, T: sec.T, deskPub: rec.deskPub, out: BigInt(rec.out), refund: P.keyPathRefund ? 'keypath' : null,
         });
         let answer;
         try { answer = await desk.offer({ quoteId: rec.quoteId, offer }); } catch (e) {
@@ -161,6 +182,7 @@ export function makeBtcSwapHolder(ctx) {
         const s = await desk.status(rec.id);
         const late = ctx.now() - rec.offeredAt > P.offerWaitSecs;
         if (s && (s.phase === 'aborted' || s.phase === 'rejected')) return save(rec, { phase: 'refund-wait', why: 'the desk gave up: ' + (s.why || s.phase) });
+        if (s && s.refundAsk && P.keyPathRefund && !(rec.refundSigned && rec.refundSigned.sent)) return late ? save(rec, { phase: 'refund-wait', why: 'the desk never locked' }) : signRefund(rec, s.refundAsk);
         if (!s || !s.deskOffer) return late ? save(rec, { phase: 'refund-wait', why: 'the desk never locked' }) : rec;
         const chain = await readDeskLock(rec, s.deskOffer);
         if (!chain) return late ? save(rec, { phase: 'refund-wait', why: 'the desk\'s lock never showed' }) : rec;
