@@ -262,7 +262,8 @@ export function redactSecrets(text) {
 
 // ("contact support" alone is what a how-to says; it counts only when it points somewhere private: Telegram, WhatsApp, a DM)
 const DM_ME = /\b(?:dm me|dm us|pm me|inbox me|message me (?:privately|in private|on dm)|admin will dm|(?:support|admin|moderator|team)(?: team| agent)? (?:will|can) (?:dm|message) you|(?:dm|message) (?:the )?(?:support|admin)|contact (?:our |the )?(?:support|admin|team)\b[^.!?\n]{0,40}\b(?:on|via|through|at|in)\s+(?:telegram|whatsapp|signal|t\.me|wa\.me|dm|private))\b/;
-const NEVER_DM = /\b(?:never|won'?t|will not|do not|don'?t|nobody|no one|not)\b[^.!?\n]{0,25}\b(?:dm|message|contact|inbox|pm)\b/;
+// a warning that nobody will DM you: "never DM", "will not message" right before the verb, or "nobody ... will DM"; a "not" elsewhere ("I am not a scammer, DM me") is the scammer talking
+const NEVER_DM = /\b(?:(?:never|won'?t|will not|do not|don'?t|doesn'?t|does not)\s+(?:ever\s+)?(?:dm|message|contact|inbox|pm)|(?:nobody|no one|no-one)\b[^.!?\n]{0,25}\b(?:dm|message|contact|inbox|pm))\b/;
 const WALLET_TROUBLE = /\b(?:wallet|claim|refund|recover(?:y)?|stuck|funds|unlock|airdrop)\b/;
 // Shilling is hype wording; an address or a ticker alone is a support question ("my $TAC to 0x... failed"). Two bits of hype, or one next to an address or a ticker that is not a well-known one.
 const HYPE = [/\bpump(?:ing|ed)?\b/, /\b1000x\b/, /\b100x\b/, /\bguaranteed\b/, /\bbuy now\b/, /\bmoon(?:ing)?\b/, /don'?t miss/];
