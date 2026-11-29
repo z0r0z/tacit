@@ -149,6 +149,22 @@ test('eth_getProof is answered near the head only: latest and the newest few blo
   } finally { stop(); }
 });
 
+test('eth_getProof: a holder of an internal key may ask further back (the relay proves against the finalized block, 64 to 96 blocks behind); a visitor still may not', async () => {
+  const { base, stop } = await start({ proofMaxDepth: 12, internalProofDepth: 192, internalKeys: [KEY] });
+  try {
+    const hex = (n) => '0x' + n.toString(16);
+    const proof = async (at, headers = {}) => (await (await rpc(base, one('eth_getProof', ['0x' + '11'.repeat(20), [], at]), headers)).json());
+    const key = { 'x-tacit-key': KEY };
+    for (const back of [0, 12, 13, 96, 150, 192]) assert.equal((await proof(hex(eth.head - back), key)).error, undefined, `keyed, ${back} back passes`);
+    for (const back of [193, 2400]) { const r = await proof(hex(eth.head - back), key); assert.equal(r.error?.code, -32602, `keyed, ${back} back is refused`); assert.match(r.error.message, /newest 192 blocks/); }
+    for (const at of ['finalized', 'safe', 'earliest', 'junk']) assert.equal((await proof(at, key)).error?.code, -32602, `keyed, ${at} is still refused (a number is needed to bound the work)`);
+    for (const back of [13, 96, 150]) { const r = await proof(hex(eth.head - back)); assert.equal(r.error?.code, -32602, `a visitor, ${back} back is refused`); assert.match(r.error.message, /newest 12 blocks/); }
+    assert.equal((await proof(hex(eth.head - 150), { 'x-tacit-key': 'not-the-key' })).error?.code, -32602, 'a wrong key is a visitor');
+  } finally { stop(); }
+  const never = await start({ proofMaxDepth: 12, internalKeys: [KEY] });   // no internal depth given: the default is deeper than the visitors' 12
+  try { assert.equal((await (await rpc(never.base, one('eth_getProof', ['0x' + '11'.repeat(20), [], '0x' + (eth.head - 100).toString(16)]), { 'x-tacit-key': KEY })).json()).error, undefined, 'the default internal depth reaches 100 back'); } finally { never.stop(); }
+});
+
 test('the browser: text/plain body (no preflight), CORS only for allowed origins, on errors too', async () => {
   const { base, stop } = await start();
   try {

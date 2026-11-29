@@ -73,7 +73,7 @@ export function makeGateway(o = {}) {
     trustProxy: !!o.trustProxy, whoami: !!o.whoami, clientIpHeader: String(o.clientIpHeader || '').toLowerCase(), allowBroadcast: !!o.allowBroadcast, internalSends: !!o.internalSends,
     budget: o.budgetPerMin ?? 600, internalBudget: o.internalBudgetPerMin ?? 60_000,
     maxBatch: o.maxBatch ?? 20, maxBody: o.maxBody ?? 256 * 1024, maxTxBody: o.maxTxBody ?? 1024 * 1024,
-    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
+    logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, internalProofDepth: o.internalProofDepth ?? 192, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
@@ -201,11 +201,14 @@ export function makeGateway(o = {}) {
     }
     if (r.method === 'eth_getProof') {
       // reth answers a proof quickly only within a few blocks of the head (0.5 s at 10 blocks back, 3 to 26 s from 25 to 100, minutes at hours), and each one holds
-      // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box
+      // the node while it works: refuse what is not near the head, as a light node would, so a single request cannot park the box. Our own services (an internal
+      // key) may ask further back, as far as the relay's prover does: the finalized block it proves against is 64 to 96 blocks behind the head, and it proves
+      // over a minute or two. Block numbers only: a tag would need the head read first, and the depth is the point.
       const at = p[2];
       if (!(at === undefined || at === 'latest' || at === 'pending')) {
+        const maxDepth = internal ? Math.max(cfg.internalProofDepth, cfg.proofMaxDepth) : cfg.proofMaxDepth;
         const n = num(at), h = (await head().catch(() => null))?.number ?? null;
-        if (n == null || (h != null && h - n > cfg.proofMaxDepth)) { noteRefused('eth_getProof:depth'); return { err: rpcError(r.id, -32602, `eth_getProof is limited to the newest ${cfg.proofMaxDepth} blocks here`) }; }
+        if (n == null || (h != null && h - n > maxDepth)) { noteRefused('eth_getProof:depth'); return { err: rpcError(r.id, -32602, `eth_getProof is limited to the newest ${maxDepth} blocks here`) }; }
       }
     }
     return { cost };
@@ -490,6 +493,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     logsMaxSpan: Number(e.LOGS_MAX_SPAN) || undefined,
     logsMinBlock: e.LOGS_MIN_BLOCK === undefined || e.LOGS_MIN_BLOCK === '' ? undefined : Number(e.LOGS_MIN_BLOCK),
     proofMaxDepth: e.PROOF_MAX_DEPTH === undefined || e.PROOF_MAX_DEPTH === '' ? undefined : Number(e.PROOF_MAX_DEPTH),
+    internalProofDepth: e.INTERNAL_PROOF_DEPTH === undefined || e.INTERNAL_PROOF_DEPTH === '' ? undefined : Number(e.INTERNAL_PROOF_DEPTH),
     internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
     electrumUrl: e.ELECTRUM_URL || '',
