@@ -111,6 +111,7 @@ import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
 import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport } from './pr-agent.js';
+import { isModCommand, isModComponent, modCommand, modComponent } from './moderation.js';
 import { makeTacAncestry } from './tac-ancestry.js';
 import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
@@ -29000,6 +29001,9 @@ async function handleDiscordInteraction(req, env, cors) {
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(FIX_PREFIX)) return jsonResponse(await fixButton(env, interaction), 200, cors);
   if (interaction.type === 2 && (interaction.data?.name === IMPROVE_COMMAND || interaction.data?.name === IMPROVE_MESSAGE_COMMAND)) return jsonResponse(await improveCommand(env, interaction), 200, cors);
   if (interaction.type === 2 && interaction.data?.name === REVIEW_COMMAND) return jsonResponse(await reviewCommand(env, interaction), 200, cors);
+  // community moderation: /timeout, /kick and its confirm buttons, "Remove and warn", /ticket-panel and the ticket buttons (moderation.js decides who may do what)
+  if (isModCommand(interaction)) return jsonResponse(await modCommand(env, interaction), 200, cors);
+  if (isModComponent(interaction)) return jsonResponse(await modComponent(env, interaction), 200, cors);
 
   if (interaction.type === 3 && String(interaction.data?.custom_id || '').startsWith(NUDGE_PREFIX)) {
     return jsonResponse(await nudgeButton(env, interaction), 200, cors);
