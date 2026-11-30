@@ -55,6 +55,9 @@
 .swc.atom > :not(.mode):not(#atomic):not(.sr) { display: none; }
 .swc #atomic .coin { cursor: default; }
 /* the From coin of a swap of ETH is a choice of where the ETH comes from: the private balance (tETH) or the wallet's own ETH */
+/* a link for the BTC and ETH pair is waiting to hear whether a provider exists: the card is its own pair for now, dimmed and out of reach, so nothing is entered into a form that is about to be replaced */
+.swc.lane-wait > :not(.mode):not(.sr):not(.q) { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.swc.lane-wait .q { opacity: 1; }
 .swc #atomic .coin.srcpick { cursor: pointer; }
 .swc #atomic .coin.srcpick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swc #atomic #a-pay { position: relative; }
