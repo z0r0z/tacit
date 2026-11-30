@@ -152,6 +152,7 @@ import { makeNftHoldings } from './nft-holdings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
+import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
@@ -4563,7 +4564,11 @@ async function handleNftHoldings(req, env, url, cors) {
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
   const h = await nftHoldings(env).holdings(owner);
   if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
-  return jsonResponse({ ok: true, owner, ...h }, 200, nostore);
+  // made right against the chain (a wallet that just received a card, or one the index missed, must not look empty): worker/src/nft-reconcile.js
+  let out = { ...h, stale: false };
+  try { out = await reconcileHoldings({ rpc: (m, p) => nftRpcAny(env, m, p), sets: NFT_SETS, owner, h }); } catch (e) { out = { ...h, stale: true }; console.log(`nft reconcile ${owner}: ${e.message}`); }
+  if (out.stale) console.log(`nft holdings stale for ${owner}`);
+  return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }
 // Profile pictures (worker/src/profile-pfp.js): GET /profile/pfps?owners=a,b,c -> { pfps: { address: { c, id } } }, POST /profile/pfp to set or take one down, and
 // GET /nft/art?c=&id= -> the card's own on-chain picture (an image data URL), the same for everyone and kept by the browser.

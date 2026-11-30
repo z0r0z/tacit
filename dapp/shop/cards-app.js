@@ -379,7 +379,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const note = (text, bad = false) => { const e = modal.querySelector('#pfpnote'); if (e) { e.textContent = text; e.classList.toggle('bad', bad); } };
     note('Confirm in your wallet if it asks: a free signature, no transaction.');
     try {
-      const { useCard } = await import('/pfp-ui.js?cb=4732de5b');
+      const { useCard } = await import('/pfp-ui.js?cb=d0e6ee33');
       const r = await useCard({ account: W.account, collection: m.collection, tokenId: m.tokenId, wallet: conn.wallet });
       if (r?.ok) { renderModal(true); note('Done: this is your picture across tacit.finance.'); }
       else note(r?.error ? r.error[0].toUpperCase() + r.error.slice(1) + '.' : 'It did not go through.', true);
