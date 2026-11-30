@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { NO_WRITE, NO_READ, isTestPath, isRunnableTest, makeHands, scrubbedEnv } from './engine.mjs';
 import { applyMutant } from './mutants.mjs';
+import { stageChanged } from './stage.mjs';
 
 export const DEFAULTS = { maxFiles: 5, maxLines: 150, maxTestFiles: 3, maxTestLines: 300, maxRelated: 6, requireFailBefore: true };
 
@@ -22,13 +23,13 @@ export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () =
   const L = { ...DEFAULTS, ...limits };
   const { runTest, git } = makeHands({ repo, noweb });
   const gates = []; const add = (gate, ok, note = '') => { gates.push({ gate, ok: !!ok, note }); return !!ok; };
-  const stage = () => git('add', '-A', '--', '.', ':(exclude)node_modules', ':(exclude)*/node_modules');
-  const snapshot = () => { stage(); const names = git('diff', '--cached', '--name-only').stdout.split('\n').filter(Boolean);
+  const stage = () => stageChanged(git);
+  const snapshot = () => { const st = stage(); const names = git('diff', '--cached', '--name-only').stdout.split('\n').filter(Boolean);
     const rows = git('diff', '--cached', '--numstat').stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
-    return { names, rows, lines: rows.reduce((n, r) => n + (Number(r[0]) || 0) + (Number(r[1]) || 0), 0), binary: rows.filter((r) => r[0] === '-').map((r) => r[2]), patch: git('diff', '--cached', '--no-color').stdout || '' }; };
+    return { names, rows, lines: rows.reduce((n, r) => n + (Number(r[0]) || 0) + (Number(r[1]) || 0), 0), binary: rows.filter((r) => r[0] === '-').map((r) => r[2]), patch: git('diff', '--cached', '--no-color').stdout || '', stageError: st.ok ? '' : st.error }; };
 
   let snap = snapshot();
-  if (!add('has a change', snap.names.length > 0, snap.names.length ? `${snap.names.length} file(s)` : 'nothing was edited')) return { ok: false, gates, patch: '', files: [], lines: 0, weakTest: false };
+  if (!add('has a change', snap.names.length > 0, snap.names.length ? `${snap.names.length} file(s)` : snap.stageError ? `the change could not be staged: ${snap.stageError}` : 'nothing was edited')) return { ok: false, gates, patch: '', files: [], lines: 0, weakTest: false };
   const refuse = snap.names.filter((p) => NO_WRITE.test(p) || NO_READ.test(p));
   const ok1 = add('stays out of protected files', !refuse.length && !snap.binary.length, refuse.length ? `touches ${refuse.slice(0, 3).join(', ')}` : snap.binary.length ? `binary change: ${snap.binary[0]}` : '');
   // Tests are counted apart from the code they test: a test that proves a three-line fix is often longer than the fix (a run that found a real bug was stopped here because its 173-line

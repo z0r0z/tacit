@@ -64,7 +64,9 @@ So it finds about one real bug in three, **and about nine in ten of its findings
 |---|---|
 | the agent loop, tools, task context | `engine.mjs` |
 | the checks | `gates.mjs` |
-| draft PR and the report to Discord | `deliver.mjs` |
+| the test-gap search (plant a bug, run the tests that mention the file) | `mutants.mjs` |
+| which files are the change, staged by name (never node_modules) | `stage.mjs` |
+| draft PR and the report to Discord (a PR that could not be opened is reported as a suggestion, with the reason) | `deliver.mjs` |
 | the command line, and what a review is pointed at | `pr-agent.mjs` (`--task`, `--auto-touchup`, `--deliver none|pr|report|both`, `--dry-run`; `prepareTarget` for reviews) |
 | the CI job | `.github/workflows/pr-agent.yml` |
 | Discord: `/improve`, `/review`, "Prepare a PR", "Prepare a fix", `/pr-agent/report` | `worker/src/pr-agent.js` (+ routing in `index.js`, a button in `nudger.js`) |
