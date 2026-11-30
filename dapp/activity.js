@@ -20,6 +20,8 @@ export function readActivity() {
   return { items: [].concat(Array.isArray(v?.items) ? v.items : []).filter((x) => x && typeof x === 'object' && x.id && ENDS[x.kind]).map((x) => (x.kind === 'op' && !Array.isArray(x.steps) ? { ...x, steps: [] } : x)), cleared: Number(v?.cleared) || 0 };
 }
 export const listed = (items) => items.filter((x) => !x.in);
+const actRedone = (it, all) => (it.status === 'failed' || it.status === 'unknown') && !String(it.id).includes('~') && all.some((x) => x !== it && x.label === it.label && x.at > it.at && x.at - (it.end || it.at) < 86400e3 && (x.status === 'settled' || x.status === 'confirmed'));
+export const activityHistory = (items) => items.filter((it, _, all) => !it.retried && !actRedone(it, all));
 
 // The Activity item for a fast bridge record (fastbridge-client.js describe(): the fast route keeps the records in this browser and says where each stands). One for
 // each that is under way, or that ended in the last day; a bridge that came back to Bitcoin is a failed one (returned, not done). null for an old ended one.

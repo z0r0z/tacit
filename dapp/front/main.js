@@ -30,7 +30,7 @@ import { poolNote } from '/pool-hint.js?cb=a5413c70';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
-import { portfolio, byAsset } from '/portfolio.js?cb=fcadbdb8';
+import { PLACES, portfolio, byAsset } from '/portfolio.js?cb=fe14216a';
 import { PXS_KEY, PX_CALLS, pxFigures, paintPx, pxState, pxEarly } from '/px-strip.js?cb=bbada019';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
@@ -48,7 +48,8 @@ import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEE
 import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBridge, toSelf as noteToSelf, through as brThrough, transfers as brTransfers, longCount as brLongCount, longReason as brLongReason, needsSend as brNeedsSend, firstStep as brFirst, haltText as bridgeHaltText, halts as brHalts, mergeSend, startNote, tryAgain, bulkFee, prepsAfterPass, runMerge as bridgeRunMerge, runAll as bridgeRunAll, proofWait as brProofWait, whyText as brWhy, splitTag as brSplitTag, waitFor as brWaitFor, splitFee as brSplitFeeOf } from '/bridge-in.js?cb=4cd75cac';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=7766c464';
+import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=67ce82e0';
+import { mountActivityPreview } from '/activity-preview.js?cb=95b586e0';
 // The relay's API goes through the private route when a forwarder answers it (private-route.js apiFetch). The pool client below and the page's own reads of the relay take their fetch from here at each
 // call, so a call made before this has loaded is a plain fetch, as it always was.
 import('/private-route.js?cb=d9ec9e79').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
@@ -1716,11 +1717,19 @@ function proveBar(status, secs) {
   paceTick();
   return () => { if (el.__bar === bar) el.__bar = null; bar.remove(); };
 }
+let homeActivity = null, homeActivityPub = null;
 function hxLivePaint(items) {
   const hx = $('#hx');
   if (!hx) return;
   let el = hx.querySelector(':scope > .hx-live');
   const on = items.filter((x) => !actDone(x));
+  if (homeActivity && S.key) {
+    const pub = S.key.pubHex;
+    const history = activityHistory(items.filter((item) => item.pub === pub));
+    const active = history.find((item) => on.includes(item));
+    homeActivity.update(active || history[0], { inProgress: !!active });
+    homeActivityPub = pub;
+  }
   if (!on.length) { el?.remove(); return; }
   if (!el) { el = Object.assign(document.createElement('button'), { type: 'button', className: 'hx-live' }); el.onclick = () => openAct(); hx.prepend(el); }
   const it = on[0], more = on.length - 1, eta = it.kind === 'job' ? boardEta() : null;
@@ -1815,7 +1824,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=3bef03c2').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=15b09a64').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
@@ -2539,6 +2548,7 @@ function paintWallet() {
   $('#wallet').setAttribute('aria-haspopup', S.key ? 'menu' : 'dialog');
   if (ACM) acctMenu(ACM.open);      // (shut when the key has closed; and the chip says which it opens)
   const wid = $('#wd-id'); if (wid) wid.textContent = S.key?.tacit ? short(S.key.tacit, 6) : 'tacit1…';
+  hxHomePaint();
   mount($('#wallet-label'), S.key ? (S.key.tacit ? chipView(S.key.tacit) : html`Opening…`) : html`${knownWallet() || otherWallet() ? 'Open wallet' : S.address ? short(S.address) : 'Sign in'}`);
 }
 // The account chip. Signed out it opens the wallet sheet, where the ways to sign in are. With a Tacit key open it is a menu: the ID, then the wallet and
@@ -2633,6 +2643,7 @@ function paintPortfolio() { paintPfPage(); }
 const PFP = { on: false, open: null };
 const SECV = { hash: '' };      // the section's view of this page the address names ('' for none), kept as the page's link while no sheet is open
 const PF_HUE = { private: 'var(--blue)', pay: 'var(--green)', lp: 'var(--ok)', public: 'var(--faint)', bitcoin: 'var(--orange)' };
+const pfHeldGroups = (groups) => groups.filter((g) => PF_HUE[g.id] && Number.isFinite(g.usd) && g.usd > 0);
 const PF_FULL = { eth: 'Ether', btc: 'Bitcoin' };
 // what an opened asset can do next, each a section's view (a dollar token: send it, or move it in or out of private)
 const PF_ACTS = { tac: [['Send', '/#/payments/send'], ['Bridge', '/#/chains/bridge'], ['Swap', '/#/defi/swap'], ['Stake', '/tac/?v=stake#private']], eth: [['Send', '/#/payments/send'], ['Make private', '/#/chains/move'], ['Swap', '/#/defi/swap']],
@@ -2642,7 +2653,7 @@ function pfPageView() {
   const isTac = (r) => r.key === 'tac' || r.key === 'tacpub', tacRows = groups.reduce((n, g) => n + g.rows.filter(isTac).length, 0);
   const row = (r) => wbRow({ ...r, delta: isTac(r) ? (tacRows === 1 ? DASH.delta?.tac : null) : DASH.delta?.[r.key] });
   const dot = (id) => html`<i style="background:${PF_HUE[id] || 'var(--faint)'}"></i>`;
-  const held = groups.filter((g) => PF_HUE[g.id] && g.usd != null && g.usd >= 0.005);
+  const held = pfHeldGroups(groups).filter((g) => g.usd >= 0.005);
   const total = html`<div class="ppg-card ppg-o1"><div class="ppg-lbl"><span role="heading" aria-level="2">Total</span>${w?.all > 0 ? html`<span>${w.priv >= w.all * 0.999 ? 'all private' : `${Math.round(w.priv / w.all * 100)}% private`}</span>` : ''}</div>
     ${w?.all > 0 ? html`<p class="ppg-big num">${usdFmt(w.all)}</p><div class="ppg-bar" aria-hidden="true">${held.map((g) => html`<i style="flex:${g.usd.toFixed(2)};background:${PF_HUE[g.id]}"></i>`)}</div><div class="ppg-tags">${held.map((g) => html`<span class="ppg-tag">${dot(g.id)}${g.name} ${usdFmt(g.usd)}</span>`)}</div>`
       : html`<p class="ppg-big num none">—</p><p class="note">${!dashId() ? 'Open a wallet to see what it is worth.' : wbReading ? 'Reading what you hold…' : 'Its worth shows once every balance and the prices are read.'}</p>`}
@@ -2710,7 +2721,7 @@ function secView() {
   if (spec) { hxPreset(spec, ''); if (ask) { HX.ask = true; paintHx(); } window.scrollTo(0, 0); }      // the card is the view here: nothing to scroll to, the view starts at its head
   return true;
 }
-document.addEventListener('tacit:sec', () => { viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
+document.addEventListener('tacit:sec', () => { hxHomePaint(); viewTitle(); if (SECV.hash !== location.hash) secView(); if (TACP.on && TPG_PATH.test(location.pathname) && !running('tac')) keep($('#sheet-tac'), render.tac); });
 // (TAC's page draws by the view: Stake names its first tab. Drawn, never linked: on Back the mark changes before the page has read the address, and
 // writing the address here would put the state being left over the one arrived at.)
 // In a section's view, a plain link to a sheet (#bitcoin, #points, #asset/…) opens it as a button does, so the address is the view's again when the
@@ -2725,6 +2736,7 @@ document.addEventListener('click', (e) => {
 function pfPageSet(on) {
   if (PFP.on === on) { if (on) paintPfPage(); return; }
   PFP.on = on;
+  hxHomePaint();
   if (on) document.documentElement.dataset.view = 'portfolio'; else delete document.documentElement.dataset.view;
   viewTitle();
   for (const a of $$('a[href="/#portfolio"]')) { if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
@@ -10165,7 +10177,7 @@ function dashWorth(items) {
 const usdFmt = (n) => `$${n >= 1000 ? Math.round(n).toLocaleString('en-US') : n.toFixed(2)}`;
 const usdSmall = (n) => (n > 0 && n < 0.005 ? '<$0.01' : usdFmt(n));
 function paintDash() {
-  try { return paintDash0(); } finally { paintHints(); try { hxFinishPaint(); } catch { } }
+  try { return paintDash0(); } finally { hxHomePaint(); paintHints(); try { hxFinishPaint(); } catch { } }
 }
 function paintDash0() {
   const id = dashId(), sec = $('#dash');
@@ -12038,6 +12050,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
   if (amt != null && !bare && HX.tab !== 'swap') { HX.amt = amt; HX.max = false; }
   paintHx();
   if (inCard) { if (HX.tab === 'swap') SWC.card?.focus(); else $('#hx-amt')?.focus(); return; }
+  if (hxHomeRequest()) return;
   const card = $('#hx'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
   if (!calm) card.animate([{ outline: '2px solid var(--orange)', outlineOffset: '2px' }, { outline: '2px solid transparent', outlineOffset: '12px' }], { duration: 1100, easing: 'ease-out' });
@@ -14408,7 +14421,14 @@ function swcKey() {
   if (S.key) return Promise.resolve();
   return new Promise((ok, no) => {
     const d = $('#sheet-wallet'), w = { ok: () => { done(); if (d.open) d.close(); ok(); } };
-    const shut = () => { if (!S.key) { done(); no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true })); } };
+    const resumeCard = hxHomePhone() && !HMH.requested;
+    if (resumeCard) hxHomeRequest();
+    const shut = () => {
+      if (S.key) return;
+      if (resumeCard) HMH.requested = false;
+      done();
+      no(Object.assign(new Error('Cancelled.'), { unlockCancelled: true }));
+    };
     const done = () => { SWC.keyw.delete(w); d.removeEventListener('close', shut); };
     SWC.keyw.add(w); d.addEventListener('close', shut);
     openSheet('wallet');
@@ -14430,7 +14450,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=1cfb7565').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=b481b775').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14487,6 +14507,7 @@ function hxHeadSync() {
   hxWhereSync(); hxLeadPaint();
 }
 function hxLeadPaint() {
+  hxHomeTitle();
   const el = $('#hx-lead');
   if (!el) return;
   const hk = hxHeadKey(), br = HX.tab === 'bridge', mk = HX.tab === 'swap' && chainOn() ? HXM.key : null;
@@ -14541,6 +14562,204 @@ function hxSwap() {
     if (HX.tab === 'swap') put();
   }, () => { const s = $('#hx-swap'); if (s && !SWC.el) mount(s, html`<p class="hx-q warn">The swap could not be loaded. <a href="${location.pathname + location.search}">Try again →</a></p>`); });
 }
+
+// Home borrows the existing card while its dialog is open. Keeping the node
+// preserves input, quote and proof state when the card returns to its inline slot.
+const HMH = { home: $('#mobile-home'), sheet: $('#mobile-transaction'), phone: matchMedia('(max-width: 640px)'), requested: false, opener: null };
+const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
+const hxHomeOn = () => hxHomePhone() && !!S.key;
+function hxHomeTitle() {
+  if (!HMH.sheet?.open) return;
+  const mode = hxHeadKey() === 'more' ? HX.tab : hxHeadKey();
+  const title = $('#mh-mode-title'), label = mode[0].toUpperCase() + mode.slice(1);
+  if (title.textContent !== label) title.textContent = label;
+  $('[data-mh-withdraw]', HMH.sheet).hidden = hxHeadKey() !== 'more';
+}
+function hxHomeOpen(opener) {
+  if (!hxHomeOn() || HMH.sheet.open) return;
+  HMH.opener = opener;
+  HMH.sheet.append($('#hx'), $('#hx-fback'));
+  HMH.sheet.showModal();
+  hxHomeTitle();
+}
+function hxHomeClose() {
+  if (!HMH.sheet || !HMH.sheet.contains($('#hx'))) return;
+  if (HMH.sheet.open) HMH.sheet.close();
+  HMH.requested = false;
+  $('#hx').__pkClose?.();
+  SWC.card?.closePicker();
+  $('.hero-t').after($('#hx'), $('#hx-fback'));
+  if (hxHomeOn() && !$('dialog[open]')) (HMH.opener || $('[data-mh-mode="swap"]', HMH.home)).focus({ preventScroll: true });
+  HMH.opener = null;
+}
+function hxHomeRequest() {
+  if (!hxHomePhone()) return false;
+  HMH.requested = true;
+  if (!hxHomeOn()) return false;
+  hxHomeOpen(null);
+  return true;
+}
+function hxHomeUsd(rows, incomplete = false) {
+  let value = 0, priced = false;
+  for (const row of rows) {
+    if (row.v == null) { incomplete = true; continue; }
+    if (row.v === 0n) continue;
+    const usd = dashRowUsd(row);
+    if (usd == null || !Number.isFinite(usd)) { incomplete = true; continue; }
+    value += usd;
+    priced = true;
+  }
+  return { value: priced || !incomplete ? value : null, partial: incomplete };
+}
+function hxHomeDeFi(scan) {
+  if (!scan) return { value: null, status: P.err ? 'Balance unavailable' : 'Reading balance…' };
+  // Use the pool scan so deposits awaiting settlement and balances elsewhere stay separate.
+  const rows = [
+    { key: 'teth', v: scan.eth.value, dec: 8 }, { key: 'tac', v: scan.tac.value, dec: 8 },
+    { key: 'cusd', v: scan.cusd.value, dec: 8 }, { key: 'cusdt', v: scan.cusdt.value, dec: 6 },
+    { key: 'cbtc', v: scan.cbtcUnread ? null : scan.cbtc.notes.reduce((v, n) => v + BigInt(n.value), 0n), dec: 8 },
+  ];
+  for (const r of XT.by.values()) {
+    const key = 'xp' + r.addr, asset = scan[key];
+    if (!(r.rowed ?? r.builtin) && asset?.value > 0n) rows.push({ key, v: asset.value, dec: r.tdec, usdPer: r.usd });
+  }
+  const positions = new Set((FARM.program?.pools || []).map((p) => String(p.lpAsset).toLowerCase()));
+  const unknownAsset = scan.others?.some((r) => r.id !== scan.rtac?.id && !positions.has(r.id));
+  const reading = scan.reading || scan.cbtcUnread;
+  const { value, partial } = hxHomeUsd(rows, reading || scan.partial || unknownAsset);
+  const status = value == null ? reading ? 'Reading balance…' : scan.partial ? 'Balance unavailable' : 'USD estimate unavailable'
+    : partial ? 'Partial USD estimate' : value > 0 ? 'Estimated USD value' : '';
+  return { value, status };
+}
+function hxHomePortfolioPaint() {
+  const groups = DASH.id === dashId() ? DASH.groups : null;
+  const held = pfHeldGroups(groups || []);
+  const total = held.reduce((sum, group) => sum + group.usd, 0);
+  const pub = S.key.pubHex;
+  const scanned = !!P.scan && !P.scan.partial && !P.scan.reading && !P.scan.cbtcUnread;
+  const payIds = [...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)];
+  const who = [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))].join();
+  const read = {
+    private: scanned,
+    pay: payIds.every((id) => devBal(id, pub) != null && !devBehind(id, pub)),
+    lp: scanned && Array.isArray(FARM.positions ?? P.scan?.farmPositions) && (!S.address || FARM.precision?.who === S.address),
+    public: !who || (TACB.who === who && TACB.erc != null && PUBX.who === who),
+    bitcoin: BTC.pub === pub && BTC.got === 3 && !BTC.part && !BTC.unread,
+  };
+  const categories = PLACES.filter(([id]) => PF_HUE[id]).map(([id, name]) => {
+    const group = groups?.find((g) => g.id === id);
+    const unknown = !groups || !read[id] || group?.rows.some((row) => row.v == null || (row.v > 0n && row.usd == null));
+    const usd = group?.usd > 0 ? group.usd : unknown ? null : 0;
+    return { id, name, usd, unknown };
+  });
+  const partial = categories.some((category) => category.unknown);
+  const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
+  const amount = total > 0 || !partial ? usdSmall(total) : '—';
+  if (value.textContent !== amount) value.textContent = amount;
+  badge.setAttribute('aria-label', `Portfolio balance breakdown, ${amount === '—' ? 'estimate unavailable' : amount}`);
+  // The ring and the badge amount use the same priced groups, so the segments account for the number shown.
+  let end = 0;
+  const stops = held.map((group, i) => {
+    const start = end;
+    end = i === held.length - 1 ? 100 : end + (group.usd / total) * 100;
+    return `${PF_HUE[group.id]} ${start}% ${end}%`;
+  });
+  $('.mh-portfolio-ring', badge).style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
+  if (!$('#mh-portfolio-sheet').open) return;
+
+  const body = $('#mh-portfolio-body');
+  const view = html`
+    ${partial ? html`<p class="note">${total > 0 ? 'Some balances or prices are unavailable.' : 'Portfolio estimate unavailable.'}</p>` : ''}
+    <ul class="mh-portfolio-list">${categories.map((category) => {
+      const share = category.usd > 0 ? category.usd / total * 100 : 0;
+      const percent = share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
+      return html`<li class="mh-detail">
+        <span class="mh-portfolio-group"><i style="background:${PF_HUE[category.id]}" aria-hidden="true"></i><span>${category.name}</span></span>
+        <span>${category.usd == null ? html`<b aria-label="Unavailable">—</b>` : html`<b>${usdSmall(category.usd)}</b><small class="mh-muted">${percent}</small>`}</span>
+      </li>`;
+    })}</ul>`;
+  if (body.__view !== view.s) { body.__view = view.s; mount(body, view); }
+}
+function hxHomePaint() {
+  if (!HMH.home) return;
+  const balance = $('#mh-private');
+  const on = hxHomeOn(), was = !HMH.home.hidden;
+  if (on !== was) {
+    const banner = $('#pxb');
+    if (on) $('#mh-activity').before(banner);
+    else HMH.home.before(banner);
+  }
+  HMH.home.hidden = !on;
+  document.documentElement.classList.toggle('mobile-home', on);
+  if (!on) {
+    const portfolioSheet = $('#mh-portfolio-sheet');
+    if (portfolioSheet.open) portfolioSheet.close();
+    if (!S.key) {
+      homeActivity?.update(null);
+      homeActivityPub = null;
+      if (balance.__view) { balance.replaceChildren(); balance.__view = ''; }
+      $('#mh-portfolio-value').textContent = '';
+      const badge = $('#mh-portfolio-badge');
+      badge.removeAttribute('aria-label');
+      $('.mh-portfolio-ring', badge).style.background = '';
+    }
+    if (!hxHomePhone()) HMH.requested = false;
+    hxHomeClose();
+    return;
+  }
+  if (!was) {
+    homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct });
+    payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
+  }
+  if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
+  const defi = hxHomeDeFi(P.scan);
+  hxHomePortfolioPaint();
+  const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
+  const first = deposits[0], link = first && DASH_DO[first.sheet][0];
+  const view = html`
+    <b class="mh-estimate">${defi.value == null ? '—' : usdSmall(defi.value)}</b>
+    ${defi.status ? html`<span class="mh-muted">${defi.status}</span>` : ''}
+      ${first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : ''}`;
+  if (balance.__view !== view.s) {
+    const focused = balance.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    balance.__view = view.s;
+    mount(balance, view);
+    if (focused) $$('a', balance).find((a) => a.getAttribute('href') === focused)?.focus({ preventScroll: true });
+  }
+  if (HMH.requested && !$('dialog[open]')) hxHomeOpen(null);
+}
+function hxHomeInit() {
+  if (!HMH.home) return;
+  HMH.requested = !!SWC.url;
+  HMH.phone.addEventListener('change', hxHomePaint);
+  HMH.home.addEventListener('click', (e) => {
+    const opener = e.target.closest('[data-mh-mode]');
+    if (!opener) return;
+    const mode = opener.dataset.mhMode;
+    if (mode === 'shield' && hxHeadKey() === 'withdraw' && !SWC.card?.busy) hxPreset('shield', undefined, true);
+    else if (hxHeadKey() !== mode) $(`#hx-body [data-hxm="${mode}"]`)?.click();
+    hxHomeOpen(opener);
+  });
+  const portfolioSheet = $('#mh-portfolio-sheet'), portfolioBadge = $('#mh-portfolio-badge');
+  backdropClose(portfolioSheet);
+  portfolioBadge.onclick = () => {
+    if (!hxHomeOn() || portfolioSheet.open) return;
+    portfolioSheet.showModal();
+    hxHomePortfolioPaint();
+  };
+  portfolioSheet.addEventListener('close', () => {
+    if (portfolioSheet.open) return;
+    const body = $('#mh-portfolio-body');
+    body.replaceChildren();
+    body.__view = '';
+    if (hxHomeOn() && !$('dialog[open]')) portfolioBadge.focus({ preventScroll: true });
+  });
+  $('#sheet-wallet').addEventListener('close', hxHomePaint);
+  $('[data-mh-close]', HMH.sheet).onclick = hxHomeClose;
+  HMH.sheet.addEventListener('close', () => { if (!HMH.sheet.open) hxHomeClose(); });
+  $('[data-mh-withdraw]', HMH.sheet).onclick = () => hxPreset('withdraw', undefined, true);
+}
+
 function paintHx() {
   const el = $('#hx-body');
   if (!el) return;
@@ -15115,6 +15334,7 @@ function hxSync() {
 }
 hxRecall();
 hxAskFromUrl();
+hxHomeInit();
 paintHx();
 paintHints();
 if (!TACP.on) refreshTape();

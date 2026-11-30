@@ -1,3 +1,5 @@
+import { activityHistory } from '/activity.js?cb=67ce82e0';
+
 // The front page's sheets. index.html imports this when one first opens, or once the page is idle, and calls install() with
 // what this code reads from its module: let and var bindings are read as ctx.X, so their changes there are seen here.
 export default function install(ctx) {
@@ -172,14 +174,13 @@ const actRow = (it) => {
 };
 let ACT_VIEW = '';
 const actStale = (it) => Date.now() - (it.end || it.up || it.at) > 86400e3;
-const actRedone = (it, all) => (it.status === 'failed' || it.status === 'unknown') && !String(it.id).includes('~') && all.some((x) => x !== it && x.label === it.label && x.at > it.at && x.at - (it.end || it.at) < 86400e3 && (x.status === 'settled' || x.status === 'confirmed'));
 function actGroups(items) {
   const on = items.filter((x) => !actDone(x)), off = items.filter(actDone);
   const head = (t, n) => html`<h3 class="acts-h">${t}${n ? html` <span class="num">${n}</span>` : ''}</h3>`;
   return html`${on.length ? html`${off.length ? head('In progress', on.length) : ''}<ol class="acts">${on.map(actRow)}</ol>` : ''}${off.length ? html`${on.length ? head('Earlier') : ''}<ol class="acts">${off.map(actRow)}</ol>` : ''}`;
 }
 function renderAct() {
-  const el = $('#act-body'), items = listed().filter((it, _, all) => !it.retried && !actRedone(it, all)), can = typeof Notification === 'function';
+  const el = $('#act-body'), items = activityHistory(listed()), can = typeof Notification === 'function';
   const on = can && !!store.get(NOTIFY_KEY) && Notification.permission === 'granted';
   const view = html`
     ${items.length ? actGroups(items) : html`<p class="gate-p">Nothing yet. What you send from this page, and what the relay proves for you, shows up here as it happens.</p>`}

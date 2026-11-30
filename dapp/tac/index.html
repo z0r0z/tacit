@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=226fade7"></script>
+<script src="/front-route.js?cb=9e79561d"></script>
 <script type="module" src="/px-strip.js?cb=bbada019" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=da912b82" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=708deca9">
+<link rel="modulepreload" href="/front/main.js?cb=6e059ec0">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -71,7 +71,7 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=fcadbdb8">
+<link rel="modulepreload" href="/portfolio.js?cb=fe14216a">
 <link rel="modulepreload" href="/px-strip.js?cb=bbada019">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
@@ -89,7 +89,8 @@
 <link rel="modulepreload" href="/bridge-in.js?cb=4cd75cac">
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
-<link rel="modulepreload" href="/activity.js?cb=7766c464">
+<link rel="modulepreload" href="/activity.js?cb=67ce82e0">
+<link rel="modulepreload" href="/activity-preview.js?cb=95b586e0">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
 <link rel="modulepreload" href="/front/tac.js?cb=1de3ce3e">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
@@ -464,17 +465,17 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 580px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 602px; } }
+/* Default front Swap at first paint, measured by tests/front-tile-height.mjs. */
+:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
+@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
 .hx-sk i { display: block; border-radius: 16px; background: color-mix(in srgb, var(--ink) 4.5%, transparent); }
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
+:where(:root:not([data-page="spx"])) .hx-sk .f { height: 122px; }
 .hx-sk .p { height: 81px; }
 .hx-sk .g { height: 54px; margin-top: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 /* What /front-guard.js says under the skeleton when the script has not drawn the card (a file of it never arrived, or is slow): one line and the reload. */
@@ -2272,6 +2273,76 @@ html:not([data-page="spx"]) {
   & #ws-in .opt:has(> canvas.gx-way) { background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), var(--field); }
   @media (prefers-reduced-motion: reduce) { & #sheet-wallet canvas.gx-stamp { transition: none; } }
 }
+
+/* The signed-in Home is scoped to phones. */
+@media (max-width: 640px) {
+  .mobile-home .hero > :is(.hero-t, #hx, .starts, .proof-row, .says, .tape),
+  .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
+  .mobile-home #dash:not(:has(#dash-due > *)),
+  .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
+  .mh #pxb { width: 100%; margin: 0 0 14px; }
+}
+.mh { width: 100%; max-width: 480px; margin: 0 auto; color: var(--ink); font: 500 14px/1.4 var(--sans); }
+.mh :is(button, a):focus-visible, #mobile-transaction :is([data-mh-close], [data-mh-withdraw]):focus-visible {
+  outline: 2px solid var(--orange); outline-offset: 3px;
+}
+.mh-balance { padding: 0 2px 8px; }
+.mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mh-heading h2 { margin: 0; font: 600 16px/1.3 var(--sans); }
+.mh-portfolio { display: inline-flex; align-items: center; min-height: 44px; gap: 4px; color: var(--orange); white-space: nowrap; }
+.mh-estimate { display: block; margin: 0 0 4px; font: 500 clamp(36px, 11vw, 50px)/1.05 var(--serif); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mh-muted { display: block; color: var(--mute); font-size: 12px; font-weight: 400; }
+.mh-breakdown { margin-top: 12px; }
+.mh-detail {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px;
+  border-top: 1px solid var(--hair); color: var(--ink); text-decoration: none;
+}
+.mh-detail:last-child { border-bottom: 1px solid var(--hair); }
+.mh-detail > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.mh-detail .mh-arrow { margin-left: 4px; color: var(--orange); }
+.mh-portfolio-badge {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 12px; padding: 7px 12px;
+  border: 1px solid var(--hair); border-radius: 999px; background: var(--field); color: var(--ink); font: inherit; cursor: pointer;
+}
+.mh-portfolio-badge b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mh-portfolio-badge svg { width: 15px; height: 15px; color: var(--mute); }
+.mh-portfolio-ring { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--hair-2); }
+.mh-portfolio-ring::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--field); }
+.mh-portfolio-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.mh-portfolio-list .mh-detail { min-height: 48px; padding-block: 6px; }
+.mh-portfolio-group { display: flex; align-items: center; gap: 8px; }
+.mh-portfolio-group i { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.mh-portfolio-list b { font-weight: 600; }
+.mh-icon { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mh-actions {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(88px, 1fr); gap: 8px; margin: 18px 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.mh-actions::-webkit-scrollbar { display: none; }
+.mh .mh-actions button:focus-visible { outline-offset: -4px; }
+.mh-actions button {
+  display: grid; justify-items: start; align-content: center; gap: 6px; min-height: 76px; padding: 10px; text-align: left;
+  border: 1px solid var(--hair); border-radius: 13px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer;
+}
+.mh-actions [data-mh-mode="swap"] { background: var(--field); }
+html:has(#mobile-transaction[open]) { overflow: hidden; }
+#mobile-transaction {
+  position: fixed; inset: 0; margin: 0; width: 100%; max-width: none; height: 100%; height: 100dvh; max-height: none;
+  padding: 0 12px max(20px, env(safe-area-inset-bottom)); border: 0; background: var(--paper); color: var(--ink);
+  overflow: auto; overscroll-behavior: contain; font-family: var(--sans);
+}
+#mobile-transaction::backdrop { background: var(--scrim); }
+.mh-sheet-head {
+  position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  width: 100%; max-width: 480px; margin: 0 auto 8px; padding: max(8px, env(safe-area-inset-top)) 4px 8px;
+  background: var(--paper); border-bottom: 1px solid var(--hair);
+}
+.mh-sheet-head h2 { margin: 0; font: 500 32px/1.1 var(--serif); }
+.mh-sheet-head [data-mh-close] {
+  width: 44px; height: 44px; padding: 0; border: 1px solid var(--hair); border-radius: 100%; background: var(--card);
+  color: var(--ink); font: 24px/1 var(--sans); cursor: pointer;
+}
+.mh-withdraw { min-height: 44px; margin-left: auto; padding: 0 8px; border: 0; background: transparent; color: var(--orange); font: inherit; cursor: pointer; }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
 <link rel="stylesheet" href="/swap/card.css?cb=da912b82" media="print">
@@ -2723,6 +2794,26 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </section>
   <section class="hero" aria-labelledby="hero-h">
     <a class="pxb" href="/praxis/" id="pxb"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span class="pxb-c"><span><b>Tacit Praxis ceremony.</b><span class="pxb-w"> The cryptography for smart contracts on Bitcoin: help build its key, earn up to 5 TAC.</span><span class="pxb-m"> Help build Bitcoin’s contract key, earn up to 5 TAC.</span></span><span class="pxb-p" id="pxb-p" hidden><span class="pxb-bar" aria-hidden="true"><span id="pxb-fill"></span></span><span id="pxb-n"></span></span></span><i aria-hidden="true">→</i></a>
+    <section id="mobile-home" class="mh" aria-labelledby="mh-title" hidden>
+      <div class="mh-balance">
+        <div class="mh-heading">
+          <h2 id="mh-title">DeFi balance</h2>
+          <a class="mh-portfolio" href="/#portfolio" data-link="portfolio">Portfolio <span aria-hidden="true">↗</span></a>
+        </div>
+        <div id="mh-private"></div>
+        <button type="button" class="mh-portfolio-badge" id="mh-portfolio-badge" aria-haspopup="dialog" aria-controls="mh-portfolio-sheet">
+          <span class="mh-portfolio-ring" aria-hidden="true"></span><b id="mh-portfolio-value"></b>
+          <svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 9 4-4 4 4m-8 6 4 4 4-4"/></svg>
+        </button>
+      </div>
+      <div class="mh-actions" role="group" aria-label="Wallet actions">
+        <button type="button" data-mh-mode="send" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 19 14-14M8 5h11v11"/></svg><span>Send</span></button>
+        <button type="button" data-mh-mode="swap" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4"/></svg><span>Swap</span></button>
+        <button type="button" data-mh-mode="shield" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg><span>Shield</span></button>
+        <button type="button" data-mh-mode="more" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>More</span></button>
+      </div>
+      <div id="mh-activity"></div>
+    </section>
     <div class="hero-t">
       <h1 id="hero-h">Private <span class="hero-w2">DeFi</span><span class="sr"> on BTC and ETH</span><span class="hero-pair" aria-hidden="true"><svg class="tk"><use href="#tk-btc"/></svg><svg class="tk"><use href="#tk-eth"/></svg></span></h1>
       <p class="sub">One <b>tacit1</b>&nbsp;ID for both chains. Private inside the pool.</p>
@@ -2927,6 +3018,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </div>
 
 <!-- ── wallet ── -->
+<dialog id="mh-portfolio-sheet" class="sheet layer" aria-labelledby="mh-portfolio-title">
+  <div class="sheet-in">
+    <div class="sheet-head"><h2 id="mh-portfolio-title" tabindex="-1" autofocus>Balance breakdown</h2><button class="x" type="button" data-close aria-label="Close balance breakdown">×</button></div>
+    <div id="mh-portfolio-body"></div>
+    <a class="link" href="/#portfolio" data-link="portfolio">Open Portfolio →</a>
+  </div>
+</dialog>
+<dialog id="mobile-transaction" aria-labelledby="mh-mode-title">
+  <div class="mh-sheet-head">
+    <h2 id="mh-mode-title">Transaction</h2>
+    <button type="button" class="mh-withdraw" data-mh-withdraw hidden>Withdraw</button>
+    <button type="button" data-mh-close aria-label="Close transaction" autofocus>×</button>
+  </div>
+</dialog>
 <dialog class="sheet" id="sheet-wallet" aria-labelledby="wallet-h">
   <div class="sheet-in">
     <div class="sheet-head"><h2 id="wallet-h" tabindex="-1" autofocus>Wallet</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
@@ -3067,6 +3172,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=708deca9"></script>
+<script type="module" src="/front/main.js?cb=6e059ec0"></script>
 </body>
 </html>
