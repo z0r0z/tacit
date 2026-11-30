@@ -18,7 +18,7 @@ function statusOf(item, inProgress) {
 // Mount once and update with the activity chosen by the host surface.
 export function mountActivityPreview(root, { onOpen, controls } = {}) {
   const doc = root.ownerDocument;
-  const href = new URL('/activity-preview.css?cb=5718fef6', import.meta.url).href;
+  const href = new URL('/activity-preview.css?cb=456a0e30', import.meta.url).href;
   if (!doc.head.querySelector('link[data-activity-preview]')) {
     const link = Object.assign(doc.createElement('link'), { rel: 'stylesheet', href });
     link.dataset.activityPreview = '';

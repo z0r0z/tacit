@@ -1,14 +1,14 @@
 .activity-preview-heading { margin: 0 0 8px; color: var(--ink); font: inherit; font-weight: 600; }
+.activity-preview, .activity-preview-empty { border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
 .activity-preview {
   display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 10px;
   width: 100%; min-height: 50px; padding: 10px 14px;
-  border: 1px solid var(--hair); border-radius: 14px; background: var(--card);
   color: var(--ink); font: inherit; text-align: left; cursor: pointer;
 }
 .activity-preview:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
 .activity-preview[hidden], .activity-preview [hidden], .activity-preview-empty[hidden] { display: none; }
 .activity-preview-empty {
-  display: grid; justify-items: center; gap: 8px; padding: 12px 0; color: var(--mute); text-align: center;
+  display: grid; justify-items: center; gap: 8px; padding: 16px 14px; color: var(--mute); text-align: center;
 }
 .activity-preview-end { display: flex; align-items: center; gap: 8px; }
 .activity-preview-arrow { flex: none; width: 16px; height: 16px; color: var(--orange); }

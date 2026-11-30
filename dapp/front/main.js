@@ -49,7 +49,7 @@ import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBri
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=67ce82e0';
-import { mountActivityPreview } from '/activity-preview.js?cb=95b586e0';
+import { mountActivityPreview } from '/activity-preview.js?cb=0b5a1515';
 // The relay's API goes through the private route when a forwarder answers it (private-route.js apiFetch). The pool client below and the page's own reads of the relay take their fetch from here at each
 // call, so a call made before this has loaded is a plain fetch, as it always was.
 import('/private-route.js?cb=d9ec9e79').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
@@ -14565,7 +14565,7 @@ function hxSwap() {
 
 // Home borrows the existing card while its dialog is open. Keeping the node
 // preserves input, quote and proof state when the card returns to its inline slot.
-const HMH = { home: $('#mobile-home'), sheet: $('#mobile-transaction'), phone: matchMedia('(max-width: 640px)'), requested: false, opener: null };
+const HMH = { home: $('#mobile-home'), sheet: $('#mobile-transaction'), phone: matchMedia('(max-width: 640px)'), requested: false, opener: null, balanceHidden: false };
 const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
 const hxHomeOn = () => hxHomePhone() && !!S.key;
 function hxHomeTitle() {
@@ -14599,41 +14599,9 @@ function hxHomeRequest() {
   hxHomeOpen(null);
   return true;
 }
-function hxHomeUsd(rows, incomplete = false) {
-  let value = 0, priced = false;
-  for (const row of rows) {
-    if (row.v == null) { incomplete = true; continue; }
-    if (row.v === 0n) continue;
-    const usd = dashRowUsd(row);
-    if (usd == null || !Number.isFinite(usd)) { incomplete = true; continue; }
-    value += usd;
-    priced = true;
-  }
-  return { value: priced || !incomplete ? value : null, partial: incomplete };
-}
-function hxHomeDeFi(scan) {
-  if (!scan) return { value: null, status: P.err ? 'Balance unavailable' : 'Reading balance…' };
-  // Use the pool scan so deposits awaiting settlement and balances elsewhere stay separate.
-  const rows = [
-    { key: 'teth', v: scan.eth.value, dec: 8 }, { key: 'tac', v: scan.tac.value, dec: 8 },
-    { key: 'cusd', v: scan.cusd.value, dec: 8 }, { key: 'cusdt', v: scan.cusdt.value, dec: 6 },
-    { key: 'cbtc', v: scan.cbtcUnread ? null : scan.cbtc.notes.reduce((v, n) => v + BigInt(n.value), 0n), dec: 8 },
-  ];
-  for (const r of XT.by.values()) {
-    const key = 'xp' + r.addr, asset = scan[key];
-    if (!(r.rowed ?? r.builtin) && asset?.value > 0n) rows.push({ key, v: asset.value, dec: r.tdec, usdPer: r.usd });
-  }
-  const positions = new Set((FARM.program?.pools || []).map((p) => String(p.lpAsset).toLowerCase()));
-  const unknownAsset = scan.others?.some((r) => r.id !== scan.rtac?.id && !positions.has(r.id));
-  const reading = scan.reading || scan.cbtcUnread;
-  const { value, partial } = hxHomeUsd(rows, reading || scan.partial || unknownAsset);
-  const status = value == null ? reading ? 'Reading balance…' : scan.partial ? 'Balance unavailable' : 'USD estimate unavailable'
-    : partial ? 'Partial USD estimate' : value > 0 ? 'Estimated USD value' : '';
-  return { value, status };
-}
 function hxHomePortfolioPaint() {
   const groups = DASH.id === dashId() ? DASH.groups : null;
-  const held = pfHeldGroups(groups || []);
+  const held = pfHeldGroups(groups || []).sort((a, b) => b.usd - a.usd);
   const total = held.reduce((sum, group) => sum + group.usd, 0);
   const pub = S.key.pubHex;
   const scanned = !!P.scan && !P.scan.partial && !P.scan.reading && !P.scan.cbtcUnread;
@@ -14655,34 +14623,47 @@ function hxHomePortfolioPaint() {
   const partial = categories.some((category) => category.unknown);
   const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
   const amount = total > 0 || !partial ? usdSmall(total) : '—';
-  if (value.textContent !== amount) value.textContent = amount;
-  badge.setAttribute('aria-label', `Portfolio balance breakdown, ${amount === '—' ? 'estimate unavailable' : amount}`);
-  // The ring and the badge amount use the same priced groups, so the segments account for the number shown.
+  const shownAmount = HMH.balanceHidden ? '****' : amount;
+  value.toggleAttribute('data-masked', HMH.balanceHidden);
+  const label = $('span', value);
+  if (label.textContent !== shownAmount) label.textContent = shownAmount;
+  value.setAttribute('aria-label', HMH.balanceHidden ? 'Show total balance' : `Hide total balance, ${amount === '—' ? 'unavailable' : amount}`);
+  const shareText = (usd) => {
+    const share = usd > 0 ? usd / total * 100 : 0;
+    return share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
+  };
+  const lead = held.find((group) => group.id === 'private') || held[0];
+  const caption = lead ? `${lead.name} ${HMH.balanceHidden ? 'share' : shareText(lead.usd)}` : 'Balance breakdown';
+  const badgeLabel = $('.mh-portfolio-caption', badge);
+  if (badgeLabel.textContent !== caption) badgeLabel.textContent = caption;
+  badge.setAttribute('aria-label', lead ? `Portfolio balance breakdown, ${caption}` : 'Portfolio balance breakdown');
+
+  // The ring’s segments account for the priced holdings in the headline.
   let end = 0;
   const stops = held.map((group, i) => {
     const start = end;
     end = i === held.length - 1 ? 100 : end + (group.usd / total) * 100;
     return `${PF_HUE[group.id]} ${start}% ${end}%`;
   });
-  $('.mh-portfolio-ring', badge).style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
+  const ring = $('.mh-portfolio-ring', badge);
+  ring.toggleAttribute('data-empty', !stops.length);
+  ring.style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
   if (!$('#mh-portfolio-sheet').open) return;
 
   const body = $('#mh-portfolio-body');
   const view = html`
     ${partial ? html`<p class="note">${total > 0 ? 'Some balances or prices are unavailable.' : 'Portfolio estimate unavailable.'}</p>` : ''}
-    <ul class="mh-portfolio-list">${categories.map((category) => {
-      const share = category.usd > 0 ? category.usd / total * 100 : 0;
-      const percent = share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
-      return html`<li class="mh-detail">
-        <span class="mh-portfolio-group"><i style="background:${PF_HUE[category.id]}" aria-hidden="true"></i><span>${category.name}</span></span>
-        <span>${category.usd == null ? html`<b aria-label="Unavailable">—</b>` : html`<b>${usdSmall(category.usd)}</b><small class="mh-muted">${percent}</small>`}</span>
-      </li>`;
-    })}</ul>`;
+    <ul class="mh-portfolio-list">${categories.map((category) => html`<li class="mh-detail">
+      <span class="mh-portfolio-group"><i style="background:${PF_HUE[category.id]}" aria-hidden="true"></i><span>${category.name}</span></span>
+      <span>${HMH.balanceHidden ? html`<b aria-label="Balance hidden">****</b>`
+        : category.usd == null ? html`<b aria-label="Unavailable">—</b>`
+        : html`<b>${usdSmall(category.usd)}</b><small class="mh-muted">${shareText(category.usd)}</small>`}</span>
+    </li>`)}</ul>`;
   if (body.__view !== view.s) { body.__view = view.s; mount(body, view); }
 }
 function hxHomePaint() {
   if (!HMH.home) return;
-  const balance = $('#mh-private');
+  const depositRow = $('#mh-deposits');
   const on = hxHomeOn(), was = !HMH.home.hidden;
   if (on !== was) {
     const banner = $('#pxb');
@@ -14697,11 +14678,18 @@ function hxHomePaint() {
     if (!S.key) {
       homeActivity?.update(null);
       homeActivityPub = null;
-      if (balance.__view) { balance.replaceChildren(); balance.__view = ''; }
-      $('#mh-portfolio-value').textContent = '';
+      if (depositRow.__view) { depositRow.replaceChildren(); depositRow.__view = ''; }
+      HMH.balanceHidden = false;
+      const value = $('#mh-portfolio-value');
+      $('span', value).textContent = '';
+      value.removeAttribute('data-masked');
+      value.removeAttribute('aria-label');
       const badge = $('#mh-portfolio-badge');
-      badge.removeAttribute('aria-label');
-      $('.mh-portfolio-ring', badge).style.background = '';
+      const ring = $('.mh-portfolio-ring', badge);
+      ring.setAttribute('data-empty', '');
+      ring.style.background = '';
+      $('.mh-portfolio-caption', badge).textContent = 'Balance breakdown';
+      badge.setAttribute('aria-label', 'Portfolio balance breakdown');
     }
     if (!hxHomePhone()) HMH.requested = false;
     hxHomeClose();
@@ -14712,19 +14700,15 @@ function hxHomePaint() {
     payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
   }
   if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
-  const defi = hxHomeDeFi(P.scan);
   hxHomePortfolioPaint();
   const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
   const first = deposits[0], link = first && DASH_DO[first.sheet][0];
-  const view = html`
-    <b class="mh-estimate">${defi.value == null ? '—' : usdSmall(defi.value)}</b>
-    ${defi.status ? html`<span class="mh-muted">${defi.status}</span>` : ''}
-      ${first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : ''}`;
-  if (balance.__view !== view.s) {
-    const focused = balance.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
-    balance.__view = view.s;
-    mount(balance, view);
-    if (focused) $$('a', balance).find((a) => a.getAttribute('href') === focused)?.focus({ preventScroll: true });
+  const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
+  if (depositRow.__view !== view.s) {
+    const focused = depositRow.contains(document.activeElement);
+    depositRow.__view = view.s;
+    mount(depositRow, view);
+    if (focused) ($('a', depositRow) || $('#mh-portfolio-badge')).focus({ preventScroll: true });
   }
   if (HMH.requested && !$('dialog[open]')) hxHomeOpen(null);
 }
@@ -14740,6 +14724,10 @@ function hxHomeInit() {
     else if (hxHeadKey() !== mode) $(`#hx-body [data-hxm="${mode}"]`)?.click();
     hxHomeOpen(opener);
   });
+  $('#mh-portfolio-value').onclick = () => {
+    HMH.balanceHidden = !HMH.balanceHidden;
+    hxHomePortfolioPaint();
+  };
   const portfolioSheet = $('#mh-portfolio-sheet'), portfolioBadge = $('#mh-portfolio-badge');
   backdropClose(portfolioSheet);
   portfolioBadge.onclick = () => {
