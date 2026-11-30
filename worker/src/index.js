@@ -153,6 +153,7 @@ import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
 import { makeHttpArt } from './nft-art-http.js';
+import { makeShopSales } from './shop-sales.js';
 import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
@@ -4645,6 +4646,30 @@ async function handleProfile(req, env, url, cors) {
   if (!rl.ok) return limited(rl);
   const r = await pfpStore(env).set(b);
   return jsonResponse(r, r.ok ? 200 : 400, nostore);
+}
+// What the shop has sold (worker/src/shop-sales.js): the cron keeps TacitShop's Sold events, GET /shop/sales?limit=&c=&id= gives the recent sales, the totals and one card's history.
+let _sales = null;
+const shopSales = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_sales ||= makeShopSales({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: env.SHOP_ADDR.toLowerCase(), fromBlock: Number(env.SHOP_FROM_BLOCK || 26526996),
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+})) : null);
+async function shopSalesTick(env) { await shopSales(env)?.tick(); }
+async function handleShopSales(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const sales = shopSales(env);
+  if (!sales) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'shop-sales', 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const c = url.searchParams.get('c'), id = url.searchParams.get('id');
+  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,9}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
+  const v = await sales.view({ limit: Number(url.searchParams.get('limit')) || 10, c, id });
+  if (!v) return jsonResponse({ ok: false, error: 'the sales are still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
 }
 async function handleShopBoard(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
@@ -29518,6 +29543,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover/rollup' && req.method === 'GET') return handleRollup(req, env, url, cors);
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
+    if (url.pathname === '/shop/sales') return handleShopSales(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
     if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
@@ -32964,6 +32990,7 @@ export default {
     ctx.waitUntil(poolSnapshotTick(env).catch((e) => _logCronError(env, 'poolSnapshot', 'mainnet', e)));
     // who holds each Zombi and zOrg, caught up from our own node (nft-holdings.js), for the shop's "Your cards"
     ctx.waitUntil(nftHoldingsTick(env).catch((e) => _logCronError(env, 'nftHoldings', 'mainnet', e)));
+    ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
     ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.

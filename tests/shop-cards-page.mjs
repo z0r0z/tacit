@@ -49,6 +49,12 @@ export async function getUx() { return {
 const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i);`;
 const posted = [];
 const holdings = { on: false, cards: [] };
+// the sales service, stood in for: zOrg #3 sold for 0.025 ETH two hours ago, a Zombi and another zOrg before that
+const NOWS = Math.floor(Date.now() / 1000);
+const salesFeed = [{ c: '0x00000000008835cef3e0d2333695f288ee6b63a6', id: '3', eth: true, price: '25000000000000000', fee: '250000000000000', at: NOWS - 7200 },
+  { c: '0x000000000000765241e6295cd414deabd647a1a1', id: '266', eth: false, price: '12000000000000000000', fee: '120000000000000000', at: NOWS - 5 * 3600 },
+  { c: '0x00000000008835cef3e0d2333695f288ee6b63a6', id: '12', eth: true, price: '30000000000000000', fee: '300000000000000', at: NOWS - 2 * 86400 }];
+const salesStats = { count: 7, tac: { count: 4, volume: '80000000000000000000' }, eth: { count: 3, volume: '90000000000000000' }, byCollection: {} };
 const pfpDb = {}, pfpPosts = [];     // the profile-picture service, stood in for: what was posted, and what it answers
 // rarity ranks as tacit-api serves them (a few ids ranked; the rest unranked)
 const RANKS = { zombi: { n: 9927, ranks: {} }, zorgified: { n: 73, ranks: { 1001410: 5 } }, zorgz: { n: 10000, ranks: { 1: 900, 3: 12, 4: 5000, 5: 7000 } } };
@@ -151,6 +157,11 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/nft/holdings')) return holdings.on
       ? route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, cards: holdings.cards }) })
       : route.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: '{"ok":false}' });
+    if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/shop/sales')) {
+      const q = new URL(req.url()).searchParams, one = q.get('c') && q.get('id') != null;
+      const rows = one ? salesFeed.filter((x) => x.c === q.get('c').toLowerCase() && x.id === q.get('id')) : salesFeed;
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, sales: rows, stats: salesStats, block: 1 }) });
+    }
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/profile/pfps')) {
       const owners = (new URL(req.url()).searchParams.get('owners') || '').split(',');
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, pfps: Object.fromEntries(owners.filter((o) => pfpDb[o.toLowerCase()]).map((o) => [o.toLowerCase(), pfpDb[o.toLowerCase()]])) }) });
@@ -349,8 +360,14 @@ try {
   await b.click('#cards .kc[data-kind="zorgified"]');
   ok((await tiles(b, '#cards')).map((x) => x.name).join() === 'Zorgified #1410', 'Zorgified shows the transmuted one alone');
   await b.click('#cards .kc[data-kind="all"]');
-  await until(b, () => { const a = [...document.querySelectorAll('#cards .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
+  await until(b, () => { const a = [...document.querySelectorAll('#cards .card .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   await shot(b, '2-shelf');
+
+  // the sales under the shelf: the newest first with each price in its own currency, and the totals
+  await until(b, () => document.querySelectorAll('#cards .sales .salelist li').length >= 3, null, 60000);
+  const sl = await b.$$eval('#cards .sales .salelist li', (a) => a.map((li) => li.innerText.replace(/\s+/g, ' ').trim()));
+  ok(sl.length === 3 && /^zOrg #3 2 h ago 0\.025 ETH$/.test(sl[0]) && /^Zombi #266 5 h ago 12 TAC$/.test(sl[1]) && /^zOrg #12 2 days ago 0\.03 ETH$/.test(sl[2]), `Recent sales lists each sale with its name, how long ago and its price (${sl.join(' | ')})`);
+  ok(/7 sold · 80 TAC and 0\.09 ETH traded/.test(await text(b, '#cards .salestat')) && !/0x[0-9a-fA-F]{6}/.test(await text(b, '#cards .sales')), 'with the totals, and no address anywhere in it');
 
   // a card's page: the art opens it, with its rank, story, traits and links; Esc closes it and the keyboard is back on the card
   const z3 = (await tiles(b, '#cards')).find((x) => x.name === 'zOrg #3').id;
@@ -361,6 +378,7 @@ try {
     focus: document.activeElement?.id }; });
   ok(md.title === 'zOrg #3' && /^Rank 12 of 10,000/.test(md.rank) && md.traits >= 3 && md.desc && md.img && md.buy === 'Buy' && md.inert && md.focus === 'cmclose', `a card's page shows its art, rank, story and traits with a Buy button, the shop behind it inert (${JSON.stringify(md)})`);
   ok(md.links[0] === `https://etherscan.io/nft/${ZORGZ.toLowerCase()}/3` && md.links[1].startsWith(`https://etherscan.io/address/${ZORGZ.toLowerCase()}`), 'and links to the card and its contract on Etherscan');
+  ok(/Last sold for\s*0\.025 ETH\s*·\s*2 h ago/.test(await b.$eval('#cmodal .cm-last', (e) => e.textContent.replace(/\s+/g, ' ')).catch(() => '')), 'the card\'s page says what it last sold for, in the currency it was paid in, and when');
   await shot(b, '2b-card');
   await b.keyboard.press('Escape');
   await until(b, () => !document.querySelector('#cmodal')?.open, null, 10000);

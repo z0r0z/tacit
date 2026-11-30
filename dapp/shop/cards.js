@@ -375,3 +375,16 @@ export function chainPayLink(origin, box, price) {
 
 // Whether the shop has been told to take a collection (TacitShop.allowed): the ops multisig allows collections one at a time, so a collection can be tracked here before it can be sold.
 export const allowedData = (collection) => '0xd63a8e11' + String(collection).replace(/^0x/, '').toLowerCase().padStart(64, '0');
+
+// ── sales ──
+export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
+// how long ago, as a short phrase (`at` and `now` in seconds)
+export function agoText(at, now = Math.floor(Date.now() / 1000)) {
+  const d = Math.max(0, now - Number(at));
+  if (!Number.isFinite(d) || !at) return '';
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  if (d < 14 * 86400) return `${Math.round(d / 86400)} days ago`;
+  return new Date(Number(at) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}

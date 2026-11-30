@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, allowedData, collectionOf, KINDS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, allowedData, collectionOf, KINDS, agoText, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -220,4 +220,11 @@ test('Milady Maker is a collection like the others: its kind, name, ids and the 
   assert.ok(KINDS.some(([k]) => k === 'milady'));
   assert.equal(allowedData(MILADY), '0xd63a8e11' + '0'.repeat(24) + MILADY.slice(2).toLowerCase());
   assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other');
+});
+
+test('how long ago a sale was, in a short phrase', () => {
+  const now = 1_800_000_000;
+  assert.equal(agoText(now - 30, now), 'just now'); assert.equal(agoText(now - 600, now), '10 min ago'); assert.equal(agoText(now - 3 * 3600, now), '3 h ago');
+  assert.equal(agoText(now - 2 * 86400, now), '2 days ago'); assert.match(agoText(now - 30 * 86400, now), /^[A-Z][a-z]{2} \d{1,2}$/);
+  assert.equal(agoText(0, now), ''); assert.equal(agoText(now + 500, now), 'just now', 'a clock a little ahead is not a negative time');
 });
