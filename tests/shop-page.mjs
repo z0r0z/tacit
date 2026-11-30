@@ -121,6 +121,7 @@ async function openPage(viewport, wallet = null) {
     const body = req.postData() || '';
     // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page, since 11-25): its own host; an empty list leaves the built-in nodes
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"nodes":[]}' });
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/shop\/shelf$/.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '{"ok":false}' });      // the API's copy of the shelf: not here, the page then uses the file it was served
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
       if (/"eth_getLogs"/.test(body)) { try { for (const q of [].concat(JSON.parse(body))) if (q.method === 'eth_getLogs') flags.logAsks.push(Number(BigInt(q.params[0].fromBlock))); } catch { /* not for the record */ } }

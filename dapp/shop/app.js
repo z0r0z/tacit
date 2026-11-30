@@ -4,9 +4,9 @@ import { $, rpc } from '/trade/util.js?cb=9c8b4133';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
-import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
+import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
-  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=d9aa7462';
+  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
 import { mountCards } from '/shop/cards-app.js?cb=2bdab8cc';
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -61,10 +61,10 @@ async function seedShelf() {
   seeded = true;
   const found = [];
   try { const c = validSnapshot(JSON.parse(localStorage.getItem(CACHE_KEY))); if (c) found.push(c); } catch { /* no copy here, or storage is shut: the site's copy and the chain remain */ }
-  try {
-    const r = await fetch(SNAPSHOT_URL, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
-    if (r.ok) { const s = validSnapshot(await r.json()); if (s) found.push(s); }
-  } catch { /* the site's copy is a shortcut: without it the chain is read from the shop's first block, as before */ }
+  // the API's copy (kept current by its cron) and the site's own file, asked together: the newer stands. Either is a shortcut: with neither, the chain is read from the shop's first block
+  await Promise.all([SHELF_API, SNAPSHOT_URL].map(async (u) => {
+    try { const r = await fetch(u, { cache: 'no-cache', signal: AbortSignal.timeout(4000) }); if (r.ok) { const s = validSnapshot(await r.json()); if (s) found.push(s); } } catch { /* not there, or not in time */ }
+  }));
   const best = found.sort((a, b) => b.to - a.to)[0];
   if (best && best.to > kept.to) {
     kept.to = best.to; kept.logs = logsFromSnapshot(best);

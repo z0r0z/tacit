@@ -2,7 +2,8 @@
 // Writes dapp/shop/shelf-snapshot.json: the vanity shop's shelf folded up to a settled block, so the shop page starts from it and reads only the blocks after it (see the snapshot
 // section of dapp/shop/shelf.js). It reads the shop's events (Listed, Unlisted, Sold, Kept) from the block after the last snapshot (or the shop's first block), folds them with the
 // page's own code, and with --check asks the shop for each listing at the snapshot's block and fails when one differs. Run it after a listing batch lands, or now and then: a
-// snapshot that is behind only makes the page read more blocks, it never makes the page wrong.
+// snapshot that is behind only makes the page read more blocks, it never makes the page wrong. The API's cron keeps the same snapshot current (worker/src/shop-shelf.js, GET /shop/shelf)
+// and the page prefers whichever is newer, so this file is only the fallback for when the API does not answer: it needs refreshing rarely.
 //
 //   node tools/vanity-shop-snapshot.mjs [--rpc https://rpc.mevblocker.io] [--out dapp/shop/shelf-snapshot.json] [--lag 64] [--chunk 9999] [--check] [--fresh]
 //

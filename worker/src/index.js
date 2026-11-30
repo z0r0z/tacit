@@ -154,6 +154,8 @@ import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
+import { makeShopShelf } from './shop-shelf.js';
+import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
 import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
@@ -4670,6 +4672,29 @@ async function handleShopSales(req, env, url, cors) {
   const v = await sales.view({ limit: Number(url.searchParams.get('limit')) || 10, c, id });
   if (!v) return jsonResponse({ ok: false, error: 'the sales are still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+// The vanity shop's shelf (worker/src/shop-shelf.js): the cron keeps it folded from our own node, GET /shop/shelf gives the snapshot the shop page starts from (it reads only the blocks after it).
+// VANITY_SHELF_OFF=1 turns it off: the page then starts from its static copy (dapp/shop/shelf-snapshot.json).
+let _vshelf = null;
+const vanityShelf = (env) => (env.VANITY_SHELF_OFF === '1' ? null : (_vshelf ||= makeShopShelf({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop: VANITY_SHOP, fromBlock: VANITY_FROM,
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  pin: async () => { for (const u of nftNodes(env)) { try { await nftRpcAt(u, 'eth_blockNumber', []); return (m, p) => nftRpcAt(u, m, p); } catch { /* next node */ } } throw new Error('no node answered'); },
+  log: (m) => console.log(m),
+})));
+async function vanityShelfTick(env) { await vanityShelf(env)?.tick(); }
+async function handleVanityShelf(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  const shelf = vanityShelf(env);
+  if (!shelf) return jsonResponse({ ok: false, error: 'the shelf is not kept here' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const rl = await proveRateLimit(env, ip, 'shop-shelf', 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const v = await shelf.view();
+  if (!v) return jsonResponse({ ok: false, error: 'the shelf is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse(v, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
 }
 async function handleShopBoard(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
@@ -29544,6 +29569,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
     if (url.pathname === '/shop/sales') return handleShopSales(req, env, url, cors);
+    if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
     if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
@@ -32991,6 +33017,8 @@ export default {
     // who holds each Zombi and zOrg, caught up from our own node (nft-holdings.js), for the shop's "Your cards"
     ctx.waitUntil(nftHoldingsTick(env).catch((e) => _logCronError(env, 'nftHoldings', 'mainnet', e)));
     ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
+    // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
+    ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.
     ctx.waitUntil(_getGovernance().chainWarm(env).catch((e) => _logCronError(env, 'govChain', 'mainnet', e)));
     // How often each confidential pool's state changes is logged from the farm program's read (farm-program.js): a deposit's proof is ended by any change, and a page says how likely that is.

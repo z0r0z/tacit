@@ -70,7 +70,8 @@ export function foldShelf(logs) {
 // folded: for each id on the shelf its last listing, and every sale, up to a settled block `to`. The page starts from the newer of the site's copy (shelf-snapshot.json, made
 // by tools/vanity-shop-snapshot.mjs) and the browser's own copy, and reads only the blocks after it. A buy still asks the shop itself before anything is sent, so a snapshot that
 // is behind shows an old price for a moment at worst; it cannot sell anything the shop would not.
-export const SNAPSHOT_URL = '/shop/shelf-snapshot.json';
+export const SNAPSHOT_URL = '/shop/shelf-snapshot.json';                  // the site's own copy, made by tools/vanity-shop-snapshot.mjs: the fallback
+export const SHELF_API = 'https://api.tacit.finance/shop/shelf';        // the same snapshot, kept current by the API's cron from our own node (worker/src/shop-shelf.js)
 export const SNAPSHOT_VERSION = 1;
 const hexN = (n) => '0x' + Number(n).toString(16);
 // logs (as eth_getLogs gives them) up to block `to` -> { v, shop, to, listed: [{ id, vanity, nonce, price (a decimal string), block }], sold: [log] }, in a fixed order
