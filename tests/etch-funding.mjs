@@ -78,6 +78,9 @@ async function fresh(w = {}) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
   await page.route(/^https:\/\/api\.coinbase\.com\//, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ data: { amount: '100000' } }) }));
   await page.route(/\/trade\/btc-session\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: SESSION }));
+  // (before the wallet is asked to send, the sheet reads the wallet's coins for TAC through public explorers (trade/ext-notes.js), which this run cannot reach: with the
+  // read failing the sheet sends nothing, as it should. Here the wallet holds plain sats only, so the send is reached)
+  await page.route(/\/trade\/ext-notes\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const notesAt = async () => ({ carriers: [], coins: 0 });' }));
   await page.goto(`${BASE}/etch/`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#tk');
   await type(page, '#tk', 'orange');

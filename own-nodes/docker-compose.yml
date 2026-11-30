@@ -151,7 +151,7 @@ services:
   gateway:
     build: .
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1g           # an explorer walking an 8,000-transaction block holds tens of MB of it at once (btc-index.mjs blockTxs)
     cpu_shares: 1024
     environment:
       ETH_UPSTREAM: ${ETH_UPSTREAM:-}

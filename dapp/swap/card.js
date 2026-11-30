@@ -2314,7 +2314,7 @@ async function exitGo() {
 
 let PVP = null, PV = null;
 const pickWallet = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
-const pvLoad = () => (PVP ||= import('/swap/private.js?cb=b7ce78e1').then((m) => {
+const pvLoad = () => (PVP ||= import('/swap/private.js?cb=7c7bcac1').then((m) => {
   PV = m.makePrivate({ getUx, pick: pickWallet, ...H.key, now: () => (S.chainT ? (S.chainT + (now() - S.chainAt)) * 1000 : Date.now()), onKey: (why) => { if (why) say(esc(why), 'err', true); else { PV.read().then(paint, () => {}); if (plans().some((x) => x.state === 'waiting')) ltLoad().then(readBlend, () => {}); } paint(); } });
   PV.mod = m;
   return PV;
@@ -2413,6 +2413,114 @@ const EXITS_KEY = 'tacit-swap-exits-v1';
 const readExits = () => { try { return (JSON.parse(localStorage.getItem(EXITS_KEY) || '[]') || []).filter((x) => x?.recipe && /^0x[0-9a-f]{40}$/.test(x.escrow || '')).slice(0, 8); } catch { return []; } };
 const keepExits = (xs) => { try { localStorage.setItem(EXITS_KEY, JSON.stringify(xs.slice(0, 8))); } catch { } };
 const saveExit = (x) => keepExits([x, ...readExits().filter((y) => y.escrow !== x.escrow)]);
+// A swap to an address is two jobs: the swap (the output is tETH, in the sender's own private balance) and the payout. When the payout does not start, the swap stands and the
+// tETH waits in the private balance: kept here (its address, its coin, what it holds) so that a closed page does not lose the way to send it on.
+const PAYOUTS_KEY = 'tacit-swap-payouts-v1', PAYOUT_KEEP = 7 * 86400, PAYOUT_TRIES = 3;
+// What a kept payout holds: where it goes (`to`, `get`, `name`), the note (`leaf`, `value`; or, while the note is not yet seen, the notes there were before it, `before`, and the least it holds, `min`),
+// the key that made it (`pub`), what the exit is held to (`minFee`, and for a token `outMin` and `outWei` as the holder accepted them, `slip`), and how it has gone on (`tries`, `run`, `why`).
+const okNum = (v) => v == null || /^\d+$/.test(String(v));
+const payoutOf = (x) => {
+  if (!x || typeof x.id !== 'string' || !/^0x[0-9a-f]{40}$/.test(x.to || '') || typeof x.get !== 'string' || !Number.isFinite(x.at) || now() - x.at >= PAYOUT_KEEP) return null;
+  if (![x.value, x.min, x.minFee, x.outMin, x.outWei].every(okNum) || (x.slip != null && !Number.isInteger(x.slip))) return null;
+  const pub = typeof x.pub === 'string' && /^(0x)?[0-9a-f]{64,66}$/i.test(x.pub) ? lc(x.pub).replace(/^0x/, '') : null;
+  const leaf = typeof x.leaf === 'string' && /^0x[0-9a-f]+$/i.test(x.leaf) ? x.leaf : null;
+  const before = Array.isArray(x.before) ? x.before.filter((l) => typeof l === 'string' && /^0x[0-9a-f]+$/i.test(l)).slice(0, 24) : [];
+  return { ...x, pub, leaf, before, tries: Number.isInteger(x.tries) && x.tries > 0 ? Math.min(x.tries, 9) : 0, run: Number.isFinite(x.run) && x.run > 0 ? x.run : 0, why: typeof x.why === 'string' ? x.why.slice(0, 160) : '' };
+};
+const readPayouts = () => { try { return (JSON.parse(localStorage.getItem(PAYOUTS_KEY) || '[]') || []).map(payoutOf).filter(Boolean).slice(0, 4); } catch { return []; } };
+const keepPayouts = (xs) => { try { localStorage.setItem(PAYOUTS_KEY, JSON.stringify(xs.slice(0, 4))); } catch { } };
+const savePayout = (x) => keepPayouts([x, ...readPayouts().filter((y) => y.id !== x.id)]);
+const putPayout = (id, patch) => keepPayouts(readPayouts().map((y) => (y.id === id ? { ...y, ...patch } : y)));
+const dropPayout = (id) => keepPayouts(readPayouts().filter((y) => y.id !== id));
+const dropPayoutsTo = (to, get) => keepPayouts(readPayouts().filter((y) => !(y.to === lc(to) && y.get === get)));
+const payoutAmt = (x) => (x.value ? tidy(plain(BigInt(x.value), 8)) : '');
+const payoutAuto = (x) => !!x.pub && x.tries < PAYOUT_TRIES && (x.get === lc(R.ZERO) || (x.outMin != null && x.outWei != null && Number.isInteger(x.slip)));
+function payoutLine(x) {
+  const what = x.value ? `${esc(payoutAmt(x))} tETH from your swap` : 'The tETH from your swap';
+  return `${what} is in your private balance, not lost, but it was not sent to ${esc(shortAddr(x.to))} yet`
+    + `${payoutAuto(x) ? '. It goes on by itself once your key is open on this page. ' : x.why ? ` (${esc(x.why)}). ` : '. '}`
+    + `<button type="button" class="link" data-payout-run="${esc(x.id)}">Set it up to send</button> · <button type="button" class="link" data-payout-drop="${esc(x.id)}">Dismiss</button>`;
+}
+// The card as it stood for the payout: paying tETH from the private balance, to ETH (or the token) at the address, the amount the swap made.
+function payoutRun(id) {
+  const x = readPayouts().find((y) => y.id === id);
+  if (!x || S.busy) return;
+  clearTo(); setAt('pay', 'defi'); setAt('get', 'wallet');
+  S.pay = 'teth'; S.get = x.get; S.amt = payoutAmt(x); S.q = null; S.pick = null; S.ack = false; S.note = '';
+  if (!kindOf(S.pay, S.get)) fit('pay');
+  S.toOpen = true; $('#to-in').value = x.to; $('#to-in').dispatchEvent(new Event('input', { bubbles: true }));
+  changed(); paint(); privUp(); requote(true);
+  say(`Ready to send it to ${esc(shortAddr(x.to))}. Check it, then press Swap privately.`, '', true);
+}
+// ── a payout that did not start goes on by itself ──
+// Once the Tacit key is open on this page, the tETH a swap made is sent on to the address the holder pressed it for: the same send, finished. It only runs for the key that made the swap, never
+// while the card is in use, and a try is counted before it is made (three at most: 45 s, 2 min and 5 min apart). A try whose job may still go through (its note held back) marks the record
+// in flight for 20 minutes, in every tab, so that one note is never sent twice; a note that is no longer in the balance is a payout that went through. A token's exit keeps the price
+// and slippage the holder accepted: a price past it is refused, as it is when pressed.
+const PAYOUT_WAIT = [45e3, 120e3, 300e3], PAYOUT_POLL = 15e3, PAYOUT_FLIGHT = 20 * 60;
+let payoutT = 0, payoutBusy = false;
+const payoutSoon = (ms) => { clearTimeout(payoutT); payoutT = setTimeout(() => payoutTick().catch(() => payoutSoon(PAYOUT_POLL)), ms); };
+const PAYOUT_SAY = { exit: () => 'Finishing your swap: the relay is sending it out of the pool, about a minute…', exitswap: () => 'Finishing your swap: the relay is sending it out of the pool to be swapped, about a minute…',
+  activate: (h) => `Finishing your swap: out of the pool ${h ? txLink(h) : ''}. The relay is running the swap…` };
+async function payoutTick() {
+  payoutT = 0;
+  if (!ROOT?.isConnected) return;
+  const open = readPayouts().filter(payoutAuto);
+  if (!open.length) return;
+  const pub = H.key?.session?.unlocked ? lc(H.key.session.key?.pubHex || '').replace(/^0x/, '') : '';
+  const x = pub && open.find((y) => y.pub === pub && now() - y.run >= PAYOUT_FLIGHT);
+  if (!x || S.busy || payoutBusy) return payoutSoon(PAYOUT_POLL);
+  const eth = isEth(x.get), get = tokenOf(x.get);
+  if (!get) return payoutSoon(PAYOUT_POLL);
+  payoutBusy = true;
+  let again = PAYOUT_POLL, mine = false;
+  try {
+    const pv = await pvLoad(), t = await getUx(), m = pv.mod;
+    idsOf(t);
+    if (!(await pv.read(true))) return;
+    let { leaf, value } = x;
+    if (leaf) {
+      const st = pv.noteStand(IDS.eth, leaf);
+      if (st === 'gone') { dropPayout(x.id); return; }
+      if (st === 'busy') { again = 60e3; return; }
+    } else {
+      const n = pv.newer(IDS.eth, new Set(x.before), x.min ?? '0');
+      if (!n) { putPayout(x.id, { tries: x.tries + 1 }); again = PAYOUT_WAIT[Math.min(x.tries + 1, PAYOUT_WAIT.length - 1)]; return; }
+      leaf = n.leaf; value = String(n.value);
+    }
+    if (!eth) await chainTime();
+    const minFee = x.minFee != null ? BigInt(x.minFee) : await opFee(t, 'cETH', 'unwrap'), units = BigInt(value), whoTo = x.name || shortAddr(x.to);
+    const plan = { asset: IDS.eth, units, ticker: 'cETH', fee: 0n, eth: IDS.eth, path: [], minOut: units, label: `Swap ${tidy(plain(units, 8))} tETH for ${get.sym} to ${whoTo}`,
+      exitLabel: (wei) => (eth ? `Send ${tidy(amtFmt(wei, 18))} ETH to ${whoTo}` : `Swap ${tidy(amtFmt(wei, 18))} ETH for ${get.sym} to ${whoTo}`),
+      out: { token: eth ? null : x.get, to: x.to, minFee, min: eth ? 0n : BigInt(x.outMin), wei: eth ? 0n : BigInt(x.outWei),
+        quote: (wei) => buyQuote({ to: x.to, tokenOut: x.get, amount: wei, slippageBps: x.slip, deadline: chainDeadline(1800) }) } };
+    putPayout(x.id, { leaf, value, tries: x.tries + 1, run: now() });
+    S.busy = true; mine = true; paintQuote();
+    say(`Finishing your swap: sending ${esc(tidy(plain(units, 8)))} tETH on to ${esc(shortAddr(x.to))}…`);
+    let res;
+    try { res = await pv.swapOut(plan, { say: (k, h) => say(PAYOUT_SAY[k]?.(h) || '') }); }
+    catch (e) {
+      if (e?.stuck) { saveExit({ ...e.stuck, what: `About ${tidy(plain(units, 8))} ETH`, sym: get.sym, at: now() }); dropPayout(x.id); say(exitLine(readExits()[0]), 'err', true); return; }
+      const flying = pv.noteStand(IDS.eth, leaf) === 'busy', why = String(m ? m.relayWords(e) : e?.message || e).slice(0, 160);
+      putPayout(x.id, { run: flying ? now() : 0, why });
+      again = PAYOUT_WAIT[Math.min(x.tries + 1, PAYOUT_WAIT.length - 1)];
+      if (x.tries + 1 >= PAYOUT_TRIES) { const left = readPayouts().find((y) => y.id === x.id); if (left) say(payoutLine(left), 'err', true); }
+      return;
+    }
+    const got = `${tidy(amtFmt(res.out, get.dec))} ${get.sym}`;
+    if (res.txHash) remember(res.txHash, `Swapped ${tidy(plain(units, 8))} tETH for ${got} to ${whoTo}`);
+    dropPayout(x.id);
+    // the card still showing this payout (paid in tETH, at this address, this amount) is cleared, as a press that went through clears it
+    if (S.pay === 'teth' && S.amt === payoutAmt({ value: String(units) }) && lc(S.to || '') === x.to) { S.amt = ''; S.q = null; S.to = null; S.toBad = ''; $('#to-in').value = ''; }
+    say(`<span class="ok">Done.</span> Your swap’s payout went on by itself: about ${esc(got)} to ${whoH(x.to)}.${res.txHash ? ` <a href="https://etherscan.io/tx/${esc(res.txHash)}" target="_blank" rel="noopener noreferrer">What the chain sees ↗</a>` : ''}`, 'ok', true);
+    PV?.read(true).then(paint, () => {});
+  } finally {
+    payoutBusy = false;
+    if (mine) { S.busy = false; changed(); paint(); }
+    payoutSoon(again);
+  }
+}
+// ── end of the payout that goes on by itself ──
 function exitLine(x) {
   const late = chainNow() > Number(x.recipe.deadline), when = new Date(Number(x.recipe.deadline) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const to = shortAddr(x.recipe.finalRecipient);
@@ -2454,6 +2562,11 @@ async function checkExits() {
   if (w) await chainTime();
   if (w && !S.busy && !S.note) say(exitLine(w), 'err', true);
 }
+// A kept payout is said once the card has drawn: a note said while it is still being mounted is cleared by its first paints (a stuck exit's is said after a read of the chain's clock).
+function payoutSay() {
+  const p = readPayouts()[0];
+  if (p && !S.busy && !S.note) say(payoutLine(p), 'err', true);
+}
 const HERE_SAY = {
   split: 'This computer is cutting a note to the amount first, a few minutes…', combine: 'This computer is combining your notes into one of the amount first, a few minutes…',
   route: 'This computer is proving your private swap, a few minutes. Nothing has left your wallet yet…', own: 'This computer is proving your swap, a few minutes. Nothing has left your wallet yet…',
@@ -2493,18 +2606,32 @@ async function privateGo(r, kind = 'private', here = false) {
     if (kind === 'pout') {
       const k0 = PK[S.pay], to = outAddr, tokenOut = S.get, eth = isEth(S.get);
       if (!to) throw new Error('Name the address it goes to, or connect a wallet. Nothing was sent.');
+      // The swap is paid out to the address in a second job. Each is a row in Activity under its own name: the swap makes tETH in the private balance, the payout sends it on.
+      const whoTo = who(to);
       const plan = { asset: IDS[k0], units, ticker: POOL_TK[k0], fee: q.fee ?? 0n, eth: IDS.eth,
         path: k0 === 'eth' ? [] : (q.pools || []).map((p) => ({ assetNext: IDS[p.b], feeBps: p.feeBps })),
-        minOut: poolFloor(q.tUnits, slip, poolNet(q)), label: `Swap ${what} for ${get.sym} to ${who(to)}`,
+        minOut: poolFloor(q.tUnits, slip, poolNet(q)), label: `Swap ${what} for ${get.sym} to ${whoTo}`,
+        routeLabel: `Swap ${what} for tETH privately`,
+        exitLabel: (wei) => (eth ? `Send ${tidy(amtFmt(wei, 18))} ETH to ${whoTo}` : `Swap ${tidy(amtFmt(wei, 18))} ETH for ${get.sym} to ${whoTo}`),
         out: { token: eth ? null : tokenOut, to, minFee: q.xmin, min: r.min, wei: r.wei,
           quote: (wei) => buyQuote({ to, tokenOut, amount: wei, slippageBps: slip, deadline: chainDeadline(1800) }) } };
       let res;
       try { res = await pv.swapOut(plan, { say: step }); }
-      catch (e) { if (e?.stuck) { e.stuck = { ...e.stuck, what: `About ${tidy(amtFmt(r.wei, 18))} ETH`, sym: get.sym, at: now() }; saveExit(e.stuck); } throw e; }
+      catch (e) {
+        if (e?.stuck) { e.stuck = { ...e.stuck, what: `About ${tidy(amtFmt(r.wei, 18))} ETH`, sym: get.sym, at: now() }; saveExit(e.stuck); }
+        if (e?.left) {
+          const num = (v) => (v == null || v === undefined ? null : String(v));
+          savePayout({ id: e.left.leaf || e.left.routeTx || String(now()), to: lc(to), get: tokenOut, sym: get.sym, name: whoTo, value: e.left.value, leaf: e.left.leaf, before: e.left.before, min: e.left.min,
+            minFee: num(q.xmin), slip, outMin: eth ? null : num(r.min), outWei: eth ? null : num(r.wei), pub: pv.pub, tries: 0, run: 0, at: now() });
+          payoutSoon(PAYOUT_WAIT[0]);
+        }
+        throw e;
+      }
       const got = `${tidy(amtFmt(res.out, get.dec))} ${get.sym}`;
       if (res.txHash) remember(res.txHash, `Swapped ${what} for ${got} to ${who(to)}`);
       if (S.pay === payKey) { S.amt = ''; S.q = null; }
       if (S.to === to) { S.to = null; S.toBad = ''; $('#to-in').value = ''; }
+      dropPayoutsTo(to, tokenOut);
       say(`<span class="ok">Done.</span> About ${esc(got)} went to ${whoH(to)}.${res.txHash ? ` <a href="https://etherscan.io/tx/${esc(res.txHash)}" target="_blank" rel="noopener noreferrer">What the chain sees ↗</a>` : ''}`, 'ok', true);
       return;
     }
@@ -2528,9 +2655,13 @@ async function privateGo(r, kind = 'private', here = false) {
     else if (e?.notNow && kind === 'private' && !here && !toTacit && PV?.canHere) { S.hereR = r; say(`${esc(e.message)}<br><button class="link" type="button" id="pv-here">Prove it on this computer</button>, free: it takes a few minutes, and nothing goes to the relay.`, 'err', true); }
     else if (e?.code === 'short') say(`Not enough private ${esc(pay.sym)}${e.most ? `: at most ${esc(tidy(plain(e.most, 8)))}, after the relay’s fee to cut a note to the amount` : ''}.`, 'err', true);
     else if (e?.stuck) say(exitLine(e.stuck), 'err', true);
-    else if (e?.stayed) say(esc(e.message), 'err', true);
+    else if (e?.stayed) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(esc(e.message), 'err', true); }
     else if (e?.pending) say(esc(e.message), 'err', true);
-    else if (e?.kept) { if (S.pay === payKey) { S.inP = true; S.pay = 'teth'; S.amt = fitAmt(S.amt, true); S.q = null; if (!kindOf(S.pay, S.get)) fit('pay'); } say(`${esc(e.message)} Press Swap privately to swap it from there.`, 'err', true); }
+    else if (e?.kept) {
+      // paying from tETH now: what the swap made is the amount (a swap of 100 TAC made about 0.06 tETH), not the 100 that was typed
+      if (S.pay === payKey) { S.inP = true; S.pay = 'teth'; S.amt = e.left?.value ? tidy(plain(BigInt(e.left.value), 8)) : kind === 'pout' ? '' : fitAmt(S.amt, true); S.q = null; if (!kindOf(S.pay, S.get)) fit('pay'); }
+      say(`${esc(e.message)} ${kind === 'pout' ? 'It goes on to the address by itself in a minute while this page stays open and your key is open; or press Swap privately to send it now.' : 'Press Swap privately to swap it from there.'}`, 'err', true);
+    }
     else if (e?.deposit && !e.deposit.landed) say(`${esc(m ? m.relayWords(e) : e.message)} Your deposit was sent ${e.deposit.hash ? txLink(e.deposit.hash) : ''} and is not confirmed yet. There is no need to send it again: once it lands, <a href="/teth/">finish it on the tETH page →</a>`, 'err', true);
     else if (e?.deposit) say(`${esc(m ? m.relayWords(e) : e.message)} Your ETH is in the Tacit pool ${e.deposit.hash ? txLink(e.deposit.hash) : ''}, not lost: <a href="/teth/">finish it on the tETH page →</a>`, 'err', true);
     else say(esc(m ? m.relayWords(e) : e?.message || String(e)), 'err', true);
@@ -2586,7 +2717,8 @@ async function pinGo(r) {
     if (e?.unlockCancelled && !swapped) say('');
     else if ((e instanceof UserStopped || e?.userStopped) && !swapped) say(unsent(), '', true);
     else if (e?.html && !swapped) say(e.message, 'err', true);
-    else if (e?.stayed && !swapped) say(esc(e.message), 'err', true);
+    // the private swap went through and only the send on stopped: what was paid is spent, so another press would swap again (pv.swap runs after the public swap, so `swapped` is true here)
+    else if (e?.stayed) { if (S.pay === payKey) { S.amt = ''; S.q = null; } say(esc(e.message), 'err', true); }
     else if (e?.kept) { turn(true, 'teth', tidy(plain(q.ethIn / E10, 8))); say(`${esc(e.message)} Press Swap privately to swap it from there.`, 'err', true); }
     else if (e?.deposit && !e.deposit.landed) { turn(false, lc(R.ZERO), ''); say(`${why} Your deposit was sent ${e.deposit.hash ? txLink(e.deposit.hash) : ''} and is not confirmed yet. There is no need to send it again: once it lands, <a href="/teth/">finish it on the tETH page →</a>`, 'err', true); }
     else if (e?.deposit) { turn(false, lc(R.ZERO), ''); say(`${why} Your ETH is in the Tacit pool ${e.deposit.hash ? txLink(e.deposit.hash) : ''}, not lost: <a href="/teth/">finish it on the tETH page →</a>`, 'err', true); }
@@ -3175,6 +3307,10 @@ function wire() {
     if (e.target.closest('#pv-read')) { PV?.read(true).then(paint, () => paint()); return; }
     const xr = e.target.closest('[data-exit-run], [data-exit-back]');
     if (xr) exitAct(xr.dataset.exitRun || xr.dataset.exitBack, !!xr.dataset.exitBack).catch(() => {});
+    const pr = e.target.closest('[data-payout-run]');
+    if (pr) payoutRun(pr.dataset.payoutRun);
+    const pd = e.target.closest('[data-payout-drop]');
+    if (pd) { dropPayout(pd.dataset.payoutDrop); S.note = ''; say(''); }
   });
   $('#ackbox').addEventListener('change', (e) => { if (e.target.id === 'ack') { S.ack = e.target.checked; S.ackGap = S.gapNow; paintQuote(); } });
   $('.mode')?.addEventListener('click', (e) => {
@@ -3209,6 +3345,7 @@ export function mountSwapCard(root, host = {}) {
     if (`${S.pay}>${S.get}` !== ASKED.pair) { S.q = null; paint(); readBalances().then(paintSides); if (S.amt) requote(true); }
   });
   checkExits().catch(() => {});
+  if (readPayouts().length) { setTimeout(payoutSay, 1500); payoutSoon(PAYOUT_POLL); }
   (typeof requestIdleCallback === 'function' ? (f) => requestIdleCallback(f, { timeout: 5000 }) : (f) => setTimeout(f, 2000))(probeAtomic);
   paintSteps();
   if (plans().some((p) => p.state === 'waiting')) ltLoad().then(readBlend, () => {});
