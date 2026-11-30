@@ -871,6 +871,7 @@ function paintMode() {
   const k = kindOf(S.pay, S.get), slips = (k && k !== 'private' && !(k === 'pout' && isEth(S.get))) || (exiting() && S.pay !== S.get);
   ROOT.classList.toggle('btc', S.btc); if ($('#btc')) $('#btc').hidden = !S.btc; $('.sw-foot').hidden = !slips;
   ROOT.classList.toggle('atom', S.atomic); if ($('#atomic')) $('#atomic').hidden = !S.atomic;
+  ROOT.classList.toggle('lane-wait', !!ATOM.waitP);
   ROOT.querySelectorAll('.mode [data-mode]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === 'bitcoin' ? S.btc : b.dataset.mode === 'atomic' ? S.atomic : !S.btc && !S.atomic)));
 }
 const shownAt = (k, at) => { const t = tokenOf(k, at === 'defi'); return at === 'chain' && t ? { ...t, pvt: true } : at === 'pay' && t ? (isEth(k) ? { ...t, icon: 'peth' } : { ...t, pvt: true }) : at === 'defi' && t && (k === lc(R.TAC) || ownForm(k)) ? { ...t, pvt: true } : t; };
@@ -2815,7 +2816,9 @@ function applyParams(p) {
   const ax = atomicAsk(p);
   if (ax && ATOM.avail && $('#atomic')) { enterAtomic(ax); return; }
   ATOM.waitP = ax && !ATOM.done ? p : null;
-  if (ATOM.waitP) { probeAtomic(); return; }
+  // (until the boards have answered the card is the card's own pair: it says what it waits for, and is dimmed (.lane-wait) so nothing is typed into a form about to be replaced.
+  // On a slow connection that was five seconds of the wrong card, with its own amount field, before the lane came)
+  if (ATOM.waitP) { S.note = { h: 'Opening the Bitcoin and ETH swap…', cls: '' }; probeAtomic(); return; }
   // A link for the pair that finds the lane closed (no provider could be reached, or this page does not read them) is read as it always was, on the card's own pair, and says why:
   // it said 'That token is not in the list' for a link with ETH to BTC, and nothing at all for one with BTC to ETH.
   const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair. Try this link again in a moment.', cls: '' } : null;

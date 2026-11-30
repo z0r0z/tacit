@@ -126,7 +126,7 @@ const text = async (page, sel) => ((await page.textContent(sel).catch(() => ''))
 const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
 // a page on the harness. `ads`: what the board lists; `stubs`: the wallet module, the opener and the pair client are stood in for.
-async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false } = {}) {
+async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false, adsDelay = 0 } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme });
   const seen = [], errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -135,6 +135,7 @@ async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, heig
   page.on('request', (r) => seen.push(r.url()));
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const req = route.request(), url = req.url();
+    if (url === `${BOARD}/ads` && adsDelay) await sleep(adsDelay);
     if (url === `${BOARD}/ads`) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ads }) });
     if (/publicnode|drpc|1rpc|tenderly|mevblocker|blastapi/.test(url)) {
       let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch { /* not JSON */ }
@@ -764,6 +765,19 @@ console.log('a flow of the card (Shield) leaves the Bitcoin and Ethereum lane');
   ok(!(await page.isVisible('#atomic')) && (await page.evaluate(() => window.__card.flow)) === 'shield', 'entering Shield leaves the lane: the card shows the Shield form, not the swap of BTC for ETH under the Shield caption');
   await page.evaluate(() => window.__card.setFlow(null));
   ok(!(await page.isVisible('#atomic')), 'leaving Shield does not bring a stale lane back');
+  await page.close();
+}
+
+console.log('a link for the pair waits for the providers: the card says so and cannot be typed into');
+{
+  const { page } = await fresh({ path: '/swap/?from=ETH&to=BTC&amt=0.05&from-at=wallet', ads: [ad()], adsDelay: 2500 });
+  await page.waitForSelector('#q');
+  await page.waitForFunction(() => /Opening the Bitcoin and ETH swap/.test(document.querySelector('#q').textContent), null, { timeout: 8000 });
+  ok(await page.evaluate(() => !!document.querySelector('.swc.lane-wait')), 'while the providers are read the card is marked as waiting');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('#f-pay, .swc .f')).pointerEvents === 'none'), 'its form is out of reach (dimmed, no pointer), so nothing is entered into it');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('#q')).opacity === '1'), 'and the line that says why stays clear');
+  await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#atomic') && !document.querySelector('#atomic').hidden, null, { timeout: 15000 });
+  ok(!(await page.evaluate(() => !!document.querySelector('.swc.lane-wait'))), 'once the lane opens the mark is gone');
   await page.close();
 }
 
