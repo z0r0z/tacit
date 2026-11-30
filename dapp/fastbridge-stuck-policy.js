@@ -275,7 +275,7 @@ export function decodeSealedQuoteV2({ id, macOf, params }) {
     evmWindowSecs: params.evmWindowSecs, minConfs: params.minConfsFor(btcValue),
     takeSats: Number(takeSats), created: Number(created), validUntil: Number(validUntil),
   };
-  if (params.takeInLock === true && q.takeSats > 0) q.takeInLock = true;
+  if ((params.takeInLock === true || (typeof params.takeInLock === 'function' && params.takeInLock(q.takeSats))) && q.takeSats > 0) q.takeInLock = true;
   q.legVouts = 1;
   return q;
 }

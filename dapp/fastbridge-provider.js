@@ -8,6 +8,15 @@ import { makeEthereumLocker, confValue } from './fastbridge-el.js';
 import { isSats } from './adaptor-xswap.js';
 import { deriveLock } from './adaptor-btc-lock.js';
 import { secp, sha256, hmac, bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
+import {
+  normalizeStuckPolicy,
+  priceWithClass,
+  advertiseStuckPolicy,
+  makeClassPolicyScreen,
+  encodeSealedQuoteV2,
+  decodeSealedQuoteV2,
+  SEALED_QUOTE_V2,
+} from './fastbridge-stuck-policy.js';
 
 const randomHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const te = new TextEncoder();
@@ -17,13 +26,14 @@ const te = new TextEncoder();
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
 export const SEALED_QUOTE = /^01[0-9a-f]{120}$/;
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
-export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
+export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v)) || SEALED_QUOTE_V2.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
 
 // `macKey`: the key a quote's id is sealed with (makeLpService derives it from the seed); without one every quote is stored when it is given
-export function makeQuoter({ store, now, params, macKey = null }) {
+export function makeQuoter({ store, now, params, macKey = null, stuckPolicy = null, getInventory = null }) {
   const p = params;
   const min = BigInt(p.minAmount), max = BigInt(p.maxAmount), bps = BigInt(p.feeBps ?? 0);
+  const policy = normalizeStuckPolicy(stuckPolicy);
   // `rate` is { num, den } (what the provider's side pays for one unit of what it takes), or a function that gives that now (dapp/fastbridge-rate.js feed.rate):
   // a price that moves with the market. A function that has none (its sources are down or disagree) means no quote, and the page is told to ask again.
   // the flat part of the fee: a number, or a function that gives it now (a provider whose flat part follows its own costs); read per quote, so a quote given keeps what it was priced at
@@ -34,27 +44,59 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
-  function price(amount) {
+  function inventory() {
+    if (typeof getInventory === 'function') {
+      const inv = getInventory();
+      if (!inv || typeof inv.then === 'function') return { totalUnits: 0n, stuckUnits: 0n, pendingStuckUnits: 0n };
+      return inv;
+    }
+    return { totalUnits: 0n, stuckUnits: 0n, pendingStuckUnits: 0n };
+  }
+  function price(amount, noteClass = 'clean') {
     const a = BigInt(amount);
-    if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow();
-    const out = ((a - fee) * num) / den;
-    if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
-    return { btcValue: a, evmAmount: out, fee };
+    const inv = inventory();
+    return priceWithClass({
+      policy,
+      noteClass,
+      amount: a,
+      minAmount: min,
+      maxAmount: max,
+      baseFeeBps: bps,
+      baseFlatFee: flatNow(),
+      baseMaxAmount: max,
+      rate: { num, den },
+      inventory: inv,
+    });
   }
 
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
-  const sealedId = (q) => {
+  const legacySealedId = (q) => {
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
     const body = '01' + parts.join('') + randomHex(8);
     return body + macOf(body);
   };
+  const macV2Of = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v2', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
+  const sealedId = (q) => policy.enabled
+    ? encodeSealedQuoteV2({
+        quote: q,
+        macOf: macV2Of,
+        randomHex,
+      })
+    : legacySealedId(q);
   // the quote a sealed id stands for, with this side's fixed terms as they are now; null for an id this key did not seal
   function unseal(id) {
-    if (!macKey || !SEALED_QUOTE.test(String(id))) return null;
+    if (!macKey) return null;
+    if (SEALED_QUOTE_V2.test(String(id))) {
+      return decodeSealedQuoteV2({
+        id,
+        macOf: macV2Of,
+        params: { claimPub: p.claimPub, btcAsset: p.btcAsset, evmAsset: p.evmAsset, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfsFor: p.minConfsFor, takeInLock: inLock },
+      });
+    }
+    if (!SEALED_QUOTE.test(String(id))) return null;
     const body = id.slice(0, 90), mac = macOf(body);
     let diff = 0;
     for (let i = 0; i < 32; i++) diff |= mac.charCodeAt(i) ^ id.charCodeAt(90 + i);
@@ -70,10 +112,10 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return q;
   }
 
-  async function quote(amount) {
-    const { btcValue, evmAmount } = price(amount);
+  async function quote(amount, noteClass = 'clean') {
+    const { btcValue, evmAmount } = price(amount, noteClass);
     const q = {
-      id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
+      id: randomHex(16), noteClass, btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
       takeSats: p.takeSats ? await p.takeSats() : 0, created: now(), validUntil: now() + (p.validSecs ?? 600),
     };
@@ -115,7 +157,6 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   const sats = isSats(config.quote.btcAsset);
   const takeSats = btc.feeRate && !sats ? async () => takeSatsAt(await btc.feeRate()) : null;
   const seedBytes = seed instanceof Uint8Array ? seed : hexToBytes(String(seed).replace(/^0x/, ''));
-  const quoter = makeQuoter({ store: quoteStore, now, macKey: hmac(sha256, seedBytes, te.encode('tacit-fastbridge-quote-mac-v1')), params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats } });
   // `perClient`: the reservations with no lock named yet that one client address holds at once (`perBoard` for the requests that come through a board,
   // which name no address); a new one past that lets go of the client's oldest, so a user who asks again is answered and one address holds a few at most
   const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, perClientLocks: 4, unseenSecs: 600, holdReads: 12, ...(config.reserve || {}) };
@@ -176,6 +217,23 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   const exclusive = (fn) => { const run = chain.then(fn, fn); chain = run.catch(() => {}); return run; };
 
   const inv = { at: -Infinity, held: null, p: null };
+  const stuckPolicy = normalizeStuckPolicy(config.stuckPolicy);
+  const stuckInventory = () => {
+    const raw = typeof config.stuckInventory === 'function' ? config.stuckInventory() : config.stuckInventory;
+    return {
+      totalUnits: inv.held != null ? inv.held : 0n,
+      stuckUnits: BigInt(raw?.stuckUnits ?? 0n),
+      pendingStuckUnits: BigInt(raw?.pendingStuckUnits ?? 0n),
+    };
+  };
+  const quoter = makeQuoter({
+    store: quoteStore,
+    now,
+    macKey: hmac(sha256, seedBytes, te.encode('tacit-fastbridge-quote-mac-v1')),
+    params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats },
+    stuckPolicy,
+    getInventory: stuckInventory,
+  });
   function readInventory(maxAge = refreshSecs) {
     if (now() - inv.at < maxAge) return Promise.resolve(inv);
     if (inv.p) return inv.p;
@@ -465,11 +523,24 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        const stuck = advertiseStuckPolicy({
+          policy: stuckPolicy,
+          baseFeeBps: q.feeBps,
+          baseFlatFee: quoter.flat(),
+          baseMaxAmount: BigInt(q.maxAmount),
+          inventory: stuckInventory(),
+        });
+        return reply({ v: 1, claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false, ...(stuck ? { stuck } : {}) });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount).evmAmount); const made = await quoter.quote(body.amount); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        return reply(await exclusive(async () => {
+          const noteClass = body.noteClass ?? 'clean';
+          await capacity(quoter.price(body.amount, noteClass).evmAmount);
+          const made = await quoter.quote(body.amount, noteClass);
+          if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++;
+          return made;
+        }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
