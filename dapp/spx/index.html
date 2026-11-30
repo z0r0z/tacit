@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
 <script src="/front-route.js?cb=8d5d2e55"></script>
-<script type="module" src="/px-strip.js?cb=bbada019" async fetchpriority="high"></script>
+<script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=35b41df1" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=ff4dd1df">
+<link rel="modulepreload" href="/front/main.js?cb=5129185f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -72,7 +72,7 @@
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
 <link rel="modulepreload" href="/portfolio.js?cb=fcadbdb8">
-<link rel="modulepreload" href="/px-strip.js?cb=bbada019">
+<link rel="modulepreload" href="/px-strip.js?cb=e591019d">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
 <link rel="modulepreload" href="/auto-claim.js?cb=85ec772b">
@@ -381,6 +381,13 @@ main:focus { outline: none; }
 .says:not(:has(.news:not([hidden]))) { display: none; }
 .news { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; min-height: 34px; padding: 6px 16px; border: 1px solid var(--hair-2); border-radius: 17px; font-size: 12.5px; line-height: 1.4; color: var(--mute); text-decoration: none; transition: border-color .15s; }
 .newsl { display: flex; justify-content: center; }
+.pxs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; min-height: 20px; margin: 14px 0 0; font-size: 12px; line-height: 20px; color: var(--mute); opacity: 0; transition: opacity .35s; }
+.pxs.on { opacity: 1; }
+.pxs .px { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; white-space: nowrap; }
+.pxs .tk { width: 14px; height: 14px; }
+.pxs b { font-weight: 500; font-size: 10.5px; letter-spacing: .08em; }
+.pxs .num { color: var(--ink); }
+@media (hover: hover) { .pxs a.px:hover b { color: var(--ink); } .pxs a.px:hover .num { text-decoration: underline; text-underline-offset: 3px; } }
 @media (hover: hover) { .news:hover { border-color: var(--ink); } }
 @media (prefers-reduced-motion: reduce) { .news { transition: none; } }
 /* the airdrop's pill goes when its chip does: once the airdrop closes, or signed in, where the Airdrop card in Your Tacit already shows it */
@@ -2779,6 +2786,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <a class="news" id="air-news" href="/rewards/"><span class="dot" data-dot="tac"></span><b>TAC airdrop</b><span data-foot="tac">Is your wallet in it?</span><span class="go"><span class="w">Check yours </span>→</span></a>
       </div>
     </div>
+    <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
     <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
         <span class="tape-l"><span class="dot live" aria-hidden="true"></span>Live</span>
         <div class="tape-v"><ul class="tape-run" id="tape-run"></ul></div>
@@ -3137,6 +3145,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=ff4dd1df"></script>
+<script type="module" src="/front/main.js?cb=5129185f"></script>
 </body>
 </html>
