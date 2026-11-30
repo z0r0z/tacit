@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeWatcher, cutSnippet, tallyLine, startTallyLog } from '../discord-watch/watcher.mjs';
 import { makeJudge, parseVerdict, makeLimiter, SYSTEM_PROMPT, LABELS } from '../discord-watch/llm.mjs';
 import { loadConfig } from '../discord-watch/config.mjs';
-import { plainMessage, plainReaction, plainImages, plainNear, readAround, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
+import { plainMessage, plainReaction, plainChannel, plainImages, plainNear, readAround, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 
 let pass = 0, fail = 0;
@@ -512,6 +512,47 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('with no bugs channel set a ✅ is never handed over either', requests.length === 0);
   reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 200, body: { ok: true }, delay: 150 }); let done = false; w.bug(bug()).then(() => { done = true; }); await sleep(20); const early = done; await w.drain(); await sleep(0);
   ok('drain waits for a report that is on its way (the service waits for it when it is stopped)', !early && done && requests.length === 1, { early, done }); }
+// ---- a ✅ outside the bugs channel: heard in any channel everyone can read (the connection says what a channel is), never in a ticket, an ignored, a private or an unknown one
+{ const BUGS = '600000000000000001', GEN = '610000000000000001', PRIV = '610000000000000002', TICKET = '610000000000000003', GATED = '610000000000000005', MSG = '620000000000000001';
+  const OPEN = { name: 'general', parentId: null, parentName: '', open: true }, thread = (parentId, parentName, o = {}) => ({ name: 'a thread', parentId, parentName, open: true, ...o });
+  const chans = { [GEN]: OPEN, [PRIV]: { ...OPEN, name: 'staff', open: false }, [TICKET]: { ...OPEN, name: 'ticket-alice-1a2b' }, [GATED]: { ...OPEN, name: 'members', open: false }, [IGN]: OPEN,
+    T1: thread(GEN, 'general'), T2: thread(IGN, 'mod-log'), T3: thread(TICKET, 'ticket-bob-3c4d'), T4: thread(GEN, 'general', { name: 'closed-ticket-x' }), T5: thread(PRIV, 'staff', { open: false }), T6: thread(GATED, 'members', { open: false }) };
+  const lookup = async (id) => chans[id] ?? null;
+  const react = (o = {}) => ({ guildId: G, channelId: GEN, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
+  const mk = (over = {}, where = lookup) => makeWatcher({ config: { ...base, bugsChannelId: BUGS, ...over }, fetchImpl: fetch, judge, now: () => clock, log: (l) => { logs.push(l); allLogs.push(l); }, sleep: async () => {}, where });
+  reset(); let w = mk(); const a = await w.approve(react());
+  ok('a ✅ in a channel everyone can read goes to /bugs/approve like one in the bugs channel, and says the channel is open', a.sent === true && requests.length === 1 && requests[0].url === '/bugs/approve' && requests[0].body.channel === GEN && requests[0].body.open === true && requests[0].body.user.id === MOD && requests[0].body.user.roles.join() === ROLE, requests[0]?.body);
+  let asked = 0; reset(); w = mk({}, async (id) => { asked++; return lookup(id); }); await w.approve(react({ channelId: BUGS }));
+  ok('in the bugs channel it is heard as before: no question about the channel, and no `open` in what is sent', asked === 0 && requests.length === 1 && !('open' in requests[0].body), { asked, body: requests[0]?.body });
+  reset(); w = mk(); await w.approve(react({ channelId: 'T1' }));
+  ok('a thread of an open channel is heard', requests.length === 1 && requests[0].body.channel === 'T1' && requests[0].body.open === true);
+  reset(); w = mk(); const miss = await Promise.all([PRIV, TICKET, IGN, '610000000000000099', 'T2', 'T3', 'T4', 'T5'].map((channelId) => w.approve(react({ channelId }))).concat([w.approve(react({ guildId: '900000000000000002' }))]));
+  ok('not heard, and nothing is sent: a private channel, a ticket channel, an ignored channel, a channel the connection does not know, a thread of an ignored, a ticket or a private channel, a thread named like a ticket, another server', requests.length === 0 && miss.length === 9 && miss.every((x) => x.skipped), miss);
+  reset(); const nowhere = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {} });
+  const n1 = await nowhere.approve(react()), n2 = await mk({}, async () => { throw new Error('boom'); }).approve(react()), n3 = await mk({}, async () => undefined).approve(react());
+  ok('a channel that cannot be looked up (no lookup at all, a lookup that fails, one that answers nothing) is not heard', requests.length === 0 && [n1, n2, n3].every((x) => x.skipped === 'not an open channel'), [n1, n2, n3]);
+  reset(); const off = await mk({ bugsChannelId: '' }).approve(react()), off2 = await mk({ bugsChannelId: '' }).approve(react({ channelId: BUGS }));
+  ok('with no bugs channel set a ✅ is not heard anywhere', requests.length === 0 && off.skipped && off2.skipped);
+  reset(); w = mk({ askChannels: new Set([GATED, TICKET]) }); const gated = await Promise.all([GATED, 'T6', PRIV, TICKET].map((channelId) => w.approve(react({ channelId }))));
+  ok('a channel named in WATCH_ASK_CHANNELS is heard although not everyone can read it, and so is a thread of it; a private channel that is not named, and a ticket channel even when named, are not', requests.length === 2 && requests.every((r) => r.body.open === true) && requests.map((r) => r.body.channel).sort().join() === ['T6', GATED].sort().join() && gated[2].skipped && gated[3].skipped, requests.map((r) => r.body.channel));
+  reset(); w = mk(); await w.approve(react({ channelId: PRIV })); const skippedLine = logs.find((l) => l.startsWith('bug go-ahead ignored'));
+  reset(); w = mk(); await w.approve(react()); const sentLine = logs.find((l) => l.startsWith('bug go-ahead message='));
+  ok('the log says why a ✅ was not heard (ids only), and marks one that was heard outside the bugs channel', /^bug go-ahead ignored: the channel is not open to everyone message=620000000000000001 by=500000000000000001$/.test(skippedLine) && /near=none sent \(not the bugs channel\)$/.test(sentLine), [skippedLine, sentLine]);
+  { const c0 = clock, D1 = '510000000000000001', D2 = '510000000000000002';
+    reset(); w = mk(); reply = () => ({ status: 200, body: { ok: true, ignored: 'not allowed' } });
+    await w.approve(react({ userId: D1 })); const first = requests.length;
+    const again = await w.approve(react({ userId: D1, channelId: BUGS })), other = await w.approve(react({ userId: D2 })), second = requests.length;
+    clock = c0 + 9 * 60000; const early = await w.approve(react({ userId: D1 })), third = requests.length;
+    clock = c0 + 11 * 60000; await w.approve(react({ userId: D1 })); const fourth = requests.length; clock = c0;
+    ok('someone the API says may not ask is not asked about again for ten minutes, in any channel, and someone else still is; after the ten minutes they are asked again', first === 1 && again.skipped === 'not allowed' && other.sent === true && second === 2 && early.skipped === 'not allowed' && third === 2 && fourth === 3, { first, second, third, fourth });
+    reset(); w = mk(); reply = () => ({ status: 500, body: {} }); await w.approve(react({ userId: D1 })); const f1 = requests.length; reply = () => ({ status: 200, body: { ok: true } }); await w.approve(react({ userId: D1 })); await w.approve(react({ userId: D1 }));
+    ok('a failed request, and an answer that is not "not allowed", do not stop anyone being asked', f1 === 2 && requests.length === 4, requests.length); }
+  { reset(); const got = []; let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 200, body: { ok: true, started: true } });
+    const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, where: lookup,
+      around: async (c, m) => { got.push([c, m]); return { message: { id: MSG, authorId: 'u1', authorBot: false, system: false, type: 0, content: 'the swap froze for me again', at: clock, replyToId: null, images: [] }, before: [], after: [], replied: null }; } });
+    const r = await ww.approve(react());
+    ok('the offer to read around the message and the reading work in another channel: the API asks once, the channel is read once, and both requests say the channel is open', r.sent === true && requests.length === 2 && requests[0].body.canAround === true && requests[0].body.open === true && !('around' in requests[0].body)
+      && got.length === 1 && got[0].join() === `${GEN},${MSG}` && requests[1].body.open === true && requests[1].body.around?.message.text === 'the swap froze for me again' && !('canAround' in requests[1].body), requests.map((x) => x.body)); } }
 // ---- a ✅ with what is around it: the API asks for the reading once it knows who added the ✅, and the watcher reads the channel then (and only then)
 { const BUGS = '600000000000000001', MSG = '600000000000000777', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.', T = 1_700_000_000_000;
   const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
@@ -570,7 +611,18 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('a plain message carries what it is a reply to (null when it is not one)', plainMessage(m, false).replyToId === '55' && plainMessage({ ...m, reference: null }, false).replyToId === null && plainMessage({ ...m, reference: {} }, false).replyToId === null);
   const pk = { t: 'MESSAGE_REACTION_ADD', d: { guild_id: G, channel_id: BUGS, message_id: '77', user_id: 'u9', emoji: { name: '✅' }, member: { roles: ['1', 2] } } };
   ok('plainReaction reads the raw packet of a reaction in the server (ids, who, the roles as text, the emoji), and nothing else', JSON.stringify(plainReaction(pk)) === JSON.stringify({ guildId: G, channelId: BUGS, messageId: '77', userId: 'u9', roleIds: ['1', '2'], emoji: '✅' })
-    && plainReaction({ ...pk, t: 'MESSAGE_REACTION_REMOVE' }) === null && plainReaction({ ...pk, d: { ...pk.d, guild_id: undefined } }) === null && plainReaction(null) === null && plainReaction({ t: 'MESSAGE_CREATE', d: {} }) === null && plainReaction({ ...pk, d: { ...pk.d, member: undefined } }).roleIds.length === 0); }
+    && plainReaction({ ...pk, t: 'MESSAGE_REACTION_REMOVE' }) === null && plainReaction({ ...pk, d: { ...pk.d, guild_id: undefined } }) === null && plainReaction(null) === null && plainReaction({ t: 'MESSAGE_CREATE', d: {} }) === null && plainReaction({ ...pk, d: { ...pk.d, member: undefined } }).roleIds.length === 0);
+  ok('WATCH_ASK_CHANNELS is read as ids (none when unset); something that is not an id is named as a problem and left out', c({}).config.askChannels.size === 0 && [...c({ WATCH_ASK_CHANNELS: `${BUGS}, 610000000000000005` }).config.askChannels].join() === `${BUGS},610000000000000005`
+    && c({ WATCH_ASK_CHANNELS: 'general' }).problems.some((p) => /WATCH_ASK_CHANNELS has something that is not a Discord id/.test(p)) && c({ WATCH_ASK_CHANNELS: 'general' }).config.askChannels.size === 0);
+  const everyone = { id: 'everyone-role' }, perms = (...have) => ({ has: (f) => have.includes(f) }), seen = [];
+  const chan = (o = {}) => ({ id: '610000000000000001', name: 'general', isThread: () => false, guild: { roles: { everyone } }, permissionsFor: (r) => { seen.push(r); return r === everyone ? perms('ViewChannel', 'ReadMessageHistory') : perms(); }, ...o });
+  const pc = plainChannel(chan());
+  ok('plainChannel says a channel is open when the @everyone role can view it and read its history, and it asks about that role', pc.open === true && pc.name === 'general' && pc.parentId === null && pc.parentName === '' && seen.at(-1) === everyone, pc);
+  ok('and not when that role can only view it, or cannot, or the permissions cannot be read or are missing, or there is no @everyone role', [chan({ permissionsFor: () => perms('ViewChannel') }), chan({ permissionsFor: () => perms('ReadMessageHistory') }), chan({ permissionsFor: () => perms() }), chan({ permissionsFor: () => { throw new Error('x'); } }), chan({ guild: {} }), chan({ permissionsFor: undefined }), chan({ permissionsFor: () => null })].every((x) => plainChannel(x).open === false));
+  const th = (o = {}) => ({ id: '610000000000000002', name: 'idea', parentId: '610000000000000001', type: 11, isThread: () => true, guild: { roles: { everyone } }, parent: chan(), ...o });
+  ok('a thread is judged by the channel it hangs from, and carries its name and id; a private thread is never open; a thread of a closed channel, or with no parent, is not', plainChannel(th()).open === true && plainChannel(th()).parentId === '610000000000000001' && plainChannel(th()).parentName === 'general' && plainChannel(th()).name === 'idea'
+    && plainChannel(th({ type: 12 })).open === false && plainChannel(th({ parent: chan({ permissionsFor: () => perms() }) })).open === false && plainChannel(th({ parent: null })).open === false);
+  ok('and no channel is nothing', plainChannel(null) === null && plainChannel(undefined) === null); }
 
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

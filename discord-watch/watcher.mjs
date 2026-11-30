@@ -6,7 +6,8 @@
 //            mentionUserIds, mentionsEveryone, edited }
 // config:  { guildId, apiUrl, secret, botUserId (may be set later), modUserIds, modRoleIds, ignoreChannels (Set), newMemberDays, allowInvites (Set), retryDelayMs, apiTimeoutMs }
 // The report goes to POST {apiUrl}/mod/flag with the bearer secret; see README.md for the body.
-// The bugs channel (config.bugsChannelId) is the one place it also hands something over besides a flag: bug(message) for a new report, approve(reaction) for a ✅ (POST /bugs/report and /bugs/approve).
+// Besides a flag it also hands over: bug(message) for a new report in the bugs channel (config.bugsChannelId), and approve(reaction) for a ✅ from the bugs channel or from any channel everyone can read
+// (POST /bugs/report and /bugs/approve).
 import { createHash } from 'node:crypto';
 import { evaluate, makeTracker, redactSecrets } from './rules.mjs';
 
@@ -40,8 +41,9 @@ export function startTallyLog({ take, say, minutes, ready = () => true, every = 
 }
 
 // `around(channelId, messageId)` (optional) reads a ✅'s message and its neighbours from the channel (adapter.mjs readAround); without it a ✅ goes over with nothing but the ids.
-export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), around = null }) {
-  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, aroundTimeoutMs: 6000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
+// `where(channelId)` (optional) says what a channel is (adapter.mjs plainChannel); without it a ✅ is heard in the bugs channel only.
+export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), around = null, where = null }) {
+  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, aroundTimeoutMs: 6000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), askChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
   const tracker = makeTracker();
   const reportedIds = new Map();                                        // message id -> Set of reason sets sent
   const lanes = new Map();                                              // author|reasons -> { tail: the last report queued for that person, depth: how many are waiting }
@@ -97,7 +99,7 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
         const res = await fetchImpl(`${String(cfg.apiUrl).replace(/\/+$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.secret}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.apiTimeoutMs) });
         if (res.status >= 500) { if (attempt === 0) { await sleep(cfg.retryDelayMs); continue; } return { ok: false, status: res.status }; }
         let json = null; try { json = await res.json(); } catch { /* no body */ }
-        return { ok: res.ok, status: res.status, handled: typeof json?.handled === 'string' ? json.handled.replace(/[^a-z-]/gi, '').slice(0, 20) : undefined, ...(json?.need === 'around' ? { need: 'around' } : {}) };
+        return { ok: res.ok, status: res.status, handled: typeof json?.handled === 'string' ? json.handled.replace(/[^a-z-]/gi, '').slice(0, 20) : undefined, ...(json?.need === 'around' ? { need: 'around' } : {}), ...(json?.ignored === 'not allowed' ? { notAllowed: true } : {}) };
       } catch { if (attempt === 0) { await sleep(cfg.retryDelayMs); continue; } return { ok: false, status: 0 }; }
     }
     return { ok: false, status: 0 };
@@ -183,7 +185,8 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   }
 
   // The bugs channel. A new report from a member (not staff, not a bot, not a reply, not an edit, at least a sentence) is handed to the API, which answers it under the message; a recovery phrase or a key in it
-  // is masked here, as for a flag. A ✅ reaction in that channel is handed over with the roles of whoever added it; the API hears it only from the people who may ask for a change.
+  // is masked here, as for a flag. A ✅ reaction in that channel (or in any other channel everyone can read: see openChannel) is handed over with the roles of whoever added it; the API hears it only from the
+  // people who may ask for a change.
   // Neither is counted in the tally, and neither ever throws. The text and the names are never logged.
   const track = (p) => { active.add(p); p.then(() => active.delete(p), () => active.delete(p)); return p; };
   const inBugs = (guildId, channelId) => !!cfg.bugsChannelId && String(guildId) === String(cfg.guildId) && String(channelId) === String(cfg.bugsChannelId);
@@ -234,16 +237,34 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
       return shapeAround(got);
     } catch { return null; } finally { clearTimeout(timer); }
   };
+  // Where a ✅ is heard: in the bugs channel always, and in any other channel of the server that EVERYONE can read (what is read from it, and what a pull request then says, was public there already), except an
+  // ignored channel (review, log, quarantine, WATCH_IGNORE_CHANNELS, or a thread of one), a ticket, and a private channel or thread. WATCH_ASK_CHANNELS names channels that are heard though not everyone can
+  // read them (the operator vouches for those). A channel that cannot be looked up is not heard.
+  const openChannel = async (e) => {
+    const id = String(e.channelId);
+    if (cfg.ignoreChannels.has(id) || typeof where !== 'function') return false;
+    let c = null; try { c = await where(id); } catch { c = null; }
+    if (!c || (c.parentId && cfg.ignoreChannels.has(String(c.parentId)))) return false;
+    if ([c.name, c.parentName].some((n) => /^(ticket|closed)-/i.test(String(n ?? '')))) return false;
+    return c.open === true || cfg.askChannels.has(id) || (!!c.parentId && cfg.askChannels.has(String(c.parentId)));
+  };
+  // Who the API said may not ask: their ✅ are not sent again for ten minutes. A ✅ is a common reaction and is now heard in every open channel, so this keeps what the API hears to about one request a person.
+  const denied = new Map(), DENY_MS = 10 * 60000, DENY_MAX = 500;
+  const deny = (who) => { const t = now(); for (const [k, until] of denied) if (until <= t) denied.delete(k); if (denied.size >= DENY_MAX) denied.delete(denied.keys().next().value); denied.set(who, t + DENY_MS); };
   const approve = (e) => track((async () => {
     try {
-      if (!e || e.emoji !== '✅' || !inBugs(e.guildId, e.channelId)) return { skipped: 'not for us' };
+      if (!e || e.emoji !== '✅' || !cfg.bugsChannelId || String(e.guildId) !== String(cfg.guildId)) return { skipped: 'not for us' };   // (no bugs channel set: none of the bugs flow happens, a ✅ anywhere included)
       if (config.botUserId && String(e.userId) === String(config.botUserId)) return { skipped: 'own reaction' };
+      if ((denied.get(String(e.userId)) ?? 0) > now()) return { skipped: 'not allowed' };
+      const bugs = inBugs(e.guildId, e.channelId);
+      if (!bugs && !(await openChannel(e))) { log(`bug go-ahead ignored: the channel is not open to everyone message=${e.messageId} by=${e.userId}`); return { skipped: 'not an open channel' }; }
       // Two steps. The ✅ goes over first with just who added it (and the offer to read around it); the API hears only the people who may ask, and for one of them asks for the reading ({ need: 'around' }) when
       // the ✅ would start a run. Only then are the channel's messages read, so a stranger's ✅ costs nothing but one request, however often it is added and taken away.
-      const body = { guild: e.guildId, channel: e.channelId, message: e.messageId, user: { id: String(e.userId), roles: (e.roleIds || []).map(String).slice(0, 60) } };
+      const body = { guild: e.guildId, channel: e.channelId, message: e.messageId, user: { id: String(e.userId), roles: (e.roleIds || []).map(String).slice(0, 60) }, ...(bugs ? {} : { open: true }) };
       let r = await post(typeof around === 'function' ? { ...body, canAround: true } : body, '/bugs/approve'), near = null;
+      if (r.notAllowed) deny(String(e.userId));
       if (r.ok && r.need === 'around') { near = await gatherAround(e); r = await post({ ...body, ...(near ? { around: near } : {}) }, '/bugs/approve'); }
-      log(`bug go-ahead message=${e.messageId} by=${e.userId} ${near ? `near=${near.nearby.length} images=${near.message.images.length + near.nearby.reduce((n, x) => n + x.images.length, 0)}` : 'near=none'} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
+      log(`bug go-ahead message=${e.messageId} by=${e.userId} ${near ? `near=${near.nearby.length} images=${near.message.images.length + near.nearby.reduce((n, x) => n + x.images.length, 0)}` : 'near=none'} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}${bugs ? '' : ' (not the bugs channel)'}`);
       return { sent: r.ok, status: r.status };
     } catch (err) { try { log(`bug error: ${plain(err?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   })());

@@ -7,7 +7,8 @@ import { SHARED_PLATFORMS } from './rules.mjs';
 //                      WATCH_NEW_MEMBER_DAYS, WATCH_ALLOW_INVITES, WATCH_ALLOW_HOSTS (sites that are ours or that the community links to: never called a lookalike of ours),
 //                      AGENT_CHAT_URL, AGENT_SECRET (no model tier without it), WATCH_MIN_CONFIDENCE, WATCH_MODEL_PER_MIN,
 //                      WATCH_STATS_MINUTES (a log line of counts every this many minutes, default 15, 0 = none),
-//                      WATCH_BUGS_CHANNEL_ID (the bugs channel: a new report from a member and a ✅ reaction are handed to the API, which answers and, for a ✅ from someone allowed, starts the code agent)
+//                      WATCH_BUGS_CHANNEL_ID (the bugs channel: a new report from a member and a ✅ reaction are handed to the API, which answers and, for a ✅ from someone allowed, starts the code agent),
+//                      WATCH_ASK_CHANNELS (channels where a ✅ is heard although not everyone can read them; a ✅ is heard anyway in the bugs channel and in every channel open to everyone)
 const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const snowflake = (v) => /^\d{17,20}$/.test(String(v ?? ''));
 
@@ -33,7 +34,7 @@ export function loadConfig(env = process.env) {
   const ignore = [...ids('WATCH_IGNORE_CHANNELS'), ...['NUDGER_CHANNEL_ID', 'MOD_LOG_CHANNEL_ID', 'MOD_QUARANTINE_CHANNEL_ID'].map((k) => String(env[k] ?? '').trim()).filter(snowflake)];
   const config = {
     token, guildId, secret, apiUrl: url('MOD_WATCH_API', 'https://api.tacit.finance'),
-    modUserIds: ids('MOD_USER_IDS'), modRoleIds: ids('MOD_ROLE_IDS'), ignoreChannels: new Set(ignore),
+    modUserIds: ids('MOD_USER_IDS'), modRoleIds: ids('MOD_ROLE_IDS'), ignoreChannels: new Set(ignore), askChannels: new Set(ids('WATCH_ASK_CHANNELS')),
     newMemberDays: num('WATCH_NEW_MEMBER_DAYS', 7, 0, 365), allowInvites: new Set(list(env.WATCH_ALLOW_INVITES).map((c) => c.toLowerCase())), allowHosts: new Set(hosts('WATCH_ALLOW_HOSTS')),
     agentChatUrl: url('AGENT_CHAT_URL', 'https://tacit-helpdesk.onrender.com/agent/chat'), agentSecret: String(env.AGENT_SECRET ?? '').trim(),
     minConfidence: num('WATCH_MIN_CONFIDENCE', 0.7, 0, 1), modelPerMinute: num('WATCH_MODEL_PER_MIN', 10, 1, 120),

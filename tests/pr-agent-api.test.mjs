@@ -422,7 +422,41 @@ ok('a report for another PR address is left alone', await (async () => { const o
   ok('a report that names a message with no record, or an old run of a message that is running another one, or has no source, is not answered in the channel', await (async () => {
     const n = inBugs().length, now = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(20)}`)).run;
     await post('/pr-agent/report', base({ id: 'b-old111', source: `${BUGS}:${mid(20)}` })); await post('/pr-agent/report', base({ id: 'b-old222', source: `${BUGS}:${mid(99)}` })); await post('/pr-agent/report', base({ id: 'b-old333', source: '' })); await post('/pr-agent/report', base({ id: 'b-old444', source: `${U1}:${mid(20)}` }));
-    return inBugs().length === n && now !== 'b-old111'; })()); }
+    return inBugs().length === n && now !== 'b-old111'; })());
+
+  // a ✅ outside the bugs channel: the watcher says `open: true` for a channel everyone in the server can read, and the run and its answers then go the same way, under the message in ITS channel
+  const GEN = '723456789012345999', inGen = () => sent.filter((x) => x.url.includes(`/channels/${GEN}/`));
+  const gen = (m, user = ASKER, roles = [], extra = {}) => bpost('/bugs/approve', { guild: GUILD, channel: GEN, message: m, user: { id: user, roles }, ...extra });
+  const T1 = Date.now(); let nearN = 0;   // what the watcher reads around a ✅ (the same shape as above)
+  const aroundG = (message = {}, nearby = []) => ({ message: { author: U1, bot: false, type: 0, replyTo: null, at: T1, text: BUG, images: [], ...message }, nearby });
+  const nearG = (rel, author, text, mins) => ({ rel, id: mid(900 + nearN++), author, at: T1 + (rel === 'after' ? 1 : -1) * mins * 60000, text, images: [] });
+  ok('a ✅ in another channel is ignored unless the watcher says the channel is open (a real true, nothing else): nothing is run, read or said', await (async () => {
+    human(200, {}); const g = gh.length, n = sent.length, e0 = edits.length;
+    const r = [await gen(mid(200)), await gen(mid(200), ASKER, [], { open: 'true' }), await gen(mid(200), ASKER, [], { open: 1 }), await gen(mid(200), ASKER, [], { open: false }), await gen(mid(200), ASKER, [], { canAround: true })];
+    const bodies = await Promise.all(r.map(j));
+    return bodies.every((x) => x.ignored === 'not an open channel' && !('need' in x)) && gh.length === g && sent.length === n && edits.length === e0; })());
+  ok('with open: true only someone who may ask is heard, and the run starts from that message with its source in that channel; the "taking a look" answer goes under the message there, not in the bugs channel', await (async () => {
+    human(201, {}); const g = gh.length, n = sent.length, nb = inBugs().length;
+    const s = await j(await gen(mid(201), STRANGER, [], { open: true })), same = sent.length === n && gh.length === g, a = await j(await gen(mid(201), ASKER, [], { open: true })), task = JSON.parse(gh[g]?.body.inputs.task || '{}'), said = inGen().at(-1);
+    return s.ignored === 'not allowed' && same && a.started === true && gh.length === g + 1 && task.source.ref === `${GEN}:${mid(201)}` && sent.length === n + 1 && inBugs().length === nb
+      && said.body.content === BUG_REPLIES.started(a.run) && said.body.message_reference.message_id === mid(201) && said.body.message_reference.channel_id === GEN; })());
+  ok('the run\'s outcome is answered under the message in that channel (the draft PR address and a fixed sentence), the record keeps the channel, and a second ✅ starts nothing', await (async () => {
+    const rec = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(201)}`)), nb = inBugs().length, n = sent.length;
+    await post('/pr-agent/report', base({ id: rec.run, source: `${GEN}:${mid(201)}`, prUrl: 'https://github.com/z0r0z/tacit/pull/4402' }));
+    const said = inGen().at(-1), done = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(201)}`)), g = gh.length, again = await j(await gen(mid(201), ASKER, [], { open: true }));
+    return rec.channel === GEN && said.body.content === BUG_REPLIES.pr('https://github.com/z0r0z/tacit/pull/4402') && said.body.message_reference.channel_id === GEN && said.body.allowed_mentions.replied_user === true
+      && inBugs().length === nb && sent.length === n + 2 && done.status === 'done' && again.ignored === 'done' && gh.length === g; })());
+  ok('the offer to read around the message is made for an open channel (once, for someone who may ask), and the reading is taken with the same checks', await (async () => {
+    human(203, {}); const g = gh.length, offer = await j(await gen(mid(203), ASKER, [], { open: true, canAround: true })), none = await j(await gen(mid(203), STRANGER, [], { open: true, canAround: true }));
+    const go = await j(await gen(mid(203), ASKER, [], { open: true, around: aroundG({ author: '888888888888888882', text: `${BUG} (two hundred three)` }, [nearG('after', ASKER, 'looking at it', 1)]) })), t = JSON.parse(gh[g]?.body.inputs.task || '{}');
+    return offer.need === 'around' && !('need' in none) && go.started === true && t.context?.length === 1 && t.source.ref === `${GEN}:${mid(203)}`; })());
+  ok('a message in another channel that reads like a vulnerability gets no run: the security email is named under it, once, and a second ✅ says nothing', await (async () => {
+    human(202, { content: 'I found an exploit that lets me drain the pool, details by mail please' }); const g = gh.length, n = inGen().length;
+    const a = await j(await gen(mid(202), ASKER, [], { open: true })), told = inGen().at(-1), b = await j(await gen(mid(202), ASKER, [], { open: true }));
+    return a.ignored === 'security' && gh.length === g && inGen().length === n + 1 && told.body.content === BUG_REPLIES.securityNoRun && b.ignored === 'security'; })());
+  ok('a new post in another channel is still not a report (the bugs routes for new reports stay with the bugs channel, whatever the body says)', await (async () => {
+    const n = sent.length, r = await j(await bpost('/bugs/report', { guild: GUILD, channel: GEN, message: mid(210), author: { id: U1 }, text: BUG, open: true }));
+    return r.ignored === 'not the bugs channel' && sent.length === n; })()); }
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
