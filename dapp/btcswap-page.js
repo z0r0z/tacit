@@ -10,16 +10,19 @@ import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
 import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=ba055d46';
 import { makeLocalStore } from '/fastbridge-client.js?cb=61d3b079';
-import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ec8dc7eb';
-import { deskClient } from '/btcswap-desk.js?cb=e511951b';
+import { makeBtcSwapHolder, holderDone } from '/btcswap-holder.js?cb=ba835d05';
+import { deskClient } from '/btcswap-desk.js?cb=6dbfc8dc';
+import { makeDeskSelection } from '/btcswap-quotes.js?cb=d0564c1f';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 
 // The desk's URL. None is running yet, so the page offers no swap and asks nothing until this is set.
 export const DESK = null;
+// Self-hosted pages can opt into comparing their pinned desks (btcswap-desk/quote-comparison.md).
+export const DESK_POLICY = null;
 const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api'];
 const enc = new TextEncoder();
 
-export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http://localhost:0', fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc' }) {
+export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http://localhost:0', deskPolicy = DESK_POLICY, fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc' }) {
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const btc = makeEsploraBtcChain({
@@ -27,9 +30,12 @@ export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http
     tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp,
   });
   const api = deskClient({ base: desk, fetchImpl });
+  const selection = deskPolicy && makeDeskSelection(deskPolicy, { fetchImpl });
+  const pinnedFetch = (u, o) => fetchImpl(u, { ...o, redirect: 'error', credentials: 'omit' });
   const store = makeLocalStore(`tacit-btcswap-v1:mainnet:${pubHex}:`);
   const holder = makeBtcSwapHolder({
     seed: hmac(sha256, priv, enc.encode('tacit-btcswap-holder-seed')), now: () => Math.floor(Date.now() / 1000), store, btc, desk: api,
+    deskFor: rec => rec.deskUrl ? deskClient({ base: rec.deskUrl, fetchImpl: pinnedFetch }) : api,
     policy: { csvBlocks: 288 }, tracking: (notes) => withKey((t) => t.bridgeUx().noteTracking(notes)),
   });
   let running = null;
@@ -39,10 +45,12 @@ export function openBtcSwap({ T, withKey, ux, priv, pubHex, desk = DESK || 'http
   return {
     address: prims.wallet.address(),
     info: () => api.info(),
-    quote: (amount) => api.quote(amount),
+    quote: (amount) => selection ? selection.quote(amount) : api.quote(amount),
     start: async (note, quote) => {
-      const rec = await holder.start({ asset: hexToBytes(quote.asset), amount: BigInt(quote.value), notes: [note], quote });
-      await holder.step(rec);
+      if (selection) selection.check(note.amount, quote);
+      const rec = await holder.start({ asset: hexToBytes(quote.asset), amount: BigInt(quote.value), notes: [note], quote, route: selection });
+      const stepped = await holder.step(rec);
+      if (stepped.phase === 'expired') throw Error('The quote expired before the lock was sent. Request fresh quotes.');
       return rec;
     },
     records: () => store.list(),

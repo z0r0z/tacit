@@ -35,7 +35,7 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const WAITING = /confirmation|does not follow/;
 
 export function makeBtcSwapHolder(ctx) {
-  const { seed, store, policy, btc, desk } = ctx;
+  const { seed, store, policy, btc } = ctx;
   const P = { ...S.DEFAULTS, minConfs: 2, offerWaitSecs: 12 * 3600, trackAhead: true, ...policy };
   const secrets = (rec) => X.deriveSwapSecrets({ seed, swapId: hexToBytes(rec.id) });
   const lockOf = (rec) => S.holderLock({ prims: btc.prims, deskPub: rec.deskPub, T: secrets(rec).T, holderXonly: btc.wallet.xonly, csvBlocks: rec.csvBlocks });
@@ -51,21 +51,30 @@ export function makeBtcSwapHolder(ctx) {
   };
 
   // Builds the lock and stores it; sends nothing. `quote` is the desk's: { id, deskPub, out }.
-  async function start({ asset, amount, notes, quote }) {
+  async function start(args) {
+    const { notes } = args;
     if (!notes.length) throw new Error('btcswap: no note to lock');
     const swapId = X.swapIdOf(notes[0].txid, notes[0].vout), id = hx(swapId);
-    if (await store.get(id)) throw new Error('btcswap: this note is already part of a swap');
+    return serial(id, () => buildLock(id, swapId, args));
+  }
+  async function buildLock(id, swapId, { asset, amount, notes, quote, route }) {
+    const prior = await store.get(id);
+    if (prior && prior.phase !== 'expired') throw new Error('btcswap: this note is already part of a swap');
+    if (route) route.check(amount, quote);
     const sec = X.deriveSwapSecrets({ seed, swapId });
-    const csvBlocks = P.csvBlocks ?? P.csvHolder;
+    const csvBlocks = route ? quote.csvHolder : P.csvBlocks ?? P.csvHolder;
     const lock = S.holderLock({ prims: btc.prims, deskPub: quote.deskPub, T: sec.T, holderXonly: btc.wallet.xonly, csvBlocks });
     const hint = X.lockHintScript({ seed, swapId, claimerPub: hexToBytes(strip(quote.deskPub)), csvBlocks, value: amount });
-    const pair = btc.tx.lockTransfer({ asset, notes, lock, lockAmount: amount, rLock: sec.rLock, hint, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
+    const satsUtxos = await btc.satsUtxos();
+    const pair = btc.tx.lockTransfer({ asset, notes, lock, lockAmount: amount, rLock: sec.rLock, hint, satsUtxos, feeRate: await btc.feeRate() });
     const rec = {
       v: 1, role: 'holder', id, phase: 'built', created: ctx.now(), updated: ctx.now(), quoteId: quote.id,
+      ...(route ? { deskUrl: quote.url, startBy: quote.startBy } : {}),
       asset: hx(asset), amount: String(amount), out: String(quote.out), deskPub: strip(quote.deskPub), csvBlocks,
       lock: { txid: pair.revealTxid, vout: 0, value: pair.revealTx.outputs[0].value, commitTxid: pair.commitTxid, commitHex: pair.commitHex, revealHex: pair.revealHex },
       noteInputs: notes.map((n) => ({ txid: n.txid, vout: n.vout })),
     };
+    if (route) route.consume(amount, quote, pair, satsUtxos, notes);
     await store.put(rec);
     return rec;
   }
@@ -127,6 +136,7 @@ export function makeBtcSwapHolder(ctx) {
   }
 
   async function advance(rec) {
+    const desk = ctx.deskFor ? ctx.deskFor(rec) : ctx.desk;
     if (['broadcast', 'offered', 'claiming'].includes(rec.phase) && !(rec.claim && rec.claim.sent)) {
       const state = await lockState(rec);
       if (state === 'spent') return save(rec, { phase: 'desk-took', why: 'the lock was spent before a claim was sent' });
@@ -134,6 +144,11 @@ export function makeBtcSwapHolder(ctx) {
     }
     switch (rec.phase) {
       case 'built': {
+        if (rec.startBy != null && !rec.sending) {
+          if (ctx.now() > rec.startBy) return save(rec, { phase: 'expired' });
+          // Persist intent before the first broadcast. After a crash, replay the same pair.
+          await save(rec, { sending: true });
+        }
         await btc.broadcast({ ...rec.lock, revealTxid: rec.lock.txid });
         return save(rec, { phase: 'broadcast', broadcastAt: ctx.now() });
       }
@@ -243,4 +258,4 @@ export function makeBtcSwapHolder(ctx) {
   return { start, step };
 }
 
-export const holderDone = (rec) => ['done', 'refunded', 'desk-took'].includes(rec.phase);
+export const holderDone = (rec) => ['done', 'refunded', 'desk-took', 'expired'].includes(rec.phase);

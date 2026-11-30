@@ -98,16 +98,47 @@ function brMarkLong(el, n, step) {
   $('span', lab)?.insertAdjacentHTML('beforeend', html`<small>${brLongReason(step)}</small>`.s);
 }
 async function bswOffer(box, n) {
-  if (!(await bswMod()).DESK) return;
-  const s = await bswOpen(), q = s ? await s.quote(n.amount).catch(() => null) : null;
-  if (!box.isConnected || !q?.id) return;
-  mount(box, html`<p class="note">Or swap it on Bitcoin for ${fmt(BigInt(q.out), 8, 4)} TAC that bridges in one step, in about a day.</p><button class="btn ghost" type="button" id="br-swapgo">Swap it</button>`);
-  const go = $('#br-swapgo', box);
-  go.onclick = () => busy(go, async () => {
-    await s.start({ txid: n.txid, vout: n.vout, value: n.sats, amount: BigInt(n.amount), blinding: BigInt(n.blinding) }, q);
-    BSW.recs = await s.records();
-    rerender('tac');
+  const { DESK, DESK_POLICY } = await bswMod();
+  if (!box.isConnected || (!DESK && !DESK_POLICY)) return;
+  if (DESK_POLICY) {
+    bswAsk(box, n, 'Each configured desk will receive the amount of this note.');
+    return;
+  }
+  return bswQuote(box, n, false);
+}
+function bswAsk(box, n, message) {
+  mount(box, html`<button class="btn ghost" type="button">Compare desk quotes</button><p class="note">${message}</p>`);
+  const ask = $('button', box);
+  ask.onclick = () => busy(ask, () => bswQuote(box, n, true)).catch(e => {
+    if (box.isConnected) bswAsk(box, n, errText(e));
   });
+}
+async function bswQuote(box, n, ranked) {
+  const s = await bswOpen(), q = s ? await s.quote(n.amount) : null;
+  if (ranked && box.isConnected && !q) {
+    bswAsk(box, n, 'No desk offered enough tracked TAC within the configured limits.');
+    return;
+  }
+  if (!box.isConnected || !q?.id) return;
+  const terms = ranked
+    ? html`Lock ${fmt(BigInt(q.value), 8, 8)} TAC for ${fmt(BigInt(q.out), 8, 8)} tracked TAC at ${q.url}. The discount is ${fmt(BigInt(q.fee), 8, 8)} TAC. Bitcoin fees are extra. Your refund opens after ${q.csvHolder} blocks. Quote expires at ${new Date(q.validUntil * 1000).toLocaleTimeString()}.`
+    : html`Or swap it on Bitcoin for ${fmt(BigInt(q.out), 8, 4)} TAC that bridges in one step, in about a day.`;
+  mount(box, html`<p class="note">${terms}</p><button class="btn ghost" type="button" id="br-swapgo">Swap it</button>${ranked ? html`<button class="btn ghost" type="button" id="br-refreshdesk">Refresh quotes</button>` : ''}`);
+  const refresh = $('#br-refreshdesk', box);
+  const go = $('#br-swapgo', box);
+  if (refresh) refresh.onclick = () => busy(refresh, async () => {
+    go.disabled = true;
+    try { await bswQuote(box, n, true); } finally { if (go.isConnected) go.disabled = false; }
+  }).catch(e => { if (box.isConnected) bswAsk(box, n, errText(e)); });
+  go.onclick = () => busy(go, async () => {
+    if (!box.isConnected || BSW.s !== s || BSW.pub !== S.key?.pubHex) return;
+    if (refresh) refresh.disabled = true;
+    try {
+      await s.start({ txid: n.txid, vout: n.vout, value: n.sats, amount: BigInt(n.amount), blinding: BigInt(n.blinding) }, q);
+      BSW.recs = await s.records();
+      rerender('tac');
+    } finally { if (refresh?.isConnected) refresh.disabled = false; }
+  }).catch(e => { if (ranked && box.isConnected) bswAsk(box, n, errText(e)); else toast(errText(e), true); });
 }
 const bswRow = (r) => html`<li class="brr"><span><b class="num">${fmt(BigInt(r.amount), 8, 4)} TAC</b><small>${BSW.say?.(r) || ''}</small></span></li>`;
 const brPrepAdd = (pub, p) => brPrepSet(pub, [...brPreps(pub).filter((x) => x.txid !== p.txid), p]);
@@ -152,7 +183,7 @@ function renderBridgeIn(el) {
   const recs = brRecords(pub), done = brArrived(pub), notes = (b?.notes || []).filter((n) => n.reason !== 'already bridging' && brHolds(n)).map(brMarked), open = notes.filter((n) => n.eligible);
   const preps = brPreps(pub);
   if (preps.some((p) => !p.height || brPrepState(p) !== 'ready')) brPrepTick().catch(() => {});
-  const swaps = BSW.pub === pub ? BSW.recs.filter((r) => r.phase !== 'refunded' && !(r.phase === 'done' && Date.now() / 1000 - (r.doneAt || 0) > 86400)) : [];
+  const swaps = BSW.pub === pub ? BSW.recs.filter((r) => !['refunded', 'expired'].includes(r.phase) && !(r.phase === 'done' && Date.now() / 1000 - (r.doneAt || 0) > 86400)) : [];
   if (bswHas(pub) && BSW.pub !== pub) bswTick(true).catch(() => {});
   if (BR.pick && !open.some((n) => brId(n) === BR.pick)) BR.pick = null;
   if (!BR.pick && open.length === 1) BR.pick = brId(open[0]);

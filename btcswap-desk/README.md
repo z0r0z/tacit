@@ -15,6 +15,8 @@ The swap is two Bitcoin locks, so neither side can be left half-paid (`dapp/btcs
 
 ## Run
 
+For the Stuck TAC desk, use the [pledge and quote comparison guide](quote-comparison.md). The example config starts with an empty pledge. Add tracked outpoints belonging to this desk before expecting it to quote capacity.
+
 ```
 cp btcswap-desk/config.example.json btcswap-desk/config.json
 BTCSWAP_DESK_KEY=<64 hex> node btcswap-desk/server.mjs --dry-run    # answers /info and /quote, advances nothing
