@@ -211,6 +211,23 @@ Contributors' clients pin the coordinator key, so the chain continues under the 
 the chain would continue from the same head under a new key, published here and on the page; receipts already issued
 stay checkable with the old key.
 
+### A second copy (Backblaze B2)
+
+The first mirror (Filebase) is fed by the HTTPS proxy. `upkeep/b2-sync.mjs` keeps a second, independent copy in a Backblaze B2 bucket,
+from a host where bandwidth is free (it needs Node 20 or later): each file of the pinned, signed chain, streamed from the coordinator
+while it still has the file and otherwise from the first mirror's gateway by CID, and recorded only when its SHA-256 is the transcript's.
+Create the bucket private, with Object Lock on, and an application key limited to it with list, read and write rights and no delete right,
+so a stolen key cannot erase the copy. Then, with `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID` and `B2_APP_KEY` set:
+
+```sh
+node upkeep/b2-sync.mjs selftest   # writes and reads back a small object
+node upkeep/b2-sync.mjs once       # copies what is missing (the first run copies the whole chain, about 1 GB a file)
+node upkeep/b2-sync.mjs status     # verified copies in the bucket
+```
+
+`upkeep/b2-sync.service` and `upkeep/b2-sync.timer` run it every ten minutes under systemd. To restore from it, read `transcript.json` and
+`phase2-<n>` from the bucket and check each file's SHA-256 against the transcript, as for the first mirror.
+
 ## Release binaries
 
 ```sh
