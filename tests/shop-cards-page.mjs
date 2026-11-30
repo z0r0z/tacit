@@ -191,7 +191,7 @@ const tiles = (p, sel) => p.$$eval(`${sel} .card`, (a) => a.map((c) => ({ id: c.
 const noteHas = (p, re, timeout = 180000) => until(p, (s) => new RegExp(s, 'i').test(document.querySelector('#cnote')?.textContent || ''), re.source, timeout);
 const shot = (p, name) => (SHOTS ? p.screenshot({ path: join(SHOTS, name + '.png'), fullPage: true }) : null);
 
-let r0, r1, r2;
+let r0, r1, r2, r3;
 try {
   // ---- the shop on the fork, from its artifact, as the deploy will make it
   const art = JSON.parse(readFileSync(ARTIFACT, 'utf8')), code = art.bytecode?.object || art.bytecode;
@@ -593,7 +593,23 @@ try {
   await ph.waitForSelector('#sellform');
   await until(ph, () => document.activeElement?.matches?.('#sellform input'), null, 5000).catch(() => {});
   ok(await ph.evaluate(() => !document.querySelector('#cmodal').open && document.activeElement?.matches?.('#sellform input')), 'Sell from the card\'s page closes it and opens the sell form, the keyboard on the price');
-  void sold;
+
+  // ---- zOrg #2907 is a real one already transmuted (its hybrid, Zorgified #2907, already exists): a community report asked why the shop still shows an already-used
+  // zOrg as sellable with nothing said about it. Not a bug (transmuting burns the Zombi, never the zOrg, by design), but the shelf should still say so.
+  const txOwner = await ownerOf(ZORGZ, 2907n);
+  await sendAs(txOwner, ZORGZ, '0x23b872dd' + aw(txOwner) + aw(sold.account) + word(2907n));
+  holdings.on = true; holdings.cards = [{ collection: ZORGZ, tokenId: '2907' }];
+  r3 = await openPage({ width: 1280, height: 900 }, { account: sold.account, key: sold.key });
+  const tp = r3.page;
+  await tp.click('#mconnect');
+  await until(tp, () => document.querySelectorAll('#mine .card').length === 1, null, 120000);
+  // the badge needs its own on-chain read (readHybrids), after the card itself is already drawn: wait for it rather than the card count alone
+  await until(tp, () => /Transmuted/.test(document.querySelector('#mine .card .transmuted')?.textContent || ''), null, 60000);
+  ok(/Transmuted/.test(await text(tp, '#mine .card .transmuted')), 'an already-transmuted zOrg is flagged "Transmuted" in Your cards');
+  await tp.click('#mine .artlink');
+  await until(tp, () => document.querySelector('#cmodal')?.open && /already transmuted/i.test(document.querySelector('#cmodal')?.textContent || ''), null, 30000);
+  ok(/Already transmuted into a Zorgified Zombi/.test(await text(tp, '#cmodal .cm-transmuted')), 'its own page says it can never be used for one again');
+  await r3.browser.close(); r3 = null;
 
   ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);
 } catch (e) {
@@ -601,7 +617,7 @@ try {
   if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));
   for (const r of [r1, r2]) if (r) console.log('  page errors:', JSON.stringify([...r.errors, ...r.blocked]).slice(0, 1500));
 } finally {
-  for (const r of [r0, r1, r2]) await r?.browser.close().catch(() => {});
+  for (const r of [r0, r1, r2, r3]) await r?.browser.close().catch(() => {});
   server?.close(); anvil.kill('SIGKILL');
   console.log(`\n${n} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);

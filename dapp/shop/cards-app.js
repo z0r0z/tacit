@@ -3,7 +3,7 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
+import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, allowedData, SALES_API, agoText } from '/shop/cards.js?cb=6bf22126';
 
@@ -18,7 +18,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { sales: null, salesAt: 0, last: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null };
   const SUB = { addresses: null, cards: 'Zombi, Zorgified and zOrgz cards, sold by their holders for TAC or ETH, or bought privately from your tETH.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
@@ -153,6 +153,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     render(); renderMine();
     chainCheck();
     for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
+    readHybrids(C.list.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === 'zorgz').map((x) => x.listing.tokenId));
   }
   // each listing against its collection and the shop, in one read: still the seller's card, the shop still approved, not sold or called back
   async function stillGood(list, read = null) {
@@ -175,6 +176,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   const rankOf = (collection, id) => { const g = C.ranks[kindOf(collection, id)]; const r = g?.ranks?.[String(BigInt(id))]; return r ? { r: Number(r), n: g.n } : null; };
   const rankLine = (collection, id) => { const k = rankOf(collection, id); return k ? `<small class="rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest">Rank ${k.r.toLocaleString('en-US')} of ${k.n.toLocaleString('en-US')}</small>` : ''; };
+
+  // ── transmuted: a zOrg already used to make a Zorgified Zombi (its hybrid, HYBRID_OFFSET + id, already exists on Project Zombi) can never be used again. Checked
+  // fresh each time the shelf or a wallet's cards are read, for whichever zOrgz are shown, so a buyer sees this before paying for one meaning to transmute it. ──
+  async function readHybrids(ids) {
+    const list = [...new Set(ids.map((id) => BigInt(id).toString()))];
+    if (!list.length) return;
+    try {
+      const out = decodeBatch(await call(MULTICALL3, encodeBatch(list.map((id) => ({ to: ZOMBI, data: ownerOfData(HYBRID_OFFSET + BigInt(id)) })))), list.length);
+      C.hybrid = { ...C.hybrid, ...Object.fromEntries(list.map((id, i) => [id, out[i] !== null])) };
+      render(true); renderMine(true);
+    } catch { /* shown without the flag this pass */ }
+  }
+  const isTransmuted = (collection, id) => kindOf(collection, id) === 'zorgz' && C.hybrid[String(BigInt(id))] === true;
+  const transmutedBadge = (collection, id) => (isTransmuted(collection, id) ? '<small class="transmuted" title="Already used to make a Zorgified Zombi: it can never transmute again">Transmuted</small>' : '');
+  const transmutedLine = (collection, id) => (isTransmuted(collection, id) ? '<p class="cm-meta cm-transmuted">Already transmuted into a Zorgified Zombi — it can never be used for one again.</p>' : '');
 
   // ── art: each card's own tokenURI, read once and kept ──
   const artQueue = []; let artBusy = 0;
@@ -277,7 +293,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
     return `<li class="card${busy || C.pick === x.id ? ' busy' : ''}" data-id="${esc(x.id)}">
       <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${esc(cardName(L.collection, L.tokenId))}: details">${artTag(L.collection, L.tokenId)}</button>
-      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b>${rankLine(L.collection, L.tokenId)}<small>${esc(untilText(L.expiry))}${mine ? ' · yours' : ''}</small></div>
+      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b>${rankLine(L.collection, L.tokenId)}${transmutedBadge(L.collection, L.tokenId)}<small>${esc(untilText(L.expiry))}${mine ? ' · yours' : ''}</small></div>
       <div class="cprices">${prices}</div>
       <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-expanded="${C.pick === x.id}" ${off ? 'disabled' : ''}>Buy</button>`}</div>
       ${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
@@ -395,7 +411,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <div class="cm-body">
         <p class="cm-kind">${esc(KIND_LABEL[kindOf(collection, id)] || '')}</p>
         <h3 id="cm-title">${esc(cardName(collection, id))}</h3>
-        ${k ? `<p class="cm-rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest"><b>Rank ${k.r.toLocaleString('en-US')}</b> of ${k.n.toLocaleString('en-US')}<span>top ${esc(topShare(k.r, k.n))}</span></p>` : ''}`;
+        ${k ? `<p class="cm-rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest"><b>Rank ${k.r.toLocaleString('en-US')}</b> of ${k.n.toLocaleString('en-US')}<span>top ${esc(topShare(k.r, k.n))}</span></p>` : ''}
+        ${transmutedLine(collection, id)}`;
   }
   const topShare = (r, n) => { const p = (100 * r) / n; return p < 1 ? `${p.toFixed(1).replace(/\.0$/, '')}%` : `${Math.ceil(p)}%`; };
   const linksHtml = (collection, id) => `<p class="cm-links"><a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a><a href="https://etherscan.io/address/${esc(String(collection).toLowerCase())}#code" target="_blank" rel="noopener noreferrer">${esc(collectionOf(collection)?.name || 'Collection')} contract</a></p>`;
@@ -749,7 +766,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const indexed = await fromIndex(who);
       if (stale()) return;
-      if (indexed) { C.mine = indexed; for (const m of indexed) wantArt(m.collection, m.tokenId); return; }
+      if (indexed) { C.mine = indexed; for (const m of indexed) wantArt(m.collection, m.tokenId); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
       const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
       if (want.some((n) => n === null)) throw new Error('unread');
       const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
@@ -772,6 +789,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (stale()) return;
       C.mine = found;
       for (const m of found) wantArt(m.collection, m.tokenId);
+      readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
     } catch { if (!stale()) C.mine = 'failed'; }
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
   }
@@ -789,7 +807,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const status = shut ? 'Selling opens soon' : l ? `${l.listing.priceTac > 0n ? `${esc(full(l.listing.priceTac))} TAC` : ''}${l.listing.priceTac > 0n && l.listing.priceEth > 0n ? ' or ' : ''}${l.listing.priceEth > 0n ? `${esc(full(l.listing.priceEth))} ETH` : ''} · ${esc(untilText(l.listing.expiry))}` : 'Not listed';
       return `<li class="card${C.sell === k ? ' open' : ''}" data-k="${esc(k)}">
         <button class="artlink" type="button" data-view-k="${esc(k)}" aria-label="${esc(cardName(m.collection, m.tokenId))}: details">${artTag(m.collection, m.tokenId)}</button>
-        <div class="cname"><b>${esc(cardName(m.collection, m.tokenId))}</b>${rankLine(m.collection, m.tokenId)}<small>${status}</small></div>
+        <div class="cname"><b>${esc(cardName(m.collection, m.tokenId))}</b>${rankLine(m.collection, m.tokenId)}${transmutedBadge(m.collection, m.tokenId)}<small>${status}</small></div>
         <div class="cbuy"><button class="btn ghost" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Soon' : l ? 'Change price' : 'Sell'}</button></div>
       </li>`;
     }).join('');
