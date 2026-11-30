@@ -390,7 +390,7 @@ async function brSend(run, n, plan = null) {
   try {
     run.say(status, 'Sending it to your own address…');
     const { txid } = await toSelf(pub, TAC_BTC_ID, [n], BigInt(n.amount));
-    actBtc(txid, `Send ${amt} to your own address`);
+    actBtc(txid, `Send ${amt} to your own address`, undefined, true);
     brPrepAdd(pub, { txid, amount: String(n.amount), at: Date.now(), ...(plan && (plan.auto || plan.publicTo || plan.chain) ? { plan } : {}) });
     BR.pick = null; BR.rv = null; BR.at = 0;
     say(status, html`<span class="ok">✓ ${amt} sent to your own address</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${plan?.auto ? 'It is bridged for you' : 'It can be bridged from here'} once it confirms and Bitcoin’s proof on Ethereum has seen it, usually within a few hours${plan?.auto ? ', while this page is open with your wallet' : ''}. It is listed under Getting ready, which says when it can go.`);
@@ -431,7 +431,7 @@ const brNotes = (n) => `${n} note${n === 1 ? '' : 's'}`;
 const brAnd = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const brTac = (v) => `${fmt(BigInt(v), 8, 4)} TAC`;
 const brMergeSend = (pub, ns, plan) => mergeSend({ withKey: (fn) => withKey(fn, pub), mem: store, pub, notes: ns, plan, label: BTC_TOKENS[TAC_BTC_ID] || 'note' }).then((r) => {
-  actBtc(r.txid, r.n > 1 ? `Merged ${brNotes(r.n)} (${brTac(r.amount)})` : `Sent ${brTac(r.amount)} to your own address`);
+  actBtc(r.txid, r.n > 1 ? `Merged ${brNotes(r.n)} (${brTac(r.amount)})` : `Sent ${brTac(r.amount)} to your own address`, undefined, true);
   return r;
 });
 const brStartNote = async (pub, n, publicTo) => startNote(await loadTacit(), { withKey: (fn) => withKey(fn, pub), mem: store, pub, walletPub: hexToBytes(pub), priv: () => walletPriv(), note: n, publicTo, errText });
@@ -2191,7 +2191,7 @@ async function tnConfirm(list, picked) {
       try {
         run.say(st, `Merging ${count} notes…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, plan.notes, null);
-        actBtc(txid, `Merged ${brNotes(count)} (${brTac(plan.total)})`);
+        actBtc(txid, `Merged ${brNotes(count)} (${brTac(plan.total)})`, undefined, true);
         brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
         toast(`${brNotes(count)} merged`);
         done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
@@ -2219,7 +2219,7 @@ async function tnConfirm(list, picked) {
       try {
         run.say(st, `Splitting ${brTac(v)} off…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, [n], v);
-        actBtc(txid, `Split off ${brTac(v)}`);
+        actBtc(txid, `Split off ${brTac(v)}`, undefined, true);
         TN.picks = []; TN.step = null;
         brSplitDone({ pub, txid, sent: v, rest: amt - v, said: (m) => say(st, m), after: () => { rerender('tac'); tnPaint(); } });
         tnPaint(); dashSoon();
