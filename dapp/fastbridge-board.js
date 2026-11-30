@@ -72,6 +72,13 @@ export const OWN_PROVIDERS = Object.freeze({
 export const adLabel = (ad) => OWN_PROVIDERS[String(ad.claimPub || '').replace(/^0x/, '').toLowerCase()] || `Provider ${bytesToHex(sha256(te.encode(`${String(ad.claimPub || '').replace(/^0x/, '').toLowerCase()}:${String(ad.name || '')}`))).slice(0, 12)}`;
 
 const xonly = (pub33) => hexToBytes(pub33).slice(1);
+// Whose request a request is: the provider whose key it was posted for, and the owner of the gateway key it is sealed to. Another ad may name a gateway
+// (each ad is signed by its own key only) and a request can be posted under that ad, so a provider cannot always set aside or answer a request addressed to
+// its own gateway with its claim key. The gateway's own key, which opens the request, may: an answer or a drop signed by either is taken.
+const signedFor = (sig, digest, m) => {
+  for (const key of [m.claimPub, m.gateway]) { try { if (verifySchnorr(hexToBytes(String(sig)), digest, xonly(key))) return true; } catch { /* not a signature by this key */ } }
+  return false;
+};
 const scalar32 = (priv) => (priv instanceof Uint8Array ? priv : typeof priv === 'bigint' ? bigintToBytes32(priv) : hexToBytes(strip(priv)));
 
 // A provider's ad, signed with its claim key: what it takes and charges, what it can take now, and for how long the ad stands.
@@ -272,9 +279,7 @@ export function makeBoard({ now = () => Math.floor(Date.now() / 1000), limits = 
       if (!m) throw new BoardError(404, 'no such request');
       if (!(bytes instanceof Uint8Array) || bytes.length < 1000 || bytes.length > L.maxReply) throw new BoardError(413, 'the answer is not a sealed reply');
       if (replies.has(id)) return { ok: true, kept: true };
-      let ok = false;
-      try { ok = verifySchnorr(hexToBytes(String(sig)), replyDigest(id, bytes), xonly(m.claimPub)); } catch { ok = false; }
-      if (!ok) throw new BoardError(403, 'the answer is not signed by the provider');
+      if (!signedFor(sig, replyDigest(id, bytes), m)) throw new BoardError(403, 'the answer is not signed by the provider');
       if ((replyBytes.get(m.gateway) || 0) + bytes.length > L.maxReplyBytes || repliesTotal + bytes.length > L.maxRepliesBytes) throw new BoardError(503, 'the board has all the answers it keeps just now');
       replies.set(id, { bytes, until: now() + L.replySecs, gateway: m.gateway });
       replyBytes.set(m.gateway, (replyBytes.get(m.gateway) || 0) + bytes.length);
@@ -290,9 +295,7 @@ export function makeBoard({ now = () => Math.floor(Date.now() / 1000), limits = 
       prune();
       const m = byId.get(id);
       if (!m) throw new BoardError(404, 'no such request');
-      let ok = false;
-      try { ok = verifySchnorr(hexToBytes(String(sig)), dropDigest(id), xonly(m.claimPub)); } catch { ok = false; }
-      if (!ok) throw new BoardError(403, 'not signed by the provider');
+      if (!signedFor(sig, dropDigest(id), m)) throw new BoardError(403, 'not signed by the provider');
       unqueue(m.gateway, id); close(m);
       return { ok: true };
     },
