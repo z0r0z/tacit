@@ -26,6 +26,11 @@
 !tacit-leader
 # worker-relay/Dockerfile.fastbridge-lp: the fast bridge liquidity provider
 !fastbridge-lp
+# what a provider run from a checkout keeps there (its key, config, swap records and wallet cache) is never part of an image
+fastbridge-lp/config.json
+fastbridge-lp/data
+fastbridge-lp/data-*
+**/provider.key
 !contracts/sp1/confidential/btc-pool-halo2/Cargo.toml
 !contracts/sp1/confidential/btc-pool-halo2/Cargo.lock
 !contracts/sp1/confidential/btc-pool-halo2/src
