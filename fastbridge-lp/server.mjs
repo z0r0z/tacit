@@ -96,7 +96,9 @@ const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, wal
 // the next block (`btcFeeTarget`, the explorers' estimate for that many blocks: '1') and never under `btcMinFeeRate` sat/vB (2), as the page's locks do
 // (dapp/fast/pair-wire.js); the fee comes out of the provider's spread, and a lock that still misses a block is bumped from its change (fastbridge-bl.js
 // bumpLock). The TAC provider keeps its three-block estimate unless its config says otherwise: its quotes ask the user for the fee of its take.
-const btcFees = { feeTarget: String(C.btcFeeTarget ?? (PAIR ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR ? 2 : 1)) };
+// Our own node (when the list names it) is asked alone for a fee estimate: the shared explorers rate limit those calls and the node needs no second opinion
+const ownBtc = (C.btcBases || []).find((b) => { try { return new URL(b).hostname === 'node.tacit.finance'; } catch { return false; } }) || null;
+const btcFees = { ...(ownBtc ? { ownBase: ownBtc } : {}), feeTarget: String(C.btcFeeTarget ?? (PAIR ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR ? 2 : 1)) };
 const btc = makeNodeBtcChain({
   bases: C.btcBases, tacit, prims, builder, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]),
   poolAddress: C.poolAddress, binding: ux.chainBindingHex(), keccak256: keccak_256, secp, log, ...btcFees,

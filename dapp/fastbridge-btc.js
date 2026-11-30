@@ -5,6 +5,8 @@
 //     bases     ['https://mempool.space/api', 'https://blockstream.info/api', ...]
 //     feeFreshMs / feeStaleMs / feeRetryMs   how long a fee estimate is reused, how old one may be when no explorer answers, and how
 //                                            long after a failed read the explorers are left alone (a minute, two hours, 15 seconds)
+//     ownBase   one of `bases` that is our own node: a fee estimate asks it alone first, and the others only when it fails, gives nothing usable or is cooling (a provider's
+//               own node needs no second opinion, and the shared explorers rate limit the estimate calls); none for a page, which has no explorer of its own to trust
 //     prims     makeBtcWallet({ priv, hrp }).prims        builder  makeAdaptorBtcTx({ prims, kit })
 //   The Ethereum locker also reads notes and whether they are spent on Ethereum, which takes the rest:
 //     tacit     the dapp's tacit.js namespace                 pool    the pool wallet's .pool
@@ -18,7 +20,7 @@ const DUST = 546;
 const ZERO_AUTH = '0x' + '00'.repeat(32);
 const KNOWN = /already (in|known)|txn-already|already in block|already exists|duplicate/i;
 
-export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, nowMs = Date.now, log = () => {}, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
+export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
   const list = bases.map((b) => b.replace(/\/$/, ''));
   const wallet = { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) };
   const address = prims.wallet.address();
@@ -130,9 +132,17 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
         why.push(`${host} gave no estimate`); return null;
       } catch (e) { why.push(`${host} ${e && e.name === 'TimeoutError' ? 'timed out' : 'was unreachable'}`); coolDown(b, 0, 'fee estimate failed'); return null; }
     };
-    const order = askOrder();
+    const own = ownBase ? list.find((b) => b === ownBase.replace(/\/$/, '')) : null;
+    let tried = null, ownSaid = null;
+    if (own && health.get(own).until <= nowMs()) {
+      tried = own; ownSaid = await one(own);
+      // (a rate above the solo ceiling is taken only when two say so, as for any one explorer: the others are then asked, and it counts as one of them)
+      if (ownSaid != null && ownSaid <= soloFeeCeiling) return Math.max(1, minFeeRate, Math.ceil(ownSaid));
+    }
+    const order = askOrder().filter((b) => b !== tried);
     let seen = (await Promise.all(order.slice(0, 3).map(one))).filter((v) => v != null);
     if (seen.length < 2 && order.length > 3) seen = seen.concat((await Promise.all(order.slice(3).map(one))).filter((v) => v != null));
+    if (ownSaid != null) seen.push(ownSaid);
     seen.sort((a, b) => a - b);
     if (!seen.length) throw new Error(`no explorer answered a fee estimate (${why.join(', ')})`);
     // (`minFeeRate`: a lock that a bridge waits on is not sent at the least the network relays when the explorers' estimates run under it, as they
