@@ -405,6 +405,20 @@ ok('a report for another PR address is left alone', await (async () => { const o
     await post('/pr-agent/report', base({ id: 'b-held02', status: 'suggestion', prUrl: '', failedGates: ['small: 400 lines'], text: 'a change', source: '' })); const sug = inReview().at(-1).body.content;
     await post('/pr-agent/report', base({ id: 'b-held03', status: 'error', prUrl: '', failedGates: ['has a change: nothing was edited'], text: '', source: '' })); const err = inReview().at(-1).body.content;
     return !/Held back by/.test(none) && /Nothing to change/.test(none) && /Used all 40 turns/.test(none) && /Held back by: small: 400 lines/.test(sug) && !/Held back by/.test(err) && /Could not run/.test(err); })());
+  // ---- a run that found nothing leaves the report free to be tried again; one that ended in a PR or a suggestion is done
+  ok('after a run that found nothing the report can be tried again with another ✅ (a new run, not the old one), and after a suggestion or a PR it cannot', await (async () => {
+    const A = '999999999999999993', B = '999999999999999994'; await report(mid(130), `${BUG} (retry)`, A); await report(mid(131), `${BUG} (suggest)`, B);
+    await approve(mid(130)); await approve(mid(131)); const run = async (m) => JSON.parse(await env.REGISTRY_KV.get(`bug:${m}`)).run, r1 = await run(mid(130)), s1 = await run(mid(131));
+    await post('/pr-agent/report', base({ id: r1, status: 'nothing', prUrl: '', source: `${BUGS}:${mid(130)}` })); await post('/pr-agent/report', base({ id: s1, status: 'suggestion', prUrl: '', source: `${BUGS}:${mid(131)}` }));
+    const g = gh.length, again = await j(await approve(mid(130))), second = await run(mid(130)), stuck = await j(await approve(mid(131)));
+    return again.started === true && second !== r1 && /^b-[a-z0-9]{6}$/.test(second) && gh.length === g + 1 && stuck.ignored === 'done'; })());
+  ok('an older record that says a run found nothing is free too, and the offer to read around is made for it (the same ✅ is asked for its reading once, then starts a run)', await (async () => {
+    const id = mid(132); await env.REGISTRY_KV.put(`bug:${id}`, JSON.stringify({ id, channel: BUGS, guild: GUILD, author: U1, text: `${BUG} (old)`, status: 'done', outcome: 'nothing', run: 'b-old999', at: 1 }));
+    const offer = await j(await approve(id, ASKER, [], { canAround: true })), g = gh.length, go = await j(await approve(id));
+    return offer.need === 'around' && go.started === true && go.run !== 'b-old999' && gh.length === g + 1; })());
+  ok('a record that is done with a PR, or with a suggestion, or is running is not offered a reading and starts nothing', await (async () => {
+    const g = gh.length, a = await j(await approve(mid(131), ASKER, [], { canAround: true })), b = await j(await approve(mid(1), ASKER, [], { canAround: true }));
+    return !('need' in a) && a.ignored === 'done' && !('need' in b) && ['started', 'done'].includes(b.ignored) && gh.length === g; })());
   ok('a report that names a message with no record, or an old run of a message that is running another one, or has no source, is not answered in the channel', await (async () => {
     const n = inBugs().length, now = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(20)}`)).run;
     await post('/pr-agent/report', base({ id: 'b-old111', source: `${BUGS}:${mid(20)}` })); await post('/pr-agent/report', base({ id: 'b-old222', source: `${BUGS}:${mid(99)}` })); await post('/pr-agent/report', base({ id: 'b-old333', source: '' })); await post('/pr-agent/report', base({ id: 'b-old444', source: `${U1}:${mid(20)}` }));
