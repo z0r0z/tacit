@@ -168,6 +168,7 @@ function paintChain(landing) {
     return before + settleTile(b, landing);
   }).join('');
   paintDetail();
+  chainEnd();
 }
 
 function settleTile(b, landing) {
@@ -468,7 +469,7 @@ function paint() {
   $('#today').textContent = mineRow ? `${dayWorkText(mineRow)}${earned ? ` · ≈ ${tac(earned)} TAC` : ''}` : (l.today || '—');
   $('#today-row').hidden = !mineRow && !l.today;
   $('#payout-row').hidden = !mineRow;
-  if (mineRow) $('#payout').textContent = `estimate settles after the UTC day ends · in ${untilDayEnds()}`;
+  if (mineRow) $('#payout').textContent = `estimate, settled after the UTC day ends (in ${untilDayEnds().replace(/ /g, '\u00a0')})`;
   // At this address's rate so far today (from two hours into the day: there are only as many proofs as people press for), never past what
   // this computer's own pace or a count a day allows.
   const mySecs = median(feed.filter((p) => String(p.miner).toLowerCase() === me()).map((p) => p.secs));
@@ -780,6 +781,9 @@ $('#tab-battery').addEventListener('click', () => { batteryOk = true; batteryPau
 addEventListener('pagehide', () => { if (tab.state().on) tabStop({ keepalive: true }); });
 setInterval(() => { if (tab.state().on) paintTab(); }, 1000);
 // A long list fades at its foot while there is more below it.
+function chainEnd() { const c = $('#chain'); c.classList.toggle('end', c.scrollLeft + c.clientWidth >= c.scrollWidth - 2); }
+$('#chain').addEventListener('scroll', chainEnd, { passive: true });
+addEventListener('resize', chainEnd);
 const moreBelow = () => { const b = $('#salt-bank'); b.classList.toggle('more', b.scrollTop + b.clientHeight < b.scrollHeight - 2); };
 $('#salt-bank').addEventListener('scroll', moreBelow, { passive: true });
 // Every banked address, about once a minute (the API caches it that long). The pool marks a salt `spent` once its address holds code,

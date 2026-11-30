@@ -230,7 +230,7 @@ try {
     const kinds = await page.locator('#chain .blk:not(.next):not(.xc) .k').allInnerTexts();
     check(JSON.stringify(kinds) === JSON.stringify(['Private transfer', 'Deposit', 'Private transfer', 'Private transfer']), 'each block says what it did', JSON.stringify(kinds));
     check((await text(page, '#today')) === '4 pool proofs · 80 points · ≈ 0.8 TAC', 'the rig says which work earned today\'s points and estimated TAC', await text(page, '#today'));
-    check((await text(page, '#payout')).startsWith('estimate settles after the UTC day ends · in '), 'and says the figure is provisional and when it settles', await text(page, '#payout'));
+    check((await text(page, '#payout')).startsWith('estimate, settled after the UTC day ends (in '), 'and says the figure is provisional and when it settles', await text(page, '#payout'));
     if (Date.now() % 86400000 >= 7200000) check((await text(page, '#pace')).includes('TAC a day ('), 'and the pace at today\'s rate', await text(page, '#pace'));
     else check(await page.locator('#pace-row').isHidden(), 'no pace in the day\'s first two hours');
     check((await page.locator('#chain .blk.gpu').count()) === 1 && (await page.locator('#chain .blk.gpu').innerText()).includes('Tacit GPU'), 'a block Tacit\'s GPU proved says so');

@@ -21,7 +21,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=f90d7945">
+<link rel="modulepreload" href="/prove/app.js?cb=a3830f54">
 <link rel="modulepreload" href="/relay-route.js?cb=be4f659f">
 <link rel="modulepreload" href="/private-route.js?cb=bbe27358">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -219,6 +219,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @keyframes glow { 50% { opacity: .35; transform: scale(.8); } }
 .chain { min-height: 154px; list-style: none; margin: 18px 0 0; padding: 12px 12px 10px 0; display: flex; gap: 14px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
+.chain.end { -webkit-mask-image: none; mask-image: none; }   /* nothing more to scroll to: the last block is not faded */
 .blk { position: relative; flex: none; width: 112px; }
 /* until the blocks are read: the places of a few, drawn faintly */
 .sk-blk { flex: none; width: 112px; }
@@ -991,7 +992,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="kv" id="saltpot-row" hidden><span>Salts, a day</span><b id="saltpot">—</b></div>
             <div class="kv" id="pot-row" hidden><span>Prover pot</span><b id="pot">—</b></div>
             <div class="kv" id="salt-row" hidden><span>Salts today</span><b id="salt">—</b></div>
-            <div class="kv" id="payout-row" hidden><span>Today's payout</span><b id="payout">—</b></div>
+            <div class="kv" id="payout-row" hidden><span>Payout</span><b id="payout">—</b></div>
             <div class="kv" id="run-row" hidden><span>Since the node started</span><b id="run">0</b></div>
           </details>
         </div>
@@ -1198,6 +1199,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=f90d7945"></script>
+<script type="module" src="/prove/app.js?cb=a3830f54"></script>
 </body>
 </html>
