@@ -59,7 +59,7 @@ const fromHex = (h) => Uint8Array.from(String(h).match(/../g) || [], (x) => pars
 
 export function errText(e) {
   if (e?.said) return e.message;
-  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong');
+  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
   if (e?.code === 4001 || /user (rejected|denied)|rejected the request|denied transaction|no wallet selected/i.test(m)) return 'Cancelled in your wallet.';
   if (e?.unlockCancelled || e?.name === 'NotAllowedError') return 'Cancelled.';
   if (/insufficient sats|no plain-sats|not enough (?:signet )?sats/i.test(m)) return 'Not enough BTC at your Bitcoin address for this and its network fee.';
@@ -68,7 +68,7 @@ export function errText(e) {
   if (/\bHTTP 5\d\d\b/.test(m)) return 'The service is busy. Try again in a moment.';
   if (e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || /^the quota has been exceeded\.?$|^failed to execute 'setItem' on 'storage'/i.test(m)) return 'Could not save this in your browser. Its storage for this site is full. Free up space on this device or clear old site data, then try again.';
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
-  if (/rate.?limit|too many requests|\b429\b|exceeded.*(?:request|quota)|upgrade.*(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
+  if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
   if (/timed? ?out|timeout/i.test(m)) return 'The network did not answer. Try again in a moment.';
   const t = m.replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay');
   if (t.length <= 240) return t;

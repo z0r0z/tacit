@@ -1218,7 +1218,7 @@ Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); render
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
   S.ready = true;
-  if (params.get('amount') && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64 && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
   paintAll();
 });
 // the minute's reads, painted once when they are all in

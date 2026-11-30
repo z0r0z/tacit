@@ -146,4 +146,25 @@ globalThis.fetch = realFetch;
   assert.deepEqual(A.activityCount(), { total: 2, live: 1 }, 'a bridge under way counts as live');
 }
 
+// ── the words a row keeps are short: a relay's text can be megabytes ──
+{
+  mem.clear();
+  const T = A.makeJournal({ pub: () => 'PUB' });
+  const huge = 'x'.repeat(5_000_000);
+  const row = T.put('job:big', { kind: 'job', label: huge, status: 'failed', err: huge });
+  assert.equal(row.err.length, A.ACT_TEXT_MAX + 1, 'a job error of five megabytes is cut');
+  assert.equal(row.label.length, A.ACT_TEXT_MAX + 1, 'and so is a label');
+  assert.ok(String(mem.get(A.ACT_KEY)).length < 5000, `what is kept in storage is small (${String(mem.get(A.ACT_KEY)).length} bytes)`);
+  // a row that is already there takes a later error cut too, and other fields are left as they are
+  T.put('job:big', { kind: 'job', status: 'failed', err: 'y'.repeat(1_000_000), hash: '0xabc', warn: 'w'.repeat(700) });
+  const again = T.get('job:big');
+  assert.equal(again.err.length, A.ACT_TEXT_MAX + 1); assert.equal(again.warn.length, A.ACT_TEXT_MAX + 1); assert.equal(again.hash, '0xabc');
+  // what is real is untouched, and the patch the caller holds is not changed under it
+  const real = { kind: 'job', label: 'Swap 100 TAC for tETH privately', status: 'failed', err: 'relay 400: fee below the current floor, try again in a moment.' };
+  assert.equal(A.shortText(real), real, 'a short text is the same object');
+  const longPatch = { err: 'z'.repeat(2000), n: 1 };
+  assert.equal(A.shortText(longPatch).err.length, A.ACT_TEXT_MAX + 1); assert.equal(longPatch.err.length, 2000, 'the caller\'s object is not changed');
+  assert.equal(A.shortText({ err: null, label: 5 }).err, null, 'non-text values pass through');
+}
+
 console.log('activity: all checks passed');

@@ -171,6 +171,8 @@ export function makeConfidentialNames({ call, send = null, secp, keccak256 }) {
 
   function normalizeName(name) {
     const n = String(name == null ? '' : name).toLowerCase();
+    // no name is longer than a DNS name (253): a longer one is refused before it is hashed or asked of the chain label by label (a link can carry a megabyte of them)
+    if (n.length > 255) throw new NameError('bad-name', 'That name is too long.');
     if (!/^[a-z0-9.-]+$/.test(n)) throw new NameError('bad-name', 'Names may use only letters a–z, digits, hyphens and dots.');
     if (n.split('.').some((l) => l === '')) throw new NameError('bad-name', 'That name has an empty label (a leading, trailing or doubled dot).');
     return n;

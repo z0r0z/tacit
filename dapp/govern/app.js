@@ -20,7 +20,7 @@ import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
 const TACIT_URL = '/tacit.js?cb=9a3724a4';
-const CHAIN_URL = '/govern/chain.js?cb=ea47d07c';
+const CHAIN_URL = '/govern/chain.js?cb=79012807';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
@@ -495,7 +495,7 @@ function newView() {
 // points at is what gets signed (the wallet's prompt shows that address). A name the holder used is remembered here to show beside the address.
 const nameOf = (v) => (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(wei|gwei|eth)$/i.test(v || '') ? String(v).toLowerCase() : '');
 let namesApi = null;
-const getNames = () => (namesApi ||= import('/confidential-names.js?cb=b0ce51f3').then((m) => m.makeConfidentialNames({ call: m.makeMainnetCall(), secp, keccak256: keccak_256 })));
+const getNames = () => (namesApi ||= import('/confidential-names.js?cb=5a3ba07b').then((m) => m.makeConfidentialNames({ call: m.makeMainnetCall(), secp, keccak256: keccak_256 })));
 async function addressOfName(name) {
   let r;
   try { r = await (await getNames()).resolveAddress(name); }

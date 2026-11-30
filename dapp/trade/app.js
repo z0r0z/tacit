@@ -1590,7 +1590,7 @@ Promise.allSettled(loads).then((rs) => {
   S.ready = true; retrySoon();
   openBitcoinHash(params.get('btc'));
   if (W.account) ensureTrades();
-  if (params.get('amount')) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); } else keepInHash();
   paintAll();
 });
 // #btc=buy, #btc=sell or #btc=list (a link from another page) opens the Bitcoin market on that side
@@ -1605,7 +1605,7 @@ addEventListener('hashchange', () => {
   if (!params.has('side') && !params.has('amount')) return;
   const side = params.has('side') ? (params.get('side') === 'sell' ? 'sell' : 'buy') : S.side;
   if (side !== S.side) $(`#side-seg [data-side="${side}"]`).click();
-  const amount = params.get('amount');
+  const amount = (params.get('amount') || '').length <= 64 ? params.get('amount') : null;      // a link's amount is a short decimal
   if (amount != null && amount !== S.amt) { S.amt = amount; $('#amt').value = amount; S.pin = null; renderPin(); requote(); }
 });
 let polls = 0, polledAt = now();
