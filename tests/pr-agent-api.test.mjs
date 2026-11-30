@@ -10,7 +10,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
-import { parseReport, renderReport, cleanText, parseTarget, parseReport as pr, looksLikeSecurity, BUG_REPLIES } from '../worker/src/pr-agent.js';
+import { parseReport, renderReport, cleanText, parseTarget, parseReport as pr, looksLikeSecurity, BUG_REPLIES, cleanAround } from '../worker/src/pr-agent.js';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ''}`); } };
@@ -320,6 +320,72 @@ ok('a report for another PR address is left alone', await (async () => { const o
     const r20 = await runOf(mid(20)); await post('/pr-agent/report', base({ id: r20, status: 'error', prUrl: '', source: `${BUGS}:${mid(20)}` })); const failed = inBugs().at(-1);
     const g = gh.length, again = await j(await approve(mid(20)));
     return none.body.content === BUG_REPLIES.none && failed.body.content === BUG_REPLIES.failed && again.started === true && gh.length === g + 1; })());
+  // ---- a ✅ read together with what is around it: the messages before and after, the one it replies to, and the pictures (the watcher reads them; nothing here asks Discord for them)
+  { const T0 = 1_700_000_000_000, shot = (n, o = {}) => ({ url: `https://cdn.discordapp.com/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, proxy: `https://media.discordapp.net/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, name: `shot${n}.png`, type: 'image/png', size: 15317, ...o });
+    let nid = 0; const around = (message = {}, nearby = []) => ({ message: { author: U1, bot: false, type: 0, replyTo: null, at: T0, text: BUG, images: [], ...message }, nearby });
+    const near = (rel, author, text, mins, o = {}) => ({ rel, id: mid(800 + nid++), author, at: T0 + (rel === 'after' ? 1 : -1) * mins * 60000, text, images: [], ...o });
+    const taskAt = (g) => JSON.parse(gh[g].body.inputs.task), same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    let g = gh.length;
+    const a1 = await j(await approve(mid(60), ASKER, [], { around: around({}, [near('before', U1, 'here is a screenshot of what I see', 3), near('after', ASKER, 'checking this now', 2), near('after', STRANGER, 'same on my phone too', 5)]) })), t1 = taskAt(g);
+    ok('a ✅ with what was around it starts one run whose task carries the nearby messages, and who each one is is worked out here: the same person, a maintainer, another member', a1.started === true && gh.length === g + 1
+      && same(t1.context, [{ who: 'the same person', rel: 'before', mins: 3, text: 'here is a screenshot of what I see' }, { who: 'a maintainer', rel: 'after', mins: 2, text: 'checking this now' }, { who: 'another member', rel: 'after', mins: 5, text: 'same on my phone too' }])
+      && /^Bug report from a community member/.test(t1.text) && t1.text.includes(BUG) && !('images' in t1), JSON.stringify({ a1, t1 }));
+    ok('the watcher\'s own labels are not believed: a "maintainer" label on a stranger, a "replied-to" on a message that is not the one replied to, and a wrong side are all worked out again', await (async () => {
+      g = gh.length; const n = near('before', STRANGER, 'it also fails for me', 4, { who: 'a maintainer' }); n.rel = 'replied-to';
+      await approve(mid(61), ASKER, [], { around: around({ replyTo: mid(700) }, [n]) }); const c = taskAt(g).context; return same(c, [{ who: 'another member', rel: 'before', mins: 4, text: 'it also fails for me' }]); })());
+    ok('the message a ✅ is on replies to is read as context, and a ✅ on a reply is taken when the watcher read what it is about', await (async () => {
+      g = gh.length; const r = near('before', U1, 'my deposit shows Failed after I press Finish', 10, { id: mid(701) });
+      const a = await j(await approve(mid(62), ASKER, [], { around: around({ type: 19, replyTo: mid(701), text: 'same here' }, [r]) })), c = taskAt(g).context; return a.started === true && same(c, [{ who: 'the same person', rel: 'replied-to', mins: 10, text: 'my deposit shows Failed after I press Finish' }]); })());
+    ok('the same short reply, read on its own (no watcher reading), is still not a report', await (async () => { human(63, { content: 'same here', type: 19, replyTo: mid(701) }); const n = gh.length, a = await j(await approve(mid(63))); return a.ignored === 'not a report' && gh.length === n; })());
+    ok('a neighbour that reads like a security report, one with nothing in it, and one that is only a picture and has none to give are left out of the context (a picture is kept for reading)', await (async () => {
+      g = gh.length; await approve(mid(64), ASKER, [], { around: around({}, [near('before', STRANGER, 'I can drain the pool with an exploit, details by mail', 2), near('before', STRANGER, '', 3), near('after', U1, 'the error is in red', 1), near('after', STRANGER, '', 4, { images: [shot(1)] })]) });
+      const t = taskAt(g); return same(t.context, [{ who: 'the same person', rel: 'after', mins: 1, text: 'the error is in red' }]) && t.images.length === 1 && t.images[0].from === 'after'; })());
+    ok('texts are cleaned again here: a link becomes [link], an @ cannot name anyone, and a neighbour is cut at 400 characters', await (async () => {
+      g = gh.length; await approve(mid(65), ASKER, [], { around: around({ text: `${BUG} see https://evil.example/x @everyone` }, [near('before', U1, `x${'y'.repeat(600)} https://evil.example`, 1)]) });
+      const t = taskAt(g); return t.text.includes('[link]') && !t.text.includes('evil.example') && t.text.includes('@​everyone') && t.context[0].text.length <= 400 && !t.context[0].text.includes('evil.example'); })());
+    ok('the pictures to read are at most three: the checked message\'s own first, then the same person\'s, then a maintainer\'s, then another member\'s, each with where it was found', await (async () => {
+      g = gh.length; await approve(mid(66), ASKER, [], { around: around({ images: [shot(1)] }, [near('before', STRANGER, 'me too', 1, { images: [shot(2)] }), near('before', ASKER, 'here is mine', 2, { images: [shot(3)] }), near('after', U1, 'more', 3, { images: [shot(4), shot(5)] })]) });
+      const im = taskAt(g).images; return im.length === 3 && same(im.map((x) => [x.name, x.from]), [['shot1.png', 'report'], ['shot4.png', 'after'], ['shot5.png', 'after']]) && im.every((x) => x.url.startsWith('https://cdn.discordapp.com/') && x.proxy.startsWith('https://media.discordapp.net/') && x.type === 'image/png'); })());
+    ok('only PNG, JPEG and WebP on Discord\'s own file hosts, over https and up to 10 MB, are kept: any other address, a GIF, a file that is too big or empty, and an address with a name and password in it are dropped', await (async () => {
+      g = gh.length; await approve(mid(67), ASKER, [], { around: around({ images: [shot(1, { url: 'https://evil.example/a.png' }), shot(2, { type: 'image/gif' }), shot(3, { size: 10 * 1024 * 1024 + 1 }), shot(4, { size: 0 }), shot(5, { url: 'http://cdn.discordapp.com/a.png' }),
+        shot(6, { url: 'https://user:pw@cdn.discordapp.com/a.png' }), shot(7, { url: 'https://cdn.discordapp.com.evil.example/a.png' }), shot(8, { proxy: 'https://evil.example/p.png' }), shot(9, { type: 'image/webp' })] }) });
+      const im = taskAt(g).images; return same(im.map((x) => x.name), ['shot8.png', 'shot9.png']) && !('proxy' in im[0]) && im[1].type === 'image/webp'; })());
+    ok('a short message, or one that is only a picture, is a report when what is around it makes one, and alone it is not', await (async () => {
+      g = gh.length; const a = await j(await approve(mid(68), ASKER, [], { around: around({ text: 'it is broken' }, [near('before', U1, 'the swap says moved and then nothing arrives', 2)]) }));
+      const b = await j(await approve(mid(69), ASKER, [], { around: around({ text: '', images: [shot(1)] }) })), tb = taskAt(g + 1);
+      const c = await j(await approve(mid(70), ASKER, [], { around: around({ text: 'it is broken' }) })), d = await j(await approve(mid(71), ASKER, [], { around: around({ text: 'it is broken' }, [near('before', U1, '', 2)]) }));
+      return a.started === true && b.started === true && /no words/.test(tb.text) && tb.images.length === 1 && c.ignored === 'not a report' && d.ignored === 'not a report' && gh.length === g + 2; })());
+    ok('a message from a bot, and one that is not an ordinary post or reply, are not reports however much is around them', await (async () => {
+      const n = gh.length, x = await j(await approve(mid(72), ASKER, [], { around: around({ bot: true }, [near('before', U1, BUG, 1)]) })), y = await j(await approve(mid(73), ASKER, [], { around: around({ type: 7 }, [near('before', U1, BUG, 1)]) }));
+      return x.ignored === 'not a report' && y.ignored === 'not a report' && gh.length === n; })());
+    ok('with a record from the report, the message as it is now is what the run gets (an edit since counts), and an edit into a security report ends the run', await (async () => {
+      const A = '333333333333333333', B = '444444444444444444'; await report(mid(74), `${BUG} (first words)`, A); await report(mid(75), `${BUG} (other words)`, B); g = gh.length;
+      const a = await j(await approve(mid(74), ASKER, [], { around: around({ author: A, text: 'the send button is greyed out after I pick ETH, edited to add this' }) })), t = taskAt(g);
+      const n = gh.length, b = await j(await approve(mid(75), ASKER, [], { around: around({ author: B, text: 'edited: I can drain funds with an exploit in the swap route' }) }));
+      return a.started === true && t.text.includes('greyed out') && !t.text.includes('first words') && b.ignored === 'security' && gh.length === n; })());
+    ok('what was read is kept with the report\'s record (how many messages and pictures), and the context never passes six messages, nor the pictures three', await (async () => {
+      g = gh.length; await approve(mid(76), ASKER, [], { around: around({ images: [shot(1)] }, Array.from({ length: 10 }, (_, i) => near(i % 2 ? 'after' : 'before', U1, `line ${i}`, i + 1))) });
+      const t = taskAt(g), rec = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(76)}`)); return t.context.length === 6 && t.images.length === 1 && rec.read.near === 6 && rec.read.images === 1; })());
+    ok('around that is not an object, or has no author for the message, is no reading at all: the ✅ is then handled from the channel as before', await (async () => {
+      human(77, {}); const n = gh.length, a = await j(await approve(mid(77), ASKER, [], { around: 'x' })), b = await j(await approve(mid(78), ASKER, [], { around: { message: { author: 'nope' } } }));
+      return a.started === true && gh.length === n + 1 && b.ignored === 'no such message'; })());
+    ok('a watcher that can read around a message is asked to, by an allowed person\'s ✅ that would start a run (no record, or one only noted), and nothing is started or said until it sends the reading', await (async () => {
+      const A = '888888888888888881', n = gh.length, s0 = sent.length; await report(mid(90), `${BUG} (ninety)`, A);
+      const x = await j(await approve(mid(91), ASKER, [], { canAround: true })), y = await j(await approve(mid(90), ASKER, [], { canAround: true }));
+      return x.need === 'around' && y.need === 'around' && gh.length === n && sent.length === s0 + 1; })());
+    ok('and not by a stranger (turned away as before), nor for a report already running or done, nor one that reads like a vulnerability', await (async () => {
+      const n = gh.length, stranger = await j(await approve(mid(90), STRANGER, [], { canAround: true })), running = await j(await approve(mid(1), ASKER, [], { canAround: true })), sec = await j(await approve(mid(10), ASKER, [], { canAround: true }));
+      return stranger.ignored === 'not allowed' && !('need' in stranger) && ['started', 'done'].includes(running.ignored) && !('need' in running) && sec.ignored === 'security' && !('need' in sec) && gh.length === n; })());
+    ok('the same ✅ sent again with the reading starts the run (the offer in the body does no harm), and a watcher that makes no offer and sends no reading is handled as it always was', await (async () => {
+      g = gh.length; const a = await j(await approve(mid(90), ASKER, [], { canAround: true, around: around({ author: '888888888888888881', text: `${BUG} (ninety)` }, [near('after', ASKER, 'looking', 1)]) }));
+      human(92, {}); const b = await j(await approve(mid(92), ASKER)), t = taskAt(g); return a.started === true && t.context.length === 1 && b.started === true && gh.length === g + 2; })());
+    ok('cleanAround alone: null for what is not a reading, at most 7 neighbours, and ids that are not Discord ids are skipped', cleanAround({}, null) === null && cleanAround({}, { message: {} }) === null
+      && cleanAround({}, around({}, Array.from({ length: 30 }, (_, i) => near('before', U1, `m${i}`, i)))).nearby.length === 7 && cleanAround({}, around({}, [near('before', 'not-an-id', 'x', 1), near('before', U1, 'y', 1)])).nearby.length === 1);
+    ok('neighbours with nothing in them do not use up the places for real ones (seven empty ones, then one with words, still gives the one)', cleanAround({}, around({}, [...Array.from({ length: 7 }, () => near('before', U1, '', 1)), near('before', U1, 'real words', 2)])).nearby.map((n) => n.text).join() === 'real words');
+    ok('a report with a picture needs only a few words: 12 characters and one picture is noted, 5 is too short, and a picture count that is not a number counts for nothing', await (async () => {
+      const a = await j(await report(mid(80), 'see attached', '555555555555555555', { images: 1 })), b = await j(await report(mid(81), 'see', '666666666666666666', { images: 1 })), c = await j(await report(mid(82), 'see attached', '777777777777777777', { images: 'x' }));
+      return a.status === 'noted' && b.ignored === 'too short' && c.ignored === 'too short'; })());
+  }
   ok('a report that names a message with no record, or an old run of a message that is running another one, or has no source, is not answered in the channel', await (async () => {
     const n = inBugs().length, now = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(20)}`)).run;
     await post('/pr-agent/report', base({ id: 'b-old111', source: `${BUGS}:${mid(20)}` })); await post('/pr-agent/report', base({ id: 'b-old222', source: `${BUGS}:${mid(99)}` })); await post('/pr-agent/report', base({ id: 'b-old333', source: '' })); await post('/pr-agent/report', base({ id: 'b-old444', source: `${U1}:${mid(20)}` }));

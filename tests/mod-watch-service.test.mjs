@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeWatcher, cutSnippet, tallyLine, startTallyLog } from '../discord-watch/watcher.mjs';
 import { makeJudge, parseVerdict, makeLimiter, SYSTEM_PROMPT, LABELS } from '../discord-watch/llm.mjs';
 import { loadConfig } from '../discord-watch/config.mjs';
-import { plainMessage, plainReaction, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
+import { plainMessage, plainReaction, plainImages, plainNear, readAround, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 
 let pass = 0, fail = 0;
@@ -345,7 +345,7 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
   mentions: { users: new Map([['m1', {}], ['m2', {}]]), everyone: false }, partial: false, ...o });
 { const p = plainMessage(fakeMsg(), false);
   ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', parentChannelId: null, content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
-    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false, replyToId: null }), p);
+    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false, replyToId: null, images: 0 }), p);
   const bare = plainMessage(fakeMsg({ member: null, mentions: undefined, channel: undefined, webhookId: '5', author: { id: 'w', username: 'hook', bot: true }, system: true }), true);
   ok('a message with no member (a webhook, an author who left) has no roles, permissions "0" and no join time, and the flags carry over', bare.memberRoleIds.length === 0 && bare.memberPermissions === '0' && bare.joinedTimestamp === null && bare.channelName === '' && bare.mentionUserIds.length === 0 && bare.webhookId === '5' && bare.authorBot === true && bare.system === true && bare.edited === true, bare); }
 { ok('an edit that leaves the text as it was, or that is not in a server, is nothing to look at', (await readEdit(fakeMsg(), fakeMsg())) === null && (await readEdit(null, fakeMsg({ guildId: null }))) === null);
@@ -357,6 +357,29 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
   ok('a message read again over REST carries no member: the member is fetched first (one call, by the author\'s id), so a moderator\'s edit still shows their role and permissions', fetched.join() === 'u' && e2?.memberRoleIds.join() === 'mod' && e2.memberPermissions === '8192' && e2.joinedTimestamp === 99, { fetched, e2 });
   const lost = fakeMsg({ content: 'now', member: null, guild: { members: { fetch: async () => { throw new Error('Unknown Member'); } } } });
   ok('and when that member cannot be fetched the edit is not looked at (never treated as a new member with no roles)', (await readEdit(null, lost)) === null); }
+
+// ---- pictures and neighbours read for the bugs flow (adapter.mjs): what a screenshot may be, and the messages around a ✅
+{ const att = (o = {}) => ({ contentType: 'image/png', size: 15317, url: 'https://cdn.discordapp.com/attachments/1/2/image.png?ex=1&is=2&hm=3', proxyURL: 'https://media.discordapp.net/attachments/1/2/image.png?ex=1&is=2&hm=3', name: 'image.png', width: 348, height: 123, ...o });
+  const withFiles = (...list) => fakeMsg({ attachments: new Map(list.map((a, i) => [String(i), a])) });
+  ok('a PNG, JPEG or WebP on Discord\'s own hosts is a picture, with its signed address, the proxy address, a plain name, the size and the dimensions', JSON.stringify(plainImages(withFiles(att()))) === JSON.stringify([{ url: att().url, proxy: att().proxyURL, name: 'image.png', type: 'image/png', size: 15317, w: 348, h: 123 }])
+    && plainImages(withFiles(att({ contentType: 'image/jpeg' }), att({ contentType: 'IMAGE/WEBP; charset=binary' }))).map((x) => x.type).join() === 'image/jpeg,image/webp');
+  ok('anything else is not: a GIF, a video, a text file, no type, another host or scheme, a name and password in the address, 0 bytes or over 10 MB', plainImages(withFiles(att({ contentType: 'image/gif' }), att({ contentType: 'video/mp4' }), att({ contentType: 'text/plain' }), att({ contentType: null }), att({ url: 'https://evil.example/a.png' }),
+    att({ url: 'http://cdn.discordapp.com/a.png' }), att({ url: 'https://u:p@cdn.discordapp.com/a.png' }), att({ url: 'https://cdn.discordapp.com.evil.example/a.png' }), att({ size: 0 }), att({ size: 10 * 1024 * 1024 + 1 }), att({ url: 'not a url' }))).length === 0);
+  ok('a proxy address that is not Discord\'s is left out, a name is made plain (nothing but letters, digits, dot, dash, underscore and space, at most 60) and an empty one is "image"', (() => { const x = plainImages(withFiles(att({ proxyURL: 'https://evil.example/p.png', name: '../<b>x</b>.png' })))[0]; return x.proxy === '' && x.name === '..bxb.png'; })()
+    && plainImages(withFiles(att({ name: '' })))[0].name === 'image' && plainImages(withFiles(att({ name: 'a'.repeat(100) })))[0].name.length === 60);
+  ok('only four are kept, and a message with no attachments, or none that count, has none', plainImages(withFiles(...Array.from({ length: 9 }, () => att()))).length === 4 && plainImages(fakeMsg()).length === 0 && plainImages(null).length === 0 && plainMessage(withFiles(att(), att()), false).images === 2);
+  const near = plainNear(fakeMsg({ id: '55', createdTimestamp: 1700000000000, type: 19, reference: { messageId: '44' }, attachments: new Map([['0', att()]]) }));
+  ok('a neighbour is read as its id, author, whether a bot or system, its type, text, time, what it replies to and its pictures', near.id === '55' && near.authorId === 'u' && near.authorBot === false && near.system === false && near.type === 19 && near.content === 'hi' && near.at === 1700000000000 && near.replyToId === '44' && near.images.length === 1
+    && plainNear(fakeMsg({ webhookId: '9' })).authorBot === true && plainNear(fakeMsg({ author: { id: 'b', bot: true } })).authorBot === true && plainNear(fakeMsg({ reference: null })).replyToId === null);
+  const mk = (id, o = {}) => fakeMsg({ id, createdTimestamp: 1700000000000 + Number(id), ...o });
+  const store = new Map([['50', mk('50', { reference: { messageId: '40' } })], ['40', mk('40')], ['49', mk('49')], ['48', mk('48')], ['51', mk('51')]]); const asked = [];
+  const channel = { messages: { fetch: async (q) => { asked.push(q); if (typeof q === 'string') { if (!store.has(q)) throw new Error('Unknown Message'); return store.get(q); }
+    const ids = [...store.keys()].map(Number).filter((n) => (q.before ? n < Number(q.before) : n > Number(q.after))); return new Map(ids.slice(0, q.limit).map((n) => [String(n), store.get(String(n))])); } } };
+  const got = await readAround(channel, '50');
+  ok('readAround reads the message, up to five before it and five after it, and the one it replies to', got.message.id === '50' && got.before.map((x) => x.id).sort().join() === '40,48,49' && got.after.map((x) => x.id).join() === '51' && got.replied.id === '40'
+    && asked.some((q) => q.before === '50' && q.limit === 5) && asked.some((q) => q.after === '50' && q.limit === 5));
+  ok('and it is nothing when the checked message cannot be read, and a neighbour that cannot be read is only missing', (await readAround(channel, '999')) === null && await (async () => { const bad = { messages: { fetch: async (q) => { if (typeof q === 'string') return store.get(q === '50' ? '49' : q); throw new Error('boom'); } } }; const r = await readAround(bad, '50'); return r.message.id === '49' && r.before.length === 0 && r.after.length === 0 && r.replied === null; })()); }
+
 { ok('explainClose names the real cause: the Message Content intent (by close code, or by the words discord.js 14 throws without one), the token, other refused settings', explainClose(null, 4014) === FATAL[4014] && explainClose(new Error('Used disallowed intents')) === FATAL[4014] && explainClose({ code: 'DisallowedIntents' }) === FATAL[4014]
     && explainClose(new Error('Authentication failed')) === FATAL[4004] && explainClose(new Error('An invalid token was provided.')) === FATAL[4004] && explainClose(null, 4004) === FATAL[4004] && explainClose(new Error('Used invalid intents')) === FATAL[4013] && /Message Content intent/.test(FATAL[4014]));
   ok('anything else is "could not connect" with the kind of error only, never its text', explainClose(Object.assign(new Error('secret-looking text'), { code: 'ECONNRESET' })) === 'could not connect (ECONNRESET)' && !/secret/.test(explainClose(new Error('secret-looking text')))); }
@@ -489,6 +512,58 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('with no bugs channel set a ✅ is never handed over either', requests.length === 0);
   reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 200, body: { ok: true }, delay: 150 }); let done = false; w.bug(bug()).then(() => { done = true; }); await sleep(20); const early = done; await w.drain(); await sleep(0);
   ok('drain waits for a report that is on its way (the service waits for it when it is stopped)', !early && done && requests.length === 1, { early, done }); }
+// ---- a ✅ with what is around it: the API asks for the reading once it knows who added the ✅, and the watcher reads the channel then (and only then)
+{ const BUGS = '600000000000000001', MSG = '600000000000000777', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.', T = 1_700_000_000_000;
+  const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
+  const near = (id, o = {}) => ({ id: String(id), authorId: 'u2', authorBot: false, system: false, type: 0, content: `text ${id}`, at: T, replyToId: null, images: [], ...o });
+  const shot = (n, o = {}) => ({ url: `https://cdn.discordapp.com/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, proxy: `https://media.discordapp.net/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, name: `shot${n}.png`, type: 'image/png', size: 15317, w: 348, h: 123, ...o });
+  const checked = (o = {}) => near(MSG, { authorId: 'u1', content: TEXT, ...o });
+  let calls = []; const provider = (got) => async (c, m) => { calls.push([c, m]); if (got instanceof Error) throw got; return typeof got === 'function' ? got() : got; };
+  const needAround = () => { let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 200, body: { ok: true, started: true } }); };
+  const run = async (got, over = {}, e = react()) => { reset(); calls = []; needAround(); const w = watcher({ bugsChannelId: BUGS, ...over }, judge); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS, ...over }, fetchImpl: fetch, judge, now: () => clock, log: (l) => { logs.push(l); }, sleep: async () => {}, around: provider(got) }); void w; const r = await ww.approve(e); return { r, second: requests[1]?.body, first: requests[0]?.body }; };
+
+  { const { r, first, second } = await run({ message: checked(), before: [], after: [], replied: null });
+    ok('with a reader the ✅ goes over first with the offer to read around it, and when the API asks the channel is read and the same ✅ goes over again with the reading (and without the offer)', r.sent === true && requests.length === 2 && first.canAround === true && !('around' in first)
+      && second.around && !('canAround' in second) && second.message === MSG && second.user.id === MOD && second.around.message.text === TEXT && second.around.message.author === 'u1' && calls.length === 1 && calls[0][0] === BUGS && calls[0][1] === MSG, JSON.stringify({ first, second }).slice(0, 300)); }
+  { reset(); calls = []; const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) }); await ww.approve(react());
+    ok('when the API turns the ✅ away (someone who may not ask) nothing is read: one request, and the channel is never touched', requests.length === 1 && calls.length === 0 && requests[0].body.canAround === true); }
+  { reset(); calls = []; const ww = watcher({ bugsChannelId: BUGS }); await ww.approve(react());
+    ok('a watcher with no reader makes no offer: its ✅ is the same as before', requests.length === 1 && !('canAround' in requests[0].body) && !('around' in requests[0].body)); }
+  { const a = await run(new Error('boom')), b = await run(null), c = await run(() => new Promise(() => {}), { aroundTimeoutMs: 30 });
+    ok('a reading that fails, finds nothing, or does not come in time never stops the ✅: it goes over again without it', [a, b, c].every((x) => x.r.sent === true && x.second && !('around' in x.second)) && requests.length === 2); }
+  { const before = [near(1, { content: 'a', at: T - 5 * 60000 }), near(2, { content: 'b', at: T - 4 * 60000 }), near(3, { content: 'c', at: T - 3 * 60000 }), near(4, { content: 'd', at: T - 2 * 60000 }), near(5, { content: 'e', at: T - 1 * 60000 })];
+    const after = [near(8, { content: 'h', at: T + 3 * 60000 }), near(6, { content: 'f', at: T + 1 * 60000 }), near(9, { content: 'i', at: T + 4 * 60000 }), near(7, { content: 'g', at: T + 2 * 60000 })];
+    const { second } = await run({ message: checked({ at: T }), before: [...before].reverse(), after, replied: null }), n = second.around.nearby;
+    ok('the nearest three before and three after are kept, oldest first, each with its side, id, author and time', n.map((x) => `${x.rel}:${x.text}`).join() === 'before:c,before:d,before:e,after:f,after:g,after:h' && n[0].id === '3' && n[0].author === 'u2' && n[0].at === T - 3 * 60000); }
+  { const { second } = await run({ message: checked({ at: T }), before: [near('10', { content: 'b10', at: T - 2 * 60000 }), near('11', { content: 'b11', at: T - 60000 }), near('9', { content: 'b9', at: T - 3 * 60000 })], after: [near('100', { content: 'a100', at: T + 120000 }), near('99', { content: 'a99', at: T + 60000 })], replied: null });
+    ok('messages are put in order by their ids read as numbers, not as text (9 comes before 10, and 99 before 100)', second.around.nearby.map((x) => x.text).join() === 'b9,b10,b11,a99,a100'); }
+  { const got = { message: checked({ at: T }), before: [near(1, { authorBot: true }), near(2, { system: true }), near(3, { type: 7 }), near(4, { content: '   ' }), near(5, { content: 'too old', at: T - 3 * 3600000 }), near(6, { content: ASK }), near(7, { content: 'fine and close', at: T - 60000 })],
+      after: [near(8, { content: 'too far', at: T + 3 * 3600000 }), near(9, { content: 'a reply', type: 19, at: T + 60000 }), near(10, { content: '', images: [shot(1)], at: T + 120000 })], replied: null };
+    const { second } = await run(got), n = second.around.nearby;
+    ok('a neighbour is left out when it is from a bot, a system message, not an ordinary post or reply, empty, more than two hours away, or one the rules would flag (a scam is not handed on as context); a reply and a picture alone are kept', n.map((x) => x.text).join('|') === 'fine and close|a reply|' && n[2].images.length === 1, n.map((x) => x.text)); }
+  { const phrase = BIP39_WORDS.slice(300, 312).join(' '), key = 'ab'.repeat(32);
+    const { second } = await run({ message: checked({ content: `${TEXT} my phrase is ${phrase}` }), before: [near(1, { content: `I see it too, my key is ${key} and ${phrase}`, at: T - 60000 })], after: [], replied: null }), all = JSON.stringify(second);
+    ok('a recovery phrase or a key in the checked message or in a neighbour is masked before anything leaves the watcher', !BIP39_WORDS.slice(300, 312).some((x) => all.includes(` ${x} `)) && !all.includes(key) && /recovery phrase words/.test(all), all.slice(0, 400)); }
+  { const { second } = await run({ message: checked({ content: 'x'.repeat(3000), images: [shot(1), shot(2), shot(3), shot(4)] }), before: [near(1, { content: 'y'.repeat(900), at: T - 60000 })], after: [], replied: null });
+    ok('the checked message is cut at 1500 characters and a neighbour at 400, and a message carries at most three pictures, each as its signed address, proxy address, name, type, size and dimensions', second.around.message.text.length === 1500 && second.around.nearby[0].text.length === 400 && second.around.message.images.length === 3
+      && JSON.stringify(second.around.message.images[0]) === JSON.stringify(shot(1))); }
+  { const got = { message: checked({ replyToId: '600000000000000555', type: 19 }), before: [], after: [], replied: near('600000000000000555', { content: 'the report this answers', at: T - 5 * 3600000 }) };
+    const { second } = await run(got), n = second.around.nearby;
+    ok('the message a ✅ is on replies to is kept as context however long ago it was (marked replied-to), and the checked message says what it replies to', n.length === 1 && n[0].rel === 'replied-to' && n[0].text === 'the report this answers' && second.around.message.replyTo === '600000000000000555' && second.around.message.type === 19);
+    const dup = await run({ message: checked({ replyToId: '5' }), before: [near('5', { content: 'once', at: T - 1000 })], after: [], replied: near('5', { content: 'once', at: T - 1000 }) });
+    ok('and it is not listed twice when it is also one of the messages just before', dup.second.around.nearby.length === 1 && dup.second.around.nearby[0].rel === 'before'); }
+  { const { r } = await run({ message: checked({ images: [shot(1)] }), before: [near(1, { content: 'secret words here', images: [shot(2)], at: T - 1000 })], after: [], replied: null }), line = logs.find((l) => l.startsWith('bug go-ahead'));
+    ok('the log line has the ids and the counts of what was read, and not a word of any message or a picture address', r.sent === true && /bug go-ahead message=600000000000000777 by=500000000000000001 near=1 images=2 sent/.test(line) && !/secret|send button|cdn\./.test(logs.join(' ')), line); }
+  { reset(); calls = []; let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 500, body: {} }); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) });
+    const r = await ww.approve(react());
+    ok('a second request the API fails is tried once more like any other, then logged as failed with its status, never thrown', r.sent === false && logs.some((l) => /bug go-ahead .* FAILED status=500/.test(l)) && requests.length === 3, { requests: requests.length, logs }); }
+  { reset(); calls = []; reply = () => ({ status: 200, body: { ok: true, need: 'around' } }); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) }); await ww.approve(react({ emoji: '👍' })); await ww.approve(react({ channelId: 'c1' }));
+    ok('only a ✅ in the bugs channel is ever offered or read: another reaction or channel makes no request and reads nothing', requests.length === 0 && calls.length === 0); }
+  // a report with a picture needs only a few words
+  { reset(); const w = watcher({ bugsChannelId: BUGS }), p = (o) => msg({ channelId: BUGS, channelName: 'bugs', ...o });
+    const a = await w.bug(p({ content: 'see attached', images: 1 })), body = requests[0]?.body, b = await w.bug(p({ content: 'see', images: 1 })), c = await w.bug(p({ content: 'see attached' })), d = await w.bug(p({ content: 'see attached', images: 99 })), e = await w.bug(p({ content: 'see attached', images: 'x' }));
+    ok('a report with a picture is handed over from 8 characters (and says how many pictures, at most 10); below that, or with no picture and under 30, it is not; a count that is not a number counts for nothing', a.sent === true && body.images === 1 && b.skipped === 'too short' && c.skipped === 'too short' && d.sent === true && requests[1].body.images === 10 && e.skipped === 'too short' && !('images' in (requests[2]?.body || {})), { a, b, c, d, e }); }
+}
 { const BUGS = '600000000000000001', c = (extra) => loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, ...extra });
   ok('WATCH_BUGS_CHANNEL_ID is read as an id; unset it is empty; something that is not an id is named as a problem and ignored', c({ WATCH_BUGS_CHANNEL_ID: BUGS }).config.bugsChannelId === BUGS && c({}).config.bugsChannelId === '' && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).problems.some((p) => /WATCH_BUGS_CHANNEL_ID must be a Discord id/.test(p)) && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).config.bugsChannelId === '');
   const m = { id: '1', guildId: G, channelId: 'c', author: { id: 'u', username: 'n' }, content: 'x', reference: { messageId: '55' }, member: null, mentions: {} };

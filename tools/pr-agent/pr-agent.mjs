@@ -21,6 +21,7 @@ import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from '
 import { checkPatch } from './gates.mjs';
 import { findGap, findTargets } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
+import { cleanExtras } from './extras.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -110,6 +111,7 @@ async function main() {
   else if (has('--auto-touchup')) { const files = recentFiles(Number(flag('--days', 3))); task = { id: `t-${Date.now().toString(36)}`, kind: 'touchup', files, source: { via: 'autonomous pass' } }; if (!files.length) { writeFileSync(join(out, 'result.json'), JSON.stringify({ id: task.id, kind: 'touchup', status: 'nothing', summary: 'NOTHING: no recently changed files', gates: [] }, null, 1)); say('no recently changed files'); return; } }
   else { try { task = JSON.parse(readFileSync(flag('--task', 'task.json'), 'utf8')); } catch (e) { console.error(`cannot read the task: ${e.message}`); process.exit(2); } }
   if (!task || !/^[A-Za-z0-9-]{3,40}$/.test(task.id || '') || !['request', 'finding', 'touchup', 'review', 'testgap'].includes(task.kind)) { console.error('task needs an id (3-40 letters, digits, dashes) and a kind: request, finding, touchup, review or testgap'); process.exit(2); }
+  task = cleanExtras(task);   // (what a request carries besides its text, the messages around it and its pictures, is cut down to the shape and size the prompt and the picture reader take)
   if (task.kind === 'review' && !validTarget(task.target)) { console.error('a review needs a target: { type: pr | commit | file, value }'); process.exit(2); }
   if (task.kind === 'request' && !String(task.text || '').trim()) { console.error('a request needs text'); process.exit(2); }
   if (task.kind === 'testgap' && task.gap ? !validGap(task.gap) : task.kind === 'testgap' && !has('--auto-testgap')) { console.error('a test-gap task needs a gap: { file, line, old, new } (or run it with --auto-testgap)'); process.exit(2); }

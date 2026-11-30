@@ -39,8 +39,9 @@ export function startTallyLog({ take, say, minutes, ready = () => true, every = 
   return () => cancel(id);
 }
 
-export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
-  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
+// `around(channelId, messageId)` (optional) reads a ✅'s message and its neighbours from the channel (adapter.mjs readAround); without it a ✅ goes over with nothing but the ids.
+export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), around = null }) {
+  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, aroundTimeoutMs: 6000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
   const tracker = makeTracker();
   const reportedIds = new Map();                                        // message id -> Set of reason sets sent
   const lanes = new Map();                                              // author|reasons -> { tail: the last report queued for that person, depth: how many are waiting }
@@ -96,7 +97,7 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
         const res = await fetchImpl(`${String(cfg.apiUrl).replace(/\/+$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.secret}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.apiTimeoutMs) });
         if (res.status >= 500) { if (attempt === 0) { await sleep(cfg.retryDelayMs); continue; } return { ok: false, status: res.status }; }
         let json = null; try { json = await res.json(); } catch { /* no body */ }
-        return { ok: res.ok, status: res.status, handled: typeof json?.handled === 'string' ? json.handled.replace(/[^a-z-]/gi, '').slice(0, 20) : undefined };
+        return { ok: res.ok, status: res.status, handled: typeof json?.handled === 'string' ? json.handled.replace(/[^a-z-]/gi, '').slice(0, 20) : undefined, ...(json?.need === 'around' ? { need: 'around' } : {}) };
       } catch { if (attempt === 0) { await sleep(cfg.retryDelayMs); continue; } return { ok: false, status: 0 }; }
     }
     return { ok: false, status: 0 };
@@ -192,19 +193,57 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
       if (m.authorBot || m.webhookId || m.system || m.edited || m.replyToId) return { skipped: 'not a new report' };
       if (config.botUserId && String(m.authorId) === String(config.botUserId)) return { skipped: 'own message' };
       if (isStaff(m)) return { skipped: 'staff' };
-      const text = cutSnippet(redactSecrets(m.content), 1500);
-      if (text.length < 30) return { skipped: 'too short' };
-      const r = await post({ guild: m.guildId, channel: m.channelId, message: m.id, author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown' }, text }, '/bugs/report');
+      const text = cutSnippet(redactSecrets(m.content), 1500), shots = Math.min(10, Math.max(0, Math.floor(Number(m.images)) || 0));
+      if (text.length < (shots ? 8 : 30)) return { skipped: 'too short' };   // a screenshot is most of a report: a few words beside it are enough
+      const r = await post({ guild: m.guildId, channel: m.channelId, message: m.id, author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown' }, text, ...(shots ? { images: shots } : {}) }, '/bugs/report');
       log(`bug report message=${m.id} author=${m.authorId} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
       return { sent: r.ok, status: r.status };
     } catch (e) { try { log(`bug error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   })());
+
+  // What goes along with a ✅: the checked message as it is NOW (an edit since the report counts), the few messages before and after it, and the message it replies to, so that a report spread
+  // over several messages (a screenshot first, the words after) is read whole. Every text is masked here (a recovery phrase or a key never leaves this process), and a neighbour is left out when it is
+  // from a bot, is not an ordinary message or reply, has nothing in it, is more than two hours away from the checked message, or the rules would flag it (a scam is not handed on as context).
+  const NEAR_EACH = 3, NEAR_WINDOW_MS = 2 * 3600000, NEAR_TEXT = 400, REPORT_TEXT = 1500;
+  const byId = (a, b) => (a.id.length - b.id.length) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);   // snowflakes, oldest first (no number is made of them)
+  const shapeAround = (got) => {
+    const m = got?.message; if (!m) return null;
+    const t = now();
+    const flagged = (n) => {
+      try {
+        const r = evaluate({ content: n.content, authorId: n.authorId, channelId: cfg.bugsChannelId, mentionCount: 0, hasEveryone: false },
+          { isStaff: false, joinedDays: null, now: t, recent: null, allowInvites: cfg.allowInvites, allowHosts: cfg.allowHosts, config: { newMemberDays: cfg.newMemberDays } });
+        return r.action === 'delete' || (r.action === 'flag' && !r.weakOnly);
+      } catch { return true; }   // a message the rules cannot read is not handed on
+    };
+    const usable = (n, windowed) => !!n && !n.authorBot && !n.system && (n.type === 0 || n.type === 19) && !!(String(n.content ?? '').trim() || n.images?.length)
+      && (!windowed || Math.abs((n.at || 0) - (m.at || 0)) <= NEAR_WINDOW_MS) && !flagged(n);
+    const words = (n, max) => cutSnippet(redactSecrets(n.content), max), shots = (list) => (list || []).slice(0, 3).map(({ url, proxy, name, type, size, w, h }) => ({ url, ...(proxy ? { proxy } : {}), name, type, size, w, h }));
+    const near = (rel, n) => ({ rel, id: String(n.id), author: String(n.authorId), at: n.at, text: words(n, NEAR_TEXT), images: shots(n.images) });
+    const before = (got.before || []).filter((n) => usable(n, true)).sort(byId).slice(-NEAR_EACH), after = (got.after || []).filter((n) => usable(n, true)).sort(byId).slice(0, NEAR_EACH);
+    const replied = got.replied && usable(got.replied, false) && !before.some((n) => n.id === got.replied.id) ? [got.replied] : [];
+    return { message: { author: String(m.authorId), bot: !!m.authorBot, type: m.type, replyTo: m.replyToId || null, at: m.at, text: words(m, REPORT_TEXT), images: shots(m.images) },
+      nearby: [...replied.map((n) => near('replied-to', n)), ...before.map((n) => near('before', n)), ...after.map((n) => near('after', n))] };
+  };
+  // never throws and never waits longer than aroundTimeoutMs: with nothing read the ✅ still goes over, with just its ids
+  const gatherAround = async (e) => {
+    if (typeof around !== 'function') return null;
+    let timer;
+    try {
+      const got = await Promise.race([around(String(e.channelId), String(e.messageId)), new Promise((resolve) => { timer = setTimeout(() => resolve(null), cfg.aroundTimeoutMs); timer.unref?.(); })]);
+      return shapeAround(got);
+    } catch { return null; } finally { clearTimeout(timer); }
+  };
   const approve = (e) => track((async () => {
     try {
       if (!e || e.emoji !== '✅' || !inBugs(e.guildId, e.channelId)) return { skipped: 'not for us' };
       if (config.botUserId && String(e.userId) === String(config.botUserId)) return { skipped: 'own reaction' };
-      const r = await post({ guild: e.guildId, channel: e.channelId, message: e.messageId, user: { id: String(e.userId), roles: (e.roleIds || []).map(String).slice(0, 60) } }, '/bugs/approve');
-      log(`bug go-ahead message=${e.messageId} by=${e.userId} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
+      // Two steps. The ✅ goes over first with just who added it (and the offer to read around it); the API hears only the people who may ask, and for one of them asks for the reading ({ need: 'around' }) when
+      // the ✅ would start a run. Only then are the channel's messages read, so a stranger's ✅ costs nothing but one request, however often it is added and taken away.
+      const body = { guild: e.guildId, channel: e.channelId, message: e.messageId, user: { id: String(e.userId), roles: (e.roleIds || []).map(String).slice(0, 60) } };
+      let r = await post(typeof around === 'function' ? { ...body, canAround: true } : body, '/bugs/approve'), near = null;
+      if (r.ok && r.need === 'around') { near = await gatherAround(e); r = await post({ ...body, ...(near ? { around: near } : {}) }, '/bugs/approve'); }
+      log(`bug go-ahead message=${e.messageId} by=${e.userId} ${near ? `near=${near.nearby.length} images=${near.message.images.length + near.nearby.reduce((n, x) => n + x.images.length, 0)}` : 'near=none'} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
       return { sent: r.ok, status: r.status };
     } catch (err) { try { log(`bug error: ${plain(err?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   })());
