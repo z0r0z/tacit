@@ -42,9 +42,9 @@ const mk = (routes) => { const calls = []; const f = async (url, init = {}) => {
 
 // ── describePicture ──
 { const pic = { mime: 'image/png', bytes: png() };
-  let seen; const f = mk([[/vision$/, (u, init) => { seen = { u, init, body: JSON.parse(init.body) }; return ok(JSON.stringify({ ok: true, text: 'A row "Make 100 TAC private" with "Failed".\u0000\u0007' }), 200); }]]);
+  let seen; const f = mk([[/vision$/, (u, init) => { seen = { u, init, body: JSON.parse(init.body) }; return ok(JSON.stringify({ ok: true, text: 'A row "Send 100 TAC onward" with "Failed".\u0000\u0007' }), 200); }]]);
   const d = await describePicture({ pic, note: 'got some issue here', visionUrl: 'https://gw.example/agent/vision', token: 'tok', fetchImpl: f });
-  check('a picture goes to the gateway as one data address with the poster\'s words as the note, with the bearer token, and the words come back with control characters out', d.ok === true && d.text === 'A row "Make 100 TAC private" with "Failed".' && seen.body.images.length === 1 && seen.body.images[0] === `data:image/png;base64,${png().toString('base64')}` && seen.body.note === 'got some issue here' && seen.init.headers.authorization === 'Bearer tok' && seen.init.method === 'POST');
+  check('a picture goes to the gateway as one data address with the poster\'s words as the note, with the bearer token, and the words come back with control characters out', d.ok === true && d.text === 'A row "Send 100 TAC onward" with "Failed".' && seen.body.images.length === 1 && seen.body.images[0] === `data:image/png;base64,${png().toString('base64')}` && seen.body.note === 'got some issue here' && seen.init.headers.authorization === 'Bearer tok' && seen.init.method === 'POST');
   await describePicture({ pic, note: 'n'.repeat(900), visionUrl: 'https://gw.example/agent/vision', fetchImpl: f });
   check('the note is cut at 400 characters, and no note or token is sent when there is none', seen.body.note.length === 400 && !('authorization' in seen.init.headers) && !('note' in (await (async () => { await describePicture({ pic, visionUrl: 'https://gw.example/agent/vision', fetchImpl: f }); return seen.body; })())));
   const w = async (r) => describePicture({ pic, visionUrl: 'https://gw.example/agent/vision', fetchImpl: mk([[/./, r]]) });
