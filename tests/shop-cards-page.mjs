@@ -215,10 +215,13 @@ try {
   const s = r1.page, SW = r1.walletLog;
   await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
   ok(true, 'with the shop live and nothing posted, the shelf says nothing is for sale');
+  // the holdings index answers (the way a wallet's cards are found); the slow scan of every id is the fallback when it does not, and is slow on a cold fork
+  holdings.on = true; holdings.cards = [[ZOMBI, zid], [ZOMBI, HYBRID], [ZORGZ, 1n], [ZORGZ, 3n], [ZORGZ, 4n], [ZORGZ, 5n]].map(([collection, id]) => ({ collection, tokenId: String(id) }));
   await s.click('#mconnect');
-  await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 600000);
+  await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 240000);
+  holdings.on = false;
   let mine = await tiles(s, '#mine');
-  ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (the holdings index not answering: the scan), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
+  ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (from the holdings index), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
   ok(await s.evaluate(() => [...document.querySelectorAll('#mine .art')].every((a) => a.tagName !== 'IMG' || /^data:image\//.test(a.getAttribute('src') || ''))), 'no card ever shows an image without a source (a skeleton until the art arrives)');
   await until(s, () => { const a = [...document.querySelectorAll('#mine .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   ok(true, 'each card shows its own on-chain art, swapped in for its skeleton');
@@ -229,7 +232,10 @@ try {
     const k = (await tiles(s, '#mine')).find((x) => x.name === name).id;
     await s.click(`[data-sell="${k}"]`);
     await s.waitForSelector('#sellform');
-    await s.fill('#sellform [name=tac]', tac); await s.fill('#sellform [name=eth]', eth);
+    // one price by default (TAC, or the ETH choice); both prices through Advanced
+    if (tac && eth) { await s.click('#sellmore'); await s.fill('#sellform [name=tac]', tac); await s.fill('#sellform [name=eth]', eth); }
+    else if (eth) { await s.check('#sellform input[name=cur][value=eth]'); await s.fill('#sellform [name=eth]', eth); }
+    else if (tac) await s.fill('#sellform [name=tac]', tac);
     await s.selectOption('#sellform [name=days]', days);
     if (submit) await s.click('#sellform button[type=submit]');
   };
@@ -237,13 +243,21 @@ try {
   ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /Name a price/.test(await text(s, '#sellsum')), 'with no price the form says to name one and List it cannot be pressed');
   await s.fill('#sellform [name=tac]', '1.123456789');
   ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /at most eight decimals/.test(await text(s, '#sellsum')), 'a price finer than eight decimals is refused before anything is asked');
-  await s.fill('#sellform [name=tac]', '50'); await s.fill('#sellform [name=eth]', '0.02');
-  ok(/You get 49\.5 TAC or 0\.0198 ETH when it sells, paid to this wallet \(the shop keeps 1%\)/.test(await text(s, '#sellsum')), 'the form says what the seller gets after the 1% fee, and where it is paid');
+  ok(await s.$eval('#sellform input[name=cur][value=tac]', (i) => i.checked) && !(await s.$('#sellform [name=eth]')), 'the form starts with one price, in TAC, and a toggle for ETH');
+  await s.fill('#sellform [name=tac]', '50');
+  ok(/^You receive\s*49\.5 TAC/.test(await text(s, '#sellrecv')) && /the shop keeps 1%/.test(await text(s, '#sellsum')), 'one price: the form shows what the seller receives after the 1% fee, and where it is paid');
+  await s.check('#sellform input[name=cur][value=eth]');
+  ok(!!(await s.$('#sellform [name=eth]')) && !(await s.$('#sellform [name=tac]')) && /^\d/.test(await s.$eval('#sellform [name=eth]', (i) => i.value)), 'switching to ETH carries the price over as what it is worth');
+  await s.check('#sellform input[name=cur][value=tac]');
+  await s.fill('#sellform [name=tac]', '50');
+  await s.click('#sellmore');
+  await s.fill('#sellform [name=eth]', '0.02');
+  ok(/^You receive\s*49\.5 TAC[\s\S]*0\.0198 ETH/.test(await text(s, '#sellrecv')) && /close in value/.test(await text(s, '#sellsum')), 'Advanced: both prices, each with what the seller receives');
   ok(/^≈ [\d.,]+ ETH · \$[\d.,]+/.test(await text(s, '#conv-tac')) && /^≈ [\d.,]+ TAC · \$[\d.,]+/.test(await text(s, '#conv-eth')), `each price shows its worth in the other currency and in dollars, live (${await text(s, '#conv-tac')} | ${await text(s, '#conv-eth')})`);
   await s.fill('#sellform [name=eth]', '');
   await s.click('#conv-tac [data-fill="eth"]');
   const filled = await s.$eval('#sellform [name=eth]', (i) => i.value);
-  ok(/^\d+(\.\d+)?$/.test(filled) && Number(filled) > 0 && /or [\d.]+ ETH/.test(await text(s, '#sellsum')), `"use it for ETH" fills the ETH price with the TAC price's worth (${filled})`);
+  ok(/^\d+(\.\d+)?$/.test(filled) && Number(filled) > 0 && /ETH/.test(await text(s, '#sellrecv')), `"use it for ETH" fills the ETH price with the TAC price's worth (${filled})`);
   await s.fill('#sellform [name=eth]', '0.02');
   let before = SW.sends.length;
   await s.click('#sellform button[type=submit]');
@@ -282,15 +296,15 @@ try {
   await noteHas(s, /^Listed\./, 300000);
   await sellFor('zOrg #4', '2', '', '7');
   await noteHas(s, /^Listed\./, 300000);
-  await sellFor('zOrg #5', '3', '', '7');
+  await sellFor('zOrg #5', '3', '0.05', '7');      // both prices, the ETH one far above what 3 TAC costs through the pool
   await noteHas(s, /^Listed\./, 300000);
   await until(s, () => document.querySelectorAll('#cards .card').length === 6, null, 120000);
   await s.click('#mine [data-sell]');
   await s.waitForSelector('#sellform');
-  await s.fill('#sellform [name=tac]', '1,000');
+  await s.fill('#sellform .pricein input', '1,000');
   ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /write 1000, or 1,000\.00, for a thousand/.test(await text(s, '#sellsum')), '"1,000" is refused, not read as one TAC, and the form says how to write a thousand');
-  await s.fill('#sellform [name=tac]', '1,000.5');
-  ok(/Listed at 1,000\.5 TAC/.test(await text(s, '#sellsum')), 'a price is shown as it was read, in full');
+  await s.fill('#sellform .pricein input', '1,000.5');
+  ok(/990\.495 TAC/.test(await text(s, '#sellrecv')), 'a price is read in full, and what the seller receives shown');
   await s.click('#sellcancel');
   ok(r1.errors.length === 0 && r1.blocked.length === 0, `the seller's page: no errors or CSP refusals (${[...r1.errors, ...r1.blocked].join(' | ').slice(0, 300)})`);
 
@@ -399,11 +413,18 @@ try {
   ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith('0x1ebd4866') && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
   ok((await tacBal(seller.account)) - sellerTac2 === 198n * E18 / 100n, 'the seller got 1.98 TAC');
   // ---- zOrg #5 (3 TAC) with CardZap live: the swap and the buy in one transaction, whatever the wallet
+  // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
+  await pick('zOrg #5');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH and TAC');
   patch.zap = ZAP;
   await b.reload();
   await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
   for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
-  await pick('zOrg #5', 'ethswap');
+  await pick('zOrg #5');
+  // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
+  await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
+  const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
+  ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
   ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
   const s1 = BW.sends.length, typed1 = BW.typed.length;
   await b.click('#paygo');
@@ -486,7 +507,9 @@ try {
   ok((await tiles(ph, '#mine'))[0].name === 'Zorgified #1410', 'Your cards from the holdings index: the card still held, and zOrg #1 (sold since) dropped by the check against the collection');
   await ph.click('#mine [data-sell]');
   await ph.waitForSelector('#sellform');
-  const wide = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length);
+  const wideEls = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).map((e) => `${e.tagName.toLowerCase()}.${e.className && e.className.baseVal === undefined ? e.className : ''}@${Math.round(e.getBoundingClientRect().right)}`).slice(0, 8));
+  const wide = wideEls.length;
+  if (wide) console.log('  runs off:', wideEls.join(' '));
   ok(wide === 0 && (await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), `at 390 px nothing runs off the page (${wide} elements)`);
   await shot(ph, '3-phone');
   // the card's page on a phone: a sheet from the bottom, the full width and no wider, with Change price or Sell taking the seller to the form
@@ -505,6 +528,8 @@ try {
   ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
+  if (r1) console.log('  #mine:', JSON.stringify(await r1.page.evaluate(() => document.querySelector('#mine')?.textContent.replace(/\s+/g, ' ').slice(0, 300))).slice(0, 400));
+  for (const r of [r1, r2]) if (r) console.log('  page errors:', JSON.stringify([...r.errors, ...r.blocked]).slice(0, 1500));
 } finally {
   for (const r of [r0, r1, r2]) await r?.browser.close().catch(() => {});
   server?.close(); anvil.kill('SIGKILL');

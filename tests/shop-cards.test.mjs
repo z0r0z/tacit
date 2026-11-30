@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -200,4 +200,14 @@ test('CardZap buyWithEth calldata is what cast encodes, and "1,000" is not read 
   assert.equal(parsePrice('1,000,000'), 10n ** 24n, 'grouping in threes, twice');
   assert.equal(parsePrice('0,5'), 5n * 10n ** 17n, 'a decimal comma');
   assert.equal(parsePrice('12,34'), 1234n * 10n ** 16n, 'a decimal comma with two places');
+});
+
+test('a card priced in both: the swap path is suggested only when it saves 3% or more against the ETH price', () => {
+  const E = 10n ** 18n;
+  assert.equal(swapSaving(E / 50n, E / 100n), 50, 'half the price');
+  assert.equal(swapSaving(E / 50n, (E / 50n) * 97n / 100n), 3, 'exactly 3% less counts');
+  assert.equal(swapSaving(E / 50n, (E / 50n) * 98n / 100n), null, '2% less is not worth saying');
+  assert.equal(swapSaving(E / 50n, E / 40n), null, 'dearer by swap: the ETH price stands');
+  assert.equal(swapSaving(E / 50n, E / 50n), null);
+  assert.equal(swapSaving(0n, E), null); assert.equal(swapSaving(E, 0n), null);
 });
