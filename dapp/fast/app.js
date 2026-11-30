@@ -7,7 +7,7 @@ import { onMainnet, connectedInjected } from '/eth-nodes.js';
 import { mountFast } from '/fast/ui.js?cb=d83aa0c1';
 import { mountProvide } from '/fast/provide.js?cb=cb0cf7d2';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
-import { mountReverse } from '/fast/reverse.js?cb=826337bd';
+import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
 import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=b56b6419';
 import { makeWants } from '/fast/want.js?cb=41285a3e';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
