@@ -1,5 +1,5 @@
 // preload-later:begin
-for (const u of ["/weld/stats/read.js?cb=b98861d7","/trade/lp-campaign.js?cb=8da1c942","/trade/batch.js","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/weld/stats/read.js?cb=b98861d7","/tacit-chain-config.js?cb=74171404"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
 const WARM_MODULES = ["/confidential-pool-ux.js?cb=b34e1603","/confidential-deployments.js","/confidential-deployments.generated.js","/confidential-indexer.js","/confidential-pool.js","/confidential-tree-core.js","/evm-confidential.js","/bulletproofs.js","/bulletproofs-plus.js","/burn-deposit-bitcoin.js","/burn-deposit-provenance.js","/burn-deposit-assembler.js","/confidential-memo.js","/confidential-memo-probe.js","/confidential-memo-workers.js","/worker-start.js","/confidential-bridge-workers.js","/confidential-evm-log.js","/confidential-relay.js","/confidential-invoice.js","/confidential-recovery-guard.js","/confidential-router.js","/confidential-transfer.js","/confidential-route.js","/confidential-swap.js","/confidential-swap-coordinator.js","/confidential-lp.js","/confidential-cdp.js","/confidential-farm.js","/confidential-farm-program.js","/confidential-defi-actions.js","/confidential-stealth.js","/confidential-airdrop.js","/confidential-lock-scan.js","/confidential-bridge-mint.js","/bridge-burn-broadcast.js","/pool-snapshot.js","/confidential-tree-workers-shared.js","/confidential-tree-workers.js","/confidential-recovery.js","/bridge-mint-recovery.js","/confidential-bridge-walk.js","/point-multiples.js","/confidential-secret-store.js","/confidential-recovery-btc.js","/bitcoin-taproot-wallet.js","/cbtc-note-recovery.js"];
@@ -7899,14 +7899,6 @@ RETRY.points = () => loadPoints(true).then(() => rerender('pts')).catch(() => {}
 function paintEarn() {
   const per = (n) => n.toLocaleString('en-US'), prog = FARM.program;
   const pools = prog?.epoch?.active && FARM.precision?.tacEth ? (prog.pools || []).map((p) => ({ p, apr: shieldedApr(p) })).filter((x) => x.apr != null).sort((a, b) => b.apr - a.apr) : [];
-  const tacUsd = (fpx().ethUsd || 0) * (FARM.precision?.tacEth || 0);
-  let pays = false;
-  for (const k of ['usd', 'eth']) {
-    const a = LP.m && LP.c ? LP.m.bestApr(LP.c, k, tacUsd) : null;
-    mount($(`#pg-apr-${k}`), a != null ? html`${LP.c.weights[k].length > 1 ? 'up to ' : ''}${a >= 10000 ? '10,000+' : per(Math.round(a))}% APR` : html``);
-    pays ||= a != null;
-  }
-  $('#pg-pays').hidden = !pays;
   paintFarmChips(pools);
 }
 let HINT_POOL = null, HINT_WARM = '';
@@ -7979,7 +7971,7 @@ function fmsPaint() {
 // ---- the Tacit chain's yield on the first screen ----
 // The same figure as TAC's page (chain/live.js pace(): the past 7 days' fees paid into the pool over today's pool, compounded daily), read from the rollup's block pages when the page is idle and kept
 // for half an hour. A window the pages do not cover (a gap, a chain younger than a week) gives null and the first screen says nothing rather than a figure TAC's page would not.
-const CHY = { key: 'tacit-chain-yield-v1', ttl: 30 * 60e3, day: 7200, pages: 12, unit: 100000000n, p: null };
+const CHY = { key: 'tacit-chain-yield-v1', ttl: 6 * 3600e3, day: 7200, pages: 12, unit: 100000000n, p: null };
 function chainYieldOf(hist, headEth) {   // hist: the blocks newest first ({ height, ethBlock, pool, shares }) -> { apy, per } or null
   if (!hist.length || !(headEth > 0)) return null;
   const from = headEth - 7 * CHY.day;
@@ -8093,18 +8085,6 @@ function paintWays() {
 
 const PROGRAM_KEY = 'tacit-lite-farm-program-v1';
 const FARM = { precision: null, program: store.get(PROGRAM_KEY), open: 'precision', mode: null, positions: null, outPct: '100', outAs: 'both', fill: null, wtac: null, paid: null, reinvest: null, auto: {} };
-const LP = { m: null, c: null, at: 0, done: false };
-function loadCampaign() { return (LP.p ||= readCampaignNow().finally(() => { LP.p = null; })); }
-const LPW = { on: false };
-const campaignSoon = () => { if (LPW.on) return; LPW.on = true; loadCampaign().then(paintEarn); };
-async function readCampaignNow() {
-  if (LP.done && Date.now() - LP.at < 120e3) return;
-  try {
-    LP.m ||= await import('/trade/lp-campaign.js?cb=8da1c942');
-    LP.c = await LP.m.readCampaign({ ethCall, synths: { usd: ADDR.tacd, eth: ADDR.tace } });
-  } catch { LP.c = null; }
-  LP.at = Date.now(); LP.done = true;
-}
 const WTAC = '0x2018139a8fdd3666855be3315c7683b4d6ab7aef';
 const FARM_FIRST_BLOCK = 26033952;
 const REWARD_PAID = '0xe2403640ba68fed3a2f88b7557551d1993f84b99bb10ff833f0cf8db0c5e0486';
@@ -8207,7 +8187,6 @@ async function readFarms(current, force = false, o = {}) {
   const apr = x?.live ? precisionApr(x) : null, farms = 1 + (prog?.pools?.length || 0);
   FARM.top = !x && !prog ? null : { apr, perDay: total, pubDay: Math.round(pub), farms };
   paintEarn();
-  if (LPW.on) loadCampaign().then(paintEarn);
   if (x && (x.staked > 0n || x.earned > 0n)) setFoot('farm', `Farming · ${fmt(x.earned, 18, 2)} TAC earned`, 'on');
   else if (mine) setFoot('farm', `${mine} private position${mine === 1 ? '' : 's'} earning`, 'on');
   else setFoot('farm', '');
@@ -15239,7 +15218,6 @@ function refreshAll() {
 }
 paintWallet();
 paintEarn();
-{ const pg = $('#pg-pays')?.closest('section'); if (pg && 'IntersectionObserver' in window) { const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); campaignSoon(); } }, { rootMargin: '800px 0px' }); io.observe(pg); } else campaignSoon(); }
 paintWays();
 lbToday().then((d) => { if (d?.program) takeProgram(d.program); }).catch(() => {});
 resumeActivity();
