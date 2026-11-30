@@ -18,9 +18,9 @@ const sold = (n, to, buyer, price, block, idx = 0) => log([TOPICS.sold, id(n), t
 const A1 = '0x' + '11'.repeat(20), A2 = '0x' + '22'.repeat(20);
 const memKv = (init = {}) => { const m = new Map(Object.entries(init)); return { m, puts: 0, get: async (k) => m.get(k) ?? null, put: async function (k, v) { this.puts++; m.set(k, v); } }; };
 function chain({ head, logs, refuse = () => false }) {
-  const asks = [];
-  return { asks, rpc: async (method, params) => {
-    if (method === 'eth_blockNumber') return '0x' + head().toString(16);
+  const asks = [], heads = { n: 0 };
+  return { asks, heads, rpc: async (method, params) => {
+    if (method === 'eth_blockNumber') { heads.n++; return '0x' + head().toString(16); }
     if (method === 'eth_getLogs') {
       const q = params[0], from = Number(BigInt(q.fromBlock)), to = Number(BigInt(q.toBlock));
       asks.push([from, to, q.address, q.topics]);
@@ -31,7 +31,7 @@ function chain({ head, logs, refuse = () => false }) {
   } };
 }
 const history = [listed(1, 0, 10n, B + 5), listed(2, 1, 20n, B + 6), listed(3, 2, 30n, B + 7), listed(2, 1, 25n, B + 30), gone('unlisted', 3, B + 31), sold(1, A1, A2, 10n, B + 32), listed(4, 3, 40n, B + 60)];
-const make = (c, kv = memKv(), extra = {}) => ({ kv, s: makeShopShelf({ kv, rpc: c.rpc, shop: SHOP, fromBlock: FROM_BLOCK, confirm: 12, logSpan: 50, ...extra }) });
+const make = (c, kv = memKv(), extra = {}) => ({ kv, s: makeShopShelf({ kv, rpc: c.rpc, shop: SHOP, fromBlock: FROM_BLOCK, confirm: 12, logSpan: 50, every: 0, ...extra }) });
 const stored = (kv) => JSON.parse(kv.m.get('vanity:shelf'));
 
 test('nothing is kept before the first pass: the view is null', async () => {
@@ -143,4 +143,43 @@ test('what the page folds from the stored snapshot is the shelf the shop shows',
   const snap = await s.view();
   const shelf = foldShelf([...snap.listed.map((x) => ({ topics: [TOPICS.listed, x.id, ta(x.vanity)], data: '0x' + w32(x.nonce) + w32(x.price), blockNumber: '0x' + x.block.toString(16), logIndex: '0x0' }))]);
   assert.deepEqual(shelf.map((x) => [x.id, x.price]).sort(), foldShelf(history).map((x) => [x.id, x.price]).sort());
+});
+
+test('once caught up the job waits hours between passes however often the cron calls, and reads nothing inside the wait', async () => {
+  const HOUR = 3600 * 1000;
+  let t = 5_000_000, head = B + 112;
+  const c = chain({ head: () => head, logs: [...history, listed(9, 5, 90n, B + 250)] });
+  const { s, kv } = make(c, memKv(), { every: 6 * HOUR, now: () => t });
+  await s.tick();
+  const reads = c.asks.length, heads = c.heads.n;
+  assert.equal(stored(kv).to, B + 100);
+  head = B + 300;
+  for (let i = 0; i < 12; i++) { t += 5 * 60 * 1000; await s.tick(); }          // an hour of cron ticks, five minutes apart
+  assert.equal(c.asks.length, reads, 'no logs asked for inside the wait');
+  assert.equal(c.heads.n, heads, 'not even the head: the chain is not touched');
+  assert.equal(stored(kv).to, B + 100, 'the stored shelf stands');
+  t += 6 * HOUR;
+  await s.tick();
+  assert.ok(c.asks.length > reads, 'after the wait the next pass reads the new blocks');
+  assert.equal(stored(kv).to, B + 288);
+  assert.ok(stored(kv).listed.some((x) => x.id === id(9)), 'and has what was listed meanwhile');
+});
+
+test('a pass a node cut short does not start the wait: the next tick goes on from there', async () => {
+  let t = 5_000_000, refuse = (from) => from >= B + 50;
+  const c = chain({ head: () => B + 112, logs: history, refuse: (f, to) => refuse(f, to) });
+  const { s, kv } = make(c, memKv(), { every: 6 * 3600 * 1000, now: () => t });
+  await s.tick();
+  assert.equal(stored(kv).to, B + 49);
+  refuse = () => false; t += 5 * 60 * 1000;
+  await s.tick();
+  assert.equal(stored(kv).to, B + 100, 'five minutes later, not six hours');
+});
+
+test('the first pass after a restart is not made to wait', async () => {
+  const c1 = chain({ head: () => B + 112, logs: history }), a = make(c1, memKv(), { every: 6 * 3600 * 1000, now: () => 5_000_000 });
+  await a.s.tick();
+  const c2 = chain({ head: () => B + 212, logs: history }), b = make(c2, memKv({ 'vanity:shelf': a.kv.m.get('vanity:shelf') }), { every: 6 * 3600 * 1000, now: () => 5_000_001 });
+  await b.s.tick();
+  assert.ok(c2.heads.n > 0 && stored(b.kv).to === B + 200, 'a fresh process looks at the chain at once (the wait is kept in memory only)');
 });
