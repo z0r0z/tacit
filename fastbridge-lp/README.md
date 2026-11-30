@@ -222,8 +222,13 @@ Each bridge a provider takes moves TAC out of its private pool balance, so it ru
    `maxPerDayTac` in a day. The treasury takes the permission back at any time with an approval of 0.
 
 It needs ETH at its address for the pull, the deposit and a settle sent from it when the relay is not sending them (enough for about 1.5 million gas at twice the gas price of the moment; `minEth` sets a floor under that). Its sends take turns with the settles the provider sends itself from the same
-address (one send at a time, each reading the nonce the one before left), so it does not wait for a quiet hour. An attempt that shielded is followed by the next after `afterShieldSecs` (default 60); one that failed, or found nothing to bring in, after `minIntervalSecs` (default 1800). Neither runs in a dry run, and the second needs a treasury in the config. A deposit whose settle fails stops it for good, with the deposit named in an alert: the TAC is
-in the pool's hands until it is settled. Try it first with a small `chunkTac` (100) and a small approval.
+address (one send at a time, each reading the nonce the one before left), so it does not wait for a quiet hour. An attempt that shielded is followed by the next after `afterShieldSecs` (default 60); one that failed, or found nothing to bring in, after `minIntervalSecs` (default 1800). Neither runs in a dry run, and the second needs a treasury in the config. Try it first with a small `chunkTac` (100) and a small approval.
+
+**A deposit whose settle did not go through** (the log says "settle timed out ... which it may have taken all the same") is in the pool, which holds it as pending until
+this key's own proof clears it, so the TAC is safe and is never deposited a second time. The provider keeps the deposit (its transaction and wrap number, in `refill.json`
+on the data disk) the moment it is mined, alerts once, asks the relay to settle it again every `resumeSecs` (default 300), and deposits nothing more until it is settled; a
+restart asks at once. When it is through it says so in an alert and refilling goes on, and a failure that lasts is alerted again every six hours. By hand, from a checkout:
+`FB_LP_KEY=<key> node tools/fastbridge-lp-settle.mjs <the deposit's transaction>` checks that the deposit is this key's and pending (add `--send` to settle it); it sends nothing else.
 
 ## Selling the other way (off unless switched on)
 

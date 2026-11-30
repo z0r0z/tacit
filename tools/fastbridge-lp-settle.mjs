@@ -14,61 +14,19 @@
 // The key is read from the environment and is never printed. Node 22; run from the repository root.
 
 import { pathToFileURL } from 'node:url';
+import { DEPOSIT_STATUS, STATUS_NAME, WRAP_SIGNATURE, wrapIn, findIndex, run, wrapTopic } from '../fastbridge-lp/lib/settle-core.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const HASH = /^0x[0-9a-f]{64}$/;
-export const DEPOSIT_STATUS = '0x7da9874f';                    // depositStatus(bytes32): 0 none, 1 pending, 2 consumed (contracts/src/ConfidentialPool.sol)
-export const STATUS_NAME = { 0: 'not a deposit of the pool', 1: 'pending', 2: 'settled already' };
-export const WRAP_SIGNATURE = 'Wrap(bytes32,bytes32,uint256)';
+// the checks and the settle are shared with the daemon's refill (lib/settle-core.mjs); this is the by-hand use of them
+export { DEPOSIT_STATUS, STATUS_NAME, WRAP_SIGNATURE, wrapIn, findIndex, run };
 
 export const parseTx = (t) => {
   const s = String(t ?? '').trim().toLowerCase();
   if (!HASH.test(s)) throw new Error('the deposit\'s transaction hash must be 0x and 64 hex characters');
   return s;
 };
-
-// The pool's own Wrap event in a receipt: the deposit id, the asset id and the amount (token units).
-export function wrapIn(receipt, { pool, topic }) {
-  const lc = (v) => String(v || '').toLowerCase();
-  const log = (receipt.logs || []).find((l) => lc(l.address) === lc(pool) && lc((l.topics || [])[0]) === lc(topic) && (l.topics || []).length === 3);
-  if (!log) throw new Error('that transaction has no Wrap event of the pool: it is not a deposit into it');
-  return { depositId: lc(log.topics[1]), assetId: lc(log.topics[2]), amountWei: BigInt(log.data) };
-}
-
-// The wrap index that makes the recorded deposit: the key's own notes are derived from (key, asset, index), so the id of the deposit they make is known without any network.
-export function findIndex({ build, depositId, from = 0, max = 200 }) {
-  for (let i = from; i < from + max; i++) {
-    let w = null;
-    try { w = build(i); } catch { continue; }
-    if (w && String(w.depositId).toLowerCase() === String(depositId).toLowerCase()) return { index: i, built: w };
-  }
-  return null;
-}
-
-// `ux` is the pool wallet module, `settle({ sent })` asks for the settle (lib/shield-core.mjs settleDeposit with the module and the key bound). Nothing here sends a deposit.
-export async function run({ ux, key, tx, topic, index = null, max = 200, send = false, settle, say = () => {} }) {
-  const acct = ux.account(key);
-  const [receipt, sentTx] = [await ux.rpc('eth_getTransactionReceipt', [tx]), await ux.rpc('eth_getTransactionByHash', [tx])];
-  if (!receipt || !sentTx) throw new Error('that transaction is not on the chain (or not mined yet)');
-  if (receipt.status !== '0x1') throw new Error('that transaction reverted: it deposited nothing');
-  if (String(sentTx.from).toLowerCase() !== acct.address.toLowerCase()) throw new Error(`that deposit was sent from ${sentTx.from}, and this key is ${acct.address}: a settle is only made by the key that made the deposit`);
-  const { depositId, assetId, amountWei } = wrapIn(receipt, { pool: ux.cfg.pool, topic });
-  const ticker = Object.keys(ux.assetByTicker).find((t) => String(ux.assetByTicker[t].assetId).toLowerCase() === assetId);
-  if (!ticker) throw new Error(`this build of the pool module does not know the asset ${assetId.slice(0, 12)}…`);
-  const code = Number(BigInt(await ux.rpc('eth_call', [{ to: ux.cfg.pool, data: DEPOSIT_STATUS + depositId.slice(2) }, 'latest'])));
-  say(`deposit ${depositId.slice(0, 14)}… of ${ticker}: the pool says ${STATUS_NAME[code] ?? code}`);
-  if (code === 2) return { did: 'settled-already', ticker, depositId, amountWei };
-  if (code !== 1) throw new Error('the pool has no pending deposit with that id: nothing to settle');
-  const found = index != null
-    ? (() => { const w = ux.buildWrap({ walletPriv: key, amountWei, ticker, index: Number(index) }); return String(w.depositId).toLowerCase() === depositId ? { index: Number(index), built: w } : null; })()
-    : findIndex({ build: (i) => ux.buildWrap({ walletPriv: key, amountWei, ticker, index: i }), depositId, max });
-  if (!found) throw new Error(index != null ? `index ${index} of this key does not make that deposit` : `none of the first ${max} indexes of this key makes that deposit: is this the key that sent it?`);
-  say(`it is this key's wrap number ${found.index}`);
-  if (!send) return { did: 'checked', ticker, depositId, amountWei, index: found.index };
-  const result = await settle({ sent: { ...found.built, txHash: tx } });
-  return { did: 'settled', ticker, depositId, amountWei, index: found.index, result };
-}
 
 async function main() {
   const args = process.argv.slice(2), flag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
@@ -91,7 +49,7 @@ async function main() {
   const key = Uint8Array.from(keyHex.match(/../g).map((x) => parseInt(x, 16)));
   const address = ux.account(key).address;
   console.log(`key's address ${address}; deposit ${tx}; ${args.includes('--send') ? 'will ask the relay to settle it' : 'checking only'}`);
-  const topic = '0x' + Buffer.from(keccak_256(Buffer.from(WRAP_SIGNATURE))).toString('hex');
+  const topic = wrapTopic(keccak_256);
   const out = await run({
     ux, key, tx, topic, index: flag('--index'), max: flag('--max') ? Number(flag('--max')) : 200, send: args.includes('--send'), say: console.log,
     settle: ({ sent }) => settleDeposit({ ux, key, address, sent, say: console.log }),

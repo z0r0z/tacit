@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseTx, wrapIn, findIndex, run, DEPOSIT_STATUS, STATUS_NAME } from '../tools/fastbridge-lp-settle.mjs';
+import * as core from '../fastbridge-lp/lib/settle-core.mjs';
+import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -106,9 +108,17 @@ test('what is not a deposit is refused in words: no such transaction, one that r
   await assert.rejects(() => run({ ux: none.ux, key: new Uint8Array(32), tx: TX, topic: TOPIC, settle: none.settle, max: 5 }), /none of the first 5 indexes of this key makes that deposit/);
 });
 
-test('the tool cannot send a deposit or a transaction of its own: its source has no send call', () => {
-  const src = readFileSync(new URL('../tools/fastbridge-lp-settle.mjs', import.meta.url), 'utf8');
-  for (const word of ['routerWrap', 'sendDeposit', 'sendPreparedTx', 'sendRawTransaction', 'eth_sendRawTransaction']) assert.ok(!src.includes(word), `the source does not use ${word}`);
+test('the tool cannot send a deposit or a transaction of its own: its source, and the shared code the daemon\'s refill settles with, have no send call', () => {
+  for (const file of ['../tools/fastbridge-lp-settle.mjs', '../fastbridge-lp/lib/settle-core.mjs']) {
+    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
+    for (const word of ['routerWrap', 'sendDeposit', 'sendPreparedTx', 'sendRawTransaction', 'eth_sendRawTransaction', 'settleFromAccount']) assert.ok(!src.includes(word), `${file} does not use ${word}`);
+  }
+});
+
+test('the tool and the daemon use one piece of code, and the Wrap topic is the one the chain has: the real deposit of 2026-11-30 carries it', () => {
+  assert.equal(run, core.run); assert.equal(wrapIn, core.wrapIn); assert.equal(findIndex, core.findIndex); assert.equal(DEPOSIT_STATUS, core.DEPOSIT_STATUS);
+  assert.equal(core.wrapTopic(keccak_256), '0xf5d1711d21af6f42622ab6237626933cefc42cc9f0663d81b7c4c7bc5ce99e44', 'the topic of a Wrap event of the pool, as read from a mined deposit');
+  assert.equal(core.wrapTopic((b) => new Uint8Array([1, 2, 255])), '0x0102ff');
 });
 
 test('the key is never printed: nothing the tool says contains its hex, and the one variable that holds the hex is never on a line that prints', async () => {
