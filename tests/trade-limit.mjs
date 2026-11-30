@@ -213,6 +213,10 @@ try {
   ok(await p.evaluate(() => JSON.parse(localStorage.getItem('tacit-trade-limit-pref-v1')).unit) === 'eth', 'the unit is remembered');
   await p.click('#status [data-lim-yours]');
   await until(p, () => !!document.querySelector('[data-lim-cancel]'), null, 60000);
+  ok(/ETH per TAC/.test(await text(p, '#ladders')) && !/TAC per ETH/.test(await text(p, '#ladders')), 'Yours reads its prices in ETH per TAC while the toggle is on ETH');
+  await p.click('#lim-unit [data-unit="tac"]');
+  ok(/TAC per ETH/.test(await text(p, '#ladders')) && !/ETH per TAC/.test(await text(p, '#ladders')), 'and in TAC per ETH once the toggle is turned');
+  await p.click('#lim-unit [data-unit="eth"]');
   await p.click('[data-lim-cancel]');
   await until(p, () => /Order cancelled/.test(document.querySelector('#status')?.textContent || ''), null, 120000);
   // a worse-than-market price must be acknowledged

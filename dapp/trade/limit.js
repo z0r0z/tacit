@@ -32,6 +32,8 @@ export function mountLimit(host, c) {
     if (L.p === 0n) L.p = null;
   }
   const fmtPx = (p) => c.fmtUnits(p, 18, 10);
+  // A price as the Limit tab's unit reads it, so the open orders follow the toggle.
+  const pxTxt = (p) => (L.unit === 'tac' ? `${Number((1e18 / Number(p)).toPrecision(4)).toLocaleString('en-US', { maximumFractionDigits: 6 })} TAC per ETH` : `${fmtPx(p)} ETH per TAC`);
   const expLabel = () => (EXPIRY_CHOICES.find(([v]) => v === L.exp) || [0, '7 days'])[1];
   const nowS = () => Math.floor(Date.now() / 1000);
   const plain = (n) => (n > 0 && Number.isFinite(n) ? Number(n.toPrecision(4)).toFixed(14).replace(/0+$/, '').replace(/\.$/, '') : '');
@@ -207,10 +209,10 @@ export function mountLimit(host, c) {
     else h += `<table class="table trades yours"><thead><tr><th>Order</th><th class="r">TAC</th><th class="r">Price</th><th class="r opt">Ends</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${L.mine.map((o) => {
       const exp = expired(o), pend = L.cancelling.has(String(o.id));
       const note = [o.filled > 0 ? `${(o.filled / 100).toFixed(o.filled < 1000 ? 1 : 0)}% filled` : 'not filled yet', o.partial ? '' : 'taken whole', exp ? 'expired' : ''].filter(Boolean).join(' · ');
-      const usd = c.ethUsd() ? `${c.usd(Number(o.priceE18) / 1e18 * c.ethUsd())}` : `${fmtPx(o.priceE18)} ETH`;
-      return `<tr><td>${o.kind === 'sell' ? 'Selling' : 'Bid'}<small>${e(note)}</small></td><td class="r num">${e(c.fmtUnits(o.tac, 18, 2))}</td><td class="r num">${e(usd)}<small>${e(fmtPx(o.priceE18))} ETH</small></td><td class="r opt">${o.expiry > 0n ? e(span(Number(o.expiry) - nowS())) : ''}</td><td class="go"><button type="button" class="fillbtn" data-lim-cancel="${e(String(o.id))}"${pend || L.busy ? ' disabled' : ''}>${pend ? 'Cancelling…' : exp ? 'Reclaim' : 'Cancel'}</button></td></tr>`;
+      const usd = c.ethUsd() ? `${c.usd(Number(o.priceE18) / 1e18 * c.ethUsd())}` : pxTxt(o.priceE18);
+      return `<tr><td>${o.kind === 'sell' ? 'Selling' : 'Bid'}<small>${e(note)}</small></td><td class="r num">${e(c.fmtUnits(o.tac, 18, 2))}</td><td class="r num">${e(usd)}<small>${e(pxTxt(o.priceE18))}</small></td><td class="r opt">${o.expiry > 0n ? e(span(Number(o.expiry) - nowS())) : ''}</td><td class="go"><button type="button" class="fillbtn" data-lim-cancel="${e(String(o.id))}"${pend || L.busy ? ' disabled' : ''}>${pend ? 'Cancelling…' : exp ? 'Reclaim' : 'Cancel'}</button></td></tr>`;
     }).join('')}</tbody></table>`;
-    if (L.closed.length) h += `<p class="mine-h">Closed <span>limit orders that left the board</span></p><table class="table trades yours recent"><tbody>${L.closed.map((x) => `<tr><td>${x.kind === 'sell' ? 'Selling' : 'Bid'} <b>${e(c.fmtUnits(BigInt(x.tac), 18, 2))}</b> TAC at ${e(fmtPx(BigInt(x.priceE18)))} ETH</td><td class="r">${x.how === 'cancelled' ? 'Cancelled by you' : 'Filled, or cancelled elsewhere'}</td></tr>`).join('')}</tbody></table>`;
+    if (L.closed.length) h += `<p class="mine-h">Closed <span>limit orders that left the board</span></p><table class="table trades yours recent"><tbody>${L.closed.map((x) => `<tr><td>${x.kind === 'sell' ? 'Selling' : 'Bid'} <b>${e(c.fmtUnits(BigInt(x.tac), 18, 2))}</b> TAC at ${e(pxTxt(BigInt(x.priceE18)))}</td><td class="r">${x.how === 'cancelled' ? 'Cancelled by you' : 'Filled, or cancelled elsewhere'}</td></tr>`).join('')}</tbody></table>`;
     return h;
   }
   const count = () => L.mine.length + L.closed.length;

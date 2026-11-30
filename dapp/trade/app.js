@@ -14,7 +14,7 @@ import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=6111c81f';
-import { mountLimit } from '/trade/limit.js?cb=5f474410';
+import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
