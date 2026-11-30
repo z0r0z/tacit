@@ -7,7 +7,7 @@ import http from 'node:http';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync, chmodSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
+import { defang, prTitle, branchOf, reportPayload, prBody, postReport, withRetry } from './deliver.mjs';
 import { decide, recentFiles, validTarget, decideReview, validGap } from './pr-agent.mjs';
 import { checkPatch } from './gates.mjs';
 import { stageChanged } from './stage.mjs';
@@ -477,5 +477,69 @@ try {
     script = [X, ...Array.from({ length: 10 }, (_, i) => [call('read_file', { path: 'src/greet.mjs', start: 1, end: 1 + i }), X]).flat()];
     const r = await cli(root, req(), ['--dry-run']);
     check('a model that keeps asking for what it already has is stopped after eight such repeats in all, even with other calls between them (the same-call-in-a-row rule alone would never fire)', r.result?.finish === 'stuck' && r.result.repeats === 8 && r.result.turns <= 19, JSON.stringify({ f: r.result?.finish, rep: r.result?.repeats, t: r.result?.turns })); }
+
+  // ---- not only the first change but every one nearby that no test notices: the model gets the list, can check its test against it, cannot finish while one gets through (twice), and the gate checks them all
+  const GAP2 = { ...GAP, targets: [{ n: 1, op: 'cmp-bound', line: 1, old: GAP_OLD, new: GAP.new }, { n: 2, op: 'cmp-bound', line: 1, old: GAP_OLD, new: GAP_OLD.replace('n <= 10', 'n < 10') }] };
+  const gapTask2 = (gap = GAP2) => ({ id: 'g-' + Math.random().toString(36).slice(2, 8), kind: 'testgap', gap, source: { via: 'autonomous pass' } });
+  const ONLY_LOW = "import { inRange } from '../tools/range.mjs';\nif (inRange(0) !== true || inRange(-1) !== false) process.exit(1);\nconsole.log('ok');\n";   // fails for change 1 (n > 0, at 0) and not for change 2 (n < 10)
+  const ADD_HIGH = { path: 'tests/range-edge.test.mjs', old: "console.log('ok');", new: "if (inRange(10) !== true || inRange(11) !== false) process.exit(1);\nconsole.log('ok');" };
+  const toolText = (r) => JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'tool').map((m) => m.content);
+  { const p2 = taskPrompt({ kind: 'testgap', gap: GAP2 }, ''), p1 = taskPrompt({ kind: 'testgap', gap: GAP }, '');
+    check('with a list of changes the prompt numbers them, says the test must fail for every one, and names check_mutants and the equivalent argument', /\n1\. line 1: `>=` becomes `>`/.test(p2) && /\n2\. line 1: `<=` becomes `<`/.test(p2) && /FAILS for EVERY change/.test(p2) && /check_mutants/.test(p2) && /equivalent argument/.test(p2), p2.slice(0, 400));
+    check('with one change only the single-change prompt stays: no list, no check_mutants', /one-line change in/.test(p1) && !/check_mutants|FAILS for EVERY/.test(p1));
+    const names = (rv, st, t) => specsFor(rv, st, t).map((x) => x.function.name);
+    check('check_mutants is offered only to a task with a list of changes (never to a review, and not by default), and finish takes an equivalent', !names(false).includes('check_mutants') && names(false, 'explore', true).includes('check_mutants') && !names(true, 'inline', true).includes('check_mutants') && !names(true, 'explore', true).includes('check_mutants')
+      && specsFor(false).find((x) => x.function.name === 'finish').function.parameters.properties.equivalent.type === 'string'); }
+  { const root = mkGapRepo();
+    script = [call('create_file', { path: 'tests/range-edge.test.mjs', content: ONLY_LOW }), call('check_mutants', { file: 'tests/range-edge.test.mjs' }), call('replace', ADD_HIGH), call('check_mutants', { file: 'tests/range-edge.test.mjs' }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cli(root, gapTask2(), ['--dry-run', '--deliver', 'both']); const tr = toolText(r), body = existsSync(path.join(r.out, 'pr-body.md')) ? readFileSync(path.join(r.out, 'pr-body.md'), 'utf8') : '';
+    check('check_mutants says what the test notices and what gets through, and after the missing check that it notices every change', /notices 1 of the 2 changes/.test(tr[1]) && /still PASSES with these/.test(tr[1]) && /\n2\. line 1: `<=` becomes `<`/.test(tr[1]) && !/\n1\. line 1/.test(tr[1]) && /notices 2 of the 2 changes/.test(tr[3]) && /fails for every one of them: call finish/.test(tr[3]), `${tr[1]} // ${tr[3]}`);
+    check('a test that fails for every listed change becomes a PR, and the gate for the other changes is among those that passed', r.result?.status === 'pr' && gate(r, 'new test fails with the other planted bugs')?.ok === true && /1 of 1 other changes noticed/.test(gate(r, 'new test fails with the other planted bugs').note), JSON.stringify(r.result?.gates));
+    check('the result keeps the list (numbers, ops and lines), and the PR text lists the changes the test was made to fail for', r.result?.gap?.targets?.length === 2 && r.result.gap.targets[1].n === 2 && /\*\*Planted changes\.\*\*/.test(body) && /- 2\. line 1: `<=` becomes `<`/.test(body) && !/said to be equivalent/.test(body), body.slice(0, 600));
+    check('the file under test is exactly as it was after all those tries', readFileSync(path.join(root, GAP_FILE), 'utf8') === GAP_OLD + '\n'); }
+  { const root = mkGapRepo();
+    script = [call('create_file', { path: 'tests/range-edge.test.mjs', content: ONLY_LOW }), call('finish', { summary: 'edges of inRange' }), call('replace', ADD_HIGH), call('finish', { summary: 'edges of inRange' })];
+    const r = await cli(root, gapTask2(), ['--dry-run']); const tr = toolText(r);
+    check('finish is refused while the test still passes with a listed change (the change is named), and accepted once the test fails for it too', /^error: not finished: your test still passes with these changes:\n2\. line 1: `<=` becomes `<`/.test(tr[1]) && tr[3] === 'ok' && r.result?.status === 'pr' && r.result.finish === 'finish', tr[1]); }
+  { const root = mkGapRepo();
+    script = [call('create_file', { path: 'tests/range-edge.test.mjs', content: ONLY_LOW }), call('finish', { summary: 'edges of inRange' }), call('finish', { summary: 'edges of inRange' }), call('finish', { summary: 'edges of inRange' })];
+    const r = await cli(root, gapTask2(), ['--dry-run']); const tr = toolText(r), g2 = gate(r, 'new test fails with the other planted bugs');
+    check('a model that will not add the check is refused twice and then let go: the gates have the last word, and the one for the other changes fails naming the change that got through', /not finished/.test(tr[1]) && /not finished/.test(tr[2]) && tr[3] === 'ok' && r.result?.status === 'suggestion' && g2?.ok === false && /still passes with #2 \(line 1: `<=` becomes `<`/.test(g2.note) && gate(r, 'new test fails with the planted bug')?.ok === true, JSON.stringify(g2)); }
+  { const root = mkGapRepo();
+    script = [call('create_file', { path: 'tests/range-edge.test.mjs', content: ONLY_LOW }), call('finish', { summary: 'edges of inRange', equivalent: '2: no input tells n < 10 from n <= 10 here @someone' })];
+    const r = await cli(root, gapTask2(), ['--dry-run', '--deliver', 'both']); const body = existsSync(path.join(r.out, 'pr-body.md')) ? readFileSync(path.join(r.out, 'pr-body.md'), 'utf8') : '', g2 = gate(r, 'new test fails with the other planted bugs');
+    check('a change named as equivalent is let through, the gate says so, the result keeps the number and the reason, and the PR text marks it with the reason (no mention of a person)', r.result?.status === 'pr' && g2?.ok === true && /said to be equivalent: #2/.test(g2.note) && JSON.stringify(r.result.gap.equivalent) === '[2]' && /no input tells/.test(r.result.gap.equivalentWhy || '')
+      && /\(said to be equivalent\) 2\. line 1/.test(body) && /no input tells n < 10/.test(body) && !/@someone/.test(body), body.slice(0, 700)); }
+  // the gate on its own: all noticed, one gets through, one named equivalent, too many named equivalent, no list, a change that no longer applies
+  { const root = mkGapRepo(); W(root, 'tests/range-edge.test.mjs', KILLS);
+    const run = (mutant) => checkPatch({ repo: root, noweb: NOWEB, limits: {}, mutant }).gates.find((g) => g.gate === 'new test fails with the other planted bugs');
+    check('the gate passes when the test fails for every other listed change', run(GAP2)?.ok === true && /1 of 1 other changes noticed/.test(run(GAP2).note));
+    check('with no other change listed it passes and says so, and a change that no longer applies (the code moved on) counts as one that got through', run(GAP)?.ok === true && /none was listed/.test(run(GAP).note)
+      && run({ ...GAP2, targets: [GAP2.targets[0], { n: 2, op: 'x', line: 1, old: 'a line that is not there', new: 'x' }] })?.ok === false);
+    W(root, 'tests/range-edge.test.mjs', ONLY_LOW);
+    const weak = run(GAP2), named = run({ ...GAP2, equivalent: [2] });
+    check('a test that fails for one change only fails the gate, naming the change that got through; naming it equivalent lets it by', weak?.ok === false && /still passes with #2 \(line 1: `<=` becomes `<`/.test(weak.note) && named?.ok === true && /0 of 1 other changes noticed; said to be equivalent: #2/.test(named.note), `${weak?.note} // ${named?.note}`);
+    const eqs = ['n <= 10 + 0', 'n <= 10 * 1', 'n <= 10 - 0'].map((x, i) => ({ n: i + 2, op: 'x', line: 1, old: GAP_OLD, new: GAP_OLD.replace('n <= 10', x) })), many = { ...GAP, targets: [GAP2.targets[0], ...eqs] };   // three that no test can tell apart from the real code
+    const two = run({ ...many, equivalent: [2, 3] }), one = run({ ...many, equivalent: [2] }), three = run({ ...many, equivalent: [2, 3, 4] });
+    check('only a third of the changes (at least one) may be named equivalent: with four listed, one is let by and two are not, and one named while two more get through fails on those', two?.ok === false && /says 2 of 3 other changes are equivalent \(at most 1 may be\)/.test(two.note) && three?.ok === false && /at most 1/.test(three.note) && one?.ok === false && /still passes with #3 .* and 0 more|still passes with #3/.test(one.note), `${two?.note} // ${one?.note}`);
+    check('naming a number that is not on the list changes nothing: it does not fail a change that is named properly, and it does not excuse one that is not', run({ ...GAP2, equivalent: [1, 7] })?.ok === false && run({ ...GAP2, equivalent: [2, 7] })?.ok === true);
+    W(root, 'tests/range-edge.test.mjs', SAME);   // fails for no planted change at all
+    const none = run(GAP2);
+    check('when the test does not even fail for the planted change, the gate for the others does not run (and says it was skipped)', none?.ok === false && /skipped: the test does not fail with the planted bug/.test(none.note), none?.note); }
+  { const t = (extra) => ({ ...GAP, targets: [{ n: 1, op: 'cmp-bound', line: 1, old: GAP_OLD, new: GAP.new }], ...extra });
+    check('validGap takes a list of changes, and refuses one that is too long, not a list, or has a change that changes nothing or is numbered wrong', validGap(GAP2) && validGap(t()) && !validGap(t({ targets: 'x' })) && !validGap(t({ targets: Array.from({ length: 13 }, (_, i) => ({ n: (i % 12) + 1, op: 'x', line: 1, old: 'a', new: 'b' })) }))
+      && !validGap(t({ targets: [{ n: 0, op: 'x', line: 1, old: 'a', new: 'b' }] })) && !validGap(t({ targets: [{ n: 1, op: 'x', line: 1, old: 'a', new: 'a' }] })) && !validGap(t({ targets: [{ n: 1, op: 'x', line: 0, old: 'a', new: 'b' }] })) && !validGap(t({ targets: [null] }))); }
+  { const root = mkGapRepo(); script = [call('create_file', { path: 'tests/range-edge.test.mjs', content: KILLS }), call('finish', { summary: 'cover the edges of inRange' })];
+    const r = await cliAuto(root, '--auto-testgap', ['--dry-run']);
+    check('the autonomous pass looks for the other changes too (on that line: the other boundary and both numbers, four in all), gives the model the list, and keeps it in the result', r.result?.status === 'pr' && r.result.search?.targets === 4 && r.result.gap?.targets?.length === 4 && gate(r, 'new test fails with the other planted bugs')?.ok === true && /3 of 3 other changes noticed/.test(gate(r, 'new test fails with the other planted bugs').note), JSON.stringify({ s: r.result?.status, search: r.result?.search, g: r.result?.gap?.targets, se: r.se.slice(-300) })); }
+  { const body = prBody({ task: { kind: 'testgap', gap: { ...GAP2, equivalent: [2] } }, result: { gates: [], files: ['tests/x.test.mjs'], lines: 3, summary: 'a test', turns: 1, tokens: 1, gap: { equivalent: [2], equivalentWhy: '2: same thing @everyone see #123' } } });
+    check('the PR text marks the change named equivalent with its reason, and a person cannot be mentioned or an issue linked from it', /- 1\. line 1:/.test(body) && /- \(said to be equivalent\) 2\. line 1:/.test(body) && !/@everyone/.test(body) && !/#123/.test(body) && /\*\*Planted changes\.\*\*.* but 1 that the model says/.test(body), body.slice(0, 500)); }
+  // a post at the end of a run is tried again when the connection fails (a loaded machine lost two of them), and an answer is never tried again
+  { let n = 0; const flaky = async () => { if (++n < 3) throw new TypeError('fetch failed'); return { ok: true, status: 200 }; }, base = { api: 'https://x.test', secret: 's', payload: {}, retry: { waitMs: 1 } };
+    const r = await postReport({ ...base, fetchImpl: flaky });
+    let m = 0; const dead = async () => { m++; throw new TypeError('fetch failed'); }; const died = await postReport({ ...base, fetchImpl: dead }).then(() => null, (e) => e.message);
+    let k = 0; const refuses = async () => { k++; return { ok: false, status: 401 }; }; const answered = await postReport({ ...base, fetchImpl: refuses });
+    check('a report whose connection fails is sent again (twice at most) and goes through; one that never connects gives up after three tries with the error; an answer, even a refusal, is never repeated', r.ok && n === 3 && died === 'fetch failed' && m === 3 && answered.status === 401 && k === 1, JSON.stringify({ n, m, k, died }));
+    check('withRetry waits a little longer each time and returns what the call returns', await (async () => { const waits = []; let c = 0; const v = await withRetry(async () => { if (++c < 3) throw new Error('x'); return 'done'; }, { waitMs: 100, sleep: async (ms) => { waits.push(ms); } }); return v === 'done' && waits.join() === '100,200'; })()); }
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

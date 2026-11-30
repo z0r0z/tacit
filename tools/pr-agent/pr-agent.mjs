@@ -19,8 +19,8 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from './engine.mjs';
 import { checkPatch } from './gates.mjs';
-import { findGap } from './mutants.mjs';
-import { deliverPr, postReport, reportPayload, prTitle } from './deliver.mjs';
+import { findGap, findTargets } from './mutants.mjs';
+import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -47,7 +47,9 @@ export function recentFiles(days = 3, max = 8) {
 const MAX_DIFF = 300000;
 // a test-gap task's planted bug: one line of one file, replaced by another line
 export const validGap = (g) => !!g && typeof g.file === 'string' && /^[\w][\w./@-]{0,159}$/.test(g.file) && !g.file.split('/').includes('..') && !NO_READ.test(g.file) && Number.isInteger(g.line) && g.line > 0
-  && typeof g.old === 'string' && typeof g.new === 'string' && g.old !== g.new && g.old.length < 600 && g.new.length < 600;
+  && typeof g.old === 'string' && typeof g.new === 'string' && g.old !== g.new && g.old.length < 600 && g.new.length < 600
+  && (g.targets === undefined || (Array.isArray(g.targets) && g.targets.length <= 12 && g.targets.every((t) => !!t && Number.isInteger(t.n) && t.n >= 1 && t.n <= 12 && Number.isInteger(t.line) && t.line > 0 && typeof t.op === 'string'
+    && typeof t.old === 'string' && typeof t.new === 'string' && t.old !== t.new && t.old.length < 600 && t.new.length < 600)));
 export const validTarget = (t) => !!t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value)))
   || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value)))
   || (t.type === 'file' && /^[\w][\w./@-]{0,159}$/.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value))));
@@ -129,7 +131,7 @@ async function main() {
     // (a review that reported findings pays as a suggestion: the gateway knows no other kind of report)
     const paid = result.status === 'review' ? 'suggestion' : result.status;
     if (!dry && /\/agent\/chat$/.test(chatUrl) && token && ['pr', 'suggestion', 'nothing'].includes(paid)) {
-      try { const r = await fetch(chatUrl.replace(/\/chat$/, '/outcome'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ attempt: task.id, status: paid }), signal: AbortSignal.timeout(20000) }); say(`outcome reported (${r.status})`); }
+      try { const r = await withRetry(() => fetch(chatUrl.replace(/\/chat$/, '/outcome'), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ attempt: task.id, status: paid }), signal: AbortSignal.timeout(20000) })); say(`outcome reported (${r.status})`); }
       catch (e) { say(`outcome not reported: ${e.message}`); }
     }
     if (!has('--keep')) reset(base);
@@ -150,7 +152,14 @@ async function main() {
     const found = findGap({ repo, noweb, files: recentFiles(days, 12), days, maxMutants: Number(flag('--gap-mutants', 8)), wallMs: Number(flag('--gap-wall-min', 12)) * 60000, say });
     for (const n of found.notes) say(n);
     result.search = { tried: found.tried, importable: found.gap ? !!found.gap.importable : null, notes: found.notes.slice(0, 8) };   // (kept in the result: the run log is hard to get at, and a pass that found nothing should say why)
-    if (found.gap) { task = { ...task, gap: found.gap, files: [found.gap.file] }; say(`a test gap: ${found.gap.file}:${found.gap.line} (${found.gap.op}): every test that mentions the file still passes with that bug planted`); }
+    if (found.gap) {
+      say(`a test gap: ${found.gap.file}:${found.gap.line} (${found.gap.op}): every test that mentions the file still passes with that bug planted`);
+      // not that one change alone: every change nearby that no test notices, and the test has to fail for all of them
+      const tg = findTargets({ repo, noweb, gap: found.gap, max: Number(flag('--gap-targets', 10)), wallMs: Number(flag('--gap-target-wall-min', 6)) * 60000, say });
+      found.gap.targets = tg.targets; Object.assign(result.search, { targets: tg.targets.length, targetsTried: tg.tried });
+      say(`${tg.targets.length} change(s) in all that no test notices (${tg.tried} more tried): the test has to fail for every one`);
+      task = { ...task, gap: found.gap, files: [found.gap.file] };
+    }
     else {
       const files = recentFiles(days);
       say(`no test gap found (${found.tried} planted); ${files.length ? 'falling back to the touch-up pass' : 'nothing was changed lately'}`);
@@ -174,12 +183,13 @@ async function main() {
   }
   const agent = await runAgent({ repo, noweb, task, model: { url: chatUrl, token, retryMs: Number(process.env.PR_AGENT_RETRY_MS) || undefined }, limits: { turns: Number(flag('--turns', 40)), wallMs: Number(flag('--wall-min', 25)) * 60000 }, say });
   writeFileSync(join(out, 'transcript.json'), JSON.stringify(agent.log, null, 1));
+  if (task.kind === 'testgap' && task.gap) task.gap.equivalent = agent.equivalent || [];   // (the numbers of listed changes the model says no input can tell apart: the gate allows a few and the PR says which)
   const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say, mutant: task.kind === 'testgap' ? task.gap : null });
   if (check.patch) writeFileSync(join(out, 'patch.diff'), check.patch);
   const d = decide(agent, check);
   Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
     turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs,
-    ...(agent.error ? { error: agent.error } : {}), ...(task.kind === 'testgap' ? { gap: { file: task.gap.file, line: task.gap.line, op: task.gap.op, tests: (task.gap.tests || []).slice(0, 4) } } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
+    ...(agent.error ? { error: agent.error } : {}), ...(task.kind === 'testgap' ? { gap: { file: task.gap.file, line: task.gap.line, op: task.gap.op, tests: (task.gap.tests || []).slice(0, 4), targets: (task.gap.targets || []).map(({ n, op, line }) => ({ n, op, line })), equivalent: task.gap.equivalent || [], ...(agent.equivalentWhy ? { equivalentWhy: agent.equivalentWhy } : {}) } } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
   say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${result.summary.slice(0, 100)}`);
   await finishUp();
 }
