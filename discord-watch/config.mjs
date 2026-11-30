@@ -6,7 +6,8 @@ import { SHARED_PLATFORMS } from './rules.mjs';
 //   optional:          MOD_WATCH_API, MOD_USER_IDS, MOD_ROLE_IDS, WATCH_IGNORE_CHANNELS, NUDGER_CHANNEL_ID, MOD_LOG_CHANNEL_ID, MOD_QUARANTINE_CHANNEL_ID (these three are ignored channels too),
 //                      WATCH_NEW_MEMBER_DAYS, WATCH_ALLOW_INVITES, WATCH_ALLOW_HOSTS (sites that are ours or that the community links to: never called a lookalike of ours),
 //                      AGENT_CHAT_URL, AGENT_SECRET (no model tier without it), WATCH_MIN_CONFIDENCE, WATCH_MODEL_PER_MIN,
-//                      WATCH_STATS_MINUTES (a log line of counts every this many minutes, default 15, 0 = none)
+//                      WATCH_STATS_MINUTES (a log line of counts every this many minutes, default 15, 0 = none),
+//                      WATCH_BUGS_CHANNEL_ID (the bugs channel: a new report from a member and a ✅ reaction are handed to the API, which answers and, for a ✅ from someone allowed, starts the code agent)
 const list = (v) => String(v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const snowflake = (v) => /^\d{17,20}$/.test(String(v ?? ''));
 
@@ -26,6 +27,8 @@ export function loadConfig(env = process.env) {
   if (guildId && !snowflake(guildId)) problems.push('DISCORD_GUILD_ID must be a Discord id');
   if (on && secret && secret.length < 32) problems.push('MOD_WATCH_SECRET must be at least 32 characters (the API refuses a shorter one)');
   const statsMinutes = num('WATCH_STATS_MINUTES', 15, 0, 1440);
+  const bugs = String(env.WATCH_BUGS_CHANNEL_ID ?? '').trim();
+  if (bugs && !snowflake(bugs)) problems.push('WATCH_BUGS_CHANNEL_ID must be a Discord id');
   if (!Number.isInteger(statsMinutes)) problems.push('WATCH_STATS_MINUTES must be a whole number of minutes (0 turns the line off)');
   const ignore = [...ids('WATCH_IGNORE_CHANNELS'), ...['NUDGER_CHANNEL_ID', 'MOD_LOG_CHANNEL_ID', 'MOD_QUARANTINE_CHANNEL_ID'].map((k) => String(env[k] ?? '').trim()).filter(snowflake)];
   const config = {
@@ -34,7 +37,7 @@ export function loadConfig(env = process.env) {
     newMemberDays: num('WATCH_NEW_MEMBER_DAYS', 7, 0, 365), allowInvites: new Set(list(env.WATCH_ALLOW_INVITES).map((c) => c.toLowerCase())), allowHosts: new Set(hosts('WATCH_ALLOW_HOSTS')),
     agentChatUrl: url('AGENT_CHAT_URL', 'https://tacit-helpdesk.onrender.com/agent/chat'), agentSecret: String(env.AGENT_SECRET ?? '').trim(),
     minConfidence: num('WATCH_MIN_CONFIDENCE', 0.7, 0, 1), modelPerMinute: num('WATCH_MODEL_PER_MIN', 10, 1, 120),
-    statsMinutes: Number.isInteger(statsMinutes) ? statsMinutes : 15,
+    statsMinutes: Number.isInteger(statsMinutes) ? statsMinutes : 15, bugsChannelId: snowflake(bugs) ? bugs : '',
   };
   return { on, problems, config };
 }

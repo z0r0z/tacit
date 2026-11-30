@@ -25,8 +25,15 @@ export const plainMessage = (m, edited) => ({
   authorId: m.author?.id, authorUsername: m.author?.username ?? '', authorBot: !!m.author?.bot, webhookId: m.webhookId ?? null, system: !!m.system,
   joinedTimestamp: m.member?.joinedTimestamp ?? null, memberRoleIds: m.member ? [...m.member.roles.cache.keys()] : [],
   memberPermissions: m.member?.permissions?.bitfield != null ? String(m.member.permissions.bitfield) : '0',
-  mentionUserIds: [...(m.mentions?.users?.keys() ?? [])], mentionsEveryone: !!m.mentions?.everyone, edited,
+  mentionUserIds: [...(m.mentions?.users?.keys() ?? [])], mentionsEveryone: !!m.mentions?.everyone, edited, replyToId: m.reference?.messageId ?? null,
 });
+
+// A reaction added in the server, from the raw gateway packet (it carries the member's roles, which the reaction event of discord.js does not): { guildId, channelId, messageId, userId, roleIds, emoji },
+// or null for anything else. Only the ✅ matters to the watcher (a maintainer's go-ahead on a report in the bugs channel).
+export const plainReaction = (packet) => {
+  const d = packet?.d; if (packet?.t !== 'MESSAGE_REACTION_ADD' || !d?.guild_id || !d.user_id) return null;
+  return { guildId: String(d.guild_id), channelId: String(d.channel_id), messageId: String(d.message_id), userId: String(d.user_id), roleIds: Array.isArray(d.member?.roles) ? d.member.roles.map(String) : [], emoji: String(d.emoji?.name ?? '') };
+};
 
 // An edited message as the watcher takes it, or null when there is nothing to look at (no server, or the text did not change). A message read again over REST carries no member, and
 // message.member is only what the cache holds: without the member a moderator's edit would look like a new member's, with no roles and no permissions. So the member is fetched first

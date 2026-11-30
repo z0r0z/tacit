@@ -6,6 +6,7 @@
 //            mentionUserIds, mentionsEveryone, edited }
 // config:  { guildId, apiUrl, secret, botUserId (may be set later), modUserIds, modRoleIds, ignoreChannels (Set), newMemberDays, allowInvites (Set), retryDelayMs, apiTimeoutMs }
 // The report goes to POST {apiUrl}/mod/flag with the bearer secret; see README.md for the body.
+// The bugs channel (config.bugsChannelId) is the one place it also hands something over besides a flag: bug(message) for a new report, approve(reaction) for a ✅ (POST /bugs/report and /bugs/approve).
 import { createHash } from 'node:crypto';
 import { evaluate, makeTracker, redactSecrets } from './rules.mjs';
 
@@ -89,10 +90,10 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   }
 
   // one POST; a network error or a 5xx is tried once more, a 4xx never
-  async function post(body) {
+  async function post(body, path = '/mod/flag') {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetchImpl(`${String(cfg.apiUrl).replace(/\/+$/, '')}/mod/flag`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.secret}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.apiTimeoutMs) });
+        const res = await fetchImpl(`${String(cfg.apiUrl).replace(/\/+$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.secret}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(cfg.apiTimeoutMs) });
         if (res.status >= 500) { if (attempt === 0) { await sleep(cfg.retryDelayMs); continue; } return { ok: false, status: res.status }; }
         let json = null; try { json = await res.json(); } catch { /* no body */ }
         return { ok: res.ok, status: res.status, handled: typeof json?.handled === 'string' ? json.handled.replace(/[^a-z-]/gi, '').slice(0, 20) : undefined };
@@ -180,7 +181,38 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     try { return await p; } finally { active.delete(p); }
   }
 
+  // The bugs channel. A new report from a member (not staff, not a bot, not a reply, not an edit, at least a sentence) is handed to the API, which answers it under the message; a recovery phrase or a key in it
+  // is masked here, as for a flag. A ✅ reaction in that channel is handed over with the roles of whoever added it; the API hears it only from the people who may ask for a change.
+  // Neither is counted in the tally, and neither ever throws. The text and the names are never logged.
+  const track = (p) => { active.add(p); p.then(() => active.delete(p), () => active.delete(p)); return p; };
+  const inBugs = (guildId, channelId) => !!cfg.bugsChannelId && String(guildId) === String(cfg.guildId) && String(channelId) === String(cfg.bugsChannelId);
+  const bug = (m) => track((async () => {
+    try {
+      if (!m || !inBugs(m.guildId, m.channelId)) return { skipped: 'not the bugs channel' };
+      if (m.authorBot || m.webhookId || m.system || m.edited || m.replyToId) return { skipped: 'not a new report' };
+      if (config.botUserId && String(m.authorId) === String(config.botUserId)) return { skipped: 'own message' };
+      if (isStaff(m)) return { skipped: 'staff' };
+      const text = cutSnippet(redactSecrets(m.content), 1500);
+      if (text.length < 30) return { skipped: 'too short' };
+      const r = await post({ guild: m.guildId, channel: m.channelId, message: m.id, author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown' }, text }, '/bugs/report');
+      log(`bug report message=${m.id} author=${m.authorId} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
+      return { sent: r.ok, status: r.status };
+    } catch (e) { try { log(`bug error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
+  })());
+  const approve = (e) => track((async () => {
+    try {
+      if (!e || e.emoji !== '✅' || !inBugs(e.guildId, e.channelId)) return { skipped: 'not for us' };
+      if (config.botUserId && String(e.userId) === String(config.botUserId)) return { skipped: 'own reaction' };
+      const r = await post({ guild: e.guildId, channel: e.channelId, message: e.messageId, user: { id: String(e.userId), roles: (e.roleIds || []).map(String).slice(0, 60) } }, '/bugs/approve');
+      log(`bug go-ahead message=${e.messageId} by=${e.userId} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}`);
+      return { sent: r.ok, status: r.status };
+    } catch (err) { try { log(`bug error: ${plain(err?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
+  })());
+
+  // A new message, as index.mjs hands it over: read for moderation first, and only one the rules did not flag goes on to the bugs flow (a scam posted in the bugs channel is not thanked).
+  async function message(m) { const r = await handle(m); if (!r?.rules?.length) await bug(m); return r; }
+
   // resolves once every message that is being looked at has been dealt with (the service waits for this, briefly, when it is stopped)
   const drain = async () => { while (active.size) await Promise.allSettled([...active]); };
-  return { handle, isStaff, drain, takeTally };
+  return { handle, message, bug, approve, isStaff, drain, takeTally };
 }

@@ -6,8 +6,9 @@ A small open model, run by the community's idle machines, makes small code chang
 Discord                                         GitHub Actions (this repo)                         Community nodes
   /improve "…"   /review 123                      .github/workflows/pr-agent.yml                      run-agent.sh: llama-server with
   right-click a message > Prepare a PR   ──►      tools/pr-agent (the hands and the gates)  ──►       Qwen3.6-35B-A3B + worker.mjs
-  "Prepare a fix" under a review finding          reads, edits, runs tests in a checkout              answers one agent turn at a time
-  (or the daily autonomous pass)                  ▲   asks for one model turn at a time  ──►  help desk gateway  /agent/chat
+  ✅ on a report in the bugs channel               reads, edits, runs tests in a checkout              answers one agent turn at a time
+  "Prepare a fix" under a review finding           ▲   asks for one model turn at a time  ──►  help desk gateway  /agent/chat
+  (or the daily autonomous pass)                  │
         ▲                                         │                                              (leases the turn to a big node)
         └──── tacit-bot posts the outcome ◄───────┴── draft PR, or a suggestion, or "nothing"
 ```

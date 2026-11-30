@@ -59,6 +59,7 @@ export function parseDigest(b) {
 }
 
 export const sendBotMessage = (env, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl);
+export const sendBotMessageTo = (env, channelId, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl, channelId);   // (a reply under a report in #bugs)
 
 // opts.fix adds a "Prepare a fix" button (only when the code agent is switched on: see pr-agent.js)
 export function renderFinding(f, opts = {}) {
@@ -89,8 +90,8 @@ export const renderPing = () => ({ content: 'The review channel is connected.', 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // POST one message as the bot; a rate-limited reply is waited out once.
-async function sendMessage(env, message, fetchImpl) {   // (exported below as sendBotMessage, for the code agent's reports)
-  const url = `https://discord.com/api/v10/channels/${env.NUDGER_CHANNEL_ID}/messages`;
+async function sendMessage(env, message, fetchImpl, channelId = env.NUDGER_CHANNEL_ID) {   // (exported below as sendBotMessage, for the code agent's reports)
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages`;
   for (let attempt = 0; attempt < 2; attempt++) {
     let res;
     try { res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message), signal: AbortSignal.timeout(8000) }); }
@@ -111,9 +112,9 @@ async function sendMessage(env, message, fetchImpl) {   // (exported below as se
 
 // Read, or change, one message the bot posted in the review channel (the code agent's report is edited when its pull request closes). A rate-limited reply is waited out once.
 // -> { ok, content } for a read, { ok } for an edit; { ok: false, status, error } otherwise (status 404: the message is gone).
-async function botMessageCall(env, id, method, body, fetchImpl) {
-  if (!/^\d{17,20}$/.test(String(id || ''))) return { ok: false, status: 0, error: 'no message id' };
-  const url = `https://discord.com/api/v10/channels/${env.NUDGER_CHANNEL_ID}/messages/${id}`;
+async function botMessageCall(env, id, method, body, fetchImpl, channelId = env.NUDGER_CHANNEL_ID) {
+  if (!/^\d{17,20}$/.test(String(id || '')) || !/^\d{17,20}$/.test(String(channelId || ''))) return { ok: false, status: 0, error: 'no message id' };
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages/${id}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     let res;
     try { res = await fetchImpl(url, { method, headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(8000) }); }
@@ -127,12 +128,12 @@ async function botMessageCall(env, id, method, body, fetchImpl) {
     let data = {};
     try { data = await res.json(); } catch {}
     if (!res.ok) return { ok: false, status: res.status, error: String(data?.message || 'discord refused').slice(0, 120) };
-    return { ok: true, content: String(data?.content ?? '') };
+    return { ok: true, content: String(data?.content ?? ''), author: data?.author ? { id: String(data.author.id || ''), bot: !!data.author.bot } : null, type: Number(data?.type ?? 0), replyTo: data?.message_reference?.message_id ? String(data.message_reference.message_id) : null };
   }
   return { ok: false, status: 429, error: 'rate limited' };
 }
-export const getBotMessage = (env, id, fetchImpl = fetch) => botMessageCall(env, id, 'GET', null, fetchImpl);
-export const editBotMessage = (env, id, patch, fetchImpl = fetch) => botMessageCall(env, id, 'PATCH', patch, fetchImpl);
+export const getBotMessage = (env, id, fetchImpl = fetch, channelId) => botMessageCall(env, id, 'GET', null, fetchImpl, channelId);
+export const editBotMessage = (env, id, patch, fetchImpl = fetch, channelId) => botMessageCall(env, id, 'PATCH', patch, fetchImpl, channelId);
 
 // One line to show the channel is wired up end to end; it records nothing, so it never takes a day's place.
 export async function postPing(env, fetchImpl = fetch) {
