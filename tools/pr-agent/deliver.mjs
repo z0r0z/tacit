@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stageChanged } from './stage.mjs';
 import { describeChange } from './plant.mjs';
+import { visionLine } from './vision.mjs';
 
 // Text that came from a person or a model is shown as text: GitHub notifies whoever is @mentioned and links #123 to an issue, so neither survives into a PR body.
 export const defang = (t, n = 2000) => String(t ?? '').replace(/\r/g, '').replace(/@(?=[A-Za-z0-9_-])/g, '@​').replace(/#(?=\d)/g, '#​').slice(0, n);
@@ -22,7 +23,8 @@ export function prBody({ task, result }) {
     ...targets.map((t) => `- ${eq.has(t.n) ? '(said to be equivalent) ' : ''}${defang(`${t.n}. ${describeChange(t)}`, 320)}`), ''] : [];
   const rows = (result.gates || []).map((g) => `| ${g.gate} | ${g.ok ? 'pass' : '**no**'} | ${defang(g.note, 200).replace(/\|/g, '/')} |`).join('\n');
   return [`Opened by tacit-bot as a **draft**. A person must read this before anything is merged; nothing here merges itself.`, '',
-    `**Asked for.** ${asked}`, '', `**What changed.** ${defang(result.summary, 300)}`, '', ...planted, `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
+    `**Asked for.** ${asked}`, '', ...(result.vision?.pictures ? [`**Screenshots.** ${defang(visionLine(result.vision), 200)}. What an image model wrote about them went to the coding agent as context and may be wrong: check the change against the screenshot itself in the Discord message.`, ''] : []),
+    `**What changed.** ${defang(result.summary, 300)}`, '', ...planted, `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
     '**Checks.** Every one of these passed, or this would have been a suggestion in Discord and not a pull request.', '', '| check | result | detail |', '|---|---|---|', rows, '',
     `**How it was made.** ${result.node?.model ? `Model \`${defang(result.node.model, 60)}\` on a community node${result.node.tier ? ` (${result.node.tier})` : ''}` : 'An open model'}; ${result.turns} turns, about ${result.tokens} tokens. The conversation is in the workflow run's artifacts.`, '',
     'The change was written by a small open model and has had only the checks above. Review it as you would an outside contribution.'].join('\n');
@@ -63,7 +65,8 @@ export function reportPayload({ task, result, prUrl }) {
     text: defang(result.summary, 700), failedGates: failed.slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
     ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,
-    source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined };
+    source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined,
+    ...(result.vision?.pictures ? { shots: defang(`${visionLine(result.vision)}${result.vision.excerpt ? `: "${result.vision.excerpt}"` : ''}`, 300) } : {}) };
 }
 // A post at the end of a run goes out after minutes of gates, over a connection that has sat idle, and can fail before it reaches the server ("fetch failed"): two local test runs on a loaded machine lost
 // one that way. Both endpoints take a repeat (the API posts a report once per run id, the gateway pays an attempt once), so a thrown network error is tried again, twice, after a short wait. An answer,

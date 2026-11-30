@@ -152,7 +152,7 @@ export function parseReport(b) {
   const t = b.target && typeof b.target === 'object' ? b.target : null;
   const target = t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value))) || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value))) || (t.type === 'file' && FILE_PATH.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value)))) ? { type: t.type, value: String(t.value) } : null;
   return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
-    lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), source: clean(b.source, 60),
+    lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), shots: clean(b.shots, 300), source: clean(b.source, 60),
     ...(b.kind === 'review' ? { findings, target, label: clean(b.label, 80) || targetLabel(target) } : {}) } };
 }
 
@@ -162,7 +162,7 @@ export function renderReport(r, id, opts = {}) {
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
   const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
-    r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
+    r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
   return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }

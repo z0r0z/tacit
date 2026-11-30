@@ -22,6 +22,7 @@ import { checkPatch } from './gates.mjs';
 import { findGap, findTargets } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
 import { cleanExtras } from './extras.mjs';
+import { readScreenshots } from './vision.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -148,6 +149,12 @@ async function main() {
   }
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
+  if (task.kind === 'request' && task.images?.length) {
+    // the pictures that came with the report (a ✅ on it read them from the channel) are read by an image model before the run, and the run is told what they say (and how many it could not see)
+    const v = await readScreenshots({ task, chatUrl, token, say });
+    task = { ...task, screenshots: v.screenshots, unread: v.unread };
+    result.vision = { pictures: task.images.length, read: v.screenshots.length, why: v.why, ...(v.screenshots.length ? { excerpt: v.screenshots[0].text.replace(/\s+/g, ' ').slice(0, 200) } : {}) };
+  }
   if (task.kind === 'testgap' && !task.gap) {
     // look for a bug the tests do not notice (no model is asked anything here); when there is none, fall back to the touch-up pass
     const days = Number(flag('--gap-days', 3));

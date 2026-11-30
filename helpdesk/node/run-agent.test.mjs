@@ -29,4 +29,10 @@ check('29 GB is refused and 30 GB is not', edge.status === 1 && run({ ram: 30, v
 const noMiner = spawnSync('bash', [SH], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, DRY_RUN: '1', MINER: 'nope', HW_JSON: '{"ram":96,"vram":6,"cores":16}' } });
 check('without a valid address it says so and stops', noMiner.status === 1 && /MINER/.test(noMiner.stderr));
 check('KINDS can be changed by the operator', /KINDS=agent,scan /.test(run({ ram: 96, vram: 6, cores: 16, os: 'linux', arch: 'x64', unified: false }, { KINDS: 'agent,scan' }).stdout));
+// ---- reading screenshots is opt-in: VISION=1 adds the model's vision file to the plan, the --mmproj flag to the server and 'vision' to what the worker takes
+{ const HW = { ram: 96, vram: 6, cores: 16, os: 'linux', arch: 'x64', unified: false }, off = run(HW), on = run(HW, { VISION: '1' }), vis = run(HW, { VISION: '1', KINDS: 'vision' });
+  check('without VISION=1 nothing about pictures is in the plan: no vision file, no --mmproj, and the worker takes agent turns only', !/mmproj/.test(off.stdout) && !/vision/.test(off.stdout) && /KINDS=agent /.test(off.stdout), off.stdout);
+  check('with VISION=1 the plan names the vision file, starts the server with --mmproj pointing at it, and the worker takes agent turns and pictures', on.status === 0 && /plan: vision file \S+\/mmproj\.gguf \(0\.9 GB\)/.test(on.stdout) && / --mmproj \S+\/mmproj\.gguf --image-min-tokens 1024$/.test(plan(on)) && /KINDS=agent,vision /.test(on.stdout), on.stdout);
+  check('the rest of the plan is the same with VISION=1 (the measured flags are untouched) and an operator\'s KINDS still wins', plan(on).replace(/ --mmproj \S+ --image-min-tokens 1024$/, '') === plan(off) && /KINDS=vision /.test(vis.stdout));
+  check('VISION=0 or anything but 1 is off', !/mmproj/.test(run(HW, { VISION: '0' }).stdout) && !/mmproj/.test(run(HW, { VISION: 'yes' }).stdout)); }
 console.log(fails ? `${fails} FAILED` : 'run-agent: all tests passed'); process.exit(fails ? 1 : 0);

@@ -33,12 +33,13 @@ export function tierOf(hw) {
 export function makeLeases(opts = {}) {
   const o = { leaseMs: 120000, waitMs: 20000, canaryEvery: 6, canaryMaxAgeMs: 86400000, strikeLimit: 3, strikeWindowMs: 3600000, banMs: 3600000, onlineMs: 60000, maxTries: 2,
     now: () => Date.now(), ledger: null, canary: null, vet: () => null, scan: null, check: null, checkShare: 1, rand: Math.random, payable: null, scanPerHour: 12, sweepMs: 5000,
-    points: { answer: 1, canary: 1, scan: 1, check: 1, agent: 0 },      // credited per unit; the policy is the operator's, set by env in server.mjs
+    points: { answer: 1, canary: 1, scan: 1, check: 1, agent: 0, vision: 0 },      // credited per unit; the policy is the operator's, set by env in server.mjs
     clientMaxPerDay: 100,                           // points one client (IP hash) can earn in a UTC day, however many addresses it names
     clientIdleMs: 3 * 86400000, statsMiners: 50,    // a client unheard of this long (not banned, no recent strikes) is forgotten; /stats names this many miners, the most points first
     // Agent points. A turn pays nothing by itself (a junk reply is cheap to fake); an ATTEMPT pays by its outcome, split among the machines that served its turns in proportion to how many
     // they served, and only to a machine that has recently passed a synthetic turn with a checkable answer (agentCanary). Everything here is off until agentDailyPoints > 0.
     agentPoints: { pr: 40, suggestion: 4, nothing: 1 }, agentDailyPoints: 0, agentMaxPerAddrDay: 60, agentHouse: [], agentCanary: null, agentCanaryEvery: 25, agentCanaryMaxAgeMs: 86400000,
+    visionModels: [], visionLeaseMs: 300000,   // visionModels: the model-name prefixes a node must run to be handed pictures to describe (none: vision jobs are off); a picture can take a slow machine minutes
     agentModels: [], agentLeaseMs: 600000,   // agentModels: the model-name prefixes a node must run to be handed agent turns (none: agent jobs are off); a turn can run for minutes, so its lease is long
     persist: null, ipSalt: '', ...opts };   // persist: a file for bans, strikes and totals, so a restart does not clear them; ipSalt: keys the client hash (empty: a plain hash)
   const ckOf = (ip) => (o.ipSalt ? createHmac('sha256', String(o.ipSalt)).update(String(ip)).digest('hex').slice(0, 16) : hash(ip));
@@ -57,6 +58,9 @@ export function makeLeases(opts = {}) {
   const miner = (a) => { a = a.toLowerCase(); if (!miners.has(a)) miners.set(a, { answered: 0, canaryPass: 0, canaryFail: 0, errors: 0, points: 0, last: 0 }); return miners.get(a); };
   // An agent turn goes only to a node that asked for it, holds a big model whole (tierOf), and says it runs one of the allowed models: the operator names those, nothing else is trusted.
   const agentOk = (nd) => !!(o.agentModels.length && nd && nd.model && tierOf(nd.hw) === 'big' && o.agentModels.some((p) => nd.model.startsWith(p)));
+  // A picture to describe goes only to a node that said in its last request that it takes them (it was started with the model's vision file), and says it runs one of the allowed models.
+  // Nothing is paid for it yet (points.vision is 0) and there is no synthetic picture to test it with: what comes back is only words, read by the runner as a machine's reading and never shown to anyone.
+  const visionOk = (nd) => !!(o.visionModels.length && nd && nd.vision === true && nd.model && o.visionModels.some((p) => nd.model.startsWith(p)));
   const agentTurns = new Map();   // attempt id -> Map(address -> { turns, ms, ck }): who served which attempt's turns, until the attempt is paid
   const agentDay = { day: -1, emitted: 0, perAddr: new Map() };   // what the agent job has paid out today, in all and per address
   const creditPts = (ck, addr, pts) => { const c = client(ck), d = dayNo(); if (c.day !== d) { c.day = d; c.dayPoints = 0; } pts = Math.max(0, Math.min(pts, o.clientMaxPerDay - c.dayPoints)); c.dayPoints += pts; miner(addr).points += pts; return pts; };
@@ -78,7 +82,7 @@ export function makeLeases(opts = {}) {
 
   function enqueue(kind, messages, { max_tokens = 300, temperature = 0.2, timeoutMs = 12000, ctxText = '', askerIp = null, tools, seed, attempt } = {}) {
     return new Promise((resolve, reject) => {
-      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? ckOf(askerIp) : null, ...(kind === 'agent' ? { tools, seed, attempt, leaseMs: o.agentLeaseMs } : {}) };
+      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? ckOf(askerIp) : null, ...(kind === 'agent' ? { tools, seed, attempt, leaseMs: o.agentLeaseMs } : kind === 'vision' ? { leaseMs: o.visionLeaseMs } : {}) };
       job.timer = setTimeout(() => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); leased.delete(job.id); reject(new Error('no node answered in time')); }, timeoutMs);
       queue.push(job); wake();
     });
@@ -98,8 +102,9 @@ export function makeLeases(opts = {}) {
     const nd = node(ck, addr); nd.seen = t;
     if (hw !== undefined) nd.hw = cleanHw(hw);   // a node that says nothing keeps what it said before
     if (model !== undefined) nd.model = cleanModel(model);
+    nd.vision = Array.isArray(kinds) && kinds.includes('vision');   // (what it takes THIS time: a node restarted without the vision file stops saying so)
     if (c.bannedUntil > t) return { banned: true };
-    kinds = kinds.filter((k) => k === 'answer' || k === 'scan' || (k === 'agent' && agentOk(nd))); if (!kinds.length) return null;
+    kinds = kinds.filter((k) => k === 'answer' || k === 'scan' || (k === 'agent' && agentOk(nd)) || (k === 'vision' && visionOk(nd))); if (!kinds.length) return null;
     const who = { addr, ck }; c.leases++;
     // A canary rides along with real work: one after every canaryEvery jobs this client has taken, or after a day without one (so a node
     // that is only ever idle is still checked now and then). Idle polls do not count, so an idle node is never woken just to be tested.
@@ -158,6 +163,13 @@ export function makeLeases(opts = {}) {
       clearTimeout(job.timer); m.answered++; timed(ck, L); const pts = credit(ck, addr, 'agent', job); if (pts > 0) log({ ev: 'agent', miner: addr, job: job.id, points: pts });
       job.resolve({ message: msg, miner: addr, node: { tier: tierOf(node(ck, addr).hw), model: node(ck, addr).model || null } }); return { ok: true, points: pts };
     }
+    if (job.kind === 'vision') {
+      // a picture's description: plain words for the runner to read as a machine's reading, shown to nobody and not vetted like a visitor's answer (an address in a screenshot is what it is for); control characters out, cut at 4000
+      const words = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 4000);
+      if (!words) { m.errors++; requeue(); return { ok: true, points: 0 }; }
+      clearTimeout(job.timer); m.answered++; timed(ck, L); const pts = credit(ck, addr, 'vision', job); if (pts > 0) log({ ev: 'vision', miner: addr, job: job.id, points: pts });
+      job.resolve({ text: words, miner: addr, node: { tier: tierOf(node(ck, addr).hw), model: node(ck, addr).model || null } }); return { ok: true, points: pts };
+    }
     text = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 4000);
     if (job.canary) {
       const pass = (() => { try { return !!job.check(text); } catch { return false; } })();
@@ -202,7 +214,7 @@ export function makeLeases(opts = {}) {
   const capacity = () => { const tiers = { big: 0, small: 0, unknown: 0 }; let ramGb = 0, vramGb = 0; for (const c of online()) { tiers[tierOf(c.hw)]++; if (c.hw) { ramGb += c.hw.ram; vramGb += c.hw.vram; } } return { tiers, ramGb, vramGb }; };
   const stats = () => ({ online: nodesOnline(), queued: queue.length, leased: leased.size, waiting: waiters.length,
     minerCount: miners.size, miners: [...miners.entries()].sort((x, y) => y[1].points - x[1].points).slice(0, o.statsMiners).map(([a, m]) => ({ miner: a.slice(0, 8) + '…' + a.slice(-4), ...m })), banned: [...clients.values()].filter((c) => c.bannedUntil > o.now()).length,
-    capacity: capacity(), agentNodes: online().filter(agentOk).length, agentPay: { dailyBudget: o.agentDailyPoints, paidToday: agentDay.day === dayNo() ? agentDay.emitted : 0, proven: online().filter((n) => n.agentOkAt && o.now() - n.agentOkAt <= o.agentCanaryMaxAgeMs).length }, nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
+    capacity: capacity(), agentNodes: online().filter(agentOk).length, visionNodes: online().filter(visionOk).length, agentPay: { dailyBudget: o.agentDailyPoints, paidToday: agentDay.day === dayNo() ? agentDay.emitted : 0, proven: online().filter((n) => n.agentOkAt && o.now() - n.agentOkAt <= o.agentCanaryMaxAgeMs).length }, nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
   // The runner reports how an attempt ended: pay the machines that served its turns. Idempotent (the attempt's record is spent), bounded by the day's budget and each address's day, and
   // closed to the house node, to a machine that is banned, and to one that has not recently passed an agent canary. Returns { ok, credited: [{ miner, points }], note? }.
   function creditAgent({ attempt, status }) {
