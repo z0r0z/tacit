@@ -148,7 +148,7 @@ try {
   // limit sell 1000 TAC at +10%
   await p.click('#side-seg [data-side="sell"]');
   await p.fill('#amt', '1000'); await until(p, () => /Place limit sell/.test(document.querySelector('#go')?.textContent || ''), null, 30000);
-  await p.click('#lim-chips [data-px]:nth-child(4)');                       // +10% of the market
+  await p.click('#lim-chips [data-p]:nth-child(4)');                       // +10% of the market
   const sellPx = Number(await p.inputValue('#lim-px'));
   ok(sellPx > mkt * 1.05, `a chip moves the price (${sellPx})`);
   ok(/once filled/.test(await text(p, '#lim-sum')) && /better/.test(await text(p, '#lim-sum')), 'the terms say what you get and that the price beats the market');
@@ -191,6 +191,30 @@ try {
   const last = r.walletLog.sends.at(-1);
   ok(last.to.toLowerCase() === SWAPBOARD.toLowerCase() && last.data.startsWith('0x21dd76f9'), 'cancelling an ETH bid unwraps, so the ETH comes back as ETH');
   ok(await ethBal(w.account) > eth0 - E18 / 100n, 'the ETH is back (all but the network fees)');
+  // TAC per ETH: the same price turned over
+  await p.click('#side-seg [data-side="sell"]');
+  await p.fill('#amt', '1000');
+  await p.fill('#lim-px', String(mkt.toFixed(12)));
+  await p.click('#lim-unit [data-unit="tac"]');
+  const flipped = Number(await p.inputValue('#lim-px'));
+  ok(Math.abs(flipped - 1 / mkt) / (1 / mkt) < 2e-3, `switching to TAC per ETH turns the price over (${mkt} ETH per TAC -> ${flipped} TAC per ETH)`);
+  ok(/TAC per ETH/.test(await text(p, '#lim-ulbl')) && /Market ≈ [\d.,]+ TAC per ETH/.test(await text(p, '#lim-hint')), 'the unit label and the market hint follow it');
+  ok((await p.$$eval('#lim-chips button', (bs) => bs.map((b) => b.textContent))).join() === 'Market,+1%,+5%,+10%', 'the chips still mean better for you on a sell');
+  const better = (1 / (mkt * 1.05)).toPrecision(5);                               // 5% above market in ETH per TAC, typed as TAC per ETH
+  await p.fill('#lim-px', better);
+  await until(p, () => /Place limit sell/.test(document.querySelector('#go')?.textContent || ''), null, 30000);
+  ok(/better/.test(await text(p, '#lim-sum')) && /\d+\.?\d* ETH/.test(await text(p, '#lim-sum')), 'a price typed that way is read as the same order (better than market, paid in ETH)');
+  await p.click('#go');
+  await until(p, () => /Limit order placed/.test(document.querySelector('#status')?.textContent || ''), null, 120000);
+  const placed = (await orderRows()).find((o) => o.maker.toLowerCase() === w.account.toLowerCase());
+  ok(placed && Math.abs(Number(placed.priceE18) / 1e18 - 1 / Number(better)) / (1 / Number(better)) < 1e-6, `on the Swapboard it is the same price, in ETH per TAC (${placed && Number(placed.priceE18) / 1e18})`);
+  await p.click('#lim-unit [data-unit="eth"]');
+  ok(Math.abs(Number(await p.inputValue('#lim-px')) - 1 / Number(better)) / (1 / Number(better)) < 2e-3, 'and switching back gives the ETH price again');
+  ok(await p.evaluate(() => JSON.parse(localStorage.getItem('tacit-trade-limit-pref-v1')).unit) === 'eth', 'the unit is remembered');
+  await p.click('#status [data-lim-yours]');
+  await until(p, () => !!document.querySelector('[data-lim-cancel]'), null, 60000);
+  await p.click('[data-lim-cancel]');
+  await until(p, () => /Order cancelled/.test(document.querySelector('#status')?.textContent || ''), null, 120000);
   // a worse-than-market price must be acknowledged
   await p.click('#side-seg [data-side="sell"]');
   await p.fill('#amt', '1000'); await p.fill('#lim-px', String((mkt * 0.8).toFixed(12)));

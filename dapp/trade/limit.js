@@ -13,13 +13,24 @@ const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == nu
 export function mountLimit(host, c) {
   const pref = ls.get(PREF, {});
   const L = {
-    px: '', touched: false, ack: false, busy: false,
+    px: '', p: null, unit: pref.unit === 'tac' ? 'tac' : 'eth', touched: false, ack: false, busy: false,
     exp: EXPIRY_CHOICES.some(([v]) => v === String(pref.exp)) ? String(pref.exp) : '604800', partial: pref.partial !== false,
     mine: [], closed: [], loaded: false, failed: false, cancelling: new Set(), job: null,
   };
   const market = () => c.marketEthPerTac();                       // ETH per TAC now, or null
   const parse = (t) => c.parseUnits(String(t || ''), 18);
-  const price = () => parse(L.px);
+  // The price is kept as ETH per TAC (L.p, 1e18-scaled), whichever way the field reads it: TAC per ETH is the same price turned over, so the order placed is the same.
+  const price = () => L.p;
+  const pOf = (x) => BigInt(Math.round(x * 1e18));
+  const shown = (p) => (L.unit === 'tac' ? plain(1e18 / Number(p)) : plain(Number(p) / 1e18));
+  const savePref = () => ls.set(PREF, { exp: L.exp, partial: L.partial, unit: L.unit });
+  function setP(p) { L.p = p && p > 0n ? p : null; L.px = L.p ? shown(L.p) : ''; pxIn.value = L.px; }
+  function setText(t) {
+    L.px = t;
+    const q = parse(t);
+    L.p = !q || q <= 0n ? null : L.unit === 'tac' ? (E18 * E18) / q : q;
+    if (L.p === 0n) L.p = null;
+  }
   const fmtPx = (p) => c.fmtUnits(p, 18, 10);
   const expLabel = () => (EXPIRY_CHOICES.find(([v]) => v === L.exp) || [0, '7 days'])[1];
   const nowS = () => Math.floor(Date.now() / 1000);
@@ -42,9 +53,10 @@ export function mountLimit(host, c) {
 
   // ── the ticket's panel ─────────────────────────────────────────────────────
   host.innerHTML = `
-    <div class="lbl"><span>Limit price</span><span class="mute" id="lim-hint"></span></div>
-    <div class="amt lim-px"><input id="lim-px" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Limit price in ETH per TAC"><span class="u">ETH per TAC</span></div>
+    <div class="lbl"><span>Limit price</span><div class="seg sm" id="lim-unit" role="group" aria-label="Price in"><button type="button" data-unit="eth">ETH per TAC</button><button type="button" data-unit="tac">TAC per ETH</button></div></div>
+    <div class="amt lim-px"><input id="lim-px" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Limit price in ETH per TAC"><span class="u" id="lim-ulbl">ETH per TAC</span></div>
     <div class="chips" id="lim-chips" role="group" aria-label="Price from the market"></div>
+    <p class="note" id="lim-hint"></p>
     <div id="lim-sum"></div>
     <div class="slip"><span class="mute">Rests</span><div class="seg sm" id="lim-exp" role="group" aria-label="How long the order rests">${EXPIRY_CHOICES.map(([v, l]) => `<button type="button" data-exp="${v}">${l}</button>`).join('')}</div></div>
     <label class="ack lim-part"><input type="checkbox" id="lim-part"><span>Let it fill in parts. Otherwise a taker must take the whole order.</span></label>`;
@@ -53,10 +65,14 @@ export function mountLimit(host, c) {
 
   function paint() {
     const m = market(), v = view(), side = c.side();
-    if (!L.px && !L.touched && m) { L.px = plain(m); pxIn.value = L.px; }
+    if (!L.p && !L.touched && m) setP(pOf(Number(plain(m))));
+    const tacU = L.unit === 'tac';
+    $('#lim-unit').querySelectorAll('[data-unit]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.unit === L.unit)));
+    $('#lim-ulbl').textContent = tacU ? 'TAC per ETH' : 'ETH per TAC';
+    pxIn.setAttribute('aria-label', `Limit price in ${tacU ? 'TAC per ETH' : 'ETH per TAC'}`);
     const steps = side === 'sell' ? [1, 5, 10] : [-1, -5, -10];
-    $('#lim-chips').innerHTML = m ? `<button type="button" data-px="${plain(m)}">Market</button>${steps.map((s) => `<button type="button" data-px="${plain(m * (1 + s / 100))}">${s > 0 ? '+' : '−'}${Math.abs(s)}%</button>`).join('')}` : '';
-    $('#lim-hint').textContent = m ? `market ≈ ${plain(m)} ETH` : '';
+    $('#lim-chips').innerHTML = m ? `<button type="button" data-p="${pOf(Number(plain(m)))}">Market</button>${steps.map((s) => `<button type="button" data-p="${pOf(Number(plain(m * (1 + s / 100))))}">${s > 0 ? '+' : '−'}${Math.abs(s)}%</button>`).join('')}` : '';
+    $('#lim-hint').textContent = m ? (tacU ? `Market ≈ ${plain(1 / m)} TAC per ETH` : `Market ≈ ${plain(m)} ETH per TAC`) : '';
     $('#lim-exp').querySelectorAll('[data-exp]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.exp === L.exp)));
     $('#lim-part').checked = L.partial;
     const kv = (k, val) => `<div class="kv"><span>${k}</span><b>${val}</b></div>`;
@@ -201,20 +217,21 @@ export function mountLimit(host, c) {
 
   // ── events ─────────────────────────────────────────────────────────────────
   host.addEventListener('click', (e) => {
-    const px = e.target.closest('[data-px]'), ex = e.target.closest('[data-exp]');
-    if (px) { L.px = px.dataset.px; L.touched = true; pxIn.value = L.px; L.ack = false; c.changed(); }
-    else if (ex) { L.exp = ex.dataset.exp; ls.set(PREF, { exp: L.exp, partial: L.partial }); c.changed(); }
+    const px = e.target.closest('[data-p]'), ex = e.target.closest('[data-exp]'), un = e.target.closest('[data-unit]');
+    if (px) { setP(BigInt(px.dataset.p)); L.touched = true; L.ack = false; c.changed(); }
+    else if (un) { if (L.unit !== un.dataset.unit) { L.unit = un.dataset.unit; savePref(); setP(L.p); c.changed(); } }
+    else if (ex) { L.exp = ex.dataset.exp; savePref(); c.changed(); }
   });
   host.addEventListener('change', (e) => {
     if (e.target.id === 'lim-ack') { L.ack = e.target.checked; c.changed(); }
-    else if (e.target.id === 'lim-part') { L.partial = e.target.checked; ls.set(PREF, { exp: L.exp, partial: L.partial }); c.changed(); }
+    else if (e.target.id === 'lim-part') { L.partial = e.target.checked; savePref(); c.changed(); }
   });
-  pxIn.addEventListener('input', () => { L.px = pxIn.value; L.touched = true; L.ack = false; c.changed(); });
+  pxIn.addEventListener('input', () => { setText(pxIn.value); L.touched = true; L.ack = false; c.changed(); });
   pxIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') c.go(); });
 
   return {
     paint, goState, place, refresh, cancel, mineHtml, count,
-    resetPrice() { L.px = ''; L.touched = false; L.ack = false; pxIn.value = ''; },
+    resetPrice() { L.p = null; L.px = ''; L.touched = false; L.ack = false; pxIn.value = ''; },
     get busy() { return L.busy; },
   };
 }
