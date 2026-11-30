@@ -190,10 +190,13 @@ try {
   patch.on = false;
   r0 = await openPage({ width: 1280, height: 900 }, null);
   await until(r0.page, () => /outside review/.test(document.querySelector('#cards')?.textContent || ''));
-  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'a #zombis link opens the Zombis tab and hides the addresses');
+  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'the shop opens on the Zombis tab, the addresses hidden');
+  ok((await r0.page.$$eval('#tabs [data-tab]', (a) => a.map((b) => b.dataset.tab))).join() === 'cards,addresses', 'Zombis is the first tab');
   ok(/opens once its contract has had an outside review/.test(await text(r0.page, '#cards')) && /Connect a wallet/.test(await text(r0.page, '#mine')), 'before the shop is deployed the tab says it opens after review, and offers to show your cards');
   await r0.page.click('[data-tab="addresses"]');
-  ok(!(await r0.page.$('#tab-addresses').then((e) => e.isHidden())) && (await r0.page.$('#cards').then((e) => e.isHidden())) && !/#zombis/.test(await r0.page.evaluate(() => location.hash)), 'the Addresses tab brings the vanity shelf back and drops the hash');
+  ok(!(await r0.page.$('#tab-addresses').then((e) => e.isHidden())) && (await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.evaluate(() => location.hash)) === '#addresses', 'the Addresses tab shows the vanity shelf, at #addresses');
+  await r0.page.click('[data-tab="cards"]');
+  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.evaluate(() => location.hash)) === '', 'and Zombis again, with the hash dropped');
   ok(r0.errors.length === 0 && r0.blocked.length === 0, `no page errors or CSP refusals (${[...r0.errors, ...r0.blocked].join(' | ').slice(0, 300)})`);
   await r0.browser.close(); r0 = null;
   patch.on = true;
@@ -216,8 +219,9 @@ try {
   await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 600000);
   let mine = await tiles(s, '#mine');
   ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (the holdings index not answering: the scan), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
-  await until(s, () => [...document.querySelectorAll('#mine img.art')].every((i) => /^data:image\//.test(i.getAttribute('src') || '')), null, 180000);
-  ok(true, 'each card shows its own on-chain art');
+  ok(await s.evaluate(() => [...document.querySelectorAll('#mine .art')].every((a) => a.tagName !== 'IMG' || /^data:image\//.test(a.getAttribute('src') || ''))), 'no card ever shows an image without a source (a skeleton until the art arrives)');
+  await until(s, () => { const a = [...document.querySelectorAll('#mine .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
+  ok(true, 'each card shows its own on-chain art, swapped in for its skeleton');
   await shot(s, '1-your-cards');
 
   // list the Zombi for 50 TAC or 0.02 ETH: the collection's approval, then the post
@@ -310,14 +314,32 @@ try {
   await b.click('#cards .kc[data-kind="zorgified"]');
   ok((await tiles(b, '#cards')).map((x) => x.name).join() === 'Zorgified #1410', 'Zorgified shows the transmuted one alone');
   await b.click('#cards .kc[data-kind="all"]');
-  await until(b, () => [...document.querySelectorAll('#cards img.art')].every((i) => /^data:image\//.test(i.getAttribute('src') || '')), null, 180000);
+  await until(b, () => { const a = [...document.querySelectorAll('#cards .art')]; return a.length > 0 && a.every((x) => x.tagName === 'IMG' && /^data:image\//.test(x.getAttribute('src') || '')); }, null, 180000);
   await shot(b, '2-shelf');
+
+  // a card's page: the art opens it, with its rank, story, traits and links; Esc closes it and the keyboard is back on the card
+  const z3 = (await tiles(b, '#cards')).find((x) => x.name === 'zOrg #3').id;
+  await b.click(`#cards .artlink[data-view="${z3}"]`);
+  await until(b, () => document.querySelector('#cmodal')?.open && document.querySelectorAll('#cmodal .cm-traits .tr b').length > 0, null, 60000);
+  const md = await b.evaluate(() => { const m = document.querySelector('#cmodal'); return { title: m.querySelector('#cm-title')?.textContent.trim(), rank: m.querySelector('.cm-rank')?.textContent.replace(/\s+/g, ' ').trim(), traits: m.querySelectorAll('.cm-traits .tr').length, desc: !!m.querySelector('.cm-desc'),
+    links: [...m.querySelectorAll('.cm-links a')].map((a) => a.href), buy: m.querySelector('.cm-sale [data-pick]')?.textContent.trim(), img: !!m.querySelector('.cm-art img.art[src^="data:image/"]'), inert: document.querySelector('main').parentElement.inert,
+    focus: document.activeElement?.id }; });
+  ok(md.title === 'zOrg #3' && /^Rank 12 of 10,000/.test(md.rank) && md.traits >= 3 && md.desc && md.img && md.buy === 'Buy' && md.inert && md.focus === 'cmclose', `a card's page shows its art, rank, story and traits with a Buy button, the shop behind it inert (${JSON.stringify(md)})`);
+  ok(md.links[0] === `https://etherscan.io/nft/${ZORGZ.toLowerCase()}/3` && md.links[1].startsWith(`https://etherscan.io/address/${ZORGZ.toLowerCase()}`), 'and links to the card and its contract on Etherscan');
+  await shot(b, '2b-card');
+  await b.keyboard.press('Escape');
+  await until(b, () => !document.querySelector('#cmodal')?.open, null, 10000);
+  ok(await b.evaluate((id) => !!document.activeElement?.matches?.(`.artlink[data-view="${id}"]`) && !document.querySelector('main').parentElement.inert, z3), 'Esc closes it, and the keyboard is back on the card');
 
   // one panel for every way to pay: the private way first when there is an ETH price
   const pick = async (name, way) => {
     const id = (await tiles(b, '#cards')).find((x) => x.name === name).id;
-    if (!(await b.$('#buyform')) || !(await b.$(`.card.busy[data-id="${id}"]`))) await b.click(`[data-pick="${id}"]`);
-    await b.waitForSelector('#buyform');
+    // the card's page, open on its buy panel: another card's page is closed first (the shop behind an open one takes no presses)
+    if (!(await b.evaluate((nm) => document.querySelector('#cmodal')?.open && document.querySelector('#buyform h3')?.textContent.trim() === `Pay for ${nm}`, name))) {
+      if (await b.evaluate(() => document.querySelector('#cmodal')?.open)) { await b.keyboard.press('Escape'); await until(b, () => !document.querySelector('#cmodal')?.open, null, 10000); }
+      await b.click(`#cards [data-pick="${id}"]`);
+    }
+    await b.waitForSelector('#cmodal #buyform');
     if (way) await b.check(`#buyform input[name=way][value=${way}]`);
     return id;
   };
@@ -467,6 +489,17 @@ try {
   const wide = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length);
   ok(wide === 0 && (await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), `at 390 px nothing runs off the page (${wide} elements)`);
   await shot(ph, '3-phone');
+  // the card's page on a phone: a sheet from the bottom, the full width and no wider, with Change price or Sell taking the seller to the form
+  await ph.click('#sellcancel');
+  await ph.click('#mine .artlink');
+  await until(ph, () => document.querySelector('#cmodal')?.open && !!document.querySelector('#cmodal [data-sell]'), null, 30000);
+  const sheet = await ph.evaluate(() => { const r = document.querySelector('#cmodal .cm').getBoundingClientRect(); return { l: Math.round(r.left), w: Math.round(r.width), wide: [...document.querySelectorAll('#cmodal *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length }; });
+  ok(sheet.l === 0 && sheet.w === 390 && sheet.wide === 0, `on a phone the card's page is a full-width sheet, nothing running off (${JSON.stringify(sheet)})`);
+  await shot(ph, '3b-phone-card');
+  await ph.click('#cmodal [data-sell]');
+  await ph.waitForSelector('#sellform');
+  await until(ph, () => document.activeElement?.matches?.('#sellform input'), null, 5000).catch(() => {});
+  ok(await ph.evaluate(() => !document.querySelector('#cmodal').open && document.activeElement?.matches?.('#sellform input')), 'Sell from the card\'s page closes it and opens the sell form, the keyboard on the price');
   void sold;
 
   ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);

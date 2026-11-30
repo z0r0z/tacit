@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=6a0924e2">
+<link rel="modulepreload" href="/shop/app.js?cb=df470f7c">
 <link rel="modulepreload" href="/trade/connect.js?cb=c880746c">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -42,9 +42,9 @@
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/shelf.js?cb=0182afe8">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=ea4477cf">
-<link rel="modulepreload" href="/shop/cards.js?cb=be40bbec">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=8efd8bab">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=63046616">
+<link rel="modulepreload" href="/shop/cards.js?cb=7023183e">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=dd06f52d">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -215,8 +215,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .card.busy { border-color: var(--ink); }
 .card.open { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 .card .art { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
-.card .art.wait { animation: cardpulse 1.4s ease-in-out infinite; }
-@keyframes cardpulse { 50% { opacity: .55; } }
+.card .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.card .art.none { background: var(--skel); }
+.card img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.card img.art.fade.in { opacity: 1; }
+@keyframes cardshimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .card .art.wait { animation: none; } .card img.art.fade { transition: none; } }
 .card .artlink { display: block; border-radius: 10px; }
 .cname { display: grid; gap: 1px; min-width: 0; }
 .cname b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -253,6 +257,59 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .way b { font-weight: 500; font-size: 13.5px; }
 .way small { font-size: 12px; color: var(--mute); }
 @media (max-width: 420px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .card { padding: 8px; } }
+/* a card's tile opens its page: the art and the name are the way in */
+.card .artlink { width: 100%; padding: 0; border: 0; background: none; cursor: pointer; overflow: hidden; }
+.card .artlink .art { transition: transform .3s ease; }
+.card .artlink:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cnamebtn { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .card:hover { border-color: var(--hair-2); } .card .artlink:hover .art { transform: scale(1.035); } .cnamebtn:hover { text-decoration: underline; text-underline-offset: 3px; } }
+/* a card's page: a dialog over the shop, below the wallet's sheets */
+.cmodal { position: fixed; inset: 0; z-index: 800; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 28px 16px; border: 0; background: var(--scrim); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); color: var(--ink); overflow: auto; overscroll-behavior: contain; }
+.cmodal[open] { display: flex; flex-direction: column; }
+html.cm-open { overflow: hidden; }
+.cm { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; width: min(940px, 100%); margin: auto; padding: 22px; background: var(--card); border: 1px solid var(--hair); border-radius: 20px; box-shadow: var(--sheet-shadow); animation: cmin .2s ease-out; }
+@keyframes cmin { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+.cm-art { align-self: start; position: sticky; top: 0; }
+.cm-art .art { display: block; width: 100%; aspect-ratio: 1; border-radius: 14px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.cm-art .art.wait, .cm-traits.wait .tr { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.cm-art img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.cm-art img.art.fade.in { opacity: 1; }
+.cm-x { position: absolute; top: 14px; right: 14px; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--hair-2); border-radius: 999px; background: var(--card); color: var(--ink); cursor: pointer; }
+.cm-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (hover: hover) { .cm-x:hover { border-color: var(--ink); } }
+.cm-body { display: grid; align-content: start; min-width: 0; }
+.cm-kind { margin: 4px 0 0; padding-right: 48px; font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+#cm-title { margin: 6px 0 0; padding-right: 48px; font: 400 38px/1.02 var(--serif); }
+.cm-rank { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 10px 0 0; font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.cm-rank b { color: var(--ink); font-weight: 500; }
+.cm-rank span { padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--ink); font-size: 11.5px; }
+.cm-sale { display: grid; gap: 10px; margin: 18px 0 0; padding: 16px; border: 1px solid var(--hair); border-radius: 14px; background: var(--paper); }
+.cm-sale .cprices { gap: 6px; }
+.cm-sale .cprice { font-size: 17px; font-variant-numeric: tabular-nums; }
+.cm-sale .cprice .tk { width: 18px; height: 18px; }
+.cm-sale .cprice .usd { font-size: 13px; color: var(--mute); font-style: normal; }
+.cm-meta { margin: 0; font-size: 12px; color: var(--mute); }
+.cm-meta a, .cm-links a { color: var(--ink); text-underline-offset: 3px; }
+.cm-sale > .btn { margin-top: 2px; min-height: 48px; }
+.cm-sale .buyform { margin: 2px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
+.cm-sale .buyform h3 { font-size: 20px; }
+.cm-desc { margin: 18px 0 0; font-size: 13px; line-height: 1.6; color: var(--mute); overflow-wrap: anywhere; }
+.cm-body h4 { margin: 20px 0 8px; font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+.cm-traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+.cm-traits .tr { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.cm-traits .tr small { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-traits .tr b { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
+.cm-traits.wait { margin-top: 20px; }
+.cm-traits.wait .tr { height: 48px; border: 0; }
+.cm-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0; font-size: 12.5px; }
+@media (max-width: 720px) {
+  .cmodal { padding: 12px 0 0; }
+  .cm { grid-template-columns: minmax(0, 1fr); gap: 16px; margin: auto 0 0; padding: 16px; border-radius: 20px 20px 0 0; animation-name: cmup; }
+  .cm-art { position: static; justify-self: center; width: min(100%, 340px); }
+  #cm-title { font-size: 30px; }
+}
+@keyframes cmup { from { transform: translateY(24px); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .cm, .card .artlink .art { animation: none; transition: none; } .cm-art .art.wait, .cm-traits.wait .tr { animation: none; } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -572,8 +629,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="sub">Addresses that start with zeros, for TAC. Each comes as a token you can use, once, to deploy any contract to that address on Ethereum.</p>
       <noscript><p class="note">This page needs JavaScript.</p></noscript>
       <div class="tabs" id="tabs" role="tablist" aria-label="What the shop sells" hidden>
-        <button class="tab" type="button" role="tab" data-tab="addresses" aria-selected="true">Addresses</button>
-        <button class="tab" type="button" role="tab" data-tab="cards" aria-selected="false">Zombis</button>
+        <button class="tab" type="button" role="tab" data-tab="cards" aria-selected="true">Zombis</button>
+        <button class="tab" type="button" role="tab" data-tab="addresses" aria-selected="false">Addresses</button>
       </div>
     </section>
 
@@ -613,6 +670,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=6a0924e2"></script>
+<script type="module" src="/shop/app.js?cb=df470f7c"></script>
 </body>
 </html>

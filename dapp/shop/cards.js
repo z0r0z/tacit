@@ -6,9 +6,9 @@
 // The shop (TacitShop, CREATE3 through CreateX from the Tacit deployer, tx 0xd18917eeb7391410a8156b4e42592c6d34aa3c2160f31b26dd590d4b33deffdb).
 export const CARDS_SHOP = '0x0000000000013c24454e1172517f8aea9856711f';
 export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was deployed in: its events start there
-// CardZap (contracts/src/CardZap.sol): pays a TAC price with ETH in one transaction, the swap and the buy together. Unset until it is reviewed and deployed: the page then
-// swaps through zRouter into the buyer's wallet and buys with the TAC (one confirmation in a wallet that sends calls together).
-export const CARD_ZAP = null;
+// CardZap (contracts/src/CardZap.sol, reviewed, CREATE3 through CreateX from the Tacit deployer, Sourcify-verified): pays a TAC price with ETH in one transaction, the
+// swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
+export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
 // who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
@@ -47,6 +47,17 @@ const b32 = (h) => { const s = strip(h || '0x'); if (!/^[0-9a-f]{0,64}$/.test(s)
 const tail = (hex) => { const d = strip(hex); return word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0'); };
 const num = (v) => { try { return Number(BigInt(v)); } catch { return NaN; } };
 export const isAddress = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a));
+// EIP-55: a mixed-case address must carry its checksum (a typed typo in one is caught); all lower or all upper case says nothing either way. `keccak` takes and
+// returns bytes.
+export function checksumOk(a, keccak) {
+  const h = String(a).slice(2);
+  if (!/^[0-9a-fA-F]{40}$/.test(h)) return false;
+  if (h === h.toLowerCase() || h === h.toUpperCase()) return true;
+  const d = Array.from(keccak(new TextEncoder().encode(h.toLowerCase())), (b) => b.toString(16).padStart(2, '0')).join('');
+  for (let i = 0; i < 40; i++) { const c = h[i]; if (/[a-f]/i.test(c) && ((parseInt(d[i], 16) >= 8) !== (c === c.toUpperCase()))) return false; }
+  return true;
+}
+export const isId = (h) => /^0x[0-9a-f]{64}$/.test(String(h));
 export const sameAddress = (a, b) => isAddress(a) && isAddress(b) && a.toLowerCase() === b.toLowerCase();
 export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || null;
 
@@ -113,7 +124,7 @@ export function parseTokenUri(uri) {
     else return null;
     const m = JSON.parse(json);
     const image = typeof m.image === 'string' && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(m.image) ? m.image : null;
-    return { name: typeof m.name === 'string' ? m.name : null, image, attributes: Array.isArray(m.attributes) ? m.attributes.filter((a) => a && typeof a === 'object').slice(0, 24) : [] };
+    return { name: typeof m.name === 'string' ? m.name : null, image, description: typeof m.description === 'string' ? m.description.slice(0, 1000) : null, attributes: Array.isArray(m.attributes) ? m.attributes.filter((a) => a && typeof a === 'object').slice(0, 24) : [] };
   } catch { return null; }
 }
 
@@ -127,12 +138,16 @@ export function decodeListed(log) {
   if (sig.length !== len || len < 130) return null;
   // the indexed words must say what the data says: a log that does not agree with itself is not the shop's
   if (!sameAddress('0x' + strip(t[2]).slice(-40), l.collection) || BigInt(t[3]) !== l.tokenId) return null;
-  return { id: '0x' + strip(t[1]).padStart(64, '0'), listing: l, sig: '0x' + sig };
+  const id = '0x' + strip(t[1]).padStart(64, '0');
+  if (!/^0x[0-9a-f]{64}$/.test(id)) return null;
+  return { id, listing: l, sig: '0x' + sig };
 }
 
 // The shelf from the shop's logs (its four topics, any order): a listing posted and not sold, called back or under its seller's raised nonce, and not past its
 // expiry at `now` (unix seconds). Each id once; for one card the newest listing of its seller stands. -> [{ id, listing, sig, block }]
-export function foldCards(logs, now = Math.floor(Date.now() / 1000)) {
+// `all`: every live listing (a seller's older listings of a card included), for calling them back when it is listed again. Only the collections the shop
+// sells here (Zombi, zOrgz) are kept: a listing of anything else is not shown.
+export function foldCards(logs, now = Math.floor(Date.now() / 1000), { all = false } = {}) {
   const placed = [];
   for (const l of Array.isArray(logs) ? logs : []) {
     const at = l ? num(l.blockNumber) * 1e6 + num(l.logIndex) : NaN;
@@ -152,14 +167,16 @@ export function foldCards(logs, now = Math.floor(Date.now() / 1000)) {
       if (n !== null) floor.set(who, n > (floor.get(who) ?? 0n) ? n : floor.get(who));
     }
   }
-  const newest = new Map();
+  const newest = new Map(), every = [];
   for (const x of live.values()) {
     const L = x.listing;
+    if (!collectionOf(L.collection)) continue;
     if (L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase()) ?? 0n)) continue;
+    every.push(x);
     const card = `${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, had = newest.get(card);
     if (!had || x.block > had.block) newest.set(card, x);
   }
-  return [...newest.values()];
+  return all ? every : [...newest.values()];
 }
 
 // The cheaper first (TAC, then ETH), the newer first among equals.

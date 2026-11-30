@@ -18,7 +18,8 @@ export const API_CARRIED = [
   ['GET', /^\/confidential\/(status|quote|relay|open|index|armed)$/],
   ['POST', /^\/confidential\/(submit|landed|arm)$/],
   ['POST', /^\/prover\/pool\/hold$/],
-  ['POST', /^\/shop\/order$/],          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
+  ['POST', /^\/shop\/order$/],
+  ['GET', /^\/prover\/board$/],          // which prover machine takes sealed work, asked at the moment of a private buy          // a private buy's order (dapp/shop/cards-private.js): the API sees the forwarder, not the buyer
 ];
 const TOKEN = /^[0-9a-f]{12}$/;
 const NOSTR_ROAD = '127.0.0.9';   // what evm-pool-keeper-nostr.js reports as the address of every envelope it carries

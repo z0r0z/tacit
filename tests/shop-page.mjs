@@ -135,7 +135,7 @@ async function openPage(viewport, wallet = null) {
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/favicon/i.test(t)) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
-  await page.goto(`http://127.0.0.1:${WEB}/shop/`);
+  await page.goto(`http://127.0.0.1:${WEB}/shop/#addresses`);   // the shop opens on Zombis; the addresses are their own tab
   return { browser, page, errors, blocked, walletLog };
 }
 
