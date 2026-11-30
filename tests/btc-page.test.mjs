@@ -850,6 +850,24 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.close();
 }
 {
+  // a payment that never shows on Bitcoin (the explorers do not list it in two minutes): nothing is swapped, and the line keeps the payment's link to look it up by
+  const { page, errs } = await fresh({ init: 'window.__atom.bal.sats = 0n; window.__atom.arrive = false;' });
+  await page.evaluate(() => { window.__btc.canSend = true; });
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Balance 0 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 15000 });
+  await page.fill('#a-amt', '0.002');
+  await page.waitForFunction(() => /^Swap 0\.002 BTC → ETH$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
+  await page.clock.install();
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Payment sent/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  await page.clock.runFor(130000);
+  await page.waitForFunction(() => /is not showing on Bitcoin yet/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  ok(/^The payment .* is not showing on Bitcoin yet\. Nothing was swapped/.test(await text(page, '#a-q')), 'the line says the payment is not showing and that nothing was swapped');
+  ok((await page.$$('#a-q a[href="https://mempool.space/tx/' + 'f0'.repeat(32) + '"]')).length === 1, 'and it still links the payment, to look it up by');
+  ok((await atom(page, 'A.calls.start.length')) === 0 && errs.length === 0, `no swap was started, no page errors (${errs.join(' | ')})`);
+  await page.close();
+}
+{
   // a Bitcoin wallet whose coins may carry TAC: never asked to send; the safe ways are said, and sats sent the safe way go on into the swap by themselves
   const { page, errs } = await fresh({ init: 'window.__atom.bal.sats = 0n;' });
   await page.evaluate(() => { window.__btc.canSend = true; window.__btc.carriers = true; });
