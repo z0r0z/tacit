@@ -20,6 +20,7 @@ export const rarityShare = (r, n) => (r > 0 && n > 0 ? r / n : Infinity);
 export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
 export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 export const MILADY = '0x5Af0D9827E0c53E4799BB226655A1de152A425a5';        // Milady Maker: 10,000 cards, ids 0 to 9999, pictures on its own web server
+export const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';          // Project AEON: 3,333 cards, ids 1 to 3333, pictures pinned to IPFS
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
@@ -29,6 +30,7 @@ export const COLLECTIONS = [
   { address: ZOMBI, key: 'zombi', name: 'Project Zombi', first: 1, last: 10000 },
   { address: ZORGZ, key: 'zorgz', name: 'zOrgz', first: 0, last: 9999 },
   { address: MILADY, key: 'milady', name: 'Milady Maker', first: 0, last: 9999 },
+  { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
 ];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
@@ -187,10 +189,11 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
+  if (sameAddress(collection, AEON)) return 'aeon';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -203,6 +206,7 @@ export function cardName(collection, tokenId) {
   if (k === 'zombi') return `Zombi #${id}`;
   if (k === 'zorgz') return `zOrg #${id}`;
   if (k === 'milady') return `Milady #${id}`;
+  if (k === 'aeon') return `AEON #${id}`;
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
