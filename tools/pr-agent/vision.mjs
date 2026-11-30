@@ -19,9 +19,12 @@ export async function download(url, { fetchImpl = fetch, maxBytes = MAX_PICTURE_
     const res = await fetchImpl(safe, { redirect: 'error', signal: AbortSignal.timeout(ms) });
     if (!res.ok) return { error: `HTTP ${res.status}` };
     if (Number(res.headers?.get?.('content-length')) > maxBytes) return { error: 'too big' };
-    const chunks = []; let n = 0;
-    if (typeof res.body?.[Symbol.asyncIterator] === 'function') { for await (const c of res.body) { n += c.length; if (n > maxBytes) return { error: 'too big' }; chunks.push(Buffer.from(c)); } }
-    else { const b = Buffer.from(await res.arrayBuffer()); if (b.length > maxBytes) return { error: 'too big' }; chunks.push(b); }
+    const chunks = []; let n = 0, reader = null;
+    try { reader = res.body?.getReader?.() ?? null; } catch { reader = null; }
+    if (reader) {
+      // read by hand, and when the limit is passed let the stream go without waiting for it (cancelling one half of a stream that was split in two waits for the other half, and never comes back)
+      for (;;) { const { done, value } = await reader.read(); if (done) break; n += value.length; if (n > maxBytes) { reader.cancel().catch(() => {}); return { error: 'too big' }; } chunks.push(Buffer.from(value)); }
+    } else { const b = Buffer.from(await res.arrayBuffer()); if (b.length > maxBytes) return { error: 'too big' }; chunks.push(b); }
     const bytes = Buffer.concat(chunks), mime = kindOf(bytes);
     return mime ? { bytes, mime } : { error: 'not a PNG, JPEG or WebP' };
   } catch { return { error: 'could not be fetched' }; }
