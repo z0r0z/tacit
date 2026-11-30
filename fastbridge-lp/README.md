@@ -1,5 +1,15 @@
 # Fast bridge liquidity provider
 
+## Stuck TAC loop
+
+`FB_LP_STUCK_LOOP=off|dry|on` controls the optional Bitcoin order-book recovery loop. It is off when unset. Enabling it requires a positive `stuckLoop.floorUnit` plus HTTPS `bookBase` and `traceBase`; invalid settings stop startup. Begin with `dry`, which classifies and reports actions but neither signs nor sends. `on` uses the dapp's existing signed preauth-sale, bid-fulfilment, preauth-take and bridge-home paths; a missing path or uncertain send halts rather than guessing.
+
+The loop never sells a clean or unread note and never sells or lists below `floorUnit`. Long-lineage and shielded-pool-exit notes may be sold whole, subject to recovery, per-tick, daily and open-listing caps. Listings expire after `listingTtlSecs`. Proceeds are held for a qualifying clean-TAC ask at or below `maxBuyUnit`; while proceeds are held no second stuck note is sold. A bought note is classified again and quarantined if still stuck.
+
+Clean Bitcoin TAC is not counted as Ethereum inventory. It becomes lendable only after the existing bridge-home routine reports a successful pool mint. Every external action is journalled before it is sent, and an uncertain reply or under-floor fill halts the loop for operator review.
+
+After posting a watchtower-bid fulfilment or preauth listing, the daemon waits until the note outpoint is spent and a confirmed payout of exactly the planned sats reaches its own script. Only then may those proceeds fund a buyback. Set `bookBase` and `traceBase` to the same Tacit services the trade and Bridge pages use; no private key is sent to either service.
+
 One process that sells TAC in the pool for TAC on Bitcoin, one swap at a time, without holding anyone's funds: it answers
 quotes, checks each user's Bitcoin lock against the chain, locks a pool note of the same amount under the user's claim,
 and takes the Bitcoin once the user's claim shows it the secret. The protocol is in [docs/FAST-BRIDGE.md](../docs/FAST-BRIDGE.md).
