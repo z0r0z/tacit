@@ -1,5 +1,5 @@
-import { makeConnect } from '/trade/connect.js?cb=7c560a8f';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { makeConnect } from '/trade/connect.js?cb=7a3827e1';
+import { esc } from '/trade/sheet.js?cb=97f091ef';
 import { $, rpc } from '/trade/util.js?cb=9c8b4133';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
@@ -7,7 +7,7 @@ import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
   forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
-import { mountCards } from '/shop/cards-app.js?cb=283d00d4';
+import { mountCards } from '/shop/cards-app.js?cb=ea2aa151';
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
 // from the shop's events, checks the one a buyer picks against the shop again, and sends one transaction: the buy, with a TAC permit signed first when the shop has no
