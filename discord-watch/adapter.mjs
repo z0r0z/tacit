@@ -61,10 +61,25 @@ export async function readAround(channel, messageId, each = 5) {
 }
 
 // A reaction added in the server, from the raw gateway packet (it carries the member's roles, which the reaction event of discord.js does not): { guildId, channelId, messageId, userId, roleIds, emoji },
-// or null for anything else. Only the ✅ matters to the watcher (a maintainer's go-ahead on a report in the bugs channel).
+// or null for anything else. Only the ✅ matters to the watcher (a maintainer's go-ahead on a report in the bugs channel, or on any message in a channel everyone can read).
 export const plainReaction = (packet) => {
   const d = packet?.d; if (packet?.t !== 'MESSAGE_REACTION_ADD' || !d?.guild_id || !d.user_id) return null;
   return { guildId: String(d.guild_id), channelId: String(d.channel_id), messageId: String(d.message_id), userId: String(d.user_id), roleIds: Array.isArray(d.member?.roles) ? d.member.roles.map(String) : [], emoji: String(d.emoji?.name ?? '') };
+};
+
+// What the watcher asks about the channel of a ✅ before it reads anything from it (outside the bugs channel): its name, the channel it is a thread of (and that one's name), and whether EVERYONE in the
+// server can read it: the channel lets the @everyone role view it and read its history, and a thread is judged by the channel it hangs from (a private thread never is). Anything that cannot be
+// told is not open. -> { name, parentId, parentName, open }, or null when there is no channel.
+const PRIVATE_THREAD = 12;   // discord.js ChannelType.PrivateThread
+export const plainChannel = (channel) => {
+  if (!channel) return null;
+  const thread = !!channel.isThread?.(), base = thread ? channel.parent : channel;
+  let open = false;
+  try {
+    const p = base?.permissionsFor?.(channel.guild?.roles?.everyone);
+    open = !!p && p.has('ViewChannel') === true && p.has('ReadMessageHistory') === true && !(thread && channel.type === PRIVATE_THREAD);
+  } catch { open = false; }
+  return { name: String(channel.name ?? ''), parentId: thread && channel.parentId ? String(channel.parentId) : null, parentName: thread ? String(base?.name ?? '') : '', open };
 };
 
 // An edited message as the watcher takes it, or null when there is nothing to look at (no server, or the text did not change). A message read again over REST carries no member, and

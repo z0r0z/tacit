@@ -255,10 +255,11 @@ export async function markPrState(env, { id, url, state }, fetchImpl = fetch) {
 }
 
 // ---- the bugs channel: a report gets an answer, and a ✅ from someone who is allowed starts a look at the code ---------------------------------------------------------------------------------
-// The message watcher (discord-watch/) forwards two things from the channel BUGS_CHANNEL_ID, with its own secret: a new report (POST /bugs/report) and a ✅ reaction (POST /bugs/approve). A report is answered
-// at once ("noted"). A ✅ from someone IMPROVE_USER_IDS or IMPROVE_ROLE_IDS names starts ONE run of the code agent on the report's text (the same run, the same daily cap and the same gates as /improve), and when
-// the run reports back (postReport) the outcome is answered under the report. What is posted in the channel is a fixed sentence or the address of a GitHub pull request: the model's own words only go to the
-// review channel. A report that reads like a vulnerability is never given a run: its author is pointed to security@tacit.finance and the maintainers see it in the review channel.
+// The message watcher (discord-watch/) forwards two things, with its own secret: a new report from the channel BUGS_CHANNEL_ID (POST /bugs/report) and a ✅ reaction (POST /bugs/approve; from the bugs channel, or from
+// any other channel that everyone in the server can read). A report is answered at once ("noted"). A ✅ from someone IMPROVE_USER_IDS or IMPROVE_ROLE_IDS names starts ONE run of the code agent on the message's text
+// (the same run, the same daily cap and the same gates as /improve), and when the run reports back (postReport) the outcome is answered under the message, in the channel it is in. What is posted in the channel is a
+// fixed sentence or the address of a GitHub pull request: the model's own words only go to the review channel. A message that reads like a vulnerability is never given a run: its author is pointed to
+// security@tacit.finance and the maintainers see it in the review channel.
 const SNOW = /^\d{17,20}$/, BUG_KEEP = 45 * 86400, BUG_MIN = 30, BUG_PER_AUTHOR_DAY = 3, BUG_PER_DAY = 30;
 const SECURITY_WORDS = /\b(exploit\w*|vulnerab\w*|drain\w*|steal\w*|stole\w*|theft|hack\w*|attack\w*|bypass\w*|reentranc\w*|rug ?pull\w*|private keys?|seed phrases?|mnemonic\w*)\b/i;
 export const looksLikeSecurity = (t) => SECURITY_WORDS.test(String(t || ''));
@@ -337,12 +338,14 @@ export async function bugReport(env, b, fetchImpl = fetch, now = new Date()) {
   return { status: 200, body: { ok: true, status: rec.status, acked: r.ok, ...(r.ok ? {} : { error: r.error }) } };
 }
 
-// POST /bugs/approve { guild, channel, message, user: { id, roles }, around? }: a ✅ on a report. Only the people who may /improve are heard. `around` (cleanAround) is the checked message as it is now and the
-// messages around it, with their pictures: the run is given them as context, and the pictures are read by the runner. -> { status, body }
+// POST /bugs/approve { guild, channel, message, user: { id, roles }, open?, around? }: a ✅ on a report, or on any message a maintainer wants looked at. Only the people who may /improve are heard. The bugs
+// channel is always heard; any other channel only when the watcher says `open: true` (it checked that everyone in the server can read it: what the run is given, and what a pull request then says, was already public
+// there), and the answers go under the message in ITS channel. `around` (cleanAround) is the checked message as it is now and the messages around it, with their pictures: the run is given them as context, and the
+// pictures are read by the runner. -> { status, body }
 export async function bugApprove(env, b, fetchImpl = fetch, now = new Date()) {
   if (bugsOff(env)) return { status: 200, body: { ok: true, ignored: 'not configured' } };
   if (!b || typeof b !== 'object' || !SNOW.test(String(b.channel)) || !SNOW.test(String(b.message)) || !SNOW.test(String(b.user?.id)) || (b.guild != null && !SNOW.test(String(b.guild)))) return { status: 400, body: { ok: false, error: 'channel, message and user must be Discord ids' } };
-  if (String(b.channel) !== String(env.BUGS_CHANNEL_ID)) return { status: 200, body: { ok: true, ignored: 'not the bugs channel' } };
+  if (String(b.channel) !== String(env.BUGS_CHANNEL_ID) && b.open !== true) return { status: 200, body: { ok: true, ignored: 'not an open channel' } };
   const roles = (Array.isArray(b.user.roles) ? b.user.roles : []).map(String).filter((x) => SNOW.test(x)).slice(0, 60);
   if (!mayAsk(env, { member: { user: { id: String(b.user.id) }, roles } }).ok) return { status: 200, body: { ok: true, ignored: 'not allowed' } };   // anyone can react: only those who may ask are heard
   const around = cleanAround(env, b.around);
@@ -376,7 +379,7 @@ export async function bugApprove(env, b, fetchImpl = fetch, now = new Date()) {
   const r = await dispatchTask(env, task, fetchImpl);
   if (!r.ok) {
     await refundCap(env, now); rec.status = 'noted'; delete rec.run; await putBug(env, rec);
-    await sendBotMessage(env, { content: `A code run for a report in the bugs channel could not be started (${r.status ? `GitHub answered ${r.status}` : r.error}).\n${messageLink(rec)}`.trim(), allowed_mentions: { parse: [] }, flags: SILENT }, fetchImpl);
+    await sendBotMessage(env, { content: `A code run for a ✅ on a Discord message could not be started (${r.status ? `GitHub answered ${r.status}` : r.error}).\n${messageLink(rec)}`.trim(), allowed_mentions: { parse: [] }, flags: SILENT }, fetchImpl);
     return { status: 200, body: { ok: true, started: false, error: r.status ? `GitHub answered ${r.status}` : r.error } };
   }
   await replyUnder(env, rec, BUG_REPLIES.started(task.id), {}, fetchImpl);
