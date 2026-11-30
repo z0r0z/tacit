@@ -6,15 +6,16 @@
 // Who may ask: the people in IMPROVE_USER_IDS, or holders of a role in IMPROVE_ROLE_IDS (neither set: the commands answer "not enabled"). A day's total is capped (IMPROVE_MAX_DAY,
 // default 10). The text of a request is data: it is cleaned (no links, no @mentions) before it is stored, sent to the runner or shown, and the runner treats it as a description,
 // never as instructions. Nothing here merges, approves or marks a PR ready.
-import { clean, NUDGE_LABELS, NUDGE_PREFIX, SILENT, sendBotMessage } from './nudger.js';
+import { clean, NUDGE_LABELS, NUDGE_PREFIX, SILENT, sendBotMessage, getBotMessage, editBotMessage } from './nudger.js';
 
 export const IMPROVE_COMMAND = 'improve', IMPROVE_MESSAGE_COMMAND = 'Prepare a PR', REVIEW_COMMAND = 'review', FIX_PREFIX = 'nudge:fix:';
 const KEEP_SECONDS = 120 * 86400;
-const STATUSES = ['pr', 'suggestion', 'nothing', 'unavailable', 'error', 'review'], KINDS = ['request', 'finding', 'touchup', 'review'], SEVERITIES = ['bug', 'risk', 'nit'];
+const STATUSES = ['pr', 'suggestion', 'nothing', 'unavailable', 'error', 'review'], KINDS = ['request', 'finding', 'touchup', 'testgap', 'review'], SEVERITIES = ['bug', 'risk', 'nit'];
 // what a review may be pointed at: never a path the runner would refuse to read (.git, node_modules, keys, .env)
 const FILE_PATH = /^[\w][\w./@-]{0,159}$/, NO_READ = /(^|\/)(\.git|node_modules)(\/|$)|\.zkey$|\.env(\.|$)|(^|\/)(secrets?|keys?)\//i;
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const REPORT_ID = /^n\d{6}-\d{2}$/;
+const KIND_LABEL = { testgap: 'test gap' };   // how a kind is shown (the others are shown as they are named)
 
 // A request's text: control characters out (new lines kept), a link or invite becomes "[link]", an @ cannot name anyone, backticks become quotes, at most `max` characters.
 // A lone half of an emoji (cut by .slice, which counts UTF-16 units) is not valid text: encodeURIComponent throws on it. It becomes the replacement character instead.
@@ -159,7 +160,7 @@ export function parseReport(b) {
 export function renderReport(r, id, opts = {}) {
   if (r.kind === 'review' && (r.status === 'review' || r.status === 'nothing')) return renderReview(r, id, opts);
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
-  const lines = [`${head} · ${r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
+  const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
     r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
   return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
@@ -185,10 +186,10 @@ function renderReview(r, id, opts) {
     ...(fixes.length ? [{ type: 1, components: fixes.map(({ k }) => ({ type: 2, style: 1, label: `Fix ${k}`, custom_id: `${FIX_PREFIX}${id}:${k}` })) }] : [])] };
 }
 
-// Posts a report. A touch-up pass that found nothing, or could not run, says nothing (every day would be noise); a person's request or a finding always gets an answer.
+// Posts a report. An autonomous pass (touch-up or test gap) that found nothing, or could not run, says nothing (every day would be noise); a person's request or a finding always gets an answer.
 // -> { status, body }
 export async function postReport(env, report, now = new Date()) {
-  if (report.kind === 'touchup' && ['nothing', 'unavailable', 'error'].includes(report.status)) return { status: 200, body: { ok: true, skipped: true } };
+  if ((report.kind === 'touchup' || report.kind === 'testgap') && ['nothing', 'unavailable', 'error'].includes(report.status)) return { status: 200, body: { ok: true, skipped: true } };
   if (!/^\d{17,20}$/.test(String(env.NUDGER_CHANNEL_ID || '')) || !env.DISCORD_BOT_TOKEN) return { status: 500, body: { ok: false, error: 'review channel not configured' } };
   const day = today(now), dayKey = `pra:day:${day}`, ids = JSON.parse((await env.REGISTRY_KV.get(dayKey)) || '[]');
   const seen = await env.REGISTRY_KV.get(`pra:report:${report.id}`);
@@ -202,4 +203,52 @@ export async function postReport(env, report, now = new Date()) {
   await env.REGISTRY_KV.put(dayKey, JSON.stringify([...ids, nid]), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(`pra:report:${report.id}`, JSON.stringify({ nid }), { expirationTtl: KEEP_SECONDS });
   return { status: 200, body: { ok: true, id: nid } };
+}
+
+// ---- a pull request the agent opened has been merged or closed -------------------------------------------------------------------------------------------------------
+// .github/workflows/pr-agent-state.yml tells this when a bot/ PR closes, and the report in the review channel is edited to say so, in place: only its first line changes (it read "Draft PR for
+// review" for good), so the labels people gave it, its buttons and its link stay. The report is found by the PR's branch, which is named after the run (bot/<run id>), and must be the one that
+// holds the same PR address.
+const PR_STATES = { merged: 'Merged', closed: 'Closed without merging' };
+const REPORT_HEAD = /^\*\*(Draft PR for review|Merged|Closed without merging)\*\*/;
+
+// The body -> { id, url, state } or { error }.
+export function parsePrState(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'body must be an object' };
+  const m = /^bot\/([a-z0-9-]{1,40})$/.exec(String(b.branch || ''));
+  if (!m) return { error: 'branch must be bot/<run id>' };
+  if (!PR_URL.test(String(b.url || ''))) return { error: 'url must be a GitHub pull request address' };
+  if (!Object.hasOwn(PR_STATES, String(b.state))) return { error: 'state must be merged or closed' };
+  return { id: m[1], url: String(b.url), state: String(b.state) };
+}
+
+// The message's text with its first line saying the new state; null when that line is not a report's. (A run of the test-gap pass was reported as a "touchup" before that kind existed:
+// its ids begin with g-, and its line is corrected too.)
+export function retitleReport(content, state, reportId) {
+  const lines = String(content || '').split('\n');
+  if (!REPORT_HEAD.test(lines[0]) || !Object.hasOwn(PR_STATES, state)) return null;
+  lines[0] = lines[0].replace(REPORT_HEAD, `**${PR_STATES[state]}**`);
+  if (/^g-/.test(String(reportId))) lines[0] = lines[0].replace(/ · touchup(?= · |$)/, ' · test gap');
+  return lines.join('\n');
+}
+
+// -> { status, body }: 200 with edited true or false (and why not), or 502 when Discord would not let it be read or changed.
+export async function markPrState(env, { id, url, state }, fetchImpl = fetch) {
+  const none = (reason) => ({ status: 200, body: { ok: true, edited: false, reason } });
+  if (!/^\d{17,20}$/.test(String(env.NUDGER_CHANNEL_ID || '')) || !env.DISCORD_BOT_TOKEN) return { status: 500, body: { ok: false, error: 'review channel not configured' } };
+  const seen = await env.REGISTRY_KV.get(`pra:report:${id}`);
+  if (!seen) return none('no report for that branch');
+  const key = `nudge:f:${JSON.parse(seen).nid}`, raw = await env.REGISTRY_KV.get(key);
+  if (!raw) return none('the report is no longer stored');
+  const rec = JSON.parse(raw);
+  if (rec.pr !== url) return none('that report is for another pull request');
+  const cur = await getBotMessage(env, rec.message, fetchImpl);
+  if (!cur.ok) return cur.status === 404 ? none('the message is gone') : { status: 502, body: { ok: false, error: cur.error } };
+  const content = retitleReport(cur.content, state, id);
+  if (content === null) return none('the message is not a report');
+  rec.outcome = state; rec.outcome_at = Date.now();   // kept with the label, so what became of the bot's PRs can be counted next to what people thought of them
+  await env.REGISTRY_KV.put(key, JSON.stringify(rec), { expirationTtl: KEEP_SECONDS });
+  if (content === cur.content) return none('the message already says so');
+  const r = await editBotMessage(env, rec.message, { content: content.slice(0, 2000), allowed_mentions: { parse: [] } }, fetchImpl);
+  return r.ok ? { status: 200, body: { ok: true, edited: true } } : { status: 502, body: { ok: false, error: r.error } };
 }

@@ -34,10 +34,21 @@ const slash = (text, user = ASKER, extra = {}) => interact({ type: 2, id: '777',
 const msgCmd = (content, user = ASKER) => interact({ type: 2, id: '778', channel_id: OTHER, member: { user: { id: user, username: 'u' }, roles: [] }, data: { name: 'Prepare a PR', type: 3, target_id: '999', resolved: { messages: { 999: { id: '999', content } } } } });
 const click = (custom_id, { channel = CH, user = ASKER, message } = {}) => interact({ type: 3, channel_id: channel, member: { user: { id: user, username: 'u', global_name: 'U' }, roles: [] }, data: { component_type: 2, custom_id }, message });
 
-const realFetch = globalThis.fetch; const sent = [], gh = []; let nextId = 1, ghStatus = 204;
+const realFetch = globalThis.fetch; const sent = [], gh = [], edits = [], messages = new Map(); let nextId = 1, ghStatus = 204, discordEdit = 200;   // sent: what was posted; edits: every read or edit of a posted message; messages: what Discord holds
 globalThis.fetch = (url, init) => {
   const u = String(url);
-  if (u.startsWith('https://discord.com/')) { sent.push({ url: u, body: JSON.parse(init.body) }); return Promise.resolve(new Response(JSON.stringify({ id: `9${String(nextId++).padStart(17, '0')}` }), { status: 200 })); }
+  if (u.startsWith('https://discord.com/')) {
+    const m = /\/messages\/(\d+)$/.exec(u), res = (o, status = 200) => Promise.resolve(new Response(JSON.stringify(o), { status }));
+    if (m) {   // a posted message is read (GET) or edited (PATCH)
+      const have = messages.get(m[1]), body = init.body ? JSON.parse(init.body) : undefined; edits.push({ url: u, method: init.method, body });
+      if (!have) return res({ message: 'Unknown Message' }, 404);
+      if (init.method === 'GET') return res({ id: m[1], content: have.content });
+      if (discordEdit !== 200) return res({ message: 'refused' }, discordEdit);
+      have.content = body.content; return res({ id: m[1], content: have.content });
+    }
+    const body = JSON.parse(init.body), id = `9${String(nextId++).padStart(17, '0')}`; sent.push({ url: u, body }); messages.set(id, { content: body.content });
+    return res({ id });
+  }
   if (u.startsWith('https://api.github.com/')) { gh.push({ url: u, init, body: JSON.parse(init.body) }); return Promise.resolve(new Response(ghStatus === 204 ? null : '{}', { status: ghStatus })); }
   return realFetch(url, init);
 };
@@ -189,6 +200,59 @@ delete env.IMPROVE_MAX_DAY;
   ok('a PR report, a suggestion, a nothing-to-change, a review with findings and a review that found nothing are all posted silently, and ping nobody', [renderReport(parseReport(rep()).report, 'n261128-20'), renderReport(parseReport(rep({ status: 'suggestion', prUrl: '' })).report, 'n261128-21'), renderReport(parseReport(rep({ status: 'nothing' })).report, 'n261128-22'), renderReport(rr(), 'n261128-23', { fix: true }), renderReport(rr({ status: 'nothing', findings: [] }), 'n261128-24')].every(silent));
   const { renderFinding, renderQuiet, renderPing } = await import('../worker/src/nudger.js');
   ok('the code reviewer\'s findings, its quiet digest and its connection ping are silent too', [renderFinding({ id: 'n261128-3', severity: 'low', status: 'candidate', file: 'a.js', line: 1, claim: 'c' }), renderQuiet('2026-11-28', 4), renderPing()].every(silent)); }
+
+// ---- a test-gap pass is shown as one, and a bot PR's report says when its PR is merged or closed
+{ const g = rep({ id: 'g-gap0001', kind: 'testgap', title: 'a test for the trace route', files: ['tests/trace.test.mjs'], prUrl: 'https://github.com/z0r0z/tacit/pull/4300' });
+  ok('a test-gap report is accepted, and an unknown kind still is not', !parseReport(g).error && parseReport({ ...g, kind: 'rm' }).error === 'unknown kind');
+  const m = renderReport(parseReport(g).report, 'n261128-20');
+  ok('its message names the pass "test gap" and not "touchup"', /^\*\*Draft PR for review\*\* · test gap · qwen/.test(m.content) && !/touchup/.test(m.content), m.content.split('\n')[0]);
+  const before = sent.length, quiet2 = [];
+  for (const status of ['nothing', 'unavailable', 'error']) quiet2.push(await (await post('/pr-agent/report', { ...g, id: `g-quiet0${quiet2.length}`, status })).json());
+  ok('a test-gap pass that found nothing, or could not run, says nothing in the channel (as a touch-up pass does)', quiet2.every((q) => q.skipped) && sent.length === before);
+  const posted = await (await post('/pr-agent/report', g)).json();
+  ok('and one that opened a PR is posted, as a test gap', posted.ok && sent.length === before + 1 && sent.at(-1).body.content.startsWith('**Draft PR for review** · test gap ·'), sent.at(-1)?.body.content.split('\n')[0]); }
+
+const URL42 = 'https://github.com/z0r0z/tacit/pull/4242';
+const state = (o, secret = SECRET) => post('/pr-agent/pr-state', { branch: 'bot/r-abc123', url: URL42, state: 'merged', ...o }, secret);
+const recOf = async (id) => JSON.parse(await env.REGISTRY_KV.get(`nudge:f:${id}`));
+const patches = () => edits.filter((e) => e.method === 'PATCH').length;
+ok('the state route refuses no token and a wrong token, and touches nothing', (await state({}, null)).status === 401 && (await state({}, 'w'.repeat(40))).status === 401 && edits.length === 0);
+{ const bad = ['not json', [], {}, { branch: 'main' }, { branch: 'bot/../x' }, { branch: 'bot/UPPER' }, { branch: 'bot/' + 'a'.repeat(41) }, { url: 'https://evil.example/pull/1' }, { state: 'open' }, { state: 'toString' }, { state: undefined }];
+  const codes = []; for (const b of bad) codes.push((await post('/pr-agent/pr-state', typeof b === 'string' || Array.isArray(b) || !Object.keys(b).length ? b : { branch: 'bot/r-abc123', url: URL42, state: 'merged', ...b })).status);
+  ok('a malformed body is refused (400): no run branch, a link that is not a GitHub PR, a state other than merged or closed; a body over 2000 characters is refused (413)', codes.every((c) => c === 400) && (await post('/pr-agent/pr-state', 'x'.repeat(2001))).status === 413 && edits.length === 0, codes); }
+ok('a branch that has no report is not an error: nothing was edited, and Discord was not asked', await (async () => { const o = await (await state({ branch: 'bot/r-nothere' })).json(); return o.ok && o.edited === false && /no report/.test(o.reason) && edits.length === 0; })());
+ok('a report for another PR address is left alone', await (async () => { const o = await (await state({ url: 'https://github.com/z0r0z/tacit/pull/9999' })).json(); return o.ok && o.edited === false && /another pull request/.test(o.reason) && edits.length === 0; })());
+{ const mid = (await recOf(r1.id)).message;
+  messages.get(mid).content += label.data.content;   // the click on Useful edited the message in Discord: what it said, then a blank line and "_marked useful by U_"
+  const was = messages.get(mid).content.split('\n');
+  const out = await (await state({})).json(), patch = edits.find((e) => e.method === 'PATCH'), now = messages.get(mid).content.split('\n');
+  ok('a merged PR: the report is edited in place, and only its first line changes ("Draft PR for review" becomes "Merged")', out.ok && out.edited === true && patch.url.endsWith(`/channels/${CH}/messages/${mid}`) && now[0] === was[0].replace('**Draft PR for review**', '**Merged**') && now.slice(1).join('\n') === was.slice(1).join('\n'), now[0]);
+  ok('the label people gave it, and its link, stay; the edit pings nobody and sends no buttons of its own (the ones there stay)', /_marked useful by U_$/.test(messages.get(mid).content) && messages.get(mid).content.includes(URL42) && patch.body.allowed_mentions.parse.length === 0 && !('components' in patch.body));
+  ok('the outcome is kept with the label, to count what became of the bot\'s PRs', (await recOf(r1.id)).outcome === 'merged' && (await recOf(r1.id)).outcome_at > 0);
+  const n = patches(), again = await (await state({})).json();
+  ok('telling it again changes nothing (it already says so)', again.ok && again.edited === false && /already says so/.test(again.reason) && patches() === n); }
+{ const L = await (await post('/pr-agent/report', rep({ id: 'g-legacy1', kind: 'touchup', title: 'posted before the kind existed', prUrl: 'https://github.com/z0r0z/tacit/pull/4301' }))).json(), mid = (await recOf(L.id)).message;
+  const out = await (await state({ branch: 'bot/g-legacy1', url: 'https://github.com/z0r0z/tacit/pull/4301', state: 'closed' })).json();
+  ok('a closed PR says "Closed without merging", and a test-gap run posted as a touch-up (its id begins with g-) is corrected to "test gap"', out.edited === true && /^\*\*Closed without merging\*\* · test gap · qwen/.test(messages.get(mid).content), messages.get(mid).content.split('\n')[0]);
+  const T = await (await post('/pr-agent/report', rep({ id: 't-real001', kind: 'touchup', title: 'a real touch-up', prUrl: 'https://github.com/z0r0z/tacit/pull/4304' }))).json(), tid = (await recOf(T.id)).message;
+  await state({ branch: 'bot/t-real001', url: 'https://github.com/z0r0z/tacit/pull/4304' });
+  ok('a real touch-up keeps the name touch-up', /^\*\*Merged\*\* · touchup · qwen/.test(messages.get(tid).content), messages.get(tid).content.split('\n')[0]); }
+{ const G = await (await post('/pr-agent/report', rep({ id: 'r-gone001', prUrl: 'https://github.com/z0r0z/tacit/pull/4302' }))).json(); messages.delete((await recOf(G.id)).message);
+  const o = await (await state({ branch: 'bot/r-gone001', url: 'https://github.com/z0r0z/tacit/pull/4302' })).json();
+  ok('a report whose message was deleted is not an error', o.ok && o.edited === false && /gone/.test(o.reason), o); }
+{ const F = await (await post('/pr-agent/report', rep({ id: 'r-refus01', prUrl: 'https://github.com/z0r0z/tacit/pull/4303' }))).json(), mid = (await recOf(F.id)).message, body = { branch: 'bot/r-refus01', url: 'https://github.com/z0r0z/tacit/pull/4303' };
+  discordEdit = 500; const bad = await state(body); discordEdit = 200;
+  ok('when Discord refuses the edit the route says so (502), so the workflow shows red and can be run again', bad.status === 502 && !/\*\*Merged\*\*/.test(messages.get(mid).content));
+  const good = await (await state(body)).json();
+  ok('and running it again then edits it', good.edited === true && /^\*\*Merged\*\*/.test(messages.get(mid).content)); }
+{ const ch = env.NUDGER_CHANNEL_ID; delete env.NUDGER_CHANNEL_ID; const r = await state({}); env.NUDGER_CHANNEL_ID = ch;
+  ok('with no review channel configured it is refused (500)', r.status === 500); }
+{ const { retitleReport } = await import('../worker/src/pr-agent.js');
+  const head = '**Draft PR for review** · request · qwen3.6-35b-a3b-q4';
+  ok('only a report\'s first line is changed, and only when it is a draft PR\'s: a suggestion, a review, an empty text and a state that is not merged or closed are left (null)', retitleReport(`${head}\n**a touchup · touchup**\nlink`, 'merged', 'r-x') === '**Merged** · request · qwen3.6-35b-a3b-q4\n**a touchup · touchup**\nlink'
+    && [retitleReport('**Suggestion** (not a PR) · request', 'merged', 'r-x'), retitleReport('**Review** · a PR', 'merged', 'r-x'), retitleReport('', 'merged', 'r-x'), retitleReport(head, 'open', 'r-x'), retitleReport(head, 'toString', 'r-x')].every((x) => x === null));
+  ok('merged then closed and closed then merged each read as the latest state, and "touchup" becomes "test gap" only for a g- id and only in the first line', retitleReport('**Merged** · request · m', 'closed', 'r-x') === '**Closed without merging** · request · m' && retitleReport('**Closed without merging** · request · m', 'merged', 'r-x') === '**Merged** · request · m'
+    && retitleReport(`**Draft PR for review** · touchup · m\n**touchup · touchup**`, 'merged', 'g-1') === '**Merged** · test gap · m\n**touchup · touchup**' && retitleReport('**Draft PR for review** · touchup · m', 'merged', 't-1') === '**Merged** · touchup · m'); }
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
