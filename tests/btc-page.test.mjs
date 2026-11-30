@@ -697,8 +697,9 @@ console.log('From the wallet: the From coin chooses where the ETH comes from, a 
   const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
   await page.click('#a-go');
   await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Not enough ETH', null, { timeout: 15000 });
-  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\.$/.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
-  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="private"]');
+  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\./.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
+  ok(/Pay from your private balance instead \(1 ETH\)$/.test(await text(page, '#a-q')) && !!(await page.$('#a-q button[data-src="private"]')), 'and, the private balance holding enough, offers it in the same line');
+  await page.click('#a-q button[data-src="private"]');
   await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 5000 });
   ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap', 'and the private balance, which holds enough, is one choice away');
   await page.close();

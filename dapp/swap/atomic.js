@@ -475,7 +475,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     // The ETH from the wallet: one press adds exactly the amount to the private balance and swaps it, whatever the private balance holds (it is left as it is).
     // The wallet holds the amount and what it keeps back for the deposit's gas and the relay's tip, or the button says it is short.
     if (fromWallet()) {
-      if (L.pub != null && L.pub < amount + WALLET_KEEP) return { label: 'Not enough ETH', off: true, short: `You have ${fmt(L.pub)} ETH in your wallet. This swap needs about ${fmt(amount + WALLET_KEEP)} ETH there in all, including fees.` };
+      if (L.pub != null && L.pub < amount + WALLET_KEEP) {
+        // (a private balance that can pay it is one tap away: a link that names the wallet reaches people who hold their ETH private)
+        const alt = bal != null && bal >= amount ? { src: 'private', text: `Pay from your private balance instead (${fmt(bal)} ETH)` } : null;
+        return { label: 'Not enough ETH', off: true, short: `You have ${fmt(L.pub)} ETH in your wallet. This swap needs about ${fmt(amount + WALLET_KEEP)} ETH there in all, including fees.`, alt };
+      }
       if (L.qErr) return L.qRetry ? { label: 'Try again', act: 'retry' } : { label: 'No quote', off: true };
       if (!q) return { label: 'Getting a quote…', off: true };
       if (q.blocked) return { label: 'Not at this price', off: true };
@@ -757,7 +761,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (L.chain) { /* a press under way says its own steps */ }
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
-    else if (gt.short && !L.busy) say(esc(gt.short), 'warn');
+    else if (gt.short && !L.busy) say(`${esc(gt.short)}${gt.alt ? ` <button class="link" type="button" data-src="${esc(gt.alt.src)}">${esc(gt.alt.text)}</button>` : ''}`, 'warn');
     // (a large fee is asked to be accepted only when the button asks it: while BTC or ETH is still to be added, it is said, not asked)
     else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote'); }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
