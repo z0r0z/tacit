@@ -11,7 +11,7 @@ import { defang, prTitle, branchOf, reportPayload, prBody, postReport, withRetry
 import { decide, recentFiles, validTarget, decideReview, validGap } from './pr-agent.mjs';
 import { checkPatch } from './gates.mjs';
 import { stageChanged } from './stage.mjs';
-import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
+import { compact, readableCalls, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -39,7 +39,7 @@ const NEWTEST_WEAK = "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0
 // the scripted model + the endpoints around it: /agent/chat (a script of tool calls), /agent/status, and /pr-agent/report (collects what is posted)
 let script = [], nodes = 1; const requests = [], reports = [];
 const outcomes = [];   // what the runner told the gateway about how attempts ended (POST /agent/outcome)
-let flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0, noNode = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
+let poisoned = 0, flaky = 0, failAfter = Infinity, okCalls = 0, badJson = 0, noNode = 0; const badSeeds = [], goodSeeds = [];   // badJson: the next turns get llama-server's 'Failed to parse tool call arguments' 500   // a gateway that restarts: the next `flaky` turns get a 502 page; after `failAfter` good turns every turn does
 const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
   const json = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.url === '/agent/status') return json({ ok: true, nodes, queued: 0, models: ['qwen3.6-35b-a3b'] });
@@ -47,6 +47,9 @@ const server = http.createServer((req, res) => { let b = ''; req.on('data', (c) 
   if (req.url === '/pr-agent/report') { reports.push({ auth: req.headers.authorization, body: JSON.parse(b) }); return json({ ok: true }); }
   if (req.url === '/agent/chat' && (flaky > 0 || okCalls >= failAfter)) { if (flaky > 0) flaky--; res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><head><title>502</title></head><body>bad gateway</body></html>'); }
   if (req.url === '/agent/chat' && noNode > 0) { noNode--; res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no node could answer' })); }   // nobody can take a turn right now
+  // a model server will not take a conversation in which a tool call has arguments that are not JSON (what a cut-off call leaves behind): the gateway then says "no node could answer" to every turn after it
+  if (req.url === '/agent/chat' && (() => { try { return (JSON.parse(b).messages || []).some((m) => m.role === 'assistant' && (m.tool_calls || []).some((c) => { try { JSON.parse(c.function?.arguments ?? '{}'); return false; } catch { return true; } })); } catch { return false; } })()) {
+    poisoned++; res.writeHead(502, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'no node could answer' })); }
   if (req.url === '/agent/chat' && badJson > 0) { badJson--; badSeeds.push(JSON.parse(b).seed); res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 500, message: 'Failed to parse tool call arguments as JSON: [json.exception.parse_error.101] parse error at line 1, column 24' } })); }
   if (req.url === '/agent/chat') { okCalls++; goodSeeds.push(JSON.parse(b).seed); requests.push({ auth: req.headers.authorization, body: JSON.parse(b) });
     const step = script.shift() || { name: 'finish', args: { summary: 'NOTHING: ran out of script' } };
@@ -242,8 +245,8 @@ try {
   // the other way a cut-off call arrives: the endpoint hands over arguments that stop mid-string. The engine's own parse fails; the model was shown a bare "Unterminated string" and wrote the same call again
   { const root = mkRepo(); okCalls = 0; badJson = 0; requests.length = 0;
     script = [{ name: 'replace', raw: '{"path":"src/add.mjs","old":"a - b","new":"a + b' }, ...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
-    const r = await cli(root, req(), ['--dry-run']); const toolMsg = requests[1]?.body.messages.at(-1);
-    check('a tool call whose arguments stop mid-string is answered with what happened and what to do, is counted, and the run still ends as a PR', r.result?.status === 'pr' && r.result.badCalls === 1 && toolMsg?.role === 'tool' && /cut off by the length limit/.test(toolMsg.content) && /smaller pieces/.test(toolMsg.content), JSON.stringify({ s: r.result?.status, bad: r.result?.badCalls, msg: toolMsg?.content?.slice(0, 120) })); }
+    poisoned = 0; const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' }); const toolMsg = requests[1]?.body.messages.at(-1);
+    check('a tool call whose arguments stop mid-string is answered with what happened and what to do, is counted, and the run still ends as a PR (and the unreadable text is not sent back to the model server)', r.result?.status === 'pr' && r.result.badCalls === 1 && poisoned === 0 && toolMsg?.role === 'tool' && /cut off by the length limit/.test(toolMsg.content) && /smaller pieces/.test(toolMsg.content), JSON.stringify({ s: r.result?.status, bad: r.result?.badCalls, msg: toolMsg?.content?.slice(0, 120) })); }
   // tests have their own size budget: a test that proves a one-line fix is often longer than the fix
   { const lines = (n) => Array.from({ length: n }, (_, i) => `// check ${i}`).join('\n') + '\n';
     { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE + lines(200) }), call('finish', { summary: 'add returns the sum' })];
@@ -541,5 +544,19 @@ try {
     let k = 0; const refuses = async () => { k++; return { ok: false, status: 401 }; }; const answered = await postReport({ ...base, fetchImpl: refuses });
     check('a report whose connection fails is sent again (twice at most) and goes through; one that never connects gives up after three tries with the error; an answer, even a refusal, is never repeated', r.ok && n === 3 && died === 'fetch failed' && m === 3 && answered.status === 401 && k === 1, JSON.stringify({ n, m, k, died }));
     check('withRetry waits a little longer each time and returns what the call returns', await (async () => { const waits = []; let c = 0; const v = await withRetry(async () => { if (++c < 3) throw new Error('x'); return 'done'; }, { waitMs: 100, sleep: async (ms) => { waits.push(ms); } }); return v === 'done' && waits.join() === '100,200'; })()); }
+
+  // the sixth and seventh real runs ended one turn after a cut-off create_file: the unreadable arguments were kept in the history, the model server refused every conversation that carried them, and the run waited
+  // eight minutes for "a node" and gave up. What goes back to the server is now always JSON, whatever the model made of its call.
+  { const root = mkRepo(); okCalls = 0; requests.length = 0; poisoned = 0;
+    const cut = '{"path":"tests/add-new.test.mjs","content":"import { add } from \'../src/add.mjs\';\\n// A valid value is 36 words = 2304 hex chars (7 + 29). 64*7 =';
+    script = [call('read_file', { path: 'src/add.mjs' }), { name: 'create_file', raw: cut }, ...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })];
+    const r = await cli(root, req(), ['--dry-run'], { PR_AGENT_RETRY_MS: '5' });
+    const after = requests[2]?.body.messages, sent = after?.find((m) => m.role === 'assistant' && m.tool_calls?.[0]?.function?.name === 'create_file'), told = after?.at(-1);
+    check('after a cut-off create_file the run goes on to a PR: nothing was refused, the turn after it was served', r.result?.status === 'pr' && r.result.finish === 'finish' && r.result.badCalls === 1 && poisoned === 0 && r.result.turns >= 6, JSON.stringify({ s: r.result?.status, f: r.result?.finish, bad: r.result?.badCalls, poisoned, e: r.result?.error }));
+    check('the call that was cut off goes back as an empty JSON object (same tool and call id), and the model is told in the tool answer that its call could not be read', (() => { try { return JSON.parse(sent.tool_calls[0].function.arguments) && Object.keys(JSON.parse(sent.tool_calls[0].function.arguments)).length === 0 && !!sent.tool_calls[0].id; } catch { return false; } })() && told?.role === 'tool' && /could not be read/.test(told.content), JSON.stringify(sent?.tool_calls?.[0]).slice(0, 160));
+    check('and the transcript the job keeps holds the same readable history (the cut-off text is not kept)', JSON.parse(readFileSync(path.join(r.out, 'transcript.json'), 'utf8')).filter((m) => m.role === 'assistant' && m.tool_calls).every((m) => m.tool_calls.every((c) => { try { JSON.parse(c.function.arguments); return true; } catch { return false; } }))); }
+  { const calls = [{ id: 'a', type: 'function', function: { name: 'x', arguments: '{"a":1}' } }, { id: 'b', type: 'function', function: { name: 'y', arguments: '{"a":"cut' } }, { id: 'c', type: 'function', function: { name: 'z', arguments: '' } }, { id: 'd', type: 'function', function: { name: 'w', arguments: { already: 'an object' } } }, { id: 'e' }, null];
+    const out = readableCalls(calls);
+    check('readableCalls keeps arguments that are JSON (a string, or an object a server gave), makes anything else an empty object, leaves a call without a function alone, and takes a non-list as none', out[0].function.arguments === '{"a":1}' && out[1].function.arguments === '{}' && out[2].function.arguments === '{}' && out[3].function.arguments.already === 'an object' && out[4].id === 'e' && out[5] === null && readableCalls(undefined).length === 0 && readableCalls('x').length === 0 && out[1].id === 'b' && calls[1].function.arguments === '{"a":"cut'); }
 } finally { server.close(); rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAILED` : '\npr-agent: all tests passed'); process.exit(fails ? 1 : 0);

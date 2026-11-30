@@ -359,6 +359,12 @@ export async function runReview({ repo, noweb, task, model, limits = {}, say = (
   return { ...sum, summary: sum.summary.slice(0, 300), passes, skippedPasses: skipped, findings: findings.map(({ key, ...f }) => f), tokens: sum.promptTokens + sum.genTokens, wallMs: Date.now() - t0, log };
 }
 
+// What goes back to the model server of a call it made. A call that was cut off by the length limit has arguments that are not JSON, and the server will not take a conversation that carries one:
+// every turn after it came back "no node could answer" (the gateway's words for a node that answered with an error twice), and the sixth and seventh real runs of the test-gap pass ended exactly there,
+// eight minutes of waiting each, one turn after a cut-off create_file. The unreadable arguments are replaced by an empty object in the history (the model is told, in the tool's answer, that its call
+// could not be read); the call itself is still read from the original, so it is still refused as before.
+const jsonOr = (a, fallback) => { if (typeof a !== 'string') return a ?? fallback; try { JSON.parse(a || '{}'); return a || '{}'; } catch { return fallback; } };
+export const readableCalls = (calls) => (Array.isArray(calls) ? calls : []).map((c) => (c && c.function ? { ...c, function: { ...c.function, arguments: jsonOr(c.function.arguments, '{}') } } : c));
 const MAX_CUT_OFF = 3, WARN_STREAK = 3, STOP_STREAK = 6, STOP_REPEATS = 8, NUDGE_AT = 12;   // the same call this many times in a row: a sharper word, then the end (one run made the same run_test call 33 times)
 const CUT_OFF_EDIT = 'Your last tool call was too long and was cut off before it ended, so nothing was done. Make smaller calls: a call must stay under about 40 lines. To make a test, create the file with only its imports and the first check, then add each further check with a replace call of its own; to change code, edit one small piece per call.';
 const CUT_OFF_REVIEW = 'Your last tool call was too long and was cut off before it ended, so nothing was recorded. Make it shorter: one sentence for the claim, the line you point at as quote, and no old or new text.';
@@ -388,7 +394,7 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
     const u = res.usage || {}; rec.promptTokens += u.prompt_tokens ?? 0; rec.genTokens += u.completion_tokens ?? 0;
     if (res.swarm) rec.node = { tier: res.swarm.tier || null, model: res.swarm.model || null };   // which size of node and model answered (the help desk gateway says)
     const msg = res.choices?.[0]?.message || {};
-    push({ role: 'assistant', content: clip(msg.content ?? '', 700), ...(msg.tool_calls?.length ? { tool_calls: msg.tool_calls } : {}) });
+    push({ role: 'assistant', content: clip(msg.content ?? '', 700), ...(msg.tool_calls?.length ? { tool_calls: readableCalls(msg.tool_calls) } : {}) });
     if (!msg.tool_calls?.length) {
       rec.malformed++; plain++; if (plain >= 2) { rec.finish = 'no-tool-calls'; break; }
       push({ role: 'user', content: 'Use a tool call. When you are done, call finish.' }); continue;
