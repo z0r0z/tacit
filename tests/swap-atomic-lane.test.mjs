@@ -727,8 +727,12 @@ console.log('one press from the card: one Cancel, and the wallet as the source a
   await open(page); await page.click('#a-go');
   await page.waitForFunction(() => /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 40000 });
   await page.click('#a-flip');
-  await page.waitForFunction(() => /ETH in your wallet/.test(document.querySelector('#a-bal').textContent), null, { timeout: 40000 });
-  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="wallet"]');
+  // (a visit that began as BTC for ETH has not read the wallet's ETH: the flip reads it at once, not with the next refresh fifteen seconds on)
+  await page.waitForFunction(() => /ETH in your wallet/.test(document.querySelector('#a-bal').textContent), null, { timeout: 5000 });
+  ok(true, 'turning the lane to ETH for BTC shows the wallet\'s ETH at once');
+  await page.click('#a-pay-coin');
+  ok(/10$/.test(await text(page, '#a-srcm [data-src="wallet"]')), 'and so does the wallet\'s row in the source menu (10 ETH)');
+  await page.click('#a-srcm [data-src="wallet"]');
   ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')), 'the wallet is chosen on the card');
   await type(page, '1');
   await page.waitForFunction(() => document.querySelector('#a-go').dataset.act === 'oneclick', null, { timeout: 8000 });

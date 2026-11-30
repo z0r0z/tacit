@@ -307,6 +307,14 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     Promise.resolve().then(readMarket).then((m) => { if (m) { L.mk = m; paint(); } }, () => {})
       .finally(() => { if (L.open && !pair) marketTimer = setTimeout(readMk, MARKET_MS); });
   }
+  // the connected Ethereum wallet's own ETH (public), so an ETH swap shows what one press can add from it. Read with the balances, and at once when the lane is turned to ETH
+  // for BTC (a visit that began as BTC for ETH has not read it: the refresh would, up to fifteen seconds on, and until then the wallet's row in the source menu has no balance)
+  async function readPub(g) {
+    if (!shield?.balance || L.dir !== 'e2b' || !D.unlocked) return;
+    const w = await Promise.race([Promise.resolve().then(() => shield.balance()).catch(() => null), new Promise((r) => setTimeout(() => r(null), 8000))]);
+    if (g !== gen || L.dir !== 'e2b') return;
+    L.pub = w ? BigInt(w.wei) / E10 : null;
+  }
   function readMe(quiet = false) {
     if (!pair || !D.unlocked) return Promise.resolve();
     if (reading) return reading;
@@ -323,7 +331,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         // a side the explorers or nodes did not answer for is said as such (the lane's refresh reads it again), not left as 'reading'
         L.unread = { btc: !b || b.sats == null, eth: !b || b.eth == null };
         // the connected Ethereum wallet's own ETH (public), so an ETH swap shows what one press can add from it
-        if (shield?.balance && L.dir === 'e2b') { const w = await Promise.race([Promise.resolve().then(() => shield.balance()).catch(() => null), new Promise((r) => setTimeout(() => r(null), 8000))]); if (g !== gen) return; L.pub = w ? BigInt(w.wei) / E10 : null; }
+        await readPub(g); if (g !== gen) return;
         try { onBal({ ...L.bal }); } catch { /* a page's hook does not stop the lane */ }
         paint();
       }
@@ -1270,7 +1278,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const ca = t.closest('[data-check-again]'); if (ca) { checkAgain(ca.dataset.checkAgain, ca); return; }
     const cp = t.closest('[data-copy]');
     if (cp) { navigator.clipboard?.writeText(cp.dataset.copy).then(() => { cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = /^bc1|^[13]/.test(cp.dataset.copy) ? 'Copy address' : 'Copy amount'; }, 1500); }, () => {}); return; }
-    if (t.closest('#a-flip')) { if (L.busy || L.chain) return; L.dir = L.dir === 'b2e' ? 'e2b' : 'b2e'; L.amt = ''; $('a-amt').value = ''; L.q = null; L.qErr = ''; seq++; L.sticky = false; say(''); onState(); paint(); return; }
+    if (t.closest('#a-flip')) { if (L.busy || L.chain) return; L.dir = L.dir === 'b2e' ? 'e2b' : 'b2e'; L.amt = ''; $('a-amt').value = ''; L.q = null; L.qErr = ''; seq++; L.sticky = false; say(''); onState(); paint(); if (L.dir === 'e2b') readPub(gen).then(() => { if (L.open && L.dir === 'e2b') paint(); }); return; }
     const dm = t.closest('[data-dismiss]');
     if (dm) { dismiss(dm.dataset.dismiss); return; }
     const qk = t.closest('[data-quick]'); if (qk && !L.chain && !qk.disabled) { $('a-amt').value = qk.dataset.quick; fit($('a-amt')); setAmt(qk.dataset.quick); return; }
@@ -1311,9 +1319,10 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     // the pair and amount a link names
     set({ dir: d, amt, src } = {}) {
       if (src !== undefined && !L.busy && !L.chain) L.src = src === 'wallet' ? 'wallet' : 'private';
-      if (d && d !== L.dir && !L.busy && !L.chain) { L.dir = d === 'e2b' ? 'e2b' : 'b2e'; L.q = null; L.qErr = ''; seq++; }
+      const turned = !!d && d !== L.dir && !L.busy && !L.chain;
+      if (turned) { L.dir = d === 'e2b' ? 'e2b' : 'b2e'; L.q = null; L.qErr = ''; seq++; }
       if (amt !== undefined && !L.busy && !L.chain) { L.amt = String(amt); $('a-amt').value = L.amt; }
-      if (mounted) { paint(); if (L.amt) requote(true); }
+      if (mounted) { paint(); if (L.amt) requote(true); if (turned && L.dir === 'e2b' && L.open) readPub(gen).then(() => { if (L.open && L.dir === 'e2b') paint(); }); }
     },
     state: () => ({ dir: L.dir, amt: L.amt, src: L.dir === 'e2b' && shield ? L.src : 'private' }),
     get unlocked() { return D.unlocked; },
