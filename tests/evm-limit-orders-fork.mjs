@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {
   SWAPBOARD, ZROUTER, buildPlaceOrder, buildCancel, readTacOrders, readInitial, filledBps, legsFromPrice,
+  buildFill, encQuoteFill, decQuoteFill,
 } from '../dapp/evm-limit-orders.js';
 import { TAC_ERC20 } from '../dapp/evm-trade-venues.js';
 
@@ -133,4 +134,38 @@ const part = await rpc('eth_sendTransaction', [{ from: TAKER, to: SWAPBOARD, dat
 assert.equal((await receiptOf(part)).status, '0x0', 'a whole-only order refuses a part-fill');
 await send(SWAPBOARD, fill(w0.id, 16n * 10n ** 16n, 400n * E18), 0n, TAKER);
 assert.ok(!(await readTacOrders({ ethCall })).rows.some((o) => o.id === w0.id), 'a fully filled order leaves the board');
+
+// 7. buildFill: buy TAC off a sell order with native ETH (partial, via the board's own quote)
+await send(TAC_ERC20, '0x095ea7b3' + pad(ZROUTER) + pad(hex(800n * E18)));
+const fo = buildPlaceOrder({ account: ME, side: 'sell', sell: 800n * E18, want: 32n * 10n ** 16n, partial: true, expirySecs: 0, now });
+await send(fo.to, fo.data, 0n);
+let sellRow = (await readTacOrders({ ethCall })).rows.find((o) => o.maker.toLowerCase() === ME);
+const q = decQuoteFill(await call(SWAPBOARD, encQuoteFill(sellRow.id, 5n * 10n ** 16n)));
+assert.deepEqual(q, { get: 125n * E18, pay: 5n * 10n ** 16n }, 'the board quotes 0.05 ETH -> 125 TAC');
+const f1 = buildFill({ order: sellRow, pay: q.pay, get: q.get, now });
+assert.equal(f1.approval, null); assert.equal(f1.value, q.pay);
+const tk0 = await tacBal(TAKER), te0 = await ethBal(TAKER), mw0 = await wethBal(ME);
+await send(f1.to, f1.data, f1.value, TAKER);
+assert.equal(await tacBal(TAKER) - tk0, 125n * E18, 'taker got the TAC');
+assert.ok(te0 - await ethBal(TAKER) >= q.pay, 'taker spent native ETH');
+assert.equal(await wethBal(ME) - mw0, q.pay, 'maker was paid in WETH');
+sellRow = (await readTacOrders({ ethCall })).rows.find((o) => o.id === sellRow.id);
+assert.equal(sellRow.aA, 675n * E18);
+
+// 8. sell TAC into a buy order: allowance to the board, WETH payout unwrapped to ETH
+const bo = buildPlaceOrder({ account: ME, side: 'buy', sell: 5n * 10n ** 16n, want: 250n * E18, partial: true, expirySecs: 0, now });
+await send(bo.to, bo.data, bo.value);
+const buyRow = (await readTacOrders({ ethCall })).rows.find((o) => o.maker.toLowerCase() === ME && o.kind === 'buy');
+const q2 = decQuoteFill(await call(SWAPBOARD, encQuoteFill(buyRow.id, 100n * E18)));
+assert.deepEqual(q2, { get: 2n * 10n ** 16n, pay: 100n * E18 }, '100 TAC -> 0.02 WETH');
+const f2 = buildFill({ order: buyRow, pay: q2.pay, get: q2.get, now });
+assert.deepEqual(f2.approval, { token: TAC_ERC20, spender: SWAPBOARD, amount: 100n * E18 });
+await send(TAC_ERC20, '0x095ea7b3' + pad(SWAPBOARD) + pad(hex(100n * E18)), 0n, TAKER);
+const te1 = await ethBal(TAKER), tw1 = await wethBal(TAKER), tk1 = await tacBal(TAKER), mt1 = await tacBal(ME);
+await send(f2.to, f2.data, 0n, TAKER);
+assert.equal(tk1 - await tacBal(TAKER), 100n * E18, 'taker paid TAC');
+assert.equal(await tacBal(ME) - mt1, 100n * E18, 'maker was paid TAC');
+assert.ok(await ethBal(TAKER) - te1 > 19n * 10n ** 15n, 'taker received ETH (less gas): ' + (await ethBal(TAKER) - te1));
+assert.equal(await wethBal(TAKER), tw1, 'no WETH left over: it was unwrapped');
+assert.throws(() => buildFill({ order: buyRow, pay: 10n ** 30n, get: 1n, now }), /more than the order/);
 console.log('evm-limit-orders fork: ok');
