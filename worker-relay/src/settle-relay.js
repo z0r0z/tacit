@@ -413,9 +413,9 @@ async function skipUnlanded(job) {
   for (let i = 0; ; i++) {
     const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
     if (!missing.length) return false;
-    if (i >= 3) {
+    if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken; send it again once the deposit transaction confirms' });
+      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
     await sleep(8);
