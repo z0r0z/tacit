@@ -189,3 +189,13 @@ test('private buy: the box worked out here, the recipient rules, the note that p
   assert.equal(coarseDeadline(1700000001, 7200) % 600n, 0n);
   assert.ok(coarseDeadline(1700000001, 7200) >= 1700000001n + 7200n);
 });
+
+import { zapBuyData } from '../dapp/shop/cards.js';
+test('CardZap buyWithEth calldata is what cast encodes, and "1,000" is not read as one', () => {
+  assert.equal(zapBuyData('0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef12345678', L, SIG, TO), G.zapBuy);
+  assert.equal(parsePrice('1,000'), null, 'a thousand or one: refused, not guessed');
+  assert.equal(parsePrice('1,000.5'), 10005n * 10n ** 17n, 'grouping with a decimal point');
+  assert.equal(parsePrice('1,000,000'), 10n ** 24n, 'grouping in threes, twice');
+  assert.equal(parsePrice('0,5'), 5n * 10n ** 17n, 'a decimal comma');
+  assert.equal(parsePrice('12,34'), 1234n * 10n ** 16n, 'a decimal comma with two places');
+});

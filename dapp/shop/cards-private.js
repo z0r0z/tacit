@@ -16,7 +16,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=3e6243ad';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=be40bbec';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
@@ -92,7 +92,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     return boxAddress(shop, order, keccak_256);
   }
 
-  // -> { recipient, box, order } once the card is at the recipient; throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
+  // -> { recipient, box, order, arrived } once the box is paid (`arrived` resolves true when the card is at the recipient, false at the order's deadline, when the
+  // relay pays the price back); throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
   async function buy({ x, shop, to, say }) {
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
@@ -123,18 +124,20 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     try { res = await (await R.api(`${API}/shop/order`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(boardEntry(L, x.sig, order)) })).json(); }
     catch (e) { throw new Error(`${e?.message || 'The relay could not be reached.'} Nothing was paid.`); }
     if (!res?.ok) throw new Error(`The relay's order board did not take it (${res?.error || 'no answer'}). Nothing was paid.`);
-    used.push(to);
 
     say(`Paying ${esc(ethText(price))} ETH from your tETH, with ${esc(ethText(p.fee * UNIT))} to the relay. The proof is sealed to Tacit’s prover machine and takes a few minutes: keep this page open.`);
     await ux.sendUnwrap({ note: p.note, walletPriv: k.priv(), recipient: box, amount: p.need, feeOpts: { feeBps: 0, minFee: p.fee }, wait: true });
-    say(`Paid. The relay is handing over ${esc(cardName(L.collection, L.tokenId))}.`);
+    used.push(to);                                       // the address is spent once the box is paid, not before (a failed proof leaves it free to use again)
     const until = Number(order.deadline);
-    while (now() < until) {
-      const owner = decodeAddress(await R.read('eth_call', [{ to: L.collection, data: ownerOfData(L.tokenId) }, 'latest']).catch(() => null));
-      if (sameAddress(owner, to)) return { recipient: to, box, order };
-      await sleep(20000);
-    }
-    throw new Error(`Paid, but the card has not arrived. If the sale cannot happen, the relay pays the price back to ${esc(to)}.`);
+    const arrived = (async () => {
+      while (now() < until) {
+        const owner = decodeAddress(await R.read('eth_call', [{ to: L.collection, data: ownerOfData(L.tokenId) }, 'latest']).catch(() => null));
+        if (sameAddress(owner, to)) return true;
+        await sleep(20000);
+      }
+      return false;
+    })();
+    return { recipient: to, box, order, arrived };
   }
 
   return { buy, plan, openKey, used };

@@ -6,6 +6,16 @@
 // The shop (TacitShop, CREATE3 through CreateX from the Tacit deployer, tx 0xd18917eeb7391410a8156b4e42592c6d34aa3c2160f31b26dd590d4b33deffdb).
 export const CARDS_SHOP = '0x0000000000013c24454e1172517f8aea9856711f';
 export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was deployed in: its events start there
+// CardZap (contracts/src/CardZap.sol): pays a TAC price with ETH in one transaction, the swap and the buy together. Unset until it is reviewed and deployed: the page then
+// swaps through zRouter into the buyer's wallet and buys with the TAC (one confirmation in a wallet that sends calls together).
+export const CARD_ZAP = null;
+// who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
+export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
+// OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
+export const RARITY_API = 'https://api.tacit.finance/nft/rarity';
+export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz'];
+// rank r of n as a share (smaller is rarer), comparable across groups for sorting; Infinity when not ranked
+export const rarityShare = (r, n) => (r > 0 && n > 0 ? r / n : Infinity);
 export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
 export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
@@ -183,7 +193,13 @@ export const sellerGets = (price) => BigInt(price) - feeOn(price);
 export function parsePrice(text) {
   let s = String(text ?? '').trim().replace(/[\s_]/g, '');
   s = s.replace(/[٠-٩۰-۹०-९０-９]/g, (c) => String((c.codePointAt(0) - [0x660, 0x6f0, 0x966, 0xff10].find((b) => c.codePointAt(0) >= b && c.codePointAt(0) <= b + 9)) % 10));
-  if (/^\d+,\d+$/.test(s)) s = s.replace(',', '.');
+  // a comma as the site's amount fields read it (trade/util.js parseUnits): 1,000.5 and 1,000,000 are grouping, 0,5 is a decimal point, and 1,000 alone (a thousand,
+  // or one?) is refused rather than guessed: a seller who meant a thousand must not list for one
+  if (s.includes(',')) {
+    if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(s) && (s.includes('.') || s.indexOf(',') !== s.lastIndexOf(','))) s = s.replace(/,/g, '');
+    else if (/^\d*,\d*$/.test(s) && !/^[1-9]\d{0,2},\d{3}$/.test(s)) s = s.replace(',', '.');
+    else return null;
+  }
   if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
   const [w, f = ''] = s.split('.');
   if (f.length > MAX_DECIMALS) return null;
@@ -311,3 +327,6 @@ export function pickPrivateNote(notes, need) {
 }
 // An order deadline rounded up to ten minutes, so it does not carry the second the order was made.
 export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + ttl) / 600) * 600);
+
+// CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient
+export const zapBuyData = (swapData, l, sig, to) => '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);

@@ -7,7 +7,7 @@ import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
   forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=0182afe8';
-import { mountCards } from '/shop/cards-app.js?cb=80bd1fdb';
+import { mountCards } from '/shop/cards-app.js?cb=ea4477cf';
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
 // from the shop's events, checks the one a buyer picks against the shop again, and sends one transaction: the buy, with a TAC permit signed first when the shop has no
@@ -192,7 +192,8 @@ async function zapOn() {
 // The pool is chosen as the front page's swap chooses it for ETH to TAC (shelf.js pickVenue): the Precision pool unless the Tacit AMM pays over a percent more, and the one that
 // answers when the other does not, so a pool that is down does not take the offer with it. `skip` names pools whose call was refused when it was read (zapBuy tries the other).
 // A split between the two is not tried: it costs about 116,000 gas more, and at the size of a purchase here (a few dollars) no split pays that.
-async function zapQuote(price, who, deadline, skip = []) {
+// `to` receives the TAC: the zap (which spends it on the address in the same call), or the buyer's own wallet (the Zombis tab's ETH way, which then pays the shop).
+async function zapQuote(price, who, deadline, skip = [], to = ZAP) {
   const target = (price * (10000n + ZAP_MARGIN_BPS)) / 10000n;
   let amountIn = S.tacEth ? BigInt(Math.ceil(Number(price) * S.tacEth * 1.03)) : 0n;
   if (amountIn <= 0n) amountIn = 10n ** 15n;
@@ -211,7 +212,7 @@ async function zapQuote(price, who, deadline, skip = []) {
     amountIn = retryAmountIn(amountIn, target, q.amountOut);              // up when it paid too little, down when it paid a good deal too much
   }
   if (!best) return null;
-  const tx = venues.build({ quote: best.q, dir: 'ETH_TO_TAC', account: who, to: ZAP, minOut: price, deadline: BigInt(deadline) });
+  const tx = venues.build({ quote: best.q, dir: 'ETH_TO_TAC', account: who, to, minOut: price, deadline: BigInt(deadline) });
   // what is sent is what the built call says (the Tacit AMM takes whole multiples of 1e10 wei), never more than was asked
   return tx && String(tx.to).toLowerCase() === ZROUTER.toLowerCase() && tx.value > 0n && tx.value <= best.amountIn ? { amountIn: tx.value, venue: best.q.venue, tx } : null;
 }
@@ -444,4 +445,4 @@ readPrice();
 setInterval(() => { if (!S.busy && !document.hidden) readShelf(); }, 60_000);
 setInterval(() => { if (!document.hidden) readPrice(); }, 5 * 60_000);
 // the second tab: Zombis and zOrgz (shop/cards-app.js), on the same wallet, node and prices
-mountCards({ conn, rpc, $, esc, prices: () => ({ tacUsd: S.tacUsd, ethUsd: S.ethUsd }), TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText });
+mountCards({ conn, rpc, $, esc, prices: () => ({ tacUsd: S.tacUsd, ethUsd: S.ethUsd }), quoteEthToTac: (price, who, deadline, skip, to = who) => zapQuote(price, who, deadline, skip, to), TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText });

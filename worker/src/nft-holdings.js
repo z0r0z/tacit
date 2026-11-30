@@ -1,0 +1,210 @@
+// Who holds each card the shop sells (dapp/shop/cards-app.js "Your cards"): Project Zombi (Zombis and the Zorgified hybrids, one contract) and zOrgz, kept from
+// our own Ethereum node so a page asks once for a wallet's cards instead of asking each collection who holds ten thousand ids.
+//   - a collection whose whole history the node keeps (Project Zombi, deployed at block 26,522,755) is replayed from its Transfer logs from its deploy block;
+//   - one older than the node's history (zOrgz) is read once as a snapshot of every id's owner at one block (Multicall3), then followed by its Transfer logs.
+// Each cron tick reads the logs since the last block it took in (a few blocks under the head), so a reorg near the tip is not taken in. A range the node will not give
+// keeps what came before it and is tried again next tick. Nothing here is a secret: it is the public owner of each public card.
+//
+// KV: nft:<key> = { block, owners: { id: owner } } (lowercase addresses; a burned id is absent).
+//
+// Rarity, as OpenSea ranks it (OpenRarity): each card's traits are read once from its own tokenURI (Multicall3, a few hundred a tick, then only new cards). Within a
+// group (Zombis, Zorgified Zombis, zOrgz), a trait's information content is -log2 of the share of cards with that value (a card without the trait counts as "none",
+// and the number of traits a card has is itself a trait); numeric traits (Tier, ids) are left out, as OpenRarity does. A card's score is the sum over every trait type,
+// divided by the group's entropy, and rank 1 is the highest score (cards with equal scores share a rank).
+// KV: nft:traits:<key> = { id: [[type, value], ...] } (text traits only), nft:rank:<group> = { n, at, ranks: { id: rank } }.
+
+export const NFT_SETS = [
+  { key: 'zombi', address: '0x000000000000765241e6295cd414deabd647a1a1', deployBlock: 26522755 },
+  { key: 'zorgz', address: '0x00000000008835cef3e0d2333695f288ee6b63a6', ids: [0, 9999] },
+];
+export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export const HYBRID_OFFSET = 1000000;
+// the groups ranked apart: a Zorgified Zombi wears different traits from a Zombi
+export const groupOf = (key, id) => (key === 'zombi' ? (Number(id) >= HYBRID_OFFSET ? 'zorgified' : 'zombi') : key);
+
+// OpenRarity over `traits` ({ id: [[type, value], ...] }): -> { id: rank } (1 = rarest), equal scores sharing a rank
+export function rarityRanks(traits) {
+  const ids = Object.keys(traits), n = ids.length;
+  if (!n) return {};
+  const COUNT = '\u0000trait count', NONE = '\u0000none';
+  const types = new Set([COUNT]);
+  for (const id of ids) for (const [t] of traits[id]) types.add(t);
+  const valueOf = (id) => { const m = new Map(traits[id].map(([t, v]) => [t, String(v)])); m.set(COUNT, String(traits[id].length)); return m; };
+  const vals = new Map(ids.map((id) => [id, valueOf(id)]));
+  const counts = new Map([...types].map((t) => [t, new Map()]));
+  for (const id of ids) for (const t of types) { const v = vals.get(id).get(t) ?? NONE, c = counts.get(t); c.set(v, (c.get(v) || 0) + 1); }
+  let entropy = 0;
+  for (const t of types) for (const c of counts.get(t).values()) { const p = c / n; entropy -= p * Math.log2(p); }
+  const score = new Map(ids.map((id) => {
+    let ic = 0;
+    for (const t of types) ic -= Math.log2(counts.get(t).get(vals.get(id).get(t) ?? NONE) / n);
+    return [id, entropy > 0 ? ic / entropy : 0];
+  }));
+  const sorted = [...ids].sort((a, b) => score.get(b) - score.get(a) || Number(a) - Number(b));
+  const ranks = {};
+  let rank = 0, prev = null;
+  sorted.forEach((id, i) => { const sc = Math.round(score.get(id) * 1e9); if (sc !== prev) { rank = i + 1; prev = sc; } ranks[id] = rank; });
+  return ranks;
+}
+
+// a tokenURI's text traits: [[type, value], ...] (numeric values, as OpenRarity, left out); null when it cannot be read
+export function textTraits(uri) {
+  try {
+    const s = String(uri || '');
+    const json = s.startsWith('data:application/json;base64,') ? atob(s.slice(29)) : s.startsWith('data:application/json,') ? decodeURIComponent(s.slice(22)) : null;
+    if (json == null) return null;
+    const m = JSON.parse(json);
+    return (Array.isArray(m.attributes) ? m.attributes : []).filter((a) => a && typeof a.trait_type === 'string' && typeof a.value === 'string' && a.display_type == null).map((a) => [a.trait_type, a.value]);
+  } catch { return null; }
+}
+function decodeStr(hex) {
+  const h = strip(hex || '');
+  if (h.length < 128) return null;
+  const off = Number(BigInt('0x' + h.slice(0, 64))) * 2, len = Number(BigInt('0x' + h.slice(off, off + 64))) * 2;
+  const bytes = h.slice(off + 64, off + 64 + len).match(/../g) || [];
+  return new TextDecoder().decode(Uint8Array.from(bytes, (b) => parseInt(b, 16)));
+}
+const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const ZERO = '0x0000000000000000000000000000000000000000';
+const word = (n) => BigInt(n).toString(16).padStart(64, '0');
+const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
+const hex = (n) => '0x' + Number(n).toString(16);
+
+// Multicall3 aggregate3 (allowFailure) of `to.ownerOf(id)` for each id, and its answer read back: -> [owner | null]
+function encodeOwners(to, ids, sel = '6352211e') {
+  let head = '', tail = '', off = ids.length * 32;
+  for (const id of ids) {
+    const d = sel + word(id);
+    const body = strip(to).padStart(64, '0') + word(1) + word(96) + word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0');
+    head += word(off); tail += body; off += body.length / 2;
+  }
+  return '0x82ad56cb' + word(32) + word(ids.length) + head + tail;
+}
+// each call's whole answer (or null): for tokenURI
+function decodeAnswers(out, n) {
+  const h = strip(out), at = (i) => Number(BigInt('0x' + h.slice(64 * i, 64 * (i + 1))));
+  if (at(1) !== n) throw new Error('not this batch');
+  return Array.from({ length: n }, (_, i) => {
+    const e = 2 + at(2 + i) / 32, ok = at(e) === 1, b = e + at(e + 1) / 32, len = at(b);
+    return ok && len ? '0x' + h.slice(64 * (b + 1), 64 * (b + 1) + len * 2) : null;
+  });
+}
+function decodeOwners(out, n) {
+  const h = strip(out), at = (i) => Number(BigInt('0x' + h.slice(64 * i, 64 * (i + 1))));
+  if (at(1) !== n) throw new Error('not this batch');
+  return Array.from({ length: n }, (_, i) => {
+    const e = 2 + at(2 + i) / 32, ok = at(e) === 1, b = e + at(e + 1) / 32, len = at(b);
+    return ok && len >= 32 ? '0x' + h.slice(64 * (b + 1) + 24, 64 * (b + 1) + 64) : null;
+  });
+}
+
+// `rpc(method, params)` -> result (throws on an error). `logSpan`: the widest log range asked at once (the node gives 45,000).
+export function makeNftHoldings({ kv, rpc, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, log = () => {} }) {
+  const mem = new Map();
+  let running = null;
+  const load = async (key) => { if (mem.has(key)) return mem.get(key); const s = await kv.get(`nft:${key}`); try { const v = s ? JSON.parse(s) : null; if (v) mem.set(key, v); return v; } catch { return null; } };
+  const save = async (key, st) => { mem.set(key, st); await kv.put(`nft:${key}`, JSON.stringify(st)); };
+
+  async function snapshot(set, block) {
+    const owners = {};
+    const ids = [];
+    for (let i = set.ids[0]; i <= set.ids[1]; i++) ids.push(i);
+    for (let i = 0; i < ids.length; i += batch) {
+      const part = ids.slice(i, i + batch);
+      const out = decodeOwners(await rpc('eth_call', [{ to: MULTICALL3, data: encodeOwners(set.address, part) }, hex(block)]), part.length);
+      part.forEach((id, k) => { if (out[k] && out[k] !== ZERO) owners[id] = out[k]; });
+    }
+    return { block, owners };
+  }
+
+  // the Transfer logs over [from, to], applied in order: to the zero address is a burn, from it a mint
+  function apply(st, logs) {
+    const placed = logs.map((l) => ({ l, at: Number(BigInt(l.blockNumber)) * 1e6 + Number(BigInt(l.logIndex)) })).sort((a, b) => a.at - b.at);
+    for (const { l } of placed) {
+      const t = l.topics || [];
+      if (t[0] !== TRANSFER || t.length < 4) continue;
+      const to = '0x' + strip(t[2]).slice(-40), id = BigInt(t[3]).toString();
+      if (to === ZERO) delete st.owners[id]; else st.owners[id] = to;
+    }
+  }
+
+  async function catchUp(set) {
+    const head = Number(BigInt(await rpc('eth_blockNumber', []))) - confirm;
+    let st = await load(set.key);
+    if (!st) {
+      st = set.deployBlock ? { block: set.deployBlock - 1, owners: {} } : await snapshot(set, head);
+      await save(set.key, st);
+      log(`nft ${set.key}: started at block ${st.block} (${Object.keys(st.owners).length} held)`);
+    }
+    while (st.block < head) {
+      const from = st.block + 1, to = Math.min(head, st.block + logSpan);
+      let logs;
+      try { logs = await rpc('eth_getLogs', [{ address: set.address, fromBlock: hex(from), toBlock: hex(to), topics: [TRANSFER] }]); }
+      catch (e) { log(`nft ${set.key}: logs ${from}-${to} not given (${String(e.message || e).slice(0, 120)}); next tick`); break; }
+      apply(st, logs);
+      st.block = to;
+      await save(set.key, st);
+    }
+    return st;
+  }
+
+  // traits for the cards not read yet (up to traitsPerTick a tick), then the ranks of each group whose traits are all in
+  const rankMem = new Map();
+  async function rarity(set, st) {
+    const tk = `nft:traits:${set.key}`;
+    let traits = {};
+    try { traits = JSON.parse((await kv.get(tk)) || '{}') || {}; } catch { traits = {}; }
+    const missing = Object.keys(st.owners).filter((id) => !traits[id]).slice(0, traitsPerTick);
+    for (let i = 0; i < missing.length; i += traitBatch) {
+      const part = missing.slice(i, i + traitBatch);
+      let out;
+      try { out = decodeAnswers(await rpc('eth_call', [{ to: MULTICALL3, data: encodeOwners(set.address, part, 'c87b56dd') }, 'latest']), part.length); }
+      catch (e) { log(`nft ${set.key}: traits not read (${String(e.message || e).slice(0, 120)}); next tick`); break; }
+      part.forEach((id, k) => { const t = out[k] ? textTraits(decodeStr(out[k])) : null; if (t) traits[id] = t; });
+    }
+    if (missing.length) await kv.put(tk, JSON.stringify(traits));
+    // a group is ranked once every card in it has its traits (a part-read group would rank wrong); again whenever it grows
+    const groups = new Map();
+    for (const id of Object.keys(st.owners)) { const g = groupOf(set.key, id); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(id); }
+    for (const [g, ids] of groups) {
+      if (!ids.every((id) => traits[id])) continue;
+      const prev = rankMem.get(g) || JSON.parse((await kv.get(`nft:rank:${g}`)) || 'null');
+      if (prev && prev.n === ids.length) { rankMem.set(g, prev); continue; }
+      const ranks = rarityRanks(Object.fromEntries(ids.map((id) => [id, traits[id]])));
+      const v = { n: ids.length, at: st.block, ranks };
+      rankMem.set(g, v);
+      await kv.put(`nft:rank:${g}`, JSON.stringify(v));
+      log(`nft ${g}: ranked ${ids.length}`);
+    }
+  }
+
+  return {
+    // one pass over every collection; a pass already running is joined, not doubled
+    tick() {
+      return (running ||= (async () => {
+        try { for (const s of sets) { const st = await catchUp(s).catch((e) => { log(`nft ${s.key}: ${e.message}`); return null; }); if (st) await rarity(s, st).catch((e) => log(`nft ${s.key} rarity: ${e.message}`)); } }
+        finally { running = null; }
+      })());
+    },
+    // -> { n, ranks: { id: rank } } for a group ('zombi' | 'zorgified' | 'zorgz'), only the ids asked when `ids` is given; null before the group is ranked
+    async ranks(group, ids = null) {
+      const v = rankMem.get(group) || JSON.parse((await kv.get(`nft:rank:${group}`)) || 'null');
+      if (!v) return null;
+      rankMem.set(group, v);
+      if (!ids) return { n: v.n, ranks: v.ranks };
+      return { n: v.n, ranks: Object.fromEntries(ids.filter((id) => v.ranks[id] != null).map((id) => [id, v.ranks[id]])) };
+    },
+    // -> { cards: [{ collection, tokenId }], blocks: { key: block } } for `owner`; null when a collection has not been read yet
+    async holdings(owner) {
+      const who = String(owner).toLowerCase(), cards = [], blocks = {};
+      for (const s of sets) {
+        const st = await load(s.key);
+        if (!st) return null;
+        blocks[s.key] = st.block;
+        for (const [id, o] of Object.entries(st.owners)) if (o === who) cards.push({ collection: s.address, tokenId: id });
+      }
+      return { cards, blocks };
+    },
+    _apply: apply, _encodeOwners: encodeOwners, _decodeOwners: decodeOwners,
+  };
+}

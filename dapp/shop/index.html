@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=51f66a2a">
+<link rel="modulepreload" href="/shop/app.js?cb=6a0924e2">
 <link rel="modulepreload" href="/trade/connect.js?cb=c880746c">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -42,9 +42,9 @@
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/shelf.js?cb=0182afe8">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=80bd1fdb">
-<link rel="modulepreload" href="/shop/cards.js?cb=3e6243ad">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=63ab6fe7">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=ea4477cf">
+<link rel="modulepreload" href="/shop/cards.js?cb=be40bbec">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=8efd8bab">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -221,6 +221,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .cname { display: grid; gap: 1px; min-width: 0; }
 .cname b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cname small { font-size: 11.5px; color: var(--mute); }
+.cname .rank { color: var(--ink); font-variant-numeric: tabular-nums; }
+.filters .kcs + .kcs { margin-top: 2px; }
 .cbuy { display: grid; gap: 6px; }
 .cbuy .btn.ghost { width: 100%; min-height: 40px; padding: 6px 10px; gap: 6px; font-size: 13px; justify-content: space-between; }
 .cbuy .btn.ghost .usd { display: inline; margin-left: auto; }
@@ -235,10 +237,13 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .sellform h3 { margin: 0; font: 400 22px/1.15 var(--serif); }
 .sellform .linkbtn { justify-self: start; margin-top: 12px; }
 .sellform .cnote { margin-top: 12px; }
+.sellform .conv { margin: 6px 0 0; min-height: 18px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sellform .conv .linkbtn { margin-left: 6px; font-size: 12px; }
 #mine { margin-top: 22px; }
+.buyform h3:focus, .bought:focus { outline: none; }
 /* a card's prices, one line each, and the pay panel's ways to pay: the private way first */
 .cprices { display: grid; gap: 2px; }
-.cprice { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.cprice { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .cprice .usd { display: inline; margin-left: auto; }
 .payways { display: grid; gap: 8px; margin: 14px 0 0; }
 .way { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; }
@@ -578,8 +583,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="note">The shop's contract is <a href="https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code" target="_blank" rel="noopener noreferrer">verified on Etherscan</a>. A buy pays the price in TAC and nothing else.</p>
       <section class="panel shop" id="use" aria-labelledby="h-use"></section>
     </div>
-    <section class="panel shop" id="cards" aria-live="polite" hidden></section>
-    <section class="panel shop" id="mine" aria-live="polite" hidden></section>
+    <section class="panel shop" id="cards" aria-label="Zombis for sale" hidden></section>
+    <section class="panel shop" id="mine" aria-label="Your cards" hidden></section>
   </main>
 
   <!-- chrome:foot:begin -->
@@ -608,6 +613,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=51f66a2a"></script>
+<script type="module" src="/shop/app.js?cb=6a0924e2"></script>
 </body>
 </html>
