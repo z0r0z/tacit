@@ -19,14 +19,46 @@ export const explainClose = (e, closedWith) => {
   return `could not connect (${String(e?.code || e?.name || 'error').slice(0, 40)})`;
 };
 
-// the adapter from a discord.js Message to the plain object the watcher takes
+// The pictures a message carries, as the bugs flow takes them: PNG, JPEG and WebP only, from Discord's own file hosts, at most 10 MB each (a GIF, a video or any other file is not read), and at most 4
+// of them. { url, proxy, name, type, size, w, h }: `url` is the address Discord signed for the attachment, `proxy` the same file through Discord's media proxy (which can resize it).
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']), IMAGE_HOSTS = new Set(['cdn.discordapp.com', 'media.discordapp.net']), MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const hostOf = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' && !x.username && !x.password ? x.hostname : ''; } catch { return ''; } };
+export const plainImages = (m) => {
+  const out = [];
+  for (const a of m?.attachments?.values?.() ?? []) {
+    const type = String(a?.contentType ?? '').split(';')[0].trim().toLowerCase(), size = Number(a?.size);
+    if (!IMAGE_TYPES.has(type) || !IMAGE_HOSTS.has(hostOf(a.url)) || !(size > 0 && size <= MAX_IMAGE_BYTES)) continue;
+    out.push({ url: String(a.url), proxy: IMAGE_HOSTS.has(hostOf(a.proxyURL)) ? String(a.proxyURL) : '', name: String(a.name ?? '').replace(/[^\w. -]/g, '').slice(0, 60) || 'image', type, size, w: Number(a.width) || 0, h: Number(a.height) || 0 });
+    if (out.length >= 4) break;
+  }
+  return out;
+};
+
+// the adapter from a discord.js Message to the plain object the watcher takes (`images`: how many pictures it carries that a report can use)
 export const plainMessage = (m, edited) => ({
   id: m.id, guildId: m.guildId, channelId: m.channelId, channelName: m.channel?.name ?? '', parentChannelId: m.channel?.isThread?.() ? m.channel.parentId ?? null : null, content: m.content ?? '',
   authorId: m.author?.id, authorUsername: m.author?.username ?? '', authorBot: !!m.author?.bot, webhookId: m.webhookId ?? null, system: !!m.system,
   joinedTimestamp: m.member?.joinedTimestamp ?? null, memberRoleIds: m.member ? [...m.member.roles.cache.keys()] : [],
   memberPermissions: m.member?.permissions?.bitfield != null ? String(m.member.permissions.bitfield) : '0',
-  mentionUserIds: [...(m.mentions?.users?.keys() ?? [])], mentionsEveryone: !!m.mentions?.everyone, edited, replyToId: m.reference?.messageId ?? null,
+  mentionUserIds: [...(m.mentions?.users?.keys() ?? [])], mentionsEveryone: !!m.mentions?.everyone, edited, replyToId: m.reference?.messageId ?? null, images: plainImages(m).length,
 });
+
+// A message read from the channel next to a ✅ (the one that was checked, the ones around it, the one it replies to): only what the bugs flow looks at.
+export const plainNear = (m) => ({
+  id: String(m.id), authorId: String(m.author?.id ?? ''), authorBot: !!m.author?.bot || !!m.webhookId, system: !!m.system, type: Number(m.type ?? 0), content: String(m.content ?? ''),
+  at: Number(m.createdTimestamp) || 0, replyToId: m.reference?.messageId ? String(m.reference.messageId) : null, images: plainImages(m),
+});
+
+// The checked message and its neighbours, read over REST from a channel (discord.js: channel.messages.fetch): the message itself, up to `each` messages before it and `each` after it (the nearest ones),
+// and the message it replies to. null when the checked message cannot be read; a neighbour that cannot be read is simply missing. -> { message, before, after, replied }
+export async function readAround(channel, messageId, each = 5) {
+  const one = async (id) => { try { return plainNear(await channel.messages.fetch(id)); } catch { return null; } };
+  const many = async (options) => { try { return [...(await channel.messages.fetch({ ...options, limit: each })).values()].map(plainNear); } catch { return []; } };
+  const message = await one(messageId);
+  if (!message) return null;
+  const [before, after, replied] = await Promise.all([many({ before: messageId }), many({ after: messageId }), message.replyToId ? one(message.replyToId) : null]);
+  return { message, before, after, replied };
+}
 
 // A reaction added in the server, from the raw gateway packet (it carries the member's roles, which the reaction event of discord.js does not): { guildId, channelId, messageId, userId, roleIds, emoji },
 // or null for anything else. Only the ✅ matters to the watcher (a maintainer's go-ahead on a report in the bugs channel).
