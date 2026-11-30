@@ -591,6 +591,46 @@ test('a swap whose new note does not show: kept, with no note to name yet, and n
   assert.strictEqual(M.routes.length, 1); assert.strictEqual(M.submits.length, 0, 'no payout was sent');
 });
 
+// What the page asks of the balance when it finishes a payout by itself: is the note still there and free to spend, held back by a job that may go through, or gone (spent)?
+test('where a note stands: free, held back by a job that may still go through, or gone', async () => {
+  const { ux } = setup({ notes: [note('0xtA', 900), note('0xtB', 500)] });
+  const pv = await load(ux);
+  await pv.open(); await pv.read(true);
+  assert.strictEqual(pv.noteStand(ETH, '0xtA'), 'free'); assert.strictEqual(pv.noteStand(ETH, '0xTA'), 'free', 'a leaf in any case');
+  assert.strictEqual(pv.noteStand(ETH, '0xnone'), 'gone', 'a note that is not in the balance was spent');
+  assert.strictEqual(pv.noteStand('0xother', '0xtA'), 'gone', 'under its own asset');
+  // a swap that may still go through holds its note back (the stub's balance still lists it, as a node that has not seen the spend does)
+  const b = setup({ notes: [note('0xin', 1000)], routeErr: [] });
+  const pb = await load(b.ux);
+  await pb.swap(plan({ path: [{ assetNext: TAC, feeBps: 30 }], minOut: 800n }), { wallet: {}, from: '0xme' });
+  await pb.read(true);
+  assert.strictEqual(pb.noteStand(ETH, '0xin'), 'busy', 'the note the route spent is held back for a while, even where a node still lists it');
+});
+
+test('the note a swap made, found again: not one that was there before, and holding at least the least', async () => {
+  const { ux } = setup({ notes: [note('0xold', 900), note('0xnew', 500)] });
+  const pv = await load(ux);
+  await pv.open(); await pv.read(true);
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 400n).leaf, '0xnew');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), '500').leaf, '0xnew', 'the least may be a string, as a kept record holds it');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 600n), null, 'a note under the least is not it');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold', '0xnew']), 1n), null, 'nor one that was there before');
+  assert.strictEqual(pv.newer(ETH, new Set(), 1n).leaf, '0xold', 'with nothing before, the first that holds enough');
+});
+
+test('the key that is open is told: its public key, or none when locked', async () => {
+  const { ux } = setup();
+  const pv = await load(ux);
+  assert.strictEqual(pv.pub, null, 'locked');
+  await pv.read(); await pv.open();
+  assert.strictEqual(pv.pub, '02aa');
+});
+
+test('a swap whose payout does not start keeps the notes there were before it, so the page can find its note again', async () => {
+  const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc'), note('0xold', 77, ETH)] });
+  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && e.left.value === null && JSON.stringify(e.left.before) === JSON.stringify(['0xold'])));
+});
+
 test('the calls a wallet can send for a stuck exit: the swap, or the ETH on to the address', async () => {
   const { ux } = setup();
   assert.deepStrictEqual(await (await load(ux)).exitCalls({}), { router: '0xrouter', activate: '0xact', reclaim: '0xback' });

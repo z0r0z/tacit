@@ -69,6 +69,10 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     })().catch((e) => { readFailed = true; throw e; }).finally(() => { heldP = null; }));
   }
   const of = (id) => { const g = held?.byAsset?.[lc(id)]; const notes = (g?.notes || []).filter(free); return { value: notes.reduce((a, n) => a + BigInt(n.value), 0n), notes }; };
+  // Where a note stands in the balance last read: 'free' (it can be spent), 'busy' (a job on it may still go through: it is held back) or 'gone' (not in the balance: it was spent).
+  const noteStand = (id, leaf) => { const n = (held?.byAsset?.[lc(id)]?.notes || []).find((x) => lc(x.leaf) === lc(leaf)); return !n ? 'gone' : free(n) ? 'free' : 'busy'; };
+  // The note a swap made, found again later: the first spendable note of the asset that was not there before (`before`, its leaves) and holds at least the least the swap pays.
+  const newer = (id, before, min) => of(id).notes.find((x) => !before.has(lc(x.leaf)) && BigInt(x.value) >= BigInt(min)) || null;
   const byValue = (a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0);
 
   const AHEAD_MAX = 12, SLOTS_KEY = 'tacit-swap-slots-v1:', PROOFS_KEY = 'tacit-swap-proofs-v1:';
@@ -506,9 +510,9 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say });
     say('note');
     // what the card keeps if the payout does not start: the swap is done and its tETH is in the private balance, to be sent on (the note, when it is known)
-    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : null, leaf: x ? x.leaf : null, min: String(plan.minOut), routeTx: r.txHash || null } });
+    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : null, leaf: x ? x.leaf : null, min: String(plan.minOut), before: [...before].slice(0, 24), routeTx: r.txHash || null } });
     const tNote = await newNote(plan.eth, before, plan.minOut);
-    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost: press again in a minute to send it on.', null, left(null));
+    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost.', null, left(null));
     try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.exitLabel || plan.label, say })), routeTx: r.txHash }; }
     catch (e) {
       if (e.stuck || pending(e)) throw e;
@@ -698,11 +702,12 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   }
 
   return {
-    open, lock, reset, read, timeline, swap, swapOut, exitCalls, of, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
+    open, lock, reset, read, timeline, swap, swapOut, exitCalls, of, noteStand, newer, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
     swapHere, get canHere() { return !!here && !!selfSettle; },
     swapSelf, get canSelf() { return !!selfSettle; },
     relayOpen, priceOk: (asset, units, path, fee, minOut) => (path?.length ? price(asset, units, path, fee, minOut) : Promise.resolve(null)),
     get unlocked() { return key.unlocked; },
+    get pub() { return key.key?.pubHex || null; },
     get held() { return held; },
     get readFailed() { return readFailed; },
   };
