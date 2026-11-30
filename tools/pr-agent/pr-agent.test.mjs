@@ -124,6 +124,9 @@ try {
     vision = 1; visionText = 'A row with "Failed"'; visionCalls.length = 0; script = [call('finish', { summary: 'NOTHING: this is a probe' })];
     const r3 = await cli(mkRepo(), { ...req('Bug report from a community member: no picture here') }, ['--dry-run', '--deliver', 'report'], withPics);
     check('a request with no picture makes no call and its report has no screenshots line', visionCalls.length === 0 && r3.result?.vision === undefined && !('shots' in JSON.parse(readFileSync(path.join(r3.out, 'report.json'), 'utf8'))));
+    vision = 1; visionText = `${'long reading '.repeat(60)}`; visionCalls.length = 0; script = [call('finish', { summary: 'NOTHING: this is a probe' })];
+    const r4 = await cli(mkRepo(), task, ['--dry-run', '--deliver', 'report'], withPics);
+    check('the excerpt of a long reading kept in the result and the report is cut at 200 characters (and the whitespace in it made single)', r4.result?.vision?.excerpt.length === 200 && !/\s{2}/.test(r4.result.vision.excerpt), String(r4.result?.vision?.excerpt?.length));
     vision = 0; }
   // 2. a test that proves nothing
   { const root = mkRepo(); script = [...FIX, call('create_file', { path: 'tests/add-weak.test.mjs', content: NEWTEST_WEAK }), call('finish', { summary: 'add returns the sum' })];
