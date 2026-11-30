@@ -21,7 +21,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CFG, ADDR, OP_GAS, DEFAULT_OP_GAS, OP_PROVE } from './lib/config.js';
-import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
+import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, shopOrders, shopClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
@@ -30,6 +30,7 @@ import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
+import { makeShopSolver, SHOP_ABI, fillCall, refundCall } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
@@ -1085,6 +1086,35 @@ async function gasCycle() {
   return worked;
 }
 
+// TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
+// shop's service to its buyers. Off until SHOP_ADDR is set.
+let shopReadAt = 0;
+const shopSolver = CFG.shopAddr ? makeShopSolver({
+  listOrders: () => shopOrders(),
+  simulateFill: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...fillCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  simulateRefund: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...refundCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  gasPrice: () => publicClient.getGasPrice(),
+  send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
+  clear: (x) => shopClear(x),
+  maxGasWei: CFG.shopMaxGasWei,
+  log,
+}) : null;
+async function shopCycle() {
+  if (!shopSolver || Date.now() - shopReadAt < CFG.shopPollSecs * 1000) return false;
+  shopReadAt = Date.now();
+  const worked = await shopSolver.pass();
+  if (worked) shopReadAt = 0;
+  return worked;
+}
+
 async function openCycle() {
   if (!CFG.openBoard || Date.now() - openReadAt < CFG.openBoardPollSecs * 1000) return false;
   openReadAt = Date.now();
@@ -1452,6 +1482,7 @@ async function main() {
         let worked = await cycle();
         if (i > 0) { if (!worked) await idleWait(); return; }
         if (!worked) worked = await gasCycle();
+        if (!worked) worked = await shopCycle();
         // An empty queue is the common case, not an error — but it must still beat, or /prover-health
         // goes stale (and "down") after 10 quiet minutes on a perfectly healthy relay. heartbeat() itself
         // only fires on real activity (proving/settled/error), so idle time needs its own signal. While the relay is short or

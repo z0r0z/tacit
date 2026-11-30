@@ -117,6 +117,8 @@ async function openPage(viewport, wallet = null) {
     const req = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = req.postData() || '';
+    // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page, since 11-25): its own host; an empty list leaves the built-in nodes
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"nodes":[]}' });
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
       if (flags.failLogs && /"eth_getLogs"/.test(body)) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, error: { code: -32005, message: 'query timeout exceeded' } }) });

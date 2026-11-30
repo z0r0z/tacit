@@ -1,0 +1,406 @@
+#!/usr/bin/env node
+// The shop's Zombis tab (dapp/shop/cards.js, cards-app.js) in a real browser under the page's own CSP, against an anvil fork of mainnet where TacitShop is deployed
+// beside the live TAC, confidential pool, TAC reserve, buyback, Project Zombi and zOrgz. A real Zombi, a real Zorgified Zombi and a real zOrg are moved to a fresh seller,
+// who finds them under Your cards and lists them (the collections' approvals and the posts sent one by one by a wallet that cannot send calls together), changes a price
+// (the old listing called back and the new one posted); a buyer then buys one for ETH to a fresh address and one for TAC with a permit, is told when it holds too little,
+// meets a card whose seller withdrew the shop's approval, and the seller calls one back. Before the shop is deployed the tab says it opens after review. A phone too.
+//
+//   SHOP_ARTIFACT=<forge artifact of TacitShop> PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/shop-cards-page.mjs
+//   (Node 20+; needs anvil and cast; FORK=<mainnet RPC that serves recent state>, SHOTS=<dir> saves screenshots)
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import { spawn, execFileSync } from 'node:child_process';
+import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { join, extname } from 'node:path';
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
+const DAPP = new URL('../dapp/', import.meta.url).pathname;
+const ARTIFACT = process.env.SHOP_ARTIFACT || new URL('../contracts/out/TacitShop.sol/TacitShop.json', import.meta.url).pathname;
+const FORK = process.env.FORK || 'https://ethereum-rpc.publicnode.com', SHOTS = process.env.SHOTS || null;   // fast per-slot state for the fork's many reads (the Zombi logs it needs are recent enough)
+const PORT = 22000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+if (!existsSync(ARTIFACT)) { console.error(`no TacitShop artifact at ${ARTIFACT} (set SHOP_ARTIFACT)`); process.exit(2); }
+
+const anvil = spawn('anvil', ['--port', String(PORT), '--fork-url', FORK, '--chain-id', '1', '--silent', '--no-rate-limit'], { stdio: 'ignore' });
+let server;
+process.on('exit', () => anvil.kill('SIGKILL'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+for (let i = 0; ; i++) {
+  try { await (await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId"}' })).json(); break; }
+  catch { if (i > 120) throw new Error('anvil did not start'); await sleep(500); }
+}
+
+// the shop's address is set into cards.js as it is served (the deployed page carries it once the shop is live); `patch` off serves the file as it is
+const patch = { on: true, shop: null, from: 0 };
+// the private buy's Tacit key and pool module, stood in for: a key that is open, a tETH note, the relay's fee quote, and an unwrap that pays the box (window.__payBox,
+// which sends the payout to it on the fork, as the relay's settle would)
+const stubs = { on: false };
+const KEY_STUB = `export function makeKeySession() { return { unlocked: true, key: { mode: 'eth', address: '0x00000000000000000000000000000000000000e1' }, priv: () => new Uint8Array(32).fill(7), ready: async () => {}, lock() {}, onChange() { return () => {}; } }; }
+export async function signInSheet() {} export function pickWalletSheet() {} export const Cancelled = {};`;
+const POOL_STUB = `const T = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+export async function getUx() { return {
+  relay: { useSealer(fn) { window.__sealed = typeof fn === 'function'; } },
+  balance: async () => ({ byAsset: { [T]: { value: '100005000', notes: [{ value: '100000000', asset: T }, { value: '5000', asset: T }] } } }),
+  quoteOpFee: async () => 20000n,
+  quoteUnwrapFee: (u, t, o) => { const f = BigInt(u) * 30n / 10000n; return { fee: f > o.minFee ? f : o.minFee }; },
+  sendUnwrap: async (a) => { const out = (BigInt(a.amount) - BigInt(a.feeOpts.minFee)) * 10n ** 10n; await window.__payBox(a.recipient, out.toString()); window.__unwraps = [...(window.__unwraps || []), { to: a.recipient, amount: String(a.amount), fee: String(a.feeOpts.minFee), bps: a.feeOpts.feeBps, note: a.note.value }]; return { txHash: '0x' + '11'.repeat(32) }; },
+}; }`;
+// the private route, stood in for by plain fetches (the route's own sealing is tested with private-route.js); the test still sees every request
+const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i);`;
+const posted = [];
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let f = join(DAPP, p);
+  if (existsSync(f) && statSync(f).isDirectory()) f = p.endsWith('/') ? join(f, 'index.html') : join(DAPP, 'index.html');
+  if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
+  let body = readFileSync(f);
+  if (stubs.on && p === '/trade/key.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(KEY_STUB); }
+  if (stubs.on && p === '/private-route.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(ROUTE_STUB); }
+  if (stubs.on && p === '/trade/poolux.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(POOL_STUB); }
+  if (p === '/shop/cards.js' && !patch.on) body = String(body).replace(/export const CARDS_SHOP = [^;]*;/, 'export const CARDS_SHOP = null;');
+  if (p === '/shop/cards.js' && patch.on && patch.shop) {
+    body = String(body).replace(/export const CARDS_SHOP = [^;]*;/, `export const CARDS_SHOP = '${patch.shop.toLowerCase()}';`).replace(/export const CARDS_FROM_BLOCK = \d+;/, `export const CARDS_FROM_BLOCK = ${patch.from};`);
+  }
+  res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  res.end(body);
+}).listen(WEB);
+
+let n = 0, fails = 0;
+const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
+const until = (page, fn, arg, timeout = 180000) => page.waitForFunction(fn, arg, { timeout });
+const text = (page, sel) => page.evaluate((s) => (document.querySelector(s)?.textContent || '').replace(/\s+/g, ' ').trim(), sel);
+const cast = (...a) => execFileSync('cast', a, { encoding: 'utf8' }).trim();
+const rpcA = async (method, params = []) => {
+  const j = await (await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json();
+  if (j.error) throw Object.assign(new Error(`${method}: ${j.error.message}`), { rpc: j.error });
+  return j.result;
+};
+
+const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';
+const CTAC = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', TETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+const RESERVE = '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2', BUYBACK = '0x6919cbEf0e70AFFA02Ae02c86c532A137154f250', CHAIN = '0x00000000000A9147fFd8d41D152d730cA5F84E6c';
+const ZOMBI = '0x000000000000765241E6295cd414DEaBd647A1a1', ZORGZ = '0x00000000008835ceF3E0D2333695f288Ee6b63A6', HYBRID = 1001410n, E18 = 10n ** 18n;
+const word = (v) => BigInt(v).toString(16).padStart(64, '0'), aw = (a) => a.slice(2).toLowerCase().padStart(64, '0');
+const read = async (to, data) => BigInt(await rpcA('eth_call', [{ to, data }, 'latest']));
+const tacBal = (a) => read(TAC, '0x70a08231' + aw(a));
+const ethBal = async (a) => BigInt(await rpcA('eth_getBalance', [a, 'latest']));
+const ownerOf = async (c, id) => { try { return '0x' + (await rpcA('eth_call', [{ to: c, data: '0x6352211e' + word(id) }, 'latest'])).slice(-40); } catch { return null; } };
+const setTac = (who, amount) => rpcA('anvil_setStorageAt', [TAC, cast('keccak', '0x' + who.slice(2).toLowerCase() + '0000000000000000' + '87a211a2'), '0x' + word(amount)]);
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+async function sendAs(from, to, data, value = 0n) {
+  await rpcA('anvil_impersonateAccount', [from]);
+  await rpcA('anvil_setBalance', [from, '0x' + (10n * E18 + (await ethBal(from))).toString(16)]);
+  const h = await rpcA('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, gas: '0x989680', ...(value ? { value: '0x' + value.toString(16) } : {}) }]);
+  for (let i = 0; i < 60; i++) {
+    await rpcA('evm_mine', []).catch(() => {});
+    const r = await rpcA('eth_getTransactionReceipt', [h]);
+    if (r) { if (r.status !== '0x1') throw new Error(`${to} ${String(data).slice(0, 10)} reverted: ${h}`); return r; }
+    await sleep(250);
+  }
+  throw new Error('not mined: ' + h);
+}
+async function fundedWallet(eth, tac = 0n) {
+  const j = JSON.parse(cast('wallet', 'new', '--json'))[0], who = j.address;
+  await rpcA('anvil_setBalance', [who, '0x' + eth.toString(16)]);
+  if (tac) await setTac(who, tac);
+  await rpcA('anvil_impersonateAccount', [who]);
+  return { account: who, key: j.private_key };
+}
+
+// A wallet in the page: window.ethereum as an EIP-1193 provider that signs typed data with a real key and sends through the fork; it cannot send calls together.
+async function stubWallet(ctx, w) {
+  const log = { account: w.account, key: w.key, sends: [], typed: [], connects: 0 };
+  await ctx.exposeFunction('__wallet', async (method, params) => {
+    if (method === 'eth_requestAccounts') { log.connects++; return [log.account]; }
+    if (method === 'eth_accounts') return [log.account];
+    if (method === 'eth_chainId') return '0x1';
+    if (method === 'wallet_switchEthereumChain') return null;
+    if (method === 'eth_signTypedData_v4') { log.typed.push(JSON.parse(params[1])); return cast('wallet', 'sign', '--private-key', log.key, '--data', params[1]); }
+    if (method === 'eth_sendTransaction') {
+      log.sends.push(params[0]);
+      const h = await rpcA('eth_sendTransaction', [{ ...params[0], gas: '0xb71b00' }]);
+      (async () => { for (let i = 0; i < 40; i++) { await sleep(1500); if (await rpcA('eth_getTransactionReceipt', [h]).catch(() => null)) return; await rpcA('evm_mine', []).catch(() => {}); } })();
+      return h;
+    }
+    throw Object.assign(new Error(`the stub wallet does not do ${method}`), { code: 4200 });
+  });
+  await ctx.addInitScript(() => { window.__h = {}; window.ethereum = { isStub: true, request: ({ method, params }) => window.__wallet(method, params), on(ev, fn) { window.__h[ev] = fn; }, removeListener() {} }; });
+  return log;
+}
+
+const stray = [];
+async function openPage(viewport, wallet = null, hash = '#zombis') {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
+  const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
+  await ctx.route(/^https:\/\//, async (route) => {
+    const req = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const body = req.postData() || '';
+    if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/shop/order') { posted.push(JSON.parse(body)); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, id: '0x' + '22'.repeat(32) }) }); }
+    // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page): its own host, nothing of the order in it
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '' });
+    if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
+    try {
+      const r = await fetch(ANVIL, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: await r.text() });
+    } catch (e) { await route.fulfill({ status: 502, headers: cors, body: JSON.stringify({ error: e.message }) }).catch(() => {}); }
+  });
+  await ctx.exposeFunction('__payBox', async (to, wei) => { const funder = await fundedWallet(10n * E18); await sendAs(funder.account, to, '0x', BigInt(wei)); });
+  const page = await ctx.newPage(), errors = [], blocked = [];
+  page.on('pageerror', (e) => errors.push(String(e.message || e)));
+  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/favicon|Failed to load resource/i.test(t)) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
+  await page.goto(`http://127.0.0.1:${WEB}/shop/${hash}`);
+  return { browser, page, errors, blocked, walletLog };
+}
+const tiles = (p, sel) => p.$$eval(`${sel} .card`, (a) => a.map((c) => ({ id: c.dataset.id || c.dataset.k, name: c.querySelector('.cname b')?.textContent.trim(), small: c.querySelector('.cname small')?.textContent.trim(),
+  buttons: [...c.querySelectorAll('.cbuy button')].map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
+  prices: [...c.querySelectorAll('.cprice')].map((b) => { const k = b.cloneNode(true); k.querySelector('.usd')?.remove(); return k.textContent.replace(/\s+/g, ' ').trim(); }),
+  usd: [...c.querySelectorAll('.cprice .usd')].map((u) => u.textContent.trim()), img: !!c.querySelector('img.art[src^="data:image/"]') })));
+const noteHas = (p, re, timeout = 180000) => until(p, (s) => new RegExp(s, 'i').test(document.querySelector('#cnote')?.textContent || ''), re.source, timeout);
+const shot = (p, name) => (SHOTS ? p.screenshot({ path: join(SHOTS, name + '.png'), fullPage: true }) : null);
+
+let r0, r1, r2;
+try {
+  // ---- the shop on the fork, from its artifact, as the deploy will make it
+  const art = JSON.parse(readFileSync(ARTIFACT, 'utf8')), code = art.bytecode?.object || art.bytecode;
+  const deployer = await fundedWallet(10n * E18);
+  const args = cast('abi-encode', 'f(address,address,address,bytes32,bytes32,address,address,address,uint256,address[])', deployer.account, TAC, POOL, CTAC, TETH, RESERVE, BUYBACK, CHAIN, '100', `[${ZOMBI},${ZORGZ}]`);
+  const rc = await sendAs(deployer.account, null, code + args.slice(2));
+  patch.shop = rc.contractAddress; patch.from = Number(BigInt(rc.blockNumber));
+  ok(/^0x[0-9a-f]{40}$/i.test(patch.shop), `the shop is deployed on the fork at ${patch.shop}`);
+
+  // ---- before the shop is live: the tab says when it opens
+  patch.on = false;
+  r0 = await openPage({ width: 1280, height: 900 }, null);
+  await until(r0.page, () => /outside review/.test(document.querySelector('#cards')?.textContent || ''));
+  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'a #zombis link opens the Zombis tab and hides the addresses');
+  ok(/opens once its contract has had an outside review/.test(await text(r0.page, '#cards')) && /Connect a wallet/.test(await text(r0.page, '#mine')), 'before the shop is deployed the tab says it opens after review, and offers to show your cards');
+  await r0.page.click('[data-tab="addresses"]');
+  ok(!(await r0.page.$('#tab-addresses').then((e) => e.isHidden())) && (await r0.page.$('#cards').then((e) => e.isHidden())) && !/#zombis/.test(await r0.page.evaluate(() => location.hash)), 'the Addresses tab brings the vanity shelf back and drops the hash');
+  ok(r0.errors.length === 0 && r0.blocked.length === 0, `no page errors or CSP refusals (${[...r0.errors, ...r0.blocked].join(' | ').slice(0, 300)})`);
+  await r0.browser.close(); r0 = null;
+  patch.on = true;
+
+  // ---- a seller with three real cards: a Zombi (low id, so the scan finds it early), the Zorgified #1410 and zOrg #1
+  let zid = 1n, zholder = null;
+  for (; zid < 200n; zid++) { zholder = await ownerOf(ZOMBI, zid); if (zholder) break; }
+  const seller = await fundedWallet(1n * E18);
+  for (const [c, id] of [[ZOMBI, zid], [ZOMBI, HYBRID], [ZORGZ, 1n], [ZORGZ, 3n]]) {
+    const holder = await ownerOf(c, id);
+    await sendAs(holder, c, '0x23b872dd' + aw(holder) + aw(seller.account) + word(id));
+  }
+  ok(same(await ownerOf(ZOMBI, zid), seller.account) && same(await ownerOf(ZOMBI, HYBRID), seller.account) && same(await ownerOf(ZORGZ, 1n), seller.account), `the seller holds Zombi #${zid}, Zorgified #1410 and zOrg #1`);
+
+  r1 = await openPage({ width: 1280, height: 900 }, seller);
+  const s = r1.page, SW = r1.walletLog;
+  await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
+  ok(true, 'with the shop live and nothing posted, the shelf says nothing is for sale');
+  await s.click('#mconnect');
+  await until(s, () => document.querySelectorAll('#mine .card').length === 4, null, 600000);
+  let mine = await tiles(s, '#mine');
+  ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the four, each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
+  await until(s, () => [...document.querySelectorAll('#mine img.art')].every((i) => /^data:image\//.test(i.getAttribute('src') || '')), null, 180000);
+  ok(true, 'each card shows its own on-chain art');
+  await shot(s, '1-your-cards');
+
+  // list the Zombi for 50 TAC or 0.02 ETH: the collection's approval, then the post
+  const sellFor = async (name, tac, eth, days = '7', submit = true) => {
+    const k = (await tiles(s, '#mine')).find((x) => x.name === name).id;
+    await s.click(`[data-sell="${k}"]`);
+    await s.waitForSelector('#sellform');
+    await s.fill('#sellform [name=tac]', tac); await s.fill('#sellform [name=eth]', eth);
+    await s.selectOption('#sellform [name=days]', days);
+    if (submit) await s.click('#sellform button[type=submit]');
+  };
+  await sellFor(`Zombi #${zid}`, '', '', '7', false);
+  ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /Name a price/.test(await text(s, '#sellsum')), 'with no price the form says to name one and List it cannot be pressed');
+  await s.fill('#sellform [name=tac]', '1.123456789');
+  ok(await s.$eval('#sellform button[type=submit]', (b) => b.disabled) && /at most eight decimals/.test(await text(s, '#sellsum')), 'a price finer than eight decimals is refused before anything is asked');
+  await s.fill('#sellform [name=tac]', '50'); await s.fill('#sellform [name=eth]', '0.02');
+  ok(/You get 49\.5 TAC or 0\.0198 ETH when it sells, paid to this wallet \(the shop keeps 1%\)/.test(await text(s, '#sellsum')), 'the form says what the seller gets after the 1% fee, and where it is paid');
+  let before = SW.sends.length;
+  await s.click('#sellform button[type=submit]');
+  await noteHas(s, /^Listed\./, 300000);
+  const posted1 = SW.sends.slice(before);
+  ok(SW.typed.length === 1 && SW.typed[0].primaryType === 'Listing' && SW.typed[0].domain.name === 'TacitShop' && same(SW.typed[0].domain.verifyingContract, patch.shop), 'the wallet is asked to sign one Listing, in the shop\'s own domain');
+  ok(posted1.length === 2 && same(posted1[0].to, ZOMBI) && posted1[0].data.startsWith('0xa22cb465') && same(posted1[1].to, patch.shop) && posted1[1].data.startsWith('0x1f215b02'), 'a wallet that cannot batch sends the collection\'s approval, then the post');
+  await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 120000);
+  let shelf = await tiles(s, '#cards');
+  ok(shelf[0].name === `Zombi #${zid}` && /yours/.test(shelf[0].small) && shelf[0].buttons.join() === 'Call it back', 'the seller sees the card on the shelf as theirs, with Call it back instead of a price');
+
+  // the zOrg for ETH only (zOrgz needs its own approval), the Zorgified for TAC only (Zombi already approved: just the post)
+  before = SW.sends.length;
+  await sellFor('zOrg #1', '', '0.01', '30');
+  await noteHas(s, /^Listed\./, 300000);
+  ok(SW.sends.length - before === 2 && same(SW.sends[before].to, ZORGZ), 'zOrgz asks for its own approval');
+  before = SW.sends.length;
+  await sellFor('Zorgified #1410', '25', '', '1');
+  await noteHas(s, /^Listed\./, 300000);
+  ok(SW.sends.length - before === 1 && same(SW.sends[before].to, patch.shop), 'a second Zombi needs no new approval: one transaction, the post');
+
+  // a new price for the zOrg: the old listing called back and the new one posted
+  before = SW.sends.length;
+  const zk = (await tiles(s, '#mine')).find((x) => x.name === 'zOrg #1');
+  ok(zk.buttons[0] === 'Change price' && /0\.01 ETH · 30 days left/.test(zk.small), 'a listed card says its price and time left, with Change price');
+  await s.click(`[data-sell="${zk.id}"]`);
+  await s.waitForSelector('#sellform');
+  ok((await s.$eval('#sellform [name=eth]', (i) => i.value)) === '0.01', 'the form starts from the price it has');
+  await s.fill('#sellform [name=eth]', '0.015');
+  await s.click('#sellform button[type=submit]');
+  await noteHas(s, /^Listed\./, 300000);
+  ok(SW.sends.length - before === 2 && SW.sends[before].data.startsWith('0x3cdc4632') && SW.sends[before + 1].data.startsWith('0x1f215b02'), 'changing a price calls the old listing back, then posts the new one');
+  await until(s, () => document.querySelectorAll('#cards .card').length === 3, null, 120000);
+  before = SW.sends.length;
+  await sellFor('zOrg #3', '', '0.03', '7');
+  await noteHas(s, /^Listed\./, 300000);
+  await until(s, () => document.querySelectorAll('#cards .card').length === 4, null, 120000);
+  ok(r1.errors.length === 0 && r1.blocked.length === 0, `the seller's page: no errors or CSP refusals (${[...r1.errors, ...r1.blocked].join(' | ').slice(0, 300)})`);
+
+  // ---- a buyer
+  const buyer = await fundedWallet(2n * E18, 500n * E18), fresh = JSON.parse(cast('wallet', 'new', '--json'))[0].address;
+  r2 = await openPage({ width: 1280, height: 900 }, buyer);
+  const b = r2.page, BW = r2.walletLog;
+  await until(b, () => document.querySelectorAll('#cards .card').length === 4);
+  shelf = await tiles(b, '#cards');
+  const byName = (nm) => shelf.find((x) => x.name === nm);
+  ok(byName(`Zombi #${zid}`).prices.join(' | ') === '50 TAC | 0.02 ETH' && byName('zOrg #1').prices.join() === '0.015 ETH' && byName('Zorgified #1410').prices.join() === '25 TAC', `each card shows its prices, the zOrg at its new price (${shelf.map((x) => `${x.name}: ${x.prices.join('/')}`).join('; ')})`);
+  ok(shelf.every((x) => x.buttons.join() === 'Buy' && x.usd.length === x.prices.length && x.usd.every((u) => /^\$\d/.test(u))), 'each card has one Buy button, and each price its dollar value');
+  ok((await b.$$eval('#cards .kc', (a) => a.map((c) => c.textContent.replace(/\s+/g, ' ').trim()))).join() === 'All 4,Zombis 1,Zorgified 1,zOrgz 2', 'the filters count each kind');
+  await b.click('#cards .kc[data-kind="zorgified"]');
+  ok((await tiles(b, '#cards')).map((x) => x.name).join() === 'Zorgified #1410', 'Zorgified shows the transmuted one alone');
+  await b.click('#cards .kc[data-kind="all"]');
+  await until(b, () => [...document.querySelectorAll('#cards img.art')].every((i) => /^data:image\//.test(i.getAttribute('src') || '')), null, 180000);
+  await shot(b, '2-shelf');
+
+  // one panel for every way to pay: the private way first when there is an ETH price
+  const pick = async (name, way) => {
+    const id = (await tiles(b, '#cards')).find((x) => x.name === name).id;
+    if (!(await b.$('#buyform')) || !(await b.$(`.card.busy[data-id="${id}"]`))) await b.click(`[data-pick="${id}"]`);
+    await b.waitForSelector('#buyform');
+    if (way) await b.check(`#buyform input[name=way][value=${way}]`);
+    return id;
+  };
+  await pick(`Zombi #${zid}`);
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'private*,eth,tac', 'a card with both prices offers private tETH (chosen), ETH and TAC in one panel');
+  await b.click('#buycancel');
+
+  // zOrg #1 for ETH, sent to a fresh address
+  const zorgId = await pick('zOrg #1', 'eth');
+  const sellerEth0 = await ethBal(seller.account), bbEth0 = await ethBal(BUYBACK);
+  ok(/Pay 0\.015 ETH$/.test(await text(b, '#paygo')), 'the Pay button says the price');
+  await b.click('#paygo');         // pressing Pay connects the wallet first
+  await until(b, () => /^0x/.test(document.querySelector('#cto')?.placeholder || '') && document.querySelector('#cto').placeholder !== '0x…', null, 60000);
+  await b.fill('#cto', fresh);
+  await b.click('#paygo');
+  void zorgId;
+  await until(b, () => /Yours: zOrg #1/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
+  ok(same(await ownerOf(ZORGZ, 1n), fresh), 'zOrg #1 went to the fresh address named, not the buyer\'s wallet');
+  ok((await ethBal(seller.account)) - sellerEth0 === 14850000000000000n && (await ethBal(BUYBACK)) - bbEth0 === 150000000000000n, 'the seller got 0.01485 ETH in public (no note named) and the buyback the 1% fee');
+  ok(BW.sends.length === 1 && same(BW.sends[0].to, patch.shop) && BW.sends[0].data.startsWith('0xe39f80ab') && BigInt(BW.sends[0].value) === 15000000000000000n && BW.typed.length === 0, 'one transaction, the buy, carrying exactly the price, nothing signed');
+
+  // too little TAC for the Zorgified one
+  await setTac(buyer.account, 10n * E18);
+  const hyId = await pick('Zorgified #1410');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac', 'a TAC-only card offers TAC alone');
+  await b.fill('#cto', '');
+  await b.click('#paygo');
+  void hyId;
+  await noteHas(b, /You hold 10 TAC\. This one costs 25 TAC\./);
+  ok(BW.sends.length === 1 && (await b.$eval('#cnote a', (a) => a.getAttribute('href'))) === '/?from=ETH&to=TAC', 'with too little TAC the page says so with a Buy TAC link, and asks for nothing');
+  await setTac(buyer.account, 500n * E18);
+
+  // the Zombi for TAC: a permit signed, then the buy, to the buyer's own wallet
+  await b.click('#buycancel');
+  await pick(`Zombi #${zid}`, 'tac');
+  const sellerTac0 = await tacBal(seller.account), reserve0 = await tacBal(RESERVE), buyerTac0 = await tacBal(buyer.account);
+  await b.fill('#cto', '');
+  await b.click('#paygo');
+  await until(b, () => new RegExp(`Yours: Zombi #`).test(document.querySelector('#cards .bought')?.textContent || ''), null, 300000);
+  ok(same(await ownerOf(ZOMBI, zid), buyer.account), `Zombi #${zid} is the buyer's`);
+  ok(buyerTac0 - (await tacBal(buyer.account)) === 50n * E18 && (await tacBal(seller.account)) - sellerTac0 === 495n * E18 / 10n && (await tacBal(RESERVE)) - reserve0 === E18 / 2n, 'the buyer paid 50 TAC: 49.5 to the seller, 0.5 to the reserve');
+  ok(BW.typed.length === 1 && BW.typed[0].primaryType === 'Permit' && BW.sends.length === 2 && BW.sends[1].data.startsWith('0x1ebd4866'), 'a TAC permit was signed and the buy sent as one transaction (no approval)');
+
+  // the seller withdraws the shop's approval for Zombi: the Zorgified one is not offered as for sale any more
+  await pick('Zorgified #1410');                                   // the buyer has the card's panel open...
+  await sendAs(seller.account, ZOMBI, '0xa22cb465' + aw(patch.shop) + word(0));   // ...when the seller withdraws the shop's approval
+  await b.click('#paygo');
+  await noteHas(b, /That one is gone/);
+  ok(BW.sends.length === 2, 'a card the shop can no longer move is caught before anything is signed');
+  await sendAs(seller.account, ZOMBI, '0xa22cb465' + aw(patch.shop) + word(1));
+
+  // ---- zOrg #3 privately, from shielded tETH: the key and the pool are stood in for, the relay is this test
+  stubs.on = true;
+  await b.reload();
+  await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
+  // the wallet back after the reload: on its own, or by pressing Pay the way a buyer would (Pay connects first)
+  const connectedNow = () => b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'));
+  for (let i = 0; i < 20 && !(await connectedNow()); i++) await sleep(500);
+  if (!(await connectedNow())) { await pick('zOrg #3', 'eth'); await b.click('#paygo'); await until(b, () => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'), null, 60000); await b.click('#buycancel'); }
+  await pick('zOrg #3');
+  ok((await b.$eval('#buyform input[value=private]', (i) => i.checked)) && /privately$/.test(await text(b, '#paygo')), 'the private way is chosen and the button says so');
+  await b.fill('#cto', '');
+  await b.click('#paygo');
+  await noteHas(b, /Name the address the card goes to/);
+  await b.fill('#cto', buyer.account);
+  await b.click('#paygo');
+  await noteHas(b, /wallet connected here/);
+  ok(posted.length === 0, 'a private buy will not send the card to the connected wallet, nor to no address, and posts nothing');
+  const freshP = JSON.parse(cast('wallet', 'new', '--json'))[0].address, sellerEth1 = await ethBal(seller.account);
+  await b.fill('#cto', freshP);
+  await b.click('#paygo');
+  await until(b, () => (window.__unwraps || []).length === 1, null, 180000);
+  ok(await b.evaluate(() => window.__sealed === true), 'the relay was given the sealer before anything was proved');
+  ok(Number(posted[0].order.deadline) % 600 === 0, 'the order\'s deadline is rounded to ten minutes');
+  ok(posted.length === 1 && same(posted[0].order.recipient, freshP) && posted[0].order.eth === true && posted[0].order.pay === '30000000000000000' && same(posted[0].listing.collection, ZORGZ), 'the order is posted to the relay first: the card to the fresh address, paying the ETH price');
+  const un = await b.evaluate(() => window.__unwraps[0]);
+  const boxR = await rpcA('eth_call', [{ to: patch.shop, data: '0x91c4e808' + posted[0].order.listing.slice(2) + aw(posted[0].order.recipient) + word(1) + word(posted[0].order.pay) + posted[0].order.refundCommit.slice(2) + aw(posted[0].order.refundTo) + word(posted[0].order.deadline) }, 'latest']);
+  const box = '0x' + boxR.slice(-40);
+  ok(same(un.to, box) && un.bps === 0 && BigInt(un.amount) - BigInt(un.fee) === 3000000n && un.note === '100000000', `the unwrap pays the order's box exactly the price (the fee ${un.fee} pinned on top), from the note that covers it`);
+  ok((await ethBal(box)) === 30000000000000000n, 'the box holds exactly 0.03 ETH');
+  const { fillData } = await import('../dapp/shop/cards.js');
+  const e = posted[0];
+  const relayer = await fundedWallet(1n * E18);
+  await sendAs(relayer.account, patch.shop, fillData(e.listing, e.sig, e.order));
+  await until(b, () => /Yours: zOrg #3, paid from your private tETH/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);
+  ok(same(await ownerOf(ZORGZ, 3n), freshP), 'zOrg #3 is at the fresh address, and the page says it was paid from private tETH');
+  ok((await ethBal(seller.account)) - sellerEth1 === 29700000000000000n, 'the seller got 0.0297 ETH');
+  stubs.on = false;
+
+  // the seller calls the Zorgified one back
+  await s.reload();
+  await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 180000);
+  const back = (await tiles(s, '#cards'))[0];
+  ok(back.name === 'Zorgified #1410' && back.buttons.join() === 'Call it back', 'after the sales the seller\'s shelf has the one left, theirs');
+  before = SW.sends.length;
+  await s.click(`[data-call="${back.id}"]`);
+  await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''), null, 300000);
+  ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith('0x3cdc4632'), 'Call it back is one transaction, and the shelf is empty after it');
+  ok(r2.errors.length === 0 && r2.blocked.length === 0 && r1.errors.length === 0, `the buyer's page: no errors or CSP refusals (${[...r2.errors, ...r2.blocked, ...r1.errors].join(' | ').slice(0, 300)})`);
+  await r1.browser.close(); r1 = null;
+  await r2.browser.close(); r2 = null;
+
+  // ---- a phone: the seller's cards and the form fit the width
+  const sold = await fundedWallet(1n * E18);
+  r1 = await openPage({ width: 390, height: 844 }, { account: seller.account, key: seller.key });
+  const ph = r1.page;
+  await ph.click('#mconnect');
+  await until(ph, () => document.querySelectorAll('#mine .card').length === 1, null, 600000);
+  await ph.click('#mine [data-sell]');
+  await ph.waitForSelector('#sellform');
+  const wide = await ph.evaluate(() => [...document.querySelectorAll('#cards *, #mine *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).length);
+  ok(wide === 0 && (await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), `at 390 px nothing runs off the page (${wide} elements)`);
+  await shot(ph, '3-phone');
+  void sold;
+
+  ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);
+} catch (e) {
+  fails++; console.log('FAIL   ' + (e?.stack || e));
+} finally {
+  for (const r of [r0, r1, r2]) await r?.browser.close().catch(() => {});
+  server?.close(); anvil.kill('SIGKILL');
+  console.log(`\n${n} ok, ${fails} failed`);
+  process.exit(fails ? 1 : 0);
+}

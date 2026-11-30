@@ -1,0 +1,313 @@
+// The shop's cards (contracts/src/TacitShop.sol): Zombi, the Zorgified Zombis made by transmutation (the same contract, ids from 1,000,000) and zOrgz, sold by their
+// holders for TAC or ETH. A seller signs a listing (EIP-712) and posts it to the shop, which keeps it as an event; a buyer pays in one transaction and the card moves
+// from the seller's wallet in that same transaction. The shelf is read from the shop's events and each card is checked against its collection before anyone pays.
+// Nothing here touches the page or the wallet: the words, the calldata and the arithmetic, so a test can check each against the contract.
+
+// The shop (TacitShop, CREATE3 through CreateX from the Tacit deployer, tx 0xd18917eeb7391410a8156b4e42592c6d34aa3c2160f31b26dd590d4b33deffdb).
+export const CARDS_SHOP = '0x0000000000013c24454e1172517f8aea9856711f';
+export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was deployed in: its events start there
+export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
+export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
+export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
+export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
+export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
+export const FEE_BPS = 100n;                      // 1% of each sale, fixed in the shop
+export const MAX_DECIMALS = 8;                    // what a price can say below the point (a whole number of UNIT)
+export const COLLECTIONS = [
+  { address: ZOMBI, key: 'zombi', name: 'Project Zombi', first: 1, last: 10000 },
+  { address: ZORGZ, key: 'zorgz', name: 'zOrgz', first: 0, last: 9999 },
+];
+export const CARD_TOPICS = {
+  listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
+  sold: '0x355a0781c6b4df8ad26af209e2e9b083bc0f17116f577b338b2157ceb7305cc6',      // Sold(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, bytes32 order, address recipient, bool eth, uint256 price, uint256 fee, bool shielded)
+  called: '0xc2368ee5963dcb4fc1cfc7433d5600952f1febe21b72311df060b8d4d403fba7',    // Called(bytes32 indexed listing)
+  calledBelow: '0x49b6b41664915cf6ea95df5f5e0858de53d852c62ac51e63f682025b6a5ec87c', // CalledBelow(address indexed seller, uint256 nonce)
+};
+export const TRANSMUTED = '0x3e648c46c06dc2b3dcf296da9794e939c1b8b1e055c4109f478010527361dca2';  // Project Zombi's Transmuted(address indexed owner, uint256 indexed zombiId, uint256 indexed zorgId, uint256 hybridId)
+const SEL = {
+  post: '0x1f215b02', buy: '0xe39f80ab', buyWithTac: '0x1ebd4866', fill: '0xfae4b389', cancel: '0x3cdc4632', cancelBelow: '0xf28ad83b',
+  listingId: '0x975d17ca', boxOf: '0x91c4e808', done: '0x388a3cf5', minNonce: '0xaa99fa98',
+  ownerOf: '0x6352211e', isApprovedForAll: '0xe985e9c5', setApprovalForAll: '0xa22cb465', tokenURI: '0xc87b56dd', balanceOf: '0x70a08231',
+};
+
+const strip = (h) => String(h ?? '').replace(/^0x/i, '').toLowerCase();
+const word = (v) => BigInt(v).toString(16).padStart(64, '0');
+const addrWord = (a) => strip(a).padStart(64, '0');
+const b32 = (h) => { const s = strip(h || '0x'); if (!/^[0-9a-f]{0,64}$/.test(s)) throw new Error('not 32 bytes'); return s.padStart(64, '0'); };
+const tail = (hex) => { const d = strip(hex); return word(d.length / 2) + d.padEnd(Math.ceil(d.length / 64) * 64, '0'); };
+const num = (v) => { try { return Number(BigInt(v)); } catch { return NaN; } };
+export const isAddress = (a) => /^0x[0-9a-fA-F]{40}$/.test(String(a));
+export const sameAddress = (a, b) => isAddress(a) && isAddress(b) && a.toLowerCase() === b.toLowerCase();
+export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || null;
+
+// ── a listing ──
+// The struct the seller signs, in the shop's order. Prices are TAC wei and ETH wei (0: not sold for that); the two commitments are the pool notes the proceeds go to (zero: paid to
+// `payTo` in public); `expiry` is a unix time; `nonce` lets a seller call back everything under a number at once.
+export const LISTING_FIELDS = [['collection', 'address'], ['tokenId', 'uint256'], ['seller', 'address'], ['priceTac', 'uint256'], ['priceEth', 'uint256'], ['tacCommit', 'bytes32'],
+  ['ethCommit', 'bytes32'], ['payTo', 'address'], ['expiry', 'uint64'], ['nonce', 'uint256']];
+export function listingWords(l) {
+  return addrWord(l.collection) + word(l.tokenId) + addrWord(l.seller) + word(l.priceTac) + word(l.priceEth) + b32(l.tacCommit) + b32(l.ethCommit) + addrWord(l.payTo) + word(l.expiry) + word(l.nonce);
+}
+// What the wallet is asked to sign: the shop's EIP-712 domain ("TacitShop", "1") and the listing, every number as a decimal string.
+export function listingTyped(l, shop = CARDS_SHOP, chainId = 1) {
+  const message = {};
+  for (const [k, t] of LISTING_FIELDS) message[k] = t === 'address' ? String(l[k]).toLowerCase() : t === 'bytes32' ? '0x' + b32(l[k]) : BigInt(l[k]).toString();
+  return {
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      Listing: LISTING_FIELDS.map(([name, type]) => ({ name, type })) },
+    primaryType: 'Listing', domain: { name: 'TacitShop', version: '1', chainId, verifyingContract: String(shop).toLowerCase() }, message,
+  };
+}
+// An order: what a private buyer pays a box for (the shop's `boxOf`). Kept here so the page can ask the shop where a box is; paying one is the private way to buy.
+export function orderWords(o) {
+  return b32(o.listing) + addrWord(o.recipient) + word(o.eth ? 1 : 0) + word(o.pay) + b32(o.refundCommit) + addrWord(o.refundTo) + word(o.deadline);
+}
+
+// ── calldata ──
+export const listingIdData = (l) => SEL.listingId + listingWords(l);
+export const postData = (l, sig) => SEL.post + listingWords(l) + word(11 * 32) + tail(sig);
+export const buyData = (l, sig, to) => SEL.buy + listingWords(l) + word(12 * 32) + addrWord(to) + tail(sig);
+export const buyWithTacData = (l, sig, to, { deadline = 0, v = 0, r = '0x', s = '0x' } = {}) => SEL.buyWithTac + listingWords(l) + word(16 * 32) + addrWord(to) + word(deadline) + word(v) + b32(r) + b32(s) + tail(sig);
+export const fillData = (l, sig, o) => SEL.fill + listingWords(l) + word(18 * 32) + orderWords(o) + tail(sig);
+export const cancelData = (l) => SEL.cancel + listingWords(l);
+export const cancelBelowData = (nonce) => SEL.cancelBelow + word(nonce);
+export const boxOfData = (o) => SEL.boxOf + orderWords(o);
+export const doneData = (id) => SEL.done + b32(id);
+export const minNonceData = (who) => SEL.minNonce + addrWord(who);
+export const ownerOfData = (id) => SEL.ownerOf + word(id);
+export const isApprovedForAllData = (owner, op) => SEL.isApprovedForAll + addrWord(owner) + addrWord(op);
+export const setApprovalForAllData = (op, yes = true) => SEL.setApprovalForAll + addrWord(op) + word(yes ? 1 : 0);
+export const tokenURIData = (id) => SEL.tokenURI + word(id);
+export const nftBalanceData = (who) => SEL.balanceOf + addrWord(who);
+
+// ── reading answers ──
+export const decodeWord = (hex) => { const h = strip(hex || ''); return h.length >= 64 ? BigInt('0x' + h.slice(0, 64)) : null; };
+export const decodeAddress = (hex) => { const h = strip(hex || ''); return h.length >= 64 ? '0x' + h.slice(24, 64) : null; };
+export const decodeBool = (hex) => { const w = decodeWord(hex); return w === null ? null : w !== 0n; };
+// an ABI string (tokenURI's answer)
+export function decodeString(hex) {
+  const h = strip(hex || '');
+  if (h.length < 128) return null;
+  const off = Number(BigInt('0x' + h.slice(0, 64))) * 2, len = Number(BigInt('0x' + h.slice(off, off + 64))) * 2, body = h.slice(off + 64, off + 64 + len);
+  if (body.length !== len) return null;
+  return new TextDecoder().decode(Uint8Array.from(body.match(/../g) || [], (b) => parseInt(b, 16)));
+}
+// A collection's tokenURI (a data: URL of JSON, base64 or plain) as { name, image, attributes }. Only a data: image is kept: the page shows nothing it would have to fetch.
+export function parseTokenUri(uri) {
+  try {
+    const s = String(uri || '');
+    let json;
+    if (s.startsWith('data:application/json;base64,')) json = new TextDecoder().decode(Uint8Array.from(atob(s.slice(29)), (c) => c.charCodeAt(0)));
+    else if (s.startsWith('data:application/json,')) json = decodeURIComponent(s.slice(22));
+    else if (s.startsWith('data:application/json;utf8,')) json = s.slice(27);
+    else return null;
+    const m = JSON.parse(json);
+    const image = typeof m.image === 'string' && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(m.image) ? m.image : null;
+    return { name: typeof m.name === 'string' ? m.name : null, image, attributes: Array.isArray(m.attributes) ? m.attributes.filter((a) => a && typeof a === 'object').slice(0, 24) : [] };
+  } catch { return null; }
+}
+
+// A Listed log's listing and signature (the data: ten words of listing, the offset of the signature, its length and bytes).
+export function decodeListed(log) {
+  const t = Array.isArray(log?.topics) ? log.topics : [], d = strip(log?.data || '');
+  if (t[0] !== CARD_TOPICS.listed || t.length < 4 || d.length < 64 * 12) return null;
+  const w = (i) => d.slice(64 * i, 64 * (i + 1)), big = (i) => BigInt('0x' + w(i)), addr = (i) => '0x' + w(i).slice(24);
+  const l = { collection: addr(0), tokenId: big(1), seller: addr(2), priceTac: big(3), priceEth: big(4), tacCommit: '0x' + w(5), ethCommit: '0x' + w(6), payTo: addr(7), expiry: big(8), nonce: big(9) };
+  const off = Number(big(10)) * 2, len = Number(BigInt('0x' + d.slice(off, off + 64))) * 2, sig = d.slice(off + 64, off + 64 + len);
+  if (sig.length !== len || len < 130) return null;
+  // the indexed words must say what the data says: a log that does not agree with itself is not the shop's
+  if (!sameAddress('0x' + strip(t[2]).slice(-40), l.collection) || BigInt(t[3]) !== l.tokenId) return null;
+  return { id: '0x' + strip(t[1]).padStart(64, '0'), listing: l, sig: '0x' + sig };
+}
+
+// The shelf from the shop's logs (its four topics, any order): a listing posted and not sold, called back or under its seller's raised nonce, and not past its
+// expiry at `now` (unix seconds). Each id once; for one card the newest listing of its seller stands. -> [{ id, listing, sig, block }]
+export function foldCards(logs, now = Math.floor(Date.now() / 1000)) {
+  const placed = [];
+  for (const l of Array.isArray(logs) ? logs : []) {
+    const at = l ? num(l.blockNumber) * 1e6 + num(l.logIndex) : NaN;
+    if (Number.isFinite(at)) placed.push({ l, at });
+  }
+  const live = new Map(), gone = new Set(), floor = new Map();
+  for (const { l } of placed.sort((a, b) => a.at - b.at)) {
+    const t = Array.isArray(l.topics) ? l.topics : [];
+    if (t[0] === CARD_TOPICS.listed) {
+      const x = decodeListed(l);
+      if (x && !gone.has(x.id)) live.set(x.id, { ...x, block: num(l.blockNumber) });
+    } else if ((t[0] === CARD_TOPICS.sold || t[0] === CARD_TOPICS.called) && t[1]) {
+      const id = '0x' + strip(t[1]).padStart(64, '0');
+      gone.add(id); live.delete(id);
+    } else if (t[0] === CARD_TOPICS.calledBelow && t[1]) {
+      const who = '0x' + strip(t[1]).slice(-40), n = decodeWord(l.data);
+      if (n !== null) floor.set(who, n > (floor.get(who) ?? 0n) ? n : floor.get(who));
+    }
+  }
+  const newest = new Map();
+  for (const x of live.values()) {
+    const L = x.listing;
+    if (L.expiry < BigInt(now) || L.nonce < (floor.get(L.seller.toLowerCase()) ?? 0n)) continue;
+    const card = `${L.collection.toLowerCase()}:${L.tokenId}:${L.seller.toLowerCase()}`, had = newest.get(card);
+    if (!had || x.block > had.block) newest.set(card, x);
+  }
+  return [...newest.values()];
+}
+
+// The cheaper first (TAC, then ETH), the newer first among equals.
+export function sortCards(list, { ethPerTac = null } = {}) {
+  const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
+  return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
+}
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz']];
+export function kindOf(collection, tokenId) {
+  if (sameAddress(collection, ZORGZ)) return 'zorgz';
+  if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
+  return 'other';
+}
+export const filterCards = (list, kind = 'all') => (kind === 'all' ? list : list.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === kind));
+
+// A card's name as the page writes it.
+export function cardName(collection, tokenId) {
+  const id = BigInt(tokenId), k = kindOf(collection, id);
+  if (k === 'zorgified') return `Zorgified #${id - HYBRID_OFFSET}`;
+  if (k === 'zombi') return `Zombi #${id}`;
+  if (k === 'zorgz') return `zOrg #${id}`;
+  return `#${id}`;
+}
+export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
+
+// ── money ──
+// The fee the shop takes from a price (rounded down to the grain) and what the seller is left with.
+export function feeOn(price) { const f = (BigInt(price) * FEE_BPS) / 10000n; return f - (f % UNIT); }
+export const sellerGets = (price) => BigInt(price) - feeOn(price);
+// A price typed in TAC or ETH -> wei, or null when it is not a positive amount the shop takes (at most eight decimals). Digits from other scripts and a comma point are read.
+export function parsePrice(text) {
+  let s = String(text ?? '').trim().replace(/[\s_]/g, '');
+  s = s.replace(/[٠-٩۰-۹०-९０-９]/g, (c) => String((c.codePointAt(0) - [0x660, 0x6f0, 0x966, 0xff10].find((b) => c.codePointAt(0) >= b && c.codePointAt(0) <= b + 9)) % 10));
+  if (/^\d+,\d+$/.test(s)) s = s.replace(',', '.');
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  const [w, f = ''] = s.split('.');
+  if (f.length > MAX_DECIMALS) return null;
+  const wei = BigInt(w || '0') * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18));
+  return wei > 0n && wei % UNIT === 0n && wei < 2n ** 64n * UNIT ? wei : null;
+}
+// wei as text: grouped whole part, and up to `dp` decimals with trailing zeros dropped
+export function amountText(wei, dp = 4) {
+  const n = BigInt(wei), whole = n / 10n ** 18n, frac = (n % 10n ** 18n).toString().padStart(18, '0').slice(0, dp).replace(/0+$/, '');
+  const g = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac ? `${g}.${frac}` : g;
+}
+export const LASTS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+export const expiryIn = (days, now = Math.floor(Date.now() / 1000)) => BigInt(now + Math.round(Number(days) * 86400));
+export function untilText(expiry, now = Math.floor(Date.now() / 1000)) {
+  const s = Number(BigInt(expiry)) - now;
+  if (s <= 0) return 'ended';
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min left`;
+  if (s < 2 * 86400) return `${Math.round(s / 3600)} h left`;
+  return `${Math.round(s / 86400)} days left`;
+}
+
+// ── a holder's cards ──
+// The ids whose owners a scan asks for: every Zombi and every zOrg, and the Zorgified ids the transmutations made (from Project Zombi's Transmuted logs), those few
+// first. Neither collection can list a holder's ids, so the page asks who holds each, and stops once it has found as many as the holder's balanceOf says.
+export function scanIds(collection, hybrids = []) {
+  const c = collectionOf(collection);
+  if (!c) return [];
+  const ids = c.address === ZOMBI ? hybrids.map((h) => BigInt(h)) : [];
+  for (let i = c.first; i <= c.last; i++) ids.push(BigInt(i));
+  return ids;
+}
+export function hybridIds(logs) {
+  const out = new Set();
+  for (const l of Array.isArray(logs) ? logs : []) if (l?.topics?.[0] === TRANSMUTED && l.topics[3]) out.add(HYBRID_OFFSET + BigInt(l.topics[3]));
+  return [...out];
+}
+
+// ── what the shop says when it refuses ──
+const REFUSALS = {
+  '0x3d693ada': 'The shop does not sell cards from that collection.',
+  '0xce6b4a56': 'That listing is not complete.',
+  '0x98c2c368': 'That order does not match the listing.',
+  '0x203d82d8': 'That listing has ended.',
+  '0x86ceaa08': 'That order ran out of time.',
+  '0x9f9fb434': 'That one is sold or called back.',
+  '0x63b95884': 'The seller called that listing back.',
+  '0x5cd5d233': 'The listing is not signed by the card\'s seller.',
+  '0x1d99ddbf': 'That card is not for sale at that price any more: the seller may have moved it.',
+  '0xf3ebc384': 'Not enough was paid.',
+  '0x2a2f45bc': 'The card did not arrive, so nothing was paid.',
+  '0x0d3f7776': 'It is too early to pay that back.',
+  '0xf9820cc1': 'There is nothing to pay back.',
+  '0x5ec82351': 'Only the seller can call a listing back.',
+  '0xbfabf2ef': 'That would not call anything back.',
+};
+export const cardRefusal = (data) => REFUSALS[String(data || '').slice(0, 10).toLowerCase()] || null;
+
+// ── a private buy, from shielded tETH ──
+// The buyer's page pays an order's box from the pool (an unwrap that pays exactly the price to the box, the relay's fee on top, the rest kept as a hidden change
+// note) and posts the order to the API's board, where the settle relay picks it up and fills it once the box holds the price.
+export const TETH_ID = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';   // ETH in the confidential pool (tETH): in-system units of UNIT wei
+export const ZERO32 = '0x' + '0'.repeat(64);
+export const ORDER_TTL = 2 * 3600;               // how long an order can wait to fill; after it the relay pays the box back
+// The relay's fee for a payout of exactly `units`: the unwrap spends units + fee and the fee is quoted on what it spends, so the fee is the smallest that covers
+// its own quote (quote is monotone; a few rounds settle it). `quote(units)` -> the fee in units.
+export function pinFee(units, quote) {
+  units = BigInt(units);
+  let fee = BigInt(quote(units));
+  for (let i = 0; i < 12; i++) { const f = BigInt(quote(units + fee)); if (f <= fee) return fee; fee = f; }
+  throw new Error('the relay fee did not settle');
+}
+// The note that pays: the smallest that covers `need` units (an unwrap spends one note; the rest comes back as change). null when none does.
+export function pickNote(notes, need) {
+  const n = BigInt(need);
+  return [...(notes || [])].filter((x) => BigInt(x.value) >= n).sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0))[0] || null;
+}
+// The order a private buyer pays: the card to `recipient`, a refund (if it cannot fill) to `refundTo` in public.
+export function privateOrder({ id, recipient, refundTo = recipient, price, now = Math.floor(Date.now() / 1000), ttl = ORDER_TTL }) {
+  return { listing: id, recipient: String(recipient).toLowerCase(), eth: true, pay: BigInt(price), refundCommit: ZERO32, refundTo: String(refundTo).toLowerCase(), deadline: BigInt(now + ttl) };
+}
+// What the API's board takes: every number as a decimal string.
+export function boardEntry(listing, sig, order) {
+  const s = (v) => BigInt(v).toString(), l = listing, o = order;
+  return {
+    listing: { collection: l.collection.toLowerCase(), tokenId: s(l.tokenId), seller: l.seller.toLowerCase(), priceTac: s(l.priceTac), priceEth: s(l.priceEth), tacCommit: '0x' + b32(l.tacCommit), ethCommit: '0x' + b32(l.ethCommit), payTo: l.payTo.toLowerCase(), expiry: s(l.expiry), nonce: s(l.nonce) },
+    sig: String(sig).toLowerCase(),
+    order: { listing: '0x' + b32(o.listing), recipient: o.recipient.toLowerCase(), eth: !!o.eth, pay: s(o.pay), refundCommit: '0x' + b32(o.refundCommit), refundTo: o.refundTo.toLowerCase(), deadline: s(o.deadline) },
+  };
+}
+
+// An order's box, worked out here rather than asked of a node (an `eth_call boxOf(order)` would hand the node the order, recipient included, and trust the
+// node's answer for where the money goes): CREATE2 of the shop over keccak256(abi.encode(order)) and the box's own init code hash. `keccak` takes and returns
+// bytes (the vendor's keccak_256 in the page, noble's in the tests). The page checks once against the shop with an order that means nothing (sameBox).
+export const BOX_INIT_HASH = '0xed5f9d3edc025de2a83c0a1cf58cc417c1cfc5b8c16cd5cfd46921b54a5d7a7a';
+const bytesOf = (hex) => Uint8Array.from(strip(hex).match(/../g) || [], (b) => parseInt(b, 16));
+const hexOf = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+export function orderKeyOf(o, keccak) { return '0x' + hexOf(keccak(bytesOf(orderWords(o)))); }
+export function boxAddress(shop, o, keccak, initHash = BOX_INIT_HASH) {
+  const key = orderKeyOf(o, keccak);
+  return '0x' + hexOf(keccak(bytesOf('ff' + strip(shop).padStart(40, '0') + strip(key) + strip(initHash)))).slice(24);
+}
+// A throwaway order (random fields, so a node learns nothing from it) whose box the shop is asked for, to check this page's arithmetic against the deployed shop.
+export function probeOrder(rand = () => '0x' + hexOf(crypto.getRandomValues(new Uint8Array(32)))) {
+  const r = rand();
+  return { listing: r, recipient: '0x' + strip(rand()).slice(0, 40), eth: true, pay: UNIT, refundCommit: ZERO32, refundTo: '0x' + strip(rand()).slice(24, 64), deadline: 1n };
+}
+// What a private buy's recipient must not be: empty, the connected wallet or any account the wallet offers, the wallet that opened the Tacit key, the shop, the
+// collection, or an address already used for a buy this session. -> the words to say, or null.
+export function recipientProblem(to, { shop, collection, connected = [], keyAddress = null, used = [] } = {}) {
+  if (!isAddress(to)) return 'Name the address the card goes to: one you do not use anywhere else, so it cannot be tied back to you.';
+  if (connected.some((a) => sameAddress(a, to))) return 'That is a wallet connected here: a card sent to it is tied to it. Name an address you do not use anywhere else.';
+  if (keyAddress && sameAddress(keyAddress, to)) return 'That is the wallet your Tacit key was opened with: a card sent to it is tied to it. Name an address you do not use anywhere else.';
+  if (used.some((a) => sameAddress(a, to))) return 'That address already received a card here. Use a new one for each buy, so your buys cannot be tied together.';
+  if (sameAddress(to, shop) || sameAddress(to, collection)) return 'The card cannot go to the shop or the collection.';
+  return null;
+}
+// The note that pays a private buy: the oldest note that covers it (the longer a note has sat in the pool, the more deposits came after it to hide among), never
+// one worth exactly what the buy spends (a whole-note spend whose total matches an earlier deposit to the unit is a fingerprint). null when none does.
+export function pickPrivateNote(notes, need) {
+  const n = BigInt(need);
+  const ok = [...(notes || [])].filter((x) => BigInt(x.value) > n);
+  ok.sort((a, b) => (Number(a.leafIndex ?? Infinity) - Number(b.leafIndex ?? Infinity)) || (BigInt(a.value) < BigInt(b.value) ? -1 : 1));
+  return ok[0] || null;
+}
+// An order deadline rounded up to ten minutes, so it does not carry the second the order was made.
+export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + ttl) / 600) * 600);

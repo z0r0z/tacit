@@ -147,6 +147,7 @@ import { buildSaltPool } from './salt-pool.js';
 import { buildOracleProof } from './oracle-proof.js';
 import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
+import { makeShopBoard, SHOP_BOARD } from './shop-board.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
@@ -671,7 +672,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -4469,6 +4470,81 @@ async function handleGasRelay(req, env, url, cors) {
   if (!used) return jsonResponse({ ok: false, error: 'the relay does not report this order used' }, 409, nostore);
   const removed = await board.remove(id, { payer: b.payer, nonce: b.nonce });
   return jsonResponse(removed, removed.ok ? 200 : 409, nostore);
+}
+// TacitShop's private-buy board (worker/src/shop-board.js): a buyer who paid an order's box from a shielded balance posts { listing, sig, order }; the settle
+// relay fills it (or refunds it) and an order leaves only when the chain shows its box empty. Off until SHOP_ADDR names the deployed shop.
+const shopBoard = (env) => {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV, shop = /^0x[0-9a-fA-F]{40}$/.test(String(env.SHOP_ADDR || '')) ? env.SHOP_ADDR : null;
+  return shop && kv ? makeShopBoard({ kv, shop, chainId: 1 }) : null;
+};
+const SHOP_SEL = { boxOf: '91c4e808', done: '388a3cf5', balanceOf: '70a08231' };
+const SHOP_TAC = '0xa1313eb9f3a445606d9583bcac3ebeb56a858279';
+async function shopRead(env, method, params) {
+  for (const rpc of [env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
+    try {
+      const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const j = r.ok ? await r.json() : null;
+      if (j && typeof j.result === 'string') return j.result;
+    } catch { /* next node */ }
+  }
+  return null;
+}
+// Whether an order is finished: its box holds no ETH and no TAC, and its listing is sold or called back or its deadline has passed. null when the chain could not be read.
+async function shopOrderFinished(env, e) {
+  const o = e.order, w = (v) => BigInt(v).toString(16).padStart(64, '0'), h = (x) => String(x).replace(/^0x/, '').toLowerCase();
+  const orderWords = h(o.listing) + h(o.recipient).padStart(64, '0') + w(o.eth ? 1 : 0) + w(o.pay) + h(o.refundCommit) + h(o.refundTo).padStart(64, '0') + w(o.deadline);
+  const boxR = await shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.boxOf + orderWords }, 'latest']);
+  if (!boxR || boxR.length < 66) return null;
+  const box = '0x' + boxR.slice(-40);
+  const [eth, tac, done] = await Promise.all([
+    shopRead(env, 'eth_getBalance', [box, 'latest']),
+    shopRead(env, 'eth_call', [{ to: SHOP_TAC, data: '0x' + SHOP_SEL.balanceOf + box.slice(2).padStart(64, '0') }, 'latest']),
+    shopRead(env, 'eth_call', [{ to: env.SHOP_ADDR, data: '0x' + SHOP_SEL.done + h(o.listing) }, 'latest']),
+  ]);
+  if (eth == null || tac == null || done == null) return null;
+  const empty = BigInt(eth) === 0n && BigInt(tac.length > 2 ? tac : '0x0') === 0n;
+  return empty && (BigInt(done.length > 2 ? done : '0x0') !== 0n || Number(o.deadline) < Math.floor(Date.now() / 1000));
+}
+async function handleShopBoard(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const board = shopBoard(env);
+  if (!board) return jsonResponse({ error: 'the shop is not live yet' }, 404, nostore);
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  if (url.pathname === '/shop/orders' || (url.pathname === '/shop/order' && req.method === 'GET')) {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const rl = await proveRateLimit(env, ip, 'shop-list', 30, 2000);
+    if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+    if (url.pathname === '/shop/order') {
+      const id = String(url.searchParams.get('id') || '').toLowerCase();
+      if (!/^0x[0-9a-f]{64}$/.test(id)) return jsonResponse({ ok: false, error: 'id is required' }, 400, nostore);
+      const e = await board.get(id);
+      return jsonResponse(e ? { ok: true, order: e } : { ok: false, error: 'not on the board' }, e ? 200 : 404, nostore);
+    }
+    const limit = Math.max(1, Math.min(50, Number(url.searchParams.get('limit')) || 20));
+    return jsonResponse({ shop: env.SHOP_ADDR, orders: await board.list(limit) }, 200, nostore);
+  }
+  if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
+  let b;
+  try { b = await req.json(); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return jsonResponse({ ok: false, error: 'bad json' }, 400, nostore);
+  if (url.pathname === '/shop/order') {
+    const rl = await proveRateLimit(env, ip, 'shop-post', SHOP_BOARD.perClientPerHour, Math.floor(3600000 / SHOP_BOARD.perClientPerHour));
+    if (!rl.ok) return jsonResponse({ ok: false, error: `too many orders, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+    const r = await board.post(b, { client: senderKey(env, queueSender(ip)) });
+    return jsonResponse(r, r.ok ? 200 : 400, nostore);
+  }
+  // /shop/done { id }: takes an order off once the chain shows it finished (anyone may ask; the chain decides)
+  const id = String(b.id || '').toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(id)) return jsonResponse({ ok: false, error: 'id is required' }, 400, nostore);
+  const rl = await proveRateLimit(env, ip, 'shop-done', 30, 2000);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  const e = await board.get(id);
+  if (!e) return jsonResponse({ ok: true, gone: true }, 200, nostore);
+  const fin = await shopOrderFinished(env, e);
+  if (fin === null) return jsonResponse({ ok: false, error: 'could not read the chain, try again' }, 502, nostore);
+  if (!fin) return jsonResponse({ ok: false, error: 'the order is not finished: its box still holds money, or it can still fill' }, 409, nostore);
+  return jsonResponse(await board.remove(id), 200, nostore);
 }
 // The queue as a picture anyone may read: counts, ages and the kind of job the loop is on (a word such as "swap"), never a job's contents (the box-token
 // /confidential/queue has the same numbers for the monitor). It is what
@@ -29292,6 +29368,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover/rollup' && req.method === 'GET') return handleRollup(req, env, url, cors);
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
+    if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     // A page proving with its holder's own prover account passes its program input and the finished proof through here
     // (the network's artifact store sends no CORS headers). These answer their own preflight, which names X-Artifact-Url.
     // The prover board (worker/src/prover-board.js): the relay posts, reads and cancels jobs with the box token; workers claim and

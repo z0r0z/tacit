@@ -1,4 +1,4 @@
-import { makeConnect } from '/trade/connect.js?cb=1a3bf99b';
+import { makeConnect } from '/trade/connect.js?cb=c880746c';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { esc } from '/trade/sheet.js?cb=9e48db86';

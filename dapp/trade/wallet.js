@@ -174,6 +174,20 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     let v = parseInt(h.slice(128, 130), 16); if (v < 27) v += 27;
     return { v, r: '0x' + h.slice(0, 64), s: '0x' + h.slice(64, 128) };
   }
+  // Any EIP-712 message the caller has built (a listing for the shop). -> the signature: 65 bytes with v as 27 or 28 from an account with a key, or what a
+  // smart-contract account returns as it is (the contract asking checks it with ERC-1271).
+  async function signTyped(typed, owner = null) {
+    same(owner);
+    await ensureMainnet();
+    same(owner);
+    const sig = await req('eth_signTypedData_v4', [owner || W.account, JSON.stringify(typed)]);
+    same(owner);
+    const h = String(sig).replace(/^0x/, '');
+    if (!/^[0-9a-fA-F]+$/.test(h) || h.length < 130 || h.length % 2) throw new Error('The wallet returned a signature that cannot be used.');
+    if (h.length !== 130) return '0x' + h;
+    let v = parseInt(h.slice(128, 130), 16); if (v < 27) v += 27;
+    return '0x' + h.slice(0, 128) + v.toString(16).padStart(2, '0');
+  }
   async function signMessage(message, from = null) {
     same(from);
     const hex = [...new TextEncoder().encode(message)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -214,5 +228,5 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     const m = await actOf();
     return m?.traceTx ? m.traceTx({ read, hash, seen }) : { unknown: true };
   }
-  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signMessage, receipt, trace, watchAsset, onChange: (f) => W.listeners.add(f) };
+  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signTyped, signMessage, receipt, trace, watchAsset, onChange: (f) => W.listeners.add(f) };
 }
