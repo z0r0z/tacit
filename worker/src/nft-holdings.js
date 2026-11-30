@@ -218,6 +218,13 @@ export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan 
       }
       return { cards, blocks };
     },
+    // does `who` hold card `id` of `collection`, by the index: true | false, or null when that collection has not been read (or is not one of these)
+    async heldBy(collection, id, who) {
+      const s = sets.find((x) => x.address.toLowerCase() === String(collection).toLowerCase());
+      if (!s) return null;
+      const st = await load(s.key);
+      return st ? st.owners[String(id)] === String(who).toLowerCase() : null;
+    },
     _apply: apply, _encodeOwners: encodeOwners, _decodeOwners: decodeOwners,
   };
 }

@@ -1,6 +1,6 @@
 import { openBtcWallet } from '/trade/btc-session.js?cb=6e826cee';
 import { isPasskeyAvailable } from '/prf-wallet.js';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=28497f62';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
@@ -12,6 +12,8 @@ import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=b56b6
 import { makeWants } from '/fast/want.js?cb=41285a3e';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js';
+import { watchPfps } from '/pfp.js?cb=2d28dd31';
+watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // The fast bridge page: TAC held on Bitcoin goes to the key's private balance through a provider, and any key can be a provider
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
@@ -103,7 +105,7 @@ const faces = new Map();
 const face = (id) => {
   try {
     if (!faces.has(id)) faces.set(id, `data:image/svg+xml;base64,${btoa(invaderSvg(BigInt('0x' + String(id).replace(/^0x/, '')), 64))}`);
-    return `<img class="inv" src="${faces.get(id)}" width="18" height="18" alt="">`;
+    return `<img class="inv" src="${faces.get(id)}"${/^(0x)?[0-9a-fA-F]{40}$/.test(String(id)) ? ` data-pfp="0x${String(id).replace(/^0x/, '')}"` : ''} width="18" height="18" alt="">`;
   } catch { return ''; }
 };
 ui = mountFast({

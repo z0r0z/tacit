@@ -5,9 +5,11 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=22e88ad2';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=f5b38dc2';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=ab014552';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=e776c76d';
+import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 
 // deps come from the page (app.js): its wallet connection, its node, its helpers and the dollar prices it reads
 export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText }) {
@@ -131,14 +133,25 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function wantArt(collection, id) {
     const k = keyOf(collection, id);
     if (art.has(k)) return;
-    art.set(k, 'wait'); artQueue.push({ collection, id, k }); pumpArt();
+    // a zOrg's picture is a function of its id: drawn here at once, with no network; its traits and story come from the server for the card's page
+    if (sameAddress(collection, COLLECTIONS[1].address)) { try { art.set(k, { image: `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(id), 256))}`, name: null, description: null, attributes: [], partial: true }); } catch { art.set(k, 'wait'); } }
+    else art.set(k, 'wait');
+    artQueue.push({ collection, id, k }); pumpArt(); paintArt(k);
+  }
+  // a card's metadata from the server (read once from the contract, cached for a day, the same for everyone): undefined when it did not answer, and the card's own contract is asked
+  async function metaFromApi(collection, id) {
+    try {
+      const j = await (await fetch(`${ART_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(10000) })).json();
+      if (j?.ok && /^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(j.image || '')) return { image: j.image, name: j.name ?? null, description: j.description ?? null, attributes: Array.isArray(j.attributes) ? j.attributes.slice(0, 24) : [] };
+    } catch { /* the contract is asked below */ }
+    return undefined;
   }
   function pumpArt() {
-    while (artBusy < 4 && artQueue.length) {
+    while (artBusy < 6 && artQueue.length) {
       const { collection, id, k } = artQueue.shift(); artBusy++;
-      call(collection, tokenURIData(id)).then((r) => parseTokenUri(decodeString(r)), () => undefined).then((m) => {
-        // a read that failed is forgotten, so the next drawing asks again; a card with no art is kept as none
-        if (m === undefined) art.delete(k); else art.set(k, m);
+      metaFromApi(collection, id).then((m) => m ?? call(collection, tokenURIData(id)).then((r) => parseTokenUri(decodeString(r)), () => undefined)).then((m) => {
+        // a read that failed is forgotten (a zOrg keeps its drawn picture), so the next drawing asks again; a card with no art is kept as none
+        if (m === undefined) { if (!art.get(k)?.partial) art.delete(k); } else art.set(k, m);
         artBusy--; paintArt(k); pumpArt();
         if (C.view && (C.view.k === k || (C.view.id && C.list.some((x) => x.id === C.view.id && keyOf(x.listing.collection, x.listing.tokenId) === k)))) renderModal();
       });
@@ -314,7 +327,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // the card's own words and traits, from its tokenURI (read with its art); a skeleton while they are on their way
   function aboutHtml(collection, id) {
     const meta = art.get(keyOf(collection, id));
-    if (meta === 'wait' || meta === undefined) return '<div class="cm-traits wait" aria-hidden="true"><div class="tr"></div><div class="tr"></div><div class="tr"></div><div class="tr"></div></div>';
+    if (meta === 'wait' || meta === undefined || meta?.partial) return '<div class="cm-traits wait" aria-hidden="true"><div class="tr"></div><div class="tr"></div><div class="tr"></div><div class="tr"></div></div>';
     if (!meta) return '';
     const attrs = meta.attributes.filter((a) => (typeof a.value === 'string' || typeof a.value === 'number') && String(a.value).length <= 80);
     const desc = meta.description ? `<p class="cm-desc">${esc(meta.description)}</p>` : '';
@@ -347,15 +360,32 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function viewMine(m) {
     const k = keyOf(m.collection, m.tokenId), l = myListing(m), off = !!C.busy || !SHOP;
+    const cur = W.account ? pfpChoice(W.account) : null, isPic = !!cur && sameAddress(cur.c, m.collection) && String(cur.id) === String(m.tokenId);
     const status = l ? `<div class="cprices">${l.listing.priceTac > 0n ? priceLine(l.listing.priceTac, false) : ''}${l.listing.priceEth > 0n ? priceLine(l.listing.priceEth, true) : ''}</div><p class="cm-meta">On sale · ${esc(untilText(l.listing.expiry))}</p>` : '<p class="cm-meta">In your wallet, not on sale.</p>';
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
-        <div class="cm-sale">${status}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${l ? 'Change price' : 'Sell it'}</button></div>
+        <div class="cm-sale">${status}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${l ? 'Change price' : 'Sell it'}</button>
+          <button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p></div>
         ${aboutHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}
       </div></div>`;
   }
   // Esc, the close button or a press outside: the modal goes, and the keyboard goes back to the card it was opened from. A purchase already sent carries on, and
   // what it says is said under its card on the shelf.
+  // Use this card as the wallet's picture (pfp.js): a free signature the first time, none after
+  async function usePicture(k) {
+    const m = C.mine?.find?.((y) => keyOf(y.collection, y.tokenId) === k);
+    if (!m) return;
+    if (!W.account) { await connectHere(); return; }
+    const note = (text, bad = false) => { const e = modal.querySelector('#pfpnote'); if (e) { e.textContent = text; e.classList.toggle('bad', bad); } };
+    note('Confirm in your wallet if it asks: a free signature, no transaction.');
+    try {
+      const { useCard } = await import('/pfp-ui.js?cb=4732de5b');
+      const r = await useCard({ account: W.account, collection: m.collection, tokenId: m.tokenId, wallet: conn.wallet });
+      if (r?.ok) { renderModal(true); note('Done: this is your picture across tacit.finance.'); }
+      else note(r?.error ? r.error[0].toUpperCase() + r.error.slice(1) + '.' : 'It did not go through.', true);
+    } catch (e) { note(e?.code === 4001 || /reject|denied|cancel/i.test(e?.message || '') ? 'Not changed: the signature was not given.' : (e?.message || 'It did not go through.'), true); }
+  }
+  onPfp(() => { if (C.view?.k) renderModal(true); });
   // closed at once (the page made live again before anything is focused on it), then the shop drawn without it
   function closeModal(focusBack = true) {
     const v = C.view; C.view = null; C.pick = null; modalHtml = '';
@@ -374,6 +404,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (t.dataset.call) callBack(t.dataset.call);
     else if (t.dataset.sell) { const k = t.dataset.sell; closeModal(false); openSell(k); }
+    else if (t.dataset.usepfp) usePicture(t.dataset.usepfp);
   });
   modal.addEventListener('input', (e) => { if (e.target.id === 'cto') C.to = e.target.value.trim(); });
   // A new way to pay starts with an empty address (one typed for a public buy, tied on chain to this wallet, is never carried into a private one). The panel is

@@ -49,6 +49,7 @@ export async function getUx() { return {
 const ROUTE_STUB = `export const apiFetch = () => (u, i) => fetch(u, i); export const walletRpcFetch = () => (u, i) => fetch(u, i);`;
 const posted = [];
 const holdings = { on: false, cards: [] };
+const pfpDb = {}, pfpPosts = [];     // the profile-picture service, stood in for: what was posted, and what it answers
 // rarity ranks as tacit-api serves them (a few ids ranked; the rest unranked)
 const RANKS = { zombi: { n: 9927, ranks: {} }, zorgified: { n: 73, ranks: { 1001410: 5 } }, zorgz: { n: 10000, ranks: { 1: 900, 3: 12, 4: 5000, 5: 7000 } } };
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -120,6 +121,7 @@ async function stubWallet(ctx, w) {
     if (method === 'eth_accounts') return [log.account];
     if (method === 'eth_chainId') return '0x1';
     if (method === 'wallet_switchEthereumChain') return null;
+    if (method === 'personal_sign') { log.signed = (log.signed || 0) + 1; return cast('wallet', 'sign', '--private-key', log.key, Buffer.from(params[0].slice(2), 'hex').toString('utf8')); }
     if (method === 'eth_signTypedData_v4') { log.typed.push(JSON.parse(params[1])); return cast('wallet', 'sign', '--private-key', log.key, '--data', params[1]); }
     if (method === 'eth_sendTransaction') {
       log.sends.push(params[0]);
@@ -149,6 +151,12 @@ async function openPage(viewport, wallet = null, hash = '#zombis') {
     if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/nft/holdings')) return holdings.on
       ? route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, cards: holdings.cards }) })
       : route.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: '{"ok":false}' });
+    if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/profile/pfps')) {
+      const owners = (new URL(req.url()).searchParams.get('owners') || '').split(',');
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, pfps: Object.fromEntries(owners.filter((o) => pfpDb[o.toLowerCase()]).map((o) => [o.toLowerCase(), pfpDb[o.toLowerCase()]])) }) });
+    }
+    if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/profile/pfp') { const b = JSON.parse(body); pfpPosts.push(b); pfpDb[b.owner] = b.collection ? { c: b.collection, id: b.tokenId } : undefined; return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, ...(b.sig ? { token: 'a'.repeat(64) } : {}) }) }); }
+    if (req.method() === 'GET' && req.url().startsWith('https://api.tacit.finance/nft/art')) return route.fulfill({ status: 503, contentType: 'application/json', headers: cors, body: '{"ok":false}' });   // the card's own contract is asked, as when the server is down
     if (req.method() === 'POST' && req.url() === 'https://api.tacit.finance/shop/order') { posted.push(JSON.parse(body)); return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ ok: true, id: '0x' + '22'.repeat(32) }) }); }
     // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page): its own host, nothing of the order in it
     if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '' });
@@ -220,6 +228,19 @@ try {
   await s.click('#mconnect');
   await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 240000);
   holdings.on = false;
+  // a card as the wallet's picture, from its page: one free signature, then the face by the wallet chip
+  const pk = (await tiles(s, '#mine')).find((x) => x.name === 'zOrg #3').id;
+  await s.click(`#mine .artlink[data-view-k="${pk}"]`);
+  await until(s, () => !!document.querySelector('#cmodal [data-usepfp]'), null, 30000);
+  await s.click('#cmodal [data-usepfp]');
+  await until(s, () => /Your picture/.test(document.querySelector('#cmodal [data-usepfp]')?.textContent || ''), null, 60000);
+  ok(pfpPosts.length === 1 && pfpPosts[0].owner === seller.account.toLowerCase() && same(pfpPosts[0].collection, ZORGZ) && pfpPosts[0].tokenId === '3' && /^0x[0-9a-f]{130}$/i.test(pfpPosts[0].sig) && SW.signed === 1, 'Use as my picture signs once (a free message) and posts the card and the signature');
+  const msg = `Tacit profile picture\n\nAddress: ${seller.account.toLowerCase()}\nPicture: ${ZORGZ.toLowerCase()} #3\nTime: ${pfpPosts[0].at}\n\nSigning costs nothing and sends no transaction. It only sets this picture.`;
+  ok(cast('wallet', 'verify', '--address', seller.account, msg, pfpPosts[0].sig).includes('Validation succeeded'), 'the signature is over exactly the message the server rebuilds');
+  await until(s, () => !!document.querySelector('#wallet-pfp[src^="data:image/svg"]'), null, 30000);
+  ok(await s.$eval('#wallet-pfp', (i) => i.width === 18), 'the chosen card shows by the wallet chip');
+  await s.keyboard.press('Escape');
+  await until(s, () => !document.querySelector('#cmodal')?.open, null, 10000);
   let mine = await tiles(s, '#mine');
   ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (from the holdings index), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
   ok(await s.evaluate(() => [...document.querySelectorAll('#mine .art')].every((a) => a.tagName !== 'IMG' || /^data:image\//.test(a.getAttribute('src') || ''))), 'no card ever shows an image without a source (a skeleton until the art arrives)');

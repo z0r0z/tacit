@@ -10,6 +10,7 @@ export const CARDS_FROM_BLOCK = 26526996;         // the block the shop was depl
 // swap and the buy together. Unset (null), the page swaps through zRouter into the buyer's wallet and buys with the TAC instead.
 export const CARD_ZAP = '0x000000000001968e12a4669d9929d7f95103b096';   // tx 0x3bbe0643a5bf86660e34f27acb1fa6e1dfdf64db5158a7a2b95894c3bd058f51
 // who holds which card, kept by tacit-api from our own node (worker/src/nft-holdings.js): one read for a wallet's cards, the scan only if it does not answer
+export const ART_API = 'https://api.tacit.finance/nft/art';   // a card's metadata, read once from its contract by the server and cached for a day
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
 export const RARITY_API = 'https://api.tacit.finance/nft/rarity';

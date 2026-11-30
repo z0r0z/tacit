@@ -149,6 +149,9 @@ import { ETH_LOG_NODES } from '../../dapp/eth-nodes.js';
 import { makeGasBoard, GAS_RELAY, GAS_RELAY_ADDR } from './gas-relay-queue.js';
 import { makeShopBoard, SHOP_BOARD } from './shop-board.js';
 import { makeNftHoldings } from './nft-holdings.js';
+import { NFT_SETS } from './nft-holdings.js';
+import { makePfpStore } from './profile-pfp.js';
+import { cardMeta } from './nft-meta.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
 import { makeBridgeRecover } from '../../dapp/bridge-recover.js';
@@ -4561,6 +4564,74 @@ async function handleNftHoldings(req, env, url, cors) {
   const h = await nftHoldings(env).holdings(owner);
   if (!h) return jsonResponse({ ok: false, error: 'the holdings are still being read; try again in a few minutes' }, 503, nostore);
   return jsonResponse({ ok: true, owner, ...h }, 200, nostore);
+}
+// Profile pictures (worker/src/profile-pfp.js): GET /profile/pfps?owners=a,b,c -> { pfps: { address: { c, id } } }, POST /profile/pfp to set or take one down, and
+// GET /nft/art?c=&id= -> the card's own on-chain picture (an image data URL), the same for everyone and kept by the browser.
+function eip191Recover(message, sigHex) {
+  const sig = String(sigHex).replace(/^0x/, '').toLowerCase();
+  if (!/^[0-9a-f]{130}$/.test(sig)) throw new Error('eth sig must be 65 bytes');
+  let v = parseInt(sig.slice(128, 130), 16);
+  if (v >= 27) v -= 27;
+  if (v !== 0 && v !== 1) throw new Error('bad recovery id');
+  const m = new TextEncoder().encode(message);
+  const digest = keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${m.length}`), m));
+  const pub = secp.Signature.fromCompact(sig.slice(0, 128)).addRecoveryBit(v).recoverPublicKey(digest).toRawBytes(false).slice(1);
+  return '0x' + bytesToHex(keccak_256(pub).slice(12));
+}
+let _pfp = null;
+const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
+  sets: NFT_SETS,
+  recover: eip191Recover,
+  ownerOf: async (c, id) => { const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0x6352211e' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']); return /^0x[0-9a-f]{64}$/i.test(r) && BigInt(r) !== 0n ? '0x' + r.slice(-40) : null; },
+  heldBy: (c, id, who) => nftHoldings(env).heldBy(c, id, who),
+  sha256hex: async (t) => bytesToHex(sha256(new TextEncoder().encode(t))),
+  randomToken: () => bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
+}));
+const artMem = new Map();
+async function handleProfile(req, env, url, cors) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  const ip = req.headers.get('CF-Connecting-IP') || 'anon';
+  const limited = (rl) => jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  if (url.pathname === '/profile/pfps') {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const rl = await proveRateLimit(env, ip, 'pfp-get', 60, 1000);
+    if (!rl.ok) return limited(rl);
+    const owners = String(url.searchParams.get('owners') || '').split(',').filter(Boolean).slice(0, 60);
+    return jsonResponse({ ok: true, pfps: await pfpStore(env).get(owners) }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+  }
+  if (url.pathname === '/nft/art') {
+    if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+    const c = String(url.searchParams.get('c') || '').toLowerCase(), id = String(url.searchParams.get('id') || '');
+    const set = NFT_SETS.find((s) => s.address === c);
+    if (!set || !/^\d{1,9}$/.test(id) || !set.ranges.some(([a, b]) => Number(id) >= a && Number(id) <= b)) return jsonResponse({ ok: false, error: 'not a card this site shows' }, 400, nostore);
+    const key = `${c}:${id}`;
+    let meta = artMem.get(key);
+    if (!meta) {
+      const rl = await proveRateLimit(env, ip, 'nft-art', 40, 1500);
+      if (!rl.ok) return limited(rl);
+      try {
+        const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0xc87b56dd' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']);
+        const hex = String(r).replace(/^0x/, ''), len = parseInt(hex.slice(64, 128), 16);
+        if (!(len > 0 && len < 600000)) throw new Error('no uri');
+        meta = cardMeta(new TextDecoder().decode(hexToBytes(hex.slice(128, 128 + len * 2))));
+        if (!meta) throw new Error('no image');
+        if (artMem.size > 400) artMem.clear();
+        artMem.set(key, meta);
+      } catch { return jsonResponse({ ok: false, error: 'the picture could not be read just now' }, 503, nostore); }
+    }
+    return jsonResponse({ ok: true, ...meta }, 200, { ...cors, 'Cache-Control': 'public, max-age=86400, immutable' });
+  }
+  // POST /profile/pfp
+  if (req.method !== 'POST') return jsonResponse({ error: 'method' }, 405, nostore);
+  let b;
+  try { b = await req.json(); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return jsonResponse({ ok: false, error: 'bad json' }, 400, nostore);
+  const rl = await proveRateLimit(env, ip, 'pfp-set', 10, 60000);
+  if (!rl.ok) return limited(rl);
+  const r = await pfpStore(env).set(b);
+  return jsonResponse(r, r.ok ? 200 : 400, nostore);
 }
 async function handleShopBoard(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
@@ -29436,6 +29507,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
+    if (url.pathname === '/profile/pfps' || url.pathname === '/profile/pfp' || url.pathname === '/nft/art') return handleProfile(req, env, url, cors);
     // A page proving with its holder's own prover account passes its program input and the finished proof through here
     // (the network's artifact store sends no CORS headers). These answer their own preflight, which names X-Artifact-Url.
     // The prover board (worker/src/prover-board.js): the relay posts, reads and cancels jobs with the box token; workers claim and

@@ -1,16 +1,18 @@
-import { makeConnect } from '/trade/connect.js?cb=c880746c';
+import { makeConnect } from '/trade/connect.js?cb=007356bc';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { esc } from '/trade/sheet.js?cb=9e48db86';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=28497f62';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { openBtcWallet } from '/trade/btc-session.js?cb=6e826cee';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, delegateMessage } from '/govern/message.js?cb=7d912cb1';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { watchPfps } from '/pfp.js?cb=2d28dd31';
+watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // TAC holders signal on proposals here, from either chain or both at once.
 //   Ethereum: the holder's wallet signs a message (nothing is sent on chain) and the API reads the TAC it held at the proposal's snapshot block.
@@ -227,7 +229,7 @@ function face(key, px = 28) {
   if (!k) return '';
   if (!faces.has(k)) { let src = ''; try { src = `data:image/svg+xml;base64,${btoa(invaderSvg(k, 128))}`; } catch { /* no face */ } faces.set(k, src); }
   const src = faces.get(k);
-  return src ? `<img class="inv" src="${src}" width="${px}" height="${px}" alt="">` : '';
+  return src ? `<img class="inv" src="${src}"${isAddr(key) ? ` data-pfp="${k}"` : ''} width="${px}" height="${px}" alt="">` : '';
 }
 const keyLabel = (hex) => `key ${esc(String(hex || '').slice(0, 8))}…`;
 const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? addrView(p.proposer_pubkey, 5) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
