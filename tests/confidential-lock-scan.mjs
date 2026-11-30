@@ -593,4 +593,25 @@ function encodePublicValuesPrefix({ leaves, lockSetRoot, lockLeaves, nullifiers 
   ok('settle calldata: a real settle decodes as before, with or without the padding of its last word');
 }
 
+// ── the bytes read in all are bounded by the bytes there are: memos that point at one payload are not each read in full ──
+{
+  const SETTLE_SEL = selector('settle(bytes,bytes,bytes[])'), relaySel = selector('relaySettle((bytes,bytes,bytes[])[],address[],uint256[],address[],uint256[])');
+  const refused = (input) => { const t = Date.now(); let r; try { r = scan.decodeSettleCalls(input) === null; } catch { r = true; } assert.ok(Date.now() - t < 1000, 'refused at once'); return r; };
+  const big = '0x' + 'ee'.repeat(4096), pvEnc = encBytes('0x00'), proofEnc = encBytes('0x00'), payload = encBytes(big);
+  const offMemos = 96 + pvEnc.length / 2 + proofEnc.length / 2, N = 100;
+  const overlapping = '0x' + SETTLE_SEL + word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(N) + Array.from({ length: N }, () => word(N * 32)).join('') + payload;
+  assert.ok(refused(overlapping), 'a hundred memos on one 4 KB payload are refused');
+  const fair = { publicValues: '0x00', proof: '0x00', memos: [big, big] };
+  assert.deepStrictEqual(scan.decodeSettleCalldata(encodeSettleCall(fair)), fair, 'two honest memos of that size are read');
+  // the same inside a relay's array of calls: the bytes of all the calls together are bounded, not each call alone
+  const tuple = (memoCount) => word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(memoCount) + Array.from({ length: memoCount }, () => word(memoCount * 32)).join('') + payload;
+  const calls = 50, tupleBytes = tuple(1).length / 2;
+  const relayOverlap = '0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(calls) + Array.from({ length: calls }, () => word(calls * 32)).join('') + tuple(1);
+  assert.ok(scan.decodeSettleCalls('0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(1) + word(32) + tuple(1)), 'a call that is honest by itself is read alone');
+  assert.ok(refused(relayOverlap), `${calls} calls on one tuple are refused`);
+  assert.ok(tupleBytes > 4096);
+  assert.deepStrictEqual(scan.decodeSettleCalls(encodeRelaySettleCall([fair, fair])).calls, [fair, fair], 'two honest calls are read');
+  ok('settle calldata: parts that lie on the same bytes are not each read in full, in a settle or in a relay\'s calls; honest ones are read as before');
+}
+
 console.log(`\n${n}/${n} confidential-lock-scan checks passed`);
