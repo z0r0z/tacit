@@ -162,7 +162,7 @@ export function renderReport(r, id, opts = {}) {
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
   const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
-    r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
+    r.status === 'suggestion' && r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
   return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }
@@ -268,9 +268,10 @@ export const BUG_REPLIES = {
   securityNoRun: 'This reads like a security report, so I will not start a code run on it in public. Please email security@tacit.finance with the details.',
   started: (run) => `Taking a look at the code now (\`${run}\`). I will post here when there is something.`,
   pr: (url) => `A draft fix is up for review: ${url} (a maintainer reads it before anything is merged).`,
-  none: 'I looked at the code and could not turn this into a safe change by myself. A maintainer will take it from here.',
-  failed: 'I could not run just now. A maintainer can react with ✅ again to retry.',
-  limit: 'I have reached my limit for today. A maintainer can react with ✅ again tomorrow.',
+  none: 'I went through the code for this and did not find a change to propose. A maintainer will take a look from here.',
+  suggestion: 'I looked into this and shared what I found with the maintainers. A maintainer will take it from here.',
+  failed: 'The code run did not finish this time. A maintainer can react with ✅ again to try once more.',
+  limit: 'I have used up the code runs for today. A maintainer can react with ✅ again tomorrow.',
 };
 // a reply under the report (it names nobody; a follow-up with news may notify the person it replies to)
 const replyUnder = (env, rec, content, { ping = false } = {}, fetchImpl = fetch) => sendBotMessageTo(env, rec.channel, { content,
@@ -388,5 +389,5 @@ async function bugFollowUp(env, report, fetchImpl) {
   const failed = report.status === 'unavailable' || report.status === 'error';
   if (failed) { rec.status = 'noted'; delete rec.run; } else { rec.status = 'done'; rec.outcome = report.status; }
   await putBug(env, rec);
-  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : BUG_REPLIES.none, { ping: true }, fetchImpl);
+  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : report.status === 'suggestion' ? BUG_REPLIES.suggestion : BUG_REPLIES.none, { ping: true }, fetchImpl);
 }
