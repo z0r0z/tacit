@@ -323,7 +323,7 @@ totals.catch(() => {}).then(() => loadHistory()).then(paintAll);          // the
 Promise.allSettled([totals, loadChain().then(() => { renderHead(); renderBacking(); return loadPools(); }).then(paintAll)]).then(() => {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
-  if (params.get('amount')) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
+  if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
   paintAll();
 });
 // the minute's reads (the history every fifth minute, and sooner while it is missing or short of the newest events: after 2, 4, then 5 minutes), painted once when they are all in
