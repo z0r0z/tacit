@@ -542,7 +542,9 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px)
 .feed li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--hair); font-size: 12.5px; }
 #feed, #board { display: grid; column-gap: 14px; }
 #feed { grid-template-columns: minmax(0, 1fr) auto auto; }
-#board { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+#board { grid-template-columns: auto max-content minmax(11em, 1fr) auto auto; }
+#board .who { white-space: nowrap; }
+#board .work { white-space: normal; line-height: 1.3; }
 #feed > li, #board > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 #feed > li { align-items: start; line-height: 20px; }
 #feed .by .who { min-height: 20px; }
@@ -550,7 +552,7 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px)
 #feed > li > :nth-child(n+2), #board > li > :nth-child(n+3) { text-align: right; }
 #board .rk { color: var(--mute); }
 #board .gap { grid-column: 1 / -1; display: block; height: 0; padding: 0; border-bottom: 1px dashed var(--hair-2); }
-@media (max-width: 480px) { #board { grid-template-columns: auto minmax(0, 1fr) auto auto; } #board .spd { display: none; } #board .work { max-width: 112px; white-space: normal; line-height: 1.25; } }
+@media (max-width: 480px) { #board { grid-template-columns: auto minmax(0, 1fr) auto auto; } #board .who { white-space: normal; } #board .spd { display: none; } #board .work { max-width: 112px; white-space: normal; line-height: 1.25; } }
 .feed li:last-child { border-bottom: 0; }
 .feed li.new { animation: fresh 1.6s ease-out; }
 .feed li.me { box-shadow: inset 2px 0 0 var(--orange); padding-left: 10px; }
