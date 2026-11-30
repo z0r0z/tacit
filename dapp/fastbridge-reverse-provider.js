@@ -281,7 +281,13 @@ export function makeReverseService({ seed, btc, evm, swaps, quotes, offers, evmO
       if (method === 'GET' && path === '/reverse/info') return reply(await info());
       if (method === 'POST' && path === '/reverse/quote') {
         if (!body || !/^\d+$/.test(String(body.amount))) return reply({ error: 'amount must be a whole number' }, 400);
-        return reply(await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() })));
+        // Every quote asked for is said, and every one refused with its reason: what this side is asked for is how its operator learns whether anyone wants this direction
+        // (a page that sees nothing to take never asks, so asks are the demand there is).
+        try {
+          const made = await exclusive(() => quote({ amount: body.amount, claimPub: String(body.claimPub || '').toLowerCase() }));
+          log({ level: 'info', msg: 'reverse quote', amount: String(body.amount), receive: String(made.btcValue) });
+          return reply(made);
+        } catch (e) { if (e && e.status) log({ level: 'info', msg: 'reverse quote refused', amount: String(body.amount), why: String(e.message).slice(0, 100) }); throw e; }
       }
       if (method === 'POST' && path === '/reverse/start') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);

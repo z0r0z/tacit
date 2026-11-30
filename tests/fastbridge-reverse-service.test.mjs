@@ -46,10 +46,10 @@ function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes 
   const base = { now: evm.now, lockPosition: evm.lockPosition, jobStatus: evm.jobStatus, submit: evm.submit, lockSpent: evm.lockSpentFn, findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const lBlEvm = { now: evm.now, lockPosition: evm.lockPosition, recipient: lEvm.recipient, claimOp: lEvm.claimOp, submit: evm.submit, claimStatus: evm.jobStatus , findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const uElEvm = { ...base, lockOp: uEvm.lockOp, refundOp: uEvm.refundOp, refundKey: uEvm.refundKey, available: uEvm.available };
-  const w = { clock, btc, evm, etch, uW, lW, uKeys, lKeys, uEvm, lEvm, uBtc, lBtc, inventory, stores: {} };
+  const w = { clock, btc, evm, etch, uW, lW, uKeys, lKeys, uEvm, lEvm, uBtc, lBtc, inventory, stores: {}, logs: [] };
   const mk = () => ({ swaps: w.stores.swaps ||= memStore(), quotes: w.stores.quotes ||= memStore(), offers: w.stores.offers ||= memStore(), evmOffers: w.stores.evmOffers ||= memStore() });
   w.makeService = (inv) => makeReverseService({
-    seed: lKeys.seed, btc: lBtc, evm: lBlEvm, ...mk(), inventory: inv || { notes: async () => inventory }, now: clock.now,
+    seed: lKeys.seed, btc: lBtc, evm: lBlEvm, ...mk(), inventory: inv || { notes: async () => inventory }, now: clock.now, log: (o) => w.logs.push(o),
     config: { quote: { btcAsset: bytesToHex(etch.asset), evmAsset: ASSET, minAmount: 1000n, maxAmount: 1_000_000n, feeBps: 30, flatFee: 200n, validSecs: 600 }, csvBlocks: 144, evmWindowSecs: 4 * 3600, maxOpen, maxLocked, minConfsFor: () => confs, refreshSecs: 0, ...cfg },
   });
   w.service = w.makeService();
@@ -263,6 +263,23 @@ test('a swap looks at only so many pool offers: after `maxOfferLooks` the checks
   const s2 = (await v.client.start({ quote: await v.client.quote(SEND) })).swapId;
   for (let i = 0; i < 4; i++) assert.match((await v.call('POST', `/reverse/swap/${s2}/evm-offer`, { evmOffer: 'x' })).body.why, /malformed/);
   assert.match((await v.call('POST', `/reverse/swap/${s2}/evm-offer`, { evmOffer: offer })).body.why, /not in the pool yet/, 'a look is still there for the offer that is shaped like one');
+});
+
+test('every quote asked for is said in the log, and every one refused with its reason: it is how an operator sees whether anyone wants this direction', async () => {
+  const w = world();
+  const cp = claimPubOf(w), say = () => w.logs.filter((l) => /^reverse quote/.test(l.msg));
+  assert.equal((await w.call('POST', '/reverse/quote', { amount: '3000', claimPub: cp })).status, 200);
+  assert.deepEqual(say().map((l) => [l.msg, l.amount, l.receive]), [['reverse quote', '3000', '2791']], 'a quote: what was sent and what it buys');
+  const big = await w.call('POST', '/reverse/quote', { amount: '6000', claimPub: cp });
+  assert.equal(big.status, 503);
+  assert.deepEqual(say().slice(1).map((l) => [l.msg, l.amount]), [['reverse quote refused', '6000']]);
+  assert.match(say()[1].why, /no TAC on Bitcoin for that amount/, 'a refusal with the reason');
+  await w.call('POST', '/reverse/quote', { amount: '999', claimPub: cp });
+  assert.match(say()[2].why, /between 1000 and 1000000/, 'one outside the terms is said too');
+  // what is not a request for a quote (not a number) says nothing: it costs a line each, and there is no demand in it
+  await w.call('POST', '/reverse/quote', { amount: 'ten', claimPub: cp });
+  assert.equal(say().length, 3);
+  assert.ok(!JSON.stringify(w.logs).includes(cp), 'and the user\'s key is not in the log');
 });
 
 test('a lock offer that is not by the provider\'s key is not taken on: no swap is started on it and the user locks nothing', async () => {
