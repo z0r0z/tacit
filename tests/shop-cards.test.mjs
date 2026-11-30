@@ -115,6 +115,8 @@ test('a tokenURI: an ABI string, then a data: URL of JSON, base64 or not; only a
   assert.equal(m.name, 'Project Zombi #1');
   assert.equal(m.image, 'data:image/svg+xml;base64,PHN2Zy8+');
   assert.equal(m.attributes[0].value, 'Genesis');
+  assert.equal(m.description, null, 'no description given, none shown');
+  assert.equal(parseTokenUri('data:application/json,' + encodeURIComponent(JSON.stringify({ description: 'x'.repeat(5000) }))).description.length, 1000, 'a description is cut at a thousand characters');
   assert.equal(parseTokenUri('data:application/json,' + encodeURIComponent(JSON.stringify({ name: 'x', image: 'https://evil.example/x.png' }))).image, null, 'a fetched image is not shown');
   assert.equal(parseTokenUri('https://example.com/1.json'), null);
   assert.equal(parseTokenUri('data:application/json;base64,!!!'), null);

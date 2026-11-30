@@ -4508,20 +4508,31 @@ async function shopOrderFinished(env, e) {
 }
 // Who holds each Zombi, Zorgified Zombi and zOrg (worker/src/nft-holdings.js), kept from our own node by the cron; the shop's "Your cards" asks it once for a wallet.
 const NFT_NODES = ['https://tacit-node-gw.onrender.com/eth'];
+const nftNodes = (env) => [env.NFT_RPC, ...NFT_NODES, env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean);
+// one node's answer, refused past 32 MB (a broken or hostile node cannot exhaust the API's memory)
+async function nftRpcAt(url, method, params) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (Number(r.headers.get('content-length') || 0) > 32e6) throw new Error('answer too large');
+  const text = await r.text();
+  if (text.length > 32e6) throw new Error('answer too large');
+  const j = JSON.parse(text);
+  if (j.error || j.result === undefined) throw new Error(j.error?.message || 'no result');
+  return j.result;
+}
+async function nftRpcAny(env, method, params) {
+  let last = null;
+  for (const url of nftNodes(env)) { try { return await nftRpcAt(url, method, params); } catch (e) { last = e; } }
+  throw last || new Error('no node answered');
+}
 let _nft = null;
 const nftHoldings = (env) => _nft || (_nft = makeNftHoldings({
   kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV,
-  rpc: async (method, params) => {
-    let last = null;
-    for (const rpc of [env.NFT_RPC, ...NFT_NODES, env.CONFIDENTIAL_SIM_RPC, ..._TETH_ETH_RPCS.mainnet].filter(Boolean)) {
-      try {
-        const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000), body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
-        const j = r.ok ? await r.json() : null;
-        if (j && j.result !== undefined && !j.error) return j.result;
-        last = new Error(j?.error?.message || `HTTP ${r.status}`);
-      } catch (e) { last = e; }
-    }
-    throw last || new Error('no node answered');
+  rpc: (method, params) => nftRpcAny(env, method, params),
+  // a whole catch-up on one node: the first that gives its head
+  pin: async () => {
+    for (const url of nftNodes(env)) { try { await nftRpcAt(url, 'eth_blockNumber', []); return (m, p) => nftRpcAt(url, m, p); } catch { /* next node */ } }
+    throw new Error('no node answered');
   },
   log: (m) => console.log(m),
 }));
