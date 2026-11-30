@@ -1336,6 +1336,7 @@ async function selfDo(run, spec) {
 document.addEventListener('click', (e) => {
   const c = e.target.closest?.('[data-selfcopy]');
   if (c) { copy(c.dataset.selfcopy); return; }
+  if (e.target.closest?.('[data-openact]')) { openAct(); return; }
   const b = e.target.closest?.('[data-selfdo]');
   const spec = b && SELFDO[b.dataset.selfdo];
   if (spec) busy(b, (run) => selfDo(run, spec));
@@ -3672,6 +3673,7 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
   if (!P.scan) await scanPrivate();
   if (!P.scan) throw new Error('Your private balance is still loading. Try again in a moment.');
   await scanIfNew().catch(() => {});
+  if (P.scan?.reading) { run.say(status, 'Reading all your notes…'); await scanDone().catch(() => {}); }
   const take = () => { run.check(); const n = freeNotes(P.scan?.[k]?.notes).filter(fits).sort(byValue)[0]; if (n) run.take(kNote(n)); return n; };
   let n = take();
   if (n) return n;
@@ -3695,7 +3697,16 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
     const w = run.wait({ step: picked.length > 1 ? 'Combine notes' : 'Split a note', doing }, 15 * 60e3);
     w.openGraceMs = SPLIT_OPEN_MS;
     const was = w.onUpdate;
-    w.onUpdate = (st) => { was?.(st); if (st?.status === 'open') run.say(status, `${stepNote}${doing}: proved, waiting for a relay to send it…`); };
+    let openAt = 0;
+    w.onUpdate = (st) => {
+      was?.(st);
+      if (st?.status !== 'open') return;
+      openAt ||= Date.now();
+      // Usually a relay takes it within a minute; when it does not, the one-press way out is in Activity, so it is pointed to here instead of left to be found.
+      run.say(status, Date.now() - openAt > 20e3
+        ? html`${stepNote}${doing}: proved, waiting for a relay to send it… <button class="link" type="button" data-openact>Taking long? Send it from ${your()}</button>`
+        : `${stepNote}${doing}: proved, waiting for a relay to send it…`);
+    };
     return w;
   };
   const line = () => (status.id && document.getElementById(status.id)) || status;
@@ -10604,7 +10615,7 @@ const hxSendWallet = (k = HX.send) => k in HX_WTOK;
 // A payment to a Tacit address that has opened the Tacit chain, from TAC held in a wallet with no ETH to send a transaction: it goes through the Tacit chain (a shield by one signature, the gas
 // taken out of the TAC, then the payment), the one way such a wallet can pay. A wallet with ETH keeps the deposit.
 const hxChainWalletRoute = (k = HX.send) => k === 'wtac' && chainOn() && !!S.key && !!HX.rcpt && !hxSendMe() && !hxRcptKind() && !!chainLaneIn(HX.rcpt) && !!S.address && HXWB.who === S.address && HXWB.at > 0 && !hxChainEth();
-const hxSendHeld = () => (hxSendWallet() || hxPayP() || HX.send === 'ctac' ? hxHeldOf(HX.send)?.[0] ?? null : S.key && P.scan && !hxSendBtc() ? spendable(HX.send) : null);
+const hxSendHeld = () => (hxSendWallet() || hxPayP() || HX.send === 'ctac' ? hxHeldOf(HX.send)?.[0] ?? null : S.key && P.scan && !P.scan.reading && !hxSendBtc() ? spendable(HX.send) : null);
 const hxSendLabel = () => { const w = hxSendWay()?.k; return HX.rcBad ? 'Check the address' : hxSendBtc() ? (S.key ? `Send ${hxSendOf()[1]}` : hxBtcX(HX.send) ? 'Sign in to send' : 'Continue in Pay') : w === 'public' || (!w && !HX.rcpt && !HX.ask && hxSendWallet()) ? `Send ${hxSendOf()[1]}` : w === 'deposit' ? (hxSendMe() ? 'Deposit privately' : 'Pay them privately') : hxRcptKind() === 'eth' ? 'Send to the address' : 'Send privately'; };
 const hxSendMe = () => !!HX.rcpt && !!S.key?.tacit && HX.rcpt.toLowerCase() === S.key.tacit.toLowerCase();
 function hxSendWay(k = HX.send) {
@@ -10628,7 +10639,8 @@ const HX_COLOR = { ether: '#627eea', eth: '#627eea', tac: '#f7931a', wtac: '#f79
 const HX_WTAC = ['wtac', 'TAC', 'tac', 2];
 const hxAsset = (k) => (k === 'ether' ? HX_ETHER : k === 'wtac' ? HX_WTAC : /^xp0x/.test(k) && xtOf(k) ? [k, xtOf(k).sym, xtIco(xtOf(k)), 6] : swapAsset(k));
 const hxUnits = () => parseUnits(HX.amt, hxDec());
-const hxHeld = () => (S.key && P.scan ? spendable('eth') : null), hxHeldTac = () => (S.key && P.scan ? spendable('tac') : null);
+// A balance still being read (P.scan.reading: the newest notes are in, the older ones are not) is not a balance yet: it is unknown, so no quote warns that you hold less than you do.
+const hxHeld = () => (S.key && P.scan && !P.scan.reading ? spendable('eth') : null), hxHeldTac = () => (S.key && P.scan && !P.scan.reading ? spendable('tac') : null);
 const hxTwo = (units) => HX.from === 'ether' && !(units && hxHeld() >= units);
 const hxEarnHow = (units) => (HX.lp && HX.from === 'ether' ? 'zap' : hxTwo(units) ? (HX.earnWay === 'wrap' ? 'wrap' : 'zap') : null);
 const hxDraft = (d) => { HX.draft = { ...d, at: Date.now() }; };
@@ -10950,7 +10962,7 @@ async function hxChainQuote(m, units) {
 async function hxChainInQuote(units) {
   const go = 'Move to the Tacit chain', sees = ['Chain sees', 'an amount leaving the private pool, not whose'];
   if (!units) return { out: null, go, rc: [['Arrives', 'TAC on the Tacit chain'], ['Relay fee', 'out of it, shown next'], sees] };
-  const t = await getUx(), held = S.key && P.scan ? spendable('tac') : null, notes = freeNotes(P.scan?.tac?.notes);
+  const t = await getUx(), held = S.key && P.scan && !P.scan.reading ? spendable('tac') : null, notes = freeNotes(P.scan?.tac?.notes);
   const exact = notes.some((x) => BigInt(x.value) === units), fee = t.quoteUnwrapFee(units, 'cTAC', { minFee: BigInt(await t.quoteOpFee('cTAC', exact ? 'unwrap' : 'sendunwrap')) }).fee;
   const size = held == null || notes.some((x) => BigInt(x.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cTAC', 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
@@ -10991,7 +11003,7 @@ async function hxSendQuote(units) {
   if (hxPayP()) return hxSendDevQuote(units);
   if (hxRcptKind() === 'eth') return hxSendOutQuote(units);
   const k = HX.send, [, unit, , dp] = hxSendOf(k), tk = POOL_TK[k], d8 = xtDec(k), show = (v) => `${fmt(v, d8, dp)} ${unit}`;
-  const t = await getUx(), held = S.key && P.scan ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes), exact = notes.some((n) => BigInt(n.value) === units);
+  const t = await getUx(), held = S.key && P.scan && !P.scan.reading ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes), exact = notes.some((n) => BigInt(n.value) === units);
   const [split, claim] = await Promise.all([held != null && !exact && !ownNow(['transfer', 'stealthlock']) ? t.quoteOpFee(tk, 'transfer').then(BigInt) : 0n, t.quoteOpFee(tk, 'stealthclaim').then(BigInt)]);
   const over = held != null && units + split > held, small = units <= claim * 2n;
   if (split && !over && !small) cutAhead(k, units, split);
@@ -11032,7 +11044,7 @@ function hxSendFit() {
 }
 async function hxSendOutQuote(units) {
   const k = HX.send, [, unit, , dp] = hxSendOf(k), tk = POOL_TK[k], as = { eth: 'ETH', tac: 'TAC', cusd: 'tacUSD', cbtc: 'tacBTC', rtac: 'wTAC' }[k] || xtOf(k)?.sym, d8 = xtDec(k), show = (v) => `${fmt(v, d8, dp)} ${unit}`;
-  const t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = S.key && P.scan ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes);
+  const t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = S.key && P.scan && !P.scan.reading ? spendable(k) : null, notes = freeNotes(P.scan?.[k]?.notes);
   const minFee = own ? 0n : await t.quoteOpFee(tk, exitKind(k, units)), fee = own ? 0n : t.quoteUnwrapFee(units, tk, { minFee }).fee;
   const size = own || held == null || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee(tk, 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
@@ -11459,7 +11471,7 @@ async function hxHeldQuote(units) {
   const st = S.key ? LOCK.state : null, floor = HXR.ratio || (st?.ratio ? Number(st.ratio) / 100 : null), liq = HXR.liq, ratio = Math.max(Number(HX.bwr || 200), floor || 0);
   const usd8 = !units ? 0n : st?.px ? units * st.px / 10n ** 8n : TPX.v?.usdBtc ? BigInt(Math.round(Number(units) / 1e8 * TPX.v.usdBtc * 1e8)) : null;
   if (usd8 == null || !floor) throw new Error('no price');
-  const debt = usd8 * 100n / BigInt(Math.round(ratio)) / 10n ** 6n * 10n ** 6n, held = S.key && P.scan ? spendable('cbtc') : null, over = held != null && !!units && units > held;
+  const debt = usd8 * 100n / BigInt(Math.round(ratio)) / 10n ** 6n * 10n ** 6n, held = S.key && P.scan && !P.scan.reading ? spendable('cbtc') : null, over = held != null && !!units && units > held;
   const liqAt = debt && liq ? Number(debt) * liq / 100 / Number(units) : null;
   return { out: units && !over ? fmt(debt, 8, 2) : units ? '—' : null, debt, go: S.key ? 'Borrow cUSD' : 'Sign in to borrow', warn: over,
     line: over ? `You hold ${fmt(held, 8, 8)} cBTC privately.` : '',
@@ -12162,7 +12174,7 @@ async function hxQuote() {
     if (m === 'btc' && HX.from === 'tac') {
       const t = await getUx(), a = XA.tac;
       const lim = xoLim(a), fee = await xoFee(t, a), min = lim?.minRaw > 0n ? lim.minRaw : a.min;
-      const held = S.key && P.scan ? spendable(a.k) : null, needPrivate = held != null && (units ? units > held : held === 0n);
+      const held = S.key && P.scan && !P.scan.reading ? spendable(a.k) : null, needPrivate = held != null && (units ? units > held : held === 0n);
       const inRange = units > fee && (!lim || (units >= min && units <= lim.capRaw));
       const cut = units && held != null && !needPrivate && !freeNotes(P.scan[a.k].notes).some((n) => BigInt(n.value) === units) ? BigInt(await t.quoteOpFee(a.pool, 'transfer')) : 0n;
       const over = cut > 0n && units + cut > held, range = `${fmt(min, 8, 4)} TAC`, fine = !!units && inRange && !over && !needPrivate;
@@ -12176,7 +12188,7 @@ async function hxQuote() {
     if (m === 'xo') {
       const a = XA[HX.xa], dec = xdec(a), t = await getUx();
       const lim = xoLim(a), fee = await xoFee(t, a), min = lim?.minRaw > 0n ? lim.minRaw : 0n;
-      const xr = /^xw0x/.test(HX.sf) ? xtOf(HX.sf) : null, wallet = HX.sf === 'wusdt' || !!xr, wsym = xr ? xr.sym : 'USDT', held = S.key && P.scan ? spendable(a.k) : null;
+      const xr = /^xw0x/.test(HX.sf) ? xtOf(HX.sf) : null, wallet = HX.sf === 'wusdt' || !!xr, wsym = xr ? xr.sym : 'USDT', held = S.key && P.scan && !P.scan.reading ? spendable(a.k) : null;
       const wb = wallet ? hxWalletBal(HX.sf) : null, wal = wb != null && xr ? wb / xr.scale : wb;
       const needPrivate = wallet && !(units && held != null && held >= units);
       const over = wallet ? needPrivate && wal != null && units > wal : held != null && !!units && units > held;
@@ -12195,7 +12207,7 @@ async function hxQuote() {
       const lim = xoLim(XA.teth), fee = BigInt(await t.quoteOpFee('cETH', 'bridgeburn'));
       const min = lim?.minRaw || 0n, range = `${fmt(min, 8, 6)} tETH`, inRange = units > fee && (!lim || (units >= min && units <= lim.capRaw));
       // private tETH: more than is held is said here, as it is for the other assets, with the wallet's ETH as the way on
-      const held = HX.from === 'eth' && S.key && P.scan ? spendable('eth') : null, over = held != null && !!units && units > held;
+      const held = HX.from === 'eth' && S.key && P.scan && !P.scan.reading ? spendable('eth') : null, over = held != null && !!units && units > held;
       return done({ out: units ? (inRange && !over ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
         rc: units && !inRange ? [] : [units && !over ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], ...brxRows('out'), two ? ['Steps', 'make the ETH private, then bridge it'] : null],
         alt: over && hxBrSources().includes('ether') ? { label: 'Bridge ETH from your wallet instead', go: () => { hxKeepAmt(() => { HX.br = 'ether'; HX.placePick = true; HX.placeAuto = null; HX.q = null; }); paintHx(); } } : null,
@@ -12437,10 +12449,10 @@ function hxBalPaint() {
     if (re) re.onclick = () => { BTC.err = null; loadBtc(true).then(dashSoon, dashSoon); hxBalPaint(); };
     return;
   }
-  const [v, dec] = h, typed = whole ? 0n : hxUnits(), dev = hxPayP(), over = !!typed && v > 0n && (!dev && dec === 18 ? typed * E10 : typed) > v, max = v > 0n && !whole && !(HX.tab === 'send' && hxSendBtc());
+  const rd = !!P.scan?.reading && /^(eth|tac|cusd|cbtc|rtac|cusdt)$/.test(src), [v, dec] = h, typed = whole ? 0n : hxUnits(), dev = hxPayP(), over = !rd && !!typed && v > 0n && (!dev && dec === 18 ? typed * E10 : typed) > v, max = !rd && v > 0n && !whole && !(HX.tab === 'send' && hxSendBtc());
   const amount = fmt(v, dec, h[3] ?? (dec === 18 ? 4 : 6));
   const view = whole ? (v > 0n ? html`<button type="button" id="hx-max" data-hxnotes>Balance ${amount} · See notes</button>` : html`<span id="hx-max">Balance ${amount}</span>`)
-    : html`<button type="button" id="hx-max"${over ? html` class="over"` : ''} ${max ? '' : 'disabled'}>${wrapEth && hxWrapVia() === 'tacit' ? 'Key address' : 'Balance'} ${amount}${max ? ' · Max' : ''}</button>`;
+    : html`<button type="button" id="hx-max"${over ? html` class="over"` : ''} ${max ? '' : 'disabled'}>${wrapEth && hxWrapVia() === 'tacit' ? 'Key address' : 'Balance'} ${amount}${rd ? ' so far · reading older notes…' : max ? ' · Max' : ''}</button>`;
   const key = `${HX.tab}|${src}|${dev?.slug ?? ''}|${v}|${view.s}`;
   if (el.__h === key) return;
   el.__h = key; mount(el, view);
