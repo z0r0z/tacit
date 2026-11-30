@@ -54,7 +54,7 @@ export function reportPayload({ task, result, prUrl }) {
   // every check passed but the draft PR could not be opened (a git or gh step failed): Discord is told that, as a suggestion with the reason, and never "Draft PR for review" with no link
   const notOpened = result.status === 'pr' && !prUrl && !!result.deliverError;
   if (notOpened) failed.push(`the draft PR could not be opened: ${defang(result.deliverError, 110)}`);
-  return { id: String(task.id).slice(0, 40), kind: task.kind === 'testgap' ? 'touchup' : task.kind, status: notOpened ? 'suggestion' : result.status, title: defang(result.title || prTitle(result.summary), 90),
+  return { id: String(task.id).slice(0, 40), kind: task.kind, status: notOpened ? 'suggestion' : result.status, title: defang(result.title || prTitle(result.summary), 90),
     text: defang(result.summary, 700), failedGates: failed.slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
     ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,

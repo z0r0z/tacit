@@ -109,6 +109,31 @@ async function sendMessage(env, message, fetchImpl) {   // (exported below as se
   return { ok: false, status: 429, error: 'rate limited' };
 }
 
+// Read, or change, one message the bot posted in the review channel (the code agent's report is edited when its pull request closes). A rate-limited reply is waited out once.
+// -> { ok, content } for a read, { ok } for an edit; { ok: false, status, error } otherwise (status 404: the message is gone).
+async function botMessageCall(env, id, method, body, fetchImpl) {
+  if (!/^\d{17,20}$/.test(String(id || ''))) return { ok: false, status: 0, error: 'no message id' };
+  const url = `https://discord.com/api/v10/channels/${env.NUDGER_CHANNEL_ID}/messages/${id}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let res;
+    try { res = await fetchImpl(url, { method, headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
+    if (res.status === 429 && attempt === 0) {
+      let wait = 1;
+      try { wait = Number((await res.json())?.retry_after) || 1; } catch {}
+      await sleep(Math.min(5, Math.max(0, wait)) * 1000);
+      continue;
+    }
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) return { ok: false, status: res.status, error: String(data?.message || 'discord refused').slice(0, 120) };
+    return { ok: true, content: String(data?.content ?? '') };
+  }
+  return { ok: false, status: 429, error: 'rate limited' };
+}
+export const getBotMessage = (env, id, fetchImpl = fetch) => botMessageCall(env, id, 'GET', null, fetchImpl);
+export const editBotMessage = (env, id, patch, fetchImpl = fetch) => botMessageCall(env, id, 'PATCH', patch, fetchImpl);
+
 // One line to show the channel is wired up end to end; it records nothing, so it never takes a day's place.
 export async function postPing(env, fetchImpl = fetch) {
   if (!/^\d{17,20}$/.test(String(env.NUDGER_CHANNEL_ID || '')) || !env.DISCORD_BOT_TOKEN) return { status: 500, body: { ok: false, error: 'review channel not configured' } };

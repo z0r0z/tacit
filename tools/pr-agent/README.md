@@ -69,7 +69,8 @@ So it finds about one real bug in three, **and about nine in ten of its findings
 | draft PR and the report to Discord (a PR that could not be opened is reported as a suggestion, with the reason) | `deliver.mjs` |
 | the command line, and what a review is pointed at | `pr-agent.mjs` (`--task`, `--auto-touchup`, `--deliver none|pr|report|both`, `--dry-run`; `prepareTarget` for reviews) |
 | the CI job | `.github/workflows/pr-agent.yml` |
-| Discord: `/improve`, `/review`, "Prepare a PR", "Prepare a fix", `/pr-agent/report` | `worker/src/pr-agent.js` (+ routing in `index.js`, a button in `nudger.js`) |
+| the report's first line when its PR is merged or closed ("Merged", "Closed without merging") | `.github/workflows/pr-agent-state.yml` (run it by hand with the PR's number for one that was missed) |
+| Discord: `/improve`, `/review`, "Prepare a PR", "Prepare a fix", `/pr-agent/report`, `/pr-agent/pr-state` | `worker/src/pr-agent.js` (+ routing in `index.js`, a button in `nudger.js`) |
 | the model endpoint and the turn lease | `helpdesk/server.mjs` (`/agent/chat`), `helpdesk/lease.mjs` (kind `agent`) |
 | a node that holds the model | `helpdesk/node/run-agent.sh`, `helpdesk/node/worker.mjs` |
 
