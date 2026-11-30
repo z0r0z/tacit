@@ -1027,7 +1027,7 @@ const debounce = (f, ms = 250) => { let h; return (...a) => { clearTimeout(h); h
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // An edit disables its form's button at once, so a quick click never acts on what was typed before; the debounced
 // check enables it again for what is typed now.
-const onEdit = (inputs, go, check) => { const d = debounce(check); for (const i of inputs) i.oninput = (e) => { go.disabled = true; d(e); }; };
+const onEdit = (inputs, go, check) => { const d = debounce(check); for (const i of inputs) { i.oninput = (e) => { go.disabled = true; d(e); }; i.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing && !go.disabled) { e.preventDefault(); go.click(); } }; } };
 // An amount that cannot be read (1.2.3, or an ambiguous 1,500) marks its field instead of reading as nothing typed.
 // While typing, a thousands group still being entered is not marked yet; leaving the field marks it.
 for (const ev of ['input', 'change']) document.addEventListener(ev, ({ target: i }) => {
@@ -2842,11 +2842,25 @@ function v1Wrap(el, status) {
   const input = $('#w-amt'), go = $('#w-go'), rc = $('#w-rcpt');
   let bal = null, q = null, seq = 0;
   ethBalance().then((b) => { bal = b; const e = $('#w-bal'); if (e) e.textContent = b == null ? '—' : fmt(b, 18, 4); });
-  $('#w-max').onclick = () => { if (bal != null) { const gas = 2n * 10n ** 15n; const v = bal > gas ? ((bal - gas) / E10) * E10 : 0n; input.value = v ? plain(v, 18) : ''; input.dispatchEvent(new Event('input')); } };
+  // Max leaves room for the network fee and for the relay tip, which comes out of the same balance.
+  $('#w-max').onclick = async () => {
+    if (bal == null) return;
+    const gas = 2n * 10n ** 15n;
+    let v = bal > gas ? bal - gas : 0n;
+    if (v >= E10) {
+      try {
+        const r = await fetch(`${API}/confidential/quote?asset=cETH&amountWei=${(v / E10) * E10}`, { signal: within(8e3) });
+        const tip = r.ok ? BigInt((await r.json()).recommendedWrapTipWei || 0) : 0n;
+        v = v > tip ? v - tip : 0n;
+      } catch {}
+    }
+    v = (v / E10) * E10;
+    input.value = v ? plain(v, 18) : ''; input.dispatchEvent(new Event('input'));
+  };
   onEdit([input], go, async (e) => {
     const my = ++seq;
     const wei = parseUnits(input.value);
-    q = null; go.disabled = true; if (e?.isTrusted) say(status, '');
+    q = null; go.disabled = true; go.textContent = 'Make ETH private'; if (e?.isTrusted) say(status, '');
     if (tooFine(rc, input.value, wei, 8)) return;
     if (!wei) { rc.hidden = true; return; }
     if (wei % E10 !== 0n) { mount(rc, html``); warn(rc, 'Up to 8 decimals.'); return; }
@@ -2874,6 +2888,7 @@ function v1Wrap(el, status) {
   });
   go.onclick = () => busy(go, async (run) => {
     const x = q, via = payer();                                   // the quote and payer shown when pressed, whatever changes after
+      if (!over) go.textContent = `Make ${fmt(wei, 18, 6)} ETH private`;
     if (!x) return;
     // Its receipt: the deposit, then the relay's settle of the note.
     run.go({ label: `Wrap ${fmt(x.wei, 18, 6)} ETH into tETH`, status: () => $('#v1-status'), clear: () => { clearField(input); } });
@@ -2987,15 +3002,21 @@ function v1Send(el, status) {
     <div class="lbl"><span>Amount</span><button type="button" id="s-max">${heldLabel('eth', 8, 6, 'tETH')}</button></div>
     <div class="amt"><input id="s-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="tETH to send"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
     <div class="rcpt" id="s-rcpt" hidden></div>
+// What Max offers: the whole private balance when one note holds it, otherwise less the relay fee to combine notes first.
+async function maxSpend() {
+  const held = spendable('eth');
+  if (freeNotes(P.scan?.eth.notes).length <= 1) return held;
+  try { const fee = BigInt(await (await getUx()).quoteOpFee('cETH', 'transfer')); return held > fee ? held - fee : 0n; } catch { return held; }
+}
     <button class="btn" type="button" id="s-go" disabled>Send privately</button>
     <p class="note">The recipient claims it in their Tacit wallet; the claim's relay fee comes out of the payment. If nobody claims it within 90 days, you can take it back.</p>`);
   const to = $('#s-to'), amt = $('#s-amt'), go = $('#s-go'), rc = $('#s-rcpt');
   let who = null, seq = 0;
-  $('#s-max').onclick = () => { amt.value = held ? plain(held, 8) : ''; amt.dispatchEvent(new Event('input')); };
+  $('#s-max').onclick = async () => { const m = await maxSpend(); amt.value = m ? plain(m, 8) : ''; amt.dispatchEvent(new Event('input')); };
   const check = async (e) => {
     const my = ++seq;
     const units = parseUnits(amt.value, 8);
-    go.disabled = true; who = null; if (e?.isTrusted) say(status, '');
+    go.disabled = true; who = null; go.textContent = 'Send privately'; if (e?.isTrusted) say(status, '');
     const raw = to.value.trim();
     if (tooFine(rc, amt.value, units, 8)) return;
     if (!raw) { rc.hidden = true; return; }
@@ -3024,6 +3045,7 @@ function v1Send(el, status) {
   go.onclick = () => busy(go, async (run) => {
     const w = who, units = parseUnits(amt.value, 8), raw = to.value.trim();   // the recipient checked, whatever is typed after
     if (!w || !units) return;
+      if (!go.disabled) go.textContent = `Send ${fmt(units, 8, 6)} tETH privately`;
     run.go({ label: `Send ${fmt(units, 8, 6)} tETH privately to ${w.name || short(raw, 8)}`, status: () => $('#v1-status'), clear: () => { clearField(to); clearField(amt); } });
     try {
       await pinned(w, () => resolveToM(raw, null, true), to);
@@ -3065,11 +3087,11 @@ function v1Out(el, status) {
     try { const w = await devWalletOn(1); w.watchReceive().catch(() => {}); box = w.receiveBox; to.value = box; to.dispatchEvent(new Event('input')); }
     catch (e) { sayErr(status, e); }
   });
-  $('#o-max').onclick = () => { amt.value = held ? plain(held, 8) : ''; amt.dispatchEvent(new Event('input')); };
+  $('#o-max').onclick = async () => { const m = await maxSpend(); amt.value = m ? plain(m, 8) : ''; amt.dispatchEvent(new Event('input')); };
   const check = async (e) => {
     const my = ++seq;
     const units = parseUnits(amt.value, 8);
-    q = null; go.disabled = true; if (e?.isTrusted) say(status, '');
+    q = null; go.disabled = true; go.textContent = 'Withdraw ETH'; if (e?.isTrusted) say(status, '');
     if (tooFine(rc, amt.value, units, 8)) return;
     if (!units) { rc.hidden = true; return; }
     try {
@@ -3096,6 +3118,7 @@ function v1Out(el, status) {
   };
   onEdit([to, amt], go, check);
   go.onclick = () => busy(go, async (run) => {
+      if (!go.disabled) go.textContent = `Withdraw ${fmt(units, 8, 6)} ETH`;
     const x = q, raw = to.value.trim();                           // the quote shown when pressed, whatever is typed after
     if (!x) return;
     run.go({ label: `Withdraw ${fmt(x.units, 8, 6)} ETH to ${short(raw, 6)}`, status: () => $('#v1-status'), clear: () => { clearField(amt); } });
