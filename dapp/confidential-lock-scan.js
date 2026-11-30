@@ -29,10 +29,14 @@ export function makeConfidentialLockScan({ pool }) {
   const PAD_SLACK = 62;
   const bytesFit = (data, start, len) => Number.isSafeInteger(len) && len >= 0 && Number.isSafeInteger(start) && start >= 0 && start + len * 2 <= data.length + PAD_SLACK;
   const wordsFit = (data, off, count) => Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(off) && off >= 0 && (off + 32 + count * 32) * 2 <= data.length;
-  const readBytesIn = (data) => (byteOff) => {
+  // The bytes read in all are bounded by the bytes there are (`room`, with the slack of the last word's padding): an honest encoding has no two parts on the same bytes, so
+  // memos that all point at one payload are not each read in full.
+  const roomFor = (data) => ({ left: Math.floor(data.length / 2) + 31 });
+  const readBytesIn = (data, room = roomFor(data)) => (byteOff) => {
     const len = Number(u256At(data, byteOff));
     const start = (byteOff + 32) * 2;
     if (!bytesFit(data, start, len)) throw new Error('settle calldata: its bytes do not fit its input');
+    if ((room.left -= len) < 0) throw new Error('settle calldata: its parts overlap');
     return '0x' + data.slice(start, start + len * 2).padEnd(len * 2, '0');
   };
 
@@ -54,9 +58,9 @@ export function makeConfidentialLockScan({ pool }) {
     return { publicValues, proof, memos };
   }
 
-  function decodeSettleTuple(data, byteOff) {
+  function decodeSettleTuple(data, byteOff, room = null) {
     const local = data.slice(byteOff * 2);
-    const readBytes = readBytesIn(local);
+    const readBytes = readBytesIn(local, room || roomFor(local));
     const offPv = Number(u256At(local, 0));
     const offProof = Number(u256At(local, 32));
     const offMemos = Number(u256At(local, 64));
@@ -76,10 +80,10 @@ export function makeConfidentialLockScan({ pool }) {
     const arrOff = Number(u256At(data, headByteOff));
     const count = Number(u256At(data, arrOff));
     if (!wordsFit(data, arrOff, count)) throw new Error('settle calldata: its call count does not fit its input');
-    const out = [];
+    const out = [], room = roomFor(data);
     for (let i = 0; i < count; i++) {
       const elOff = Number(u256At(data, arrOff + 32 + i * 32));
-      out.push(decodeSettleTuple(data, arrOff + 32 + elOff));
+      out.push(decodeSettleTuple(data, arrOff + 32 + elOff, room));
     }
     return out;
   }

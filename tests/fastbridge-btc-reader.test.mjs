@@ -23,6 +23,27 @@ const read = (btc, n) => btc.outspend(tid(n), 0);          // a different path f
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
+test('a height that is not a whole number is no answer: a lying tip or block height cannot make a lock look confirmed', async () => {
+  const lock = tid(77), tx = (h) => ({ txid: lock, status: { confirmed: true, block_height: h, block_hash: 'ab'.repeat(32) }, vin: [], vout: [{ value: 1000, scriptpubkey: '0014' + '11'.repeat(20) }] });
+  const world = (tipBody, blockHeight) => (u) => {
+    if (u.pathname.endsWith('/blocks/tip/height')) return json(tipBody);
+    if (u.pathname.endsWith(`/tx/${lock}/status`)) return json({ confirmed: true, block_height: blockHeight });
+    if (u.pathname.endsWith(`/tx/${lock}`)) return json(tx(blockHeight));
+    if (u.pathname.includes('/outspend/')) return json({ spent: false });
+    return gone();
+  };
+  const ok = chainOf(['a.test'], world('120', 100)).btc;
+  assert.deepEqual(await ok.status(lock), { confirmations: 21, height: 100 }, 'honest numbers read as they always did');
+  for (const bad of ['', 'null', 'NaN', 'abc', '1e400', '-5', '12.5']) {
+    await assert.rejects(() => chainOf(['a.test'], world(bad, 100)).btc.status(lock), /the explorer gave no block height/, `a tip of "${bad}" is refused`);
+  }
+  for (const bad of [null, 'x', 1.5, -1, 1e300]) {
+    await assert.rejects(() => chainOf(['a.test'], world('120', bad)).btc.status(lock), /gave no block height/, `a block height of ${String(bad)} is refused`);
+  }
+  // the read two explorers must agree on takes the same care
+  await assert.rejects(() => chainOf(['a.test', 'b.test'], world('abc', 100), { agree: 2 }).btc.lockAgreed(lock, 0), /not yet seen alike|gave no block height/);
+});
+
 test('an explorer that rate limits is passed over for the next, and left alone on the reads after it', async () => {
   const { btc, seen } = chainOf(['limited.test', 'calm.test'], (u) => (u.hostname === 'limited.test' ? json('slow down', 429) : json({ spent: false })));
   await read(btc, 1);

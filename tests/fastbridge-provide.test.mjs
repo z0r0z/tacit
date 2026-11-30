@@ -41,7 +41,7 @@ function mount(over = {}) {
     root, keyS: key, refreshMs: over.refreshMs ?? 5000,
     open: async () => { state.opens++; return stub.session; }, hasOpen: over.hasOpen || (() => false),
     settings: { get: (p) => kept.get(p) || null, set: (p, v) => { kept.set(p, v); saved.push(v); } },
-    waiting: over.waiting || null, notify: over.notify, ask: over.ask, waitMs: over.waitMs ?? 60000, signIn: over.signIn || null,
+    waiting: over.waiting || null, market: over.market || null, notify: over.notify, ask: over.ask, waitMs: over.waitMs ?? 60000, signIn: over.signIn || null,
   });
   return { dom, doc, root, key, stub, ui, state, saved, $: (id) => doc.getElementById(id), load: async () => { key.open(); root.open = true; root.dispatchEvent(new dom.window.Event('toggle')); await until(() => !root.querySelector('#pv-go').hidden, 'the panel'); } };
 }
@@ -288,6 +288,34 @@ test('a waiting bridge that names the most its holder will pay is shown with it 
   assert.deepEqual(told, ['A bridge of 300 TAC is waiting for a provider you can be.'], 'not of the one whose price this fee does not meet');
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(told.length, 1, 'told once');
+});
+
+test('a new provider is told what the others keep, beside the fee it asks, and the line follows the fee it types', async () => {
+  const them = (bps, flat) => ({ id: 'p' + bps, name: 'P', terms: { feeBps: bps, flatFee: BigInt(flat) * TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC } });
+  const m = mount({ market: async () => [them(20, 1), them(150, 5)] });
+  await m.load();
+  await until(() => !m.$('pv-market').hidden, 'the market line');
+  // at 100 TAC: 0.2% + 1 = 1.20 TAC, 1.5% + 5 = 6.50 TAC; this key at the default 0.30% + 0.1 TAC = 0.40 TAC
+  assert.match(m.$('pv-market').textContent, /At 100 TAC, the 2 other providers keep 1\.20% to 6\.50%; you would keep 0\.40% \(less than any of them\)\. A bridge goes to the provider that keeps the least of its amount\./);
+  m.$('pv-fee').value = '2'; m.$('pv-fee').dispatchEvent(new m.dom.window.Event('input'));
+  assert.match(m.$('pv-market').textContent, /you would keep 2\.10% \(more than the least\)/, 'it follows what is typed');
+  m.$('pv-fee').value = '0.1'; m.$('pv-fee').dispatchEvent(new m.dom.window.Event('input'));
+  assert.match(m.$('pv-market').textContent, /you would keep 0\.20% \(less than any of them\)/);
+  // the same as the cheapest says so
+  m.$('pv-fee').value = '0.1'; 
+  const one = mount({ market: async () => [{ id: 'q', name: 'Q', terms: { feeBps: 10, flatFee: 10_000_000n, minAmount: 10n * TAC, maxAmount: 1000n * TAC } }] });
+  await one.load(); await until(() => !one.$('pv-market').hidden, 'one other');
+  assert.match(one.$('pv-market').textContent, /At 100 TAC, the other provider keeps 0\.20%; you would keep 0\.40% \(more than the least\)/);
+  // this key's own listing is not "another provider"; with no one else, it says a bridge goes to it
+  const alone = mount({ market: async () => [{ id: '03' + 'cd'.repeat(32), name: 'Me', terms: { feeBps: 30, flatFee: 0n, minAmount: 10n * TAC, maxAmount: 1000n * TAC } }] });
+  await alone.load(); await until(() => !alone.$('pv-market').hidden, 'alone');
+  assert.match(alone.$('pv-market').textContent, /No other provider is online right now, so a bridge that fits your size goes to you\./);
+  // a market that cannot be read leaves the line out and the panel as it was; so does a panel with no market to ask
+  const down = mount({ market: async () => { throw new Error('boards down'); } });
+  await down.load(); assert.equal(down.$('pv-market').hidden, true); assert.equal(down.$('pv-go').hidden, false);
+  const none = mount(); await none.load(); assert.equal(none.$('pv-market').hidden, true);
+  // providing: the line is for choosing a fee, so it goes while the panel is running
+  m.$('pv-go').click(); await until(() => m.stub.st.accepting, 'providing'); await until(() => m.$('pv-market').hidden, 'the line goes');
 });
 
 test('the key\'s pairing link is offered with what it can provide, and Start providing asks leave to tell it of waiting bridges', async () => {

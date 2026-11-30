@@ -299,7 +299,7 @@ export function makeEthereumLocker(ctx) {
         if (!checked(rec)) return unchecked(rec);
         const st = await btc.status(rec.lockTxid);
         const need = policy.minConfsFor(confValue(rec));
-        if (st.confirmations < need) {
+        if (!(st.confirmations >= need)) {
           // (an early record waits `earlyConfirmWaitSecs` when the side sets it: a provider does not hold its payout for a lock that never confirms longer than it
           // holds a reservation for one)
           const waitMax = rec.early && policy.earlyConfirmWaitSecs != null ? policy.earlyConfirmWaitSecs : (policy.maxConfirmWaitSecs ?? 43200);
@@ -323,7 +323,7 @@ export function makeEthereumLocker(ctx) {
           if (a.spent) return save(rec, { phase: 'aborted', why: 'the lock output was spent before it could be answered' });
           if (a.value !== rec.lockValue || (rec.lockSpk && strip(a.scriptpubkey) !== strip(rec.lockSpk))) return save(rec, { phase: 'aborted', why: 'the explorers do not show the lock this offer named' });
           // (explorers that have not all seen the new block yet are a few seconds behind: asked again in `agreeLagSecs`, not after the whole wait)
-          if (a.confirmations < need) return save(rec, { agreeAt: ctx.now() - Math.max(0, (policy.agreeEverySecs ?? 45) - (policy.agreeLagSecs ?? 15)) });
+          if (!(a.confirmations >= need)) return save(rec, { agreeAt: ctx.now() - Math.max(0, (policy.agreeEverySecs ?? 45) - (policy.agreeLagSecs ?? 15)) });
           // ETH is locked only against a lock two explorers show alike: one that answers alone is waited on until a second does (or the swap's wait for
           // its confirmations runs out, before anything is locked), never taken on its word.
           if (a.thin) {

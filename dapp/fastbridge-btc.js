@@ -91,11 +91,14 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     if (tx && tx.status && tx.status.confirmed) { txs.set(txid, tx); if (txs.size > 400) txs.delete(txs.keys().next().value); }
     return tx;
   }
-  const tip = async () => Number(await req('/blocks/tip/height'));
+  // a height is a whole number of blocks: an answer that is not one is no answer (a count read from it would be NaN, which no comparison against a confirmation count refuses)
+  const height = (v, what) => { const h = Number(v); if (v == null || v === '' || !Number.isSafeInteger(h) || h < 0) throw new Error(`the explorer gave no ${what}`); return h; };
+  const tip = async () => height(await req('/blocks/tip/height'), 'block height');
   async function status(txid) {
     const st = await orNull(async () => JSON.parse(await req(`/tx/${need(txid)}/status`, undefined, true)));
     if (!st || !st.confirmed) return { confirmations: 0, height: 0 };
-    return { confirmations: (await tip()) - st.block_height + 1, height: st.block_height };
+    const at = height(st.block_height, 'block height for the transaction');
+    return { confirmations: (await tip()) - at + 1, height: at };
   }
   const blockTimes = new Map();
   async function blockTime(height) {
@@ -192,7 +195,8 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
       if (!tx || tx.txid !== txid || !tx.status || !tx.status.confirmed) return { deny: true };
       const out = (tx.vout || [])[vout];
       if (!out) return { deny: true };
-      const tipH = Number(await get('/blocks/tip/height'));
+      const tipH = height(await get('/blocks/tip/height'), 'block height');
+      height(tx.status.block_height, 'block height for the transaction');
       const sp = JSON.parse(await get(`/tx/${txid}/outspend/${Number(vout) >>> 0}`));
       const spent = !!(sp && sp.spent);
       return {

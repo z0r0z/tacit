@@ -118,7 +118,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   const quoter = makeQuoter({ store: quoteStore, now, macKey: hmac(sha256, seedBytes, te.encode('tacit-fastbridge-quote-mac-v1')), params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats } });
   // `perClient`: the reservations with no lock named yet that one client address holds at once (`perBoard` for the requests that come through a board,
   // which name no address); a new one past that lets go of the client's oldest, so a user who asks again is answered and one address holds a few at most
-  const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, ...(config.reserve || {}) };
+  const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, perClientLocks: 4, unseenSecs: 600, holdReads: 12, ...(config.reserve || {}) };
   let holdSeq = 0;
   const refreshSecs = config.inventory?.refreshSecs ?? 60;
   const reservations = new Map();
@@ -230,8 +230,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
     const i = await readInventory();
     if (i.held == null) return true;
     let unbacked = 0n;
-    // (a hold for a lock of sats that has not confirmed is not yet backed by it: such a lock can still be replaced by a payment elsewhere)
-    for (const r of reservations.values()) if ((!r.txid || (sats && !lockTimes.has(r.txid))) && r.until > now()) unbacked += r.amount;
+    // (a hold for a lock that has not confirmed is not yet backed by it, of sats or of a note: such a lock can still be replaced by a payment elsewhere)
+    for (const r of reservations.values()) if ((!r.txid || !lockTimes.has(r.txid)) && r.until > now()) unbacked += r.amount;
     return unbacked === 0n || unbacked + payout <= (i.held * BigInt(Math.round(hold.maxUnbackedShare * 100))) / 100n;
   }
   async function availableAmount() {
@@ -271,20 +271,34 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   }
 
   const lockTimes = new Map();
+  // a client address holds only so many payouts for locks that have not confirmed (the board's requests share one address, and are bounded as they were)
+  const tooManyLocks = 'this address holds as many unconfirmed locks as it may just now';
+  const overLocks = (who) => !!who && who.startsWith('ip:') && hold.perClientLocks > 0 && [...reservations.values()].filter((o) => o.who === who && o.txid && o.until > now() && !lockTimes.has(o.txid)).length >= hold.perClientLocks;
   async function dropDeadHolds() {
     const maxAge = config.policy.holdAgeSecs ?? config.policy.maxOfferAgeSecs ?? 3600;
-    const gone = [];
-    for (const [id, r] of reservations) {
-      if (!r.txid || !btc.status || !btc.blockTime) continue;
+    const gone = [], vanished = [];
+    // the holds with a transaction, the one looked at least recently first, and no more than `holdReads` of them looked at each time (each is a read from the explorers)
+    const named = [...reservations].filter(([, r]) => r.txid && btc.status && btc.blockTime).sort((a, b) => (a[1].checkedAt || 0) - (b[1].checkedAt || 0));
+    let reads = 0;
+    for (const [id, r] of named) {
       let at = lockTimes.get(r.txid);
       if (at == null) {
-        try { const st = await btc.status(r.txid); if (st.confirmations > 0) { at = await btc.blockTime(st.height); lockTimes.set(r.txid, at); } } catch { continue; }
+        if (reads >= hold.holdReads) continue;
+        reads++; r.checkedAt = now();
+        try {
+          const st = await btc.status(r.txid);
+          if (st.confirmations > 0) { at = await btc.blockTime(st.height); lockTimes.set(r.txid, at); }
+          // a transaction no explorer shows ten minutes after it was named is not a lock that will confirm (it was replaced or never was): its hold is let go,
+          // and an offer for a lock that does arrive is held for at that moment
+          else if (now() - (r.extendedAt ?? r.until - hold.extendSecs) > hold.unseenSecs && btc.fetchTx && !(await btc.fetchTx(r.txid).catch(() => 'unread'))) { vanished.push(id); continue; }
+        } catch { continue; }
       }
       if (at != null && now() - at > maxAge) gone.push(id);
     }
-    for (const id of gone) { reservations.delete(id); await keep(id); }
+    for (const id of [...gone, ...vanished]) { reservations.delete(id); await keep(id); }
     if (gone.length) { stale(); log({ level: 'info', msg: 'holds for locks too old to answer were let go', count: gone.length }); }
-    return gone.length;
+    if (vanished.length) { stale(); log({ level: 'info', msg: 'holds for locks no explorer shows were let go', count: vanished.length }); }
+    return gone.length + vanished.length;
   }
   const held = async () => (await promised()).sum;
   const free = async () => { const i = await readInventory(), p = await promised(); return i.held == null ? null : i.held > p.sum ? i.held - p.sum : 0n; };
@@ -528,8 +542,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           }
           // a hold of up to two hours is for a lock, so the transaction must pay the quoted amount to the lock of this quote: the Taproot output its terms make
           // (`lock`: the adaptor point and the refund key, with this side's claim key and the quote's timelock); any other output would hold the payout for nothing.
-          // A lock that stands for a hold that is gone is checked so for a note too (its value is the note's, so only its script)
-          if (sats || !r) {
+          // The same for a note (its value is the note's, so only its script), with a hold or without one: a hold of up to two hours is for a lock of this quote.
+          {
             let spk = null;
             try { spk = lockSpkOf(body.lock, q); } catch { spk = null; }
             if (!spk) return no('that transaction does not pay the quoted amount to a Taproot lock: the extension names no lock');
@@ -540,15 +554,18 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           if (!r) {
             // the lock is seen in time whatever comes of the hold (a late offer is weighed by this), and holds the payout as a reservation would while there is room
             await keep(body.quoteId, { seenTxid: body.txid, seenAt: q.seenTxid === body.txid ? q.seenAt : now() });
+            const whoLock = client ? `ip:${client}` : 'lock';
+            if (overLocks(whoLock)) return no(tooManyLocks, true);
             try { await capacity(BigInt(q.evmAmount)); if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake(); } catch (e) { if (e.status) return no(e.message, !!e.retry); throw e; }
             const until = now() + hold.extendSecs;
-            reservations.set(body.quoteId, { amount: BigInt(q.evmAmount), until, txid: body.txid, who: 'lock', seq: ++holdSeq });
+            reservations.set(body.quoteId, { amount: BigInt(q.evmAmount), until, txid: body.txid, who: whoLock, seq: ++holdSeq, extendedAt: now() });
             stale();
             await keep(body.quoteId, { seenTxid: body.txid, seenAt: q.seenTxid === body.txid ? q.seenAt : now() });
             takeEarly(body, q);
             return reply({ ok: true, until });
           }
-          r.txid = body.txid; r.until = Math.max(r.until, now() + hold.extendSecs);
+          if (overLocks(r.who)) return no(tooManyLocks, true);
+          r.txid = body.txid; r.extendedAt = now(); r.until = Math.max(r.until, now() + hold.extendSecs);
           // when the lock was first seen: a late offer for it is weighed by this (quotes.get)
           await keep(body.quoteId, { seenTxid: body.txid, seenAt: now() });
           takeEarly(body, q);

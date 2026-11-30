@@ -12,11 +12,12 @@
 //   waiting()   -> { count, total, items }: the bridges waiting on the boards for a provider (fast/want.js), shown to anyone who could provide
 //   notify(t)   a notice for a new waiting bridge this key could take (the page shows it while the tab is hidden); ask() asks leave for it
 //   linkOf(id)  the address of the page that pairs a bridger with this key's provider
+//   market()    -> the providers online ({ id, terms }, as fast/discover.js lists them): the panel says what they keep, beside the fee it asks for
 //   signIn()    opens the key (the page's wallet sheet): given, the panel is shown before a key too, so anyone who comes by finds that they can provide
 //   -> { busy() }   whether closing the page now would leave a swap untended
 
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId } from './fmt.js';
-import { meetsPrice } from '../fastbridge-price.js';
+import { meetsPrice, feeOf } from '../fastbridge-price.js';
 
 const bpsText = (bps) => `${(bps / 100).toFixed(2)}%`;
 const MIN_AMOUNT = 10n * ONE;
@@ -26,9 +27,9 @@ const percent = (text) => { const t = String(text).trim().replace('%', ''); if (
 const every = 5000;
 const SCAN = 'https://mempool.space/tx/';
 
-export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_000n }, root, keyS, open, hasOpen = () => false, settings = { get: () => null, set: () => {} }, waiting = null, notify = () => {}, ask = async () => {}, signIn = null, linkOf = (id) => `https://tacit.finance/fast/#with=${id}`, waitMs = 60000, retryMs = 15000, refreshMs = every }) {
+export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_000n }, root, keyS, open, hasOpen = () => false, settings = { get: () => null, set: () => {} }, waiting = null, market = null, notify = () => {}, ask = async () => {}, signIn = null, linkOf = (id) => `https://tacit.finance/fast/#with=${id}`, waitMs = 60000, retryMs = 15000, refreshMs = every }) {
   const doc = root.ownerDocument;
-  const S = { sess: null, pub: null, inv: null, st: null, loading: false, busy: false, invAt: 0, note: '', bad: false, timer: 0, opened: false, wait: null, seen: null };
+  const S = { sess: null, pub: null, inv: null, st: null, loading: false, busy: false, invAt: 0, note: '', bad: false, timer: 0, opened: false, wait: null, seen: null, market: null };
 
   root.hidden = true;
   root.innerHTML = `
@@ -42,6 +43,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
         <label class="pv-f"><span>Most per bridge, TAC</span><input id="pv-most" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Most TAC per bridge"></label>
         <label class="pv-chk"><input id="pv-any" type="checkbox" checked><span>Take TAC that came out of the shielded pool<small>It cannot be bridged home afterwards, only traded on Bitcoin.</small></span></label>
       </div>
+      <p class="note" id="pv-market" hidden></p>
       <div class="rows" id="pv-run" hidden></div>
       <button class="btn" id="pv-go" type="button" hidden>Start providing</button>
       <p class="status" id="pv-st" role="status" aria-live="polite"></p>
@@ -79,6 +81,19 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
     const kept = S.pub ? settings.get(S.pub) : null, most = kept && kept.maxAmount != null ? BigInt(kept.maxAmount) : free;
     return w.items.filter((i) => i.amount >= base.minAmount && i.amount <= free && i.amount <= most && (!priced || meetsPrice(terms, i)));
   };
+  // What the others keep, next to the fee this key asks: a bridge goes to the provider that keeps the least of its amount, so a new provider has to know the price
+  // it competes at. Said at one round size (100 TAC, or the least a bridge takes when that is more), as a share of the amount, with the flat part in it.
+  function marketHint() {
+    if (!market || !S.market) return '';
+    const others = S.market.filter((p) => p.id !== S.pub && p.terms);
+    if (!others.length) return 'No other provider is online right now, so a bridge that fits your size goes to you.';
+    const size = base.minAmount > 100n * ONE ? base.minAmount : 100n * ONE;
+    const fees = others.map((p) => feeOf(p.terms, size)), lo = fees.reduce((a, b) => (b < a ? b : a)), hi = fees.reduce((a, b) => (b > a ? b : a));
+    const pc = (f) => `${(Number((f * 10000n) / size) / 100).toFixed(2)}%`;
+    const mine = feeOf({ feeBps: feeNow(), flatFee: base.flatFee }, size);
+    const them = `${others.length === 1 ? 'the other provider keeps' : `the ${others.length} other providers keep`} ${pc(lo)}${hi > lo ? ` to ${pc(hi)}` : ''}`;
+    return `At ${fmtTac(size)} TAC, ${them}; you would keep ${pc(mine)} (${mine < lo ? 'less than any of them' : mine === lo ? 'the same as the least' : 'more than the least'}). A bridge goes to the provider that keeps the least of its amount.`;
+  }
   // too little private TAC for the smallest bridge, and not providing (a provider that is on can always stop)
   const short = () => !!(S.inv && S.inv.pool < MIN_AMOUNT && !accepting());
   // providing with less free than the smallest bridge: the bridges that come go past it until more is private
@@ -105,6 +120,8 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       <p class="empty">You have under ${esc(fmtTac(MIN_AMOUNT))} private TAC free, so new bridges go to other providers. <a href="/#card=shield:wtac:defi">Add TAC ↗</a></p>` : ''}${inv.claimPub ? `
       <div class="kv"><span>Your link</span><b><button class="linkbtn" type="button" id="pv-link" data-link="${esc(linkOf(pairId(inv.claimPub)))}">copy</button></b></div>` : ''}` : '';
     $('pv-set').hidden = !inv || accepting();
+    const mk = $('pv-market'), hint = inv && !accepting() ? marketHint() : '';
+    mk.hidden = !hint; if (mk.textContent !== hint) mk.textContent = hint;
     const run = $('pv-run');
     run.hidden = !st || !(st.running || st.lastTake);
     if (st) {
@@ -165,6 +182,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       if (!keyS.unlocked || keyS.key.pubHex !== pub) return;
       S.sess = sess; S.pub = pub;
       S.inv = await sess.inventory(); S.invAt = Date.now();
+      if (market) { try { S.market = await market(); } catch { /* the hint is left out */ } }
       const kept = settings.get(pub) || {};
       $('pv-fee').value = ((kept.feeBps ?? 30) / 100).toFixed(2);
       $('pv-any').checked = kept.anyTac !== false;
@@ -194,7 +212,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
     S.timer = setInterval(async () => {
       try {
         const was = S.st; S.st = await S.sess.status();
-        if (!was || S.st.open !== was.open || S.st.done !== was.done || Date.now() - S.invAt > invEvery) { S.inv = await S.sess.inventory().catch(() => S.inv); S.invAt = Date.now(); }
+        if (!was || S.st.open !== was.open || S.st.done !== was.done || Date.now() - S.invAt > invEvery) { S.inv = await S.sess.inventory().catch(() => S.inv); S.invAt = Date.now(); if (market) S.market = await market().catch(() => S.market); }
         paint();
       } catch { /* the next look */ }
     }, refreshMs);
@@ -226,6 +244,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); }
     } finally { S.busy = false; paint(); }
   }
+  $('pv-fee').addEventListener('input', () => paint());
   $('pv-go').addEventListener('click', async () => {
     // before a key, the button opens one; the panel reads it once it is open (keyS.onChange below)
     if (!keyS.unlocked) { if (signIn) { try { await signIn(); } catch (e) { if (!e?.unlockCancelled) note(String((e && e.message) || e).slice(0, 160), true); } } return; }
