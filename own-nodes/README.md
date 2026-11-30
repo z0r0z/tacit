@@ -74,10 +74,11 @@ The gateway serves esplora's paths from these two (`btc-index.mjs`). Every path 
 | `/address/<a>/txs`, `/txs/chain[/<last>]`, `/txs/mempool` (and `/scripthash/…`) | electrs history + bitcoind | 50 mempool + 25 confirmed, newest first; pages of 25 |
 | `/address/<a>`, `/scripthash/<h>` (stats) | electrs history + bitcoind | computed from the history; **501** above 300 transactions |
 | `/block/<hash>`, `/header`, `/status`, `/raw`, `/txids`, `/txid/<i>`, `/blocks[/<h>]` | bitcoind | |
+| `/block/<hash>/txs[/<i>]` | bitcoind (ids from one getblock, transactions batched) | 25 full transactions from a multiple of 25, as an explorer's indexer walks a block (cost 5) |
 | `/fee-estimates`, `/v1/fees/recommended` | bitcoind `estimatesmartfee`, `getmempoolinfo` | the second in mempool.space's shape (whole sat/vB, never under 1) |
 | `/mempool`, `/mempool/txids` | bitcoind + electrs fee histogram | |
 | `POST /tx` | bitcoind `sendrawtransaction` | only with `ALLOW_BROADCAST=1` |
-| `/mempool/recent`, `/block/<hash>/txs[/<i>]`, addresses with >10,000 txs (electrs' lookup limit) | — | **501**. Cheapest fallback: none needed, the pages keep mempool.space / blockstream.info after us in their lists. mempool.space's own `/v1/blocks` (fee-floor.js) is not esplora and stays on mempool.space |
+| `/mempool/recent`, addresses with >10,000 txs (electrs' lookup limit) | — | **501**. Cheapest fallback: none needed, the pages keep mempool.space / blockstream.info after us in their lists. mempool.space's own `/v1/blocks` (fee-floor.js) is not esplora and stays on mempool.space |
 
 **Total ≈ 1.6 TB today, ≈ 2 TB in a year**, on 3.84 TB of NVMe.
 

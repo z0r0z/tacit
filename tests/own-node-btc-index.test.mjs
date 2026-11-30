@@ -190,11 +190,26 @@ test('blocks, tip, fees in esplora\'s and mempool.space\'s shapes; the mempool s
   } finally { stop(); }
 });
 
+test('a block\'s transactions come in esplora\'s pages: 25 from a multiple of 25, a start off the grid is 400, past the end is 404, an unknown block is 404', async () => {
+  const { base, stop } = await start();
+  try {
+    const first = await get(`${base}/block/${bh(150)}/txs`);
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.json.map((t) => t.txid), [id(1), id(2)]);
+    assert.equal(first.json[0].status.confirmed, true, 'each transaction carries its confirmation');
+    assert.ok(Array.isArray(first.json[0].vin) && first.json[0].vin[0].prevout, 'inputs come with their prevout, as esplora gives them');
+    assert.deepEqual((await get(`${base}/block/${bh(150)}/txs/0`)).json.map((t) => t.txid), [id(1), id(2)]);
+    assert.equal((await get(`${base}/block/${bh(150)}/txs/25`)).status, 404);
+    assert.equal((await get(`${base}/block/${bh(150)}/txs/7`)).status, 400);
+    assert.equal((await get(`${base}/block/${bh(9999)}/txs`)).status, 404);
+  } finally { stop(); }
+});
+
 test('what this node cannot serve is 501; what is not an esplora read is 404; only read RPCs reach bitcoind', async () => {
   const { base, stop } = await start();
   try {
     bd.calls.length = 0;
-    for (const p of ['/mempool/recent', `/block/${bh(150)}/txs`, `/scripthash/${'f'.repeat(64)}/txs`]) assert.equal((await get(base + p)).status, 501, p);
+    for (const p of ['/mempool/recent', `/scripthash/${'f'.repeat(64)}/txs`]) assert.equal((await get(base + p)).status, 501, p);
     assert.equal((await get(base + '/admin')).status, 404);
     await get(`${base}/address/${ADDR}`); await get(`${base}/tx/${id(30)}/outspends`);
     const ok = new Set(['getblockchaininfo', 'getblockcount', 'getbestblockhash', 'getblockhash', 'getblockheader', 'getblock', 'getrawtransaction', 'gettxout', 'getmempoolentry', 'estimatesmartfee', 'getmempoolinfo', 'getrawmempool']);

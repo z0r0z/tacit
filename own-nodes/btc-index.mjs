@@ -122,7 +122,7 @@ const notHere = (why) => new Answer(501, { error: `not provided by this node: ${
 export function costOf(path) {
   if (/^\/(address|scripthash)\/[^/]+$/.test(path)) return 10;
   if (/^\/(address|scripthash)\/[^/]+\/txs/.test(path)) return 5;
-  if (/\/outspends$|^\/mempool\/txids$|^\/blocks/.test(path)) return 5;
+  if (/\/outspends$|^\/mempool\/txids$|^\/blocks|^\/block\/[0-9a-f]{64}\/txs/.test(path)) return 5;
   if (/\/utxo$|\/raw$|^\/fee-estimates$|^\/v1\/fees|^\/mempool$/.test(path)) return 3;
   return 1;
 }
@@ -169,6 +169,15 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
       }
     }
     return out;
+  };
+
+  // the ids of the block being walked: a few at a time, so the pages of one block cost one getblock
+  const idsOfBlock = new Map();
+  const blockTxids = async (hash) => {
+    if (idsOfBlock.has(hash)) return idsOfBlock.get(hash);
+    const b = await tryRpc('getblock', [hash, 1]);
+    if (b.confirmations >= 6) { idsOfBlock.set(hash, b.tx); if (idsOfBlock.size > 8) idsOfBlock.delete(idsOfBlock.keys().next().value); }
+    return b.tx;
   };
 
   const scriptOf = (kind, id) => {
@@ -268,6 +277,15 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/status$/))) { const h = await tryRpc('getblockheader', [m[1], true]); return json({ in_best_chain: h.confirmations >= 0, height: h.height, next_best: h.nextblockhash ?? null }); }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/raw$/))) return { status: 200, type: 'application/octet-stream', body: Buffer.from(await tryRpc('getblock', [m[1], 0]), 'hex') };
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txids$/))) return json((await tryRpc('getblock', [m[1], 1])).tx);
+    // esplora's block page: 25 full transactions from a multiple of 25 (what an indexer walks a block with); the ids come from one getblock, the
+    // transactions from batched getrawtransaction, so a 3,000-transaction block is 120 small reads, not 120 parses of the whole block
+    if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txs(?:\/(\d+))?$/))) {
+      const start = m[2] === undefined ? 0 : Number(m[2]);
+      if (start % 25) throw new Answer(400, 'start index must be a multiple of 25');
+      const ids = await blockTxids(m[1]);
+      if (start >= ids.length) throw notFound('Block not found');
+      return json(await txsJson(ids.slice(start, start + 25)));
+    }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txid\/(\d+)$/))) { const t = (await tryRpc('getblock', [m[1], 1])).tx[Number(m[2])]; if (!t) throw notFound('Transaction index out of range'); return text(t); }
     if ((m = path.match(/^\/blocks(?:\/(\d+))?$/))) {
       const top = m[1] !== undefined ? Math.min(Number(m[1]), await rpc('getblockcount')) : await rpc('getblockcount');
