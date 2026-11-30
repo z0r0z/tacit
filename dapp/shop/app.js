@@ -4,9 +4,9 @@ import { $, rpc } from '/trade/util.js?cb=9c8b4133';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
-import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
+import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
-  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=0182afe8';
+  forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=d9aa7462';
 import { mountCards } from '/shop/cards-app.js?cb=2bdab8cc';
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
@@ -16,7 +16,7 @@ import { mountCards } from '/shop/cards-app.js?cb=2bdab8cc';
 // Where TAC is bought: the front page's swap, with ETH to TAC already chosen (its own "Buy TAC" button opens the same one).
 const BUY_TAC_URL = '/?from=ETH&to=TAC';
 const BUY_TAC = `<a href="${BUY_TAC_URL}">Buy TAC</a>`;
-const S = { shelf: [], logs: [], loaded: false, failed: false, bal: null, busy: null, note: '', bad: false, noteAt: null, to: '', done: null, tacUsd: null, tacEth: null, ethUsd: null, zeros: null, q: '' };
+const S = { shelf: [], logs: [], loaded: false, failed: false, stale: false, bal: null, busy: null, note: '', bad: false, noteAt: null, to: '', done: null, tacUsd: null, tacEth: null, ethUsd: null, zeros: null, q: '' };
 // the section at the bottom: the addresses this wallet holds, and what to put at the one chosen (a contract that passes ETH on, or the bytecode someone pastes)
 const U = { tokens: [], sel: '', otherId: '', kind: 'forward', to: '', init: '', busy: false, note: '', bad: false, result: null };
 const hex = (n) => '0x' + n.toString(16);
@@ -51,15 +51,40 @@ async function logsBetween(from, to) {
 }
 // the logs up to a few blocks under the head are kept, so a refresh reads only the blocks after them
 const SETTLE = 12, kept = { to: FROM_BLOCK - 1, logs: [] };
+// The shelf is not read from the shop's first block each visit: the site's snapshot and this browser's own copy (the newer of the two) stand for everything up to their block, and
+// only the blocks after it are asked for. The list is drawn from them at once, then again once the newest blocks are read. A snapshot that is behind shows an old price for a
+// moment; a buy asks the shop itself before it sends anything.
+const CACHE_KEY = 'tacit-shop-shelf-v1';
+let seeded = false;
+async function seedShelf() {
+  if (seeded) return;
+  seeded = true;
+  const found = [];
+  try { const c = validSnapshot(JSON.parse(localStorage.getItem(CACHE_KEY))); if (c) found.push(c); } catch { /* no copy here, or storage is shut: the site's copy and the chain remain */ }
+  try {
+    const r = await fetch(SNAPSHOT_URL, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
+    if (r.ok) { const s = validSnapshot(await r.json()); if (s) found.push(s); }
+  } catch { /* the site's copy is a shortcut: without it the chain is read from the shop's first block, as before */ }
+  const best = found.sort((a, b) => b.to - a.to)[0];
+  if (best && best.to > kept.to) {
+    kept.to = best.to; kept.logs = logsFromSnapshot(best);
+    S.logs = kept.logs; S.shelf = sortShelf(foldShelf(S.logs)); S.loaded = true; S.failed = false;
+    render();
+  }
+}
 async function readShelf() {
   try {
+    await seedShelf();
     const head = Number(BigInt(await rpc('eth_blockNumber', []))), settled = head - SETTLE, at = (l) => Number(BigInt(l.blockNumber));
     const fresh = kept.to < head ? await logsBetween(kept.to + 1, head) : [];
-    if (settled > kept.to) { kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled; }
+    if (settled > kept.to) {
+      kept.logs.push(...fresh.filter((l) => at(l) <= settled)); kept.to = settled;
+      try { localStorage.setItem(CACHE_KEY, JSON.stringify(shelfSnapshot(kept.logs, kept.to))); } catch { /* a full or shut store only costs the next visit a longer read */ }
+    }
     S.logs = [...kept.logs, ...fresh.filter((l) => at(l) > kept.to)];
     S.shelf = sortShelf(foldShelf(S.logs));
-    S.loaded = true; S.failed = false;
-  } catch { S.failed = true; }
+    S.loaded = true; S.failed = false; S.stale = false;
+  } catch { S.stale = S.loaded; S.failed = !S.loaded; }       // a list already drawn from a snapshot stays, with a note that it may be behind: only a page with nothing to show says it failed
   render();
   if (W.account) readTokens();
 }
@@ -358,6 +383,7 @@ function render() {
   const anchored = !!S.noteAt && shown.some((x) => x.id === S.noteAt);
   let out = `<p class="eyebrow"><span>For sale${S.loaded ? ` · ${shown.length}${shown.length === S.shelf.length ? '' : ` of ${S.shelf.length}`}` : ''}</span><span class="who num">${W.account && S.bal !== null ? `${TAC_MARK}${esc(tacText(S.bal))} TAC` : ''}</span></p>`;
   out += `<p class="note need">Need TAC? <a href="${BUY_TAC_URL}">Buy it</a>.</p>`;     // at the top: a shelf of sixty rows would bury it
+  if (S.stale && S.loaded) out += `<p class="empty" id="stale">The newest changes could not be read, so this list may be a little behind. <button class="linkbtn" type="button" id="again">Try again</button></p>`;
   if (S.failed && !S.loaded) out += `<p class="empty">The list could not be read. <button class="linkbtn" type="button" id="again">Try again</button></p>`;
   else if (!S.loaded) out += `<p class="empty">Reading the shop.</p>`;
   else if (!S.shelf.length) out += `<p class="empty">Nothing for sale right now.</p>`;
