@@ -26,7 +26,7 @@ const pending = (e) => !!e?.open || /settle timed out|status polling for job|pro
 const IN_USE_MS = 20 * 60e3;
 const mayGoThrough = (words, cause) => Object.assign(new Error(`${words} Your swap may still go through: check your private balance in a few minutes before swapping again.`), { pending: true, cause });
 const twoDigits = (v) => { if (v <= 0n) return 0n; const d = BigInt(String(v).length); if (d <= 2n) return v; const m = 10n ** (d - 2n); return ((v + m - 1n) / m) * m; };
-const kept = (msg, cause) => Object.assign(new Error(msg), { kept: true, cause });
+const kept = (msg, cause, extra = null) => Object.assign(new Error(msg), { kept: true, cause, ...extra });
 // Why a swap stopped when its price moved: past the least the holder takes, or because the pool kept moving under every build of it (confidential-pool-ux.js route, submitWrapSwap).
 const movedWords = (e) => (e?.poolMoving ? 'the pool kept moving while it was proved.' : 'the price moved past what was quoted.');
 const ZERO = '0x0000000000000000000000000000000000000000', ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4', E10 = 10n ** 10n;
@@ -447,6 +447,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     return null;
   }
 
+  // `label` is the Activity row's name: a function of what the exit pays (in wei) names the payout by its own amount, once the fee is known
   async function exitNote({ note, out, label, say }) {
     const t = await getUx(), eth = !out.token;
     let minFee = BigInt(out.minFee);
@@ -465,7 +466,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       const built = t.buildUnwrap({ note, walletPriv: key.priv(), recipient: to, feeOpts: { minFee } });
       if (BigInt(built.op.fee) !== fee || lc(built.op.recipient) !== to) throw new Error('The exit did not come out as priced, so nothing was sent.');
       say(eth ? 'exit' : 'exitswap');
-      const waitOpts = { ...run().wait(label, 15 * 60e3), intervalMs: 4000, viaRelay: true };
+      const waitOpts = { ...run().wait(typeof label === 'function' ? label(wei) : label, 15 * 60e3), intervalMs: 4000, viaRelay: true };
       let st, jobId = null;
       try {
         const sub = await t.relay.submitOp({ type: 'unwrap', op: built.op, memos: [], ...(recipe ? { exit: recipe } : {}) }, waitOpts);
@@ -496,19 +497,22 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (SELF) throw notNow();
     if (!plan.path?.length) {
       const note = await exactNote({ asset: plan.eth, units: plan.units, ticker: 'cETH', say });
-      return exitNote({ note, out: plan.out, label: plan.label, say });
+      return exitNote({ note, out: plan.out, label: plan.exitLabel || plan.label, say });
     }
     await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
     const n = await coveringNote({ asset: plan.asset, units: plan.units, ticker: plan.ticker, say });
     const before = new Set((held?.byAsset?.[lc(plan.eth)]?.notes || []).map((x) => lc(x.leaf)));
-    const r = await route({ note: n, ...plan, say });
+    // the swap and the payout are two relay jobs: each is its own row in Activity, the first named for the swap it is (its output is tETH, in the sender's own private balance)
+    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say });
     say('note');
+    // what the card keeps if the payout does not start: the swap is done and its tETH is in the private balance, to be sent on (the note, when it is known)
+    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : null, leaf: x ? x.leaf : null, min: String(plan.minOut), routeTx: r.txHash || null } });
     const tNote = await newNote(plan.eth, before, plan.minOut);
-    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. Press again in a minute to send it on.');
-    try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.label, say })), routeTx: r.txHash }; }
+    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost: press again in a minute to send it on.', null, left(null));
+    try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.exitLabel || plan.label, say })), routeTx: r.txHash }; }
     catch (e) {
       if (e.stuck || pending(e)) throw e;
-      throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)}`, e);
+      throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)} The tETH is in your private balance, not lost.`, e, left(tNote));
     }
   }
   async function exitCalls(recipe) {
@@ -652,7 +656,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     say('note');
     const note = direct || await newNote(outAsset, before, plan.minOut);
     const stay = (why) => Object.assign(new Error(`Swapped, and it is in your private balance, but it was not sent on: ${why}`), { stayed: true, made });
-    if (!note) throw stay('its note is not showing yet. Press again in a minute to send it.');
+    // the swap is done: pressing it again would swap once more, so the way on is Your Tacit
+    if (!note) throw stay('its note is not showing yet. Do not swap again: once your private balance shows it, send it from Your Tacit.');
     const t = await getUx();
     try {
       say('send');
@@ -671,7 +676,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       return { ...made, sent: { to: plan.sendTo.name || null, txHash: r?.txHash || null } };
     } catch (e) {
       if (pending(e)) { busy.set(lc(note.leaf), Date.now()); throw Object.assign(new Error(`${relayWords(e)} It may still go through: check your private balance in a few minutes before sending it again.`), { pending: true, made }); }
-      throw stay(relayWords(e));
+      throw stay(`${relayWords(e)} Do not swap again: send it from Your Tacit.`);
     }
   }
 

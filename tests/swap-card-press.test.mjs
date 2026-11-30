@@ -152,3 +152,79 @@ test('the stage module prices a size and private.js cuts from a note over it and
   assert.match(priv, /filter\(\(x\) => BigInt\(x\.value\) > \(need \?\? units\)\)/, 'stageSizes cuts from a note over the size and its fee, so it never picks one only just over');
   assert.match(priv, /stagedSizes, stageNeed, stageSizes,/, 'and the card can read it');
 });
+
+// ── a swap to an address is two jobs: each is named for what it is, and a payout that did not start is kept ──
+// (22 Nov 2026: the swap's Activity row, "Swap 100 TAC for ETH to 0x…", read Done once its job settled; the payout it named had not run and the tETH waited in the sender's own private balance.)
+function payouts({ store = {}, clock = { t: 1800000000 } } = {}) {
+  const src = card.slice(card.indexOf('const PAYOUTS_KEY'), card.indexOf('// The card as it stood for the payout'));
+  assert.ok(src.includes('function payoutLine('), 'the payout store and its line are one block of card.js');
+  const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const make = new Function('localStorage', 'now', 'lc', 'tidy', 'plain', 'esc', 'shortAddr', `${src}; return { readPayouts, savePayout, dropPayout, dropPayoutsTo, payoutLine, payoutAmt };`);
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return { store, clock, ...make(ls, () => clock.t, (x) => String(x).toLowerCase(), (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), (v, d) => (Number(v) / 10 ** d).toFixed(d), esc, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`) };
+}
+const ADDR1 = '0x' + 'a1'.repeat(20), ADDR2 = '0x' + 'b2'.repeat(20), USDC_ = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', ETH_ = '0x0000000000000000000000000000000000000000';
+const rec = (o = {}) => ({ id: '0xleaf1', to: ADDR1, get: ETH_, sym: 'ETH', value: '6220000', at: 1800000000, ...o });
+
+test('a payout that did not start is kept, newest first, one to a note, and read back', () => {
+  const p = payouts();
+  assert.deepStrictEqual(p.readPayouts(), []);
+  p.savePayout(rec({ id: 'a' })); p.savePayout(rec({ id: 'b', to: ADDR2 })); p.savePayout(rec({ id: 'a', value: '7' }));
+  assert.deepStrictEqual(p.readPayouts().map((x) => [x.id, x.value]), [['a', '7'], ['b', '6220000']], 'the same note is one record, the latest');
+  for (const id of ['c', 'd', 'e']) p.savePayout(rec({ id }));
+  assert.strictEqual(p.readPayouts().length, 4, 'at most four are kept');
+});
+
+test('a kept payout is dropped after a week, and an entry that is not one is ignored', () => {
+  const p = payouts();
+  p.store['tacit-swap-payouts-v1'] = JSON.stringify([rec({ id: 'ok' }), rec({ id: 'x', to: '0xnope' }), rec({ id: 'y', at: 'now' }), rec({ id: 'z', value: '1e5' }), { id: 'w' }, null, rec({ id: 'old', at: 1800000000 - 8 * 86400 })]);
+  assert.deepStrictEqual(p.readPayouts().map((x) => x.id), ['ok']);
+  p.clock.t += 7 * 86400 + 1;
+  assert.deepStrictEqual(p.readPayouts(), [], 'a note kept past a week is not asked about for ever');
+  p.store['tacit-swap-payouts-v1'] = '{not json';
+  assert.deepStrictEqual(p.readPayouts(), []);
+});
+
+test('a payout that went through drops the kept one to that address and coin, and no other', () => {
+  const p = payouts();
+  p.savePayout(rec({ id: 'a' })); p.savePayout(rec({ id: 'b', get: USDC_ })); p.savePayout(rec({ id: 'c', to: ADDR2 }));
+  p.dropPayoutsTo(ADDR1.toUpperCase().replace('0X', '0x'), ETH_);
+  assert.deepStrictEqual(p.readPayouts().map((x) => x.id).sort(), ['b', 'c'], 'the other coin and the other address stay');
+  p.dropPayout('b');
+  assert.deepStrictEqual(p.readPayouts().map((x) => x.id), ['c']);
+});
+
+test('the line says what is kept and where it was going, with the two buttons', () => {
+  const p = payouts();
+  const line = p.payoutLine(rec({ id: '0xleaf1' }));
+  assert.match(line, /0\.0622 tETH from your swap is in your private balance, not lost, but it was not sent to 0xa1a1…a1a1 yet/);
+  assert.match(line, /data-payout-run="0xleaf1"/); assert.match(line, /data-payout-drop="0xleaf1"/);
+  assert.match(p.payoutLine(rec({ value: null })), /^The tETH from your swap is in your private balance/, 'a note not known yet is still said');
+  assert.ok(!p.payoutLine(rec({ id: '"><img src=x>' })).includes('<img'), 'an id is escaped');
+  assert.strictEqual(p.payoutAmt(rec({ value: '6220000' })), '0.0622'); assert.strictEqual(p.payoutAmt(rec({ value: null })), '');
+});
+
+test('the swap to an address names each job: the swap for tETH with no address, the payout by what it pays', () => {
+  const go = fn('privateGo');
+  assert.match(go, /routeLabel: `Swap \$\{what\} for tETH privately`/, 'step one is a swap to tETH, not "to 0x…"');
+  assert.match(go, /exitLabel: \(wei\) => \(eth \? `Send \$\{tidy\(amtFmt\(wei, 18\)\)\} ETH to \$\{whoTo\}`/, 'step two is the payout, named for its amount and its address');
+});
+
+test('a payout that did not start is kept when the swap says its tETH is waiting, and dropped when one goes through', () => {
+  const go = fn('privateGo');
+  assert.match(go, /if \(e\?\.left\) savePayout\(\{ id: e\.left\.leaf \|\| e\.left\.routeTx \|\| String\(now\(\)\), to: lc\(to\), get: tokenOut,/);
+  assert.match(go, /dropPayoutsTo\(to, tokenOut\);/);
+  assert.match(card, /const p = readPayouts\(\)\[0\];\s*if \(p && !S\.busy && !S\.note\) say\(payoutLine\(p\), 'err', true\);/, 'said on load, after a stuck exit');
+  assert.match(card, /const pr = e\.target\.closest\('\[data-payout-run\]'\);\s*if \(pr\) payoutRun\(pr\.dataset\.payoutRun\);/, 'and its button sets the card up');
+});
+
+test('a swap that stopped after the swap pays again with what it made, not with what was paid in', () => {
+  const go = fn('privateGo');
+  assert.match(go, /S\.amt = e\.left\?\.value \? tidy\(plain\(BigInt\(e\.left\.value\), 8\)\) : kind === 'pout' \? '' : fitAmt\(S\.amt, true\)/, '100 TAC in is about 0.06 tETH out: the card is not left with 100 tETH');
+});
+
+test('a send on that stopped after the swap clears the amount, in both flows: another press would swap again', () => {
+  const clears = card.match(/else if \(e\?\.stayed\) \{ if \(S\.pay === payKey\) \{ S\.amt = ''; S\.q = null; \} say\(esc\(e\.message\), 'err', true\); \}/g) || [];
+  assert.strictEqual(clears.length, 2, 'the private swap, and the swap that begins with a public token (whose swapped flag is true by then)');
+  assert.ok(!/e\?\.stayed && !swapped/.test(card), 'no branch waits for a state that cannot happen');
+});
