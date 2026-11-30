@@ -171,13 +171,24 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
     return out;
   };
 
-  // the ids of the block being walked: a few at a time, so the pages of one block cost one getblock
-  const idsOfBlock = new Map();
-  const blockTxids = async (hash) => {
-    if (idsOfBlock.has(hash)) return idsOfBlock.get(hash);
-    const b = await tryRpc('getblock', [hash, 1]);
-    if (b.confirmations >= 6) { idsOfBlock.set(hash, b.tx); if (idsOfBlock.size > 8) idsOfBlock.delete(idsOfBlock.keys().next().value); }
-    return b.tx;
+  // A block being walked, as esplora's transactions: one getblock with prevouts (verbosity 3), converted once and kept a few minutes, so
+  // the 25-transaction pages of one block are slices of one read, not 340 reads of the node. One block is built at a time (a large block
+  // is tens of MB of JSON), and a block hash never changes its transactions.
+  const walked = new Map();
+  let building = Promise.resolve();
+  const blockTxs = (hash) => {
+    const hit = walked.get(hash);
+    if (hit && nowMs() - hit.at < 300_000) return hit.p;
+    const p = building.catch(() => {}).then(async () => {
+      const b = await tryRpc('getblock', [hash, 3]);
+      const status = { confirmed: true, block_height: b.height, block_hash: hash, block_time: b.time };
+      return b.tx.map((v) => esploraTx(v, status));
+    });
+    building = p;
+    walked.set(hash, { at: nowMs(), p });
+    p.catch(() => walked.delete(hash));
+    while (walked.size > 3) walked.delete(walked.keys().next().value);
+    return p;
   };
 
   const scriptOf = (kind, id) => {
@@ -277,14 +288,13 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/status$/))) { const h = await tryRpc('getblockheader', [m[1], true]); return json({ in_best_chain: h.confirmations >= 0, height: h.height, next_best: h.nextblockhash ?? null }); }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/raw$/))) return { status: 200, type: 'application/octet-stream', body: Buffer.from(await tryRpc('getblock', [m[1], 0]), 'hex') };
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txids$/))) return json((await tryRpc('getblock', [m[1], 1])).tx);
-    // esplora's block page: 25 full transactions from a multiple of 25 (what an indexer walks a block with); the ids come from one getblock, the
-    // transactions from batched getrawtransaction, so a 3,000-transaction block is 120 small reads, not 120 parses of the whole block
+    // esplora's block page: 25 full transactions from a multiple of 25 (what an indexer walks a block with), sliced from one cached block read
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txs(?:\/(\d+))?$/))) {
       const start = m[2] === undefined ? 0 : Number(m[2]);
       if (start % 25) throw new Answer(400, 'start index must be a multiple of 25');
-      const ids = await blockTxids(m[1]);
-      if (start >= ids.length) throw notFound('Block not found');
-      return json(await txsJson(ids.slice(start, start + 25)));
+      const txs = await blockTxs(m[1]);
+      if (start >= txs.length) throw notFound('Block not found');
+      return json(txs.slice(start, start + 25));
     }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txid\/(\d+)$/))) { const t = (await tryRpc('getblock', [m[1], 1])).tx[Number(m[2])]; if (!t) throw notFound('Transaction index out of range'); return text(t); }
     if ((m = path.match(/^\/blocks(?:\/(\d+))?$/))) {

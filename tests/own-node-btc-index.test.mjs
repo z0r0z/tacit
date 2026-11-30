@@ -83,7 +83,7 @@ const bdNode = http.createServer(async (req, res) => {
       case 'getbestblockhash': return ok(bh(TIP));
       case 'getblockhash': return p[0] > TIP ? err(-8, 'Block height out of range') : ok(bh(p[0]));
       case 'getblockheader': { const h = parseInt(p[0], 16); if (!(h <= TIP)) return err(-5, 'Block not found'); return ok(p[1] === false ? '00'.repeat(80) : { hash: p[0], height: h, time: 1_700_000_000 + h, confirmations: TIP - h + 1, ...(h < TIP ? { nextblockhash: bh(h + 1) } : {}) }); }
-      case 'getblock': { const h = parseInt(p[0], 16); if (!(h <= TIP)) return err(-5, 'Block not found'); return ok({ hash: p[0], height: h, version: 0x20000000, time: 1_700_000_000 + h, mediantime: 1_700_000_000 + h - 600, nonce: 7, bits: '17034219', difficulty: 1.5, nTx: 2, size: 1000, weight: 4000, merkleroot: 'cd'.repeat(32), previousblockhash: bh(h - 1), confirmations: TIP - h + 1, tx: [id(1), id(2)] }); }
+      case 'getblock': { const h = parseInt(p[0], 16); if (!(h <= TIP)) return err(-5, 'Block not found'); return ok({ hash: p[0], height: h, version: 0x20000000, time: 1_700_000_000 + h, mediantime: 1_700_000_000 + h - 600, nonce: 7, bits: '17034219', difficulty: 1.5, nTx: 2, size: 1000, weight: 4000, merkleroot: 'cd'.repeat(32), previousblockhash: bh(h - 1), confirmations: TIP - h + 1, tx: p[1] === 3 ? [TXS.get(id(1)), TXS.get(id(2))] : [id(1), id(2)] }); }
       case 'getrawtransaction': { const t = TXS.get(p[0]); if (!t) return err(-5, 'No such mempool or blockchain transaction'); if (p[1] === 0 || p[1] === false) return ok('0200000001' + 'ab'.repeat(60)); if (p[1] === 1) { const { fee, ...v1 } = t; return ok({ ...v1, vin: v1.vin.map(({ prevout, ...i }) => i) }); } return ok(t); }
       case 'gettxout': return ok(p[0] === id(31) && p[1] === 0 ? { value: 0.00001 } : null);
       case 'getmempoolentry': return p[0] === id(31) ? ok({ vsize: 150 }) : err(-5, 'Transaction not in mempool');
@@ -202,6 +202,8 @@ test('a block\'s transactions come in esplora\'s pages: 25 from a multiple of 25
     assert.equal((await get(`${base}/block/${bh(150)}/txs/25`)).status, 404);
     assert.equal((await get(`${base}/block/${bh(150)}/txs/7`)).status, 400);
     assert.equal((await get(`${base}/block/${bh(9999)}/txs`)).status, 404);
+    bd.calls.length = 0; await get(`${base}/block/${bh(150)}/txs/0`); await get(`${base}/block/${bh(150)}/txs`);
+    assert.ok(bd.calls.filter((m) => m === 'getblock').length <= 1, 'the pages of one block are one read of the node');
   } finally { stop(); }
 });
 
