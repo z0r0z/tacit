@@ -590,7 +590,7 @@ await test('limit sell: allowance first, then one router call that escrows the T
   assert.match(rev, /You get, once filled0\.1 ETH paid as WETH/);
   assert.match(rev, /Rests for7 days partial fills allowed/);
   assert.match(rev, /Allow the order router to take your TAC/);
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Limit order placed/);
   const sent = await calls(page, 'sendTx');
   assert.equal(sent.length, 2);
@@ -606,7 +606,7 @@ await test('limit sell: allowance first, then one router call that escrows the T
   assert.ok(d.includes(WETH_ADDR.slice(2).toLowerCase()), 'asks for WETH');
   // placed → the board now holds it, and the panel tracks it
   await page.evaluate(() => { const E = 10n ** 18n; window.__w.board.push({ maker: window.__w.addr, tA: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aA: 1000n * E, tB: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aB: 10n ** 17n, exp: Math.floor(Date.now() / 1000) + 3 * 86400 + 600 }); });
-  await page.click('.bm-mfoot .bm-go'); await settle(page, 200);
+  await clickPrimary(page); await settle(page, 200);
   await page.evaluate(() => window.__ctl.refresh()); await settle(page, 400);
   const ord = await page.textContent('[data-k=eorders]');
   assert.match(ord, /1 open/);
@@ -655,7 +655,7 @@ await test('limit buy: ETH is the value of one router call, no allowance; no bal
   await page.click('[data-k=ego]');
   assert.match(await waitModal(page, /Place limit order/), /Buy 12,500 TAC at a limit.*You lock0\.5 ETH.*Rests for1 day fills whole or not at all/s);
   assert.doesNotMatch(await page.textContent('.bm-modal'), /Allow the order router/);
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Limit order placed/);
   const sent = await calls(page, 'sendTx');
   assert.equal(sent.length, 1);
@@ -670,12 +670,12 @@ await test('a failing simulation never reaches the wallet; a wallet rejection se
   await toLimit(page); await connectIt(page);
   await page.fill('[data-k=eamount]', '0.5'); await page.fill('[data-k=eprice]', '0.00004'); await settle(page, 200);
   await page.evaluate(() => { window.__w.calls = []; window.__w.simFails = 'execution reverted'; });
-  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await page.click('.bm-mfoot .bm-go');
+  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await clickPrimary(page);
   assert.match(await waitModal(page, /Nothing sent/), /board would refuse this order/);
   assert.equal((await calls(page, 'sendTx')).length, 0);
-  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await clickPrimary(page); await settle(page, 100);
   await page.evaluate(() => { window.__w.simFails = null; window.__w.sendFails = Object.assign(new Error('User rejected the request.'), { code: 4001 }); });
-  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await page.click('.bm-mfoot .bm-go');
+  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await clickPrimary(page);
   assert.match(await waitModal(page, /Nothing sent/), /Cancelled in your wallet/);
 });
 
@@ -698,14 +698,14 @@ await test('cancel: the Swapboard is called with the order id (ETH-side orders u
   // cancel the TAC order (id 0): plain cancel
   await page.click('[data-act=ecancel][data-id="0"]');
   assert.match(await waitModal(page, /Cancel order/), /Cancel this order\?.*Sell 600 TAC.*You get back600 TAC/s);
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Order cancelled/);
   let sent = await calls(page, 'sendTx');
   assert.equal(sent[0].args.to, SWAPBOARD_ADDR);
   assert.equal(sent[0].args.data, '0x514fcac7' + '0'.repeat(64));
   // the board drops it; it is reported as cancelled by you
   await page.evaluate(() => { window.__w.board[0].live = 0; });
-  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await clickPrimary(page); await settle(page, 100);
   await page.evaluate(() => window.__ctl.refresh()); await settle(page, 400);
   const after = await page.textContent('[data-k=eorders]');
   assert.match(after, /1 open/);
@@ -713,7 +713,7 @@ await test('cancel: the Swapboard is called with the order id (ETH-side orders u
   // reclaim the ETH-side order (id 1): the unwrap variant, so ETH comes back as ETH
   await page.click('[data-act=ecancel][data-id="1"]');
   assert.match(await waitModal(page, /Reclaim/), /Reclaim this order\?.*You get back0\.1 ETH/s);
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Order cancelled/);
   sent = await calls(page, 'sendTx');
   assert.equal(sent[1].args.data, '0x21dd76f9' + '0'.repeat(63) + '1');
@@ -743,7 +743,7 @@ await test('fill: buy part of a sell order with ETH — the board quotes it, one
   assert.match(t, /You pay0\.02 ETH/);
   assert.match(t, /0\.06 ETH of the order stays open for others/);
   assert.doesNotMatch(t, /worse than/, 'a better-than-market price needs no acknowledgement');
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Bought 500 TAC/);
   const sent = await calls(page, 'sendTx');
   assert.equal(sent.length, 1, 'no allowance for an ETH buy');
@@ -752,7 +752,7 @@ await test('fill: buy part of a sell order with ETH — the board quotes it, one
   assert.equal(BigInt(sent[0].args.value), 2n * 10n ** 16n);
   assert.equal(BigInt('0x' + sent[0].args.data.slice(10 + 128, 10 + 192)), 500n * 10n ** 18n, 'asks 500 TAC');
   // over the order's cost is refused with the cost named
-  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await clickPrimary(page); await settle(page, 100);
   await page.click('[data-act=efill][data-id="0"]'); await waitModal(page, /Buy TAC from this order/);
   await page.fill('[data-k=fpay]', '1'); await settle(page, 500);
   assert.match(await page.textContent('.bm-modal'), /more than the order needs — it costs 0\.08 ETH in full/);
@@ -775,7 +775,7 @@ await test('fill: sell TAC into a bid — allowance to the board first, then the
   assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true, 'acknowledge first');
   await page.check('[data-k=fack]'); await settle(page, 100);
   assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), false);
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   await waitModal(page, /Sold 1,000 TAC/);
   const sent = await calls(page, 'sendTx');
   assert.equal(sent.length, 2);
@@ -800,10 +800,10 @@ await test('fill: an all-or-nothing order is taken whole, at its full cost; a fa
   assert.match(await page.textContent('.bm-modal'), /You get500 TAC/);
   await page.check('[data-k=fack]').catch(() => {});
   await page.evaluate(() => { window.__w.calls = []; window.__w.simFails = 'execution reverted'; });
-  await page.click('.bm-mfoot .bm-go');
+  await clickPrimary(page);
   assert.match(await waitModal(page, /Nothing sent/), /order changed or was taken/);
   assert.equal((await calls(page, 'sendTx')).length, 0);
-  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await clickPrimary(page); await settle(page, 100);
   // the board refuses to quote a part-amount
   await page.evaluate(() => { window.__w.simFails = null; window.__w.quoteFails = true; });
   await page.click('[data-act=efill][data-id="0"]'); await waitModal(page, /Buy TAC from this order/);

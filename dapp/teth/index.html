@@ -469,6 +469,11 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .fm-prog .note { margin: 6px 0 0; font-size: 11.5px; }
 /* Bitcoin chosen on the chart: the ticket is the Bitcoin one (#btc-ticket), the Ethereum controls are put away by this class and come back with the lane */
 #btc-ticket { display: none; } .p-ticket.on-btc #btc-ticket { display: block; }
+/* the Limit tab: its own price, terms and button take the place of the market route */
+#tk-type { margin-bottom: 10px; } #limit { margin-top: 4px; } #limit[hidden] { display: none; }
+.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
+.lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
+.p-ticket.on-btc #tk-type { display: none; }
 .p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#bw):not(#stk-alt) { display: none !important; }
 /* The venue switch at the top of the ticket (Ethereum | Bitcoin): across the ticket, with the chart's buttons' look, and on a phone, where the ticket comes first, it is what shows Bitcoin is there */
 #tk-venue { display: grid; grid-auto-columns: minmax(0, 1fr); margin: 0 0 14px; } #tk-venue[hidden] { display: none; } #tk-venue button { min-height: 34px; } @media (pointer: coarse) { #tk-venue button { min-height: var(--tap); } }

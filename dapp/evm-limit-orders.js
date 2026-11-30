@@ -18,9 +18,10 @@
 // the maker wants), amountB left. `initial(id)` gives the order's opening amountB, which is how
 // fill progress is read.
 
-import { TAC_ERC20, BOARD_V2 } from './evm-trade-venues.js';
-
-export const SWAPBOARD = BOARD_V2;
+// Self-contained on purpose: the trade page loads its modules under cache-bust tokens, and a relative import
+// of the venues module would load a second copy of it. The addresses are the ones evm-trade-venues.js names.
+export const TAC_ERC20 = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
+export const SWAPBOARD = '0x000000dA7bb4B2A9E3e80e9A4D4157E26CA6189b';
 export const ORDER_ADAPTER = '0x000000e6c7a12C80525ee74e7434aAb919447D95';
 export const ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4';
 export const WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
