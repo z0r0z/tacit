@@ -21,10 +21,11 @@ export const NFT_SETS = [
   { key: 'milady', address: '0x5af0d9827e0c53e4799bb226655a1de152a425a5', ids: [0, 9999], ranges: [[0, 9999]],
     metaUrl: (id) => `https://www.miladymaker.net/milady/json/${id}`, imageUrl: (id) => `https://www.miladymaker.net/milady/${id}.png` },
   // Project AEON: a plain ERC-721 (3,333 cards) whose metadata and pictures are pinned to IPFS, one folder CID for each (read from a live tokenURI, confirmed the same
-  // for every id); templated here the same way as Milady's own server, through the gateway the dapp itself already uses for IPFS (ipfs.filebase.io).
+  // for every id); templated here the same way as Milady's own server. ipfs.filebase.io (the dapp's usual gateway) cannot answer for this CID within any reasonable
+  // time (checked directly, repeatedly: a plain timeout, not a one-off); ipfs.orbitor.dev answers it in under a second.
   { key: 'aeon', address: '0xc374a204334d4edd4c6a62f0867c752d65e9579c', ids: [1, 3333], ranges: [[1, 3333]],
-    metaUrl: (id) => `https://ipfs.filebase.io/ipfs/bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/${id}`,
-    imageUrl: (id) => `https://ipfs.filebase.io/ipfs/bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/${id}.png` },
+    metaUrl: (id) => `https://ipfs.orbitor.dev/ipfs/bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/${id}`,
+    imageUrl: (id) => `https://ipfs.orbitor.dev/ipfs/bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/${id}.png` },
 ];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;
