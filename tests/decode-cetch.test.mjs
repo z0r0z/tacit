@@ -1,149 +1,84 @@
-// Tests for decodeCEtchPayload boundary conditions.
+// decodeCEtchPayload (worker/src/index.js) reads the payload of a confidential etch:
+//   opcode (T_CETCH) | ticker length (1 to 16) | ticker (UTF-8) | decimals (0 to 8) | commitment (33) | amount ciphertext (8) | range proof length (2, little endian) | range proof |
+//   mint authority (32) | image length (2, little endian, at most 256) | image (UTF-8)
+// It gives back the fields it read, or null for anything that does not fit that exactly. These checks pin the edges of those rules.
+// (The check after the decimals, `p + 33 + 8 + 2 > payload.length`, can never fire: the 81-byte minimum at the top of the function already covers it, so it has no test.)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { decodeCEtchPayload, T_CETCH } from '../worker/src/index.js';
 
-let pass = 0, fail = 0;
-function test(label, fn) {
-  try {
-    const ok = fn();
-    if (ok === true) { console.log(`  PASS  ${label}`); pass++; }
-    else             { console.log(`  FAIL  ${label}`); fail++; }
-  } catch (e) {
-    console.log(`  THROW ${label}: ${e.message}`); fail++;
-  }
-}
+const zeros = (n) => new Uint8Array(n);
+const le16 = (n) => [n & 0xff, n >> 8];
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const cat = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+const COMMITMENT = Uint8Array.from({ length: 33 }, (_, i) => i + 1);
 
-const u8 = (...nums) => new Uint8Array(nums);
-const zeroes = (n) => new Uint8Array(n);
-function concat(...bufs) {
-  let n = 0; for (const b of bufs) n += b.length;
-  const out = new Uint8Array(n); let p = 0;
-  for (const b of bufs) { out.set(b, p); p += b.length; }
-  return out;
-}
+// a whole payload, any field of which can be changed
+const etch = ({ ticker = 'A', tickerBytes, decimals = 0, rp = 0, mint = zeros(32), img = new Uint8Array(0), imgLen } = {}) => {
+  const t = tickerBytes ?? new TextEncoder().encode(ticker);
+  return cat([T_CETCH, t.length], t, [decimals], COMMITMENT, zeros(8), le16(rp), zeros(rp), mint, le16(imgLen ?? img.length), img);
+};
 
-// Minimal valid CETCH payload:
-// opcode(1) || tlen(1) || ticker(1) || decimals(1) || commitment(33) ||
-// amount_ct(8) || rp_len(2 LE) || mint_authority(32) || img_len(2 LE)
-const minCetch = () => concat(
-  u8(T_CETCH), u8(1), u8(0x41), u8(0), zeroes(33), zeroes(8),
-  u8(0, 0), zeroes(32), u8(0, 0),
-);
-
-// Build a payload with a non-zero range proof of exactly rpLen bytes.
-function makeCetchWithRangeproof(rpLen) {
-  const ticker = new TextEncoder().encode('A');
-  const rp = new Uint8Array(rpLen);
-  const mintAuth = zeroes(32);
-  return concat(
-    u8(T_CETCH), u8(ticker.length), ticker, u8(0), zeroes(33), zeroes(8),
-    u8(rpLen & 0xff, (rpLen >> 8) & 0xff), rp, mintAuth, u8(0, 0),
-  );
-}
-
-// Build a payload with a non-zero image URI of exactly imgLen bytes.
-function makeCetchWithImage(imgLen) {
-  const ticker = new TextEncoder().encode('A');
-  const img = new Uint8Array(imgLen);
-  const mintAuth = zeroes(32);
-  return concat(
-    u8(T_CETCH), u8(ticker.length), ticker, u8(0), zeroes(33), zeroes(8),
-    u8(0, 0), zeroes(32), u8(imgLen & 0xff, (imgLen >> 8) & 0xff), img,
-  );
-}
-
-// ── Change 1: rpLen shift amount 8 vs 9 ──
-// A rangeproof whose length has bit 8 set (>=256) would be read differently.
-// With shift 8: rpLen = lo | (hi << 8) = correct LE uint16.
-// With shift 9: rpLen = lo | (hi << 9) = wrong value.
-test('decodeCEtchPayload: rpLen with hi byte set (>=256) is read correctly', () => {
-  // rp_len = 256 = 0x0100 LE => bytes [0x00, 0x01]
-  const rpLen = 256;
-  const payload = makeCetchWithRangeproof(rpLen);
-  const result = decodeCEtchPayload(payload);
-  return result !== null;
+test('a whole payload gives back the ticker, decimals, commitment and mint authority, with no image and not mintable', () => {
+  assert.deepEqual(decodeCEtchPayload(etch()), { ticker: 'A', decimals: 0, commitment: hex(COMMITMENT), image_uri: null, mintable: false, mint_authority: '00'.repeat(32) });
 });
 
-// ── Change 2: boundary check > vs >= at rangeproof ──
-// A payload where p + rpLen + 32 + 2 === payload.length should be valid.
-test('decodeCEtchPayload: rangeproof at exact boundary is accepted', () => {
-  const rpLen = 10;
-  const payload = makeCetchWithRangeproof(rpLen);
-  const result = decodeCEtchPayload(payload);
-  return result !== null;
+test('a mint authority with any byte set is mintable, wherever the byte is', () => {
+  const mint = zeros(32); mint[31] = 1;
+  const r = decodeCEtchPayload(etch({ mint }));
+  assert.equal(r.mintable, true);
+  assert.equal(r.mint_authority, hex(mint));
 });
 
-// ── Change 3: boundary check > vs >= after decimals ──
-test('decodeCEtchPayload: minimum payload accepted', () => {
-  const result = decodeCEtchPayload(minCetch());
-  return result !== null;
+test('the ticker is 1 to 16 bytes of UTF-8: 1 and 16 are read, 0 and 17 are not, a multi-byte ticker is read whole, and bytes that are not UTF-8 are refused', () => {
+  assert.equal(decodeCEtchPayload(etch({ ticker: 'A' })).ticker, 'A');
+  assert.equal(decodeCEtchPayload(etch({ ticker: 'A'.repeat(16) })).ticker, 'A'.repeat(16));
+  assert.equal(decodeCEtchPayload(etch({ tickerBytes: new Uint8Array(0) })), null);
+  assert.equal(decodeCEtchPayload(etch({ ticker: 'A'.repeat(17) })), null);
+  assert.equal(decodeCEtchPayload(etch({ ticker: 'é' })).ticker, 'é');
+  // a whole payload (decimals and all) whose only fault is that the ticker byte is not UTF-8
+  assert.equal(decodeCEtchPayload(etch({ tickerBytes: Uint8Array.of(0xff) })), null);
 });
 
-// ── Change 4: decimals > 8 vs >= 9 ──
-test('decodeCEtchPayload: decimals=8 is accepted', () => {
-  const payload = concat(
-    u8(T_CETCH), u8(1), u8(0x41), u8(8), zeroes(33), zeroes(8),
-    u8(0, 0), zeroes(32), u8(0, 0),
-  );
-  const result = decodeCEtchPayload(payload);
-  return result !== null;
+test('decimals up to 8 are read, 9 is refused', () => {
+  assert.equal(decodeCEtchPayload(etch({ decimals: 8 })).decimals, 8);
+  assert.equal(decodeCEtchPayload(etch({ decimals: 9 })), null);
 });
 
-// ── Change 5: decimals > 8 vs > 9 ──
-test('decodeCEtchPayload: decimals=9 is rejected', () => {
-  const payload = concat(
-    u8(T_CETCH), u8(1), u8(0x41), u8(9), zeroes(33), zeroes(8),
-    u8(0, 0), zeroes(32), u8(0, 0),
-  );
-  const result = decodeCEtchPayload(payload);
-  return result === null;
+test('the range proof length is two bytes, little endian: 256 and 300 are read as such (not as 512 or more), and a proof that ends exactly at the mint authority is accepted', () => {
+  assert.equal(decodeCEtchPayload(etch({ rp: 256 })).ticker, 'A');
+  assert.equal(decodeCEtchPayload(etch({ rp: 300 })).ticker, 'A');
+  assert.equal(decodeCEtchPayload(etch({ rp: 10 })).mint_authority, '00'.repeat(32));   // (the payload ends right after: the proof, the authority and the image length fit to the byte)
 });
 
-// ── Change 6: imgLen shift amount 8 vs 9 ──
-test('decodeCEtchPayload: imgLen with hi byte set (>=256) is read correctly', () => {
-  // img_len = 256 = 0x0100 LE => bytes [0x00, 0x01]
-  const payload = makeCetchWithImage(256);
-  const result = decodeCEtchPayload(payload);
-  return result !== null;
+test('a range proof that claims more bytes than the payload has is refused', () => {
+  const whole = etch({ rp: 10 });
+  const short = cat(whole.slice(0, 1 + 1 + 1 + 1 + 33 + 8), le16(11), whole.slice(1 + 1 + 1 + 1 + 33 + 8 + 2));   // says 11, has 10
+  assert.equal(decodeCEtchPayload(short), null);
 });
 
-// ── Change 7: imgLen > 256 vs >= 257 ──
-test('decodeCEtchPayload: imgLen=256 is accepted', () => {
-  const payload = makeCetchWithImage(256);
-  const result = decodeCEtchPayload(payload);
-  return result !== null;
+test('the image length is two bytes, little endian, and at most 256: 256 is read whole, 257 is refused, and the image is read as UTF-8', () => {
+  const r = decodeCEtchPayload(etch({ img: new TextEncoder().encode('a'.repeat(256)) }));
+  assert.equal(r.image_uri.length, 256);
+  assert.equal(decodeCEtchPayload(etch({ img: new TextEncoder().encode('a'.repeat(257)) })), null);
+  assert.equal(decodeCEtchPayload(etch({ img: new TextEncoder().encode('ipfs://x') })).image_uri, 'ipfs://x');
+  assert.equal(decodeCEtchPayload(etch({ img: Uint8Array.of(0xff) })), null);
 });
 
-// ── Change 8: imgLen > 256 vs > 257 ──
-test('decodeCEtchPayload: imgLen=257 is rejected', () => {
-  const payload = makeCetchWithImage(257);
-  const result = decodeCEtchPayload(payload);
-  return result === null;
+test('the payload must be exactly as long as its fields say: a byte more or less after the image is refused', () => {
+  const whole = etch({ img: new TextEncoder().encode('abc') });
+  assert.notEqual(decodeCEtchPayload(whole), null);
+  assert.equal(decodeCEtchPayload(cat(whole, [0])), null);
+  assert.equal(decodeCEtchPayload(whole.slice(0, -1)), null);
 });
 
-// ── Change 9: exact length check !== vs == ──
-test('decodeCEtchPayload: exact payload length is accepted', () => {
-  const result = decodeCEtchPayload(minCetch());
-  return result !== null;
+test('nothing, the wrong opcode, and a payload under the 81-byte minimum are refused', () => {
+  assert.equal(decodeCEtchPayload(null), null);
+  assert.equal(decodeCEtchPayload(new Uint8Array(0)), null);
+  const whole = etch();
+  assert.equal(whole.length, 81);
+  assert.notEqual(decodeCEtchPayload(whole), null);
+  assert.equal(decodeCEtchPayload(whole.slice(0, 80)), null);
+  const wrong = whole.slice(); wrong[0] = T_CETCH + 1;
+  assert.equal(decodeCEtchPayload(wrong), null);
 });
-
-// ── Change 10: fatal: true vs fatal: false ──
-// With fatal:true (real code), invalid UTF-8 throws and the function returns null.
-// With fatal:false (mutant), invalid UTF-8 decodes to a string with replacement
-// chars and the function returns a non-null result.
-test('decodeCEtchPayload: invalid UTF-8 ticker is rejected', () => {
-  const payload = concat(
-    u8(T_CETCH), u8(1), u8(0xff), zeroes(33), zeroes(8),
-    u8(0, 0), zeroes(32), u8(0, 0),
-  );
-  const result = decodeCEtchPayload(payload);
-  return result === null;
-});
-
-// Verify ticker field is a clean ASCII string for valid payloads.
-test('decodeCEtchPayload: valid ticker is clean ASCII', () => {
-  const result = decodeCEtchPayload(minCetch());
-  return result !== null && /^[\x00-\x7f]+$/.test(result.ticker);
-});
-
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail > 0) process.exit(1);
