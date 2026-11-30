@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=7023183e';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=22e88ad2';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=dd06f52d';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=ab014552';
 
 // deps come from the page (app.js): its wallet connection, its node, its helpers and the dollar prices it reads
 export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText }) {
@@ -17,7 +17,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
-    view: null, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7 }, account: null };
+    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7 }, account: null };
   const SUB = { addresses: null, cards: 'Zombi, Zorgified and zOrgz cards, sold by their holders for TAC or ETH, or bought privately from your tETH.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
@@ -223,7 +223,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // The ways a card can be paid for: privately from tETH when it has an ETH price (the default), ETH from the wallet, TAC from the wallet.
   const zapOn = () => !!CARD_ZAP;
-  const waysOf = (L) => [...(L.priceEth > 0n ? [['eth', 'ETH from your wallet', 'One transaction.'],
+  // a card priced in both, when the swap path is clearly cheaper than its ETH price, offers it first (and so it is the default): the page asks the pool when the panel opens
+  const waysOf = (L, id) => [...(L.priceEth > 0n && L.priceTac > 0n && C.cmp[id]?.saves ? [['ethswap', `ETH, the better price: saves about ${C.cmp[id].saves}%`,
+      `About ${amountText(C.cmp[id].amountIn, 4)} ETH instead of ${full(L.priceEth)}: your ETH buys the TAC on the pool and pays for the card in one transaction.`]] : []),
+    ...(L.priceEth > 0n ? [['eth', 'ETH from your wallet', 'One transaction.'],
       ['private', 'Privately, from your tETH', 'Needs tETH in your Tacit wallet and a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.']] : []),
     ...(L.priceTac > 0n ? [['tac', 'TAC from your wallet', 'One transaction, a permit signed first.']] : []),
     // a card priced in TAC alone can still be paid with ETH: the ETH buys the TAC on the pool and the TAC pays for the card
@@ -233,9 +236,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function buyPanel() {
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return '';
-    const L = x.listing, ways = waysOf(L), way = ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0];
+    const L = x.listing, ways = waysOf(L, x.id), way = ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0];
     const price = way === 'tac' || way === 'ethswap' ? L.priceTac : L.priceEth, priv = way === 'private';
-    const { go, toHint, ph } = panelWords(L, way);
+    const { go, toHint, ph } = panelWords(L, way, C.cmp[x.id]);
     void priv; void price;
     return `<form class="sellform buyform" id="buyform" novalidate>
       <h3 tabindex="-1">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
@@ -247,9 +250,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     </form>`;
   }
   // what the panel says for a way to pay: the button, the recipient hint and its placeholder (a private buy is never defaulted to a wallet of this page's)
-  function panelWords(L, way) {
+  function panelWords(L, way, cmp = null) {
     const price = way === 'tac' || way === 'ethswap' ? L.priceTac : L.priceEth, priv = way === 'private';
-    const go = priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
+    const go = priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' && cmp?.saves && L.priceEth > 0n ? `Pay about ${amountText(cmp.amountIn, 4)} ETH` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
     const toHint = priv ? 'an address you do not use anywhere else, so the card cannot be tied back to you' : 'your wallet if left empty; a fresh address keeps the card apart from it';
     return { go, toHint, ph: priv ? '0x…' : W.account || '0x…' };
   }
@@ -270,6 +273,22 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (buying) { C.noteAt = null; C.note = ''; }
     render(true); renderMine();
     setTimeout(() => (buying ? $('#buyform h3') : $('#cmclose'))?.focus?.({ preventScroll: true }), 0);
+    if (buying && view.id) compare(view.id);
+  }
+  // For a card priced in both: what its TAC price costs in ETH through the zap, against its ETH price (kept a minute). The panel shows the swap path first only when
+  // it saves enough, and only if nobody has chosen a way yet; a quote that fails or does not beat the ETH price changes nothing.
+  async function compare(id) {
+    const x = C.list.find((y) => y.id === id);
+    if (!x || !CARD_ZAP || !quoteEthToTac || !(x.listing.priceEth > 0n && x.listing.priceTac > 0n)) return;
+    if (C.cmp[id] && Date.now() - C.cmp[id].at < 60e3) return;
+    C.cmp[id] = { at: Date.now(), saves: null, amountIn: 0n };
+    try {
+      const q = await quoteEthToTac(x.listing.priceTac, W.account || SHOP, Math.floor(Date.now() / 1000) + 20 * 60, [], CARD_ZAP);
+      const saves = q ? swapSaving(x.listing.priceEth, q.amountIn) : null;
+      C.cmp[id] = { at: Date.now(), saves, amountIn: q ? q.amountIn : 0n };
+      // redrawn only while nothing has been chosen or typed, and the keyboard stays on the panel's heading
+      if (saves && C.pick === id && !C.busy && C.way === null && !C.to && C.view?.id === id) { render(true); $('#buyform h3')?.focus?.({ preventScroll: true }); }
+    } catch { /* the ETH price stands */ }
   }
   let modalHtml = '';
   // Drawn again only when what it shows has changed, and never under someone typing in its buy panel. A card sold or gone from the wallet closes it.
@@ -344,7 +363,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const t = e.target.closest('button'); if (!t) return;
     if (t.id === 'cmclose') closeModal();
     else if (t.dataset.pick) {
-      if (!C.busy) { C.pick = t.dataset.pick; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; render(true); setTimeout(() => $('#buyform h3')?.focus?.(), 0); }
+      if (!C.busy) { C.pick = t.dataset.pick; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; render(true); setTimeout(() => $('#buyform h3')?.focus?.(), 0); compare(t.dataset.pick); }
     }
     else if (t.id === 'buycancel') { if (!C.busy) { C.pick = null; C.noteAt = null; render(true); modal.querySelector('[data-pick]')?.focus?.(); } }
     else if (t.dataset.call) callBack(t.dataset.call);
@@ -358,7 +377,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.way = e.target.value; C.to = '';
     const x = C.list.find((y) => y.id === C.pick);
     if (!x) return;
-    const w = panelWords(x.listing, C.way), to = $('#cto');
+    const w = panelWords(x.listing, C.way, C.cmp[x.id]), to = $('#cto');
     $('#paygo').textContent = w.go; $('#ctohint').textContent = `(${w.toHint})`;
     if (to) { to.value = ''; to.placeholder = w.ph; }
   });
@@ -366,7 +385,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     e.preventDefault();
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return;
-    const ways = waysOf(x.listing), way = ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0];
+    const ways = waysOf(x.listing, x.id), way = ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0];
     if (way === 'private') buyPrivately(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else buy(x.id, way === 'eth');
   });
 

@@ -206,6 +206,14 @@ export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${Stri
 // The fee the shop takes from a price (rounded down to the grain) and what the seller is left with.
 export function feeOn(price) { const f = (BigInt(price) * FEE_BPS) / 10000n; return f - (f % UNIT); }
 export const sellerGets = (price) => BigInt(price) - feeOn(price);
+// A card priced in both: what paying its TAC price with ETH (swapped on the pool) saves against its ETH price, as a percent, when it saves enough to say so (3% or
+// more, so a few cents of gas and quote noise never move the default); otherwise null and the ETH price stands.
+export function swapSaving(priceEth, swapIn) {
+  const e = BigInt(priceEth), w = BigInt(swapIn);
+  if (e <= 0n || w <= 0n || w >= e) return null;
+  const bps = ((e - w) * 10000n) / e;
+  return bps >= 300n ? Number(bps) / 100 : null;
+}
 // A price typed in TAC or ETH -> wei, or null when it is not a positive amount the shop takes (at most eight decimals). Digits from other scripts and a comma point are read.
 export function parsePrice(text) {
   let s = String(text ?? '').trim().replace(/[\s_]/g, '');

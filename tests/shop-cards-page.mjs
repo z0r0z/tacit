@@ -216,7 +216,7 @@ try {
   await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''));
   ok(true, 'with the shop live and nothing posted, the shelf says nothing is for sale');
   await s.click('#mconnect');
-  await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 600000);
+  await until(s, () => document.querySelectorAll('#mine .card').length === 6, null, 150000);
   let mine = await tiles(s, '#mine');
   ok(mine.map((x) => x.name).sort().join() === [`Zombi #${zid}`, 'Zorgified #1410', 'zOrg #1', 'zOrg #3', 'zOrg #4', 'zOrg #5'].sort().join() && mine.every((x) => x.small === 'Not listed' && x.buttons[0] === 'Sell'), `Your cards finds the six (the holdings index not answering: the scan), each Not listed with Sell (${mine.map((x) => x.name).join(', ')})`);
   ok(await s.evaluate(() => [...document.querySelectorAll('#mine .art')].every((a) => a.tagName !== 'IMG' || /^data:image\//.test(a.getAttribute('src') || ''))), 'no card ever shows an image without a source (a skeleton until the art arrives)');
@@ -282,7 +282,7 @@ try {
   await noteHas(s, /^Listed\./, 300000);
   await sellFor('zOrg #4', '2', '', '7');
   await noteHas(s, /^Listed\./, 300000);
-  await sellFor('zOrg #5', '3', '', '7');
+  await sellFor('zOrg #5', '3', '0.05', '7');      // both prices, the ETH one far above what 3 TAC costs through the pool
   await noteHas(s, /^Listed\./, 300000);
   await until(s, () => document.querySelectorAll('#cards .card').length === 6, null, 120000);
   await s.click('#mine [data-sell]');
@@ -399,11 +399,18 @@ try {
   ok(same(swapSend.to, '0x000000000000fb114709235f1ccbffb925f600e4') && BigInt(swapSend.value) > 0n && buySend.data.startsWith('0x1ebd4866') && BW.sends.length - s0 === 2, 'the swap went to zRouter with the ETH, then the TAC buy (a permit signed, no approval)');
   ok((await tacBal(seller.account)) - sellerTac2 === 198n * E18 / 100n, 'the seller got 1.98 TAC');
   // ---- zOrg #5 (3 TAC) with CardZap live: the swap and the buy in one transaction, whatever the wallet
+  // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
+  await pick('zOrg #5');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH and TAC');
   patch.zap = ZAP;
   await b.reload();
   await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
   for (let i = 0; i < 20 && !(await b.evaluate(() => !/connect/i.test(document.querySelector('#wallet-label')?.textContent || 'connect'))); i++) await sleep(500);
-  await pick('zOrg #5', 'ethswap');
+  await pick('zOrg #5');
+  // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
+  await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
+  const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way b')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
+  ok(/^ETH, the better price: saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
   ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
   const s1 = BW.sends.length, typed1 = BW.typed.length;
   await b.click('#paygo');
@@ -505,6 +512,7 @@ try {
   ok(stray.length === 0, `the page asked no host but its own and the node (${stray.slice(0, 3).join(', ')})`);
 } catch (e) {
   fails++; console.log('FAIL   ' + (e?.stack || e));
+  for (const r of [r1, r2]) if (r) console.log('  page errors:', JSON.stringify([...r.errors, ...r.blocked]).slice(0, 1500));
 } finally {
   for (const r of [r0, r1, r2]) await r?.browser.close().catch(() => {});
   server?.close(); anvil.kill('SIGKILL');
