@@ -2816,6 +2816,9 @@ function applyParams(p) {
   if (ax && ATOM.avail && $('#atomic')) { enterAtomic(ax); return; }
   ATOM.waitP = ax && !ATOM.done ? p : null;
   if (ATOM.waitP) { probeAtomic(); return; }
+  // A link for the pair that finds the lane closed (no provider could be reached, or this page does not read them) is read as it always was, on the card's own pair, and says why:
+  // it said 'That token is not in the list' for a link with ETH to BTC, and nothing at all for one with BTC to ETH.
+  const noLane = ax && !ATOM.avail ? { h: 'The Bitcoin and ETH swap is not available just now, so the card opened on its default pair. Try this link again in a moment.', cls: '' } : null;
   const find = (v) => { if (!v) return null; const x = linkName(v); return x === 'teth' ? 'teth' : (listed().find((t) => nameIs(t, x) || t.addr === x)?.addr) || null; };
   const pv = p.get('private'), f = find(p.get('from')), t = find(p.get('to'));
   const fa = p.get('from-at'), ta = p.get('to-at');
@@ -2841,6 +2844,7 @@ function applyParams(p) {
   // a listed token a link names for the Shield tab, paid from the wallet: its own private form in the DeFi pool (an unlisted one is read first and lands the same, below)
   if (FLOW === 'shield' && f && !t && S.outP && !S.inP && ownForm(S.pay) && flowFit()) { /* its own form */ } else if (!kindOf(S.pay, S.get)) fit(t ? 'get' : 'pay');
   const a = p.get('amt');
+  if (noLane) { S.note = noLane; return; }
   if (p.get('to') && !t) { S.note = { h: 'That token is not in the list, so the card opened on its default pair. Paste its address in the Get picker to add it.', cls: '' }; return; }
   if (a && (f ? S.pay === side(f, S.inP) : !p.get('from')) && parseUnits(a, tokenOf(S.pay).dec)) S.amt = fitAmt(a);
 }

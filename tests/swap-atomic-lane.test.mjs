@@ -182,7 +182,15 @@ for (const [what, ads] of [['an empty board', []], ['a board with an ad of anoth
   const { page } = await fresh({ path: '/swap/?from=BTC&to=ETH&amt=0.01' });
   await probed(page);
   ok((await page.getAttribute('[data-mode=wallet]', 'aria-checked')) === 'true' && (await page.$('#atomic')) === null, 'a link naming BTC and ETH is read as it always was when no provider exists');
+  ok(/The Bitcoin and ETH swap is not available just now, so the card opened on its default pair\./.test(await text(page, '#q')), `and says why (${await text(page, '#q')})`);
   await page.close();
+  for (const link of ['/swap/?from=ETH&to=BTC&amt=0.05&from-at=wallet', '/swap/?from=BTC&to=ETH&amt=0.001']) {
+    const l = await fresh({ path: link });
+    await probed(l.page);
+    const note = await text(l.page, '#q');
+    ok(/Bitcoin and ETH swap is not available just now/.test(note) && !/That token is not in the list/.test(note), `${link.split('?')[1]}: the note names the swap, not a missing token (${note.slice(0, 90)})`);
+    await l.page.close();
+  }
 }
 
 console.log('a provider: the switch appears, and the lane opens');
