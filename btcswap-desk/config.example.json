@@ -9,12 +9,17 @@
   "btcBases": ["https://mempool.space/api", "https://mempool.emzy.de/api", "https://mempool.bitaroo.net/api", "https://blockstream.info/api"],
   "poolAddress": "0x000000000Ed1eabD231Be41d93b719056F7febFC",
   "asset": "f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b",
+  "pledge": {
+    "outpoints": [],
+    "minDiscountBps": 500,
+    "maxLockFeeSats": 10000
+  },
   "quote": {
     "minAmount": "100000000",
     "maxAmount": "100000000000",
-    "feeBps": 30,
-    "flatFee": "100000000",
-    "validSecs": 600
+    "feeBps": 500,
+    "flatFee": "0",
+    "validSecs": 3600
   },
   "policy": {
     "csvHolder": 288,

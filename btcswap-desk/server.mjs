@@ -12,10 +12,12 @@
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { makeDeskPledge } from './pledge.mjs';
 
 const DRY = process.argv.includes('--dry-run');
 const cfgPath = resolve(process.env.BTCSWAP_DESK_CONFIG || 'btcswap-desk/config.json');
 const C = JSON.parse(readFileSync(cfgPath, 'utf8'));
+const pledge = Object.hasOwn(C, 'pledge') ? makeDeskPledge(C.pledge) : null;
 const keyHex = String(process.env.BTCSWAP_DESK_KEY || '').trim().replace(/^0x/, '');
 if (!/^[0-9a-f]{64}$/i.test(keyHex)) { console.error('BTCSWAP_DESK_KEY must be 64 hex characters (set it in the environment)'); process.exit(1); }
 const log = (o) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...o }));
@@ -56,6 +58,7 @@ const btc = makeEsploraBtcChain({
 
 const confs = (C.policy.confs || [['0', 1]]).map(([from, n]) => [BigInt(from), n]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 const policy = {
+  pledge,
   asset: C.asset, minAmount: BigInt(C.quote.minAmount), maxAmount: BigInt(C.quote.maxAmount), feeBps: C.quote.feeBps, flatFee: BigInt(C.quote.flatFee ?? 0), validSecs: C.quote.validSecs ?? 600,
   csvHolder: C.policy.csvHolder ?? 288, csvDesk: C.policy.csvDesk ?? 144, acceptWaitSecs: C.policy.acceptWaitSecs ?? 6 * 3600,
   minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),

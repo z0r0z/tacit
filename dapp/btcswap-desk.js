@@ -62,12 +62,18 @@ export function makeBtcSwapDesk(ctx) {
   const exclusive = (fn) => { const run = picking.catch(() => {}).then(fn); picking = run; return run; };
 
   const feeOf = (amount) => (BigInt(amount) * BigInt(P.feeBps)) / 10000n + BigInt(P.flatFee);
+  const underFloor = (value, out) => P.pledge && !P.pledge.paysEnough(value, out);
+  const floorReason = 'the fee is below the configured pledge floor';
 
   // The notes the desk can lock: the proof follows them, and no open swap holds them.
   async function lockable() {
     const held = new Set();
-    for (const r of await store.list()) if (OPEN.has(r.phase) || (r.phase === 'accepted' && r.lockPair)) for (const n of r.noteInputs || []) held.add(`${n.txid}:${n.vout}`);
-    const notes = (await inventory.notes()).filter((n) => !held.has(`${n.txid}:${n.vout}`));
+    for (const r of await store.list()) {
+      // A committed pledge stays used even if the wallet scan still has its old input.
+      if (!OPEN.has(r.phase) && !(r.lockPair && (P.pledge || r.phase === 'accepted'))) continue;
+      for (const n of r.noteInputs || []) held.add(`${n.txid}:${n.vout}`);
+    }
+    const notes = (await inventory.notes()).filter((n) => (!P.pledge || P.pledge.includes(n)) && !held.has(`${n.txid}:${n.vout}`));
     const tr = await ctx.tracking(notes);
     return notes.filter((n) => tr.get(`${n.txid}:${n.vout}`) === 'tracked').sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1));
   }
@@ -78,6 +84,7 @@ export function makeBtcSwapDesk(ctx) {
     if (a < BigInt(P.minAmount) || a > BigInt(P.maxAmount)) return { ok: false, why: 'amount outside this desk\'s limits' };
     const out = a - feeOf(a);
     if (out <= 0n) return { ok: false, why: 'the amount does not cover the fee' };
+    if (underFloor(a, out)) return { ok: false, why: floorReason };
     if ((await available()) < out) return { ok: false, why: 'this desk does not hold that much just now' };
     const q = { id: hx(sha256(new TextEncoder().encode(`${deskPub}|${a}|${ctx.now()}|${Math.random()}`))).slice(0, 32), asset: strip(P.asset), value: String(a), out: String(out), deskPub, csvHolder: P.csvHolder, validUntil: ctx.now() + P.validSecs };
     await quotes.put(q);
@@ -95,6 +102,7 @@ export function makeBtcSwapDesk(ctx) {
       const no = (why, retry = false) => ({ ok: false, retry, why });
       const q = await quotes.get(String(quoteId || ''));
       if (!q) return no('unknown quote');
+      if (underFloor(q.value, q.out)) return no(floorReason);
       if (ctx.now() > q.validUntil) return no('quote expired');
       const l = offer.lock || {};
       const tx = /^[0-9a-f]{64}$/.test(strip(l.txid || '')) ? await btc.fetchTx(strip(l.txid)) : null;
@@ -145,15 +153,19 @@ export function makeBtcSwapDesk(ctx) {
         }
         if (st.height + l.csvBlocks - 1 < tip + P.lockDelayBlocks + rec.csvDesk + P.takeMarginBlocks) return save(rec, { phase: 'aborted', why: 'the holder\'s refund opens too soon to lock against' });
         if (!rec.lockPair) {
+          if (underFloor(l.value, rec.offer.out)) return save(rec, { phase: 'aborted', why: floorReason });
           const pair = await exclusive(async () => {
             const want = BigInt(rec.offer.out), notes = [];
             let sum = 0n;
             for (const n of await lockable()) { if (sum >= want) break; notes.push(n); sum += BigInt(n.amount); }
             if (sum < want) return null;
-            const p = btc.tx.lockTransfer({ asset: hexToBytes(strip(P.asset)), notes, lock: jointOf(rec), lockAmount: want, rLock: mine(rec).rLock, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
+            const satsUtxos = await btc.satsUtxos();
+            const p = btc.tx.lockTransfer({ asset: hexToBytes(strip(P.asset)), notes, lock: jointOf(rec), lockAmount: want, rLock: mine(rec).rLock, satsUtxos, feeRate: await btc.feeRate() });
+            if (P.pledge && !P.pledge.withinLockFee(p, satsUtxos, notes)) return { declined: 'the Bitcoin lock exceeds the pledge fee limit' };
             await save(rec, { lockPair: { txid: p.revealTxid, vout: 0, value: p.revealTx.outputs[0].value, commitTxid: p.commitTxid, commitHex: p.commitHex, revealHex: p.revealHex }, noteInputs: notes.map((n) => ({ txid: n.txid, vout: n.vout })) });
             return p;
           });
+          if (pair?.declined) return save(rec, { phase: 'aborted', why: pair.declined });
           if (!pair) {
             if (!rec.short) { alert({ level: 'warn', msg: 'the desk holds too little tracked TAC for a swap', id: rec.id, want: rec.offer.out }); await save(rec, { short: true }); }
             return ctx.now() - rec.created > P.acceptWaitSecs ? save(rec, { phase: 'aborted', why: 'the desk could not lock in time' }) : rec;
