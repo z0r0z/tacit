@@ -149,7 +149,7 @@ async function main() {
   }
   reset(base);
   say(`task ${task.id} (${task.kind}) on ${git('rev-parse', '--short', 'HEAD').stdout.trim()}`);
-  if (task.kind === 'request' && task.images?.length) {
+  if (task.images?.length) {   // (cleanExtras left pictures on a request only)
     // the pictures that came with the report (a ✅ on it read them from the channel) are read by an image model before the run, and the run is told what they say (and how many it could not see)
     const v = await readScreenshots({ task, chatUrl, token, say });
     task = { ...task, screenshots: v.screenshots, unread: v.unread };

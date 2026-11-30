@@ -78,7 +78,6 @@ export async function readScreenshots({ task, chatUrl, token = '', fetchImpl = f
     out.screenshots.push({ from: img.from, text: d.text }); say(`picture ${img.name} read (${d.text.length} characters)`);
   }
   out.unread = images.length - out.screenshots.length;
-  if (!out.unread) out.why = '';
   return out;
 }
 

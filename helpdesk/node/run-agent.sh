@@ -38,8 +38,9 @@ else GPU="-ngl 0"; WHERE="on the CPU (slow: a GPU of 6 GB or more helps a lot)";
 FLAGS=(--jinja -c "$CTX" -np 1 -fa on -b 2048 -ub 2048 --cache-reuse 256 -t "$THREADS" $GPU --host 127.0.0.1 --port "$PORT")
 # with VISION=1 the model is started with its vision file, and the worker also takes 'vision' jobs (it checks, once the model is up, that the server really reads pictures)
 DEFAULT_KINDS=agent; [ "$VISION" = 1 ] && { FLAGS+=(--mmproj "$D/mmproj.gguf" --image-min-tokens 1024); DEFAULT_KINDS=agent,vision; }   # (llama.cpp asks for at least 1024 image tokens for Qwen-VL models: a small crop is read much worse below that)
+MMPROJ_FETCH_URL=; MMPROJ_FETCH_SHA=; [ "$VISION" = 1 ] && { MMPROJ_FETCH_URL=$MMPROJ_URL; MMPROJ_FETCH_SHA=$MMPROJ_SHA; }   # (what fetch.sh is given: nothing, unless pictures are asked for)
 if [ "${DRY_RUN:-}" = 1 ]; then
-  echo "plan: model $MODEL_ID, $WHERE"; [ "$VISION" = 1 ] && echo "plan: vision file $D/mmproj.gguf (0.9 GB)"; echo "plan: llama-server -m $D/model.gguf ${FLAGS[*]}"; echo "plan: worker KINDS=${KINDS:-$DEFAULT_KINDS} MODEL_ID=$MODEL_ID LLM_URL=http://127.0.0.1:$PORT"; exit 0
+  echo "plan: model $MODEL_ID, $WHERE, free disk needed $NEED_DISK_MB MB"; [ "$VISION" = 1 ] && echo "plan: vision file $D/mmproj.gguf (0.9 GB), fetched from $MMPROJ_FETCH_URL, sha256 $MMPROJ_FETCH_SHA"; echo "plan: llama-server -m $D/model.gguf ${FLAGS[*]}"; echo "plan: worker KINDS=${KINDS:-$DEFAULT_KINDS} MODEL_ID=$MODEL_ID LLM_URL=http://127.0.0.1:$PORT"; exit 0
 fi
 
 mkdir -p "$D"
@@ -47,7 +48,6 @@ FREE_MB=$(df -k "$D" | awk 'NR==2 {print int($4/1024)}'); HAVE_MODEL=0; [ -f "$D
 [ "$HAVE_MODEL" = 1 ] || [ "${FREE_MB:-0}" -ge "$NEED_DISK_MB" ] || die "the model needs about 26 GB of free disk in $D; there is ${FREE_MB:-0} MB"
 # the download takes a while (22 GB): an idle laptop is kept awake for it. fetch.sh checks the pinned SHA-256 of llama.cpp and of the model before anything is used.
 run_fetch() { HELPDESK_NODE_DIR="$D" HELPDESK_MODEL_URL="$MODEL_URL" HELPDESK_MODEL_SHA="$MODEL_SHA" HELPDESK_MODEL_SIZE="$MODEL_SIZE" HELPDESK_MMPROJ_URL="$MMPROJ_FETCH_URL" HELPDESK_MMPROJ_SHA="$MMPROJ_FETCH_SHA" bash "$HERE/fetch.sh"; }
-MMPROJ_FETCH_URL=; MMPROJ_FETCH_SHA=; [ "$VISION" = 1 ] && { MMPROJ_FETCH_URL=$MMPROJ_URL; MMPROJ_FETCH_SHA=$MMPROJ_SHA; }
 if command -v caffeinate >/dev/null 2>&1; then caffeinate -i bash -c "$(declare -f run_fetch); HERE='$HERE' D='$D' MODEL_URL='$MODEL_URL' MODEL_SHA='$MODEL_SHA' MODEL_SIZE='$MODEL_SIZE' MMPROJ_FETCH_URL='$MMPROJ_FETCH_URL' MMPROJ_FETCH_SHA='$MMPROJ_FETCH_SHA' run_fetch" || exit 1; else run_fetch || exit 1; fi
 
 LPID=

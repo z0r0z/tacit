@@ -47,7 +47,7 @@ const model = http.createServer((req, res) => { let b = ''; req.on('data', (c) =
   const body = JSON.parse(b || '{}'); seen.push(body);
   if (failNext > 0) { failNext--; res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'image input is not supported' } })); }
   const n = (body.messages?.[1]?.content || []).filter((p) => p.type === 'image_url').length;
-  res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: `Screenshot reading for ${n} picture(s): "Your deposit is safe in the pool."` } }] })); }); }).listen(0, '127.0.0.1');
+  res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: `Screenshot reading for ${n} picture(s): "Your swap is waiting in the lane."` } }] })); }); }).listen(0, '127.0.0.1');
 await new Promise((r) => model.on('listening', r));
 const LLM = `http://127.0.0.1:${model.address().port}`;
 

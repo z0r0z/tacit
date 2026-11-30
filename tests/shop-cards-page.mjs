@@ -379,7 +379,7 @@ try {
     return id;
   };
   await pick(`Zombi #${zid}`);
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac', 'a card with both prices offers ETH (chosen), private tETH and TAC in one panel');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac,chain', 'a card with both prices offers ETH (chosen), private tETH, TAC and the Tacit chain in one panel');
   await until(b, () => document.activeElement?.matches?.('#buyform h3'), null, 10000).catch(() => {});
   ok(await b.evaluate(() => document.activeElement?.matches?.('#buyform h3')), 'the panel opened is where the keyboard goes');
   await b.click('#buycancel');
@@ -401,7 +401,7 @@ try {
   // too little TAC for the Zorgified one
   await setTac(buyer.account, 10n * E18);
   const hyId = await pick('Zorgified #1410');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap', 'a TAC-only card offers TAC, or ETH swapped to TAC, TAC chosen');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap,chain', 'a TAC-only card offers TAC, ETH swapped to TAC, or the Tacit chain, TAC chosen');
   await b.fill('#cto', '');
   await b.click('#paygo');
   void hyId;
@@ -423,7 +423,7 @@ try {
   // ---- zOrg #4 is priced in TAC alone: the buyer, who holds no TAC, pays with ETH swapped through zRouter (two transactions: this wallet sends no batches)
   await setTac(buyer.account, 0n);
   await pick('zOrg #4');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap', 'a TAC-only card offers TAC, or ETH swapped to TAC');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => i.value))).join() === 'tac,ethswap,chain', 'a TAC-only card offers TAC, ETH swapped to TAC, or the Tacit chain');
   await b.check('#buyform input[name=way][value=ethswap]');
   ok(/Pay with ETH for 2 TAC/.test(await text(b, '#paygo')), 'the button says what the swap buys');
   const s0 = BW.sends.length, sellerTac2 = await tacBal(seller.account);
@@ -436,7 +436,7 @@ try {
   // ---- zOrg #5 (3 TAC) with CardZap live: the swap and the buy in one transaction, whatever the wallet
   // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
   await pick('zOrg #5');
-  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH and TAC');
+  ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac,chain', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH, TAC and the Tacit chain');
   patch.zap = ZAP;
   await b.reload();
   await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
@@ -445,7 +445,7 @@ try {
   // with the zap live the page asks the pool: 3 TAC costs far less ETH than 0.05, so the swap path is first and chosen, said plainly, with what it costs
   await until(b, () => document.querySelector('#buyform input[name=way]')?.value === 'ethswap' && document.querySelector('#buyform input[name=way]').checked, null, 60000);
   const better = await b.evaluate(() => ({ way: document.querySelector('#buyform .way .best')?.textContent.trim(), go: document.querySelector('#paygo')?.textContent.trim(), ways: [...document.querySelectorAll('#buyform input[name=way]')].map((i) => i.value).join() }));
-  ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
+  ok(/^Best price · saves about \d+(\.\d+)?%$/.test(better.way) && /^Pay about [\d.]+ ETH$/.test(better.go) && better.ways === 'ethswap,eth,private,tac,chain', `a card priced in both is offered the cheaper swap path first (${JSON.stringify(better)})`);
   ok(/one transaction/.test(await text(b, '#buyform')), 'with the zap live, the ETH way says one transaction');
   const s1 = BW.sends.length, typed1 = BW.typed.length;
   await b.click('#paygo');
@@ -505,6 +505,7 @@ try {
   stubs.on = false;
 
   // the seller calls the Zorgified one back
+  holdings.on = true; holdings.cards = [{ collection: ZOMBI, tokenId: String(HYBRID) }];       // their one card left, from the index (the id scan is slow on a cold fork)
   await s.reload();
   await until(s, () => document.querySelectorAll('#cards .card').length === 1, null, 180000);
   const back = (await tiles(s, '#cards'))[0];
@@ -513,6 +514,36 @@ try {
   await s.click(`[data-call="${back.id}"]`);
   await until(s, () => /Nothing for sale right now/.test(document.querySelector('#cards')?.textContent || ''), null, 300000);
   ok(SW.sends.length - before === 1 && SW.sends[before].data.startsWith('0x3cdc4632'), 'Take it off sale is one transaction, and the shelf is empty after it');
+  // ---- the Tacit chain way: the Zorgified one on the shelf again at 30 TAC, bought privately from shielded chain TAC. The page makes the order and the link to the Tacit wallet;
+  // the exit's landing is stood in for by TAC in the order's box (the shop takes in what the chain owes the box: contracts/test/TacitShop.t.sol), then the relay's fill.
+  await sellFor('Zorgified #1410', '30', '', '1');
+  await noteHas(s, /^Listed\./, 300000);
+  stubs.on = true;
+  await b.reload();
+  await until(b, () => document.querySelectorAll('#cards .card').length >= 1, null, 180000);
+  const fc = await fundedWallet(1n * E18), freshC = fc.account;
+  const postedBefore = posted.length, sellerTacC0 = await tacBal(seller.account);
+  await pick('Zorgified #1410', 'chain');
+  ok(/Pay 30 TAC privately$/.test(await text(b, '#paygo')) && (await b.$eval('#cto', (i) => i.placeholder)) === '0x…', 'the Tacit chain way says its price and suggests no address');
+  await b.fill('#cto', freshC);
+  await b.click('#paygo');
+  await b.waitForSelector('#chainpay', { timeout: 120000 });
+  const cp = posted[postedBefore];
+  ok(posted.length === postedBefore + 1 && cp.order.eth === false && cp.order.pay === '30000000000000000000' && same(cp.order.recipient, freshC) && same(cp.order.refundTo, freshC) && same(cp.listing.collection, ZOMBI), 'the order is posted first: the card to the fresh address, paying the TAC price, a refund to the same address');
+  const boxC = '0x' + (await rpcA('eth_call', [{ to: patch.shop, data: '0x91c4e808' + cp.order.listing.slice(2) + aw(cp.order.recipient) + word(0) + word(cp.order.pay) + cp.order.refundCommit.slice(2) + aw(cp.order.refundTo) + word(cp.order.deadline) }, 'latest'])).slice(-40);
+  const lk = await b.$eval('#chainpay a.btn', (a) => ({ href: a.href, target: a.target, rel: a.rel }));
+  ok(new URL(lk.href).hash === `#card=send:ctac&to=${boxC.toLowerCase()}&amt=30` && lk.target === '_blank' && /noopener/.test(lk.rel) && (await text(b, '#chainpay .boxaddr')).toLowerCase() === boxC.toLowerCase(), 'the link opens the Tacit wallet\'s Send with the order\'s box and the exact price, and the box is shown to check');
+  ok(/Waiting for your payment/.test(await text(b, '#chainpay .chainstate')) && !(await b.$('#buyform')), 'the page says it is waiting for the payment');
+  await setTac(boxC, 30n * E18);                      // the exit lands: what the chain owed the box reaches it
+  await until(b, () => /landed on Ethereum/.test(document.querySelector('#chainpay .chainstate')?.textContent || ''), null, 120000);
+  ok(true, 'once the TAC reaches the box the page says it landed and the card is being handed over');
+  const relayerC = await fundedWallet(1n * E18);
+  await sendAs(relayerC.account, patch.shop, fillData(cp.listing, cp.sig, cp.order));
+  await until(b, () => /Yours: Zorgified #1410, paid from your private Tacit chain TAC/.test(document.querySelector('#cards .bought')?.textContent || ''), null, 180000);
+  ok(same(await ownerOf(ZOMBI, HYBRID), freshC) && (await tacBal(seller.account)) - sellerTacC0 === 297n * E18 / 10n, 'the card is at the fresh address, the seller got 29.7 TAC, and the page says it was paid from Tacit chain TAC');
+  // the card goes back to the seller, whom the phone section below still has holding it
+  await sendAs(freshC, ZOMBI, '0x23b872dd' + aw(freshC) + aw(seller.account) + word(HYBRID));
+  stubs.on = false;
   ok(r2.errors.length === 0 && r2.blocked.length === 0 && r1.errors.length === 0, `the buyer's page: no errors or CSP refusals (${[...r2.errors, ...r2.blocked, ...r1.errors].join(' | ').slice(0, 300)})`);
   await r1.browser.close(); r1 = null;
   await r2.browser.close(); r2 = null;

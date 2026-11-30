@@ -16,9 +16,9 @@ const lease = (L, miner, ip, kinds, hw, model) => L.lease({ miner, ip, kinds, hw
   check('a node that never said what it runs gets none', (await lease(L, A, '1.1.1.3', ['vision'], BIG)) === null);
   const job = await lease(L, B, '2.2.2.2', ['vision'], BIG, BIGMODEL);
   check('a node that says it takes pictures and runs an allowed model gets the job, with its chat as it was queued, and no tools', job && job.kind === 'vision' && job.messages === msgs && job.tools === undefined && job.max_tokens === 700 && job.temperature === 0.1);
-  const r = await L.submit({ id: job.id, lease: job.lease, miner: B, ip: '2.2.2.2', text: 'A row "Make 100 TAC private" with "Failed" in red.' });
+  const r = await L.submit({ id: job.id, lease: job.lease, miner: B, ip: '2.2.2.2', text: 'A row "Send 100 TAC onward" with "Failed" in red.' });
   const got = await p;
-  check('the caller gets the words back with who answered and on what', got.text === 'A row "Make 100 TAC private" with "Failed" in red.' && got.miner === B && got.node.model === BIGMODEL && got.node.tier === 'big');
+  check('the caller gets the words back with who answered and on what', got.text === 'A row "Send 100 TAC onward" with "Failed" in red.' && got.miner === B && got.node.model === BIGMODEL && got.node.tier === 'big');
   check('and a picture earns nothing by default (nothing to farm)', r.ok === true && r.points === 0); L.close();
 }
 

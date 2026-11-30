@@ -304,8 +304,8 @@ export function pickNote(notes, need) {
   return [...(notes || [])].filter((x) => BigInt(x.value) >= n).sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0))[0] || null;
 }
 // The order a private buyer pays: the card to `recipient`, a refund (if it cannot fill) to `refundTo` in public.
-export function privateOrder({ id, recipient, refundTo = recipient, price, now = Math.floor(Date.now() / 1000), ttl = ORDER_TTL }) {
-  return { listing: id, recipient: String(recipient).toLowerCase(), eth: true, pay: BigInt(price), refundCommit: ZERO32, refundTo: String(refundTo).toLowerCase(), deadline: BigInt(now + ttl) };
+export function privateOrder({ id, recipient, refundTo = recipient, price, eth = true, now = Math.floor(Date.now() / 1000), ttl = ORDER_TTL }) {
+  return { listing: id, recipient: String(recipient).toLowerCase(), eth: !!eth, pay: BigInt(price), refundCommit: ZERO32, refundTo: String(refundTo).toLowerCase(), deadline: BigInt(now + ttl) };
 }
 // What the API's board takes: every number as a decimal string.
 export function boardEntry(listing, sig, order) {
@@ -356,3 +356,15 @@ export const coarseDeadline = (now, ttl = ORDER_TTL) => BigInt(Math.ceil((now + 
 
 // CardZap's buyWithEth(bytes swapData, Listing l, bytes sig, address to): the swap call, the listing inline, the signature, the card's recipient
 export const zapBuyData = (swapData, l, sig, to) => '0x3e2a9095' + word(13 * 32) + listingWords(l) + word(13 * 32 + (tail(swapData).length / 2)) + addrWord(to) + tail(swapData) + tail(sig);
+
+// ── paying from the Tacit chain ──
+// The chain's exits credit an address (TacitBlocks.owed) and the shop takes in what the chain owes an order's box when it fills, so a buyer pays by exiting exactly the
+// price to the box from their shielded TAC: the Send card of tacit.finance does that (a link opens it with the address and amount filled in).
+export const CARDS_CHAIN = '0x00000000000A9147fFd8d41D152d730cA5F84E6c';       // TacitBlocks, the Tacit chain's contract on Ethereum
+export const owedData = (who) => '0x' + OWED_SEL + String(who).replace(/^0x/, '').toLowerCase().padStart(64, '0');
+const OWED_SEL = 'df18e047';
+// the Send card for chain TAC, filled in: `box` receives exactly `price` (wei) TAC
+export function chainPayLink(origin, box, price) {
+  const tac = amountText(price, 8).replace(/,/g, '');
+  return `${origin}/#card=send:ctac&to=${String(box).toLowerCase()}&amt=${tac}`;
+}
