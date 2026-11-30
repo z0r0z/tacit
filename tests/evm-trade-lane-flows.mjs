@@ -107,6 +107,12 @@ const SETUP = () => {
         for (const id of ids) { const o = W.board[id]; out += o ? a32(o.maker) + w32(o.live === 0 ? 0 : 1) + w32(o.partial === false ? 0 : 1) + w32(o.exp || 0) + w32(0) + w32(0) + a32(o.cp || '0x0') + a32(o.tA) + w32(o.aA) + a32(o.tB) + w32(o.aB) : '0'.repeat(64 * 11); }
         return '0x' + out;
       }
+      if (String(data).startsWith('0xf325beda')) { // quoteFill(id, pay) -> (get, pay), floored like the board
+        const o = W.board[Number(BigInt('0x' + String(data).slice(10, 74)))], pay = BigInt('0x' + String(data).slice(74, 138));
+        if (W.quoteFails || !o) return '0x';
+        const get = (pay * BigInt(o.aA)) / BigInt(o.aB);
+        return '0x' + w32(get) + w32(pay);
+      }
       if (String(data).startsWith('0x878ea250')) { const o = W.board[Number(BigInt('0x' + String(data).slice(10, 74)))]; return '0x' + w32(o?.initialB ?? o?.aB ?? 0); }
       if (W.simFails) throw Object.assign(new Error(W.simFails), { data: W.simData || null });
       return '0x';
@@ -711,6 +717,99 @@ await test('cancel: the Swapboard is called with the order id (ETH-side orders u
   await waitModal(page, /Order cancelled/);
   sent = await calls(page, 'sendTx');
   assert.equal(sent[1].args.data, '0x21dd76f9' + '0'.repeat(63) + '1');
+});
+
+const fillBoard = () => { const E = 10n ** 18n, TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'; window.__w.board = [
+  { maker: '0x' + '22'.repeat(20), tA: TAC, aA: 2000n * E, tB: WETH, aB: 8n * 10n ** 16n },                    // 0: sells TAC at 0.00004 (better than market), partial
+  { maker: '0x' + '33'.repeat(20), tA: WETH, aA: 10n ** 17n, tB: TAC, aB: 4000n * E },                         // 1: buys TAC at 0.000025 (worse for a seller)
+  { maker: '0x' + '44'.repeat(20), tA: TAC, aA: 500n * E, tB: WETH, aB: 2n * 10n ** 16n, partial: false },    // 2: whole-only
+  { maker: '0x' + '11'.repeat(20), tA: TAC, aA: 300n * E, tB: WETH, aB: 12n * 10n ** 15n },                    // 3: mine
+]; };
+
+await test('fill: buy part of a sell order with ETH — the board quotes it, one call to the Swapboard carries the ETH', async (page) => {
+  await mount(page); await settle(page, 300);
+  await page.evaluate(fillBoard); await page.evaluate(() => { window.__w.addr = '0x' + '11'.repeat(20); });
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 200);
+  await toLimit(page); await settle(page, 300);
+  const buttons = await page.$$eval('[data-act=efill]', (bs) => bs.map((x) => [x.dataset.id, x.textContent]));
+  assert.deepEqual(buttons.sort(), [['0', 'Buy'], ['1', 'Sell'], ['2', 'Buy']], 'your own order has no fill button');
+  await page.click('[data-act=efill][data-id="0"]');
+  const d = await waitModal(page, /Buy TAC from this order/);
+  assert.match(d, /Sell 2,000 TAC.*at 0\.00004 ETH/s);
+  await page.fill('[data-k=fpay]', '0.02'); await settle(page, 500);
+  await shot(page, 'fill-modal');
+  let t = await page.textContent('.bm-modal');
+  assert.match(t, /You get500 TAC/);
+  assert.match(t, /You pay0\.02 ETH/);
+  assert.match(t, /0\.06 ETH of the order stays open for others/);
+  assert.doesNotMatch(t, /worse than/, 'a better-than-market price needs no acknowledgement');
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Bought 500 TAC/);
+  const sent = await calls(page, 'sendTx');
+  assert.equal(sent.length, 1, 'no allowance for an ETH buy');
+  assert.equal(sent[0].args.to, SWAPBOARD_ADDR);
+  assert.ok(sent[0].args.data.startsWith('0x6f608bab'), 'fill paying native ETH');
+  assert.equal(BigInt(sent[0].args.value), 2n * 10n ** 16n);
+  assert.equal(BigInt('0x' + sent[0].args.data.slice(10 + 128, 10 + 192)), 500n * 10n ** 18n, 'asks 500 TAC');
+  // over the order's cost is refused with the cost named
+  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await page.click('[data-act=efill][data-id="0"]'); await waitModal(page, /Buy TAC from this order/);
+  await page.fill('[data-k=fpay]', '1'); await settle(page, 500);
+  assert.match(await page.textContent('.bm-modal'), /more than the order needs — it costs 0\.08 ETH in full/);
+  assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true);
+});
+
+await test('fill: sell TAC into a bid — allowance to the board first, then the unwrap fill; a worse-than-market price must be acknowledged', async (page) => {
+  await mount(page); await settle(page, 300);
+  await page.evaluate(fillBoard); await page.evaluate(() => { window.__w.addr = '0x' + '11'.repeat(20); });
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 200);
+  await toLimit(page); await settle(page, 300);
+  await page.click('[data-act=efill][data-id="1"]');
+  await waitModal(page, /Sell TAC from this order/);
+  await page.fill('[data-k=fpay]', '1000'); await settle(page, 500);
+  const t = await page.textContent('.bm-modal');
+  assert.match(t, /You get0\.025 ETH/);
+  assert.match(t, /You pay1,000 TAC/);
+  assert.match(t, /worse than the market/);
+  assert.match(t, /paid in ETH/);
+  assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true, 'acknowledge first');
+  await page.check('[data-k=fack]'); await settle(page, 100);
+  assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), false);
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Sold 1,000 TAC/);
+  const sent = await calls(page, 'sendTx');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].args.to.toLowerCase(), TAC_ADDR.toLowerCase());
+  assert.ok(sent[0].args.data.startsWith('0x095ea7b3' + '000000000000000000000000' + SWAPBOARD_ADDR.slice(2).toLowerCase()), 'approves the board, not the router');
+  assert.equal(sent[1].args.to, SWAPBOARD_ADDR);
+  assert.ok(sent[1].args.data.startsWith('0x3987baf4'), 'the unwrapping fill');
+  assert.ok(!sent[1].args.value);
+});
+
+await test('fill: an all-or-nothing order is taken whole, at its full cost; a failing simulation or a quote the board refuses sends nothing', async (page) => {
+  await mount(page); await settle(page, 300);
+  await page.evaluate(fillBoard); await page.evaluate(() => { window.__w.addr = '0x' + '11'.repeat(20); });
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 200);
+  await toLimit(page); await settle(page, 300);
+  await page.click('[data-act=efill][data-id="2"]');
+  const d = await waitModal(page, /Buy TAC from this order/);
+  assert.match(d, /all or nothing/);
+  assert.equal(await page.getAttribute('[data-k=fpay]', 'readonly'), '');
+  assert.equal(await page.inputValue('[data-k=fpay]'), '0.02');
+  await settle(page, 500);
+  assert.match(await page.textContent('.bm-modal'), /You get500 TAC/);
+  await page.check('[data-k=fack]').catch(() => {});
+  await page.evaluate(() => { window.__w.calls = []; window.__w.simFails = 'execution reverted'; });
+  await page.click('.bm-mfoot .bm-go');
+  assert.match(await waitModal(page, /Nothing sent/), /order changed or was taken/);
+  assert.equal((await calls(page, 'sendTx')).length, 0);
+  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  // the board refuses to quote a part-amount
+  await page.evaluate(() => { window.__w.simFails = null; window.__w.quoteFails = true; });
+  await page.click('[data-act=efill][data-id="0"]'); await waitModal(page, /Buy TAC from this order/);
+  await page.fill('[data-k=fpay]', '0.01'); await settle(page, 500);
+  assert.match(await page.textContent('.bm-modal'), /board would not quote that amount/);
+  assert.equal(await page.isDisabled('.bm-mfoot .bm-go'), true);
 });
 
 await b.close();

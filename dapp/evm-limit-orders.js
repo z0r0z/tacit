@@ -36,6 +36,9 @@ const SEL = {
   initial: '878ea250',
   cancel: '514fcac7',
   cancelUnwrap: '21dd76f9',
+  quoteFill: 'f325beda',     // board view: (id, pay) -> (get, pay) for a part-fill, rounded the board's way
+  fillEth: '6f608bab',       // fill paying native ETH as msg.value: (id, deadline, get, recipient=0)
+  fillUnwrap: '3987baf4',    // fill whose WETH payout comes back as ETH: (id, deadline, pay, get, recipient=0)
 };
 
 const strip0x = (h) => String(h || '').replace(/^0x/i, '');
@@ -123,6 +126,34 @@ export function legsFromPrice({ side, amount, priceE18 }) {
 export function buildCancel({ id, order, board = SWAPBOARD }) {
   const unwrap = !!order && lc(order.tA) === lc(WETH);
   return { to: board, value: 0n, data: '0x' + (unwrap ? SEL.cancelUnwrap : SEL.cancel) + word(id), unwrap };
+}
+
+// ── filling (taking someone else's order) ──────────────────────────────────────
+// Straight against the board, no router. A 'sell' order (maker sells TAC for WETH) is bought
+// with native ETH sent as the call's value — no wrapping, no allowance. A 'buy' order (maker
+// sells WETH for TAC) is sold into with TAC after a one-time allowance to the board, and its
+// WETH payout is unwrapped to ETH. `pay` is in the order's asked-for token, `get` in the one
+// it sells; both come from quoteFill (or the order's full remaining amounts for a whole fill).
+export const encQuoteFill = (id, pay) => '0x' + SEL.quoteFill + word(id) + word(pay);
+export function decQuoteFill(raw) {
+  const h = strip0x(raw);
+  if (h.length < 128) return null;
+  const get = BigInt('0x' + h.slice(0, 64)), pay = BigInt('0x' + h.slice(64, 128));
+  return get > 0n && pay > 0n ? { get, pay } : null;
+}
+export function buildFill({ order, pay, get, now, board = SWAPBOARD }) {
+  const o = order, k = o.kind;
+  pay = BigInt(pay); get = BigInt(get);
+  if (pay <= 0n || get <= 0n) throw new Error('nothing to fill');
+  if (pay > o.aB || get > o.aA) throw new Error('that is more than the order has left');
+  const deadline = BigInt(now == null ? Math.floor(Date.now() / 1000) : now) + BigInt(PLACEMENT_WINDOW_SECS);
+  if (k === 'sell') {
+    return { to: board, value: pay, approval: null, spendsEth: true,
+      data: '0x' + SEL.fillEth + word(o.id) + word(deadline) + word(get) + addrWord(ZERO_ADDR) };
+  }
+  return { to: board, value: 0n, spendsEth: false,
+    approval: { token: TAC_ERC20, spender: board, amount: pay },
+    data: '0x' + SEL.fillUnwrap + word(o.id) + word(deadline) + word(pay) + word(get) + addrWord(ZERO_ADDR) };
 }
 
 // ── reading ────────────────────────────────────────────────────────────────────

@@ -21,7 +21,8 @@ import {
 import { keccak_256 } from './vendor/tacit-deps.min.js';
 import { hedgedRpc, nodeHealth } from './trade/rpc.js';
 import {
-  EXPIRY_CHOICES, buildPlaceOrder, buildCancel, legsFromPrice, readTacOrders, readInitial, filledBps,
+  EXPIRY_CHOICES, SWAPBOARD, buildPlaceOrder, buildCancel, buildFill, encQuoteFill, decQuoteFill,
+  legsFromPrice, readTacOrders, readInitial, filledBps,
 } from './evm-limit-orders.js';
 
 const DEBOUNCE_MS = 300;
@@ -942,15 +943,15 @@ function createLane(host, opts0) {
   }
   function paintBook() {
     const T = S.orders;
-    const head = `<div class="bm-book-head"><span>Price <em>ETH</em></span><span>Size <em>TAC</em></span><span>Total <em>ETH</em></span></div>`;
+    const head = `<div class="bm-book-head lim"><span>Price <em>ETH</em></span><span>Size <em>TAC</em></span><span>Total <em>ETH</em></span><span></span></div>`;
     let html = head;
     if (!T.loaded) html += `<div class="bm-empty">${T.failed ? `Couldn't read the order board — <button type="button" class="bm-link" data-act="eorefresh">try again</button>.` : 'Reading the order board…'}</div>`;
     else {
       const { asks, bids, me } = visibleBook();
-      const line = (o) => `<div class="bm-vrow ${o.kind === 'sell' ? 'ask' : 'bid'}${o.maker.toLowerCase() === me ? ' mine' : ''}"><span class="v">${fmtPriceE18(o.priceE18)}${o.maker.toLowerCase() === me ? ' <i class="bm-tag">yours</i>' : ''}</span><span class="o">${fmtTok(o.tac, 'TAC')}</span><span class="f">${fmtTok(o.eth, 'ETH')}</span></div>`;
+      const line = (o) => `<div class="bm-vrow ${o.kind === 'sell' ? 'ask' : 'bid'}${o.maker.toLowerCase() === me ? ' mine' : ''}"><span class="v">${fmtPriceE18(o.priceE18)}${o.maker.toLowerCase() === me ? ' <i class="bm-tag">yours</i>' : ''}</span><span class="o">${fmtTok(o.tac, 'TAC')}</span><span class="f">${fmtTok(o.eth, 'ETH')}</span><span class="x">${canFill(o) ? `<button type="button" class="bm-fillbtn" data-act="efill" data-id="${esc(String(o.id))}" title="${o.kind === 'sell' ? 'Buy TAC from this order' : 'Sell TAC into this order'}">${o.kind === 'sell' ? 'Buy' : 'Sell'}</button>` : ''}</span></div>`;
       const sub = (label, dirKey) => {
         const link = zswapDeepLink({ host: ZSWAP_HOST, dir: dirKey });
-        return `<div class="bm-book-sub"><span>${label}</span>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">fill on zSwap ↗</a>` : ''}</div>`;
+        return `<div class="bm-book-sub"><span>${label}</span>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer" title="The same board, on zSwap">open on zSwap ↗</a>` : ''}</div>`;
       };
       html += sub('Selling TAC', 'ETH_TO_TAC');
       html += asks.length ? asks.slice(0, BOOK_ROWS).reverse().map(line).join('') : '<div class="bm-empty">No one is selling TAC at a set price.</div>';
@@ -1179,6 +1180,141 @@ function createLane(host, opts0) {
     paintAll();
   }
 
+  // ── filling a resting order ────────────────────────────────────────────────
+  // A button on each order-board row takes that order in-page: an amount (what you spend), the
+  // board's own quote for it, a review, then one transaction straight against the Swapboard.
+  const canFill = (o) => {
+    const me = (address() || '').toLowerCase();
+    return o.maker.toLowerCase() !== me && !isExpired(o);
+  };
+  function openFill(o) {
+    if (S.busy || S.destroyed || !o) return;
+    if (!address()) return connect();
+    const buying = o.kind === 'sell';              // the order sells TAC: you spend ETH and get TAC
+    const payT = buying ? 'ETH' : 'TAC', getT = buying ? 'TAC' : 'ETH';
+    const maxPay = o.aB, whole = !o.partial;
+    const m = marketEthPerTac();
+    const priceF = toNum(o.priceE18);
+    const diffBps = m && priceF > 0 ? Math.round(((buying ? m / priceF : priceF / m) - 1) * 10000) : null;
+    const worse = diffBps != null && diffBps <= -LIMIT_WORSE_BPS;
+    const md = modal();
+    md.onEscape(() => md.close());
+    const bal = () => (buying ? S.ethBal : S.tacBal);
+    const start = (() => { const b = bal(); if (whole || b == null) return maxPay; return b > 0n && b < maxPay ? (buying && S.gasPrice ? (b > ethReserve() ? b - ethReserve() : 0n) : b) : maxPay; })();
+    md.set(`<h2>${buying ? 'Buy' : 'Sell'} TAC from this order</h2>
+      ${row('Order', `${esc(orderTitle(o))} <em>at ${fmtPriceE18(o.priceE18)} ETH</em>`)}
+      ${row('Left on it', `${fmtTok(o.tac, 'TAC')} TAC for ${fmtTok(o.eth, 'ETH')} ETH${whole ? ' <em>all or nothing</em>' : ''}`)}
+      <label class="bm-field"><span class="bm-label">${whole ? `The order costs` : `You spend`}</span>
+        <span class="bm-inputrow"><input data-k="fpay" inputmode="decimal" autocomplete="off" value="${esc(formatUnitsStr(start, 18, 18))}"${whole ? ' readonly' : ''} aria-label="Amount of ${payT} to spend"><span class="bm-unit bm-unit-static">${payT}</span></span></label>
+      ${whole ? '' : `<div class="bm-chips" data-k="fchips"><button type="button" data-p="25">25%</button><button type="button" data-p="50">50%</button><button type="button" data-p="100">All of it</button></div>`}
+      <div data-k="fquote" aria-live="polite"></div>
+      ${worse ? `<div class="bm-callout">This order's price is ${(Math.abs(diffBps) / 100).toFixed(1)}% worse than the market's ${fmtRate(m)} ETH per TAC. A Market ${buying ? 'buy' : 'sell'} pays you more.
+        <label class="bm-check"><input type="checkbox" data-k="fack"><span>Fill it anyway</span></label></div>` : ''}
+      <div data-k="fsteps"></div>`);
+    const $m = (k) => md.body.querySelector(`[data-k=${k}]`);
+    let cur = null, seq = 0, timer = null;
+    const goBtn = () => md.foot.querySelector('.bm-go');
+    const setGo = (on, label) => { const b = goBtn(); if (!b) return; b.disabled = !on; if (label) b.textContent = label; };
+    const gate = () => !worse || $m('fack')?.checked;
+    async function update() {
+      const my = ++seq;
+      const raw = parseUnitsStr($m('fpay').value);
+      const out = (html, ok) => { $m('fquote').innerHTML = html; cur = ok ? cur : null; setGo(!!ok && gate()); };
+      if (!raw || raw <= 0n) { cur = null; out('', false); return; }
+      if (raw > maxPay) { cur = null; out(`<div class="bm-q bm-warn">That is more than the order needs — it costs ${fmtTok(maxPay, payT)} ${payT} in full.</div>`, false); return; }
+      let pay = raw, get;
+      if (raw === maxPay) get = o.aA;
+      else {
+        out(`<div class="bm-q bm-muted">Asking the board…</div>`, false);
+        let q = null;
+        try { q = decQuoteFill(await rpc().call(SWAPBOARD, encQuoteFill(o.id, raw))); } catch {}
+        if (my !== seq) return;
+        if (!q) { cur = null; out(`<div class="bm-q bm-warn">The board would not quote that amount — try a larger one.</div>`, false); return; }
+        pay = q.pay; get = q.get;
+      }
+      const b = bal();
+      const fee = feeEstWei(LIMIT_GAS_GUESS + (buying ? 0n : GAS_GUESS.approve));
+      let msg = '';
+      if (b != null && pay > b) msg = `Not enough ${payT}: you hold ${fmtTok(b, payT)}.`;
+      else if (buying && S.ethBal != null && fee != null && pay + fee > S.ethBal) msg = 'Not enough ETH left for the network fee.';
+      cur = { pay, get };
+      const usd = buying ? ethUsdOf(pay) : ethUsdOf(get);
+      $m('fquote').innerHTML = `${row('You get', `<b>${fmtTok(get, getT)} ${getT}</b>${!buying && ethUsdOf(get) != null ? ` <em>${fmtUsd(ethUsdOf(get))}</em>` : ''}`)}
+        ${row('You pay', `${fmtTok(pay, payT)} ${payT}${buying && usd != null ? ` <em>${fmtUsd(usd)}</em>` : ''}${pay < raw ? ' <em>(the board rounds to its steps)</em>' : ''}`)}
+        ${row('Price', `1 TAC = ${fmtPriceE18(o.priceE18)} ETH${diffBps != null ? ` <em>${Math.abs(diffBps) < 5 ? 'at market' : `${(Math.abs(diffBps) / 100).toFixed(Math.abs(diffBps) < 1000 ? 2 : 0)}% ${diffBps >= 0 ? 'better' : 'worse'} than market`}</em>` : ''}`)}
+        ${row('Network fee', fee != null ? `≈ ${fmtTok(fee, 'ETH')} ETH${ethUsdOf(fee) != null ? ` <em>${fmtUsd(ethUsdOf(fee))}</em>` : ''}${buying ? '' : ' <em>(two transactions the first time)</em>'}` : 'shown in your wallet')}
+        ${pay < maxPay ? `<div class="bm-q bm-muted">${fmtTok(maxPay - pay, payT)} ${payT} of the order stays open for others.</div>` : ''}
+        ${buying ? '' : '<div class="bm-q bm-muted">You are paid in ETH — the board unwraps the maker\'s WETH for you.</div>'}
+        ${msg ? `<div class="bm-q bm-warn">${esc(msg)}</div>` : ''}`;
+      setGo(!msg && gate());
+    }
+    md.buttons([{ label: 'Close', onClick: () => md.close(), once: false },
+      { label: buying ? 'Buy TAC' : 'Sell TAC', primary: true, disabled: true, onClick: () => runFill(md, o, cur, $m) }]);
+    $m('fpay').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 250); });
+    $m('fack')?.addEventListener('change', () => setGo(!!cur && gate()));
+    $m('fchips')?.addEventListener('click', (e) => {
+      const p = e.target.closest('[data-p]'); if (!p) return;
+      const share = BigInt(p.dataset.p);
+      let v = share === 100n ? maxPay : (maxPay * share) / 100n;
+      const b = bal();
+      if (b != null && v > b) v = buying && S.gasPrice && b > ethReserve() ? b - ethReserve() : b;
+      $m('fpay').value = formatUnitsStr(v, 18, 18); update();
+    });
+    update();
+  }
+
+  async function runFill(md, o, cur, $m) {
+    const addr = address();
+    if (!addr || !cur) { md.close(); return; }
+    if (S.busy) { md.set('<h2>Another transaction is still running</h2><p class="bm-q">Wait for it to finish, then try again.</p>'); md.buttons([{ label: 'Close', primary: true, onClick: () => md.close() }]); return; }
+    S.busy = true; md.lockEscape();
+    const buying = o.kind === 'sell';
+    const approveStep = buying ? null : { status: 'queued', label: 'Allow the board to take your TAC' };
+    const signStep = { status: 'queued', label: 'Confirm in your wallet' };
+    const mineStep = { status: 'queued', label: 'Confirming on Ethereum' };
+    const steps = [...(approveStep ? [approveStep] : []), signStep, mineStep];
+    const paint = () => md.set(`<h2>${buying ? 'Buying' : 'Selling'}…</h2>${stepsHtml(steps)}`);
+    md.buttons([]); paint();
+    let err = null, hash = null, receipt = null;
+    try {
+      const built = buildFill({ order: o, pay: cur.pay, get: cur.get });
+      await ensureAllowance(built, addr, approveStep, paint);
+      signStep.status = 'working'; signStep.note = 'simulating'; paint();
+      const valueHex = built.value > 0n ? hex(built.value) : undefined;
+      try { await rpc().call(built.to, built.data, 'latest', { from: addr, value: valueHex }); }
+      catch (simErr) {
+        if (/insufficient funds/i.test(String(simErr?.message || ''))) throw new Error('insufficient funds');
+        const reason = decodeRevertReason(simErr);
+        throw new Error(reason ? `It would fail: ${reason}` : 'The order changed or was taken while you were deciding — nothing was sent. Refresh and try again.');
+      }
+      signStep.note = 'confirm in your wallet'; paint();
+      hash = await S.opts.sendTx({ from: addr, to: built.to, data: built.data, value: valueHex });
+      signStep.status = 'done'; signStep.note = ''; signStep.hash = hash;
+      mineStep.status = 'waiting'; mineStep.note = 'usually under a minute'; paint();
+      receipt = await waitForReceipt(hash);
+      if (receipt && receipt.status !== '0x1') throw new Error('The fill reverted on Ethereum — your funds stayed where they were, only the network fee was spent. The order may have just been taken.');
+      mineStep.status = 'done'; mineStep.note = '';
+    } catch (e) {
+      err = e;
+      const s = steps.find((x) => x.status === 'working' || x.status === 'waiting') || signStep;
+      s.status = 'failed'; s.note = friendlyEthError(e);
+      for (const x of steps) if (x.status === 'queued') x.status = 'skipped';
+    }
+    S.busy = false;
+    if (err) {
+      md.set(`<h2>${hash ? 'Fill failed' : 'Nothing sent'}</h2><p class="bm-q">${esc(friendlyEthError(err))}</p>${stepsHtml(steps)}`);
+      md.buttons([{ label: 'Done', primary: true, onClick: () => md.close() }]);
+      if (!isUserRejection(err)) notify(friendlyEthError(err), 'error');
+    } else {
+      const headline = buying ? `Bought ${fmtTok(cur.get, 'TAC')} TAC` : `Sold ${fmtTok(cur.pay, 'TAC')} TAC`;
+      md.set(`<h2>${headline}</h2><p class="bm-q">${buying ? 'The TAC is in your Ethereum wallet now.' : `About ${fmtTok(cur.get, 'ETH')} ETH is in your Ethereum wallet now.`} <a href="${esc(txUrl(hash))}" target="_blank" rel="noopener noreferrer">View on Etherscan ↗</a></p>${stepsHtml(steps)}`);
+      md.buttons([{ label: 'Done', primary: true, onClick: () => md.close() }]);
+      notify(headline, 'ok');
+    }
+    await refreshBalances(); await refreshOrders();
+    paintAll();
+  }
+
   // ── events ────────────────────────────────────────────────────────────────
   host.addEventListener('click', (e) => {
     if (S.destroyed) return;
@@ -1195,6 +1331,7 @@ function createLane(host, opts0) {
       return;
     }
     if (act === 'eprice') { S.priceStr = t.dataset.v; S.priceTouched = true; el.price.value = S.priceStr; S.ackLimit = false; paintLimitInputs(); paintQuote(); paintGo(); return; }
+    if (act === 'efill') { openFill(S.orders.book.find((o) => String(o.id) === t.dataset.id)); return; }
     if (act === 'ecancel') { cancelOrder(S.orders.mine.find((o) => String(o.id) === t.dataset.id)); return; }
     if (act === 'eorefresh') { S.orders.failed = false; paintOrders(); refreshOrders(); return; }
     if (act === 'eside') {
