@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stageChanged } from './stage.mjs';
 
 // Text that came from a person or a model is shown as text: GitHub notifies whoever is @mentioned and links #123 to an issue, so neither survives into a PR body.
 export const defang = (t, n = 2000) => String(t ?? '').replace(/\r/g, '').replace(/@(?=[A-Za-z0-9_-])/g, '@​').replace(/#(?=\d)/g, '#​').slice(0, n);
@@ -33,9 +34,10 @@ export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 
   const tok = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
   const auth = tok ? ['-c', `http.https://github.com/.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${tok}`).toString('base64')}`] : [];
   const redact = (t) => { let x = String(t || ''); if (tok) x = x.split(tok).join('***').split(Buffer.from(`x-access-token:${tok}`).toString('base64')).join('***'); return x.trim().slice(0, 300); };
-  const steps = [['checkout', ['checkout', '-q', '-b', branch]], ['add', ['add', '-A', '--', '.', ':(exclude)node_modules', ':(exclude)*/node_modules']],
-    ['commit', ['-c', 'user.name=tacit-bot', '-c', 'user.email=tacit-bot@users.noreply.github.com', 'commit', '-q', '-m', title]], ['push', [...auth, 'push', '-q', remote, branch]]];
-  for (const [label, args] of steps) { const r = git(...args); if (r.status !== 0) return { error: `git ${label} failed: ${redact(r.stderr)}`, branch }; }
+  // (the files are added by name, see stage.mjs: an exclude pathspec next to a .gitignore that names node_modules made `git add` exit 1 and the PR was never opened)
+  const steps = [['checkout', () => git('checkout', '-q', '-b', branch)], ['add', () => { const s = stageChanged(git); return { status: s.ok ? 0 : 1, stderr: s.error }; }],
+    ['commit', () => git('-c', 'user.name=tacit-bot', '-c', 'user.email=tacit-bot@users.noreply.github.com', 'commit', '-q', '-m', title)], ['push', () => git(...auth, 'push', '-q', remote, branch)]];
+  for (const [label, run] of steps) { const r = run(); if (r.status !== 0) return { error: `git ${label} failed: ${redact(r.stderr)}`, branch }; }
   const dir = mkdtempSync(join(tmpdir(), 'prbody-')); const f = join(dir, 'body.md');
   try {
     writeFileSync(f, body);
@@ -48,9 +50,12 @@ export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 
 
 // What the Discord side is told (the API turns it into a message from tacit-bot): the outcome, a short text, which checks failed, and the PR address if there is one.
 export function reportPayload({ task, result, prUrl }) {
-  const failed = (result.gates || []).filter((g) => !g.ok);
-  return { id: String(task.id).slice(0, 40), kind: task.kind === 'testgap' ? 'touchup' : task.kind, status: result.status, title: defang(result.title || prTitle(result.summary), 90),
-    text: defang(result.summary, 700), failedGates: failed.map((g) => `${g.gate}: ${defang(g.note, 120)}`).slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
+  const failed = (result.gates || []).filter((g) => !g.ok).map((g) => `${g.gate}: ${defang(g.note, 120)}`);
+  // every check passed but the draft PR could not be opened (a git or gh step failed): Discord is told that, as a suggestion with the reason, and never "Draft PR for review" with no link
+  const notOpened = result.status === 'pr' && !prUrl && !!result.deliverError;
+  if (notOpened) failed.push(`the draft PR could not be opened: ${defang(result.deliverError, 110)}`);
+  return { id: String(task.id).slice(0, 40), kind: task.kind === 'testgap' ? 'touchup' : task.kind, status: notOpened ? 'suggestion' : result.status, title: defang(result.title || prTitle(result.summary), 90),
+    text: defang(result.summary, 700), failedGates: failed.slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
     ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,
     source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined };

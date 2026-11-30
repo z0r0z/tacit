@@ -10,6 +10,7 @@ import path from 'node:path';
 import { defang, prTitle, branchOf, reportPayload, prBody } from './deliver.mjs';
 import { decide, recentFiles, validTarget, decideReview, validGap } from './pr-agent.mjs';
 import { checkPatch } from './gates.mjs';
+import { stageChanged } from './stage.mjs';
 import { compact, NO_WRITE, taskPrompt, SYSTEM, REVIEW_SYSTEM, makeReviewTools, makeHands, taskContext, DIFF_PAGE, DIFF_RESULT_CAP, splitDiff, batchDiff, numberDiff, specsFor, REVIEW_SYSTEM_INLINE } from './engine.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname), CLI = path.join(HERE, 'pr-agent.mjs');
@@ -27,6 +28,9 @@ function mkRepo() {
   W(root, 'tests/add-basic.test.mjs', "import { add } from '../src/add.mjs';\nif (add(0, 0) !== 0) { console.error('add(0,0) should be 0'); process.exit(1); }\nconsole.log('ok');\n");
   W(root, 'tests/greet.test.mjs', "import { greet } from '../src/greet.mjs';\nif (greet('x') !== 'Hello x') process.exit(1);\nconsole.log('ok');\n");
   W(root, '.env', 'API_KEY=hunter2\n'); W(root, 'contracts/Vault.sol', '// protected\n'); W(root, '.github/workflows/ci.yml', 'name: ci\n'); W(root, 'package.json', '{"name":"t"}\n');
+  // like the real checkout after `npm ci`: node_modules (at the top and inside a folder) is there, and .gitignore names it. (The first test-gap run that passed every gate opened no pull request
+  // because `git add` exits 1 when an `:(exclude)node_modules` pathspec meets an ignored node_modules, and this repository had neither.)
+  W(root, '.gitignore', 'node_modules/\n'); W(root, 'node_modules/dep/index.js', 'module.exports = 1;\n'); W(root, 'worker/node_modules/dep/index.js', 'module.exports = 1;\n');
   sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'base'); return root;
 }
 const NEWTEST_FAILS_BEFORE = "import { add } from '../src/add.mjs';\nif (add(2, 3) !== 5) { console.error('add(2,3) should be 5'); process.exit(1); }\nconsole.log('ok');\n";
@@ -143,7 +147,38 @@ try {
     check('the PR is opened as a DRAFT against main from the bot branch', /pr create/.test(g) && /--draft/.test(g) && /--base main/.test(g) && /--head bot\/r-deliver1/.test(g), g.trim());
     const body = readFileSync(ghlog + '.body', 'utf8');
     check('the request text cannot mention a person or link an issue', !/@someone/.test(body) && !/#77/.test(body) && body.includes('@​someone') && body.includes('#​77'));
-    check('the base branch on the remote is untouched', sh(remote, 'rev-parse', 'main').stdout.trim() === sh(root, 'rev-parse', 'origin/main').stdout.trim()); }
+    check('the base branch on the remote is untouched', sh(remote, 'rev-parse', 'main').stdout.trim() === sh(root, 'rev-parse', 'origin/main').stdout.trim());
+    check('the commit holds the change and nothing else (node_modules is there, at the top and in worker/, and is not in it)', sh(root, 'show', '--name-only', '--format=', 'bot/r-deliver1').stdout.trim().split('\n').sort().join(',') === 'src/add.mjs,tests/add-new.test.mjs'); }
+
+  // 12b. a delivery that fails after the checks passed is told as it is: kept in the result, and told to Discord as a suggestion that could not become a PR (never "Draft PR for review" with no link)
+  { const root = mkRepo();   // no remote: the push fails
+    script = [...FIX, call('create_file', { path: 'tests/add-new.test.mjs', content: NEWTEST_FAILS_BEFORE }), call('finish', { summary: 'add returns the sum of its arguments' })]; reports.length = 0;
+    const r = await cli(root, { ...req('please fix add'), id: 'r-nopush1' }, ['--deliver', 'both', '--report-api', BASE, '--report-secret-env', 'TEST_REPORT_SECRET'], { TEST_REPORT_SECRET: 'report-secret-xyz' });
+    const p = reports.at(-1)?.body;
+    check('a delivery that fails is kept in the result, and the attempt still counts as a change that passed its checks', r.result?.status === 'pr' && /git push failed/.test(r.result.deliverError || '') && !r.result.prUrl, r.result?.deliverError);
+    check('Discord is told a suggestion that could not become a PR, with the reason, and no PR address', p?.status === 'suggestion' && !p.prUrl && p.failedGates.some((g) => /the draft PR could not be opened: git push failed/.test(g)) && p.files.includes('tests/add-new.test.mjs'), JSON.stringify(p).slice(0, 300)); }
+  { const a = reportPayload({ task: { id: 'a-1' }, result: { status: 'pr', summary: 'x', gates: [{ gate: 'small', ok: true }], deliverError: 'git push failed: no remote' } });
+    const b = reportPayload({ task: { id: 'a-1' }, result: { status: 'pr', summary: 'x', gates: [{ gate: 'small', ok: true }], deliverError: 'git push failed: no remote' }, prUrl: 'https://github.com/z0r0z/tacit/pull/9' });
+    const c = reportPayload({ task: { id: 'a-1' }, result: { status: 'pr', summary: 'x', gates: [{ gate: 'small', ok: true }] } });
+    check('only a PR that has no address and a delivery error is told as a suggestion: with its address, or with no error, it stays a PR', a.status === 'suggestion' && a.failedGates.length === 1 && b.status === 'pr' && b.failedGates.length === 0 && c.status === 'pr'); }
+
+  // 12c. staging by name: the edited, the new and the deleted go in whatever they are called, node_modules never does, and git's exit status is zero
+  { const root = mkRepo(); const git = (...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8' });
+    const accent = `tests/caf${String.fromCodePoint(0xe9)}.test.mjs`;
+    W(root, 'src/add.mjs', 'export const add = (a, b) => a + b;\n'); W(root, 'tests/new one.test.mjs', 'x\n'); W(root, accent, 'y\n'); W(root, ':(exclude)odd.txt', 'z\n'); rmSync(path.join(root, 'src/greet.mjs'));
+    const st = stageChanged(git); const staged = git('-c', 'core.quotepath=off', 'diff', '--cached', '--no-renames', '--name-only').stdout.split('\n').filter(Boolean).sort();
+    check('the edited, the new (a space, an accent, a name that looks like a pathspec) and the deleted are staged by name; the ignored node_modules is left alone and git exits zero', st.ok && staged.join('|') === [':(exclude)odd.txt', 'src/add.mjs', 'src/greet.mjs', accent, 'tests/new one.test.mjs'].sort().join('|'), staged.join('|') + ' ' + st.error); }
+  { const root = mkdtempSync(path.join(tmp, 'plain-')); sh(root, 'init', '-q', '-b', 'main'); sh(root, 'config', 'user.name', 't'); sh(root, 'config', 'user.email', 't@t'); W(root, 'a.txt', '1\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'base');
+    W(root, 'a.txt', '2\n'); W(root, 'node_modules/x/i.js', 'm\n'); W(root, 'worker/node_modules/y/i.js', 'm\n');   // no .gitignore here: git would take them
+    const st = stageChanged((...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8' }));
+    check('a node_modules that .gitignore does not name is still never staged', st.ok && sh(root, 'diff', '--cached', '--name-only').stdout.trim() === 'a.txt', sh(root, 'diff', '--cached', '--name-only').stdout); }
+  { const names = Array.from({ length: 950 }, (_, i) => `f/${i}.txt`); const adds = [];
+    const fake = (...a) => a[0] === 'status' ? { status: 0, stdout: names.map((n) => `?? ${n}\0`).join('') } : (adds.push(a.slice(a.indexOf('--') + 1)), { status: 0, stdout: '', stderr: '' });
+    const st = stageChanged(fake);
+    check('a change of very many files is added in pieces of at most 400 names, every name once', st.ok && adds.length === 3 && adds.every((x) => x.length <= 400) && new Set(adds.flat()).size === 950 && adds.flat().length === 950); }
+  { const root = mkRepo(); W(root, 'src/add.mjs', 'export const add = (a, b) => a + b;\n'); writeFileSync(path.join(root, '.git', 'index.lock'), '');   // a lock left behind: git cannot stage
+    const g = checkPatch({ repo: root, noweb: undefined, limits: {} }).gates.find((x) => x.gate === 'has a change');
+    check('when the change cannot be staged the first gate says so, and not "nothing was edited"', g && !g.ok && /could not be staged/.test(g.note), JSON.stringify(g)); }
 
   // running the same test again after an edit is NOT a repeat (the result can change); running it again with nothing edited is
   { const root = mkRepo(); script = [call('run_test', { file: 'tests/greet.test.mjs' }), call('run_test', { file: 'tests/greet.test.mjs' }), call('replace', { path: 'src/greet.mjs', old: "'Hello '", new: "'Hello, '" }), call('run_test', { file: 'tests/greet.test.mjs' }), call('read_file', { path: 'src/greet.mjs' }), call('read_file', { path: 'src/greet.mjs' }), call('finish', { summary: 'NOTHING: probing the guard' })];
@@ -233,8 +268,8 @@ try {
   check('it asks for a test on every behavior change, an extracted function when the code cannot be imported, the awkward inputs, and an honest SUGGEST when no real test is possible',
     /Every change to behavior needs a test/.test(SYSTEM) && /move just that logic into a small exported function/.test(SYSTEM) && /not a number, negative, very large/.test(SYSTEM) && /call finish with "SUGGEST: "/.test(SYSTEM));
   // the gateway is told how a REAL attempt ended (it pays the machines that served the turns by that); a dry run and an attempt that was never served are not reported
-  check('only the two real runs earlier (the report and the real delivery) were reported to the gateway: a suggestion and a PR, as the same attempt ids, with the bearer token',
-    outcomes.length === 2 && outcomes[0].body.status === 'suggestion' && outcomes[1].body.status === 'pr' && outcomes.every((o) => o.auth === 'Bearer secret-for-the-test' && /^r-/.test(o.body.attempt)) && outcomes[1].body.attempt === 'r-deliver1', JSON.stringify(outcomes.map((o) => o.body)));
+  check('only the three real runs earlier (the report, the real delivery and the delivery that failed) were reported to the gateway: a suggestion and two PRs, as the same attempt ids, with the bearer token',
+    outcomes.length === 3 && outcomes[0].body.status === 'suggestion' && outcomes[1].body.status === 'pr' && outcomes[2].body.status === 'pr' && outcomes.every((o) => o.auth === 'Bearer secret-for-the-test' && /^r-/.test(o.body.attempt)) && outcomes[1].body.attempt === 'r-deliver1' && outcomes[2].body.attempt === 'r-nopush1', JSON.stringify(outcomes.map((o) => o.body)));
   { const root = mkRepo(); nodes = 0; const before = outcomes.length; script = [...FIX];
     const r = await cli(root, req(), ['--deliver', 'none']); nodes = 1;
     check('an attempt the gateway could not serve (no node) is not reported as an outcome', r.result?.status === 'unavailable' && outcomes.length === before); }
@@ -383,7 +418,8 @@ try {
     const body = readFileSync(path.join(r.out, 'pr-body.md'), 'utf8');
     check('the PR text says what was planted and that this adds the missing test, and the Discord report goes out as a touch-up (a kind the API knows)', /planted a one-line bug at tools\/range\.mjs:1/.test(body) && /adds the test that was missing/.test(body) && JSON.parse(readFileSync(path.join(r.out, 'report.json'), 'utf8')).kind === 'touchup');
     const u = requests.at(-1).body.messages[1].content;
-    check('the model was given the task: the line, the change, a test to copy, and the rule that nothing else changes', /test-writing task/.test(u) && u.includes('n > 0') && /range-basic\.test\.mjs/.test(u) && /Nothing else may be changed/.test(u) && /inputs/.test(u)); }
+    check('the model was given the task: the line, the change, a test to copy, and the rule that nothing else changes', /test-writing task/.test(u) && u.includes('n > 0') && /range-basic\.test\.mjs/.test(u) && /Nothing else may be changed/.test(u) && /inputs/.test(u)); 
+    check('and told to describe the behavior and not the planted change (the real code has no such bug), and not to use the network', /do not mention the change above or call anything a bug/.test(u) && /set globalThis\.fetch to your own function/.test(u)); }
   { const root = mkGapRepo(); script = [call('create_file', { path: 'tests/range-same.test.mjs', content: SAME }), call('finish', { summary: 'another inRange test' })];
     const r = await cli(root, gapTask(), ['--dry-run']);
     check('a test that still passes with the planted bug is caught: a suggestion, not a PR', r.result?.status === 'suggestion' && gate(r, 'new test fails with the planted bug')?.ok === false && /still passes with the bug/.test(gate(r, 'new test fails with the planted bug').note) && r.result.weakTest === true, gate(r, 'new test fails with the planted bug')?.note); }
