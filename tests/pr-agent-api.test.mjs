@@ -444,7 +444,7 @@ ok('a report for another PR address is left alone', await (async () => { const o
     const rec = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(201)}`)), nb = inBugs().length, n = sent.length;
     await post('/pr-agent/report', base({ id: rec.run, source: `${GEN}:${mid(201)}`, prUrl: 'https://github.com/z0r0z/tacit/pull/4402' }));
     const said = inGen().at(-1), done = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(201)}`)), g = gh.length, again = await j(await gen(mid(201), ASKER, [], { open: true }));
-    return rec.channel === GEN && said.body.content === BUG_REPLIES.pr('https://github.com/z0r0z/tacit/pull/4402') && said.body.message_reference.channel_id === GEN && said.body.allowed_mentions.replied_user === true
+    return rec.channel === GEN && said.body.content === BUG_REPLIES.pr('https://github.com/z0r0z/tacit/pull/4402') && said.body.message_reference.channel_id === GEN && said.body.allowed_mentions.replied_user === false && said.body.allowed_mentions.parse.length === 0
       && inBugs().length === nb && sent.length === n + 2 && done.status === 'done' && again.ignored === 'done' && gh.length === g; })());
   ok('the offer to read around the message is made for an open channel (once, for someone who may ask), and the reading is taken with the same checks', await (async () => {
     human(203, {}); const g = gh.length, offer = await j(await gen(mid(203), ASKER, [], { open: true, canAround: true })), none = await j(await gen(mid(203), STRANGER, [], { open: true, canAround: true }));
