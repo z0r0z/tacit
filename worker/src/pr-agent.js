@@ -347,6 +347,8 @@ export async function bugApprove(env, b, fetchImpl = fetch, now = new Date()) {
   if (!mayAsk(env, { member: { user: { id: String(b.user.id) }, roles } }).ok) return { status: 200, body: { ok: true, ignored: 'not allowed' } };   // anyone can react: only those who may ask are heard
   const around = cleanAround(env, b.around);
   let rec = JSON.parse((await env.REGISTRY_KV.get(`bug:${b.message}`)) || 'null');
+  // A run that found nothing leaves the report free: a maintainer may try again (the agent gets better, and so can the report). One that ended in a PR or a suggestion is done.
+  if (rec?.status === 'done' && rec.outcome === 'nothing') rec.status = 'noted';
   // The watcher can read what is around the message, but only a ✅ that would start a run is worth those reads of the channel: it says it can (canAround) and is asked to, once, and then sends the same ✅
   // again with the reading. (A report already running, done or pointed to the security email needs none; a stranger's ✅ was turned away above.)
   if (!around && b.canAround === true && (!rec || rec.status === 'noted')) return { status: 200, body: { ok: true, need: 'around' } };
