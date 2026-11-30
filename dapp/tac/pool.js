@@ -45,7 +45,12 @@ const txLink = (txid) => {
   const a = document.createElement('a');
   a.href = `https://mempool.space/tx/${txid}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
   a.textContent = `${txid.slice(0, 10)}…`;
-  return a;
+  const x = document.createElement('a');   // the same transaction on tacitscan, an independent reader of Tacit assets
+  x.href = `https://tacitscan.io/tx/${txid}`; x.target = '_blank'; x.rel = 'noopener noreferrer';
+  x.className = 'xs'; x.textContent = 'tacitscan ↗';
+  const f = document.createDocumentFragment();
+  f.append(a, x);
+  return f;
 };
 const lc = (s) => String(s || '').toLowerCase();
 const escMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -422,6 +427,10 @@ export function makeTacPool(ctx) {
     if (!t) return;
     t.value = a || ''; p.value = w ? w.addressString : '';
     t.placeholder = p.placeholder = w ? 'Reading…' : 'Open your Tacit wallet to see it';
+    let btc = null;
+    try { btc = w ? T.wallet.address() : null; } catch {}
+    const fm = q('tp-find-me');
+    if (fm) { fm.hidden = !btc; if (btc) q('tp-find-link').href = `https://tacitscan.io/address/${btc}`; }
   }
 
   async function doShield() {
@@ -800,6 +809,7 @@ export function makeTacPool(ctx) {
       <div class="amt text"><input id="tp-recv-tacit" readonly><button class="link" type="button" id="tp-copy-tacit">Copy</button></div>
       <div class="lbl"><label for="tp-recv-pool">Pool address, for an app that asks for bp1…</label></div>
       <div class="amt text"><input id="tp-recv-pool" readonly><button class="link" type="button" id="tp-copy-pool">Copy</button></div>
+      <p class="tp-find" id="tp-find-me" hidden>Find yourself: <a id="tp-find-link" target="_blank" rel="noopener noreferrer">your holdings on tacitscan</a></p>
       <button class="btn ghost" type="button" id="tp-scan">Scan for payments</button>
       <div class="status" id="tp-st-recv" role="status"></div>
     </div>`;
