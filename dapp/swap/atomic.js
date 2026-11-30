@@ -958,10 +958,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     pressSay(C, cancelledLine(C));
   }
   // the press ends without a swap: the line says why, and what of the deposit is where
-  function endPress(C, h, cls = 'err') {
+  // (`h` is text; `raw` says it is markup the caller has already escaped, for a line that carries a link)
+  function endPress(C, h, cls = 'err', raw = false) {
     if (L.chain !== C) return;
     C.phase = 'ended'; L.chain = null; L.sticky = !!h;
-    say(esc(h), cls); paint();
+    say(raw ? h : esc(h), cls); paint();
     requote(true);
   }
   async function oneClick(add) {
@@ -1114,7 +1115,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     }
     if (g !== gen || L.chain !== C) return;
     if (C.cancelled) { endPress(C, 'Cancelled. Your BTC is at your Bitcoin address; Send BTC below sends it anywhere.', ''); readMe(true); return; }
-    if (!C.coins) { endPress(C, `The payment${link ? '' : ''} is not showing on Bitcoin yet. Nothing was swapped: once it arrives, its sats are at your Tacit wallet’s Bitcoin address, and the swap can be pressed again.`); return; }
+    // (the payment's own link stays in the line: it is what the person checks while it does not show)
+    if (!C.coins) { endPress(C, `The payment${link} is not showing on Bitcoin yet. Nothing was swapped: once it arrives, its sats are at your Tacit wallet’s Bitcoin address, and the swap can be pressed again.`, 'err', true); return; }
     C.mined = true;
     await startPress(C);
   }
