@@ -659,6 +659,8 @@ test('a split bridge that cannot be had says why: the providers hold too little 
   const t = await one.open();
   const n = await t.sweepOffer(one.providers, 800n * TAC);
   assert.deepEqual([n.ok, n.why, n.parts, n.notes, n.held / TAC], [false, 'notes', 2, 1, 1000n]);
+  assert.equal(n.fit, 500n * TAC, 'what the one note can carry: the most any one provider takes whole (A, 500)');
+  assert.equal(await t.maxNow(one.providers), 500n * TAC, 'and Max says the same');
   // a provider that does not answer is left out and the split planned again over the rest; with none left it says so
   const down = splitSession([900, 300, 250, 100], { down: new Set(['c']) });
   const d = await down.open();

@@ -4,11 +4,11 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=28497f62';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=cc132d9a';
-import { mountProvide } from '/fast/provide.js?cb=93ae1cc8';
+import { mountFast } from '/fast/ui.js?cb=d83aa0c1';
+import { mountProvide } from '/fast/provide.js?cb=cb0cf7d2';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
 import { mountReverse } from '/fast/reverse.js?cb=826337bd';
-import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2b503470';
+import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=b56b6419';
 import { makeWants } from '/fast/want.js?cb=41285a3e';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { invaderSvg } from '/prove/invader.js';
@@ -21,7 +21,7 @@ const TACIT_URL = '/tacit.js?cb=9a3724a4';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
-const wire = () => { warm(); return import('/fast/wire.js?cb=a20175a8'); };
+const wire = () => { warm(); return import('/fast/wire.js?cb=3316ec59'); };
 for (const ev of ['pointerdown', 'focusin']) document.querySelector('main')?.addEventListener(ev, warm, { once: true });
 
 async function lists() {
@@ -44,7 +44,8 @@ const ENDED = ['done', 'refunded', 'rejected', 'aborted', 'lost'];
 const hasOpen = (pub) => {
   try {
     const p = OPEN_PREFIX(pub);
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(p) && !ENDED.includes(JSON.parse(localStorage.getItem(k)).phase)) return true; }
+    // (a record that cannot be read is not a reason to say that none is open: each is read on its own)
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (!k || !k.startsWith(p)) continue; try { if (!ENDED.includes(JSON.parse(localStorage.getItem(k)).phase)) return true; } catch { /* this one is not a record */ } }
   } catch { /* nothing kept */ }
   return false;
 };
@@ -126,9 +127,9 @@ mountBound({
 // Sending private TAC for TAC on Bitcoin, with a provider whose ad says it sells that way (its `reverse` terms). The panel stays hidden until one does.
 // The boards are read for it at most once a minute.
 let sellers = { at: 0, list: [] };
-const reverseProviders = async () => { if (Date.now() - sellers.at > 60000) sellers = { at: Date.now(), list: await discoverProviders(await LISTS) }; return sellers.list; };
+const listedProviders = async () => { if (Date.now() - sellers.at > 60000) sellers = { at: Date.now(), list: await discoverProviders(await LISTS) }; return sellers.list; };
 const send = mountReverse({
-  root: document.getElementById('send'), keyS, signIn, providers: reverseProviders,
+  root: document.getElementById('send'), keyS, signIn, providers: listedProviders,
   open: async () => {
     const pubHex = keyS.key.pubHex, priv = keyS.priv(), [ux, { openReverse }] = await Promise.all([getUx(), wire()]);
     return TS.withKey((T) => openReverse({ T, withKey: (fn) => TS.withKey(fn, pubHex), ux, priv, pubHex, wallet: sendWallet, ask }), pubHex);
@@ -136,7 +137,7 @@ const send = mountReverse({
 });
 
 const provide = mountProvide({
-  base: PROVIDER_DEFAULTS, notify, ask: () => wants.ask(), root: document.getElementById('provide'), keyS, hasOpen, settings, waiting: () => wants.waiting(), signIn,
+  base: PROVIDER_DEFAULTS, notify, ask: () => wants.ask(), root: document.getElementById('provide'), keyS, hasOpen, settings, waiting: () => wants.waiting(), market: listedProviders, signIn,
   open: async () => {
     const pubHex = keyS.key.pubHex, priv = keyS.priv(), [ux, { openProvider }] = await Promise.all([getUx(), wire()]), { boards } = await LISTS;
     return TS.withKey((T) => openProvider({ T, withKey: (fn) => TS.withKey(fn, pubHex), ux, priv, pubHex, boards, wallet: sendWallet, ask }), pubHex);

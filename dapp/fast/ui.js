@@ -23,7 +23,7 @@ const range = (a, b) => `${fmtTac(a, 2)} to ${fmtTac(b, 2)} TAC`;
 
 export function mountFast({ root, keyS, signIn, open, discover, wants = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
   const doc = root.ownerDocument;
-  const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, waits: null, depthTimer: 0 };
+  const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null, fitNote: '', waits: null, depthTimer: 0 };
   let kept = 0;
   try { kept = Number(doc.defaultView.localStorage.getItem(KEPT)) || 0; } catch { }
 
@@ -58,6 +58,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     </div>
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
+    <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
     <p class="alt" id="fx-sell" hidden>Or sell it for sats on Bitcoin: <a href="/trade/tac/?lane=btc">trade TAC on Bitcoin</a>.</p>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
@@ -81,6 +82,9 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     // a refusal of this TAC's history leaves the bridge no way out, so the page says where it can be sold instead
     const sell = $('fx-sell');
     if (sell) sell.hidden = !(S.note && S.note === S.lineageNote);
+    // a split the key's notes cannot fund: the way out is one press, bridging what they can carry now, or the page that splits a note
+    const fix = $('fx-fix');
+    if (fix) { const on = !!(S.fit && S.note && S.note === S.fitNote), some = on && S.fit.fit > 0n; fix.hidden = !on; $('fx-fit').hidden = !some; $('fx-fit-or').hidden = !some; $('fx-fit').textContent = some ? `Bridge ${fmtTac(S.fit.fit)} TAC now` : ''; }
   }
 
   const others = () => S.providers.filter((p) => !(keyS.unlocked && keyS.key && p.id === keyS.key.pubHex));
@@ -170,7 +174,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     else if (q) {
       const c = S.cost, sm = summary();
       $('fx-big').textContent = fmtTac(q.evmAmount);
-      const btc = c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(c.total.toLocaleString('en-US'))} sats${c.take ? `<small>${esc(c.take.toLocaleString('en-US'))} of it is the provider's take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ''}</small>` : ''}</b></div>`
+      const btc = c && c.total ? `<div class="kv"><span>Bitcoin fee</span><b class="num">≈ ${esc(c.total.toLocaleString('en-US'))} sats${c.take ? `<small>${esc(c.take.toLocaleString('en-US'))} of it is the provider's take${c.takeInLock ? ', and it comes back to you if the bridge does not go through' : ', and the provider keeps it if the bridge does not go through'}</small>` : ''}</b></div>`
         : q.takeSats ? `<div class="kv"><span>Bitcoin fee</span><b class="num">${esc(q.takeSats.toLocaleString('en-US'))} sats<small>for the provider's take, and your own transaction's fee</small></b></div>` : '';
       recv.innerHTML = `${sm && sm.count > 1 && S.best ? `<div class="kv"><span>Provider</span><b>${face(S.best.id)}${esc(S.best.name || 'Provider')}<small class="num">${esc(keyTag(S.best.id))}</small></b></div>` : ''}<div class="kv"><span>Fee</span><b class="num">${esc(fmtTac(q.fee))} TAC<small>${esc(pct(q.fee, q.btcValue))}</small></b></div>${btc}
         <div class="kv"><span>Time</span><b class="num">about ${minutesFor(q.minConfs)} minutes<small>${Math.max(1, Number(q.minConfs) || 1)} Bitcoin confirmation${(Number(q.minConfs) || 1) > 1 ? 's' : ''}, then a pool settle</small></b></div>${highTake(q) ? `
@@ -223,7 +227,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   };
   // Bridges this browser holds that are not finished (the records are plain files in the browser: no key is needed to see that there are some), and what a bridge
   // that did not go through is waiting for. A returning visitor sees it at once, signed in or not, and is told what moves it on: this page, with the wallet open.
-  const DONE_PHASES = ['done', 'refunded', 'counter-took'];
+  const DONE_PHASES = ['done', 'refunded', 'counter-took', 'aborted'];
   function localPending() {
     const out = [];
     try {
@@ -361,7 +365,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   function reset(text) {
     if (S.stop) { S.stop(); S.stop = null; }
     clearTimeout(S.timer); clearInterval(S.watch); S.seq++;
-    Object.assign(S, { sess: null, pub: null, bal: null, quotes: [], quote: null, best: null, amt: '', recs: [], busy: false, opening: null, want: null, told: false, cost: null, sure: null, checking: false, anyOnly: null, split: null });
+    Object.assign(S, { sess: null, pub: null, bal: null, quotes: [], quote: null, best: null, amt: '', recs: [], busy: false, opening: null, want: null, told: false, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null });
     $('fx-amt').value = '';
     note(text || '');
     paint();
@@ -417,7 +421,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   const wantPrice = (units) => (S.want && S.want.maxFeeBps != null && units === S.want.amount ? { maxFeeBps: S.want.maxFeeBps } : {});
   function typed() {
     readProviders();
-    S.amt = $('fx-amt').value; S.quotes = []; S.quote = null; S.best = null; S.note = ''; S.cost = null; S.sure = null; S.checking = false; S.anyOnly = null; S.split = null; S.pinNote = '';
+    S.amt = $('fx-amt').value; S.quotes = []; S.quote = null; S.best = null; S.note = ''; S.cost = null; S.sure = null; S.checking = false; S.anyOnly = null; S.split = null; S.fit = null; S.pinNote = '';
     clearTimeout(S.timer); const seq = ++S.seq;
     const units = parseTac(S.amt);
     paintForm();
@@ -468,13 +472,20 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     try { o = await sess.sweepOffer(others(), units); } catch (e) { if (seq === S.seq) { S.checking = false; note(wording(e), true); paintForm(); } return; }
     if (seq !== S.seq || S.sess !== sess) return;
     S.checking = false;
-    if (!o.ok) { note(splitWhy(o, units), true); paintForm(); return; }
+    if (!o.ok) {
+      const why = splitWhy(o, units);
+      S.fit = o.why === 'notes' ? { fit: o.fit != null && o.fit < units ? o.fit : 0n } : null; S.fitNote = why;
+      note(why, true); paintForm(); return;
+    }
     S.split = o;
     if (o.cost && o.cost.short) note(splitShort(o), true); else note('');
     paintForm();
   }
   function splitWhy(o, units) {
-    if (o.why === 'notes') return `Your TAC on Bitcoin is in ${o.notes} note${o.notes === 1 ? '' : 's'}, and a lock spends a note whole, so ${o.parts} parts need ${o.parts} notes. Split a note first (Chains, then Notes), or bridge less.`;
+    if (o.why === 'notes') {
+      const own = `Your TAC on Bitcoin is in ${o.notes} note${o.notes === 1 ? '' : 's'}, and a lock spends a note whole, so ${o.parts} parts need ${o.parts} notes.`;
+      return o.fit != null && o.fit > 0n && o.fit < units ? `${own} ${fmtTac(o.fit)} TAC fits in what you hold now: bridge that, and the rest once its change has confirmed (about ten minutes). Or split a note first, below.` : `${own} Split a note first, below, or bridge less.`;
+    }
     if (o.why === 'busy') return 'A provider did not answer with its part, so the split cannot be priced. Try again in a moment.';
     return `The providers cannot take ${fmtTac(units)} TAC between them right now. Try a smaller amount.`;
   }
@@ -489,11 +500,17 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     if (!ev.target.closest('#fx-back-open')) return;
     try { await signIn(); } catch (e) { if (!e?.unlockCancelled) note(wording(e), true); }
   });
-  $('fx-max').addEventListener('click', () => {
-    const sm = summary(), top = roomNow(sm), lim = sm && top > 0n ? top : S.bal, cap = S.bal > lim ? lim : S.bal;
+  $('fx-max').addEventListener('click', async () => {
+    const sm = summary(), top = roomNow(sm), lim = sm && top > 0n ? top : S.bal;
+    let cap = S.bal > lim ? lim : S.bal;
+    // the providers' room is not all: a split needs a note for each part, so the most is what the key's notes can carry (fast/sweep.js reachable)
+    if (S.sess && typeof S.sess.maxNow === 'function' && sm && top > sm.cap) {
+      try { const now = await S.sess.maxNow(others()); if (now > 0n && now < cap) cap = now; } catch { /* the room is the answer */ }
+    }
     $('fx-amt').value = plain(cap);
     typed();
   });
+  $('fx-fit').addEventListener('click', () => { if (S.fit && S.fit.fit > 0n) { $('fx-amt').value = plain(S.fit.fit); typed(); } });
 
   function watchWant() {
     clearInterval(S.watch);
