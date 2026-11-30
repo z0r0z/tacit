@@ -40,6 +40,9 @@ test('the defaults are the cautious ones, and are the forward side\'s own window
   const o = reverseOptions({ ...FULL, reverse: { enabled: true } });
   assert.deepEqual(o.quote, { btcAsset: FULL.btcAsset, evmAsset: FULL.evmAsset, minAmount: '1000000000', maxAmount: '100000000000', feeBps: 30, flatFee: '10000000', validSecs: 600 });
   assert.equal(o.maxOpen, 2); assert.equal(o.maxLocked, 2000n * 10n ** 8n, 'at most 2,000 TAC out at once');
+  assert.deepEqual([o.maxOpenPerClient, o.maxOpenPerBoard], [1, 2], 'one send at a time for a client address, two for the requests that name none');
+  const set = reverseOptions({ ...FULL, reverse: { enabled: true, maxOpenPerClient: 3, maxOpenPerBoard: 5 } });
+  assert.deepEqual([set.maxOpenPerClient, set.maxOpenPerBoard], [3, 5], 'and the config can say otherwise');
   assert.equal(o.csvBlocks, 96, 'a lock of 96 blocks leaves the user\'s lock room at once: 72 left no margin at the moment the lock confirms (see fastbridge-el.js)'); assert.equal(o.evmWindowSecs, 14400); assert.equal(o.anyTac, true); assert.equal(o.refreshSecs, 60);
   assert.deepEqual(o.policy, { minClaimSecs: 3600, offerWaitSecs: 7200, maxEvmWindowSecs: 21600 });
   assert.equal(o.alertSecs, 3600);

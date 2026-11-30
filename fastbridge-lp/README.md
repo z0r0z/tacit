@@ -256,7 +256,9 @@ anything is switched on anywhere.
 | `FB_LP_REVERSE_MAX_TAC` | the most TAC out at once whatever is funded, up to 8 places (2000) |
 
 The same keys under `reverse` in the config file work too (`enabled`, `feeBps`, `flatFee`, `minAmount`, `maxAmount`, `maxOpen`, `maxTac`, `csvBlocks`, `anyTac`,
-`refreshSecs`, `validSecs`), and a value in the environment wins. The most a stream of requests can tie up is `maxOpen` sends, within `maxTac`, of what is at the
+`refreshSecs`, `validSecs`, `maxOpenPerClient`, `maxOpenPerBoard`), and a value in the environment wins. One client address holds one send at a time (`maxOpenPerClient`, 1; the
+key it asks with does not matter), and the requests that come with no address of their own share `maxOpenPerBoard` (2). The fee of the user's take is locked with the
+lock, as on the forward side: it is the user's when the swap is done and comes back to the provider with the note when it is not. The most a stream of requests can tie up is `maxOpen` sends, within `maxTac`, of what is at the
 address: a quote holds nothing, a start takes the note out of what is offered, and a note in a swap is never lent twice. The records are in `dataDir/reverse/`
 (`swaps`, `quotes`, `offers`, `evm-offers`); back up `reverse/swaps` as `swaps`.
 
