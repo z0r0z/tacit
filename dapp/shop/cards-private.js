@@ -165,17 +165,23 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     used.push(to);
     const until = Number(order.deadline);
     const word = (r) => (typeof r === 'string' && r.length > 2 ? BigInt(r) : 0n);
+    // each read: through the private route, bounded to 8 s, and if that does not answer, the page's own node (these are public facts about the card and the box)
+    const look = (method, params) => Promise.race([R.read(method, params), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 8000))]).catch(() => rpc(method, params));
     async function watch(onState, stop = () => false) {
       let last = '';
       while (now() < until && !stop()) {
         let state = 'waiting';
         try {
-          const owner = decodeAddress(await R.read('eth_call', [{ to: L.collection, data: ownerOfData(L.tokenId) }, 'latest']));
-          if (sameAddress(owner, to)) { onState('arrived'); return 'arrived'; }
-          const [owed, held] = await Promise.all([R.read('eth_call', [{ to: CARDS_CHAIN, data: owedData(box) }, 'latest']), R.read('eth_call', [{ to: tac, data: nftBalanceData(box) }, 'latest'])]);
-          if (word(owed) + word(held) >= price) state = 'landed';
-        } catch { /* a read that failed is asked again */ }
-        if (state !== last) { last = state; onState(state); }
+          const owner = decodeAddress(await look('eth_call', [{ to: L.collection, data: ownerOfData(L.tokenId) }, 'latest']));
+          if (sameAddress(owner, to)) state = 'arrived';
+          else {
+            const [owed, held] = await Promise.all([look('eth_call', [{ to: CARDS_CHAIN, data: owedData(box) }, 'latest']), look('eth_call', [{ to: tac, data: nftBalanceData(box) }, 'latest'])]);
+            if (word(owed) + word(held) >= price) state = 'landed';
+          }
+        } catch { state = last || 'waiting'; /* a read that failed is asked again */ }
+        // the page's reaction is outside the reads' try: a fault there must not look like a failed read and loop for ever
+        if (state !== last) { last = state; try { onState(state); } catch (e) { console.warn('chain order watcher:', e?.message || e); } }
+        if (state === 'arrived') return 'arrived';
         await sleep(10000);
       }
       return stop() ? 'stopped' : 'expired';

@@ -7,7 +7,7 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
   parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=0a67cc31';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=0f226863';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=834266b0';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 
@@ -104,6 +104,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (C.pick && !C.list.some((x) => x.id === C.pick) && !C.busy) { C.pick = null; C.noteAt = 'shelf'; C.note = 'That card just sold or was taken off sale.'; C.bad = true; }
     } catch { if (gen !== shelfGen) return; C.failed = !C.loaded; }
     render(); renderMine();
+    chainCheck();
     for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
   }
   // each listing against its collection and the shop, in one read: still the seller's card, the shop still approved, not sold or called back
@@ -463,13 +464,28 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     C.busy = id; C.done = null; render(true); renderMine();
     try {
       const r = await priv.prepareChain({ x, shop: SHOP, to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
-      const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, state: 'waiting', stop: false };
+      const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, coll: x.listing.collection, tokenId: x.listing.tokenId, state: 'waiting', stop: false };
       C.pick = null; C.noteAt = null; C.to = ''; say('');
-      r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') { C.chain = null; C.done = { name: chain.name, to: chain.to, hash: null, private: true, via: 'Tacit chain TAC' }; C.list = C.list.filter((y) => y.id !== id); setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0); } render(true); }, () => C.chain !== chain)
+      r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') chainArrived(chain); else render(true); }, () => C.chain !== chain)
         .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
     } catch (e) {
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(true); renderMine(); }
+  }
+  // the card is at the address the buyer named: the order is done, and the shelf says so
+  function chainArrived(chain) {
+    if (C.chain !== chain) return;
+    C.chain = null; C.done = { name: chain.name, to: chain.to, hash: null, private: true, via: 'Tacit chain TAC' };
+    C.list = C.list.filter((y) => y.id !== chain.id);
+    render(true); renderMine();
+    setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0);
+  }
+  // a card that leaves the shelf while an order for it waits was sold, perhaps to this order: ask the card's own contract who holds it
+  async function chainCheck() {
+    const chain = C.chain;
+    if (!chain || C.list.some((y) => y.id === chain.id)) return;
+    const owner = decodeAddress(await call(chain.coll, ownerOfData(chain.tokenId)).catch(() => null));
+    if (sameAddress(owner, chain.to)) chainArrived(chain);
   }
   const CHAIN_STATE = {
     waiting: 'Waiting for your payment. Send it from your Tacit wallet (the button above): it takes a couple of minutes to land.',
@@ -482,7 +498,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} goes to <code>${esc(c.to)}</code> once it is paid.</li>
         <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
       <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
-      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. You can keep this page open or close it: the card still goes to your address once the TAC lands.</p>
+      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. If your TAC is spread over many small notes, your Tacit wallet combines them first, about a minute each. You can keep this page open or close it: the card still goes to your address once the TAC lands.</p>
       <p class="cnote chainstate" role="status">${esc(CHAIN_STATE[c.state] || CHAIN_STATE.waiting)}</p>
       <button class="linkbtn" type="button" data-chainclose>${c.state === 'expired' ? 'Close' : 'Cancel this order (nothing is taken)'}</button>
     </div>`;
