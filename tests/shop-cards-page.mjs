@@ -91,6 +91,7 @@ const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', POOL = '0x000000000Ed1
 const CTAC = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', TETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const RESERVE = '0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2', BUYBACK = '0x6919cbEf0e70AFFA02Ae02c86c532A137154f250', CHAIN = '0x00000000000A9147fFd8d41D152d730cA5F84E6c';
 const ZOMBI = '0x000000000000765241E6295cd414DEaBd647A1a1', ZORGZ = '0x00000000008835ceF3E0D2333695f288Ee6b63A6', HYBRID = 1001410n, E18 = 10n ** 18n;
+const COLLECTION_REQUESTS = '0x549Bf3E2Ab56827FC0F3162cf414B796C09B3Ea8', BAYC = '0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D';   // a real, unrelated ERC-721 the shop never sells
 const word = (v) => BigInt(v).toString(16).padStart(64, '0'), aw = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 const read = async (to, data) => BigInt(await rpcA('eth_call', [{ to, data }, 'latest']));
 const tacBal = (a) => read(TAC, '0x70a08231' + aw(a));
@@ -570,6 +571,38 @@ try {
   ok(same(await ownerOf(ZOMBI, HYBRID), freshC) && (await tacBal(seller.account)) - sellerTacC0 === 297n * E18 / 10n, 'the card is at the fresh address, the seller got 29.7 TAC, and the page says it was paid from Tacit chain TAC');
   // the card goes back to the seller, whom the phone section below still has holding it
   await sendAs(freshC, ZOMBI, '0x23b872dd' + aw(freshC) + aw(seller.account) + word(HYBRID));
+
+  // ---- asking for a collection (contracts/src/CollectionRequests.sol, already on the fork: it is real and deployed on mainnet, same as TAC and the pool)
+  await b.click('[data-tab="cards"]');
+  ok(/Don.t see a collection\? Ask for it to be added/.test(await text(b, '#cards')), 'closed, the shelf offers to ask for a collection');
+  await b.click('#reqtoggle');
+  await b.waitForSelector('#reqform');
+  await b.fill('#reqaddr', '0xnotanaddress');
+  await until(b, () => /not a valid Ethereum address/.test(document.querySelector('#reqform')?.textContent || ''));
+  ok(true, 'an address that is not one is refused without asking the network');
+  await b.fill('#reqaddr', TAC);
+  await until(b, () => /does not say it is an ERC-721/.test(document.querySelector('#reqform')?.textContent || ''), null, 30000);
+  ok(true, 'TAC itself is not an ERC-721, and the form says so');
+  await b.fill('#reqaddr', ZORGZ);
+  await until(b, () => /already sells that collection/.test(document.querySelector('#reqform')?.textContent || ''), null, 30000);
+  ok(true, 'a collection the shop already sells is refused before anything is signed');
+  await setTac(BW.account, 2000n * E18);                // the TAC spent on cards above may have left less than the fee
+  await b.fill('#reqaddr', BAYC);
+  await until(b, () => /Ask for it .* 1,000 TAC/.test(document.querySelector('#reqgo')?.textContent || ''), null, 30000);
+  ok(true, 'a real, unsold ERC-721 is accepted, and the form shows the fee');
+  await b.fill('#reqmemo', 'https://example.test/our-collection');
+  const reservedBefore = await tacBal(RESERVE);
+  await b.click('#reqgo');
+  await until(b, () => /Asked\. The shop's owner has 90 days/.test(document.querySelector('#reqform')?.textContent || ''), null, 60000);
+  ok(BW.typed.some((t) => t.message?.spender && same(t.message.spender, COLLECTION_REQUESTS) && t.message.value === '1000000000000000000000'), 'a TAC permit for exactly the fee was signed, spender the requests contract');
+  ok(await tacBal(RESERVE) === reservedBefore, 'the fee sits in the requests contract, not yet the reserve: nobody has decided it');
+  const reqRaw = (await rpcA('eth_call', [{ to: COLLECTION_REQUESTS, data: '0x74adad1d' + aw(BAYC) }, 'latest'])).replace(/^0x/, '');
+  ok(BigInt('0x' + reqRaw.slice(128, 192)) === 1n && BigInt('0x' + reqRaw.slice(192, 256)) === 1000n * E18, 'the request is recorded as pending, the fee taken (state word, paid word)');
+  await b.fill('#reqaddr', '');
+  await b.fill('#reqaddr', BAYC);
+  await until(b, () => /Pending review, asked/.test(document.querySelector('#reqform')?.textContent || ''), null, 30000);
+  ok(true, 'checking the same address again shows the open request instead of a fresh one');
+  await b.click('#reqtoggle');
   stubs.on = false;
   ok(r2.errors.length === 0 && r2.blocked.length === 0 && r1.errors.length === 0, `the buyer's page: no errors or CSP refusals (${[...r2.errors, ...r2.blocked, ...r1.errors].join(' | ').slice(0, 300)})`);
   await r1.browser.close(); r1 = null;

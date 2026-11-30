@@ -10,6 +10,8 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
 import { makePrivateBuy } from '/shop/cards-private.js?cb=58810495';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
+import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
+  reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
 
 // deps come from the page (app.js): its wallet connection, its node, its helpers and the dollar prices it reads
 export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText }) {
@@ -19,7 +21,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
-    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null };
+    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null,
+    req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
   const SUB = { addresses: null, cards: 'NFTs, sold by their holders for TAC or ETH, or bought privately through your shielded tETH or the Tacit chain — nobody can tie the purchase to your balance.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
@@ -267,6 +270,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // `force`: a redraw the person asked for. A refresh does not redraw the buy panel under someone typing in it or choosing how to pay.
   function render(force = false) {
     if (!force && C.pick && !C.busy && $('#buyform')?.contains(document.activeElement)) return;
+    if (!force && C.req.open && !C.req.busy && $('#reqform')?.contains(document.activeElement)) return;
     if (!SHOP) {
       cardsEl.innerHTML = `<h2>${titleText()}</h2>
         <p class="empty">Buy and sell Project Zombi cards, Zorgified Zombis and zOrgz with TAC or ETH, one transaction for the buyer, the card straight from the seller's wallet.</p>
@@ -291,7 +295,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
       ${C.noteAt && C.noteAt !== 'sell' && C.view?.id !== C.noteAt && !list.some((x) => x.id === C.noteAt) ? NOTE : ''}
       ${salesHtml()}
-      <p class="note">Each sale pays the seller 99% and the shop keeps 1%. The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>`;
+      <p class="note">Each sale pays the seller 99% and the shop keeps 1%. The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>
+      ${reqHtml()}`;
     paintNote();
     renderModal(force);
   }
@@ -362,7 +367,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.dataset.view) openView({ id: t.dataset.view });
     else if (t.dataset.pick) { if (!C.busy) openView({ id: t.dataset.pick }, true); }
     else if (t.dataset.call) callBack(t.dataset.call);
+    else if (t.id === 'reqtoggle') { C.req.open = !C.req.open; if (!C.req.open) { C.req.note = ''; C.req.bad = false; } render(true); if (C.req.open) setTimeout(() => $('#reqaddr')?.focus?.(), 0); }
+    else if (t.id === 'reqreclaim') reclaimCollectionRequest();
   });
+  let reqTimer = null;
+  cardsEl.addEventListener('input', (e) => {
+    if (e.target.id === 'reqaddr') { C.req.addr = e.target.value; clearTimeout(reqTimer); reqTimer = setTimeout(checkReqAddr, 500); }
+    else if (e.target.id === 'reqmemo') C.req.memo = e.target.value;
+  });
+  cardsEl.addEventListener('blur', (e) => { if (e.target.id === 'reqaddr') { clearTimeout(reqTimer); checkReqAddr(); } }, true);
+  cardsEl.addEventListener('submit', (e) => { if (e.target.id === 'reqform') { e.preventDefault(); submitCollectionRequest(); } });
 
   // ── a card's page (the modal) ──
   // `buying`: open with the buy panel showing (the shelf's Buy button), where the keyboard goes; otherwise the close button has it.
@@ -747,6 +761,126 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       C.list = C.list.filter((y) => y.id !== id); C.noteAt = null; say('');
     } catch (e) { say(hash ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
     finally { C.busy = null; render(); renderMine(); readShelf(); }
+  }
+
+  // ── asking for a collection to be added (contracts/src/CollectionRequests.sol) ──
+  const reqSay = (text, bad = false) => { C.req.note = text; C.req.bad = bad; };
+  let reqGen = 0;
+  // Reads, never the wallet: whether the address is a contract, whether it already has an open request, whether the shop already sells it, and whether it says it is an
+  // ERC-721. `reqGen` drops the answer to a check an address typed over before it came back.
+  async function checkReqAddr() {
+    const addr = C.req.addr.trim();
+    const gen = ++reqGen;
+    if (!isAddress(addr)) { C.req.status = addr ? { kind: 'invalid', msg: 'That is not a valid Ethereum address.' } : null; C.req.checking = false; render(true); return; }
+    C.req.checking = true; C.req.status = null; render(true);
+    try {
+      const [code, already, openAll, reqRaw, feeRaw] = await Promise.all([rpc('eth_getCode', [addr, 'latest']), call(SHOP, shopAllowedData(addr)), call(SHOP, shopOpenData()), call(COLLECTION_REQUESTS, requestsData(addr)), call(COLLECTION_REQUESTS, feeData())]);
+      if (gen !== reqGen) return;
+      if (!code || code === '0x') { C.req.status = { kind: 'invalid', msg: 'That address has no contract on it.' }; return; }
+      const req = decodeRequest(reqRaw);
+      if (req && (req.state === 'pending' || req.state === 'accepted')) { C.req.status = { kind: 'open', state: req.state, at: req.at, paid: req.paid, mine: !!W.account && sameAddress(W.account, req.requester) }; return; }
+      if (decodeBool(already) === true || decodeBool(openAll) === true) { C.req.status = { kind: 'alreadySold' }; return; }
+      let is721 = false;
+      try { is721 = decodeBool(await call(addr, supportsErc721Data())) === true; } catch { /* not an ERC-721 (or asks nothing back): the same refusal */ }
+      if (gen !== reqGen) return;
+      if (!is721) { C.req.status = { kind: 'notErc721' }; return; }
+      C.req.status = { kind: 'ready', fee: decodeWord(feeRaw) ?? 1000n * 10n ** 18n };
+    } catch { if (gen === reqGen) C.req.status = { kind: 'invalid', msg: 'Could not check that address just now. Try again.' }; }
+    finally { if (gen === reqGen) { C.req.checking = false; render(true); } }
+  }
+  // The fee, with a permit signed first (falling back to a plain approval), the same way a TAC buy pays the shop.
+  async function submitCollectionRequest() {
+    if (C.req.busy) return;
+    if (!W.account) { await connectHere(); return; }
+    if (!C.req.status || C.req.status.kind !== 'ready') { reqSay('Check the address first.', true); render(true); return; }
+    const addr = C.req.addr.trim(), memo = C.req.memo.trim();
+    if (memoTooLong(memo)) { reqSay('That note is too long.', true); render(true); return; }
+    C.req.busy = true; reqSay('Checking your TAC.'); render(true);
+    let hash = null;
+    try {
+      const who = W.account, fee = C.req.status.fee;
+      const bal = decodeWord(await call(TAC, balanceOfData(who)));
+      if (bal === null || bal < fee) { reqSay(`You hold ${bal === null ? 'no readable' : esc(amountText(bal))} TAC. This costs ${esc(amountText(fee))} TAC. <a href="/?from=ETH&amp;to=TAC">Buy TAC</a>`, true); return; }
+      const memoHex = memoBytes(memo);
+      let data;
+      if ((decodeWord(await call(TAC, allowanceData(who, COLLECTION_REQUESTS))) ?? 0n) >= fee) data = requestData(addr, memoHex);
+      else {
+        const nonce = decodeWord(await call(TAC, noncesData(who))), deadline = Math.floor(Date.now() / 1000) + 20 * 60;
+        if (nonce === null) throw new Error('TAC did not answer. Try again in a moment.');
+        reqSay('Sign the TAC permit in your wallet. It lets this contract take the fee and nothing more.'); render(true);
+        try { data = requestWithPermitData(addr, memoHex, { deadline, ...await conn.wallet.signPermit({ token: TAC, name: TAC_NAME, spender: COLLECTION_REQUESTS, value: fee, deadline, nonce, owner: who }) }); }
+        catch (e) {
+          if (e?.userStopped || e?.code === 4001 || /account changed/i.test(e?.message || '')) throw e;
+          reqSay('Your wallet cannot sign a permit. Approve the fee for this contract in your wallet.'); render(true);
+          const r = await conn.wallet.receipt(await conn.wallet.sendTx({ to: TAC, data: approveData(COLLECTION_REQUESTS, fee), from: who }));
+          if (r.status !== '0x1') throw new Error('The approval did not go through.');
+          data = requestData(addr, memoHex);
+        }
+      }
+      reqSay('Checking the request before it is sent.'); render(true);
+      try { await rpc('eth_call', [{ from: who, to: COLLECTION_REQUESTS, data }, 'latest']); }
+      catch (e) {
+        if (!e?.revert) throw new Error('Could not reach the network to check this. Nothing was sent.');
+        reqSay(`${esc(requestRefusal(e.data) || 'The contract would refuse this.')} Nothing was sent.`, true); return;
+      }
+      reqSay('Confirm in your wallet.'); render(true);
+      hash = await conn.wallet.sendTx({ to: COLLECTION_REQUESTS, data, from: who });
+      reqSay('Sent. Waiting for it to be confirmed.'); render(true);
+      const r = await conn.wallet.receipt(hash);
+      if (r.status !== '0x1') { reqSay(`It did not go through, and nothing was taken.${txLink(hash)}`, true); return; }
+      C.req.status = { kind: 'open', state: 'pending', at: Math.floor(Date.now() / 1000), paid: fee, mine: true }; C.req.memo = '';
+      reqSay(`Asked. The shop's owner has 90 days to decide; if nothing happens by then, you can take the ${esc(amountText(fee))} TAC back yourself.${txLink(hash)}`);
+    } catch (e) {
+      reqSay(hash ? `Sent, not confirmed yet.${txLink(hash)} Check it there before asking again.` : esc(e?.message || 'It did not go through.'), true);
+    } finally { C.req.busy = false; render(true); }
+  }
+  // Once the 90-day review window has passed with nothing decided: the fee comes back whole, to whoever asked.
+  async function reclaimCollectionRequest() {
+    if (C.req.busy || !W.account) return;
+    const addr = C.req.addr.trim();
+    C.req.busy = true; reqSay('Confirm in your wallet.'); render(true);
+    let hash = null;
+    try {
+      const data = reclaimData(addr);
+      try { await rpc('eth_call', [{ from: W.account, to: COLLECTION_REQUESTS, data }, 'latest']); }
+      catch (e) { if (!e?.revert) throw new Error('Could not reach the network to check this. Nothing was sent.'); reqSay(`${esc(requestRefusal(e.data) || 'The contract would refuse this.')} Nothing was sent.`, true); return; }
+      hash = await conn.wallet.sendTx({ to: COLLECTION_REQUESTS, data, from: W.account });
+      const r = await conn.wallet.receipt(hash);
+      if (r.status !== '0x1') { reqSay(`It did not go through.${txLink(hash)}`, true); return; }
+      C.req.status = { ...C.req.status, state: 'reclaimed' };
+      reqSay(`Reclaimed.${txLink(hash)}`);
+    } catch (e) { reqSay(hash ? `Sent, not confirmed yet.${txLink(hash)}` : esc(e?.message || 'It did not go through.'), true); }
+    finally { C.req.busy = false; render(true); }
+  }
+  function reqHtml() {
+    const R = C.req;
+    if (!R.open) return `<p class="note"><button class="linkbtn" type="button" id="reqtoggle">Don't see a collection? Ask for it to be added</button></p>`;
+    const st = R.status;
+    let body = '';
+    if (R.checking) body = '<p class="cnote">Checking…</p>';
+    else if (st?.kind === 'invalid') body = `<p class="cnote bad">${esc(st.msg)}</p>`;
+    else if (st?.kind === 'notErc721') body = '<p class="cnote bad">That contract does not say it is an ERC-721 (NFT) collection.</p>';
+    else if (st?.kind === 'alreadySold') body = '<p class="cnote bad">The shop already sells that collection.</p>';
+    else if (st?.kind === 'open') {
+      const when = new Date(st.at * 1000).toLocaleDateString();
+      const left = st.state === 'pending' ? reclaimableIn(st.at) : 0;
+      const label = { pending: 'Pending review', accepted: 'Accepted — it should appear in the shop soon', declined: 'Declined (you can ask again)', reclaimed: 'Reclaimed (you can ask again)' }[st.state] || st.state;
+      const tail = st.state === 'pending' && st.mine
+        ? (left > 0 ? ` You can reclaim your ${esc(amountText(st.paid))} TAC once the review window passes, in ${untilText(BigInt(Math.floor(Date.now() / 1000) + left))}.`
+          : ` The review window has passed: <button class="linkbtn" type="button" id="reqreclaim" ${R.busy ? 'disabled' : ''}>reclaim your ${esc(amountText(st.paid))} TAC</button>.`) : '';
+      body = `<p class="cnote">${esc(label)}, asked ${esc(when)}.${tail}</p>`;
+    } else if (st?.kind === 'ready') {
+      body = `<label class="to"><span>A short note for whoever reviews it (optional)</span><textarea id="reqmemo" maxlength="512" rows="2" placeholder="A link, a contact…">${esc(R.memo)}</textarea></label>
+        <button class="btn" type="submit" id="reqgo" ${R.busy ? 'disabled' : ''}>${R.busy ? 'Asking…' : `Ask for it — ${esc(amountText(st.fee))} TAC`}</button>`;
+    }
+    return `<form class="sellform" id="reqform" novalidate>
+      <h3 tabindex="-1">Don't see a collection?</h3>
+      <p class="note">Ask for it to be added here. The fee is paid back if it is declined, or if 90 days pass with no answer.</p>
+      <label class="to"><span>Collection contract address</span><input id="reqaddr" inputmode="text" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(R.addr)}"></label>
+      ${body}
+      ${R.note ? `<p class="cnote${R.bad ? ' bad' : ''}">${esc(R.note)}</p>` : ''}
+      <button class="linkbtn" type="button" id="reqtoggle">Close</button>
+    </form>`;
   }
 
   // ── your cards ──
