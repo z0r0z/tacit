@@ -111,7 +111,7 @@ import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/disco
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
-import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport, parsePrState, markPrState } from './pr-agent.js';
+import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport, parsePrState, markPrState, bugReport, bugApprove } from './pr-agent.js';
 import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag, watchStats } from './moderation.js';
 import { makeTacAncestry } from './tac-ancestry.js';
 import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
@@ -29231,6 +29231,15 @@ async function handleModFlag(req, env, cors) {
   const r = await handleWatchFlag(env, b);
   return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
 }
+// The bugs channel (worker/src/pr-agent.js): the watcher forwards a new report and a ✅ reaction, with its own secret. Both answer 200 with what was done or why not (the watcher never retries on that).
+async function handleBugs(kind, req, env, cors) {
+  const denied = modWatchAuth(req, env, cors); if (denied) return denied;
+  const text = await req.text();
+  if (text.length > 12000) return jsonResponse({ ok: false, error: 'body too large' }, 413, cors);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  const r = await (kind === 'approve' ? bugApprove : bugReport)(env, b);
+  return jsonResponse(r.body, r.status, { ...cors, 'Cache-Control': 'no-store' });
+}
 async function handleModStats(req, env, cors) {
   const denied = modWatchAuth(req, env, cors); if (denied) return denied;
   return jsonResponse({ ok: true, ...(await watchStats(env)) }, 200, { ...cors, 'Cache-Control': 'no-store' });
@@ -29643,6 +29652,8 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/pr-agent/report' && req.method === 'POST') return handlePrAgentReport(req, env, cors);
     if (url.pathname === '/pr-agent/pr-state' && req.method === 'POST') return handlePrAgentState(req, env, cors);
     if (url.pathname === '/mod/flag' && req.method === 'POST') return handleModFlag(req, env, cors);
+    if (url.pathname === '/bugs/report' && req.method === 'POST') return handleBugs('report', req, env, cors);
+    if (url.pathname === '/bugs/approve' && req.method === 'POST') return handleBugs('approve', req, env, cors);
     if (url.pathname === '/mod/stats' && req.method === 'GET') return handleModStats(req, env, cors);
     if ((url.pathname === '/nudger/labels' || /^\/nudger\/finding\/n\d{6}-\d{1,2}$/.test(url.pathname)) && req.method === 'GET') return handleNudgerReport(req, env, url, cors);
     { const g = url.pathname.match(/^\/discord\/gate\/([0-9a-f]{32})$/); if (g && req.method === 'GET') return handleDiscordGate(req, env, g[1], cors); }
