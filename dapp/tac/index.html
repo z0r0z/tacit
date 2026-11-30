@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=5129185f">
+<link rel="modulepreload" href="/front/main.js?cb=9b8c378f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -473,11 +473,11 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 591px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 582px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 582px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 582px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 607px; } }
+:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 509px; }
+@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; } }
+@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; } }
+@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; } }
+@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 525px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
@@ -2225,9 +2225,10 @@ html:not([data-page="spx"]) {
   & .hx-h::after { display: none; }
   & .hx-h button { position: relative; padding: 10px 0; border-radius: 10px; font: 500 13.5px/1 var(--sans); letter-spacing: -.005em; transition: background-color .18s, color .18s, box-shadow .18s; }
   & .hx-h button[aria-selected="true"] { background: var(--raise); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(14,17,22,.14), 0 0 0 1px var(--hair); }
-  & .hx-h button[aria-selected="true"]::after { content: ''; position: absolute; left: 32%; right: 32%; bottom: 3px; height: 2px; border-radius: 2px; background: var(--orange); }
+  & .hx-h button[aria-selected="true"]::before { content: ''; position: absolute; left: 32%; right: 32%; bottom: 3px; height: 2px; border-radius: 2px; background: var(--orange); pointer-events: none; }
   & .hx-h button:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   & .hx-sk .t { height: 42px; margin: 0 -2px 6px; border-radius: 14px; }
+  & .hx-sk .p { height: 64px; }
   & .hx .btn { border-radius: 14px; font-weight: 600; letter-spacing: -.005em; }
   @media (hover: hover) { & .hx .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orange) 26%, transparent), 0 10px 22px -12px rgba(14,17,22,.45); } }
   & .hx .btn:active:not(:disabled) { transform: scale(.99); box-shadow: none; }
@@ -2281,9 +2282,29 @@ html:not([data-page="spx"]) {
   & body { background: transparent; }
   & .hx canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .13; pointer-events: none; }
   @media (max-width: 520px) { & .hx canvas.gx-stamp { opacity: .10; } }
-  /* the wallet sheet's ways to sign in: Tacit's mark struck across them in glyphs (glyphs.js), seen through the rows, and behind each way's mark a breath of its colour */
+  /* the wallet sheet & sign-in modals: frosted backdrop, crisp mineral cards, amber-edged identity panel */
+  & dialog.sheet { border-radius: 22px; border: 1px solid var(--hair-2); box-shadow: var(--sheet-shadow); }
+  & dialog.sheet::backdrop { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  & .sheet-head h2 { font: 400 30px/1.05 var(--serif); letter-spacing: -.02em; }
+  & .sheet-head .x { border-radius: 999px; border: 1px solid transparent; }
+  @media (hover: hover) { & .sheet-head .x:hover { background: var(--field); border-color: var(--hair); } }
+  & .sheet-head .x:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+  & .who { background: var(--field); border: 1px solid var(--hair-2); border-radius: 16px; box-shadow: inset 3px 0 0 var(--orange); }
+  & .opt, & .way, & .picker button { border-radius: 16px; border-color: var(--hair-2); transition: border-color .16s, background-color .16s, transform .18s var(--spring), box-shadow .16s, opacity .2s; }
+  @media (hover: hover) { & .opt:hover:not(:disabled), & .way:hover:not(:disabled), & .picker button:hover { border-color: var(--ink); transform: translateY(-1px); box-shadow: 0 8px 20px -14px rgba(14,17,22,.32); } }
+  & .opt:focus-visible, & .way:focus-visible, & .picker button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+  & .opt.main { border-color: var(--ink); background: var(--raise); box-shadow: 0 2px 10px -6px rgba(14,17,22,.18); }
+  & .seg { background: var(--field); border: 1px solid var(--hair); border-radius: 13px; }
+  & .seg button { border-radius: 10px; font-weight: 500; }
+  & .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--raise); box-shadow: 0 1px 3px rgba(14,17,22,.12); }
+  @media (max-width: 640px) {
+    & dialog.sheet { border-radius: 22px 22px 0 0; }
+    & .sheet-head { padding-top: 24px; }
+    & .sheet-head::before { content: ''; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 999px; background: var(--hair-2); }
+  }
   & #sheet-wallet .sheet-in { position: relative; isolation: isolate; }
-  & #sheet-wallet canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: .28; pointer-events: none; transition: opacity .15s ease; }
+  & #sheet-wallet canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: .20; pointer-events: none; transition: opacity .15s ease; }
+  @media (prefers-color-scheme: dark) { & #sheet-wallet canvas.gx-stamp { opacity: .13; } }
   & #sheet-wallet .sheet-in:not(:has(#ws-in)) canvas.gx-stamp { display: none; }
   & #ws-in .opt { --tone: transparent; background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), color-mix(in srgb, var(--field) 65%, transparent); }
   & #ws-in .opt:has(use[href="#tk-eth"]) { --tone: #627EEA; }
@@ -3090,6 +3111,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=5129185f"></script>
+<script type="module" src="/front/main.js?cb=9b8c378f"></script>
 </body>
 </html>
