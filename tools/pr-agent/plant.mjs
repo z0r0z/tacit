@@ -11,17 +11,26 @@ export function applyMutant(src, m) {
 }
 
 // The function a line is in, as { name, start, end } (1-based, both included), or null: it starts at the nearest declaration at the start of a line above, and ends at the first closing bracket at the
-// start of a line below that one.
+// start of a line below that one. functionLocator(lines) reads the file once and answers for any line (a file of 30,000 lines is asked about hundreds of them); functionAround asks it once.
 const DECL = [/^(?:export\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\(|function\b|[A-Za-z_$][\w$]*\s*=>)/];
-export function functionAround(lines, at) {
-  let start = 0, name = '';
-  for (let i = Math.min(at, lines.length) - 1; i >= 0; i--) { const m = DECL[0].exec(lines[i]) || DECL[1].exec(lines[i]); if (m) { start = i + 1; name = m[1]; break; } }
-  if (!start) return null;
-  const decl = lines[start - 1], balanced = (decl.match(/[{(\[]/g) || []).length <= (decl.match(/[})\]]/g) || []).length;   // `const f = (n) => n + 1;` is all on its line
-  let end = balanced ? start : lines.length;
-  if (!balanced) for (let i = start; i < lines.length; i++) if (/^[})\]]/.test(lines[i])) { end = i + 1; break; }
-  return at >= start && at <= end ? { name, start, end } : null;
+export function functionLocator(lines) {
+  const starts = new Int32Array(lines.length + 1), names = []; let cur = 0;
+  for (let i = 0; i < lines.length; i++) { const m = DECL[0].exec(lines[i]) || DECL[1].exec(lines[i]); if (m) { cur = i + 1; names[cur] = m[1]; } starts[i + 1] = cur; }
+  const ends = new Map();
+  const endOf = (start) => {
+    const decl = lines[start - 1], balanced = (decl.match(/[{(\[]/g) || []).length <= (decl.match(/[})\]]/g) || []).length;   // `const f = (n) => n + 1;` is all on its line
+    if (balanced) return start;
+    for (let i = start; i < lines.length; i++) if (/^[})\]]/.test(lines[i])) return i + 1;
+    return lines.length;
+  };
+  return (at) => {
+    const start = starts[Math.max(0, Math.min(at, lines.length))]; if (!start) return null;
+    if (!ends.has(start)) ends.set(start, endOf(start));
+    const end = ends.get(start);
+    return at >= start && at <= end ? { name: names[start], start, end } : null;
+  };
 }
+export const functionAround = (lines, at) => functionLocator(lines)(at);
 
 // A change in words for a list: the line, the few characters that differ, and the text around them (backticks out, so it can sit inside a code span).
 export function describeChange(t) {
