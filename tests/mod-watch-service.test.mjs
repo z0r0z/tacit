@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeWatcher, cutSnippet, tallyLine, startTallyLog } from '../discord-watch/watcher.mjs';
 import { makeJudge, parseVerdict, makeLimiter, SYSTEM_PROMPT, LABELS } from '../discord-watch/llm.mjs';
 import { loadConfig } from '../discord-watch/config.mjs';
-import { plainMessage, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
+import { plainMessage, plainReaction, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 
 let pass = 0, fail = 0;
@@ -345,7 +345,7 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
   mentions: { users: new Map([['m1', {}], ['m2', {}]]), everyone: false }, partial: false, ...o });
 { const p = plainMessage(fakeMsg(), false);
   ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', parentChannelId: null, content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
-    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false }), p);
+    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false, replyToId: null }), p);
   const bare = plainMessage(fakeMsg({ member: null, mentions: undefined, channel: undefined, webhookId: '5', author: { id: 'w', username: 'hook', bot: true }, system: true }), true);
   ok('a message with no member (a webhook, an author who left) has no roles, permissions "0" and no join time, and the flags carry over', bare.memberRoleIds.length === 0 && bare.memberPermissions === '0' && bare.joinedTimestamp === null && bare.channelName === '' && bare.mentionUserIds.length === 0 && bare.webhookId === '5' && bare.authorBot === true && bare.system === true && bare.edited === true, bare); }
 { ok('an edit that leaves the text as it was, or that is not in a server, is nothing to look at', (await readEdit(fakeMsg(), fakeMsg())) === null && (await readEdit(null, fakeMsg({ guildId: null }))) === null);
@@ -449,6 +449,53 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('switched off (MOD_WATCH_ON unset) the service says so, stays alive until it is told to stop, and then exits cleanly with 0', off.code === 0 && off.signal === null && /switched off/.test(off.out) && /stopping/.test(off.out) && off.ms >= 600, off);
   const mis = await run({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'TOKENVALUE-zz91' });
   ok('switched on without its settings it names what is missing, never prints the token it was given, and exits 1', mis.code === 1 && /DISCORD_GUILD_ID is not set/.test(mis.out) && /MOD_WATCH_SECRET is not set/.test(mis.out) && /not starting/.test(mis.out) && !/TOKENVALUE/.test(mis.out), mis); }
+
+// ---- the bugs channel: a new report from a member, and a ✅, are handed to the API (and nothing else is)
+{ const BUGS = '600000000000000001', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.';
+  const bug = (o = {}) => msg({ channelId: BUGS, channelName: 'bugs', content: TEXT, ...o });
+  const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: '600000000000000777', userId: MOD, roleIds: [ROLE, '12'], emoji: '✅', ...o });
+  reset(); let w = watcher({ bugsChannelId: BUGS }); const m1 = bug({ authorUsername: 'Some One!' }), r1 = await w.bug(m1), q = requests[0];
+  ok('a new report from a member in the bugs channel goes to /bugs/report with the bearer secret: the ids, the author (a plain name) and the text', r1.sent === true && requests.length === 1 && q.url === '/bugs/report' && q.method === 'POST' && q.headers.authorization === `Bearer ${SECRET}`
+    && q.body.guild === G && q.body.channel === BUGS && q.body.message === m1.id && q.body.author.id === 'u1' && q.body.author.username === 'Some One' && q.body.text === TEXT, JSON.stringify(q?.body));
+  ok('its log line has the ids and not a word of the text or the name', logs.some((l) => l.includes(`bug report message=${m1.id}`)) && !logs.join(' ').includes('send button') && !logs.join(' ').includes('Some One'), logs);
+  reset(); w = watcher({ bugsChannelId: BUGS });
+  const skipped = await Promise.all([bug({ channelId: 'c1' }), bug({ authorBot: true }), bug({ webhookId: '123' }), bug({ system: true }), bug({ edited: true }), bug({ replyToId: '600000000000000555' }), bug({ authorId: MOD }), bug({ memberRoleIds: [ROLE] }), bug({ memberPermissions: '8' }),
+    bug({ authorId: BOT }), bug({ content: 'it is broken' }), bug({ guildId: '900000000000000002' })].map((m) => w.bug(m)));
+  ok('not for the bugs flow, and nothing is sent: another channel, a bot, a webhook, a system message, an edit, a reply to someone, staff (listed, by role, by permission), the bot itself, a short post, another server', requests.length === 0 && skipped.every((x) => x.skipped), skipped);
+  reset(); const off = watcher(); await off.bug(bug());
+  ok('with no bugs channel set the watcher never hands anything over', requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGS }); const phrase = BIP39_WORDS.slice(300, 312).join(' ');
+  await w.bug(bug({ content: `${TEXT} my phrase is ${phrase} and my key is ${'ab'.repeat(32)}` }));
+  ok('a recovery phrase or a key in a report is masked before it leaves the process', requests.length === 1 && !requests[0].body.text.includes(phrase) && !requests[0].body.text.includes('ab'.repeat(32)) && /\[recovery phrase words\]/.test(requests[0].body.text) && !logs.join(' ').includes(BIP39_WORDS[300]), requests[0]?.body.text);
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.message(bug({ content: ASK }));
+  ok('a post in the bugs channel that the rules flag goes to /mod/flag and not to the bugs flow (a scam is not thanked)', requests.length === 1 && requests[0].url === '/mod/flag');
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.message(bug());
+  ok('a clean report goes to the bugs flow only, after moderation had a look (nothing to flag)', requests.length === 1 && requests[0].url === '/bugs/report');
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 500, body: {} }); await w.message(bug({ content: ASK })); const flagTries = requests.length;
+  ok('a flagged post the API failed to take is still not sent to the bugs flow', requests.every((r) => r.url === '/mod/flag') && flagTries === 2);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 500, body: {} }); const f = await w.bug(bug());
+  ok('a report the API answers 500 for is tried once more, and then logged as failed with its status (no text), never thrown', f.sent === false && requests.length === 2 && logs.some((l) => /bug report message=\d+ author=u1 FAILED status=500/.test(l)) && !logs.join(' ').includes('send button'), logs);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 400, body: {} }); await w.bug(bug());
+  ok('and a 400 is not tried again', requests.length === 1);
+  // the ✅
+  reset(); w = watcher({ bugsChannelId: BUGS }); const a1 = await w.approve(react()), qa = requests[0];
+  ok('a ✅ in the bugs channel goes to /bugs/approve with the bearer secret, with who added it and their roles', a1.sent === true && requests.length === 1 && qa.url === '/bugs/approve' && qa.headers.authorization === `Bearer ${SECRET}` && qa.body.guild === G && qa.body.channel === BUGS && qa.body.message === '600000000000000777' && qa.body.user.id === MOD && qa.body.user.roles.join() === `${ROLE},12`, JSON.stringify(qa?.body));
+  reset(); w = watcher({ bugsChannelId: BUGS });
+  const skip2 = await Promise.all([react({ emoji: '👍' }), react({ emoji: '' }), react({ channelId: 'c1' }), react({ guildId: '900000000000000002' }), react({ userId: BOT }), null].map((e) => w.approve(e)));
+  ok('any other reaction, another channel, another server, the bot\'s own ✅ and nothing at all are not handed over', requests.length === 0 && skip2.every((x) => x.skipped), skip2);
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.approve(react({ roleIds: Array.from({ length: 100 }, (_, i) => String(1000 + i)) }));
+  ok('no more than 60 roles are sent', requests[0].body.user.roles.length === 60);
+  reset(); const off2 = watcher(); await off2.approve(react());
+  ok('with no bugs channel set a ✅ is never handed over either', requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 200, body: { ok: true }, delay: 150 }); let done = false; w.bug(bug()).then(() => { done = true; }); await sleep(20); const early = done; await w.drain(); await sleep(0);
+  ok('drain waits for a report that is on its way (the service waits for it when it is stopped)', !early && done && requests.length === 1, { early, done }); }
+{ const BUGS = '600000000000000001', c = (extra) => loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, ...extra });
+  ok('WATCH_BUGS_CHANNEL_ID is read as an id; unset it is empty; something that is not an id is named as a problem and ignored', c({ WATCH_BUGS_CHANNEL_ID: BUGS }).config.bugsChannelId === BUGS && c({}).config.bugsChannelId === '' && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).problems.some((p) => /WATCH_BUGS_CHANNEL_ID must be a Discord id/.test(p)) && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).config.bugsChannelId === '');
+  const m = { id: '1', guildId: G, channelId: 'c', author: { id: 'u', username: 'n' }, content: 'x', reference: { messageId: '55' }, member: null, mentions: {} };
+  ok('a plain message carries what it is a reply to (null when it is not one)', plainMessage(m, false).replyToId === '55' && plainMessage({ ...m, reference: null }, false).replyToId === null && plainMessage({ ...m, reference: {} }, false).replyToId === null);
+  const pk = { t: 'MESSAGE_REACTION_ADD', d: { guild_id: G, channel_id: BUGS, message_id: '77', user_id: 'u9', emoji: { name: '✅' }, member: { roles: ['1', 2] } } };
+  ok('plainReaction reads the raw packet of a reaction in the server (ids, who, the roles as text, the emoji), and nothing else', JSON.stringify(plainReaction(pk)) === JSON.stringify({ guildId: G, channelId: BUGS, messageId: '77', userId: 'u9', roleIds: ['1', '2'], emoji: '✅' })
+    && plainReaction({ ...pk, t: 'MESSAGE_REACTION_REMOVE' }) === null && plainReaction({ ...pk, d: { ...pk.d, guild_id: undefined } }) === null && plainReaction(null) === null && plainReaction({ t: 'MESSAGE_CREATE', d: {} }) === null && plainReaction({ ...pk, d: { ...pk.d, member: undefined } }).roleIds.length === 0); }
 
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

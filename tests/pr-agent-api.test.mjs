@@ -10,7 +10,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createMemDriver } from '../server/driver-mem.mjs';
 import { createCacheStorage } from '../server/cache-mem.mjs';
-import { parseReport, renderReport, cleanText, parseTarget, parseReport as pr } from '../worker/src/pr-agent.js';
+import { parseReport, renderReport, cleanText, parseTarget, parseReport as pr, looksLikeSecurity, BUG_REPLIES } from '../worker/src/pr-agent.js';
 
 let pass = 0, fail = 0;
 const ok = (name, cond, detail) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ''}`); } };
@@ -34,7 +34,7 @@ const slash = (text, user = ASKER, extra = {}) => interact({ type: 2, id: '777',
 const msgCmd = (content, user = ASKER) => interact({ type: 2, id: '778', channel_id: OTHER, member: { user: { id: user, username: 'u' }, roles: [] }, data: { name: 'Prepare a PR', type: 3, target_id: '999', resolved: { messages: { 999: { id: '999', content } } } } });
 const click = (custom_id, { channel = CH, user = ASKER, message } = {}) => interact({ type: 3, channel_id: channel, member: { user: { id: user, username: 'u', global_name: 'U' }, roles: [] }, data: { component_type: 2, custom_id }, message });
 
-const realFetch = globalThis.fetch; const sent = [], gh = [], edits = [], messages = new Map(); let nextId = 1, ghStatus = 204, discordEdit = 200;   // sent: what was posted; edits: every read or edit of a posted message; messages: what Discord holds
+const realFetch = globalThis.fetch; const sent = [], gh = [], edits = [], messages = new Map(); let nextId = 1, ghStatus = 204, discordEdit = 200, discordRead = 200;   // sent: what was posted; edits: every read or edit of a posted message; messages: what Discord holds
 globalThis.fetch = (url, init) => {
   const u = String(url);
   if (u.startsWith('https://discord.com/')) {
@@ -42,7 +42,8 @@ globalThis.fetch = (url, init) => {
     if (m) {   // a posted message is read (GET) or edited (PATCH)
       const have = messages.get(m[1]), body = init.body ? JSON.parse(init.body) : undefined; edits.push({ url: u, method: init.method, body });
       if (!have) return res({ message: 'Unknown Message' }, 404);
-      if (init.method === 'GET') return res({ id: m[1], content: have.content });
+      if (init.method === 'GET' && discordRead !== 200) return res({ message: 'refused' }, discordRead);
+      if (init.method === 'GET') return res({ id: m[1], content: have.content, ...(have.author ? { author: have.author, type: have.type ?? 0, ...(have.replyTo ? { message_reference: { message_id: have.replyTo } } : {}) } : {}) });
       if (discordEdit !== 200) return res({ message: 'refused' }, discordEdit);
       have.content = body.content; return res({ id: m[1], content: have.content });
     }
@@ -253,6 +254,76 @@ ok('a report for another PR address is left alone', await (async () => { const o
     && [retitleReport('**Suggestion** (not a PR) · request', 'merged', 'r-x'), retitleReport('**Review** · a PR', 'merged', 'r-x'), retitleReport('', 'merged', 'r-x'), retitleReport(head, 'open', 'r-x'), retitleReport(head, 'toString', 'r-x')].every((x) => x === null));
   ok('merged then closed and closed then merged each read as the latest state, and "touchup" becomes "test gap" only for a g- id and only in the first line', retitleReport('**Merged** · request · m', 'closed', 'r-x') === '**Closed without merging** · request · m' && retitleReport('**Closed without merging** · request · m', 'merged', 'r-x') === '**Merged** · request · m'
     && retitleReport(`**Draft PR for review** · touchup · m\n**touchup · touchup**`, 'merged', 'g-1') === '**Merged** · test gap · m\n**touchup · touchup**' && retitleReport('**Draft PR for review** · touchup · m', 'merged', 't-1') === '**Merged** · touchup · m'); }
+
+
+// ---- the bugs channel: a report is answered, a ✅ from someone who may ask starts a run, and the run's outcome is answered under the report (the watcher hands over both events with its own secret)
+{ const BUGS = '723456789012345678', GUILD = '823456789012345678', MODSECRET = 'm'.repeat(40), ROLE = '923456789012345678', U1 = '111111111111111111', U2 = '222222222222222222';
+  const mid = (n) => '91' + String(n).padStart(17, '0');   // a member's message id (19 digits: the stand-in's own ids for the bot's posts have 18)
+  const bpost = (path, body, secret = MODSECRET) => post(path, body, secret), report = (m, text, author = U1, extra = {}) => bpost('/bugs/report', { guild: GUILD, channel: BUGS, message: m, author: { id: author }, text, ...extra });
+  const approve = (m, user = ASKER, roles = [], extra = {}) => bpost('/bugs/approve', { guild: GUILD, channel: BUGS, message: m, user: { id: user, roles }, ...extra });
+  const inBugs = () => sent.filter((x) => x.url.includes(`/channels/${BUGS}/`)), inReview = () => sent.filter((x) => x.url.includes(`/channels/${CH}/`));
+  const BUG = 'The send button on the pay page does nothing when I pick ETH and type an amount, I tried twice today.';
+  const j = async (r) => r.json();
+  ok('the bugs routes refuse a missing or wrong watcher secret, and say so when the API has none set', (await bpost('/bugs/report', {}, null)).status === 503 && (env.MOD_WATCH_SECRET = MODSECRET, (await bpost('/bugs/report', {}, null)).status === 401) && (await bpost('/bugs/approve', {}, 'w'.repeat(40))).status === 401);
+  ok('with no bugs channel set they do nothing (200, and nothing is sent)', await (async () => { const n = sent.length, r = await j(await report(mid(1), BUG)), a = await j(await approve(mid(1))); return r.ignored === 'not configured' && a.ignored === 'not configured' && sent.length === n; })());
+  env.BUGS_CHANNEL_ID = BUGS; env.IMPROVE_MAX_DAY = '40'; ghStatus = 204;
+  ok('a body without real ids is refused (400), and another channel is ignored', (await report('x', BUG)).status === 400 && (await bpost('/bugs/report', { channel: BUGS, message: mid(1), author: {} , text: BUG })).status === 400 && (await bpost('/bugs/report', 'not json')).status === 400
+    && (await j(await bpost('/bugs/report', { guild: GUILD, channel: '123456789012345678', message: mid(1), author: { id: U1 }, text: BUG }))).ignored === 'not the bugs channel' && inBugs().length === 0);
+  const n0 = sent.length, r1 = await j(await report(mid(1), BUG)), rep1 = inBugs().at(-1);
+  ok('a report is answered under it in the bugs channel: noted, as a reply that pings nobody, with no previews, and nothing is posted in the review channel', r1.ok && r1.status === 'noted' && r1.acked === true && sent.length === n0 + 1 && rep1.url === `https://discord.com/api/v10/channels/${BUGS}/messages`
+    && rep1.body.content === BUG_REPLIES.noted && rep1.body.message_reference.message_id === mid(1) && rep1.body.message_reference.channel_id === BUGS && rep1.body.allowed_mentions.parse.length === 0 && rep1.body.allowed_mentions.replied_user === false && (rep1.body.flags & 4) === 4, JSON.stringify(rep1?.body).slice(0, 300));
+  ok('the same report again is answered once; a short one and a reply to someone are not answered', await (async () => { const n = sent.length, d = await j(await report(mid(1), BUG)), sh = await j(await report(mid(2), 'it is broken')); return d.duplicate === true && sh.ignored === 'too short' && sent.length === n; })());
+  ok('one person is answered three times a day, not more (the fourth is ignored, and the day has a limit of its own)', await (async () => { const out = []; for (let i = 3; i <= 6; i++) out.push(await j(await report(mid(i), `${BUG} (${i})`, U2))); return out.slice(0, 3).every((o) => o.status === 'noted') && out[3].ignored === 'limit'; })());
+  const sec = await j(await report(mid(10), 'I found a way to drain the pool with an exploit in the swap route, details below ...', U1)), secBugs = inBugs().at(-1), secReview = inReview().at(-1);
+  ok('a report that reads like a vulnerability is pointed to the security email in the channel, and shown in the review channel with a link: and nothing in the channel repeats the details', sec.status === 'security' && secBugs.body.content === BUG_REPLIES.security && /security@tacit\.finance/.test(secBugs.body.content) && !/drain|exploit/.test(secBugs.body.content)
+    && /Security-looking report/.test(secReview.body.content) && secReview.body.content.includes(`https://discord.com/channels/${GUILD}/${BUGS}/${mid(10)}`) && secReview.body.allowed_mentions.parse.length === 0 && (secReview.body.flags & 4096) === 4096, secReview?.body.content);
+  ok('looksLikeSecurity reads exploit-type words only (not "my funds are stuck" or an ordinary bug)', ['an exploit in the router', 'someone could drain it', 'hacked', 'bypass the check', 'reentrancy bug', 'my private key', 'seed phrase'].every(looksLikeSecurity) && !['my funds are stuck on the pay page', BUG, 'the button is blue', ''].some(looksLikeSecurity));
+  // the go-ahead
+  const g0 = gh.length;
+  ok('a ✅ from someone who may not ask is not heard: nothing is run and nothing is said', await (async () => { const n = sent.length, a = await j(await approve(mid(1), STRANGER)); return a.ignored === 'not allowed' && gh.length === g0 && sent.length === n; })());
+  const n1 = sent.length, a1 = await j(await approve(mid(1))), call1 = gh[g0], task1 = call1 && JSON.parse(call1.body.inputs.task), rep2 = inBugs().at(-1);
+  ok('a ✅ from someone who may ask starts ONE run on the report: a request carrying the report as data, from the bugs channel, and the channel is told which run', a1.started === true && /^b-[a-z0-9]{6}$/.test(a1.run) && gh.length === g0 + 1 && task1.kind === 'request' && task1.id === a1.run && /^Bug report from a community member/.test(task1.text) && task1.text.includes('send button on the pay page')
+    && task1.source.via === 'bugs' && task1.source.ref === `${BUGS}:${mid(1)}` && rep2.body.content === BUG_REPLIES.started(a1.run) && rep2.body.message_reference.message_id === mid(1) && sent.length === n1 + 1, JSON.stringify({ a1, task1 }));
+  ok('the same ✅ again, or a second one right behind it, starts nothing more', await (async () => { const a = await j(await approve(mid(1))); return a.ignored === 'started' && gh.length === g0 + 1; })());
+  env.IMPROVE_ROLE_IDS = ROLE;
+  ok('someone with an allowed ROLE is heard too', await (async () => { const a = await j(await approve(mid(3), STRANGER, [ROLE])); return a.started === true && gh.length === g0 + 2; })());
+  delete env.IMPROVE_ROLE_IDS;
+  ok('a ✅ on a report that reads like a vulnerability starts no run: the channel is pointed to the security email once, and a second ✅ says nothing', await (async () => { const n = sent.length, a = await j(await approve(mid(10))), said = inBugs().at(-1), b = await j(await approve(mid(10))); return a.ignored === 'security' && said.body.content === BUG_REPLIES.securityNoRun && gh.length === g0 + 2 && b.ignored === 'security' && sent.length === n + 1; })());
+  // a report the watcher did not hand over: read from the channel
+  const human = (n, o) => messages.set(mid(n), { content: BUG, author: { id: U1, bot: false }, type: 0, ...o });
+  human(20, {}); human(21, { author: { id: U1, bot: true } }); human(22, { replyTo: mid(20) }); human(23, { content: 'ok thanks' }); human(24, { type: 19 });
+  ok('a ✅ on a report the watcher never handed over reads it from the channel and starts a run; a bot\'s message, a reply, a short one and a message that is not a plain post are not reports; one that is gone is ignored', await (async () => {
+    const g = gh.length, a = await j(await approve(mid(20))), others = [];
+    for (const n of [21, 22, 23, 24]) others.push((await j(await approve(mid(n)))).ignored);
+    const gone = await j(await approve(mid(29)));
+    return a.started === true && gh.length === g + 1 && JSON.parse(gh[g].body.inputs.task).source.ref === `${BUGS}:${mid(20)}` && others.every((x) => x === 'not a report') && gone.ignored === 'no such message' && gh.length === g + 1; })());
+  ok('when the channel cannot be read the ✅ answers 502 (the watcher logs it) and starts nothing', await (async () => { const g = gh.length; human(30, {}); discordRead = 500; const r = await approve(mid(30)); discordRead = 200; return r.status === 502 && gh.length === g; })());
+  // the daily limit, and a run that could not be started
+  ok('past the day\'s limit a ✅ is answered with that in the channel, starts nothing, and can be given again', await (async () => { human(40, {}); const g = gh.length, was = env.IMPROVE_MAX_DAY; env.IMPROVE_MAX_DAY = '1'; const day = new Date().toISOString().slice(0, 10); await env.REGISTRY_KV.put(`pra:cap:${day}`, '5');
+    const a = await j(await approve(mid(40))), said = inBugs().at(-1), left = gh.length; env.IMPROVE_MAX_DAY = was; await env.REGISTRY_KV.put(`pra:cap:${day}`, '0'); const again = await j(await approve(mid(40)));
+    return a.ignored === 'limit' && left === g && said.body.content === BUG_REPLIES.limit && again.started === true && gh.length === g + 1; })());
+  ok('a run that GitHub refuses is told to the review channel (not the bugs channel), gives back its place in the day\'s count, leaves the report free for another ✅, and then starts', await (async () => {
+    human(41, {}); const day = new Date().toISOString().slice(0, 10), capKey = `pra:cap:${day}`; await env.REGISTRY_KV.put(capKey, '3'); const g = gh.length, nb = inBugs().length;
+    ghStatus = 500; const bad = await j(await approve(mid(41))); ghStatus = 204; const told = inReview().at(-1), cap = await env.REGISTRY_KV.get(capKey);
+    const ok2 = await j(await approve(mid(41)));
+    return bad.started === false && /GitHub answered 500/.test(told.body.content) && inBugs().length === nb + 1 && cap === '3' && ok2.started === true && gh.length === g + 2; })());
+  // the answer to the report, when the run reports back (the job's report carries where it came from)
+  const run1 = a1.run, base = (o) => ({ id: run1, kind: 'request', status: 'pr', title: 'fix the pay button', text: 'a summary the model wrote with evil words @everyone and https://evil.example', failedGates: [], files: ['dapp/pay/x.js'], lines: 3, prUrl: 'https://github.com/z0r0z/tacit/pull/4400', turns: 8, model: 'qwen3.6-35b-a3b-q4', source: `${BUGS}:${mid(1)}`, ...o });
+  const n2 = sent.length, f1 = await j(await post('/pr-agent/report', base({}))), reply3 = inBugs().at(-1), review3 = inReview().at(-1);
+  ok('when the run opens a draft PR the report is answered with its address and nothing else of the model\'s (a fixed sentence and a GitHub link), and the review channel gets the usual report', f1.ok && sent.length === n2 + 2 && reply3.body.content === BUG_REPLIES.pr('https://github.com/z0r0z/tacit/pull/4400') && !/evil|everyone/.test(reply3.body.content)
+    && reply3.body.message_reference.message_id === mid(1) && reply3.body.allowed_mentions.replied_user === true && reply3.body.allowed_mentions.parse.length === 0 && /Draft PR for review/.test(review3.body.content), reply3?.body.content);
+  ok('the report is then done: a ✅ again starts nothing', (await j(await approve(mid(1)))).ignored === 'done');
+  ok('a run that found no safe change is answered with the fixed sentence, a run that could not run is answered with that and leaves the report free for another ✅', await (async () => {
+    const A = await j(await approve(mid(3)).then(() => report(mid(50), `${BUG} (fifty)`, '333333333333333333'))); void A;
+    const runOf = async (m) => JSON.parse(await env.REGISTRY_KV.get(`bug:${m}`)).run;
+    const r3 = await runOf(mid(3)); await post('/pr-agent/report', base({ id: r3, status: 'suggestion', prUrl: 'https://github.com/z0r0z/tacit/pull/4401', source: `${BUGS}:${mid(3)}` })); const none = inBugs().at(-1);   // (even with an address, only a status of pr is told as a PR)
+    const r20 = await runOf(mid(20)); await post('/pr-agent/report', base({ id: r20, status: 'error', prUrl: '', source: `${BUGS}:${mid(20)}` })); const failed = inBugs().at(-1);
+    const g = gh.length, again = await j(await approve(mid(20)));
+    return none.body.content === BUG_REPLIES.none && failed.body.content === BUG_REPLIES.failed && again.started === true && gh.length === g + 1; })());
+  ok('a report that names a message with no record, or an old run of a message that is running another one, or has no source, is not answered in the channel', await (async () => {
+    const n = inBugs().length, now = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(20)}`)).run;
+    await post('/pr-agent/report', base({ id: 'b-old111', source: `${BUGS}:${mid(20)}` })); await post('/pr-agent/report', base({ id: 'b-old222', source: `${BUGS}:${mid(99)}` })); await post('/pr-agent/report', base({ id: 'b-old333', source: '' })); await post('/pr-agent/report', base({ id: 'b-old444', source: `${U1}:${mid(20)}` }));
+    return inBugs().length === n && now !== 'b-old111'; })()); }
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

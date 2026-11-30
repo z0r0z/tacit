@@ -161,6 +161,7 @@ a moment for the reports on their way.
 | `WATCH_MIN_CONFIDENCE` | 0 to 1, default 0.7 |
 | `WATCH_MODEL_PER_MIN` | model calls a minute, default 10 |
 | `WATCH_STATS_MINUTES` | a log line of counts every this many minutes, default 15, `0` for none (see below) |
+| `WATCH_BUGS_CHANNEL_ID` | the bugs channel (see "The bugs channel" below); unset, none of it happens |
 
 A misconfigured service prints what is wrong (never a value) and exits 1. Log lines carry
 ids, rule names and the counts of the stats line only: no message text, no names and no secret.
@@ -193,6 +194,15 @@ stats 15m gateway=ready seen=9 checked=9 bots=0 staff=0 empty=0 ignored=0 edits=
 
 `gateway=ready` with `seen` above 0 shows messages are arriving; `checked` above 0 shows the
 rules are reading them. The line is counts only: no text, no names, no ids.
+
+## The bugs channel
+
+With `WATCH_BUGS_CHANNEL_ID` set (and `BUGS_CHANNEL_ID`, the same id, on the API) the watcher also hands two things from that one channel to the API, with the same secret. It still never writes in Discord itself:
+
+- **A new report** (a member's top-level post of at least a sentence: not staff, not a bot, not a reply, not an edit) goes to `POST /bugs/report`, after moderation has read it (one the rules flagged goes to `/mod/flag` only, so a scam posted there is not thanked). A recovery phrase or a key in it is masked first. The API answers it under the message ("noted"), at most three times a day to one person and thirty a day in all. A report that reads like a vulnerability is pointed to security@tacit.finance instead, and the maintainers see it in the review channel.
+- **A ✅ reaction** goes to `POST /bugs/approve` with the roles of whoever added it. Only the people who may use `/improve` (`IMPROVE_USER_IDS`, `IMPROVE_ROLE_IDS` on the API) are heard. The API then starts one run of the code agent on the report, and when the run reports back it answers under the report: a link to the draft PR, or that a maintainer takes it from here. The ✅ also works on a report the bot never saw (it reads the message), but never on one that reads like a vulnerability.
+
+The bot needs **View Channel, Send Messages and Read Message History** in that channel. The reactions intent is not a privileged one: nothing to switch on in the developer portal. See `worker/src/pr-agent.js` for the replies (fixed sentences and a PR address: the model's own words are never posted in the channel).
 
 ## Run it
 
