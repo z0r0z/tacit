@@ -60,6 +60,38 @@ contract ReenterZapNft is MockNft {
     }
 }
 
+
+/// Permit2 as it would treat the zap as an "owner": a contract owner's signature is asked of it through ERC-1271, which the zap does not answer.
+contract Permit2Like {
+    function transferFromOwner(address owner) external view returns (bool) {
+        (bool ok, bytes memory ret) = owner.staticcall(abi.encodeWithSelector(0x1626ba7e, bytes32(0), bytes("")));
+        require(ok && ret.length >= 32 && bytes4(bytes32(ret)) == bytes4(0x1626ba7e), "permit2: bad signature");
+        return true;
+    }
+}
+
+/// A router step that hands control to an executor mid-swap (zRouter's snwap): the executor tries to pull the zap's TAC, then pays the swap.
+contract PullingExecutor {
+    bool public pullFailed;
+
+    function run(MockTac tac, MockPool pool, address zap, address thief, uint256 tacOut) external {
+        try tac.transferFrom(zap, thief, 1) {} catch { pullFailed = true; }
+        pool.unwrap(false, zap, tacOut);
+    }
+}
+
+contract RouterWithHooks is MockRouter {
+    constructor(MockPool p) MockRouter(p) {}
+
+    function viaPermit2(Permit2Like p2, address owner) external payable {
+        p2.transferFromOwner(owner);
+    }
+
+    function viaExecutor(PullingExecutor ex, MockTac tac, address zap, address thief, uint256 tacOut) external payable {
+        ex.run(tac, pool, zap, thief, tacOut);
+    }
+}
+
 contract CardZapTest is Test {
     TacitShop shop;
     CardZap zap;
@@ -208,5 +240,35 @@ contract CardZapTest is Test {
         assertEq(bad.ownerOf(1), recipient);
         assertEq(tac.balanceOf(buyer), 5e18, "the buyer gets the whole surplus");
         assertEq(tac.balanceOf(address(bad)), 0);
+    }
+
+    function test_a_permit2_style_pull_with_the_zap_as_owner_fails() public {
+        RouterWithHooks hooked = new RouterWithHooks(pool);
+        CardZap z = new CardZap(address(hooked), address(tac), address(shop));
+        TacitShop.Listing memory l = _listing(address(nft), 7);
+        bytes memory sig = _sign(l);
+        Permit2Like p2 = new Permit2Like();
+        bytes memory swap = abi.encodeCall(RouterWithHooks.viaPermit2, (p2, address(z)));
+        vm.prank(buyer);
+        vm.expectRevert();
+        z.buyWithEth{value: 0.003 ether}(swap, _z(l), sig, recipient);
+        assertEq(nft.ownerOf(7), seller);
+    }
+
+    function test_an_executor_mid_swap_cannot_pull_the_zaps_tac() public {
+        RouterWithHooks hooked = new RouterWithHooks(pool);
+        CardZap z = new CardZap(address(hooked), address(tac), address(shop));
+        pool.unwrap(false, address(z), 5e18); // TAC already sitting at the zap
+        PullingExecutor ex = new PullingExecutor();
+        TacitShop.Listing memory l = _listing(address(nft), 7);
+        bytes memory sig = _sign(l);
+        address thief = makeAddr("thief");
+        bytes memory swap = abi.encodeCall(RouterWithHooks.viaExecutor, (ex, tac, address(z), thief, PRICE));
+        vm.prank(buyer);
+        z.buyWithEth{value: 0.001 ether}(swap, _z(l), sig, recipient);
+        assertTrue(ex.pullFailed(), "the pull was refused (no allowance)");
+        assertEq(tac.balanceOf(thief), 0);
+        assertEq(nft.ownerOf(7), recipient);
+        assertEq(tac.balanceOf(buyer), 5e18, "what sat at the zap goes to the buyer who ended the purchase");
     }
 }

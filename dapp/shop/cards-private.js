@@ -16,13 +16,13 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=be40bbec';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=7023183e';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)
 
 export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/key.js?cb=28497f62'), loadUx = () => import('/trade/poolux.js?cb=59d125e5'),
-  loadRoute = () => import('/private-route.js?cb=bbe27358'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
+  loadRoute = () => import('/private-route.js?cb=6c16db65'), loadSeal = () => Promise.all([import('/sp1-stdin.js'), import('/sealed-input.js?cb=e46f5303'), import('/vendor/tacit-deps.min.js')]),
   loadHash = () => import('/vendor/tacit-deps.min.js'), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Math.floor(Date.now() / 1000) }) {
   let session = null, keyMod = null, boxChecked = false, routeP = null;
   const used = [];                                          // recipients this session has sent a card to
@@ -48,7 +48,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
   async function sealOp({ type, op, memos }) {
     const [sp, si, deps] = await loadSeal();
     let board = null;
-    try { board = await (await fetch(`${API}/prover/board`, { cache: 'no-store' })).json(); } catch { /* none */ }
+    // which prover machine takes sealed work, asked through the route (the API sees a forwarder at the moment of a buy, not this IP)
+    try { board = await (await (await route()).api(`${API}/prover/board`, { cache: 'no-store' })).json(); } catch { /* none */ }
     const w = si.pickWorker(board);
     if (!w) throw Object.assign(new Error('Tacit’s prover machine is not taking sealed work right now, so nothing was paid. Try again in a few minutes.'), { code: 'sealed_unavailable' });
     const memoHashes = (memos || []).map((m) => '0x' + deps.bytesToHex(deps.keccak_256(deps.hexToBytes(String(m).replace(/^0x/, '')))));
@@ -94,7 +95,8 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
 
   // -> { recipient, box, order, arrived } once the box is paid (`arrived` resolves true when the card is at the recipient, false at the order's deadline, when the
   // relay pays the price back); throws with words for the page otherwise. `say(html, bad)` speaks to the buyer.
-  async function buy({ x, shop, to, say }) {
+  // `check(read)`: the listing still able to sell, read through the route's chain reader (true or false)
+  async function buy({ x, shop, to, say, check = null }) {
     const L = x.listing, price = BigInt(L.priceEth);
     if (price === 0n || price % UNIT !== 0n) throw new Error('This card has no ETH price to pay from tETH.');
     const connected = [conn.W.account, ...(conn.W.accounts || [])].filter(Boolean);
@@ -104,6 +106,7 @@ export function makePrivateBuy({ conn, rpc, esc, loadKey = () => import('/trade/
     why = recipientProblem(to, { shop, collection: L.collection, connected, keyAddress: k.key?.mode === 'eth' ? k.key.address : null, used });
     if (why) throw new Error(why);
     const R = await route();
+    if (check && !(await check(R.read))) throw new Error('That one is gone: sold, taken off sale, or no longer in the seller\'s wallet. Nothing was paid.');
     say('Reading your tETH.');
     globalThis.__tacitRelayFetch = R.api;               // the relay's calls for this buy (its quote, the job, its status) go through the route
     const ux = await (await loadUx()).getUx();

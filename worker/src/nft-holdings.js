@@ -14,8 +14,8 @@
 // KV: nft:traits:<key> = { id: [[type, value], ...] } (text traits only), nft:rank:<group> = { n, at, ranks: { id: rank } }.
 
 export const NFT_SETS = [
-  { key: 'zombi', address: '0x000000000000765241e6295cd414deabd647a1a1', deployBlock: 26522755 },
-  { key: 'zorgz', address: '0x00000000008835cef3e0d2333695f288ee6b63a6', ids: [0, 9999] },
+  { key: 'zombi', address: '0x000000000000765241e6295cd414deabd647a1a1', deployBlock: 26522755, ranges: [[1, 10000], [1000000, 1009999]] },
+  { key: 'zorgz', address: '0x00000000008835cef3e0d2333695f288ee6b63a6', ids: [0, 9999], ranges: [[0, 9999]] },
 ];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;
@@ -99,13 +99,15 @@ function decodeOwners(out, n) {
 }
 
 // `rpc(method, params)` -> result (throws on an error). `logSpan`: the widest log range asked at once (the node gives 45,000).
-export function makeNftHoldings({ kv, rpc, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, log = () => {} }) {
+// `pin()` (optional) -> an rpc bound to one node, for a whole catch-up: the head and the logs read from the same node, so a node behind the others cannot make
+// a range look empty. `maxFails`: a card whose traits fail this many times is left out of the ranking rather than tried every tick.
+export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, maxFails = 3, log = () => {} }) {
   const mem = new Map();
   let running = null;
   const load = async (key) => { if (mem.has(key)) return mem.get(key); const s = await kv.get(`nft:${key}`); try { const v = s ? JSON.parse(s) : null; if (v) mem.set(key, v); return v; } catch { return null; } };
   const save = async (key, st) => { mem.set(key, st); await kv.put(`nft:${key}`, JSON.stringify(st)); };
 
-  async function snapshot(set, block) {
+  async function snapshot(set, block, rpc) {
     const owners = {};
     const ids = [];
     for (let i = set.ids[0]; i <= set.ids[1]; i++) ids.push(i);
@@ -118,30 +120,36 @@ export function makeNftHoldings({ kv, rpc, sets = NFT_SETS, logSpan = 40000, con
   }
 
   // the Transfer logs over [from, to], applied in order: to the zero address is a burn, from it a mint
-  function apply(st, logs) {
-    const placed = logs.map((l) => ({ l, at: Number(BigInt(l.blockNumber)) * 1e6 + Number(BigInt(l.logIndex)) })).sort((a, b) => a.at - b.at);
+  function apply(st, logs, set = null) {
+    const inRange = (id) => !set?.ranges || set.ranges.some(([a, b]) => id >= BigInt(a) && id <= BigInt(b));
+    const placed = (Array.isArray(logs) ? logs : []).filter((l) => l && !l.removed && (!set || String(l.address || '').toLowerCase() === set.address)).map((l) => ({ l, at: Number(BigInt(l.blockNumber)) * 1e6 + Number(BigInt(l.logIndex)) })).sort((a, b) => a.at - b.at);
     for (const { l } of placed) {
       const t = l.topics || [];
       if (t[0] !== TRANSFER || t.length < 4) continue;
-      const to = '0x' + strip(t[2]).slice(-40), id = BigInt(t[3]).toString();
+      let idBig;
+      try { idBig = BigInt(t[3]); } catch { continue; }
+      if (!inRange(idBig)) continue;
+      const to = '0x' + strip(t[2]).slice(-40), id = idBig.toString();
       if (to === ZERO) delete st.owners[id]; else st.owners[id] = to;
     }
   }
 
   async function catchUp(set) {
-    const head = Number(BigInt(await rpc('eth_blockNumber', []))) - confirm;
+    const r = pin ? await pin() : rpc;                     // one node for the whole pass
+    const head = Number(BigInt(await r('eth_blockNumber', []))) - confirm;
     let st = await load(set.key);
     if (!st) {
-      st = set.deployBlock ? { block: set.deployBlock - 1, owners: {} } : await snapshot(set, head);
+      st = set.deployBlock ? { block: set.deployBlock - 1, owners: {} } : await snapshot(set, head, r);
       await save(set.key, st);
       log(`nft ${set.key}: started at block ${st.block} (${Object.keys(st.owners).length} held)`);
     }
     while (st.block < head) {
       const from = st.block + 1, to = Math.min(head, st.block + logSpan);
       let logs;
-      try { logs = await rpc('eth_getLogs', [{ address: set.address, fromBlock: hex(from), toBlock: hex(to), topics: [TRANSFER] }]); }
+      try { logs = await r('eth_getLogs', [{ address: set.address, fromBlock: hex(from), toBlock: hex(to), topics: [TRANSFER] }]); }
       catch (e) { log(`nft ${set.key}: logs ${from}-${to} not given (${String(e.message || e).slice(0, 120)}); next tick`); break; }
-      apply(st, logs);
+      if (!Array.isArray(logs)) { log(`nft ${set.key}: logs ${from}-${to} not a list; next tick`); break; }
+      apply(st, logs, set);
       st.block = to;
       await save(set.key, st);
     }
@@ -154,18 +162,23 @@ export function makeNftHoldings({ kv, rpc, sets = NFT_SETS, logSpan = 40000, con
     const tk = `nft:traits:${set.key}`;
     let traits = {};
     try { traits = JSON.parse((await kv.get(tk)) || '{}') || {}; } catch { traits = {}; }
-    const missing = Object.keys(st.owners).filter((id) => !traits[id]).slice(0, traitsPerTick);
+    let fails = {};
+    try { fails = JSON.parse((await kv.get(`nft:traitfail:${set.key}`)) || '{}') || {}; } catch { fails = {}; }
+    const missing = Object.keys(st.owners).filter((id) => !traits[id] && (fails[id] || 0) < maxFails).slice(0, traitsPerTick);
+    let gained = 0, failed = 0;
     for (let i = 0; i < missing.length; i += traitBatch) {
       const part = missing.slice(i, i + traitBatch);
       let out;
       try { out = decodeAnswers(await rpc('eth_call', [{ to: MULTICALL3, data: encodeOwners(set.address, part, 'c87b56dd') }, 'latest']), part.length); }
       catch (e) { log(`nft ${set.key}: traits not read (${String(e.message || e).slice(0, 120)}); next tick`); break; }
-      part.forEach((id, k) => { const t = out[k] ? textTraits(decodeStr(out[k])) : null; if (t) traits[id] = t; });
+      part.forEach((id, k) => { const t = out[k] ? textTraits(decodeStr(out[k])) : null; if (t) { traits[id] = t; gained++; } else { fails[id] = (fails[id] || 0) + 1; failed++; } });
     }
-    if (missing.length) await kv.put(tk, JSON.stringify(traits));
+    if (gained) await kv.put(tk, JSON.stringify(traits));
+    if (failed) await kv.put(`nft:traitfail:${set.key}`, JSON.stringify(fails));
     // a group is ranked once every card in it has its traits (a part-read group would rank wrong); again whenever it grows
     const groups = new Map();
-    for (const id of Object.keys(st.owners)) { const g = groupOf(set.key, id); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(id); }
+    // a card whose traits keep failing is left out of its group's ranking (rather than keeping the whole group unranked)
+    for (const id of Object.keys(st.owners)) { if (!traits[id] && (fails[id] || 0) >= maxFails) continue; const g = groupOf(set.key, id); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(id); }
     for (const [g, ids] of groups) {
       if (!ids.every((id) => traits[id])) continue;
       const prev = rankMem.get(g) || JSON.parse((await kv.get(`nft:rank:${g}`)) || 'null');

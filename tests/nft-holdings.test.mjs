@@ -105,3 +105,17 @@ test('text traits only (numeric ones left out, as OpenRarity), and the groups ra
   assert.equal(textTraits('https://x'), null);
   assert.equal(groupOf('zombi', 266), 'zombi'); assert.equal(groupOf('zombi', 1001410), 'zorgified'); assert.equal(groupOf('zorgz', 5), 'zorgz');
 });
+
+test('logs from another contract, removed by a reorg, or for an id out of the collection\'s range are not taken in', async () => {
+  const set = { key: 'z', address: '0x' + '1'.repeat(40), deployBlock: 100, ranges: [[1, 10]] };
+  const ok = { ...log(ZERO, A, 3, 101), address: set.address };
+  const other = { ...log(ZERO, A, 4, 101, 1), address: '0x' + '9'.repeat(40) };
+  const removed = { ...log(ZERO, A, 5, 101, 2), address: set.address, removed: true };
+  const far = { ...log(ZERO, A, 999999, 101, 3), address: set.address };
+  const n = node({ head: 120, logs: [ok, removed, far] });
+  // a node that also hands back a log of another contract, as a broken one might
+  const rpc = async (m, p) => (m === 'eth_getLogs' ? [...(await n.rpc(m, p)), other] : n.rpc(m, p));
+  const h = makeNftHoldings({ kv: memKv(), rpc, sets: [set], confirm: 3 });
+  await h.tick();
+  assert.deepEqual((await h.holdings(A)).cards.map((c) => c.tokenId), ['3']);
+});
