@@ -19,6 +19,7 @@ const rpc = async (method, params = []) => {
 };
 const call = (to, data, from) => rpc('eth_call', [{ to, data, from }, 'latest']);
 const ethCall = (to, data) => call(to, data);
+const receiptOf = async (h) => { for (let i = 0; i < 50; i++) { const r = await rpc('eth_getTransactionReceipt', [h]); if (r) return r; await new Promise((x) => setTimeout(x, 100)); } throw new Error('no receipt for ' + h); };
 const hex = (v) => '0x' + BigInt(v).toString(16);
 const pad = (a) => String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const E18 = 10n ** 18n;
@@ -88,4 +89,48 @@ assert.equal(cb.unwrap, true);
 await send(cb.to, cb.data);
 assert.ok((await ethBal(ME)) - eth2 > 4n * 10n ** 16n, 'buy escrow returned as ETH');
 assert.equal((await readTacOrders({ ethCall })).rows.filter((o) => o.maker.toLowerCase() === ME).length, 0);
+
+// 5. partial fills: a taker takes a quarter of a partial order straight off the board
+const WETH_A = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', TAKER = '0x00000000000000000000000000000000000d0e02';
+const wethBal = async (a) => BigInt(await call(WETH_A, '0x70a08231' + pad(a)));
+await rpc('anvil_setBalance', [TAKER, hex(10n * E18)]);
+await rpc('anvil_impersonateAccount', [TAKER]);
+await send(WETH_A, '0xd0e30db0', 2n * E18, TAKER);                                  // wrap 2 ETH
+await send(WETH_A, '0x095ea7b3' + pad(SWAPBOARD) + pad(hex(2n * E18)), 0n, TAKER);  // allow the board
+const fill = (id, pay, get) => '0x9d136c7f' + pad(hex(id)) + pad(hex(BigInt(now) + 3600n)) + pad(hex(pay)) + pad(hex(get)) + pad('0x0');
+
+const partialOrder = buildPlaceOrder({ account: ME, side: 'sell', sell: 1000n * E18, want: 4n * 10n ** 17n, partial: true, expirySecs: 86400, now });
+await send(TAC_ERC20, '0x095ea7b3' + pad(ZROUTER) + pad(hex(1000n * E18)));
+await send(partialOrder.to, partialOrder.data, 0n);
+const p0 = (await readTacOrders({ ethCall })).rows.find((o) => o.maker.toLowerCase() === ME);
+const meWeth0 = await wethBal(ME), takerTac0 = await tacBal(TAKER);
+await send(SWAPBOARD, fill(p0.id, 10n ** 17n, 250n * E18), 0n, TAKER);                // 0.1 WETH for 250 TAC
+const p1 = (await readTacOrders({ ethCall })).rows.find((o) => o.id === p0.id);
+assert.ok(p1, 'a partly filled order stays live');
+assert.equal(p1.aA, 750n * E18); assert.equal(p1.aB, 3n * 10n ** 17n);
+assert.equal(p1.priceE18, price, 'the price does not move as it fills');
+assert.equal(await readInitial({ ethCall, id: p0.id }), 4n * 10n ** 17n, 'initial() keeps the opening amount');
+assert.equal(filledBps(await readInitial({ ethCall, id: p0.id }), p1.aB), 2500, 'a quarter filled');
+assert.equal(await tacBal(TAKER) - takerTac0, 250n * E18, 'taker received the TAC');
+console.log('  maker WETH received per fill:', (await wethBal(ME) - meWeth0) / 10n ** 15n, 'finney (0.1 ETH = 100)');
+// a second fill takes more; asking for more than is left reverts
+await send(SWAPBOARD, fill(p0.id, 10n ** 17n, 250n * E18), 0n, TAKER);
+assert.equal((await readTacOrders({ ethCall })).rows.find((o) => o.id === p0.id).aA, 500n * E18);
+const bad = await rpc('eth_sendTransaction', [{ from: TAKER, to: SWAPBOARD, data: fill(p0.id, 3n * 10n ** 17n, 750n * E18), gas: '0x2dc6c0' }]);
+assert.equal((await receiptOf(bad)).status, '0x0', 'over-filling reverts');
+// cancelling after fills returns only the TAC that is left
+const tacBefore = await tacBal(ME);
+await send(...(({ to, data }) => [to, data])(buildCancel({ id: p0.id, order: p1 })));
+assert.equal(await tacBal(ME) - tacBefore, 500n * E18, 'cancel returns the unfilled remainder');
+
+// 6. an all-or-nothing order refuses a part-fill but accepts the whole
+const wholeOrder = buildPlaceOrder({ account: ME, side: 'sell', sell: 400n * E18, want: 16n * 10n ** 16n, partial: false, expirySecs: 0, now });
+await send(TAC_ERC20, '0x095ea7b3' + pad(ZROUTER) + pad(hex(400n * E18)));
+await send(wholeOrder.to, wholeOrder.data, 0n);
+const w0 = (await readTacOrders({ ethCall })).rows.find((o) => o.maker.toLowerCase() === ME);
+assert.equal(w0.partial, false);
+const part = await rpc('eth_sendTransaction', [{ from: TAKER, to: SWAPBOARD, data: fill(w0.id, 4n * 10n ** 16n, 100n * E18), gas: '0x2dc6c0' }]);
+assert.equal((await receiptOf(part)).status, '0x0', 'a whole-only order refuses a part-fill');
+await send(SWAPBOARD, fill(w0.id, 16n * 10n ** 16n, 400n * E18), 0n, TAKER);
+assert.ok(!(await readTacOrders({ ethCall })).rows.some((o) => o.id === w0.id), 'a fully filled order leaves the board');
 console.log('evm-limit-orders fork: ok');
