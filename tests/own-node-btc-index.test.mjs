@@ -46,6 +46,13 @@ test('a legacy input carries no witness field, as esplora serves it; a segwit in
   assert.deepEqual(t.vin[1].witness, ['30', '02']);
 });
 
+test('a pay-to-anchor output and a bare multisig keep esplora\'s type names', () => {
+  const mk = (type, hex) => esploraTx({ txid: 'aa'.repeat(32), version: 3, locktime: 0, size: 100, weight: 400, vin: [], vout: [{ value: 0, n: 0, scriptPubKey: { hex, type } }] }, { confirmed: false });
+  assert.equal(mk('anchor', '51024e73').vout[0].scriptpubkey_type, 'anchor');
+  assert.equal(mk('multisig', '5121' + '02'.repeat(33) + '51ae').vout[0].scriptpubkey_type, 'multisig');
+  assert.equal(mk('nonstandard', '6a').vout[0].scriptpubkey_type, 'unknown');
+});
+
 test('addresses decode to their scripts, and to the electrum scripthash; a bad checksum or another network is refused', () => {
   assert.equal(addressScript('bc1qz0urr5r0u8ezuc8j80w2nmwuheujzj4nd6pm9n'), '001413f831d06fe1f22e60f23bdca9eddcbe79214ab3');
   assert.equal(addressScript('bc1px4a8y2rah849ru2v4wfq6curcfljary3nxrpzkqjfakdslhul4zs97ge8y'), '5120357a72287db9ea51f14cab920d6383c27f2e8c9199861158124f6cd87efcfd45');

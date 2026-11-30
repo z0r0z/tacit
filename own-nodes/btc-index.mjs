@@ -93,7 +93,7 @@ export function makeElectrum(url, { timeoutMs = 30_000 } = {}) {
 }
 
 // ── esplora shapes from bitcoind's JSON ──────────────────────────────────────────────────────────────────────────────────────────────────
-const TYPES = { pubkeyhash: 'p2pkh', scripthash: 'p2sh', witness_v0_keyhash: 'v0_p2wpkh', witness_v0_scripthash: 'v0_p2wsh', witness_v1_taproot: 'v1_p2tr', nulldata: 'op_return', pubkey: 'p2pk' };
+const TYPES = { pubkeyhash: 'p2pkh', scripthash: 'p2sh', witness_v0_keyhash: 'v0_p2wpkh', witness_v0_scripthash: 'v0_p2wsh', witness_v1_taproot: 'v1_p2tr', nulldata: 'op_return', pubkey: 'p2pk', multisig: 'multisig', anchor: 'anchor' };
 const spk = (s) => {
   const o = { scriptpubkey: s.hex, scriptpubkey_type: s.hex === '' ? 'empty' : TYPES[s.type] || 'unknown' };
   if (s.address) o.scriptpubkey_address = s.address;
