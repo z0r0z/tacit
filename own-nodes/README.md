@@ -58,6 +58,14 @@ calls), `callTracer` with `tracerConfig`, and `trace_transaction`. The node's `d
 passes them **only** on the keyed path, only for one transaction, only those three forms (the JavaScript tracer only for a pool in
 `TRACE_POOLS`; any other JavaScript is code run inside the node and is refused), timeout capped at 20 s, answer capped at 4 MB, two at a time.
 
+| Block trace (`INTERNAL_BLOCK_TRACE=1`, off by default, needs `INTERNAL_TRACE=1`) | |
+|---|---|
+| who | an `INTERNAL_KEYS` holder only (the tacitscan indexer's key); `-32601` on the public path and when the flag is off |
+| request | `debug_traceBlockByNumber` `["0x<number>" \| "latest" \| "finalized" \| "safe", { "tracer": "callTracer", "tracerConfig"?: { "onlyTopCall"?, "withLog"? }, "timeout"?: "15s" }]`: no JavaScript tracer, no other option or tag, no decimal numbers (`-32602`) |
+| caps | timeout 30 s (`BLOCK_TRACE_TIMEOUT_SEC`), answer 32 MB (`BLOCK_TRACE_MAX_BYTES`, refused not buffered), one at a time in its own slot (a transaction trace still runs), cost 1000 budget units against 50 for a transaction trace |
+
+The indexer (`tacitscan` `readBlockCallTraces`, `indexer/scripts/verify-rpcs.mjs`) sends exactly `["0x<height>", { tracer: 'callTracer', timeout: '15s' }]` and needs one `{ txHash, result }` entry per transaction in the block; reth's `debug` API is already on (`--http.api=…,debug,trace`).
+
 **Bitcoin: bitcoind (no prune, txindex=1) + romanz/electrs**, not Blockstream's esplora index (~1 TB more). ~0.82 TB of blocks (incl. undo),
 ~70 GB txindex, ~12 GB chainstate, electrs ~60 GB: **≈ 0.96 TB**, growing ~70–90 GB/yr.
 

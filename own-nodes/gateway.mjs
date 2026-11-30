@@ -8,6 +8,9 @@
 //                         POST /tx), 501 for the rest, and 503 while the node is still syncing. Never a list for old transactions or address history.
 //   INTERNAL_TRACE=1      key holders may also trace one transaction (debug_traceTransaction with the pool-calls tracer for a TRACE_POOLS pool, or
 //                         callTracer; trace_transaction), capped in time, size and concurrency. Never on the visitors' path.
+//   INTERNAL_BLOCK_TRACE=1  (with INTERNAL_TRACE=1) key holders may also trace a WHOLE block: debug_traceBlockByNumber [hex number | latest | finalized | safe,
+//                         { tracer: 'callTracer', tracerConfig?: { onlyTopCall?, withLog? }, timeout? }], for the tacitscan indexer only. A heavier cap set than
+//                         one transaction (BLOCK_TRACE_TIMEOUT_SEC, BLOCK_TRACE_MAX_BYTES, one at a time, 10x the budget cost); never JavaScript tracers.
 //   ELECTRUM_URL          with BTC_RPC_URL on an UNPRUNED bitcoind (txindex=1): every esplora read the pages use, from bitcoind + electrs (btc-index.mjs)
 //   /k/<secret>/eth, /k/<secret>/btc/api/…   the same, for our own services: an INTERNAL_KEYS secret lifts the per-client budget
 //                         (for a caller that can set a URL and not a header; `x-tacit-key: <secret>` does the same)
@@ -36,6 +39,8 @@ const READ_METHODS = {
 };
 const FULL_TX_COST = 5; // eth_getBlockBy*(…, true) returns every transaction
 const TRACE_COST = 50;
+const BLOCK_TRACE_COST = 1000; // a block holds hundreds of transactions: 20 single traces' worth, so a loop of them drains even the internal bucket
+const BLOCK_TAGS = new Set(['latest', 'finalized', 'safe']);
 
 // Traces, for our own services only (INTERNAL_TRACE=1 and an internal key): how a claim settled through another contract is read
 // (dapp/fastbridge-evm.js makeTxTracer). Exactly the three forms that tracer sends: the JavaScript tracer that keeps the calls made to one pool,
@@ -77,12 +82,13 @@ export function makeGateway(o = {}) {
     logsMaxSpan: o.logsMaxSpan ?? 50_000, proofMaxDepth: o.proofMaxDepth ?? 12, internalProofDepth: o.internalProofDepth ?? 128, logsMinBlock: o.logsMinBlock ?? 25_998_000, headMs: o.headMs ?? 1500, tipMs: o.tipMs ?? 5000,
     timeoutMs: o.timeoutMs ?? 30_000, fetchImpl: o.fetchImpl || fetch,
     internalTrace: !!o.internalTrace, traceTimeoutSec: o.traceTimeoutSec ?? 20, traceMaxBytes: o.traceMaxBytes ?? 4 * 1024 * 1024, traceConcurrency: o.traceConcurrency ?? 2,
+    internalBlockTrace: !!o.internalBlockTrace, blockTraceTimeoutSec: o.blockTraceTimeoutSec ?? 30, blockTraceMaxBytes: o.blockTraceMaxBytes ?? 32 * 1024 * 1024, blockTraceConcurrency: o.blockTraceConcurrency ?? 1,
     tracers: new Set((o.tracePools || []).filter((p) => /^0x[0-9a-f]{40}$/i.test(p)).map(poolCallsTracer)),
     electrumUrl: o.electrumUrl || '',
     // /health reports how full this disk is (a share, nothing else) when pointed at an EMPTY directory on it: the monitor alerts on it
     diskProbe: o.diskProbe || '', statfs: o.statfs || fs.statfsSync,
   };
-  let tracing = 0;
+  let tracing = 0, blockTracing = 0;
   const idKey = crypto.randomBytes(32);
   const buckets = new Map();   // hash -> { tokens, at }
   const counters = { requests: 0, limited: 0, refused: 0, upstreamErrors: 0, ...(cfg.internalTrace ? { traced: 0 } : {}) };
@@ -183,6 +189,7 @@ export function makeGateway(o = {}) {
     // operator has said so (INTERNAL_SENDS=1). Nobody else can: a visitor's page never sends through us.
     if (r.method === 'eth_sendRawTransaction' && cfg.internalSends && internal) return { cost: 5 };
     if ((r.method === 'debug_traceTransaction' || r.method === 'trace_transaction') && cfg.internalTrace && internal) return vetTrace(r);
+    if (r.method === 'debug_traceBlockByNumber' && cfg.internalTrace && cfg.internalBlockTrace && internal) return vetBlockTrace(r);
     if (!(r.method in READ_METHODS)) { noteRefused(r.method); return { err: rpcError(r.id, -32601, 'method not available here') }; }
     let cost = READ_METHODS[r.method];
     const p = r.params || [];
@@ -236,25 +243,41 @@ export function makeGateway(o = {}) {
     if (typeof opt.tracer === 'string' && cfg.tracers.has(opt.tracer) && opt.tracerConfig === undefined) return { cost: TRACE_COST, trace: { method: r.method, params: [p[0], { tracer: opt.tracer, timeout }] } };
     return bad('tracer');
   };
-  // One trace upstream, alone: its answer is read up to traceMaxBytes and no further (a large call tree is refused, not buffered).
-  const traceCall = async (t, id) => {
-    if (tracing >= cfg.traceConcurrency) return rpcError(id, -32005, 'traces busy; retry in 1s');
-    tracing++;
+  // A whole block, for the explorer indexer: exactly [number | latest | finalized | safe, { tracer: 'callTracer', tracerConfig?, timeout? }], nothing else.
+  const vetBlockTrace = (r) => {
+    const p = r.params || [];
+    const bad = (m) => { noteRefused(r.method + ':' + m); return { err: rpcError(r.id, -32602, `trace not allowed here: ${m}`) }; };
+    if (!(num(p[0]) != null && String(p[0]).length <= 18 || BLOCK_TAGS.has(p[0]))) return bad('block');
+    const opt = p[1];
+    if (p.length !== 2 || !opt || typeof opt !== 'object' || Array.isArray(opt)) return bad('options');
+    if (Object.keys(opt).some((k) => !['tracer', 'tracerConfig', 'timeout'].includes(k)) || opt.tracer !== 'callTracer') return bad('tracer');
+    const c = opt.tracerConfig ?? {};
+    if (typeof c !== 'object' || Array.isArray(c) || Object.entries(c).some(([k, v]) => !['onlyTopCall', 'withLog'].includes(k) || typeof v !== 'boolean')) return bad('tracerConfig');
+    const asked = /^(\d{1,4})s$/.exec(String(opt.timeout ?? ''));
+    const timeout = `${Math.min(asked ? Number(asked[1]) : cfg.blockTraceTimeoutSec, cfg.blockTraceTimeoutSec)}s`;
+    return { cost: BLOCK_TRACE_COST, block: true, trace: { method: r.method, params: [p[0], { tracer: 'callTracer', tracerConfig: { onlyTopCall: !!c.onlyTopCall, withLog: !!c.withLog }, timeout }] } };
+  };
+  // One trace upstream, alone: its answer is read up to the cap and no further (a large call tree is refused, not buffered). A block has its own, heavier limits and its own slot.
+  const traceCall = async (t, id, block = false) => {
+    const lim = block ? { max: cfg.blockTraceMaxBytes, sec: cfg.blockTraceTimeoutSec, slots: cfg.blockTraceConcurrency, busy: () => blockTracing, add: (d) => { blockTracing += d; } }
+      : { max: cfg.traceMaxBytes, sec: cfg.traceTimeoutSec, slots: cfg.traceConcurrency, busy: () => tracing, add: (d) => { tracing += d; } };
+    if (lim.busy() >= lim.slots) return rpcError(id, -32005, 'traces busy; retry in 1s');
+    lim.add(1);
     try {
-      const r = await cfg.fetchImpl(cfg.ethUpstream, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...t }), signal: AbortSignal.timeout((cfg.traceTimeoutSec + 10) * 1000) });
+      const r = await cfg.fetchImpl(cfg.ethUpstream, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...t }), signal: AbortSignal.timeout((lim.sec + 10) * 1000) });
       if (!r.ok) throw new Error('upstream');
       const reader = r.body.getReader(); const parts = []; let n = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         n += value.length;
-        if (n > cfg.traceMaxBytes) { await reader.cancel().catch(() => {}); noteRefused(t.method + ':size'); return rpcError(id, -32000, `trace larger than ${cfg.traceMaxBytes} bytes`); }
+        if (n > lim.max) { await reader.cancel().catch(() => {}); noteRefused(t.method + ':size'); return rpcError(id, -32000, `trace larger than ${lim.max} bytes`); }
         parts.push(value);
       }
       const j = JSON.parse(Buffer.concat(parts).toString('utf8'));
       counters.traced++;
       return { ...j, id };
-    } catch { counters.upstreamErrors++; return rpcError(id, -32603, 'node unavailable'); } finally { tracing--; }
+    } catch { counters.upstreamErrors++; return rpcError(id, -32603, 'node unavailable'); } finally { lim.add(-1); }
   };
 
   async function handleEth(req, res, internal) {
@@ -271,7 +294,7 @@ export function makeGateway(o = {}) {
     let cost = 0;
     for (let i = 0; i < reqs.length; i++) {
       const v = await vet(reqs[i], internal);
-      if (v.err) { out[i] = v.err; counters.refused++; } else { cost += v.cost; if (v.trace) traces.push([i, v.trace]); else forward.push(i); }
+      if (v.err) { out[i] = v.err; counters.refused++; } else { cost += v.cost; if (v.trace) traces.push([i, v.trace, v.block]); else forward.push(i); }
     }
     if (forward.length || traces.length) {
       const wait = spend(req, internal, cost);
@@ -279,7 +302,7 @@ export function makeGateway(o = {}) {
         counters.limited++;
         return send(res, 429, batch ? reqs.map((r) => rpcError(r?.id, -32005, `rate limit exceeded; retry in ${wait}s`)) : rpcError(reqs[0]?.id, -32005, `rate limit exceeded; retry in ${wait}s`), 'application/json', { 'retry-after': String(wait) });
       }
-      await Promise.all(traces.map(async ([i, t]) => { out[i] = await traceCall(t, reqs[i].id ?? null); }));
+      await Promise.all(traces.map(async ([i, t, block]) => { out[i] = await traceCall(t, reqs[i].id ?? null, block); }));
     }
     if (forward.length) {
       try {
@@ -502,7 +525,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     logsMinBlock: e.LOGS_MIN_BLOCK === undefined || e.LOGS_MIN_BLOCK === '' ? undefined : Number(e.LOGS_MIN_BLOCK),
     proofMaxDepth: e.PROOF_MAX_DEPTH === undefined || e.PROOF_MAX_DEPTH === '' ? undefined : Number(e.PROOF_MAX_DEPTH),
     internalProofDepth: e.INTERNAL_PROOF_DEPTH === undefined || e.INTERNAL_PROOF_DEPTH === '' ? undefined : Number(e.INTERNAL_PROOF_DEPTH),
-    internalTrace: e.INTERNAL_TRACE === '1', tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
+    internalTrace: e.INTERNAL_TRACE === '1', internalBlockTrace: e.INTERNAL_BLOCK_TRACE === '1', blockTraceTimeoutSec: Number(e.BLOCK_TRACE_TIMEOUT_SEC) || undefined, blockTraceMaxBytes: Number(e.BLOCK_TRACE_MAX_BYTES) || undefined, tracePools: list(e.TRACE_POOLS), traceTimeoutSec: Number(e.TRACE_TIMEOUT_SEC) || undefined,
     traceMaxBytes: Number(e.TRACE_MAX_BYTES) || undefined, traceConcurrency: Number(e.TRACE_CONCURRENCY) || undefined,
     electrumUrl: e.ELECTRUM_URL || '',
     diskProbe: e.DISK_PROBE_PATH || '',
