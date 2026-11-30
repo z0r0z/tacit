@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=f5b38dc2';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare } from '/shop/cards.js?cb=0a67cc31';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=e776c76d';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=0f226863';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 
@@ -18,7 +18,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null };
   const SUB = { addresses: null, cards: 'Zombi, Zorgified and zOrgz cards, sold by their holders for TAC or ETH, or bought privately from your tETH.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
@@ -208,8 +208,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const counts = Object.fromEntries(KINDS.map(([k]) => [k, filterCards(C.list, k).length]));
     const chips = KINDS.map(([k, label]) => `<button class="kc" type="button" data-kind="${k}" aria-pressed="${C.kind === k}">${esc(label)} <small>${counts[k]}</small></button>`).join('');
     const done = C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
-      ? `<b>Paid for ${esc(C.done.name)}</b> from your private tETH. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
-      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? ', paid from your private tETH' : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
+      ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
+      : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
     cardsEl.innerHTML = `<h2>Zombis and zOrgz</h2>${done}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
@@ -250,7 +250,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       // a card priced in TAC alone can still be paid with ETH: the ETH is swapped to the TAC that pays for the card
       ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'Pay with ETH', zapOn()
         ? 'Your ETH is swapped to TAC and spent on the card in one transaction.'
-        : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.', '', '']] : [])];
+        : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.', '', '']] : []),
+      // from shielded TAC on the Tacit chain: the order is made here and the buyer's Tacit wallet sends the TAC to its box
+      ...(L.priceTac > 0n ? [['chain', 'Pay privately with Tacit chain TAC', 'From your shielded TAC on the Tacit chain: your Tacit wallet sends it, and nobody can tie the card to your balance. Takes a couple of minutes.', amt(L.priceTac, false), '']] : [])];
   };
   function buyPanel() {
     const x = C.pick && C.list.find((y) => y.id === C.pick);
@@ -270,8 +272,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   // what the panel says for a way to pay: the button, the recipient hint and its placeholder (a private buy is never defaulted to a wallet of this page's)
   function panelWords(L, way, cmp = null) {
-    const price = way === 'tac' || way === 'ethswap' ? L.priceTac : L.priceEth, priv = way === 'private';
-    const go = priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' && cmp?.saves && L.priceEth > 0n ? `Pay about ${amountText(cmp.amountIn, 4)} ETH` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
+    const price = way === 'tac' || way === 'ethswap' || way === 'chain' ? L.priceTac : L.priceEth, priv = way === 'private' || way === 'chain';
+    const go = way === 'chain' ? `Pay ${full(price)} TAC privately` : priv ? `Pay ${full(price)} ETH privately` : way === 'ethswap' && cmp?.saves && L.priceEth > 0n ? `Pay about ${amountText(cmp.amountIn, 4)} ETH` : way === 'ethswap' ? `Pay with ETH for ${full(price)} TAC` : `Pay ${full(price)} ${way === 'tac' ? 'TAC' : 'ETH'}`;
     const toHint = priv ? 'an address you do not use anywhere else, so the card cannot be tied back to you' : 'your wallet if left empty; a fresh address keeps the card apart from it';
     return { go, toHint, ph: priv ? '0x…' : W.account || '0x…' };
   }
@@ -348,7 +350,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function viewListing(x) {
     const L = x.listing, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
-    const act = C.pick === x.id ? buyPanel()
+    const act = C.chain?.id === x.id ? chainPanel() : C.pick === x.id ? buyPanel()
       : `${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn" type="button" data-pick="${esc(x.id)}" ${off ? 'disabled' : ''}>Buy</button>`}${C.noteAt === x.id ? NOTE : ''}`;
     return `<div class="cm">${headHtml(L.collection, L.tokenId)}
         <div class="cm-sale"><div class="cprices">${prices}</div>
@@ -405,6 +407,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.dataset.call) callBack(t.dataset.call);
     else if (t.dataset.sell) { const k = t.dataset.sell; closeModal(false); openSell(k); }
     else if (t.dataset.usepfp) usePicture(t.dataset.usepfp);
+    else if (t.dataset.copybox) navigator.clipboard?.writeText(C.chain?.box || '').then(() => { t.textContent = 'Copied'; }, () => { t.textContent = 'Could not copy'; });
+    else if (t.dataset.chainclose !== undefined) { C.chain = null; render(true); }
   });
   modal.addEventListener('input', (e) => { if (e.target.id === 'cto') C.to = e.target.value.trim(); });
   // A new way to pay starts with an empty address (one typed for a public buy, tied on chain to this wallet, is never carried into a private one). The panel is
@@ -423,7 +427,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return;
     const ways = waysOf(x.listing, x.id), way = ways.some(([k]) => k === C.way) ? C.way : ways[0]?.[0];
-    if (way === 'private') buyPrivately(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else buy(x.id, way === 'eth');
+    if (way === 'private') buyPrivately(x.id); else if (way === 'chain') buyOnChain(x.id); else if (way === 'ethswap') buyWithEthSwap(x.id); else buy(x.id, way === 'eth');
   });
 
   // ── a private buy: from shielded tETH, through an order's box (shop/cards-private.js) ──
@@ -447,6 +451,41 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch (e) {
       say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
     } finally { C.busy = null; render(); renderMine(); readShelf(); }
+  }
+
+  // ── a private buy from the Tacit chain: the order is made here, the buyer pays it from their Tacit wallet on the page the link opens, and this page watches ──
+  async function buyOnChain(id) {
+    const x = C.list.find((y) => y.id === id);
+    if (!x || C.busy) return;
+    pressed(id);
+    const to = C.to.trim();
+    if (isAddress(to) && !checksumOk(to, await keccak())) { say('That address has a typo: its capital letters do not match its checksum. Paste it again.', true); return; }
+    C.busy = id; C.done = null; render(true); renderMine();
+    try {
+      const r = await priv.prepareChain({ x, shop: SHOP, to, tac: TAC, say, check: (read) => stillGood([x], read).then(([g]) => !!g) });
+      const chain = C.chain = { id, name: cardName(x.listing.collection, x.listing.tokenId), to: r.recipient, box: r.box, link: r.link, price: x.listing.priceTac, state: 'waiting', stop: false };
+      C.pick = null; C.noteAt = null; C.to = ''; say('');
+      r.watch((state) => { if (C.chain !== chain) return; chain.state = state; if (state === 'arrived') { C.chain = null; C.done = { name: chain.name, to: chain.to, hash: null, private: true, via: 'Tacit chain TAC' }; C.list = C.list.filter((y) => y.id !== id); setTimeout(() => $('#bought')?.scrollIntoView?.({ block: 'nearest' }), 0); } render(true); }, () => C.chain !== chain)
+        .then((end) => { if (C.chain === chain && end === 'expired') { chain.state = 'expired'; render(true); } });
+    } catch (e) {
+      say(e?.html ? e.message : esc(e?.message || 'It did not go through.'), !e?.quiet);
+    } finally { C.busy = null; render(true); renderMine(); }
+  }
+  const CHAIN_STATE = {
+    waiting: 'Waiting for your payment. Send it from your Tacit wallet (the button above): it takes a couple of minutes to land.',
+    landed: 'Your payment landed on Ethereum. The shop is handing the card over now.',
+    expired: 'This order ran out of time before a payment landed, so nothing was taken. If you did send TAC, the shop pays it back to the address you named.',
+  };
+  function chainPanel() {
+    const c = C.chain;
+    return `<div class="sellform buyform chainpay" id="chainpay"><h3 tabindex="-1">Pay ${esc(full(c.price))} TAC from your Tacit wallet</h3>
+      <ol class="steps"><li class="done"><b>Order made.</b> ${esc(c.name)} goes to <code>${esc(c.to)}</code> once it is paid.</li>
+        <li><b>Send exactly ${esc(full(c.price))} TAC</b> from your Tacit chain balance to <code class="boxaddr">${esc(c.box)}</code> <button class="linkbtn" type="button" data-copybox>Copy</button></li></ol>
+      <a class="btn" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">${TAC_MARK}Open my Tacit wallet</a>
+      <p class="hint">It opens tacit.finance's Send with the address and amount filled in: sign in with the wallet that holds your shielded TAC, check they match, and press Send. Fees come on top, from your balance. You can keep this page open or close it: the card still goes to your address once the TAC lands.</p>
+      <p class="cnote chainstate" role="status">${esc(CHAIN_STATE[c.state] || CHAIN_STATE.waiting)}</p>
+      <button class="linkbtn" type="button" data-chainclose>${c.state === 'expired' ? 'Close' : 'Cancel this order (nothing is taken)'}</button>
+    </div>`;
   }
 
   // ── buying ──
