@@ -5,6 +5,7 @@ import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stageChanged } from './stage.mjs';
+import { describeChange } from './plant.mjs';
 
 // Text that came from a person or a model is shown as text: GitHub notifies whoever is @mentioned and links #123 to an issue, so neither survives into a PR body.
 export const defang = (t, n = 2000) => String(t ?? '').replace(/\r/g, '').replace(/@(?=[A-Za-z0-9_-])/g, '@​').replace(/#(?=\d)/g, '#​').slice(0, n);
@@ -15,9 +16,13 @@ export function prBody({ task, result }) {
   const asked = task.kind === 'finding' ? `A reviewer's finding: ${defang(task.finding?.claim, 600)} (${defang(task.finding?.file, 120)}${task.finding?.line ? ':' + defang(task.finding.line, 12) : ''})`
     : task.kind === 'testgap' ? `An autonomous pass planted a one-line bug at ${defang(task.gap?.file, 120)}:${defang(task.gap?.line, 12)} (a change to \`${defang(String(task.gap?.new || '').trim(), 160)}\`) and found that every test that mentions the file still passes with it (${(task.gap?.tests || []).slice(0, 4).map((t) => defang(t, 100)).join(', ') || 'none found'}). This adds the test that was missing: it passes on the real code and fails with that bug.`
     : task.kind === 'touchup' ? 'An autonomous touch-up pass over recently changed files.' : `A request${task.source?.via ? ` from ${defang(task.source.via, 40)}` : ''}: ${defang(task.text, 800)}`;
+  // a test-gap PR says which changes the test was made to fail for (all of them, bar the few the model named equivalent: the reviewer sees which and why)
+  const targets = task.kind === 'testgap' && Array.isArray(task.gap?.targets) && task.gap.targets.length > 1 ? task.gap.targets.slice(0, 12) : null, eq = new Set(result.gap?.equivalent || task.gap?.equivalent || []);
+  const planted = targets ? [`**Planted changes.** Each of these one-line changes passes every test that existed; this test fails for ${eq.size ? 'each of them but' : 'every one of them'}${eq.size ? ` ${eq.size} that the model says no input can tell apart from the real code${result.gap?.equivalentWhy ? ` (${defang(result.gap.equivalentWhy, 300)})` : ''}` : ''}:`, '',
+    ...targets.map((t) => `- ${eq.has(t.n) ? '(said to be equivalent) ' : ''}${defang(`${t.n}. ${describeChange(t)}`, 320)}`), ''] : [];
   const rows = (result.gates || []).map((g) => `| ${g.gate} | ${g.ok ? 'pass' : '**no**'} | ${defang(g.note, 200).replace(/\|/g, '/')} |`).join('\n');
   return [`Opened by tacit-bot as a **draft**. A person must read this before anything is merged; nothing here merges itself.`, '',
-    `**Asked for.** ${asked}`, '', `**What changed.** ${defang(result.summary, 300)}`, '', `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
+    `**Asked for.** ${asked}`, '', `**What changed.** ${defang(result.summary, 300)}`, '', ...planted, `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
     '**Checks.** Every one of these passed, or this would have been a suggestion in Discord and not a pull request.', '', '| check | result | detail |', '|---|---|---|', rows, '',
     `**How it was made.** ${result.node?.model ? `Model \`${defang(result.node.model, 60)}\` on a community node${result.node.tier ? ` (${result.node.tier})` : ''}` : 'An open model'}; ${result.turns} turns, about ${result.tokens} tokens. The conversation is in the workflow run's artifacts.`, '',
     'The change was written by a small open model and has had only the checks above. Review it as you would an outside contribution.'].join('\n');
@@ -60,7 +65,13 @@ export function reportPayload({ task, result, prUrl }) {
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,
     source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined };
 }
-export async function postReport({ api, secret, payload, fetchImpl = fetch }) {
-  const r = await fetchImpl(`${String(api).replace(/\/+$/, '')}/pr-agent/report`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30000) });
+// A post at the end of a run goes out after minutes of gates, over a connection that has sat idle, and can fail before it reaches the server ("fetch failed"): two local test runs on a loaded machine lost
+// one that way. Both endpoints take a repeat (the API posts a report once per run id, the gateway pays an attempt once), so a thrown network error is tried again, twice, after a short wait. An answer,
+// whatever its status, is not retried.
+export async function withRetry(fn, { tries = 3, waitMs = 1500, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= tries) throw e; await sleep(waitMs * i); } }
+}
+export async function postReport({ api, secret, payload, fetchImpl = fetch, retry }) {
+  const r = await withRetry(() => fetchImpl(`${String(api).replace(/\/+$/, '')}/pr-agent/report`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: JSON.stringify(payload), signal: AbortSignal.timeout(30000) }), retry);
   return { ok: r.ok, status: r.status };
 }
