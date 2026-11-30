@@ -60,10 +60,11 @@ export function openPicker({ W, wallet, onDone = () => {} }) {
     busy = false; o.body.querySelectorAll('button').forEach((b) => { b.disabled = false; });
   };
   (async () => {
-    let cards = null;
-    try { const j = await (await fetch(`${API}/nft/holdings?owner=${lc(account)}`, { signal: AbortSignal.timeout(10000) })).json(); if (j?.ok && Array.isArray(j.cards)) cards = j.cards.filter((c) => [ZOMBI, ZORGZ].includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 120); } catch { /* said below */ }
+    let cards = null, stale = false;
+    try { const j = await (await fetch(`${API}/nft/holdings?owner=${lc(account)}`, { signal: AbortSignal.timeout(15000) })).json(); stale = j?.stale === true; if (j?.ok && Array.isArray(j.cards)) cards = j.cards.filter((c) => [ZOMBI, ZORGZ].includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 120); } catch { /* said below */ }
     if (o.closed) return;
     if (!cards) { o.body.innerHTML = '<p class="hint">The cards in this wallet could not be read just now. Try again in a moment.</p>'; return; }
+    if (!cards.length && stale) { o.body.innerHTML = '<p class="hint">Still catching up on this wallet\'s cards, so it is too soon to say what it holds. Try again in a minute.</p>'; return; }
     if (!cards.length) { o.body.innerHTML = '<p class="hint">This wallet holds no Zombi, Zorgified Zombi or zOrg. Hold one, and it can be your picture here and across tacit.finance.</p><p class="hint"><a href="/shop/">Browse the shop</a></p>'; return; }
     const chosen = pfpChoice(account);
     o.body.innerHTML = `<p class="hint">Your picture shows by your address across tacit.finance: next to your wallet, on proposals and votes, on the prover board. It is only ever a card this wallet holds. The first time, your wallet signs a free message to prove it is yours.</p>
