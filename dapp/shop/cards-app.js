@@ -17,7 +17,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
   const C = { tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
-    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7 }, account: null };
+    view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null };
   const SUB = { addresses: null, cards: 'Zombi, Zorgified and zOrgz cards, sold by their holders for TAC or ETH, or bought privately from your tETH.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
@@ -224,15 +224,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // The ways a card can be paid for: privately from tETH when it has an ETH price (the default), ETH from the wallet, TAC from the wallet.
   const zapOn = () => !!CARD_ZAP;
   // a card priced in both, when the swap path is clearly cheaper than its ETH price, offers it first (and so it is the default): the page asks the pool when the panel opens
-  const waysOf = (L, id) => [...(L.priceEth > 0n && L.priceTac > 0n && C.cmp[id]?.saves ? [['ethswap', `ETH, the better price: saves about ${C.cmp[id].saves}%`,
-      `About ${amountText(C.cmp[id].amountIn, 4)} ETH instead of ${full(L.priceEth)}: your ETH buys the TAC on the pool and pays for the card in one transaction.`]] : []),
-    ...(L.priceEth > 0n ? [['eth', 'ETH from your wallet', 'One transaction.'],
-      ['private', 'Privately, from your tETH', 'Needs tETH in your Tacit wallet and a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.']] : []),
-    ...(L.priceTac > 0n ? [['tac', 'TAC from your wallet', 'One transaction, a permit signed first.']] : []),
-    // a card priced in TAC alone can still be paid with ETH: the ETH buys the TAC on the pool and the TAC pays for the card
-    ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'ETH, swapped to TAC', zapOn()
-      ? 'Your ETH buys the TAC on the pool and pays for the card in one transaction.'
-      : 'Your ETH buys the TAC on the pool, then pays for the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.']] : [])];
+  const LOCK = '<svg class="tk xs inl lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+  const amt = (wei, eth) => `${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}`;
+  // [key, title, what it does, amount, badge]. A card priced in both, when paying ETH through the zap is clearly cheaper than its ETH price, offers that first (and so it
+  // is the default): the page asks the pool when the panel opens.
+  const waysOf = (L, id) => {
+    const c = C.cmp[id], swap = L.priceEth > 0n && L.priceTac > 0n && c?.saves;
+    return [...(swap ? [['ethswap', 'Pay with ETH', `About ${amountText(c.amountIn, 4)} ETH instead of ${full(L.priceEth)}, swapped to TAC for you in one transaction.`, `~${esc(amountText(c.amountIn, 4))} ETH`, `Best price · saves about ${c.saves}%`]] : []),
+      ...(L.priceEth > 0n ? [['eth', swap ? 'ETH at the listed price' : 'Pay with ETH', 'One transaction.', amt(L.priceEth, true), ''],
+        ['private', 'Pay privately with tETH', 'From your shielded balance, with a small relay fee. Nobody can tie the card to your balance; the proof takes a few minutes.', amt(L.priceEth, true), '']] : []),
+      ...(L.priceTac > 0n ? [['tac', 'Pay with TAC', 'One transaction, a permit signed first.', amt(L.priceTac, false), '']] : []),
+      // a card priced in TAC alone can still be paid with ETH: the ETH is swapped to the TAC that pays for the card
+      ...(L.priceTac > 0n && L.priceEth === 0n && quoteEthToTac ? [['ethswap', 'Pay with ETH', zapOn()
+        ? 'Your ETH is swapped to TAC and spent on the card in one transaction.'
+        : 'Your ETH is swapped to TAC, then spent on the card. A permit is signed first; one confirmation in a wallet that sends calls together, two otherwise.', '', '']] : [])];
+  };
   function buyPanel() {
     const x = C.pick && C.list.find((y) => y.id === C.pick);
     if (!x) return '';
@@ -242,7 +248,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     void priv; void price;
     return `<form class="sellform buyform" id="buyform" novalidate>
       <h3 tabindex="-1">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
-      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span><b>${esc(t)}</b><small>${esc(sub)}</small></span></label>`).join('')}</div>
+      <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? LOCK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       <label class="to"><span>Send it to <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" spellcheck="false" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
       <button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
       <button class="linkbtn" type="button" id="buycancel">Not now</button>
@@ -633,10 +639,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
   }
   function myListing(m) { return C.list.find((x) => sameAddress(x.listing.seller, W.account) && sameAddress(x.listing.collection, m.collection) && x.listing.tokenId === BigInt(m.tokenId)) || null; }
-  function renderMine() {
+  function renderMine(force = false) {
     if (C.tab !== 'cards') return;
     // a refresh never redraws the sell form under someone typing in it (the field would lose its focus and caret)
-    if (C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
+    if (!force && C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
     if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the Zombis and zOrgz it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>`; return; }
     if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your Zombis and zOrgz… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}`; paintNote(); return; }
     if (C.mine === 'failed') { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>`; return; }
@@ -667,28 +673,39 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const fill = other.toFixed(dp).replace(/\.?0+$/, '');
     return { text: `≈ ${Number(fill).toLocaleString('en-US', { maximumFractionDigits: dp })} ${field === 'tac' ? 'ETH' : 'TAC'} · ${usdText(usd)}`, fill };
   }
-  const convHtml = (field, wei) => { const c = convert(field, wei); return c ? `${esc(c.text)} <button class="linkbtn" type="button" data-fill="${field === 'tac' ? 'eth' : 'tac'}" data-value="${esc(c.fill)}">use it for ${field === 'tac' ? 'ETH' : 'TAC'}</button>` : ''; };
-  // what the seller is told while typing: the price as read, in full, and what they get after the fee
-  function sumText(tac, eth, bad) {
+  const convHtml = (field, wei, withFill = true) => { const c = convert(field, wei); return c ? `${esc(c.text)}${withFill ? ` <button class="linkbtn" type="button" data-fill="${field === 'tac' ? 'eth' : 'tac'}" data-value="${esc(c.fill)}">use it for ${field === 'tac' ? 'ETH' : 'TAC'}</button>` : ''}` : ''; };
+  // what the seller receives, as the buyer's payment lands: a chip per price, with its dollars
+  const recvHtml = (tac, eth) => {
+    const one = (w, isEth) => `<span class="rv">${isEth ? ETH_MARK : TAC_MARK}<b>${esc(full(sellerGets(w)))}</b> ${isEth ? 'ETH' : 'TAC'}${usdOf(sellerGets(w), isEth ? ethUsd() : tacUsd()) ? `<em class="usd">${esc(usdOf(sellerGets(w), isEth ? ethUsd() : tacUsd()))}</em>` : ''}</span>`;
+    return tac || eth ? `<span class="rl">You receive</span>${tac ? one(tac, false) : ''}${eth ? one(eth, true) : ''}` : '';
+  };
+  // what the seller is told while typing: a price that cannot be read says so, otherwise where the money goes
+  function sumText(tac, eth, bad, both = false) {
     if (bad) return 'A price is a positive amount with at most eight decimals (write 1000, or 1,000.00, for a thousand).';
-    const asRead = [tac ? `${full(tac)} TAC` : '', eth ? `${full(eth)} ETH` : ''].filter(Boolean).join(' or ');
-    const gets = [tac ? `${full(sellerGets(tac))} TAC` : '', eth ? `${full(sellerGets(eth))} ETH` : ''].filter(Boolean).join(' or ');
-    return asRead ? `Listed at ${asRead}. You get ${gets} when it sells, paid to this wallet (the shop keeps 1%). The card stays in your wallet until then.` : 'Name a price in TAC, ETH or both.';
+    if (!tac && !eth) return 'Name a price.';
+    return `Paid to this wallet when it sells; the shop keeps 1%. The card stays in your wallet until then.${both ? ' With both prices, a buyer pays whichever suits them, so keep the two close in value.' : ''}`;
   }
   function sellForm() {
     if (!C.sell) return '';
     const m = C.mine?.find((y) => keyOf(y.collection, y.tokenId) === C.sell);
     if (!m) return '';
-    const tac = parsePrice(C.form.tac), eth = parsePrice(C.form.eth), l = myListing(m);
-    const bad = (C.form.tac && !tac) || (C.form.eth && !eth);
+    const F = C.form, both = !!F.both, cur = F.cur === 'eth' ? 'eth' : 'tac';
+    const tac = parsePrice(F.tac), eth = parsePrice(F.eth), l = myListing(m);
+    const bad = (F.tac && !tac) || (F.eth && !eth);
+    const field = (f, label, ph) => `<label class="pricein"><span class="pfx">${f === 'tac' ? TAC_MARK : ETH_MARK}</span><input name="${f}" inputmode="decimal" autocomplete="off" placeholder="${ph}" aria-label="${label}" value="${esc(F[f])}"><span class="sfx">${f === 'tac' ? 'TAC' : 'ETH'}</span></label>
+      <p class="conv" id="conv-${f}" aria-live="polite">${convHtml(f, f === 'tac' ? tac : eth, both)}</p>`;
+    const fields = both ? field('tac', 'Price in TAC', 'e.g. 50') + field('eth', 'Price in ETH', 'e.g. 0.02')
+      : `<div class="cur" role="radiogroup" aria-label="Sell for">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="cur" value="${c}" ${cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>${field(cur, cur === 'tac' ? 'Price in TAC' : 'Price in ETH', cur === 'tac' ? 'e.g. 50' : 'e.g. 0.02')}`;
+    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, or in ETH, which is swapped to TAC for them.' : 'Buyers pay in ETH, from their wallet or privately from tETH.';
     return `<form class="sellform" id="sellform" novalidate>
-      <h3>Sell ${esc(cardName(m.collection, m.tokenId))}</h3>
-      <label class="to"><span>Price in TAC</span><input name="tac" inputmode="decimal" autocomplete="off" placeholder="e.g. 50" value="${esc(C.form.tac)}"></label>
-      <p class="conv" id="conv-tac" aria-live="polite">${convHtml('tac', tac)}</p>
-      <label class="to"><span>Price in ETH <small>(either or both)</small></span><input name="eth" inputmode="decimal" autocomplete="off" placeholder="e.g. 0.02" value="${esc(C.form.eth)}"></label>
-      <p class="conv" id="conv-eth" aria-live="polite">${convHtml('eth', eth)}</p>
-      <label class="to"><span>On the shelf for</span><span class="sel"><select name="days">${LASTS.map(([d, t]) => `<option value="${d}" ${Number(C.form.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
-      <p class="hint" id="sellsum">${sumText(tac, eth, bad)}</p>
+      <div class="sf-head"><div class="sfart">${artTag(m.collection, m.tokenId)}</div><div><h3>Sell ${esc(cardName(m.collection, m.tokenId))}</h3>${rankLine(m.collection, m.tokenId)}</div></div>
+      <p class="sf-label">${both ? 'Prices' : 'Sell for'}</p>
+      ${fields}
+      <div class="sellrecv" id="sellrecv" aria-live="polite">${recvHtml(tac, eth)}</div>
+      ${who ? `<p class="hint">${who}</p>` : ''}
+      <button class="linkbtn" type="button" id="sellmore">${both ? 'One price only' : 'Advanced: price in both TAC and ETH'}</button>
+      <label class="to"><span>On the shelf for</span><span class="sel"><select name="days">${LASTS.map(([d, t]) => `<option value="${d}" ${Number(F.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
+      <p class="hint" id="sellsum">${sumText(tac, eth, bad, both)}</p>
       <p class="hint">The first listing from a collection also lets the shop move that collection's cards when one of yours sells (one approval, for the whole collection; your wallet can withdraw it).</p>
       ${l ? '<p class="hint">The old price is taken off sale in the same step (one more transaction, unless your wallet sends calls together), and the new one is on the shelf for the time chosen, from now.</p>' : ''}
       <button class="btn" type="submit" ${C.busy || bad || !(tac || eth) ? 'disabled' : ''}>${l ? 'List at the new price' : 'List it'}</button>
@@ -701,6 +718,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (t.id === 'mconnect') connectHere();
     else if (t.id === 'mscan') scanMine();
     else if (t.id === 'sellcancel') { C.sell = null; C.noteAt = null; renderMine(); }
+    else if (t.id === 'sellmore') {
+      // one price -> both (the other filled with what the first is worth), or back to one (the TAC price if there is one)
+      const F = C.form;
+      if (!F.both) { const f = F.cur === 'eth' ? 'eth' : 'tac', o = f === 'tac' ? 'eth' : 'tac', w = parsePrice(F[f]), c = w ? convert(f, w) : null; F.both = true; F[o] = c ? c.fill : ''; }
+      else { F.both = false; F.cur = F.tac ? 'tac' : F.eth ? 'eth' : 'tac'; F[F.cur === 'tac' ? 'eth' : 'tac'] = ''; }
+      renderMine(true); $('#sellform .pricein input')?.focus?.();
+    }
     else if (t.dataset.fill) {
       // the converted amount into the other field, as if typed there
       const f = $(`#sellform [name=${t.dataset.fill}]`);
@@ -713,20 +737,31 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function openSell(k, toggle = false) {
     C.sell = toggle && C.sell === k ? null : k; C.noteAt = null; C.note = '';
     const m = C.mine?.find?.((y) => keyOf(y.collection, y.tokenId) === C.sell), l = m && myListing(m);
-    C.form = { tac: l?.listing.priceTac ? amountText(l.listing.priceTac, 8).replace(/,/g, '') : '', eth: l?.listing.priceEth ? amountText(l.listing.priceEth, 8).replace(/,/g, '') : '', days: C.form.days || 7 };
+    const lt = l?.listing.priceTac > 0n, le = l?.listing.priceEth > 0n;
+    C.form = { tac: lt ? amountText(l.listing.priceTac, 8).replace(/,/g, '') : '', eth: le ? amountText(l.listing.priceEth, 8).replace(/,/g, '') : '', days: C.form.days || 7, both: lt && le, cur: le && !lt ? 'eth' : 'tac' };
     renderMine();
     setTimeout(() => { const f = $('#sellform'); f?.scrollIntoView?.({ block: 'nearest' }); f?.querySelector('input')?.focus?.({ preventScroll: true }); }, 0);
   }
   mineEl.addEventListener('input', (e) => {
-    const f = e.target.closest('#sellform'); if (!f) return;
+    const f = e.target.closest('#sellform'); if (!f || e.target.name === 'cur') return;
     C.form[e.target.name] = e.target.value;
     // only the summary and the button follow the typing: the field keeps its focus and caret
     const tac = parsePrice(C.form.tac), eth = parsePrice(C.form.eth), bad = (C.form.tac && !tac) || (C.form.eth && !eth);
-    $('#sellsum').textContent = sumText(tac, eth, bad);
-    $('#conv-tac').innerHTML = convHtml('tac', tac); $('#conv-eth').innerHTML = convHtml('eth', eth);
+    $('#sellsum').textContent = sumText(tac, eth, bad, !!C.form.both);
+    const ct = $('#conv-tac'), ce = $('#conv-eth');
+    if (ct) ct.innerHTML = convHtml('tac', tac, !!C.form.both); if (ce) ce.innerHTML = convHtml('eth', eth, !!C.form.both);
+    $('#sellrecv').innerHTML = recvHtml(tac, eth);
     f.querySelector('button[type=submit]').disabled = !!C.busy || bad || !(tac || eth);
   });
-  mineEl.addEventListener('change', (e) => { if (e.target.name === 'days') C.form.days = Number(e.target.value); });
+  mineEl.addEventListener('change', (e) => {
+    if (e.target.name === 'days') C.form.days = Number(e.target.value);
+    else if (e.target.name === 'cur') {
+      // the other currency: the price carries over as what it is worth (empty when no price is known)
+      const v = e.target.value, o = v === 'tac' ? 'eth' : 'tac', w = parsePrice(C.form[o]), c = w ? convert(o, w) : null;
+      C.form.cur = v; C.form[o] = ''; C.form[v] = c ? c.fill : '';
+      renderMine(true); $('#sellform .pricein input')?.focus?.();
+    }
+  });
   mineEl.addEventListener('submit', (e) => { e.preventDefault(); list(); });
 
   async function list() {
