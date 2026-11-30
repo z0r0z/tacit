@@ -14,11 +14,12 @@ export const ART_API = 'https://api.tacit.finance/nft/art';   // a card's metada
 export const HOLDINGS_API = 'https://api.tacit.finance/nft/holdings';
 // OpenRarity ranks (as OpenSea ranks cards: 1 is the rarest), worked out by tacit-api from each card's own traits; Zombis, Zorgified and zOrgz ranked apart
 export const RARITY_API = 'https://api.tacit.finance/nft/rarity';
-export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz'];
+export const RARITY_GROUPS = ['zombi', 'zorgified', 'zorgz', 'milady'];
 // rank r of n as a share (smaller is rarer), comparable across groups for sorting; Infinity when not ranked
 export const rarityShare = (r, n) => (r > 0 && n > 0 ? r / n : Infinity);
 export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
 export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
+export const MILADY = '0x5Af0D9827E0c53E4799BB226655A1de152A425a5';        // Milady Maker: 10,000 cards, ids 0 to 9999, pictures on its own web server
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
@@ -27,6 +28,7 @@ export const MAX_DECIMALS = 8;                    // what a price can say below 
 export const COLLECTIONS = [
   { address: ZOMBI, key: 'zombi', name: 'Project Zombi', first: 1, last: 10000 },
   { address: ZORGZ, key: 'zorgz', name: 'zOrgz', first: 0, last: 9999 },
+  { address: MILADY, key: 'milady', name: 'Milady Maker', first: 0, last: 9999 },
 ];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
@@ -185,9 +187,10 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
+  if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -199,6 +202,7 @@ export function cardName(collection, tokenId) {
   if (k === 'zorgified') return `Zorgified #${id - HYBRID_OFFSET}`;
   if (k === 'zombi') return `Zombi #${id}`;
   if (k === 'zorgz') return `zOrg #${id}`;
+  if (k === 'milady') return `Milady #${id}`;
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
@@ -368,3 +372,6 @@ export function chainPayLink(origin, box, price) {
   const tac = amountText(price, 8).replace(/,/g, '');
   return `${origin}/#card=send:ctac&to=${String(box).toLowerCase()}&amt=${tac}`;
 }
+
+// Whether the shop has been told to take a collection (TacitShop.allowed): the ops multisig allows collections one at a time, so a collection can be tracked here before it can be sold.
+export const allowedData = (collection) => '0xd63a8e11' + String(collection).replace(/^0x/, '').toLowerCase().padStart(64, '0');

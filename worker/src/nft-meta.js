@@ -10,10 +10,16 @@ export function cardMeta(uri) {
     else return null;
     const m = JSON.parse(json);
     if (typeof m.image !== 'string' || !/^data:image\/(svg\+xml|png|gif|webp)[;,]/.test(m.image) || m.image.length > 300000) return null;
-    const attributes = Array.isArray(m.attributes)
-      ? m.attributes.filter((a) => a && typeof a === 'object' && (typeof a.value === 'string' || typeof a.value === 'number')).slice(0, 24)
-        .map((a) => ({ trait_type: String(a.trait_type ?? '').slice(0, 40), value: typeof a.value === 'number' ? a.value : String(a.value).slice(0, 80) }))
-      : [];
-    return { image: m.image, name: typeof m.name === 'string' ? m.name.slice(0, 80) : null, description: typeof m.description === 'string' ? m.description.slice(0, 1000) : null, attributes };
+    return { image: m.image, ...metaFields(m) };
   } catch { return null; }
+}
+
+// The text a card's JSON carries, cleaned and bounded: { name, description, attributes } (an image is the caller's own business: a collection served over http names its
+// pictures itself, so nothing here ever follows an address a collection's JSON gives).
+export function metaFields(m) {
+  const attributes = Array.isArray(m?.attributes)
+    ? m.attributes.filter((a) => a && typeof a === 'object' && (typeof a.value === 'string' || typeof a.value === 'number')).slice(0, 24)
+      .map((a) => ({ trait_type: String(a.trait_type ?? '').slice(0, 40), value: typeof a.value === 'number' ? a.value : String(a.value).slice(0, 80) }))
+    : [];
+  return { name: typeof m?.name === 'string' ? m.name.slice(0, 80) : null, description: typeof m?.description === 'string' ? m.description.slice(0, 1000) : null, attributes };
 }

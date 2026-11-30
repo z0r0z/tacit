@@ -16,6 +16,10 @@
 export const NFT_SETS = [
   { key: 'zombi', address: '0x000000000000765241e6295cd414deabd647a1a1', deployBlock: 26522755, ranges: [[1, 10000], [1000000, 1009999]] },
   { key: 'zorgz', address: '0x00000000008835cef3e0d2333695f288ee6b63a6', ids: [0, 9999], ranges: [[0, 9999]] },
+  // Milady Maker: a plain ERC-721 whose pictures and traits are on its own web server, not on chain. Its owners are read the zOrgz way (a snapshot, then the logs); its traits
+  // come from `metaUrl` (read politely, a few hundred a tick, kept) and its pictures are made small on request (worker/src/nft-art-http.js from `imageUrl`).
+  { key: 'milady', address: '0x5af0d9827e0c53e4799bb226655a1de152a425a5', ids: [0, 9999], ranges: [[0, 9999]],
+    metaUrl: (id) => `https://www.miladymaker.net/milady/json/${id}`, imageUrl: (id) => `https://www.miladymaker.net/milady/${id}.png` },
 ];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;
@@ -48,13 +52,18 @@ export function rarityRanks(traits) {
 }
 
 // a tokenURI's text traits: [[type, value], ...] (numeric values, as OpenRarity, left out); null when it cannot be read
+// the text traits of a card's JSON (already parsed): [[type, value], ...], numeric ones left out as OpenRarity does; null when it has no attributes list
+export function textTraitsOf(m) {
+  if (!m || typeof m !== 'object' || !Array.isArray(m.attributes)) return null;
+  return m.attributes.filter((a) => a && typeof a.trait_type === 'string' && typeof a.value === 'string' && a.display_type == null).map((a) => [a.trait_type, a.value]);
+}
 export function textTraits(uri) {
   try {
     const s = String(uri || '');
     const json = s.startsWith('data:application/json;base64,') ? atob(s.slice(29)) : s.startsWith('data:application/json,') ? decodeURIComponent(s.slice(22)) : null;
     if (json == null) return null;
     const m = JSON.parse(json);
-    return (Array.isArray(m.attributes) ? m.attributes : []).filter((a) => a && typeof a.trait_type === 'string' && typeof a.value === 'string' && a.display_type == null).map((a) => [a.trait_type, a.value]);
+    return textTraitsOf({ attributes: Array.isArray(m.attributes) ? m.attributes : [] });
   } catch { return null; }
 }
 function decodeStr(hex) {
@@ -101,7 +110,16 @@ function decodeOwners(out, n) {
 // `rpc(method, params)` -> result (throws on an error). `logSpan`: the widest log range asked at once (the node gives 45,000).
 // `pin()` (optional) -> an rpc bound to one node, for a whole catch-up: the head and the logs read from the same node, so a node behind the others cannot make
 // a range look empty. `maxFails`: a card whose traits fail this many times is left out of the ranking rather than tried every tick.
-export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, maxFails = 3, log = () => {} }) {
+// A collection served over http (`set.metaUrl`): its traits are read from its own server, `httpPerTick` cards a tick, `httpConcurrency` at a time with `httpGapMs` between rounds,
+// so its server is asked politely; a server that answers badly (a refusal, a timeout) is left alone until the next tick and never counted against a card.
+const defaultHttpJson = async (url) => {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { accept: 'application/json' } });
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { transient: true });
+  const text = await r.text();
+  if (text.length > 200000) throw new Error('answer too large');
+  return JSON.parse(text);
+};
+export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan = 40000, confirm = 3, batch = 500, traitBatch = 25, traitsPerTick = 6000, maxFails = 3, httpJson = defaultHttpJson, httpPerTick = 240, httpConcurrency = 4, httpGapMs = 150, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   const mem = new Map();
   let running = null;
   const load = async (key) => { if (mem.has(key)) return mem.get(key); const s = await kv.get(`nft:${key}`); try { const v = s ? JSON.parse(s) : null; if (v) mem.set(key, v); return v; } catch { return null; } };
@@ -164,9 +182,19 @@ export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan 
     try { traits = JSON.parse((await kv.get(tk)) || '{}') || {}; } catch { traits = {}; }
     let fails = {};
     try { fails = JSON.parse((await kv.get(`nft:traitfail:${set.key}`)) || '{}') || {}; } catch { fails = {}; }
-    const missing = Object.keys(st.owners).filter((id) => !traits[id] && (fails[id] || 0) < maxFails).slice(0, traitsPerTick);
+    const missing = Object.keys(st.owners).filter((id) => !traits[id] && (fails[id] || 0) < maxFails).slice(0, set.metaUrl ? httpPerTick : traitsPerTick);
     let gained = 0, failed = 0;
-    for (let i = 0; i < missing.length; i += traitBatch) {
+    if (set.metaUrl) {
+      let bad = 0;
+      for (let i = 0; i < missing.length && bad < 8; i += httpConcurrency) {
+        await Promise.all(missing.slice(i, i + httpConcurrency).map(async (id) => {
+          try { const t = textTraitsOf(await httpJson(set.metaUrl(id))); if (t) { traits[id] = t; gained++; bad = 0; } else { fails[id] = (fails[id] || 0) + 1; failed++; } }
+          catch (e) { if (e?.transient || e?.name === 'TimeoutError' || /fetch failed|network|abort/i.test(e?.message || '')) bad++; else { fails[id] = (fails[id] || 0) + 1; failed++; } }
+        }));
+        await sleep(httpGapMs);
+      }
+      if (bad >= 8) log(`nft ${set.key}: the metadata server is not answering well; next tick`);
+    } else for (let i = 0; i < missing.length; i += traitBatch) {
       const part = missing.slice(i, i + traitBatch);
       let out;
       try { out = decodeAnswers(await rpc('eth_call', [{ to: MULTICALL3, data: encodeOwners(set.address, part, 'c87b56dd') }, 'latest']), part.length); }
@@ -207,16 +235,18 @@ export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan 
       if (!ids) return { n: v.n, ranks: v.ranks };
       return { n: v.n, ranks: Object.fromEntries(ids.filter((id) => v.ranks[id] != null).map((id) => [id, v.ranks[id]])) };
     },
-    // -> { cards: [{ collection, tokenId }], blocks: { key: block } } for `owner`; null when a collection has not been read yet
+    // -> { cards: [{ collection, tokenId }], blocks: { key: block }, pending?: [key] } for `owner`; null when no collection has been read yet
+    // A collection not read yet (a new one, before its first snapshot) holds nothing back for the others: it is named in `pending`, and null comes only when none has been read.
     async holdings(owner) {
-      const who = String(owner).toLowerCase(), cards = [], blocks = {};
+      const who = String(owner).toLowerCase(), cards = [], blocks = {}, pending = [];
       for (const s of sets) {
         const st = await load(s.key);
-        if (!st) return null;
+        if (!st) { pending.push(s.key); continue; }
         blocks[s.key] = st.block;
         for (const [id, o] of Object.entries(st.owners)) if (o === who) cards.push({ collection: s.address, tokenId: id });
       }
-      return { cards, blocks };
+      if (pending.length === sets.length) return null;
+      return pending.length ? { cards, blocks, pending } : { cards, blocks };
     },
     // does `who` hold card `id` of `collection`, by the index: true | false, or null when that collection has not been read (or is not one of these)
     async heldBy(collection, id, who) {

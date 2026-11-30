@@ -152,6 +152,7 @@ import { makeNftHoldings } from './nft-holdings.js';
 import { NFT_SETS } from './nft-holdings.js';
 import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
+import { makeHttpArt } from './nft-art-http.js';
 import { reconcileHoldings } from './nft-reconcile.js';
 import { SWAP_BATCH_VK } from '../../dapp/confidential-swapbatch-vk.js';
 import { bpRangeVerify, bpClassicProofLen } from '../../dapp/bulletproofs.js';
@@ -4549,7 +4550,7 @@ async function handleNftHoldings(req, env, url, cors) {
   // /nft/rarity?group=zombi|zorgified|zorgz[&ids=1,2,3]: OpenRarity ranks (1 = rarest) out of n; cached for a minute, the same for everyone
   if (url.pathname === '/nft/rarity') {
     const group = String(url.searchParams.get('group') || '');
-    if (!['zombi', 'zorgified', 'zorgz'].includes(group)) return jsonResponse({ ok: false, error: 'group is zombi, zorgified or zorgz' }, 400, nostore);
+    if (!['zombi', 'zorgified', 'zorgz', 'milady'].includes(group)) return jsonResponse({ ok: false, error: 'group is zombi, zorgified, zorgz or milady' }, 400, nostore);
     const raw = url.searchParams.get('ids');
     const ids = raw ? raw.split(',').filter((x) => /^\d{1,9}$/.test(x)).slice(0, 1000) : null;
     const rl = await proveRateLimit(env, ip, 'nft-rarity', 60, 1000);
@@ -4594,6 +4595,8 @@ const pfpStore = (env) => _pfp || (_pfp = makePfpStore({
   randomToken: () => bytesToHex(crypto.getRandomValues(new Uint8Array(32))),
 }));
 const artMem = new Map();
+let _httpArt = null;
+const httpArt = (env) => _httpArt || (_httpArt = makeHttpArt({ kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV }));
 async function handleProfile(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -4616,6 +4619,11 @@ async function handleProfile(req, env, url, cors) {
     if (!meta) {
       const rl = await proveRateLimit(env, ip, 'nft-art', 40, 1500);
       if (!rl.ok) return limited(rl);
+      if (set.metaUrl) {
+        // a collection served over http: its text from its server, its picture made small here (worker/src/nft-art-http.js)
+        try { meta = await httpArt(env).art(set, id); } catch (e) { console.log(`nft art ${set.key} ${id}: ${e.message}`); return jsonResponse({ ok: false, error: 'the picture could not be read just now' }, 503, nostore); }
+        return jsonResponse({ ok: true, ...meta }, 200, { ...cors, 'Cache-Control': 'public, max-age=86400, immutable' });
+      }
       try {
         const r = await nftRpcAny(env, 'eth_call', [{ to: c, data: '0xc87b56dd' + BigInt(id).toString(16).padStart(64, '0') }, 'latest']);
         const hex = String(r).replace(/^0x/, ''), len = parseInt(hex.slice(64, 128), 16);

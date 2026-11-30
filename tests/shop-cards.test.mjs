@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, allowedData, collectionOf, KINDS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -210,4 +210,14 @@ test('a card priced in both: the swap path is suggested only when it saves 3% or
   assert.equal(swapSaving(E / 50n, E / 40n), null, 'dearer by swap: the ETH price stands');
   assert.equal(swapSaving(E / 50n, E / 50n), null);
   assert.equal(swapSaving(0n, E), null); assert.equal(swapSaving(E, 0n), null);
+});
+
+test('Milady Maker is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(MILADY, 0), 'milady'); assert.equal(kindOf(MILADY.toLowerCase(), 9999), 'milady');
+  assert.equal(cardName(MILADY, 0), 'Milady #0'); assert.equal(cardName(MILADY, 4321), 'Milady #4321');
+  assert.equal(collectionOf(MILADY)?.name, 'Milady Maker');
+  assert.deepEqual(scanIds(MILADY).slice(0, 2), [0n, 1n]); assert.equal(scanIds(MILADY).length, 10000);
+  assert.ok(KINDS.some(([k]) => k === 'milady'));
+  assert.equal(allowedData(MILADY), '0xd63a8e11' + '0'.repeat(24) + MILADY.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other');
 });

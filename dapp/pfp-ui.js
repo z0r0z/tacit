@@ -6,11 +6,11 @@ import { ensurePfps, pfpSrc, pfpChoice, onPfp, setPfp } from '/pfp.js?cb=2d28dd3
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 
 const API = 'https://api.tacit.finance';
-const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1', ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
+const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1', ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6', MILADY = '0x5af0d9827e0c53e4799bb226655a1de152a425a5';
 const lc = (s) => String(s || '').toLowerCase();
 export function cardLabel(c, id) {
   const n = BigInt(id);
-  return lc(c) === ZORGZ ? `zOrg #${n}` : n >= 1000000n ? `Zorgified #${n - 1000000n}` : `Zombi #${n}`;
+  return lc(c) === MILADY ? `Milady #${n}` : lc(c) === ZORGZ ? `zOrg #${n}` : n >= 1000000n ? `Zorgified #${n - 1000000n}` : `Zombi #${n}`;
 }
 
 // the face by the wallet chip: the chosen picture, or nothing (the chip is as it was)
@@ -61,7 +61,7 @@ export function openPicker({ W, wallet, onDone = () => {} }) {
   };
   (async () => {
     let cards = null, stale = false;
-    try { const j = await (await fetch(`${API}/nft/holdings?owner=${lc(account)}`, { signal: AbortSignal.timeout(15000) })).json(); stale = j?.stale === true; if (j?.ok && Array.isArray(j.cards)) cards = j.cards.filter((c) => [ZOMBI, ZORGZ].includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 120); } catch { /* said below */ }
+    try { const j = await (await fetch(`${API}/nft/holdings?owner=${lc(account)}`, { signal: AbortSignal.timeout(15000) })).json(); stale = j?.stale === true; if (j?.ok && Array.isArray(j.cards)) cards = j.cards.filter((c) => [ZOMBI, ZORGZ, MILADY].includes(lc(c.collection)) && /^\d{1,9}$/.test(String(c.tokenId))).slice(0, 120); } catch { /* said below */ }
     if (o.closed) return;
     if (!cards) { o.body.innerHTML = '<p class="hint">The cards in this wallet could not be read just now. Try again in a moment.</p>'; return; }
     if (!cards.length && stale) { o.body.innerHTML = '<p class="hint">Still catching up on this wallet\'s cards, so it is too soon to say what it holds. Try again in a minute.</p>'; return; }

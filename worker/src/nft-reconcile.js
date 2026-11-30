@@ -18,6 +18,8 @@ export async function reconcileHoldings({ rpc, sets, owner, h, chunk = 2000, max
   let cards = [...h.cards], stale = false;
   for (const [i, s] of sets.entries()) {
     if (!off[i]) continue;
+    // a collection the index has not read yet has no block to start from: only the newest transfers can be searched, so the answer is stale unless it adds up
+    if (h.blocks?.[s.key] == null) stale = true;
     const from = Math.max(0, Number(h.blocks?.[s.key] ?? head) - 64);
     const ids = new Set();
     for (let a = from, n = 0; a <= head; a += chunk, n++) {
