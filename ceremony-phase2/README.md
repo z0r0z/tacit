@@ -35,7 +35,7 @@ at `cd7874155e26`).
 
 ## Contribute
 
-You need about 16 GB of RAM, about 2.2 GB of free disk, and to download and upload about 1 GB (each file is
+You need about 8 GB of RAM (a contribution peaks near 4 GB), 4 or more processor cores (2 can do it, slowly), about 2.2 GB of free disk, and to download and upload about 1 GB (each file is
 1,040,779,531 bytes). Either download a release binary (built with Go 1.27.4; check it against `SHA256SUMS`) or build
 the tool yourself (Go 1.24 or later):
 
@@ -53,6 +53,11 @@ go build -o tacit-ceremony ./cmd/tacit-ceremony
 
 `<coordinator URL>` is on the ceremony's page, https://tacit.finance/praxis/ (a 0x address as the handle is where the ceremony's
 points go).
+
+Measured on a 2.4 GHz Xeon, a contribution takes 6 minutes on 56 cores, 6.5 on 16 and 9.5 on 8 (about 15 on 4 and 27 on 2), at a peak of 4 GB of memory.
+A turn gives 40 minutes from the claim to the start of the upload, with the download inside it. Before it takes a place in the line the tool checks the machine:
+under 6 GB of memory or a single core it stops with an explanation (a machine that cannot finish holds the line up for everyone); `--skip-machine-check` goes
+on anyway.
 
 Leave it running. It:
 
