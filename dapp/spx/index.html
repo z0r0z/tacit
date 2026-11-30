@@ -35,9 +35,9 @@
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=5129185f">
+<link rel="modulepreload" href="/front/main.js?cb=189ab607">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -704,7 +704,7 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 #pts-lb { scroll-margin-top: 18px; }
 
 /* ── the sections under the hero: one idea each, a centred title, then its picture ── */
-.sx, .pg, .pi { content-visibility: auto; contain-intrinsic-size: auto 900px; }
+.sx, .pi { content-visibility: auto; contain-intrinsic-size: auto 900px; }
 .sx { padding: 128px 0 0; }
 @media (max-width: 720px) { .sx { padding-top: 88px; } .sx.fm { padding-top: 28px; } }
 .sx-h { display: grid; justify-items: center; gap: 12px; margin: 0 0 48px; text-align: center; }
@@ -887,42 +887,13 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 
 /* Integrations: other apps that read the same names and keys, as two quiet rows under a rule. */
 /* features: four quiet lines under the hero; the press card sits above the integrations */
-.pw { padding-top: 128px; }
-.pw-a { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 0 36px; padding: 20px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); color: inherit; text-decoration: none; }
-.pw-i { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; border-radius: 11px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); transition: transform .3s var(--spring); }
-.pw-t { display: grid; gap: 8px; min-width: 0; justify-items: start; }
-.pw-m { font: 400 12px/1.4 var(--mono); color: var(--mute); }
-.pw-n { font: 400 28px/1.1 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
-.pw-m i { display: inline-block; margin-left: 4px; font-style: normal; transition: transform .3s var(--spring), color .15s; }
-@media (hover: hover) { .pw-a:hover .pw-m i { transform: translate(2px, -2px); color: var(--ink); } .pw-a:hover .pw-i { transform: translateY(-2px); } }
-.pw-a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (max-width: 640px) {
-  .pw { padding-top: 88px; }
-  .pw-a { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 0; }
-  .pw-n { font-size: 24px; }
 }
-/* TACD and TACE, kept small: what they are, what anyone can do for them, what their pools pay. */
-.pg { display: grid; justify-items: center; gap: 10px; padding: 56px 0 0; text-align: center; }
-.pg-k { margin: 0; font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.pg-t { margin: 0; font: 400 clamp(20px, 2.4vw, 26px)/1.2 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
-.pg-d { margin: 0; max-width: 58ch; font-size: 13px; line-height: 1.5; color: var(--mute); text-wrap: balance; }
-.pg-l { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 24px; margin-top: 6px; }
-.pg-l a { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; font-size: 12px; color: var(--ink); text-decoration: none; }
-.pg-l a.tl { text-decoration: underline; text-underline-offset: 4px; font-weight: 500; }
-.pg-l .pair { display: inline-flex; }
-.pg-l .pair .tk { width: 16px; height: 16px; }
-.pg-l .pair .tk + .tk { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--paper); }
-.pg-l small { font: 500 11px var(--mono); letter-spacing: .06em; color: var(--mute); transition: color .15s; }
-.pg-l small:empty { display: none; }
-@media (hover: hover) { .pg-l a:hover small { color: var(--ink); } }
-.pg-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
-@media (max-width: 720px) { .pg { padding-top: 44px; } }
 .ig { padding-top: 128px; }
-.pi { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 0 56px; align-items: start; }
-.pi .pw, .pi .ig { padding-top: 0; }
-.pi .pw-a { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 24px; }
-.pi .pw-n { font-size: 24px; }
-.pi .ig-l { grid-template-columns: minmax(0, 1fr); }
+.pi { display: block; }
+.ig-p { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
+.ig-p a { color: var(--ink); text-underline-offset: 3px; }
+.pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
 @media (max-width: 900px) {
   .pi { grid-template-columns: minmax(0, 1fr); gap: 56px; }
   .pi .ig-l { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -930,12 +901,8 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 }
 @media (max-width: 640px) {
   .pi { gap: 48px; }
-  .pi .pw-a { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; }
-  .pi .pw-n { font-size: 19px; }
-  .pi .pw-t { gap: 5px; }
   .pi .ig-l { grid-template-columns: minmax(0, 1fr); }
 }
-.pw-k, .ig-k { display: block; margin: 0 0 12px; font: 400 22px/1.2 var(--serif); letter-spacing: -.01em; }
 .ig-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; border-top: 1px solid var(--hair); }
 .ig-l li { border-bottom: 1px solid var(--hair); }
 .ig-l a { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 20px 0; color: inherit; text-decoration: none; }
@@ -1282,14 +1249,14 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .tp-pin.wide { width: 100%; padding: 12px; font-size: 14px; }
 .tp-out { width: 100%; margin-top: 8px; font: 400 12px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 10px; }
 /* ── TAC's page (/tac/): this page drawn as TAC's own, the landing's sections out of the way while it shows ── */
-html[data-page="tac"] :is(.hero, #dash, #how, #tac, .pg, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
+html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
 .tpg { max-width: 600px; margin: 0 auto; padding: 36px 0 8px; }
 /* ── the Portfolio as a page (/#portfolio): what is held, by asset, the landing's sections out of the way while it shows. Two columns: the total and
    the assets, then what waits on the holder, their positions and what they have earned. On a narrow window the columns fold into one, in that order. ── */
-html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .pg, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
+html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
 /* ── a section's view of this page (chrome.js marks <html data-sec>): the card held to one thing, its own tabs and the landing around it out of the way;
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
-html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .pg, .sx.pi, #hx .hx-h) { display: none !important; }
+html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
 html[data-sec="chains/bridge"] #hx .hx-more, html[data-sec="menu/"] .hero { display: none !important; }
 html[data-sec="chains/overview"] .hero { display: none !important; }
 html[data-sec]:not([data-page="tac"]) .hero { padding-top: 0; }
@@ -2931,29 +2898,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </div>
   </section>
 
-  <section class="pg" aria-labelledby="pg-h">
-    <h2 class="pg-k" id="pg-h">Playground</h2>
-    <p class="pg-t">TACD and TACE are a dollar and ether, borrowed against TAC.</p>
-    <p class="pg-d">Anyone can catch the oracle up and open the pools, so positions can be redeemed.<span id="pg-pays" hidden> Liquidity earns TAC.</span></p>
-    <div class="pg-l">
-      <a href="/vault/#v=usd&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tacd"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-usdc"/></svg></span>TACD / USDC<small id="pg-apr-usd"></small></a>
-      <a href="/vault/#v=eth&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tace"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>TACE / ETH<small id="pg-apr-eth"></small></a>
-      <a class="tl" href="/vault/">Borrow against TAC →</a>
-    </div>
-  </section>
-
   <div class="sx pi">
-  <section class="pw" aria-labelledby="pw-h">
-    <h2 class="pw-k" id="pw-h">Press</h2>
-    <a class="pw-a" href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">
-      <img class="pw-i" src="/press/bankless.webp" width="840" height="420" alt="" loading="lazy" decoding="async">
-      <span class="pw-t">
-        <span class="pw-m">Bankless · 1 Jun 2026 <i aria-hidden="true">↗</i></span>
-        <b class="pw-n">Tacit: A New Take on Confidential Bitcoin DeFi</b>
-      </span>
-    </a>
-  </section>
-
   <section class="ig" aria-labelledby="ig-h">
     <h2 class="ig-k" id="ig-h">Integrations</h2>
     <ul class="ig-l">
@@ -2973,6 +2918,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span class="ig-go" aria-hidden="true">↗</span>
       </a></li>
     </ul>
+    <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
   </section>
   </div>
   </main>
@@ -3145,6 +3091,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=5129185f"></script>
+<script type="module" src="/front/main.js?cb=189ab607"></script>
 </body>
 </html>
