@@ -146,7 +146,7 @@ schedule; not worth the extra steps.
 
 | | how | estimate |
 |---|---|---|
-| reth | snapshot (snapshots.reth.rs, reth's own): state + headers + bodies/receipts since the deploy block + 100,800 blocks of state history, **~212 GB download** | 0.5–2 h download, ~1 h unpack, 1–3 h rebuilding tx lookup and history indices, <1 h catching up from the snapshot's day: **~3–6 h** |
+| reth | snapshot (snapshots.reth.rs, reth's own): state + headers + bodies/receipts since the deploy block + the state history asked for with `--with-state-history-distance` (648,000 blocks here), **~214 GB download** | 0.5–2 h download, ~1 h unpack, 1–3 h rebuilding tx lookup and history indices, <1 h catching up from the snapshot's day: **~3–6 h** |
 | reth (no snapshot, `RETH_FROM_SCRATCH=1`) | execute all 26.5M blocks | 2–4 days, and more disk at the peak (bodies and changesets are written before they are pruned) |
 | lighthouse | checkpoint sync | minutes; back-fill continues in the background |
 | bitcoind | IBD, `assumevalid` (Core's default), dbcache 10 GB | download-bound, ~800 GB: **~12–24 h**; txindex builds alongside |
@@ -225,8 +225,17 @@ On the box, `docker compose down` stops everything without touching chain data.
 - **Upgrades**: bump the tag *and* digest in `docker-compose.yml` (reth, lighthouse, Caddy), the args in `bitcoind/Dockerfile` or
   `electrs/Dockerfile`; `docker compose --profile eth --profile btc up -d --build`. Upgrade lighthouse and reth together around hard forks.
 - **If a node dies**: every consumer falls back to the public list it had. Fix at leisure; do not point consumers at a half-synced node.
-- **Older history** (earlier logs, older traces): lower the `before`/`distance` values in `reth.toml` and resync that part (`reth download`
-  with the matching `--with-*` flags, or from scratch).
+- **Older history** (earlier logs, older traces): `reth.toml` only says what to *keep*; the history has to be in the data. History pruned earlier
+  never comes back, and widening `distance` alone fills the window forward only. We learned this on 2026-11-30: the node was first built with
+  the snapshot's default 100,800 blocks, then `reth.toml` was widened to 648,000, and traces older than ~14 days failed ("insufficient
+  changesets"). The fix is a fresh download that asks for the whole window, **not** a from-scratch resync (reth's archive snapshot has it):
+  `reth download --with-txs-since=25998000 --with-receipts-since=25998000 --with-state-history-distance=648000` (same flags as `reth-snapshot`).
+  The state alone unpacks to ~271 GB and needs its compressed copy beside it, so a second copy does NOT fit next to the live one on this disk
+  (~490 GB free): replace in place. Order that worked, ~1 h 20 min of Ethereum downtime: point `tacit-node-gw`'s `ETH_UPSTREAM` at a public node and
+  deploy (the keyed services keep fallback lists; check each one first), `docker compose --profile eth stop reth`, delete `/srv/chain/reth`, run the
+  download into it, `docker compose --profile eth up -d reth`, wait for `/health` `eth.ageSec` to drop (it rebuilds tx lookup and history indexes, then
+  executes the blocks since the snapshot), run `tools/node-check.mjs` and trace a ~70-day-old block through `/k/<KEY>/eth`, then restore `ETH_UPSTREAM`.
+  Rolling back after the delete is the same download again (~1 h).
 
 ## Checkpoints
 
