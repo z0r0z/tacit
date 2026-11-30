@@ -60,7 +60,7 @@ const SETUP = () => {
     // TAC per ETH at spot; each venue pays this minus a haircut that grows with size.
     spotTacPerEth: 17_700n, haircutBps: { precision: 30n, 'tacit-amm': 60n }, impactPerEth: 50n, restingOrders: 0,
     freshDrift: 0n, // bps the re-quote falls by
-    receipts: {},
+    receipts: {}, board: [],
   };
   const rec = (name, args) => { W.calls.push({ name, args: JSON.parse(JSON.stringify(args, (k, v) => (typeof v === 'bigint' ? v.toString() : v))) }); };
   const outFor = (venue, dir, amountIn, driftBps = 0n) => {
@@ -97,6 +97,17 @@ const SETUP = () => {
       rec('call', { to, sel: String(data).slice(0, 10), from: o?.from || null, value: o?.value || null });
       if (String(data).startsWith('0x70a08231')) return '0x' + W.tacBal.toString(16).padStart(64, '0');
       if (String(data).startsWith('0xdd62ed3e')) return '0x' + W.allowance.toString(16).padStart(64, '0');
+      // the Swapboard (limit orders): nextId, getOrders(ids), initial(id) — rows are 11 words
+      const w32 = (v) => BigInt(v).toString(16).padStart(64, '0');
+      const a32 = (a) => String(a).toLowerCase().replace(/^0x/, '').padStart(64, '0');
+      if (String(data).startsWith('0x2a58b330')) return '0x' + w32(W.board.length);
+      if (String(data).startsWith('0x03652027')) {
+        const h = String(data).slice(10 + 128), ids = (h.match(/.{64}/g) || []).map((x) => Number(BigInt('0x' + x)));
+        let out = w32(32) + w32(ids.length);
+        for (const id of ids) { const o = W.board[id]; out += o ? a32(o.maker) + w32(o.live === 0 ? 0 : 1) + w32(o.partial === false ? 0 : 1) + w32(o.exp || 0) + w32(0) + w32(0) + a32(o.cp || '0x0') + a32(o.tA) + w32(o.aA) + a32(o.tB) + w32(o.aB) : '0'.repeat(64 * 11); }
+        return '0x' + out;
+      }
+      if (String(data).startsWith('0x878ea250')) { const o = W.board[Number(BigInt('0x' + String(data).slice(10, 74)))]; return '0x' + w32(o?.initialB ?? o?.aB ?? 0); }
       if (W.simFails) throw Object.assign(new Error(W.simFails), { data: W.simData || null });
       return '0x';
     },
@@ -511,6 +522,195 @@ await test('no route: says so and points at resting board orders; a connect fail
   await page.click('[data-k=ego]'); await settle(page, 300);
   assert.equal(await page.textContent('[data-k=ego]'), 'Connect wallet');
   assert.equal(await page.isDisabled('[data-k=ego]'), false);
+});
+
+const TAC_ADDR = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', WETH_ADDR = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2';
+const ZROUTER_ADDR = '0x000000000000FB114709235f1ccBFfb925F600e4', SWAPBOARD_ADDR = '0x000000dA7bb4B2A9E3e80e9A4D4157E26CA6189b';
+const toLimit = async (page) => { await page.click('[data-act=emode][data-v=limit]'); await settle(page, 300); };
+const connectIt = async (page) => { await page.click('[data-act=econnect]'); await settle(page, 300); };
+
+await test('limit mode: the ticket asks for a price, prefilled at the market, with chips; the board replaces the venues; nothing is quoted', async (page) => {
+  await mount(page); await settle(page, 300);
+  await page.evaluate(() => { const E = 10n ** 18n; window.__w.board = [
+    { maker: '0x' + '22'.repeat(20), tA: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aA: 1000n * E, tB: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aB: 2n * 10n ** 17n },
+    { maker: '0x' + '33'.repeat(20), tA: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aA: 10n ** 17n, tB: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aB: 4000n * E },
+    { maker: '0x' + '44'.repeat(20), tA: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', aA: 1400000n, tB: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aB: 14n * E },
+  ]; });
+  await toLimit(page);
+  assert.equal(await page.getAttribute('[data-k=eticket]', 'data-mode'), 'limit');
+  assert.equal(await page.isHidden('[data-k=elimit]'), false);
+  const price = await page.inputValue('[data-k=eprice]');
+  assert.match(price, /^0\.0000\d+$/, 'prefilled with the market price: ' + price);
+  assert.match(await page.textContent('[data-k=epricehint]'), /^Market ≈ .* ETH per TAC$/);
+  await page.fill('[data-k=eamount]', '1000'); await settle(page, 150);
+  assert.match(await page.textContent('[data-k=epricehint]'), /Market ≈ .* ETH per TAC · yours is (at market|0\.\d% (better|worse))/);
+  await page.fill('[data-k=eamount]', '');
+  // buying: a better price is a lower one; selling: a higher one
+  assert.deepEqual(await page.$$eval('[data-k=epricechips] button', (bs) => bs.map((x) => x.textContent)), ['Market', '−1%', '−5%', '−10%']);
+  await page.click('[data-act=eside][data-v=sell]'); await settle(page, 200);
+  assert.deepEqual(await page.$$eval('[data-k=epricechips] button', (bs) => bs.map((x) => x.textContent)), ['Market', '+1%', '+5%', '+10%']);
+  await page.click('[data-act=eside][data-v=buy]'); await settle(page, 200);
+  // the board: the TAC/ETH orders, asks over bids, the USDC one is not a TAC/ETH order
+  const board = await page.textContent('[data-k=evenues]');
+  assert.match(board, /Selling TAC.*0\.0002.*1,000.*0\.2.*Buying TAC.*0\.000025.*4,000.*0\.1/s);
+  assert.doesNotMatch(board, /1\.4|14/);
+  assert.equal((await calls(page, 'quoteAll')).length, 0, 'limit mode asks no venue for a market quote');
+  assert.equal(await page.textContent('[data-k=ego]'), 'Enter an amount');
+  // the open-orders panel is there, asking to connect
+  assert.match(await page.textContent('[data-k=eorders]'), /Your open orders.*Connect an Ethereum wallet/s);
+  // back to market: the venues return and the choice is remembered
+  await page.click('[data-act=emode][data-v=market]'); await settle(page, 300);
+  assert.match(await page.textContent('[data-k=evenues]'), /Precision/);
+  assert.equal(await page.isHidden('[data-k=elimit]'), true);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tacit-eth-lane-v1')).mode), 'market');
+});
+
+await test('limit sell: allowance first, then one router call that escrows the TAC with the typed price; the order then shows under Your open orders', async (page) => {
+  await mount(page); await settle(page, 300);
+  await toLimit(page); await connectIt(page);
+  await page.click('[data-act=eside][data-v=sell]'); await settle(page, 200);
+  await page.fill('[data-k=eprice]', '0.0001');
+  await page.fill('[data-k=eamount]', '1000'); await settle(page, 200);
+  const q = await page.textContent('[data-k=equote]');
+  assert.match(q, /You get, once filled0\.1 ETH/);
+  assert.match(q, /Price1 TAC = 0\.0001 ETH/);
+  assert.match(q, /Locked until filled1,000 TAC/);
+  assert.match(q, /paid in WETH|buyer pays in WETH/);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Review limit sell');
+  await page.click('[data-k=ego]');
+  const rev = await waitModal(page, /Place limit order/);
+  assert.match(rev, /Sell 1,000 TAC at a limit/);
+  assert.match(rev, /You lock1,000 TAC/);
+  assert.match(rev, /You get, once filled0\.1 ETH paid as WETH/);
+  assert.match(rev, /Rests for7 days partial fills allowed/);
+  assert.match(rev, /Allow the order router to take your TAC/);
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Limit order placed/);
+  const sent = await calls(page, 'sendTx');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].args.to.toLowerCase(), TAC_ADDR.toLowerCase());
+  assert.ok(sent[0].args.data.startsWith('0x095ea7b3'), 'approve');
+  assert.equal(sent[1].args.to, ZROUTER_ADDR);
+  assert.ok(sent[1].args.data.startsWith('0xac9650d8'), 'router multicall');
+  assert.ok(!sent[1].args.value, 'no ETH sent for a TAC order');
+  const d = sent[1].args.data.toLowerCase();
+  assert.ok(d.includes(SWAPBOARD_ADDR.slice(2).toLowerCase()), 'names the Swapboard');
+  assert.ok(d.includes((1000n * 10n ** 18n).toString(16).padStart(64, '0')), 'escrows 1,000 TAC');
+  assert.ok(d.includes((10n ** 17n).toString(16).padStart(64, '0')), 'asks 0.1 ETH of WETH');
+  assert.ok(d.includes(WETH_ADDR.slice(2).toLowerCase()), 'asks for WETH');
+  // placed → the board now holds it, and the panel tracks it
+  await page.evaluate(() => { const E = 10n ** 18n; window.__w.board.push({ maker: window.__w.addr, tA: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aA: 1000n * E, tB: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aB: 10n ** 17n, exp: Math.floor(Date.now() / 1000) + 3 * 86400 + 600 }); });
+  await page.click('.bm-mfoot .bm-go'); await settle(page, 200);
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 400);
+  const ord = await page.textContent('[data-k=eorders]');
+  assert.match(ord, /1 open/);
+  assert.match(ord, /Sell.*1,000 TAC.*at 0\.0001 ETH/s);
+  assert.match(ord, /0\.1 ETH \(as WETH\) to come.*not filled yet.*3d 0h left/s);
+  assert.match(await page.textContent('[data-k=evenues]'), /yours/);
+});
+
+await test('a sell priced under the market must be acknowledged; a buy priced over it too', async (page) => {
+  await mount(page); await settle(page, 300);
+  await toLimit(page); await connectIt(page);
+  await page.click('[data-act=eside][data-v=sell]'); await settle(page, 200);
+  await page.fill('[data-k=eamount]', '1000');
+  const m = Number(await page.inputValue('[data-k=eprice]'));
+  await page.fill('[data-k=eprice]', String(m * 0.9)); await settle(page, 200);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Confirm the price above');
+  assert.match(await page.textContent('[data-k=equote]'), /anyone can take your TAC straight away.*\d+\.\d% less than a Market sell/s);
+  assert.match(await page.textContent('[data-k=epricehint]'), /\d+% worse/);
+  await page.check('[data-act=elack]'); await settle(page, 100);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Review limit sell');
+  // a better-than-market price needs no acknowledgement
+  await page.fill('[data-k=eprice]', String(m * 1.1)); await settle(page, 200);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Review limit sell');
+  assert.doesNotMatch(await page.textContent('[data-k=equote]'), /straight away/);
+  // buy side: pricing above the market is the worse direction
+  await page.click('[data-act=eside][data-v=buy]'); await settle(page, 200);
+  await page.fill('[data-k=eamount]', '0.5');
+  const mb = Number(await page.inputValue('[data-k=eprice]'));
+  await page.fill('[data-k=eprice]', String(mb * 1.2)); await settle(page, 200);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Confirm the price above');
+});
+
+await test('limit buy: ETH is the value of one router call, no allowance; no balance or no price blocks the button', async (page) => {
+  await mount(page); await settle(page, 300);
+  await toLimit(page); await connectIt(page);
+  await page.fill('[data-k=eamount]', '5'); await settle(page, 200);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Not enough ETH');
+  await page.fill('[data-k=eamount]', '0.5');
+  await page.fill('[data-k=eprice]', ''); await settle(page, 100);
+  assert.equal(await page.textContent('[data-k=ego]'), 'Set a limit price');
+  await page.fill('[data-k=eprice]', '0.00004'); await settle(page, 200);
+  assert.match(await page.textContent('[data-k=equote]'), /You get, once filled12,500 TAC/);
+  await page.click('[data-k=eopts] summary');
+  await page.selectOption('[data-act=eexp]', '86400');
+  await page.uncheck('[data-act=epartial]');
+  await page.click('[data-k=ego]');
+  assert.match(await waitModal(page, /Place limit order/), /Buy 12,500 TAC at a limit.*You lock0\.5 ETH.*Rests for1 day fills whole or not at all/s);
+  assert.doesNotMatch(await page.textContent('.bm-modal'), /Allow the order router/);
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Limit order placed/);
+  const sent = await calls(page, 'sendTx');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].args.to, ZROUTER_ADDR);
+  assert.ok(sent[0].args.data.startsWith('0x5f3bd1c8'), 'snwap');
+  assert.equal(BigInt(sent[0].args.value), 5n * 10n ** 17n);
+  assert.deepEqual(await page.evaluate(() => { const p = JSON.parse(localStorage.getItem('tacit-eth-lane-v1')); return [p.expirySecs, p.partial]; }), ['86400', false]);
+});
+
+await test('a failing simulation never reaches the wallet; a wallet rejection sends nothing', async (page) => {
+  await mount(page); await settle(page, 300);
+  await toLimit(page); await connectIt(page);
+  await page.fill('[data-k=eamount]', '0.5'); await page.fill('[data-k=eprice]', '0.00004'); await settle(page, 200);
+  await page.evaluate(() => { window.__w.calls = []; window.__w.simFails = 'execution reverted'; });
+  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await page.click('.bm-mfoot .bm-go');
+  assert.match(await waitModal(page, /Nothing sent/), /board would refuse this order/);
+  assert.equal((await calls(page, 'sendTx')).length, 0);
+  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await page.evaluate(() => { window.__w.simFails = null; window.__w.sendFails = Object.assign(new Error('User rejected the request.'), { code: 4001 }); });
+  await page.click('[data-k=ego]'); await waitModal(page, /Place limit order/); await page.click('.bm-mfoot .bm-go');
+  assert.match(await waitModal(page, /Nothing sent/), /Cancelled in your wallet/);
+});
+
+await test('cancel: the Swapboard is called with the order id (ETH-side orders unwrap), the order moves to Recently closed', async (page) => {
+  await mount(page); await settle(page, 300);
+  const E = '10n ** 18n';
+  await page.evaluate(() => { window.__w.addr = '0x' + '11'.repeat(20); });
+  await page.evaluate(() => { const E = 10n ** 18n, me = window.__w.addr; window.__w.board = [
+    { maker: me, tA: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aA: 600n * E, tB: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aB: 6n * 10n ** 16n, initialB: 10n ** 17n },
+    { maker: me, tA: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', aA: 10n ** 17n, tB: '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', aB: 2500n * E, exp: 1 },
+  ]; });
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 200);
+  await toLimit(page); await settle(page, 400);
+  await shot(page, 'limit-orders');
+  const ord = await page.textContent('[data-k=eorders]');
+  assert.match(ord, /2 open/);
+  assert.match(ord, /Sell.*600 TAC.*40% filled/s, 'fill progress is read from initial()');
+  assert.match(ord, /Buy.*2,500 TAC.*expired/s);
+  assert.deepEqual(await page.$$eval('[data-act=ecancel]', (bs) => bs.map((x) => x.textContent)), ['Reclaim', 'Cancel']); // newest first
+  // cancel the TAC order (id 0): plain cancel
+  await page.click('[data-act=ecancel][data-id="0"]');
+  assert.match(await waitModal(page, /Cancel order/), /Cancel this order\?.*Sell 600 TAC.*You get back600 TAC/s);
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Order cancelled/);
+  let sent = await calls(page, 'sendTx');
+  assert.equal(sent[0].args.to, SWAPBOARD_ADDR);
+  assert.equal(sent[0].args.data, '0x514fcac7' + '0'.repeat(64));
+  // the board drops it; it is reported as cancelled by you
+  await page.evaluate(() => { window.__w.board[0].live = 0; });
+  await page.click('.bm-mfoot .bm-go'); await settle(page, 100);
+  await page.evaluate(() => window.__ctl.refresh()); await settle(page, 400);
+  const after = await page.textContent('[data-k=eorders]');
+  assert.match(after, /1 open/);
+  assert.match(after, /Recently closed.*Sell.*600 TAC.*Cancelled by you/s);
+  // reclaim the ETH-side order (id 1): the unwrap variant, so ETH comes back as ETH
+  await page.click('[data-act=ecancel][data-id="1"]');
+  assert.match(await waitModal(page, /Reclaim/), /Reclaim this order\?.*You get back0\.1 ETH/s);
+  await page.click('.bm-mfoot .bm-go');
+  await waitModal(page, /Order cancelled/);
+  sent = await calls(page, 'sendTx');
+  assert.equal(sent[1].args.data, '0x21dd76f9' + '0'.repeat(63) + '1');
 });
 
 await b.close();
