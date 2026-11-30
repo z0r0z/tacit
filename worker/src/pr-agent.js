@@ -274,7 +274,7 @@ export const BUG_REPLIES = {
   failed: 'The code run did not finish this time. A maintainer can react with ✅ again to try once more.',
   limit: 'I have used up the code runs for today. A maintainer can react with ✅ again tomorrow.',
 };
-// a reply under the report (it names nobody; a follow-up with news may notify the person it replies to)
+// a reply under the report (it names nobody; a follow-up with news may notify the person it replies to, in the bugs channel only)
 const replyUnder = (env, rec, content, { ping = false } = {}, fetchImpl = fetch) => sendBotMessageTo(env, rec.channel, { content,
   message_reference: { message_id: rec.id, channel_id: rec.channel, ...(rec.guild ? { guild_id: rec.guild } : {}), fail_if_not_exists: false }, allowed_mentions: { parse: [], replied_user: ping }, flags: 4 }, fetchImpl);
 const bugsOff = (env) => !SNOW.test(String(env.BUGS_CHANNEL_ID || ''));
@@ -394,5 +394,5 @@ async function bugFollowUp(env, report, fetchImpl) {
   const failed = report.status === 'unavailable' || report.status === 'error';
   if (failed) { rec.status = 'noted'; delete rec.run; } else { rec.status = 'done'; rec.outcome = report.status; }
   await putBug(env, rec);
-  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : report.status === 'suggestion' ? BUG_REPLIES.suggestion : BUG_REPLIES.none, { ping: true }, fetchImpl);
+  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : report.status === 'suggestion' ? BUG_REPLIES.suggestion : BUG_REPLIES.none, { ping: String(rec.channel) === String(env.BUGS_CHANNEL_ID) }, fetchImpl);   // (only in the bugs channel is the person who wrote the message told: in any other channel they only chatted)
 }
