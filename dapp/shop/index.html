@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=86d38132">
+<link rel="modulepreload" href="/shop/app.js?cb=9ea6ac07">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -42,9 +42,9 @@
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/shelf.js?cb=0182afe8">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=a1668fd2">
-<link rel="modulepreload" href="/shop/cards.js?cb=6bf22126">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=6406fe15">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=283d00d4">
+<link rel="modulepreload" href="/shop/cards.js?cb=bbec5a7a">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=58810495">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
@@ -211,6 +211,13 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .tabs .tab[aria-selected="true"], .kcs .kc[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 @media (hover: hover) { .tabs .tab:hover:not([aria-selected="true"]), .kcs .kc:hover:not([aria-pressed="true"]) { border-color: var(--ink); } }
 .kcs { display: flex; flex-wrap: wrap; gap: 6px; }
+.kcs .kc { display: inline-flex; align-items: center; gap: 6px; }
+.kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
+.kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.kcthumb img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.kcthumb img.art.fade.in { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .kcthumb .art.wait { animation: none; } .kcthumb img.art.fade { transition: none; } }
 /* the cards: a grid of tiles, each the card's own art, its name, and its prices as the buttons that buy it */
 .cards { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; }
 .cards > .empty { grid-column: 1 / -1; }
@@ -257,10 +264,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .way { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; }
 .way:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 12%, transparent); }
 .way input { margin: 3px 0 0; accent-color: var(--ink); }
-.way { align-items: center; gap: 12px; }
-.way .wico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.way { align-items: flex-start; gap: 12px; }
+.way .wico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-top: -6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .way .wico .tk { width: 20px; height: 20px; }
 .tk.lock { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wico-chain { position: relative; display: grid; place-items: center; width: 20px; height: 20px; }
+.wico-badge { position: absolute; right: -7px; bottom: -7px; width: 13px; height: 13px; padding: 2px; border-radius: 999px; background: var(--card); box-shadow: 0 0 0 2px var(--card); fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .way .wtx { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .way .wamt { display: flex; align-items: center; gap: 5px; flex: none; font: 500 13px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .way .wamt .tk { width: 16px; height: 16px; }
@@ -689,7 +698,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="sub">Addresses that start with zeros, for TAC. Each comes as a token you can use, once, to deploy any contract to that address on Ethereum.</p>
       <noscript><p class="note">This page needs JavaScript.</p></noscript>
       <div class="tabs" id="tabs" role="tablist" aria-label="What the shop sells" hidden>
-        <button class="tab" type="button" role="tab" data-tab="cards" aria-selected="true">Zombis</button>
+        <button class="tab" type="button" role="tab" data-tab="cards" aria-selected="true">NFTs</button>
         <button class="tab" type="button" role="tab" data-tab="addresses" aria-selected="false">Addresses</button>
       </div>
     </section>
@@ -700,7 +709,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="note">The shop's contract is <a href="https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code" target="_blank" rel="noopener noreferrer">verified on Etherscan</a>. A buy pays the price in TAC and nothing else.</p>
       <section class="panel shop" id="use" aria-labelledby="h-use"></section>
     </div>
-    <section class="panel shop" id="cards" aria-label="Zombis for sale" hidden></section>
+    <section class="panel shop" id="cards" aria-label="NFTs for sale" hidden></section>
     <section class="panel shop" id="mine" aria-label="Your cards" hidden></section>
   </main>
 
@@ -730,6 +739,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=86d38132"></script>
+<script type="module" src="/shop/app.js?cb=9ea6ac07"></script>
 </body>
 </html>

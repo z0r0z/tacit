@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, allowedData, collectionOf, KINDS, agoText, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, allowedData, collectionOf, KINDS, agoText, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -220,6 +220,15 @@ test('Milady Maker is a collection like the others: its kind, name, ids and the 
   assert.ok(KINDS.some(([k]) => k === 'milady'));
   assert.equal(allowedData(MILADY), '0xd63a8e11' + '0'.repeat(24) + MILADY.slice(2).toLowerCase());
   assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other');
+});
+
+test('Project AEON is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(AEON, 1), 'aeon'); assert.equal(kindOf(AEON.toLowerCase(), 3333), 'aeon');
+  assert.equal(cardName(AEON, 1), 'AEON #1'); assert.equal(cardName(AEON, 3333), 'AEON #3333');
+  assert.equal(collectionOf(AEON)?.name, 'Project AEON');
+  assert.deepEqual(scanIds(AEON).slice(0, 2), [1n, 2n]); assert.equal(scanIds(AEON).length, 3333);
+  assert.ok(KINDS.some(([k]) => k === 'aeon'));
+  assert.equal(allowedData(AEON), '0xd63a8e11' + '0'.repeat(24) + AEON.slice(2).toLowerCase());
 });
 
 test('how long ago a sale was, in a short phrase', () => {

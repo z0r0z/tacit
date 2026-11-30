@@ -209,8 +209,8 @@ try {
   patch.on = false;
   r0 = await openPage({ width: 1280, height: 900 }, null);
   await until(r0.page, () => /outside review/.test(document.querySelector('#cards')?.textContent || ''));
-  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'the shop opens on the Zombis tab, the addresses hidden');
-  ok((await r0.page.$$eval('#tabs [data-tab]', (a) => a.map((b) => b.dataset.tab))).join() === 'cards,addresses', 'Zombis is the first tab');
+  ok(!(await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.$('#tab-addresses').then((e) => e.isHidden())), 'the shop opens on the NFTs tab, the addresses hidden');
+  ok((await r0.page.$$eval('#tabs [data-tab]', (a) => a.map((b) => b.dataset.tab))).join() === 'cards,addresses', 'NFTs is the first tab');
   ok(/opens once its contract has had an outside review/.test(await text(r0.page, '#cards')) && /Connect a wallet/.test(await text(r0.page, '#mine')), 'before the shop is deployed the tab says it opens after review, and offers to show your cards');
   await r0.page.click('[data-tab="addresses"]');
   ok(!(await r0.page.$('#tab-addresses').then((e) => e.isHidden())) && (await r0.page.$('#cards').then((e) => e.isHidden())) && (await r0.page.evaluate(() => location.hash)) === '#addresses', 'the Addresses tab shows the vanity shelf, at #addresses');
@@ -349,7 +349,13 @@ try {
   const byName = (nm) => shelf.find((x) => x.name === nm);
   ok(byName(`Zombi #${zid}`).prices.join(' | ') === '50 TAC | 0.02 ETH' && byName('zOrg #1').prices.join() === '0.015 ETH' && byName('Zorgified #1410').prices.join() === '25 TAC', `each card shows its prices, the zOrg at its new price (${shelf.map((x) => `${x.name}: ${x.prices.join('/')}`).join('; ')})`);
   ok(shelf.every((x) => x.buttons.join() === 'Buy' && x.usd.length === x.prices.length && x.usd.every((u) => /^\$\d/.test(u))), 'each card has one Buy button, and each price its dollar value');
+  ok(/^NFT listings$/.test(await text(b, '#cards h2')), 'the shelf heading no longer lists the collections by name');
   ok((await b.$$eval('#cards .kc[data-kind]', (a) => a.map((c) => c.textContent.replace(/\s+/g, ' ').trim()))).join() === 'All 6,Zombis 1,Zorgified 1,zOrgz 4', 'the filters count each kind');
+  const chipThumbs = await b.$$eval('#cards .kc[data-kind]', (a) => a.map((c) => ({ kind: c.dataset.kind, hasThumb: !!c.querySelector('.kcthumb') })));
+  ok(chipThumbs.find((x) => x.kind === 'all') && !chipThumbs.find((x) => x.kind === 'all').hasThumb, 'the All filter shows no thumbnail (no one card stands for all of them)');
+  ok(['zombi', 'zorgified', 'zorgz'].every((k) => chipThumbs.find((x) => x.kind === k)?.hasThumb), 'every other filter shows a small preview of one of its cards, so a kind can be told apart by eye');
+  await until(b, () => document.querySelector('#cards .kc[data-kind="zorgz"] .kcthumb img.art'), null, 20000);
+  ok(await b.$eval('#cards .kc[data-kind="zorgz"] .kcthumb img.art', (img) => /^data:image\/svg\+xml/.test(img.getAttribute('src') || '')), 'the zOrgz filter draws its preview locally, with no network wait');
   await until(b, () => /Rank 12 of 10,000/.test(document.querySelector('#cards')?.textContent || ''), null, 60000);
   const rankOfTile = async (nm) => b.$$eval('#cards .card', (a, n) => a.find((c) => c.querySelector('.cname b')?.textContent.trim() === n)?.querySelector('.rank')?.textContent.trim() || '', nm);
   ok((await rankOfTile('zOrg #3')) === 'Rank 12 of 10,000' && (await rankOfTile('Zorgified #1410')) === 'Rank 5 of 73' && (await rankOfTile(`Zombi #${zid}`)) === '', 'each card shows its rarity rank in its group, and an unranked one shows none');
@@ -377,7 +383,7 @@ try {
     links: [...m.querySelectorAll('.cm-links a')].map((a) => a.href), buy: m.querySelector('.cm-sale [data-pick]')?.textContent.trim(), img: !!m.querySelector('.cm-art img.art[src^="data:image/"]'), inert: document.querySelector('main').parentElement.inert,
     focus: document.activeElement?.id }; });
   ok(md.title === 'zOrg #3' && /^Rank 12 of 10,000/.test(md.rank) && md.traits >= 3 && md.desc && md.img && md.buy === 'Buy' && md.inert && md.focus === 'cmclose', `a card's page shows its art, rank, story and traits with a Buy button, the shop behind it inert (${JSON.stringify(md)})`);
-  ok(md.links[0] === `https://etherscan.io/nft/${ZORGZ.toLowerCase()}/3` && md.links[1].startsWith(`https://etherscan.io/address/${ZORGZ.toLowerCase()}`), 'and links to the card and its contract on Etherscan');
+  ok(md.links[0] === `https://etherscan.io/nft/${ZORGZ.toLowerCase()}/3` && md.links[1] === `https://opensea.io/assets/ethereum/${ZORGZ.toLowerCase()}/3` && md.links[2].startsWith(`https://etherscan.io/address/${ZORGZ.toLowerCase()}`), 'and links to the card on Etherscan, on OpenSea, and to its contract');
   ok(/Last sold for\s*0\.025 ETH\s*·\s*2 h ago/.test(await b.$eval('#cmodal .cm-last', (e) => e.textContent.replace(/\s+/g, ' ')).catch(() => '')), 'the card\'s page says what it last sold for, in the currency it was paid in, and when');
   await shot(b, '2b-card');
   await b.keyboard.press('Escape');
@@ -455,6 +461,9 @@ try {
   // priced in both, with no zap live: the ETH price, private tETH and TAC, nothing about a swap
   await pick('zOrg #5');
   ok((await b.$$eval('#buyform input[name=way]', (a) => a.map((i) => `${i.value}${i.checked ? '*' : ''}`))).join() === 'eth*,private,tac,chain', 'a card priced in both, with no zap live, offers ETH (chosen), private tETH, TAC and the Tacit chain');
+  ok(await b.evaluate(() => !![...document.querySelectorAll('#buyform .way')].find((w) => w.querySelector('input').value === 'chain')?.querySelector('.wico-badge')), 'the Tacit chain way has its own icon, not the plain ETH or TAC mark');
+  const align = await b.$$eval('#buyform .way', (ways) => ways.map((w) => { const icon = w.querySelector('.wico').getBoundingClientRect(), title = w.querySelector('b').getBoundingClientRect(); return Math.round((icon.top + icon.height / 2) - (title.top + title.height / 2)); }));
+  ok(align.every((d) => Math.abs(d) <= 6), `each way's icon sits level with its title, not visibly high or low (${align.join(', ')} px off)`);
   patch.zap = ZAP;
   await b.reload();
   await until(b, () => document.querySelectorAll('#cards .card').length >= 2);
