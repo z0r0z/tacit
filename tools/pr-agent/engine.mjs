@@ -110,6 +110,32 @@ export function taskPrompt(task, context = '') {
 // them last; a request is matched against the code by its words (files ranked by how rare the words they hold are). A guess is labelled as one.
 const STOP = new Set('the and for are you can how what who which with from that this have will does about into your them there when then than been were also should would could make made want please change page button text show says say shown still after before'.split(' '));
 const numbered = (lines, a) => lines.map((l, i) => `${a + i}\t${l.length > 300 ? l.slice(0, 300) + ' …' : l}`).join('\n');
+// The words a screenshot shows, found in the code exactly as they are written. A run on a report with a picture used to search for them with loose patterns (forty steps, never the sentence the screen
+// shows); here the lines of the picture's reading that read like a sentence or a label are searched as fixed strings, and where they are written goes into the prompt. A line that is not in the code whole
+// is tried in pieces (a sentence cut at a number or a punctuation mark: code builds "Debt left must be zero or at least ${x}" from parts). A phrase found in more than SEED_COMMON places is too common to
+// point anywhere and is left out. -> [{ phrase, hits: ['path:line: text', ...] }], at most SEED_MAX phrases and SEED_HITS places for each.
+export const SEED_MAX = 6, SEED_HITS = 2, SEED_COMMON = 12;
+const SEED_FILES = ['*.js', '*.mjs', '*.html', ':(exclude)contracts', ':(exclude)dapp/vendor', ':(exclude)dapp/circuits', ':(exclude)tests', ':(exclude)worker-relay/tests', ':(exclude)*.test.mjs', ':(exclude)tools/pr-agent', ':(exclude)discord-watch', ':(exclude)docs'];
+export function screenshotSeeds(task, git) {
+  const lines = (Array.isArray(task?.screenshots) ? task.screenshots : []).flatMap((x) => String(x?.text || '').split(/\bLooks broken:/i)[0].split('\n')).map((l) => l.replace(/\s+/g, ' ').trim());
+  const out = [], done = new Set();
+  for (const line of lines) {
+    if (out.length >= SEED_MAX) break;
+    if (line.length > 160 || !/[A-Za-z]{3}.*\s.*[A-Za-z]{3}/.test(line)) continue;   // a label of one word, or a number, says nothing about where it comes from
+    const whole = line.replace(/[\s.:;,!?…]+$/, ''), pieces = whole.split(/[0-9][0-9.,]*|[:;|·—–…"“”()[\]{}<>]|\.\s|\s[-–—]\s/).map((x) => x.trim()).filter((x) => x.length >= 14 && x.includes(' ') && /[A-Za-z]{3}/.test(x));
+    for (const phrase of [whole, ...pieces]) {
+      if (phrase.length < 14 || done.has(phrase)) continue;
+      done.add(phrase);
+      const found = git('grep', '-n', '-I', '-F', '-e', phrase, '--', ...SEED_FILES).split('\n').filter(Boolean);
+      if (!found.length || found.length > SEED_COMMON) continue;
+      out.push({ phrase, hits: found.slice(0, SEED_HITS).map((h) => { const m = /^([^:]+):(\d+):(.*)$/.exec(h); return m ? `${m[1]}:${m[2]}: ${hitWindow(m[3].trim(), phrase)}` : h; }) });
+      break;
+    }
+  }
+  return out;
+}
+export const seedBlock = (seeds) => (seeds.length ? `Text from the screenshots, searched in the code exactly as it is written (file:line). This is where the words on the screen come from: start here, and read around the line before you search for anything else.\n${seeds.map((x) => `- "${x.phrase}"\n${x.hits.map((h) => `    ${h}`).join('\n')}`).join('\n')}` : '');
+
 export function taskContext(task, repo) {
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 }).stdout || '';
   const read = (rel) => { try { if (NO_READ.test(rel) || rel.includes('..') || rel.startsWith('/')) return null; const abs = join(repo, rel); return insideRepo(repo, abs) && existsSync(abs) && statSync(abs).isFile() ? readFileSync(abs, 'utf8').split('\n') : null; } catch { return null; } };
@@ -141,12 +167,15 @@ export function taskContext(task, repo) {
     for (const f of (task.files || []).slice(0, 3)) { const d = git('log', '-1', '-p', '--format=', '--unified=3', '--', String(f)).split('\n').slice(0, 90).join('\n').trim(); if (d) parts.push(`The latest change to ${f}:\n${d.slice(0, 5000)}`); }
     return parts.join('\n\n');
   }
-  const said = [task.text, ...(Array.isArray(task.context) ? task.context : []).map((n) => n?.text), ...(Array.isArray(task.screenshots) ? task.screenshots : []).map((x) => x?.text)].filter((x) => typeof x === 'string').join(' ');
+  // (the words the API puts in front of a report are not the report's: "report" and "member" matched the first files that had them)
+  const said = [String(task.text ?? '').replace(/^Bug report from a community member \([^)]*\):\s*/, ''), ...(Array.isArray(task.context) ? task.context : []).map((n) => n?.text), ...(Array.isArray(task.screenshots) ? task.screenshots : []).map((x) => x?.text)].filter((x) => typeof x === 'string').join(' ');
+  const seeds = seedBlock(screenshotSeeds(task, git)), aboutTheBot = /\b(tacit-?bot|autocode|the bot|code agent)\b/i.test(said);   // (a request is about the dapp or the API, not about the bot's own files, unless it says so)
+  const guess = (() => {
   const words = [...new Set(said.toLowerCase().match(/[a-z][a-z0-9_]{3,}/g) || [])].filter((w) => !STOP.has(w)).slice(0, task.screenshots?.length ? 16 : 10);   // (an error read off a screenshot is the best clue there is: room for its words)
   if (!words.length) return '';
   const score = new Map(), where = new Map();
   for (const w of words) {
-    const files = git('grep', '-l', '-i', '-F', '-w', '-e', w, '--', '*.js', '*.mjs', '*.html', ':(exclude)contracts', ':(exclude)dapp/vendor', ':(exclude)dapp/circuits', ':(exclude)tests', ':(exclude)worker-relay/tests', ':(exclude)*.test.mjs').split('\n').filter((x) => x && !NO_READ.test(x));
+    const files = git('grep', '-l', '-i', '-F', '-w', '-e', w, '--', '*.js', '*.mjs', '*.html', ':(exclude)contracts', ':(exclude)dapp/vendor', ':(exclude)dapp/circuits', ':(exclude)tests', ':(exclude)worker-relay/tests', ':(exclude)*.test.mjs', ...(aboutTheBot ? [] : [':(exclude)tools/pr-agent', ':(exclude)discord-watch'])).split('\n').filter((x) => x && !NO_READ.test(x));
     if (!files.length || files.length > 80) continue;
     const idf = Math.log(1 + 400 / files.length);
     for (const f of files) { score.set(f, (score.get(f) || 0) + idf); where.set(f, [...(where.get(f) || []), w]); }
@@ -162,6 +191,8 @@ export function taskContext(task, repo) {
     out.push(`--- ${f} (${lines.length} lines; matched: ${ws.join(', ')}) lines ${a + 1}-${b}\n${numbered(lines.slice(a, b), a + 1)}`);
   }
   return out.length ? `These files look related to the request. This is a guess made from its words alone, so check it against the code before trusting it:\n\n${out.join('\n\n')}` : '';
+  })();
+  return [seeds, guess].filter(Boolean).join('\n\n');
 }
 
 // Tools for a review: the diff, and findings that are checked as they are added, so what reaches a person points at code that is really there and offers a fix that really applies.
@@ -403,6 +434,7 @@ export async function runReview({ repo, noweb, task, model, limits = {}, say = (
 // could not be read); the call itself is still read from the original, so it is still refused as before.
 const jsonOr = (a, fallback) => { if (typeof a !== 'string') return a ?? fallback; try { JSON.parse(a || '{}'); return a || '{}'; } catch { return fallback; } };
 export const readableCalls = (calls) => (Array.isArray(calls) ? calls : []).map((c) => (c && c.function ? { ...c, function: { ...c.function, arguments: jsonOr(c.function.arguments, '{}') } } : c));
+export const WRAP_UP = 'You are out of steps. Do not call a tool. In one or two sentences, starting with "SUGGEST:", say which file and line the words on the screen come from (if you found them), what you make of it, and what change you would make. Say plainly what you did not find.';
 const MAX_CUT_OFF = 3, WARN_STREAK = 3, STOP_STREAK = 6, STOP_REPEATS = 8, NUDGE_AT = 12;   // the same call this many times in a row: a sharper word, then the end (one run made the same run_test call 33 times)
 const CUT_OFF_EDIT = 'Your last tool call was too long and was cut off before it ended, so nothing was done. Make smaller calls: a call must stay under about 40 lines. To make a test, create the file with only its imports and the first check, then add each further check with a replace call of its own; to change code, edit one small piece per call.';
 const CUT_OFF_REVIEW = 'Your last tool call was too long and was cut off before it ended, so nothing was recorded. Make it shorter: one sentence for the claim, the line you point at as quote, and no old or new text.';
@@ -454,13 +486,21 @@ export async function runAgent({ repo, noweb, task, model, limits = {}, say = ()
     if (!repeatedNow) streak = 0;
     else if (streak === WARN_STREAK) out += `\n[You have made this same call ${streak} times in a row and its answer will not change: stop. ${review ? 'Record a finding with add_finding, or call finish.' : 'Your next call must be an edit (replace or create_file), or finish.'}]`;
     if (task.kind === 'testgap' && rec.turns === NUDGE_AT && !rec.calls.create_file && !finished) out += `\n[${NUDGE_AT} steps used and no test file yet: copy the shape of the example test and create_file a first version now, then improve it with run_test]`;
-    const left = L.turns - rec.turns; if (left === 12 || left === 4 || (review && left === 2)) out += review ? `\n[${left} steps left: record what you have found with add_finding now, then call finish]` : `\n[${left} steps left: if you know what to change, edit now; call finish when done]`;
+    const left = L.turns - rec.turns; if (left === 12 || left === 4 || (review && left === 2)) out += review ? `\n[${left} steps left: record what you have found with add_finding now, then call finish]` : `\n[${left} steps left: if you know what to change, edit now; if you do not, call finish with "SUGGEST: ..." naming the file and line you found and what you make of it, even if you are unsure. Do not start new searches]`;
     push({ role: 'tool', tool_call_id: call.id || `call_${rec.turns}`, content: clip(out, name === 'get_diff' ? DIFF_RESULT_CAP : 4000) });
     say(`turn ${rec.turns}: ${name}${finished ? ' (finish)' : ''}`);
     if (streak >= STOP_STREAK || rec.repeats >= STOP_REPEATS) { rec.finish = 'stuck'; break; }   // it will not stop by itself: end the run instead of spending every turn left
     if (finished) { rec.finish = 'finish'; break; }
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.6 && compact(messages)) rec.compactions++;
     if ((u.prompt_tokens ?? 0) > L.ctx * 0.88) { rec.finish = 'context'; break; }
+  }
+  // Out of steps with no change and nothing said: one last call with no tools, so that what the run found is not lost (a run read the code for forty steps, found the line, and said nothing).
+  if ((rec.finish === 'turns' || rec.finish === 'wall') && !review && !rec.calls.replace && !rec.calls.create_file) {
+    try {
+      const res = await chat(model, { model: 'swarm', messages: [...messages, { role: 'user', content: WRAP_UP }], tools: specsFor(review, style, !!targets), tool_choice: 'none', temperature: 0.2, max_tokens: 400, stream: false, chat_template_kwargs: { enable_thinking: false } });
+      const text = String(res.choices?.[0]?.message?.content ?? '').replace(/\s+/g, ' ').trim();
+      if (text.length >= 15) { rec.summary = (/^(SUGGEST|NOTHING)\b/i.test(text) ? text : `SUGGEST: ${text}`).slice(0, 300); rec.wrapped = true; rec.turns++; }
+    } catch { /* the run ends as it did */ }
   }
   return { ...rec, findings: findings.map(({ key, ...f }) => f), tokens: rec.promptTokens + rec.genTokens, wallMs: Date.now() - t0, log };
 }
