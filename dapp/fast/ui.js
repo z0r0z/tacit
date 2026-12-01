@@ -2,7 +2,7 @@
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, keyTag, lineageText, timelockText } from './fmt.js';
 import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
-import { viaSats } from './via-sats.js';
+import { viaSats, DESTS, destOf } from './via-sats.js';
 import { costBySize, waitLevels } from './ladder.js';
 import { feeOf, meetsPrice, noWorse, offersLineage } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
@@ -60,7 +60,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
     <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via"><summary>Or end up with TAC on Ethereum, by way of sats</summary><ol id="fx-via-in"></ol></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
+    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via" open><summary>Or end up with TAC on Ethereum, by way of sats</summary><div class="fx-dest" id="fx-via-dest" role="radiogroup" aria-label="Where the TAC should arrive"></div><ol id="fx-via-in"></ol><p class="note">Three short steps, each on its own page. Each says what it costs before you confirm, and none of them can be taken back once it is done.</p></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -76,6 +76,15 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   const $ = (id) => doc.getElementById(id);
 
   const note = (text, bad = false) => { S.note = text; S.bad = bad; paintNote(); say(text); };
+  // the way round by sats: where the TAC should arrive (kept for next time) and the three steps, the first of them the press
+  const DEST_KEY = 'tacit-fast-via-dest-v1';
+  let viaDest = 'private';
+  try { viaDest = destOf(doc.defaultView.localStorage.getItem(DEST_KEY)); } catch { }
+  function paintVia() {
+    const m = /^([\d,.]+) TAC of yours/.exec(S.note || '');
+    $('fx-via-dest').innerHTML = DESTS.map((d) => `<button type="button" role="radio" aria-checked="${d.id === viaDest}" data-dest="${d.id}">${esc(d.label)}<small>${esc(d.hint)}</small></button>`).join('');
+    $('fx-via-in').innerHTML = viaSats({ tac: m ? m[1] : '', dest: viaDest }).map((x) => `<li><a class="${x.n === 1 ? 'fx-now' : ''}" href="${esc(x.href)}">${esc(x.title)}</a>: ${esc(x.text)}</li>`).join('');
+  }
   const lineaged = () => !!S.note && S.note === S.lineageNote;
   function paintNote() {
     const e = $('fx-st');
@@ -84,7 +93,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     const lin = lineaged();
     e.className = `status${lin ? ' soft' : S.bad && S.note ? ' err' : ''}`;
     const sell = $('fx-sell');
-    if (sell && lin) { const m = /^([\d,.]+) TAC of yours/.exec(S.note); $('fx-via-in').innerHTML = viaSats({ tac: m ? m[1] : '' }).map((x) => `<li><a href="${esc(x.href)}">${esc(x.title)}</a>: ${esc(x.text)}</li>`).join(''); }
+    if (sell && lin) paintVia();
     if (sell) { sell.hidden = !lin; $('fx-lin-wait').hidden = !(lin && waitable(parseTac(S.amt))); }
     // a split the key's notes cannot fund: the way out is one press, bridging what they can carry now, or the page that splits a note
     const fix = $('fx-fix');
@@ -622,6 +631,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     }
   }
   $('fx-go').addEventListener('click', go);
+  $('fx-via-dest').addEventListener('click', (e) => { const b = e.target.closest('[data-dest]'); if (!b) return; viaDest = destOf(b.dataset.dest); try { doc.defaultView.localStorage.setItem(DEST_KEY, viaDest); } catch { } paintVia(); });
   $('fx-lin-go').addEventListener('click', () => { const u = parseTac(S.amt); if (!S.busy && !S.checking && S.sess && waitable(u)) wait(u); });
 
   // The press for a split bridge: the first says what it does and costs, the second goes. Every provider's share is held before the first lock.
