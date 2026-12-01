@@ -250,12 +250,12 @@ function fakeCache() {
 const U = (s) => new URL('https://api.example' + s);
 test('edge cache: second GET is a hit and the handler is not run; key ignores param order; non-GET and errors are never stored', async () => {
   const cache = fakeCache(); let runs = 0;
-  const produce = (status = 200, cc = 'public, max-age=20') => async () => { runs++; return new Response(JSON.stringify({ ok: true }), { status, headers: { 'Cache-Control': cc, 'Content-Type': 'application/json' } }); };
+  const produce = (status = 200, cc = 'public, max-age=20') => async () => { runs++; return new Response(JSON.stringify({ ok: true }), { status, headers: { 'Cache-Control': cc, 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }); };   // (the handler's answer carries the CORS headers, and so does the stored copy)
   const cors = { 'Access-Control-Allow-Origin': '*' };
   const go = (u, method = 'GET', p = produce()) => edgeServe(cache, new Request(u.href, { method }), u, cors, p);
   const r1 = await go(U('/shop/sales?c=a&id=1')); assert.equal(runs, 1); assert.equal(r1.headers.get('X-Edge-Cache'), null);
   const r2 = await go(U('/shop/sales?id=1&c=a')); assert.equal(runs, 1, 'a hit: the handler (and its rate limit) did not run');
-  assert.equal(r2.headers.get('X-Edge-Cache'), 'hit'); assert.equal(r2.headers.get('Access-Control-Allow-Origin'), '*'); assert.deepEqual(await r2.json(), { ok: true });
+  assert.equal(r2.headers.get('X-Edge-Cache'), 'hit'); assert.equal(r2.headers.get('Access-Control-Allow-Origin'), '*', 'one value, not `*, *` (a browser refuses two)'); assert.deepEqual(await r2.json(), { ok: true });
   await go(U('/shop/sales?id=2&c=a')); assert.equal(runs, 2, 'another query is another entry');
   await go(U('/shop/x'), 'GET', produce(503)); await go(U('/shop/x'), 'GET', produce(503)); assert.equal(runs, 4, 'a 503 is not stored');
   await go(U('/shop/y'), 'GET', produce(200, 'no-store')); await go(U('/shop/y'), 'GET', produce(200, 'no-store')); assert.equal(runs, 6, 'no-store is not stored');
