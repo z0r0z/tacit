@@ -5,8 +5,9 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-const DAPP = new URL('../dapp/', import.meta.url).pathname;
+const DAPP = fileURLToPath(new URL('../dapp/', import.meta.url));
 const NODE_ONLY = /\bBuffer\b|\bprocess\.(env|argv|exit|nextTick|cwd|platform|stdout)|\brequire\(|from 'node:|import\('node:|\b__dirname\b|\b__filename\b/;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);

@@ -168,8 +168,13 @@ export function makeEthereumLocker(ctx) {
     if (!v.ok) return reject(v.reasons.join('; '));
     const consumed = sats ? null : await btc.crossLaneBlocked(tx);
     if (consumed) return reject('a spent note is already consumed on Ethereum: ' + consumed);
+    if (policy.recoveryCheck && !sats) {
+      const r = await policy.recoveryCheck({ offer });
+      if (r) return reject(r.why, r.retry === true);
+    }
     const rec = {
       v: 1, role: 'el', id, phase: 'accepted', created: ctx.now(), updated: ctx.now(), quoteId, offer,
+      ...(policy.recoveryCheck && !sats ? { recoveryChecked: true } : {}),
       lockTxid: offer.btc.txid, lockVout: offer.btc.vout, lockValue: out.value, lockSpk: strip(out.scriptpubkey), csvBlocks: offer.btc.csvBlocks,
       ...(sats && lockTotalOf(tx) > out.value ? { lockTotal: lockTotalOf(tx) } : {}),
       ...(takeSats > 0 && !paidDirect ? { takeVout: lockedAt, takeValue: tx.vout[lockedAt].value } : {}),
@@ -369,6 +374,12 @@ export function makeEthereumLocker(ctx) {
         return save(rec, { phase: 'locking', deadline, lockHeight: height, lockingAt: ctx.now() });
       }
       case 'locking': {
+        // Recheck local recovery limits on resume/reconfiguration, before building or sending a new pool lock.
+        // Already submitted/on-chain locks must continue to be monitored and refunded, never abandoned.
+        if (policy.recoveryCheck && rec.recoveryChecked && !rec.recoverySubmitted && !rec.lock?.jobId && !X.isSats(rec.offer.btc.asset) && !(rec.lock && await evm.lockPosition(rec.lock.lockLeaf))) {
+          const r = await policy.recoveryCheck({ offer: rec.offer });
+          if (r) { if (r.retry) return rec; return save(rec, { phase: 'aborted', why: r.why }); }
+        }
         const { T, rEvmLock } = secretsOf(rec);
         if (!rec.lock) {
           const refund = await evm.refundKey(rec.id);
@@ -406,6 +417,7 @@ export function makeEthereumLocker(ctx) {
             try { st = await evm.provenStatus(rec.lock.proveJob); } catch { st = null; }
             if (st && st.status === 'proven' && st.publicValues && st.proof) {
               try {
+                if (policy.recoveryCheck) await save(rec, { recoverySubmitted: true });
                 const posted = await evm.postProven('adaptorlock', st, rec.lock.op);
                 if (posted && posted.jobId) return save(rec, { lock: { ...rec.lock, jobId: posted.jobId, posted: true, proveJob: null } });
               } catch (e) { await save(rec, { lock: { ...rec.lock, proveJob: null }, preWhy: 'the proof made ahead was not taken: ' + String((e && e.message) || e).slice(0, 160) }); }
@@ -413,6 +425,8 @@ export function makeEthereumLocker(ctx) {
               return rec;
             } else await save(rec, { lock: { ...rec.lock, proveJob: null } });
           }
+          // Persist BEFORE the remote send: a lost response can still settle; never abandon it on a later policy change.
+          if (policy.recoveryCheck) await save(rec, { recoverySubmitted: true });
           const { jobId } = await evm.submit('adaptorlock', rec.lock.op);
           return save(rec, { lock: { ...rec.lock, jobId } });
         }

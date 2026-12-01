@@ -542,7 +542,9 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
+  btc.lineage = vet;
   const configOf = (s) => ({
+    ...(s.lineagePricing ? { lineagePricing: s.lineagePricing } : {}),
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
     quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600 },
     policy: {
