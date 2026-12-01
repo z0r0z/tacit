@@ -337,21 +337,29 @@ export function cleanAround(env, a) {
   return { message, nearby: nearby.map(({ who, rel, mins, text }) => ({ who, rel, mins, text })), images };
 }
 
-// POST /bugs/report { guild, channel, message, author: { id }, text }: -> { status, body }
+// POST /bugs/report { guild, channel, message, author: { id, roles? }, text, tag?, open?, images? }: -> { status, body }. A new post in the bugs channel is answered ("noted"). `tag: true` (the watcher saw the bot's own
+// mention in the text) is a request for a maintainer's eye in ANY channel everyone can read (`open: true`, checked by the watcher, as for a ✅): the same answer under the message, and the review channel is told
+// where it is, so a maintainer's ✅ finds it. When the one who tags may ask for a change, the tag is their ✅ on their own message: a run starts (bugApprove) instead.
 export async function bugReport(env, b, fetchImpl = fetch, now = new Date()) {
   if (bugsOff(env)) return { status: 200, body: { ok: true, ignored: 'not configured' } };
   if (!b || typeof b !== 'object' || !SNOW.test(String(b.channel)) || !SNOW.test(String(b.message)) || !SNOW.test(String(b.author?.id)) || (b.guild != null && !SNOW.test(String(b.guild)))) return { status: 400, body: { ok: false, error: 'channel, message and author must be Discord ids' } };
-  if (String(b.channel) !== String(env.BUGS_CHANNEL_ID)) return { status: 200, body: { ok: true, ignored: 'not the bugs channel' } };
+  const tag = b.tag === true;
+  if (String(b.channel) !== String(env.BUGS_CHANNEL_ID) && !(tag && b.open === true)) return { status: 200, body: { ok: true, ignored: tag ? 'not an open channel' : 'not the bugs channel' } };
+  if (tag) {
+    const roles = (Array.isArray(b.author.roles) ? b.author.roles : []).map(String).filter((x) => SNOW.test(x)).slice(0, 60);
+    if (mayAsk(env, { member: { user: { id: String(b.author.id) }, roles } }).ok) return bugApprove(env, { guild: b.guild, channel: b.channel, message: b.message, user: { id: b.author.id, roles }, ...(b.open === true ? { open: true } : {}) }, fetchImpl, now);
+  }
   if (await env.REGISTRY_KV.get(`bug:${b.message}`)) return { status: 200, body: { ok: true, duplicate: true } };
   const text = cleanText(b.text, 1500).trim(), shots = Math.min(10, Math.max(0, Math.floor(Number(b.images)) || 0));
   if (text.length < (shots ? 8 : BUG_MIN)) return { status: 200, body: { ok: true, ignored: 'too short' } };   // a screenshot is most of a report: a few words beside it are enough
   const day = today(now), aKey = `bug:a:${b.author.id}:${day}`, dKey = `bug:d:${day}`, mine = Number(await env.REGISTRY_KV.get(aKey)) || 0, all = Number(await env.REGISTRY_KV.get(dKey)) || 0;
   if (mine >= BUG_PER_AUTHOR_DAY || all >= BUG_PER_DAY) return { status: 200, body: { ok: true, ignored: 'limit' } };   // a flood of posts cannot make the bot flood the channel
   await env.REGISTRY_KV.put(aKey, String(mine + 1), { expirationTtl: 3 * 86400 }); await env.REGISTRY_KV.put(dKey, String(all + 1), { expirationTtl: 3 * 86400 });
-  const security = looksLikeSecurity(text), rec = { id: String(b.message), channel: String(b.channel), guild: b.guild ? String(b.guild) : null, author: String(b.author.id), text, status: security ? 'security' : 'noted', at: now.getTime() };
+  const security = looksLikeSecurity(text), rec = { id: String(b.message), channel: String(b.channel), guild: b.guild ? String(b.guild) : null, author: String(b.author.id), text, status: security ? 'security' : 'noted', at: now.getTime(), ...(tag ? { tagged: true } : {}) };
   const r = await replyUnder(env, rec, security ? BUG_REPLIES.security : BUG_REPLIES.noted, {}, fetchImpl);
   await putBug(env, rec);
-  if (security) await sendBotMessage(env, { content: `**Security-looking report in the bugs channel** (the bot pointed its author to the security email and will not start a code run on it)\n${messageLink(rec)}\n\`${rec.id}\``.trim(), allowed_mentions: { parse: [] }, flags: SILENT }, fetchImpl);
+  if (tag && !security) await sendBotMessage(env, { content: `**Tagged in Discord** (a ✅ on it starts a code run)\n${messageLink(rec)}\n\`${rec.id}\``.trim(), allowed_mentions: { parse: [] }, flags: SILENT }, fetchImpl);
+  if (security) await sendBotMessage(env, { content: `**Security-looking ${tag ? 'tag' : 'report'}${tag ? '' : ' in the bugs channel'}** (the bot pointed its author to the security email and will not start a code run on it)\n${messageLink(rec)}\n\`${rec.id}\``.trim(), allowed_mentions: { parse: [] }, flags: SILENT }, fetchImpl);
   return { status: 200, body: { ok: true, status: rec.status, acked: r.ok, ...(r.ok ? {} : { error: r.error }) } };
 }
 

@@ -456,7 +456,36 @@ ok('a report for another PR address is left alone', await (async () => { const o
     return a.ignored === 'security' && gh.length === g && inGen().length === n + 1 && told.body.content === BUG_REPLIES.securityNoRun && b.ignored === 'security'; })());
   ok('a new post in another channel is still not a report (the bugs routes for new reports stay with the bugs channel, whatever the body says)', await (async () => {
     const n = sent.length, r = await j(await bpost('/bugs/report', { guild: GUILD, channel: GEN, message: mid(210), author: { id: U1 }, text: BUG, open: true }));
-    return r.ignored === 'not the bugs channel' && sent.length === n; })()); }
+    return r.ignored === 'not the bugs channel' && sent.length === n; })());
+
+  // a message that tags the bot (the watcher saw its mention in the text): the same "noted" answer in any channel everyone can read, the review channel told, and a maintainer's own tag is their ✅
+  const TAGGER = '444444444444444441', tagBody = (m, o = {}) => ({ guild: GUILD, channel: GEN, message: m, author: { id: TAGGER, roles: [] }, text: 'Could the shop list the FACE collection? A feature request from a member.', tag: true, open: true, ...o });
+  const tagpost = (m, o) => bpost('/bugs/report', tagBody(m, o));
+  ok('a member\'s tag in another channel is answered "noted" under the message in THAT channel, the review channel is told where it is (silent), the record says it was tagged, and no run starts', await (async () => {
+    const g = gh.length, nr = inReview().length, ng = inGen().length, r = await j(await tagpost(mid(300))), rec = JSON.parse(await env.REGISTRY_KV.get(`bug:${mid(300)}`)), said = inGen().at(-1), note = inReview().at(-1);
+    return r.status === 'noted' && r.acked === true && inGen().length === ng + 1 && said.body.content === BUG_REPLIES.noted && said.body.message_reference.channel_id === GEN && gh.length === g && inReview().length === nr + 1
+      && note.body.content.includes('Tagged in Discord') && note.body.content.includes(`https://discord.com/channels/${GUILD}/${GEN}/${mid(300)}`) && note.body.allowed_mentions.parse.length === 0 && note.body.flags !== 0 && rec.tagged === true && rec.status === 'noted' && rec.channel === GEN; })());
+  ok('the same message again, and the same tag without the channel being open (or without `tag`), are ignored: nothing is sent', await (async () => {
+    const n = sent.length, dup = await j(await tagpost(mid(300))), closed = await j(await tagpost(mid(301), { open: false })), plainOther = await j(await bpost('/bugs/report', { ...tagBody(mid(302)), tag: undefined })), loose = await j(await tagpost(mid(303), { open: 'yes' }));
+    return dup.duplicate === true && closed.ignored === 'not an open channel' && plainOther.ignored === 'not the bugs channel' && loose.ignored === 'not an open channel' && sent.length === n; })());
+  ok('a tag in the bugs channel is answered the same way (it needs no `open`), and the review channel is told too', await (async () => {
+    const nb = inBugs().length, nr = inReview().length, r = await j(await tagpost(mid(304), { channel: BUGS, open: undefined }));
+    return r.status === 'noted' && inBugs().length === nb + 1 && inBugs().at(-1).body.content === BUG_REPLIES.noted && inReview().length === nr + 1 && /Tagged in Discord/.test(inReview().at(-1).body.content); })());
+  ok('a tag counts against the same daily limit as a report (3 a person), and a text too short to look at is ignored', await (async () => {
+    const x = await j(await tagpost(mid(305))), n = sent.length, over = await j(await tagpost(mid(306))), short = await j(await tagpost(mid(307), { author: { id: '444444444444444442', roles: [] }, text: 'hi' }));
+    return x.status === 'noted' && over.ignored === 'limit' && short.ignored === 'too short' && sent.length === n; })());
+  ok('a tag that reads like a vulnerability is pointed to the security email, the review channel hears of it as such, and nothing is run', await (async () => {
+    const g = gh.length, nr = inReview().length, ng = inGen().length, r = await j(await tagpost(mid(308), { author: { id: '444444444444444443', roles: [] }, text: 'I found an exploit that lets me drain the pool, details by mail please' }));
+    return r.status === 'security' && inGen().at(-1).body.content === BUG_REPLIES.security && inGen().length === ng + 1 && inReview().length === nr + 1 && /Security-looking tag/.test(inReview().at(-1).body.content) && !/Tagged in Discord/.test(inReview().at(-1).body.content) && gh.length === g; })());
+  ok('when the one who tags may ask for a change, the tag is their ✅: a run starts from the message (its source in that channel), "taking a look" goes under it, and there is no "noted" and no note to the review channel', await (async () => {
+    human(310, { author: { id: ASKER, bot: false }, content: 'a feature request: show the sale price in the recent sales list, in TAC and in dollars' });
+    const g = gh.length, nr = inReview().length, ng = inGen().length, r = await j(await tagpost(mid(310), { author: { id: ASKER, roles: [] } })), task = JSON.parse(gh[g]?.body.inputs.task || '{}');
+    return r.started === true && gh.length === g + 1 && task.source.ref === `${GEN}:${mid(310)}` && inGen().length === ng + 1 && inGen().at(-1).body.content === BUG_REPLIES.started(r.run) && inReview().length === nr; })());
+  ok('and that holds for a person with an allowed role, while a maintainer\'s tag in a channel that is not open is ignored like anyone\'s', await (async () => {
+    human(311, { author: { id: STRANGER, bot: false } }); const was = env.IMPROVE_ROLE_IDS; env.IMPROVE_ROLE_IDS = ROLE;
+    const g = gh.length, withRole = await j(await tagpost(mid(311), { author: { id: STRANGER, roles: [ROLE, 'not-an-id'] } })), closed = await j(await tagpost(mid(312), { author: { id: ASKER, roles: [] }, open: false }));
+    env.IMPROVE_ROLE_IDS = was;
+    return withRole.started === true && gh.length === g + 1 && closed.ignored === 'not an open channel' && gh.length === g + 1; })()); }
 
 
 // ---- the review channel's words and the code agent's pull request text go through the team's private pidgin when the host has its translator (env.netspek, from secret files; server/netspek-host.mjs)

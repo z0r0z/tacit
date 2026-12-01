@@ -552,7 +552,36 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       around: async (c, m) => { got.push([c, m]); return { message: { id: MSG, authorId: 'u1', authorBot: false, system: false, type: 0, content: 'the swap froze for me again', at: clock, replyToId: null, images: [] }, before: [], after: [], replied: null }; } });
     const r = await ww.approve(react());
     ok('the offer to read around the message and the reading work in another channel: the API asks once, the channel is read once, and both requests say the channel is open', r.sent === true && requests.length === 2 && requests[0].body.canAround === true && requests[0].body.open === true && !('around' in requests[0].body)
-      && got.length === 1 && got[0].join() === `${GEN},${MSG}` && requests[1].body.open === true && requests[1].body.around?.message.text === 'the swap froze for me again' && !('canAround' in requests[1].body), requests.map((x) => x.body)); } }
+      && got.length === 1 && got[0].join() === `${GEN},${MSG}` && requests[1].body.open === true && requests[1].body.around?.message.text === 'the swap froze for me again' && !('canAround' in requests[1].body), requests.map((x) => x.body)); }
+
+  // ---- a message that tags the bot (its mention written in the text) in the bugs channel or in a channel everyone can read
+  const tagMsg = (o = {}) => msg({ channelId: GEN, channelName: 'general', content: `<@${BOT}> a feature request: a govern channel with a thread for each proposal`, memberRoleIds: ['12'], authorUsername: 'Some One!', ...o });
+  reset(); w = mk(); await w.message(tagMsg()); const q1 = requests[0];
+  ok('a tag in a channel everyone can read goes to /bugs/report as a tag: the mention is taken out, the author is named with their roles, and the channel is said to be open', requests.length === 1 && q1.url === '/bugs/report' && q1.body.tag === true && q1.body.open === true && q1.body.channel === GEN && q1.body.text === 'a feature request: a govern channel with a thread for each proposal'
+    && q1.body.author.username === 'Some One' && q1.body.author.roles.join() === '12' && q1.headers.authorization === `Bearer ${SECRET}`, q1?.body);
+  reset(); w = mk(); await w.message(tagMsg({ channelId: BUGS, channelName: 'bugs', replyToId: '555' }));
+  ok('in the bugs channel a reply that tags the bot is sent as a tag too (it needs no `open`)', requests.length === 1 && requests[0].body.tag === true && !('open' in requests[0].body) && requests[0].body.channel === BUGS, requests[0]?.body);
+  reset(); w = mk(); await w.message(tagMsg({ channelId: BUGS, channelName: 'bugs', content: `<@${BOT}> the swap tile says All and I cannot type an amount, I tried twice today on the TAC page` }));
+  ok('a new top-level report in the bugs channel that tags the bot is sent once, as a report (not twice)', requests.length === 1 && !('tag' in requests[0].body) && /cannot type an amount/.test(requests[0].body.text), requests.map((x) => x.body));
+  reset(); w = mk(); await w.message(tagMsg({ content: `<@!${BOT}> the nickname form of the mention counts as well` }));
+  ok('the older nickname form of the mention counts too', requests.length === 1 && requests[0].body.text === 'the nickname form of the mention counts as well');
+  reset(); w = mk(); const phrase = BIP39_WORDS.slice(300, 312).join(' '); await w.tagged(tagMsg({ content: `<@${BOT}> please look at this wallet problem: ${phrase}` }));   // (through message() moderation takes a posted phrase first and the tag is never sent)
+  ok('a recovery phrase in a tag is masked before it leaves the process', requests.length === 1 && !requests[0].body.text.includes(BIP39_WORDS[300]) && !requests[0].body.text.includes(BIP39_WORDS[311]) && /recovery phrase/.test(requests[0].body.text), requests[0]?.body.text);
+  reset(); w = mk(); await w.message(tagMsg({ memberRoleIds: Array.from({ length: 100 }, (_, i) => String(1000 + i)) }));
+  ok('no more than 60 roles are sent with a tag', requests[0].body.author.roles.length === 60);
+  const BOT_OTHER = '700000000000000002';
+  reset(); w = mk(); await Promise.all([tagMsg({ channelId: PRIV, channelName: 'staff' }), tagMsg({ channelId: TICKET, channelName: 'ticket-alice-1a2b' }), tagMsg({ channelId: IGN }), tagMsg({ channelId: '610000000000000099' }), tagMsg({ guildId: '900000000000000002' }),
+    tagMsg({ content: 'a feature request without a mention of the bot in it at all' }), tagMsg({ content: 'a reply that only pings the bot, without its mention in the words, asks for a feature', mentionUserIds: [BOT] }), tagMsg({ authorId: BOT }), tagMsg({ authorBot: true }), tagMsg({ webhookId: '123' }), tagMsg({ system: true }), tagMsg({ edited: true }),
+    tagMsg({ content: `<@${BOT}> hi` }), tagMsg({ content: `<@${BOT}>` }), tagMsg({ content: `<@${BOT_OTHER}> a feature request that tags somebody else, not the bot` })].map((m) => w.message(m)));
+  ok('not a tag, or not heard, and nothing is sent: a private, ticket or ignored channel, one the connection does not know, another server, no mention, a reply that only pings, the bot\'s own message, another bot, a webhook, a system message, an edit, a bare tag, someone else\'s mention', requests.filter((x) => x.url === '/bugs/report').length === 0, requests.map((x) => x.url));
+  reset(); w = mk({ bugsChannelId: '' }); await w.message(tagMsg());
+  ok('with no bugs channel set a tag is not heard', requests.length === 0);
+  reset(); w = mk(); await w.message(tagMsg({ content: `<@${BOT}> ${ASK}` })); const flagged = requests.map((x) => x.url);
+  ok('a tag that moderation flagged (a scam ask) is reported as that and never thanked as a request', flagged.includes('/mod/flag') && !flagged.includes('/bugs/report'), flagged);
+  reset(); w = mk(); reply = () => ({ status: 500, body: {} }); const bad = await w.tagged(tagMsg());
+  ok('a failing API is tried once more like any other and the tag is logged as failed with its status, never thrown', bad.sent === false && requests.length === 2 && logs.some((l) => /bug tag .* FAILED status=500/.test(l)), { requests: requests.length, logs });
+  reset(); w = mk(); await w.message(tagMsg({ channelId: PRIV, channelName: 'staff' })); const tl = logs.find((l) => l.startsWith('bug tag ignored'));
+  ok('the log says why a tag was not heard (ids only, no text)', /^bug tag ignored: the channel is not open to everyone message=\d+ by=u1$/.test(tl) && !/feature|govern/.test(logs.join(' ')), logs); }
 // ---- a ✅ with what is around it: the API asks for the reading once it knows who added the ✅, and the watcher reads the channel then (and only then)
 { const BUGS = '600000000000000001', MSG = '600000000000000777', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.', T = 1_700_000_000_000;
   const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
