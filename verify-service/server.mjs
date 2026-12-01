@@ -133,9 +133,38 @@ function send(res, code, body) {
   res.end(data);
 }
 
+// Per-client token bucket in front of /verify (standalone: this image carries only this directory). Counted before the auth check, so a
+// token-guessing flood is throttled too. VERIFY_RATE_PER_MIN (default 120) with a burst of a quarter of it; async polls are cheap, a
+// fresh verify is serialised behind them anyway.
+const RATE_PER_MIN = Number(process.env.VERIFY_RATE_PER_MIN) || 120, RATE_BURST = Math.max(10, Math.round(RATE_PER_MIN / 4));
+const buckets = new Map();
+function clientOf(req) {
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf && cf.length <= 45 && /^[0-9a-f:.]+$/i.test(cf)) return cf.toLowerCase();
+  const f = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+  return f || req.socket?.remoteAddress || 'unknown';
+}
+function rateOk(key, t = Date.now()) {
+  let b = buckets.get(key);
+  if (!b) {
+    if (buckets.size >= 10_000) for (const [k, v] of buckets) if (t - v.at > 600_000) buckets.delete(k);
+    if (buckets.size >= 10_000) return false;
+    b = { tokens: RATE_BURST, at: t }; buckets.set(key, b);
+  }
+  b.tokens = Math.min(RATE_BURST, b.tokens + ((t - b.at) * RATE_PER_MIN) / 60_000); b.at = t;
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/healthz') {
     return send(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && !rateOk(clientOf(req))) {
+    req.resume();
+    res.setHeader('retry-after', '30');
+    return send(res, 429, { ok: false, error: 'rate limited' });
   }
   if (req.method !== 'POST' || req.url !== '/verify') {
     return send(res, 404, { ok: false, error: 'not found' });
@@ -197,6 +226,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.headersTimeout = 10_000; server.requestTimeout = 30_000; server.keepAliveTimeout = 5_000; server.maxConnections = 200;
 server.listen(PORT, () => {
   console.log(`tacit-verify-service listening on :${PORT} (gateways=${GATEWAYS.length}, auth=${AUTH_TOKEN ? 'enabled' : 'disabled'})`);
 });

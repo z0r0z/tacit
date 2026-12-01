@@ -23,3 +23,20 @@ test('ttl cache loads once within ttl, again after', async () => {
   t = 1001;
   assert.equal(await c('k', load), 2);
 });
+
+import { withRateLimit } from '../src/lib/rate-limit.js';
+import { makeTokenBucket } from '../src/lib/token-bucket.js';
+
+test('withRateLimit: 429s past the burst, never counts exempt paths or OPTIONS', () => {
+  let t = 0, served = 0;
+  const h = withRateLimit(() => { served++; }, { allow: makeTokenBucket({ perMin: 60, burst: 3, now: () => t }), key: () => 'ip' });
+  const res = () => ({ code: 0, writeHead(c) { this.code = c; }, end() {} });
+  const call = (url, method = 'GET') => { const r = res(); h({ url, method, resume() {} }, r); return r.code; };
+  for (let i = 0; i < 3; i++) assert.equal(call('/x?a=1'), 0);
+  assert.equal(call('/x'), 429);
+  for (let i = 0; i < 20; i++) assert.equal(call('/health'), 0);
+  assert.equal(call('/x', 'OPTIONS'), 0);
+  t += 1000;
+  assert.equal(call('/x'), 0);
+  assert.equal(served, 3 + 20 + 1 + 1);
+});
