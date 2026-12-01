@@ -85,6 +85,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { ripemd160 } from '@noble/hashes/ripemd160';
 import { hmac } from '@noble/hashes/hmac';
 import { ipBucket } from './ip-bucket.js';
+import { reserve as kvReserve, credit as kvCredit, release as kvRelease } from './kv-counter.js';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { bech32, bech32m } from '@scure/base';
@@ -11579,7 +11580,7 @@ async function handleCeremonyInit(req, env, cors) {
   };
   await env.REGISTRY_KV.put(ceremonyContribKey(circuitHash, 0, zkeyCid), JSON.stringify(initRec));
 
-  await env.UPLOAD_KV.put(kvKey, String(prior + 1), { expirationTtl: 60 * 60 * 25 });
+  await kvCredit(env.UPLOAD_KV, kvKey, 60 * 60 * 25);
   return jsonResponse({ state }, 200, cors);
 }
 
@@ -11829,11 +11830,8 @@ async function handleCeremonyReserve(req, env, circuitHash, cors) {
     const ip = req.headers.get('CF-Connecting-IP') || 'anon';
     const day = new Date().toISOString().slice(0, 10);
     const joinKey = `ceremony:join:${day}:${ipBucket(env, ip)}`;
-    const prior = safeInt(await env.UPLOAD_KV.get(joinKey), 0, { min: 0 });
-    if (prior >= 20) {
-      return jsonResponse({ error: 'rate limited (20 fresh queue joins/day per IP)' }, 429, cors);
-    }
-    await env.UPLOAD_KV.put(joinKey, String(prior + 1), { expirationTtl: 25 * 3600 });
+    const joined = await kvReserve(env.UPLOAD_KV, [{ key: joinKey, limit: 20, reason: 'rate limited (20 fresh queue joins/day per IP)' }], { ttl: 25 * 3600 });
+    if (!joined.ok) return jsonResponse({ error: joined.reason }, 429, cors);
   }
   if (myEntry) {
     myEntry = {
@@ -12657,7 +12655,7 @@ async function handleCeremonyContribute(req, env, circuitHash, cors, ctx) {
   // check itself only needs presence.
   await env.REGISTRY_KV.put(dupKey, String(newCount));
 
-  await env.UPLOAD_KV.put(rlKey, String(prior + 1), { expirationTtl: 60 * 60 * 25 });
+  await kvCredit(env.UPLOAD_KV, rlKey, 60 * 60 * 25);
   // Invalidate the GET-endpoint edge caches BEFORE responding so the
   // contributor's immediate post-flight verification (which calls
   // /attestations to look for their just-landed contribution_hash) sees
@@ -14481,23 +14479,14 @@ async function handleDrip(req, env, cors) {
   const addrKey = `drip:addr:${day}:${recipient}`;
   const ipLimit = safeInt(env.FAUCET_IP_LIMIT, 1, { min: 0 });
   const addrLimit = safeInt(env.FAUCET_ADDR_LIMIT, 1, { min: 0 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  const addrPrior = safeInt(await env.REGISTRY_KV.get(addrKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit)   return jsonResponse({ error: `IP daily limit reached (${ipLimit}/day)` }, 429, cors);
-  if (addrPrior >= addrLimit) return jsonResponse({ error: `address daily limit reached (${addrLimit}/day)` }, 429, cors);
-
-  // Pre-increment the per-IP / per-address counters BEFORE the slow broadcast.
-  // KV has no CAS, so two requests racing within the broadcast window would
-  // both see prior=0 and both broadcast — draining the faucet at twice the
-  // intended rate. Pre-incrementing closes the window from "broadcast time"
-  // (~hundreds of ms) to "two KV reads + writes" (~tens of ms). Best-effort
-  // rollback on broadcast failure so a transient mempool.space error doesn't
-  // permanently consume the user's daily quota.
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  await env.REGISTRY_KV.put(addrKey, String(addrPrior + 1), { expirationTtl: 90000 });
+  // Count the per-IP and per-address limits BEFORE the slow broadcast, both checked and counted as one step (kv-counter.js): requests that arrive together
+  // cannot all read the same count and all broadcast, which would drain the faucet at many times the intended rate. A failure before the broadcast gives the slots back, so a
+  // transient mempool.space error does not use up the user's daily quota.
+  const slot = await kvReserve(env.REGISTRY_KV, [{ key: ipKey, limit: ipLimit, reason: `IP daily limit reached (${ipLimit}/day)` }, { key: addrKey, limit: addrLimit, reason: `address daily limit reached (${addrLimit}/day)` }]);
+  if (!slot.ok) return jsonResponse({ error: slot.reason }, 429, cors);
   const rollbackCounters = async () => {
-    try { await env.REGISTRY_KV.put(ipKey, String(ipPrior), { expirationTtl: 90000 }); } catch {}
-    try { await env.REGISTRY_KV.put(addrKey, String(addrPrior), { expirationTtl: 90000 }); } catch {}
+    try { await kvRelease(env.REGISTRY_KV, ipKey); } catch {}
+    try { await kvRelease(env.REGISTRY_KV, addrKey); } catch {}
   };
 
   let f;
@@ -17487,7 +17476,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const aid = assetIdFor(txidHex, vout >>> 0);
     const existing = await env.REGISTRY_KV.get(assetKey(network, aid), 'json');
     if (existing && Number.isInteger(existing.etched_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, asset: existing, source: 'registry', network }, 200, cors);
     }
     const meta = {
@@ -17506,7 +17495,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(assetKey(network, aid), JSON.stringify(meta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, asset: meta, source: 'hint', network }, 200, cors);
   }
 
@@ -17516,7 +17505,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const mk = mintKeyFor(network, cm.asset_id, txidHex);
     const existing = await env.REGISTRY_KV.get(mk, 'json');
     if (existing && Number.isInteger(existing.minted_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: existing, source: 'registry', network }, 200, cors);
     }
     const mintMeta = {
@@ -17531,7 +17520,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(mk, JSON.stringify(mintMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, mint: mintMeta, source: 'hint', network }, 200, cors);
   }
 
@@ -17603,7 +17592,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       const settled = _settleFillRecords(env, network, dx.asset_id, derived.fills).catch(() => {});
       if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(settled); else await settled;
     }
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({
       ok: true, source: !persistHint ? 'pending-confirmation' : counted ? 'hint' : 'already-counted',
       asset_id: dx.asset_id,
@@ -17626,7 +17615,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const bk = burnKeyFor(network, cb.asset_id, txidHex);
     const existing = await env.REGISTRY_KV.get(bk, 'json');
     if (existing && Number.isInteger(existing.burned_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, burn: existing, source: 'registry', network }, 200, cors);
     }
     const burnMeta = {
@@ -17639,7 +17628,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(bk, JSON.stringify(burnMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     return jsonResponse({ ok: true, burn: burnMeta, source: 'hint', network }, 200, cors);
   }
 
@@ -17662,7 +17651,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     const aid = assetIdFor(txidHex, vout >>> 0);
     const existing = await env.REGISTRY_KV.get(petchKey(network, aid), 'json');
     if (existing && Number.isInteger(existing.etched_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, asset: existing, source: 'registry', network }, 200, cors);
     }
     const meta = {
@@ -17683,7 +17672,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
       network,
     };
     await env.REGISTRY_KV.put(petchKey(network, aid), JSON.stringify(meta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Refresh the /petch-assets edge cache so the next discover render sees
     // the newly-hinted asset without waiting for the FRESH/STALE TTL to lapse.
     // Fire-and-forget; the response goes out regardless.
@@ -17782,17 +17771,17 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     // (height, tx_index) canonical key. Caller (postHint fire-and-forget)
     // doesn't read the body, so source='pending' is purely informational.
     if (!confirmed || !Number.isInteger(blockHeight)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: mintMeta, source: 'pending', network }, 200, cors);
     }
     const pmk = pmintKeyFor(network, cm.asset_id, blockHeight, txIndex, txidHex);
     const existing = await env.REGISTRY_KV.get(pmk, 'json');
     if (existing && Number.isInteger(existing.minted_at_height)) {
-      await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+      await kvCredit(env.REGISTRY_KV, kvKey, 90000);
       return jsonResponse({ ok: true, mint: existing, source: 'registry', network }, 200, cors);
     }
     await env.REGISTRY_KV.put(pmk, JSON.stringify(mintMeta));
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Best-effort cleanup of any height-0 orphan that an earlier worker
     // version may have written for this same txid. Loop over candidate
     // tx_index values is unnecessary — Fix B above prevents new orphans —
@@ -17848,7 +17837,7 @@ async function handleAssetHint(req, env, network, cors, ctx) {
     if (vout !== 0) return jsonResponse({ error: 'a T_CROSSOUT_MINT note is vout 0' }, 400, cors);
     const cc = buildCrossoutConsumer(env, { network, keccak256: keccak_256, rpcsForNetwork: (n) => _TETH_ETH_RPCS[n] });
     if (!cc) return jsonResponse({ error: 'crossout bridge not active', network }, 400, cors);
-    await env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
+    await kvCredit(env.REGISTRY_KV, kvKey, 90000);
     // Only a confirmed tx has a chain position to order by; the block scan records it once it confirms.
     if (!confirmed || !Number.isInteger(blockHeight) || !tx.status?.block_hash) {
       return jsonResponse({ ok: true, source: 'hint', opcode: T_CROSSOUT_MINT, crossoutMint: { claimId: cm.claimId, status: 'unconfirmed' }, network }, 202, cors);
@@ -23694,21 +23683,13 @@ async function _orderbookWriteRateLimit(req, env, pubHex, kind, opts = {}) {
   const day = new Date().toISOString().slice(0, 10);
   const ipKey = `ob-write-rl:ip:${day}:${kind}:${ipBucket(env, ip)}`;
   const ipLimit = safeInt(env.ORDERBOOK_WRITE_IP_DAILY, opts.ipDefault ?? 150, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `${kind} IP daily limit (${ipLimit}/day)` };
-  let pkKey = null;
-  let pkPrior = 0;
+  const gates = [{ key: ipKey, limit: ipLimit, reason: `${kind} IP daily limit (${ipLimit}/day)` }];
   if (pubHex) {
-    pkKey = `ob-write-rl:pk:${day}:${kind}:${pubHex}`;
     const pkLimit = safeInt(env.ORDERBOOK_WRITE_PUBKEY_DAILY, opts.pkDefault ?? 50, { min: 1 });
-    pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-    if (pkPrior >= pkLimit) return { ok: false, reason: `${kind} pubkey daily limit (${pkLimit}/day)` };
+    gates.push({ key: `ob-write-rl:pk:${day}:${kind}:${pubHex}`, limit: pkLimit, reason: `${kind} pubkey daily limit (${pkLimit}/day)` });
   }
-  // Commit counters only after every gate has passed (opts.peek: check the limits, count nothing).
-  if (opts.peek) return { ok: true };
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  if (pkKey) await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  // Every gate is checked and counted as one step (kv-counter.js): a burst of requests arriving together cannot all read the same count. (opts.peek: check the limits, count nothing.)
+  return kvReserve(env.REGISTRY_KV, gates, { peek: !!opts.peek });
 }
 
 async function _airdropRateLimit(req, env, tacitPubHex, rootHex) {
@@ -23716,42 +23697,24 @@ async function _airdropRateLimit(req, env, tacitPubHex, rootHex) {
   const day = new Date().toISOString().slice(0, 10);
   const ipKey = `airdrop-rl:ip:${day}:${ipBucket(env, ip)}`;
   const ipLimit = safeInt(env.AIRDROP_DAILY_LIMIT, 200, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `IP daily limit (${ipLimit}/day)` };
+  const gates = [{ key: ipKey, limit: ipLimit, reason: `IP daily limit (${ipLimit}/day)` }];
   // Per-root + IP: scopes per-drop abuse without throttling cross-drop use.
   // Default 50/day/IP/drop covers re-sign churn (account swap, retry) on a
   // single drop without enabling fill-the-queue attacks.
-  let ipRootKey = null;
-  let ipRootPrior = 0;
   if (rootHex) {
-    ipRootKey = `airdrop-rl:root-ip:${day}:${rootHex}:${ipBucket(env, ip)}`;
     const ipRootLimit = safeInt(env.AIRDROP_DAILY_LIMIT_ROOT_IP, 50, { min: 1 });
-    ipRootPrior = safeInt(await env.REGISTRY_KV.get(ipRootKey), 0, { min: 0 });
-    if (ipRootPrior >= ipRootLimit) return { ok: false, reason: `per-drop IP limit (${ipRootLimit}/day)` };
+    gates.push({ key: `airdrop-rl:root-ip:${day}:${rootHex}:${ipBucket(env, ip)}`, limit: ipRootLimit, reason: `per-drop IP limit (${ipRootLimit}/day)` });
   }
-  let pkKey = null;
-  let pkPrior = 0;
-  let pkRootKey = null;
-  let pkRootPrior = 0;
   if (tacitPubHex) {
-    pkKey = `airdrop-rl:pk:${day}:${tacitPubHex}`;
     const pkLimit = safeInt(env.AIRDROP_DAILY_LIMIT_PUBKEY, 50, { min: 1 });
-    pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-    if (pkPrior >= pkLimit) return { ok: false, reason: `pubkey daily limit (${pkLimit}/day)` };
+    gates.push({ key: `airdrop-rl:pk:${day}:${tacitPubHex}`, limit: pkLimit, reason: `pubkey daily limit (${pkLimit}/day)` });
     if (rootHex) {
-      pkRootKey = `airdrop-rl:root-pk:${day}:${rootHex}:${tacitPubHex}`;
       const pkRootLimit = safeInt(env.AIRDROP_DAILY_LIMIT_ROOT_PUBKEY, 25, { min: 1 });
-      pkRootPrior = safeInt(await env.REGISTRY_KV.get(pkRootKey), 0, { min: 0 });
-      if (pkRootPrior >= pkRootLimit) return { ok: false, reason: `per-drop pubkey limit (${pkRootLimit}/day)` };
+      gates.push({ key: `airdrop-rl:root-pk:${day}:${rootHex}:${tacitPubHex}`, limit: pkRootLimit, reason: `per-drop pubkey limit (${pkRootLimit}/day)` });
     }
   }
-  // Commit counters only after every gate has passed so a rejection upstream
-  // doesn't burn slots on the limits downstream of it.
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  if (ipRootKey) await env.REGISTRY_KV.put(ipRootKey, String(ipRootPrior + 1), { expirationTtl: 90000 });
-  if (pkKey) await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  if (pkRootKey) await env.REGISTRY_KV.put(pkRootKey, String(pkRootPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  // All the gates are checked, and only if every one has room are they all counted, as one step (so a rejection downstream does not burn slots upstream, and a burst cannot pass together).
+  return kvReserve(env.REGISTRY_KV, gates);
 }
 
 async function handleAirdropClaimPost(rootHex, req, env, network, cors) {
@@ -24107,13 +24070,7 @@ async function _dropAnnounceRateLimit(req, env, issuerPubHex) {
   const pkKey = `drop-announce-rl:pk:${day}:${issuerPubHex}`;
   const ipLimit = safeInt(env.DROPS_DAILY_LIMIT_IP, 50, { min: 1 });
   const pkLimit = safeInt(env.DROPS_DAILY_LIMIT_PUBKEY, 10, { min: 1 });
-  const ipPrior = safeInt(await env.REGISTRY_KV.get(ipKey), 0, { min: 0 });
-  const pkPrior = safeInt(await env.REGISTRY_KV.get(pkKey), 0, { min: 0 });
-  if (ipPrior >= ipLimit) return { ok: false, reason: `IP daily limit (${ipLimit}/day)` };
-  if (pkPrior >= pkLimit) return { ok: false, reason: `pubkey daily limit (${pkLimit}/day)` };
-  await env.REGISTRY_KV.put(ipKey, String(ipPrior + 1), { expirationTtl: 90000 });
-  await env.REGISTRY_KV.put(pkKey, String(pkPrior + 1), { expirationTtl: 90000 });
-  return { ok: true };
+  return kvReserve(env.REGISTRY_KV, [{ key: ipKey, limit: ipLimit, reason: `IP daily limit (${ipLimit}/day)` }, { key: pkKey, limit: pkLimit, reason: `pubkey daily limit (${pkLimit}/day)` }]);
 }
 
 async function handleDropAnnouncePost(req, env, network, cors) {
@@ -30067,7 +30024,7 @@ async function _routeFetch(req, env, ctx) {
         while (line.length > AMM_SWAP_PENDING_MAX) line.shift();
         await ammSwapPendingPut(env, network, sv.pool_id, line);
       }
-      ctx.waitUntil(env.REGISTRY_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 }));
+      ctx.waitUntil(kvCredit(env.REGISTRY_KV, kvKey, 90000));
       return jsonResponse({ ok: true, pool_id: sv.pool_id, pending: line.length }, 200, cors);
     }
 
@@ -31413,7 +31370,7 @@ async function _routeFetch(req, env, ctx) {
           await env.REGISTRY_KV.put(dropKey(network, dropId), JSON.stringify(meta));
           // Bump the per-IP hint counter on success only — a 400/502 response
           // doesn't consume budget. Same TTL as the /assets/hint precedent.
-          await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+          await kvCredit(env.REGISTRY_KV, hintKey, 90000);
           return jsonResponse({ ok: true, drop_id: dropId, kind: 'drop' }, 200, cors);
         } else {
           // Reclaim variant. Write the same drop-reclaim KV record the cron
@@ -31437,7 +31394,7 @@ async function _routeFetch(req, env, ctx) {
           if (!(await putDropReclaim(env, network, reclaimMeta, decoded.signingPubXonly))) {
             return jsonResponse({ error: 'not the first reclaim signed by this drop\'s depositor' }, 400, cors);
           }
-          await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+          await kvCredit(env.REGISTRY_KV, hintKey, 90000);
           return jsonResponse({ ok: true, reclaim_drop_id: cd.reclaim_drop_id, kind: 'drop-reclaim' }, 200, cors);
         }
       }
@@ -31505,7 +31462,7 @@ async function _routeFetch(req, env, ctx) {
         };
         const dck = dclaimKeyFor(network, dropId, h, txIndex, txid);
         await env.REGISTRY_KV.put(dck, JSON.stringify(claimMeta));
-        await env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 90000 });
+        await kvCredit(env.REGISTRY_KV, hintKey, 90000);
         return jsonResponse({ ok: true, drop_id: dropId, kind: 'dclaim' }, 200, cors);
       }
       return jsonResponse({ error: `not a T_DROP or T_DCLAIM envelope (opcode 0x${decoded.opcode.toString(16)})` }, 400, cors);
@@ -33000,7 +32957,7 @@ async function _routeFetch(req, env, ctx) {
           reason: 'asset has no IPFS image_uri, fetch failed, or metadata blob has no valid tacit_wrapper field',
         }, 200, cors);
       }
-      ctx.waitUntil(env.REGISTRY_KV.put(hintKey, String(hintPrior + 1), { expirationTtl: 24 * 60 * 60 }));
+      ctx.waitUntil(kvCredit(env.REGISTRY_KV, hintKey, 24 * 60 * 60));
       return jsonResponse({
         asset_id: aid, network,
         wrapper: true,
