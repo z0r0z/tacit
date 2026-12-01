@@ -26,6 +26,9 @@ export const NFT_SETS = [
   { key: 'aeon', address: '0xc374a204334d4edd4c6a62f0867c752d65e9579c', ids: [1, 3333], ranges: [[1, 3333]],
     metaUrl: (id) => `https://ipfs.orbitor.dev/ipfs/bafybeie63jlvjy46pnltbkkytjsi5r6fsmimvlmdmtxhyntprjhsjdrqvi/${id}`,
     imageUrl: (id) => `https://ipfs.orbitor.dev/ipfs/bafybeie7t5ehlwnhs5jh3r5pbqx7q2gvjpvzgm3zsftxxwrupzsaiemlpq/${id}.png` },
+  // FACE Contributors: the vanity-address sale's own cards (VanityTacSale, deployed in block 26388200): one for each address that bought, ids 1 up (93 at the time of writing), the picture and
+  // text on chain in tokenURI. Its owners are read from the Transfer logs since the deploy (as Zombi's are), so no id range has to be scanned and any id the sale mints is found. `noRarity`: no ranks (its cards are not a trait set), and reading each card's tokenURI costs about 7M gas, which the traits step must never batch.
+  { key: 'face', address: '0x000000effdc3c95de4385781007bb89467182050', deployBlock: 26388200, ranges: [[1, 100000]], noRarity: true },
 ];
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export const HYBRID_OFFSET = 1000000;
@@ -229,7 +232,7 @@ export function makeNftHoldings({ kv, rpc, pin = null, sets = NFT_SETS, logSpan 
     // one pass over every collection; a pass already running is joined, not doubled
     tick() {
       return (running ||= (async () => {
-        try { for (const s of sets) { const st = await catchUp(s).catch((e) => { log(`nft ${s.key}: ${e.message}`); return null; }); if (st) await rarity(s, st).catch((e) => log(`nft ${s.key} rarity: ${e.message}`)); } }
+        try { for (const s of sets) { const st = await catchUp(s).catch((e) => { log(`nft ${s.key}: ${e.message}`); return null; }); if (st && !s.noRarity) await rarity(s, st).catch((e) => log(`nft ${s.key} rarity: ${e.message}`)); } }
         finally { running = null; }
       })());
     },

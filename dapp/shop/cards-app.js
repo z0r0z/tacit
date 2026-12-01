@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=78820f07';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=60f5a3dc';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=4a84b39f';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=79e52b44';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -274,8 +274,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   };
   // a fixed, known-good card from each collection, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned from the
   // shelf (which may have none of a kind for sale right now) and never fetched more than once
-  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n] };
-  const CHIP_GATE = { milady: MILADY, aeon: AEON };
+  const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n], face: [FACE, 1n] };
+  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE };
   const chipThumb = (kind) => {
     const c = CHIP_CARD[kind];
     if (!c) return '';
@@ -438,7 +438,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (html !== modalHtml) { modalHtml = html; modal.innerHTML = html; paintNote(); }
     if (!modal.open) { modal.show(); setInert(true); }
   }
-  const KIND_LABEL = { zombi: 'Project Zombi', zorgified: 'Zorgified Zombi · Project Zombi', zorgz: 'zOrgz', milady: 'Milady Maker', aeon: 'Project AEON' };
+  const KIND_LABEL = { zombi: 'Project Zombi', zorgified: 'Zorgified Zombi · Project Zombi', zorgz: 'zOrgz', milady: 'Milady Maker', aeon: 'Project AEON', face: 'FACE Contributors' };
   const shortAddr = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
   const addrLink = (a) => `<a href="https://etherscan.io/address/${esc(a)}" target="_blank" rel="noopener noreferrer" title="${esc(a)}">${esc(shortAddr(a))}</a>`;
   // the card's own words and traits, from its tokenURI (read with its art); a skeleton while they are on their way

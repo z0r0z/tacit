@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, allowedData, collectionOf, KINDS, agoText, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -249,4 +249,15 @@ test('staleListings: only the wallet\'s own listings for cards it no longer hold
 });
 test('listings start short: a three day default, and no life over thirty days', () => {
   assert.equal(DEFAULT_DAYS, 3); assert.ok(LASTS.some(([d]) => d === DEFAULT_DAYS)); assert.ok(Math.max(...LASTS.map(([d]) => d)) <= 30);
+});
+
+test('FACE Contributors is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(FACE, '0x000000EfFDC3c95de4385781007BB89467182050');
+  assert.equal(kindOf(FACE, 1), 'face'); assert.equal(kindOf(FACE.toLowerCase(), 93), 'face');
+  assert.equal(cardName(FACE, 1), 'FACE #1'); assert.equal(cardName(FACE, 93), 'FACE #93');
+  assert.equal(collectionOf(FACE)?.name, 'FACE Contributors');
+  assert.deepEqual(scanIds(FACE).slice(0, 2), [1n, 2n]); assert.equal(scanIds(FACE).length, 1000);
+  assert.ok(KINDS.some(([k]) => k === 'face'));
+  assert.equal(allowedData(FACE), '0xd63a8e11' + '0'.repeat(24) + FACE.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
 });
