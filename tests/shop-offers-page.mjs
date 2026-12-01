@@ -80,6 +80,7 @@ try {
   const order = await page.evaluate(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1; return [q('.kcs'), q('.offershelf'), q('#cards ul.cards')]; });
   ok(order[0] < order[1] && order[1] < order[2], `the collection buttons come first, then the offer, then the cards (${order.map(Math.round).join(' < ')})`);
   if (process.env.SHOTS) await page.locator('.offershelf').screenshot({ path: `${process.env.SHOTS}/offers-shelf.png` });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shelf-top.png`, clip: { x: 0, y: 0, width: 1000, height: 560 } });
   await page.click('[data-kind="all"]');
   ok(await page.locator('.offershelf').count() === 0 && await page.locator('.offerhint [data-kind="zombi"]').count() === 1, 'for all collections together: no offer cards, but one line saying a Zombi offer is open, with a button to it');
 
@@ -93,6 +94,14 @@ try {
   ok(await page.locator('.cm-offers .ofcard.rising svg.ofsvg .dot').count() === 1 && /Rising offer/.test(await page.locator('.cm-offers .ofcard.rising .ofsvg').first().getAttribute('aria-label') || ''), 'the rising offer has its picture, described for a screen reader');
   ok(/Only the holder of this card can sell/.test(rows[1]), 'and says who can sell to it');
   if (process.env.SHOTS) await page.locator('.cm-offers').screenshot({ path: `${process.env.SHOTS}/offers-modal.png` });
+  if (process.env.SHOTS) {
+    await page.locator('[data-offer-card]').first().click();
+    await page.waitForSelector('#offerform', { timeout: 10000 });
+    await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form.png` });
+    await page.locator('#oclimb').click();
+    await page.waitForSelector('#offerform [name="oup"]');
+    await page.locator('#offerform').screenshot({ path: `${process.env.SHOTS}/offer-form-climb.png` });
+  }
   ok(errs.length === 0, `no page errors ${errs.slice(0, 2).join(' ')}`);
 } finally { await browser.close(); }
 console.log(fails ? `${fails} FAILED` : 'all passed');

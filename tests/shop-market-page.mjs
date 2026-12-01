@@ -82,12 +82,15 @@ try {
   ok(/Floor over the last 7 d: TAC floor 14 then 12\.97, low 12\.5, high 14; ETH floor 0\.005 then 0\.009, low 0\.005, high 0\.009/.test(sum), `the text summary: ${sum}`);
   ok((await page.locator('#cards .mk-plot svg').getAttribute('aria-label')).startsWith('Floor over the last 7 d'), 'the chart has the summary as its label');
   // hover: the left edge is the first point, the right edge the last
+  await page.locator('#cards .mk-plot svg').scrollIntoViewIfNeeded();
   const box = await page.locator('#cards .mk-plot svg').boundingBox();
-  await page.mouse.move(box.x + 2, box.y + box.height / 2);
+  // the chart answers the pointer once the shelf has stopped redrawing: nudge the pointer until the tip changes
+  const hover = async (x) => { for (let i = 0; i < 20; i++) { await page.mouse.move(x - 3, box.y + box.height / 2); await page.mouse.move(x, box.y + box.height / 2); if (!/^Point at the chart/.test(await text('#cards [data-mk-tip]'))) return; await page.waitForTimeout(250); } };
+  await hover(box.x + 2);
   const first = await text('#cards [data-mk-tip]');
   const t0 = new Date(HIST.points[0].t * 1000).toISOString().slice(0, 16).replace('T', ' ');
   ok(first === `${t0} UTC · TAC floor 14 TAC · 40 listed`, `hover at the left: ${first}`);
-  await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+  await hover(box.x + box.width - 2);
   const last = await text('#cards [data-mk-tip]');
   ok(/TAC floor 12\.97 TAC · ETH floor 0\.009 ETH · 49 listed$/.test(last), `hover at the right: ${last}`);
   ok(await page.locator('#cards .mk-plot circle.hv').count() === 2 && await page.locator('#cards .mk-plot line.x').getAttribute('visibility') === 'visible', 'a marker on each line and a crosshair');

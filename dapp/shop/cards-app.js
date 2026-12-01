@@ -177,7 +177,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 5 : 4)}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
   }
   // how a holder takes an offer, said once above the offers
-  const OF_HOW = (o) => `<p class="ofexplain"><b>How it works.</b> The bidder's money is locked in zSwap's Floorboard. A holder sells to the offer in one transaction: the card goes to the bidder and the ${o && o.eth ? 'ETH' : 'TAC'} to the holder straight away, with no shop fee. A <b>rising</b> offer pays whatever it has climbed to at the moment of the sale.</p>`;
+  const OF_HOW = (o) => `<p class="ofexplain"><b>How it works.</b> The bidder's ${o && o.eth ? 'ETH' : 'TAC'} is locked in zSwap's Floorboard. A holder sells to the offer in one transaction and is paid straight away, with no shop fee. A <b>rising</b> offer pays what it has climbed to at that moment.</p>`;
   // `tokenId`: the card a page is about (null on the shelf, where an offer for any card is for whichever card the holder picks); `holds`: this wallet holds it
   function offerCard(o, { tokenId = null, holds = false } = {}) {
     const mineBid = sameAddress(o.bidder, W.account), off = !!C.busy, sym = o.eth ? 'ETH' : 'TAC', name = colOf(o.collection), left = leftText(Math.max(0, o.expiry - nowSec()));
@@ -210,7 +210,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       // all collections together: no cards here, but a person should still find that offers exist: one line per collection that has one, and a button to its offers
       const best = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere });
       const rows = COLLECTIONS.concat(WIDE).map((col) => { const f = best[lcAddr(col.address)]; const o = f && (f.tac || f.eth); return o ? { col, o } : null; }).filter(Boolean).filter((r, i, a) => a.findIndex((x) => x.col.address === r.col.address) === i).slice(0, 3);
-      return rows.length ? `<div class="offerhint" role="status">${rows.map(({ col, o }) => `<span>${o.climbs ? '▲ Rising offer' : 'Offer'}: ${nowAmt(o)} for any ${esc(col.name)} card <button class="linkbtn" type="button" data-kind="${esc(col.key)}">See the offer</button></span>`).join('')}</div>` : '';
+      return rows.length ? `<div class="offerhint" role="status">${rows.map(({ col, o }) => `<span>${o.climbs ? '▲ Rising offer' : 'Offer'}: <b>${nowAmt(o)}</b> for any ${esc(col.name)} card <button class="linkbtn" type="button" data-kind="${esc(col.key)}">See the offer</button></span>`).join('')}</div>` : '';
     }
     if (!C.bids) return '';
     const key = FLOOR_OF[C.kind] || C.kind, col = COLLECTIONS.find((c) => c.key === key) || WIDE.find((c) => c.key === key);
@@ -258,21 +258,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const renderOfferUi = () => { render(true); renderMine(true); if (C.view) renderModal(true); };
   function offerForm() {
     const O = C.offer, eth = O.cur === 'eth', sym = offerSym(), ask = O.cardToken !== null ? askingOf(O.collection, O.cardToken) : null, price = ask ? (eth ? ask.priceEth : ask.priceTac) : 0n;
-    const target = O.cardToken !== null ? `<div class="cur" role="radiogroup" aria-label="What the offer is for">${[['card', 'This card'], ['floor', `Any ${esc(colOf(O.collection))} card`]].map(([v, t]) => `<label class="curopt"><input type="radio" name="otarget" value="${v}" ${(O.tokenId === null ? 'floor' : 'card') === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>` : '';
-    const asking = price > 0n && O.tokenId !== null ? `<p class="hint">Listed at <b>${esc(full(price))} ${sym}</b>. An offer below it goes to its holder, who can take it or not.</p><div class="kcs guidefill" role="group" aria-label="An offer below the price">${[90, 80, 70].map((p) => `<button class="kc" type="button" data-ofill="${p}">${p}% · ${esc(full(((price * BigInt(p)) / 100n) - (((price * BigInt(p)) / 100n) % 10n ** 10n)))}</button>`).join('')}</div>` : '';
+    const seg = (name, label, opts) => `<div class="seg" role="radiogroup" aria-label="${label}">${opts.join('')}</div>`;
+    const target = O.cardToken !== null ? `<div class="fld"><p class="sf-label">Offer for</p>${seg('otarget', 'What the offer is for', [['card', 'This card'], ['floor', `Any ${esc(colOf(O.collection))} card`]].map(([v, t]) => `<label class="curopt"><input type="radio" name="otarget" value="${v}" ${(O.tokenId === null ? 'floor' : 'card') === v ? 'checked' : ''}><span>${t}</span></label>`))}</div>` : '';
+    const asking = price > 0n && O.tokenId !== null ? `<div class="askline"><span>Listed at <b>${esc(full(price))} ${sym}</b></span><div class="kcs guidefill" role="group" aria-label="An offer below the price">${[90, 80, 70].map((p) => `<button class="kc" type="button" data-ofill="${p}">${p}% · ${esc(full(((price * BigInt(p)) / 100n) - (((price * BigInt(p)) / 100n) % 10n ** 10n)))}</button>`).join('')}</div></div>` : '';
     return `<form class="sellform offerform" id="offerform" novalidate>
       <h3>${O.tokenId === null ? `Offer for any ${esc(colOf(O.collection))} card` : 'Make an offer'}</h3>
       ${target}
-      <p class="sf-label">Pay with</p>
-      <div class="cur" role="radiogroup" aria-label="Pay with">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="ocur" value="${c}" ${O.cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>
-      <label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oprice" inputmode="decimal" autocomplete="off" placeholder="${O.up ? 'starting price' : 'your price'}" aria-label="Your price" value="${esc(O.price)}"><span class="sfx">${sym}</span></label>
-      ${asking}
-      ${O.up ? `<label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oup" inputmode="decimal" autocomplete="off" placeholder="climbs to at most" aria-label="The most it climbs to" value="${esc(O.climb)}"><span class="sfx">${sym}</span></label>` : ''}
-      <button class="linkbtn" type="button" id="oclimb">${O.up ? 'A flat offer instead' : 'Let it climb to a higher price over time'}</button>
-      <label class="to"><span>The offer stands for</span><span class="sel"><select name="odays">${OFFER_LASTS.map(([d, t]) => `<option value="${d}" ${Number(O.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
+      <div class="fld"><p class="sf-label">Pay with</p>${seg('ocur', 'Pay with', ['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="ocur" value="${c}" ${O.cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`))}</div>
+      <div class="fld"><p class="sf-label">${O.up ? 'Starting price' : 'Your price'}</p>
+        <label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oprice" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="${O.up ? 'Starting price' : 'Your price'}" value="${esc(O.price)}"><span class="sfx">${sym}</span></label>
+        ${asking}</div>
+      ${O.up ? `<div class="fld"><p class="sf-label">Climbs to at most</p><label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oup" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="The most it climbs to" value="${esc(O.climb)}"><span class="sfx">${sym}</span></label></div>` : ''}
+      <button class="linkbtn oclimb" type="button" id="oclimb">${O.up ? '− A flat offer instead' : '+ Let it climb to a higher price over time'}</button>
+      <label class="to"><span class="sf-label">The offer stands for</span><span class="sel"><select name="odays">${OFFER_LASTS.map(([d, t]) => `<option value="${d}" ${Number(O.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
       <p class="hint" id="ohint">${offerHintText()}</p>
-      <button class="btn" type="submit" id="ogo" ${C.busy ? 'disabled' : ''}>Make the offer</button>
-      <button class="linkbtn" type="button" id="ocancel">Not now</button>
+      <div class="ofactions"><button class="btn" type="submit" id="ogo" ${C.busy ? 'disabled' : ''}>Make the offer</button><button class="btn ghost" type="button" id="ocancel">Not now</button></div>
       ${C.noteAt === 'offer' ? NOTE : ''}
     </form>`;
   }
