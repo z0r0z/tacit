@@ -2073,14 +2073,19 @@ const tnSats = (v) => { const u = hxUsd('sats', Number(v)); return `${Number(v).
 function tnState(n) {
   if (BigInt(n.amount) === 0n) return { text: 'holds no TAC', can: false, empty: true };
   if (n.eligible) return { text: n.tracking === 'untracked' ? 'ready · bridges in two steps' : n.form === 'old' ? 'ready · older form' : 'ready', can: true };
+  if (n.deep) return { text: n.reason, can: true, stay: true };   // the bridge does not carry it; it can still be merged or split on Bitcoin
   if (n.reason === 'proof') { const gap = Number(n.height) - Number(BR.refl); return { text: gap > 0 ? `proof in ~${gap} block${gap === 1 ? '' : 's'}` : 'waiting for the proof', can: false }; }
   if (n.reason === 'unconfirmed') return { text: 'waiting for its confirmation', can: false };
   return { text: n.reason || 'not available now', can: false };
 }
+// A note the bridge does not carry merges like any other: the merge is a transfer to the key's own address, and the note it makes stays on Bitcoin.
+const tnForMerge = (n) => (n.deep ? { ...n, eligible: true } : n);
+const TN_STAYS = 'The bridge does not follow this history, so the merged note stays on Bitcoin. It can be sent, traded and voted with.';
 function tnActs(list, picked) {
-  const cap = tnCap(), k = picked.length, all = k ? planAll(picked, { capRaw: cap }) : null, merge = k > 1 ? planPick(list, picked.map(brId), { capRaw: cap }) : null;
-  const lost = all ? picked.length - countAll(all) : 0;
-  const bridge = !k ? { ok: false } : lost ? { ok: false, why: `${brNotes(lost)} of these can’t be bridged right now.` } : { ok: true, plan: all };
+  const cap = tnCap(), k = picked.length, all = k ? planAll(picked, { capRaw: cap }) : null, merge = k > 1 ? planPick(list.map(tnForMerge), picked.map(brId), { capRaw: cap }) : null;
+  const lost = all ? picked.length - countAll(all) : 0, stay = picked.filter((n) => n.deep).length;
+  const bridge = !k ? { ok: false } : stay ? { ok: false, why: `The bridge does not carry ${stay < k ? `${brNotes(stay)} of these` : k === 1 ? 'this note' : 'these notes'}. ${k === 1 ? 'It can still be split' : 'They can still be merged'}: the TAC stays on Bitcoin.` }
+    : lost ? { ok: false, why: `${brNotes(lost)} of these can’t be bridged right now.` } : { ok: true, plan: all };
   const priv = (n) => !!n.stealthTweakedSk || n.form === 'private', untracked = merge?.why === 'mixed' ? merge.notes.filter((n) => n.tracking === 'untracked') : [];
   const mergeWhy = !merge || merge.ok ? '' : merge.why === 'inputs' ? `One merge takes up to ${merge.max} notes.`
     : merge.why === 'over' ? `These come to ${brTac(merge.total)}, more than one note holds.`
@@ -2108,7 +2113,7 @@ function tnEntry() {
   const pub = S.key?.pubHex, list = tnList(), notes = (list || []).filter((n) => BigInt(n.amount) > 0n);
   el.hidden = !notes.length;
   if (el.hidden) return;
-  const sts = notes.map(tnState), ready = sts.filter((x) => x.can).length, wait = sts.length - ready, preps = brPreps(pub).length;
+  const sts = notes.map(tnState), ready = sts.filter((x) => x.can && !x.stay).length, wait = sts.length - ready, preps = brPreps(pub).length;
   const say = [ready ? `${ready} ready to bridge` : '', wait ? `${wait} waiting` : '', preps ? `${preps} getting ready` : ''].filter(Boolean).join(' · ');
   const h = html`<h2 class="tcd-k" id="tpgn-h"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><b>Manage your TAC</b><span>on Bitcoin</span></h2>
     <p class="tpgn-amt num">${fmt(notes.reduce((s, n) => s + BigInt(n.amount), 0n), 8, 2)}<small>TAC</small></p>
@@ -2151,24 +2156,28 @@ async function tnConfirm(list, picked) {
   const gate = () => { const go = $('#tn-go', cf); if (go) go.disabled = lack || !ready.fee || !ready.more; };
   const noSats = (q) => { lack = true; (q.hold ? Promise.resolve(q.hold) : brFree(pub).then((g) => g && g.hold)).then((hold) => { if (live()) warn(cf, html`This key’s Bitcoin address has ${tnSats(q.free || 0)} free for fees, short of the about ${tnSats(q.need)} this needs.${brHeldNote(hold)} <a href="#bitcoin/receive" data-link="bitcoin/receive">Add bitcoin to it</a>`); }); };
   if (kind === 'merge') {
-    const plan = planPick(list, TN.picks, { capRaw: tnCap() }), tracked = plan.kind === 'tracked', count = plan.notes.length;
+    const plan = planPick(list.map(tnForMerge), TN.picks, { capRaw: tnCap() }), tracked = plan.kind === 'tracked', count = plan.notes.length;
+    let stays = plan.notes.some((n) => n.deep);   // the merged note will not bridge: known from the notes picked, or found by the history read below
     mount(cf, html`<h3>Merge ${count} notes → 1 note of ${brTac(plan.total)}</h3>
       ${kv('Bitcoin fee', 'Checking…', 'tn-fee')}
-      ${tracked ? '' : kv('History', 'Reading each note’s history…', 'tn-hist')}
-      ${kv('Then', tracked ? 'It can be bridged once Bitcoin’s proof has seen it, usually a few hours' : 'Bridged in two steps, a move and a burn, usually within a day')}
+      ${tracked ? '' : kv('History', stays ? TN_STAYS : 'Reading each note’s history…', 'tn-hist')}
+      ${kv('Then', tracked ? 'It can be bridged once Bitcoin’s proof has seen it, usually a few hours' : stays ? 'Stays on Bitcoin' : 'Bridged in two steps, a move and a burn, usually within a day', 'tn-then')}
       ${tracked ? html`<label class="pick"><input type="checkbox" id="tn-auto" ${BR.opts.prepauto ? 'checked' : ''}><span>Bridge it for me once ready, while this page is open with my wallet</span></label>` : ''}
       ${buttons(`Merge ${count} notes`)}`);
-    ready.more = tracked;
+    ready.more = tracked || stays;
     let quote = null;
     brBulkFee(pub, { merge: { groups: [{ notes: plan.notes }] } }, 'merge').catch(() => null).then((q) => {
       if (!live()) return;
       quote = q; $('#tn-fee', cf).textContent = q ? `≈ ${tnSats(q.fee)}` : 'not quoted right now';
       ready.fee = !!q; if (q?.short) noSats(q); gate();
     });
-    if (!tracked) brUx().then(async (ux) => {
+    if (!tracked && !stays) brUx().then(async (ux) => {
       const pfs = await Promise.all(plan.notes.map((n) => ux.preflight({ note: n, walletPub: hexToBytes(pub) }).catch((e) => ({ ok: false, err: e }))));
       if (!live()) return;
-      const h = $('#tn-hist', cf), max = Number(ux.MAX_HOPS_SOURCE) || 0, at = pfs.findIndex((pf) => !pf.ok || pf.path === 'reflected' || !Number.isInteger(pf.hops));
+      const failed = (pf) => !pf.ok || pf.path === 'reflected' || !Number.isInteger(pf.hops);
+      const noBridge = (pf) => !pf.err && !!pf.steps?.find((x) => !x.ok)?.unprovable;   // read, and the bridge does not follow it: the merge is still a plain transfer
+      const h = $('#tn-hist', cf), max = Number(ux.MAX_HOPS_SOURCE) || 0, at = pfs.findIndex((pf) => failed(pf) && !noBridge(pf));
+      if (at < 0 && pfs.some(failed)) { stays = true; h.textContent = TN_STAYS; $('#tn-then', cf).textContent = 'Stays on Bitcoin'; ready.more = true; gate(); return; }
       if (at >= 0) { const pf = pfs[at], step = pf.steps?.find((x) => !x.ok); h.classList.add('err'); mount(h, html`${brTac(plan.notes[at].amount)}: ${pf.err ? errText(pf.err) : step ? brCheckText(step) : 'Bitcoin’s proof tracks it now. Close this and open it again.'}`); return; }
       const hops = pfs.reduce((s, pf) => s + pf.hops, 0) + 1;
       if (!max || hops > max) { h.classList.add('err'); h.textContent = `Up to ${hops} transfers together, over the ${max || 'limit'} the bridge proves. Merge fewer.`; return; }
@@ -2181,9 +2190,9 @@ async function tnConfirm(list, picked) {
         run.say(st, `Merging ${count} notes…`);
         const { txid } = await toSelf(pub, TAC_BTC_ID, plan.notes, null);
         actBtc(txid, `Merged ${brNotes(count)} (${brTac(plan.total)})`);
-        brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
+        if (!stays) brPrepAdd(pub, { txid, amount: String(plan.total), merged: count, at: Date.now(), ...(auto ? { plan: { at: Date.now(), auto: { maxFee: quote?.autoMaxFee || 6000 } } } : {}) });
         toast(`${brNotes(count)} merged`);
-        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
+        done(html`<span class="ok">✓ Merged into one note of ${brTac(plan.total)}</span> <a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a>. ${stays ? 'It stays on Bitcoin.' : auto ? 'Bridged for you once ready.' : 'Bridge it from here once ready.'}`);
       } catch (err) { run.fail(st, brNoSats(err)); }
     });
   } else if (kind === 'split') {
@@ -2192,7 +2201,7 @@ async function tnConfirm(list, picked) {
       <div class="amt"><input id="tn-amt" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="TAC to split off" aria-label="TAC to split off"><span class="u">TAC</span></div>
       ${kv('Keeps', '—', 'tn-keep')}
       ${kv('Bitcoin fee', 'Checking…', 'tn-fee')}
-      ${kv('Then', 'Both notes can be bridged once Bitcoin’s proof has seen them, usually a few hours')}
+      ${kv('Then', n.deep ? 'Both notes stay on Bitcoin' : 'Both notes can be bridged once Bitcoin’s proof has seen them, usually a few hours')}
       ${buttons('Split')}`);
     const inp = $('#tn-amt', cf), keep = $('#tn-keep', cf);
     const read = () => { const v = parseUnits(inp.value, 8); const okv = !!v && v > 0n && v < amt; keep.textContent = okv ? brTac(amt - v) : inp.value.trim() ? 'enter more than 0 and less than the note holds' : '—'; ready.more = okv; gate(); return okv ? v : null; };

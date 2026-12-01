@@ -48,6 +48,8 @@ const coin = (t, vout, value) => ({ txid: t.repeat(32), vout, value, status: { c
 let COIN = [coin('ee', 1, 250000)];
 // what the TAC page's bridge reads for a note the reflection does not track, answered only for the last check: the note's own transaction, its history and the miner's rates
 let LATE = false;
+// the bridge's history reader refusing a note: its history passes through Bitcoin's shielded pool, which the proof does not follow
+let POOLED = false;
 const OWN_SPK = '0014' + createHash('ripemd160').update(createHash('sha256').update(Buffer.from(secp.getPublicKey(KEY, true))).digest()).digest().toString('hex');
 // (the cBTC lock sync reads the pool, which this test refuses; it is answered as done, so the coins the page counts as free are the address's own and the protected ones seeded below stay)
 const TACIT_JS = readFileSync(join(DAPP, 'tacit.js'), 'utf8') + '\n_testSetScanHoldingsOverride(() => (globalThis.__held ? globalThis.__held() : new Map()));\n_ownLocksReserved = () => Promise.resolve();\nglobalThis.__recordSp = (o) => recordSpCredit(o);\n';
@@ -68,9 +70,10 @@ try {
     const json = (o) => r.fulfill({ status: 200, headers: CORS, body: JSON.stringify(o) });
     if (/\/reflection\/dump/.test(u)) return json(DUMP);
     if (/\/reflection\/status/.test(u)) return json({ attestedHeight: PROOF });
+    if (POOLED && /\/reflection\/burndep\/trace/.test(u)) return r.fulfill({ status: 422, headers: CORS, body: JSON.stringify({ error: `burndep-live-tracer: input ${'9d'.repeat(32)} is not a resolvable leaf (opcode 0x6d)` }) });
     if (LATE && /\/reflection\/burndep\/trace/.test(u)) return json({ ok: true, bundle: { fake: true }, hops: 1 });
     if (LATE && /slipstream\.mara\.com\/api\/rates/.test(u)) return json({ effective_rate: 8, submit_fee_rate: 8, market_rate: 4, multiplier: 2, slipstream_rate: 8, discounted_multiplier: 2 });
-    if (LATE && /\/tx\/[0-9a-f]{64}(\?|$)/.test(u)) return json({ status: { confirmed: true, block_height: H, block_time: 1700000000 }, vout: [{ scriptpubkey: OWN_SPK, value: 546 }] });
+    if ((LATE || POOLED) && /\/tx\/[0-9a-f]{64}(\?|$)/.test(u)) return json({ status: { confirmed: true, block_height: H, block_time: 1700000000 }, vout: [{ scriptpubkey: OWN_SPK, value: 546 }] });
     if (/\/address\/[^/]+\/utxo/.test(u)) return json(COIN);
     if (/\/scripthash\/|\/address\/[^/]+\/txs/.test(u)) return json([]);   // the lock sync reads the address's history: none
     if (r.request().method() === 'POST' && /\/tx$/.test(u)) { POSTED.push(r.request().postData()); return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/plain' }, body: 'ab'.repeat(32) }); }
@@ -157,6 +160,17 @@ try {
   await page.waitForTimeout(1500);
   ok(!(await isOn('#tn-go')), 'and the merge stays shut until they are');
   await press('[data-tn-back]');
+
+  // notes whose history the bridge does not follow (a move through Bitcoin's shielded pool) still merge: the merge is a transfer to the key's own
+  // address, and the card says the note it makes stays on Bitcoin
+  POOLED = true;
+  await setTicks(['b1', 'b2']);
+  await press('[data-tn-act="merge"]');
+  await page.waitForFunction(() => document.querySelector('#tn-go') && !document.querySelector('#tn-go').disabled, null, { timeout: 30000 }).catch(() => {});
+  ok(/does not follow this history, so the merged note stays on Bitcoin/.test(await text('#tn-hist')) && (await text('#tn-then')) === 'Stays on Bitcoin', `notes the bridge does not follow merge too, and the card says the note stays on Bitcoin: ${await text('#tn-hist')}`);
+  ok(await isOn('#tn-go'), 'and that merge can be confirmed');
+  await press('[data-tn-back]');
+  POOLED = false;
 
   // Bridge: what goes how, and a confirm that waits for the box saying it can't be undone
   await setTicks(['a2', 'a3']);
