@@ -65,6 +65,9 @@ const NOT = {
   'a question about why we do not show': "why dont we show the full address on the page? i guess it is by design but i wonder",
   'a suggestion': "should we show balances in the app by default? i think it would help me and others",
   'we do not show (a rule, not a break)': "we dont show addresses in the app, i know, so i copy mine from my wallet",
+  'a how-it-works question with soft words (the second flagged message, reworded)': "I sent two payments the same way. The first showed up as a claim, the second seems to have gone straight into my balance with no claim. Why the difference? I see no record of it arriving in the app, is there a list of incoming payments?",
+  'a soft symptom inside a question': "my activity page doesn't show the swap I made, is that normal?",
+  'a transfer that went straight to the balance is not a vanished one': "the transfer seems to have gone straight into my balance with no claim, which is fine by me",
   'with the exception of': 'with the exception of the vault, I think my plan is fine for the pool',
   'balance gone up': 'the TAC in my wallet has gone up and my balance is great',
 };
@@ -95,6 +98,8 @@ ok('a miss carries nothing else: { hit: false }', JSON.stringify(looksLikeBugRep
 ok('the answer is the same every time for the same message (no model, no randomness, no state)', JSON.stringify(looksLikeBugReport(BODY)) === JSON.stringify(looksLikeBugReport(BODY)) && [1, 2, 3].every(() => hit(BODY)) && ![1, 2, 3].some(() => hit('gm everyone, what a day')));
 ok('a person as the subject of "don\'t show" is a rule, the product as the subject is a break: "the app doesn\'t show my balance" and "it doesn\'t show" are reports', hit("the app doesn't show my balance after the bridge") && hit("my activity page doesn't show the swap I made") && !hit("you don't show a balance until the bridge is done, i think"));
 ok('a question that asks whether a break is intentional is a discussion even with the symptom in it', !hit("my balance shows 0 on the page, is that intentional?") && hit("my balance shows 0 on the page after the bridge, please help"));
+ok('a question with an obvious break in it is still a report: an error, "not working", "can\'t swap", stuck', hit("I can't withdraw from the vault, it says error. What should I do?") && hit('my swap failed with an error, how do I fix it?') && hit('is the bridge broken? my tx is stuck since this morning') && hit('how to repay? I am trying to repay my TACE but it is not working'));
+ok('the same soft symptom without a question is a report, with one it is not', hit("the app doesn't show my balance after the bridge") && !hit("the app doesn't show my balance after the bridge, is that normal?") && hit('my balance is gone after the bridge') && !hit('where did my balance go? my tac seems to be gone'));
 ok('letter case does not matter, whichever pattern reads it', hit(BODY.toUpperCase()) && hit(BODY.toLowerCase()) && hit('MY SWAP SAYS ERROR EVERY TIME I TRY IT') && hit("I CAN'T WITHDRAW FROM THE VAULT") && !hit(NOT['a how-to question'].toUpperCase()));
 ok('a line break or a run of spaces is a space', hit('my swap\nis   not\tworking on the TAC page') && hit('I  can\'t \n withdraw   from the vault, it says error'));
 
