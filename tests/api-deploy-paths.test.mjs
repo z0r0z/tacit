@@ -15,4 +15,7 @@ assert.deepEqual(missing, [], `the API imports files its deploy paths do not cov
 assert.ok(kept.buildFilter.paths.includes('server/**') && kept.buildFilter.paths.includes('worker/**'), 'the API\'s own directories are listed whole');
 assert.ok(!kept.buildFilter.paths.some((p) => /^(tests|docs|assets|helpdesk)\//.test(p)), 'tests, documents and assets do not restart the API');
 assert.ok(kept.buildFilter.paths.filter((p) => p.startsWith('dapp/')).length < 120 && !kept.buildFilter.paths.includes('dapp/**'), 'of dapp/ only the imported files are listed, not the whole directory');
+assert.ok(!kept.buildFilter.paths.some((p) => /^(worker-relay|discord|tacit-leader)\/\*\*$/.test(p)), 'the other services\' directories are listed by the files the API imports, not whole');
+assert.ok(!covered('worker-relay/src/btc-pool-indexer.js') && !covered('worker-relay/src/lib/rate-limit.js') && !covered('dapp/tacit.js') && !covered('dapp/index.html'), 'a change to another service or to a page does not restart the API');
+assert.ok(covered('worker-relay/src/lib/token-bucket.js') && covered('worker/src/index.js') && covered('server/harness.mjs'), 'a file the API is made of does restart it');
 console.log(`ok - ${kept.buildFilter.paths.length} deploy paths cover the ${closure().length} files the API is made of`);
