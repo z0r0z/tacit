@@ -1,8 +1,8 @@
 // The shop's market view, the page's side: a collection header (floor, listed, best offer, sales, last sale), the floor's history as a small drawn chart, and a card's sale price in
 // its history. What it shows is worked out in shop/market-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history.
-import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=6303e437';
+import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=d89ad07e';
 import { floorBest } from '/shop/offers.js?cb=8fa48351';
-import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=189d6893';
+import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=1cb569b0';
 const lc = (a) => String(a || '').toLowerCase();
 
 // ============================ the page ============================

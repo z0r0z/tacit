@@ -51,6 +51,11 @@ const T = {
   bridgedAtTaproot: async () => ({ count: W.bridged ? 1 : 0, address: 'bc1ptest' }),
   bridgedNotes: async (aid) => ({ notes: W.bridged && aid === TETH ? [{ txid: 'bb'.repeat(32), vout: 0, sats: 546, amount: 10000000n, confirmed: !W.unconfirmed, openErr: null }] : [], unread: 0 }),
   swapReceiptNotes: async () => W.receipts || [],
+  bitcoinPoolRead: async () => ({ poolId: pool.pool_id, assetA: TETH, assetB: TAC, lpAssetId: '1f'.repeat(32), reserveA: 20000n, reserveB: 182704255n, supply: 1911566n, feeBps: 30, pending: W.pending || 0, lastSwapHeight: 978339, lastSwapTxid: 'cd'.repeat(32) }),
+  bitcoinPoolPositions: async () => (W.position ? [{ poolId: pool.pool_id, assetA: TETH, assetB: TAC, shares: 19115n, total: 1911566n, notes: [], worth: { deltaA: 200n, deltaB: 1827042n } }] : []),
+  bitcoinPoolFundsNeeded: async () => W.poolNeed || W.need,
+  bitcoinPoolAdd: async (o) => { rec('add', { poolId: o.poolId, deltaA: String(o.deltaA), deltaB: String(o.deltaB) }); for (const s of ['check', 'carve:assetA', 'carve:assetB', 'tx:reveal:broadcast']) { o.onProgress?.(s); await new Promise((r) => setTimeout(r, 30)); } if (W.fail.add) throw new Error(W.fail.add); return { commitTxid: 'c1'.repeat(32), revealTxid: 'd1'.repeat(32), shares: (o.deltaA * 1911566n) / 20000n, deltaA: o.deltaA, deltaB: o.deltaB }; },
+  bitcoinPoolOpState: async () => ({ state: W.poolOp || 'waiting' }),
   getFeeRate: async () => { if (W.feeDelay) await new Promise((r) => setTimeout(r, W.feeDelay)); return W.feeRate; },
   moveBridgedNote: async (o) => { rec('move', { txid: o.txid, assetIdHex: o.assetIdHex, vout: o.vout, swap: o.swap }); W.receipts = []; o.onProgress?.('commit-start'); o.onProgress?.('reveal-start'); if (W.fail.move) throw new Error(W.fail.move); W.bridged = false; return { reveal_txid: 'dd'.repeat(32) }; },
   bitcoinSwap: async (o) => { rec('swap', { fromAid: o.fromAid, toAid: o.toAid, amountIn: String(o.amountIn), minOut: String(o.minOut) }); for (const s of ['check', 'prepare', 'send']) { o.onProgress?.(s); await new Promise((r) => setTimeout(r, 30)); } if (W.fail.swap) throw new Error(W.fail.swap); return { revealTxid: 'cc'.repeat(32), quoted: 1n, floor: o.minOut }; },
@@ -469,6 +474,163 @@ console.log('the other direction, and sats');
   ok(true, 'with fewer sats than the fees need, the button asks for sats');
   await page.click('#b-go');
   ok((await calls(page, 'fund')).length === 1 && (await calls(page, 'swap')).length === 0, 'pressing it opens the fund dialog and sends nothing');
+  await page.close();
+}
+
+console.log('the pool view');
+const FLAG = { 'tacit-btc-pool-add-v1': '1' };
+const poolReady = (page) => page.waitForFunction(() => /Holds/.test(document.querySelector('#pl-stats')?.textContent || ''), null, { timeout: 10000 });
+{
+  const { page, errs, csp } = await fresh('/swap/#bitcoin');
+  await laneReady(page);
+  const sw = await page.$$eval('#b-lm [role=radio]', (els) => els.map((e) => [e.dataset.lview, e.getAttribute('aria-checked')]));
+  ok(sw.length === 2 && sw[0][0] === 'swap' && sw[0][1] === 'true' && sw[1][0] === 'pool', `the lane has a Swap and a Pool view, on Swap (${JSON.stringify(sw)})`);
+  ok(await visible(page, '#b-swapv') && !(await visible(page, '#b-pool')), 'the swap form is shown and the pool is not');
+  await page.click('[data-lview=pool]');
+  await poolReady(page);
+  ok(!(await visible(page, '#b-swapv')) && await visible(page, '#b-pool') && await page.getAttribute('[data-lview=pool]', 'aria-checked') === 'true', 'the Pool view replaces the swap form');
+  const st = await text(page, '#pl-stats');
+  ok(/Holds\s*0\.0002 tETH · 1\.82704255 TAC/.test(st), `it says what the pool holds (${st.slice(0, 120)})`);
+  ok(/tETH price\s*≈ 9135\.\d+ TAC/.test(st) && /TAC price\s*≈ 0\.000109\d* tETH/.test(st), `and the price both ways (${st.slice(0, 200)})`);
+  ok(/Swap fee\s*0\.30%/.test(st) && /Last swap\s*block 978,339/.test(st), 'its fee and the block of its last swap');
+  ok(/tETH \/ TAC/.test(await text(page, '#b-pool .pl-t')) && (await page.$$('#b-pool .pl-t svg')).length === 2, 'the pair is named, with both marks');
+  ok(!(await visible(page, '#pl-addbox')) && /opens soon/.test(await text(page, '#pl-off')), 'with adding switched off, the form is not shown and the page says so');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-off.png`, fullPage: true });
+  await page.click('#b-pool [data-view=swap]');
+  ok(await visible(page, '#b-swapv') && !(await visible(page, '#b-pool')), '"Swap in this pool" returns to the swap form');
+  ok(errs.length === 0 && csp.filter((x) => !/tacit-node-gw/.test(x)).length === 0, `no page errors or CSP violations from the pool view (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+
+console.log('adding liquidity');
+{
+  const { page, errs, csp } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; }, { TAC });
+  await page.click('[data-lview=pool]');
+  await poolReady(page);
+  ok(await visible(page, '#pl-addbox') && !(await visible(page, '#pl-off')), 'a key that has switched adding on sees the form');
+  ok(/Open your Tacit wallet/.test(await text(page, '#pl-go')), 'with no key open the button asks to open it');
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 0\.05 tETH/.test(document.querySelector('#pl-ba').textContent) && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
+  ok(true, 'opening the key shows both balances');
+  ok(/Enter an amount/.test(await text(page, '#pl-go')) && await page.$eval('#pl-go', (e) => e.disabled), 'with nothing typed it waits for an amount');
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => document.querySelector('#pl-amt-b').value === '0.18270426', null, { timeout: 5000 });
+  ok(true, 'typing tETH fills the TAC at the pool’s price (0.18270426, rounded up)');
+  const rc = await text(page, '#pl-rcpt');
+  ok(/You put in\s*0\.00002 tETH \+ 0\.18270426 TAC/.test(rc) && /191,156 of the pool’s 2,102,722 shares/.test(rc) && /Your share\s*9\.1%/.test(rc), `the receipt names both deposits, the shares and the share of the pool (${rc})`);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-add.png`, fullPage: true });
+  ok(/^Add liquidity$/.test(await text(page, '#pl-go')) && !(await page.$eval('#pl-go', (e) => e.disabled)), 'the button says Add liquidity');
+  await page.fill('#pl-amt-b', '1');
+  await page.waitForFunction(() => document.querySelector('#pl-amt-a').value !== '0.00002', null, { timeout: 5000 });
+  ok(await page.inputValue('#pl-amt-a') === '0.00010947', `typing 1 TAC fills the tETH the other way, rounded up (${await page.inputValue('#pl-amt-a')})`);
+  await page.click('[data-pmax]');
+  await page.waitForFunction(() => /Add liquidity/.test(document.querySelector('#pl-go').textContent), null, { timeout: 5000 });
+  const mx = [await page.inputValue('#pl-amt-a'), await page.inputValue('#pl-amt-b')];
+  ok(mx[1] === '10' || Number(mx[1]) <= 10, `Max takes what both balances allow, no more than the TAC held (${mx.join(' tETH / ')} TAC)`);
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => document.querySelector('#pl-amt-b').value === '0.18270426', null, { timeout: 5000 });
+  await page.click('#pl-go');
+  await page.waitForFunction(() => document.querySelectorAll('#pl-sent > div').length === 1, null, { timeout: 8000 });
+  const add = (await calls(page, 'add'))[0];
+  ok(add && add.deltaA === '2000' && add.deltaB === '18270426' && add.poolId === 'aa'.repeat(32), `it sends the add for exactly those amounts (${JSON.stringify(add)})`);
+  ok(/Waiting for a Bitcoin block/.test(await text(page, '#pl-sent')) && /0\.00002 tETH \+ 0\.18270426 TAC/.test(await text(page, '#pl-sent')) && await page.inputValue('#pl-amt-a') === '', 'the sent add is listed as waiting, and the form is cleared');
+  await page.evaluate(() => { window.__stub.poolOp = 'added'; });
+  await page.waitForFunction(() => /In the pool/.test(document.querySelector('#pl-sent').textContent), null, { timeout: 25000 });
+  ok(true, 'once the pool has taken it, it says In the pool');
+  ok(errs.length === 0 && csp.filter((x) => !/tacit-node-gw/.test(x)).length === 0, `no page errors or CSP violations from the pool view (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+
+console.log('adding liquidity: what stops it');
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await laneReady(page);
+  await page.evaluate(() => { window.__stub.bridged = false; });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 0\.05 tETH/.test(document.querySelector('#pl-ba').textContent), null, { timeout: 8000 });
+  ok(/swap part of it for TAC/.test(await text(page, '#pl-q')), `holding only tETH, it says why and points to the swap (${await text(page, '#pl-q')})`);
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => /Not enough TAC/.test(document.querySelector('#pl-go').textContent), null, { timeout: 5000 });
+  ok(await page.$eval('#pl-go', (e) => e.disabled), 'and the button names the token that is short');
+  await page.click('#pl-q [data-view=swap]');
+  ok(await visible(page, '#b-swapv'), 'the link goes to the swap form');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.sats = 1000; window.__stub.bridged = false; }, { TAC });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => /Add sats for the Bitcoin fees/.test(document.querySelector('#pl-go').textContent), null, { timeout: 5000 });
+  await page.click('#pl-go');
+  ok((await calls(page, 'fund')).length === 1 && (await calls(page, 'add')).length === 0, 'with too few sats the button asks for them, opens the fund dialog and sends nothing');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.pending = 2; window.__stub.bridged = false; }, { TAC });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => /A swap is settling/.test(document.querySelector('#pl-go').textContent), null, { timeout: 5000 });
+  ok(await page.$eval('#pl-go', (e) => e.disabled) && /2 swaps settling/.test(await text(page, '#pl-stats')), 'while swaps are settling in the pool the add waits, and the pool says how many');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TETH] = 0n; window.__stub.bal[u.TAC] = 1000000000n; }, { TETH, TAC });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
+  await page.waitForFunction(() => /Move your bridged tETH first/.test(document.querySelector('#pl-go').textContent), null, { timeout: 8000 });
+  ok(/0\.1 tETH you bridged sits at your Taproot address/.test(await text(page, '#pl-brd')), 'tETH bridged to the Taproot address is named in the pool view, and the button says to move it first');
+  await page.click('#pl-go');
+  await page.waitForSelector('#pl-brd [data-move-yes]');
+  ok(/Move 0\.1 tETH to your trading address/.test(await text(page, '#pl-brd')), 'pressing it asks to move the note, with the fee');
+  await page.click('#pl-brd [data-move-yes]');
+  await page.waitForFunction(() => window.__stub.calls.some((c) => c.name === 'move'), null, { timeout: 8000 });
+  ok((await calls(page, 'move')).length === 1, 'confirming moves it');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 });
+  await laneReady(page);
+  await page.evaluate(() => { window.__stub.position = true; });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  ok(/Open your Tacit wallet/.test(await text(page, '#pl-pos')), 'with no key open, the pool offers to open it to show the key\'s share');
+  await page.click('#pl-pos [data-punlock]');
+  await page.waitForFunction(() => /of the pool/.test(document.querySelector('#pl-pos')?.textContent || ''), null, { timeout: 8000 });
+  const ps = await text(page, '#pl-pos');
+  ok(/1%.*of the pool/.test(ps) || /\d+(\.\d+)?% of the pool/.test(ps), `a key with liquidity sees its share (${ps})`);
+  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && (await page.getAttribute('#pl-pos a', 'href')) === '/classic.html#tab=pool', 'with what it is worth, and where taking it out is made');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin');
+  const m = await page.evaluate(async () => {
+    const x = await import('/swap/bitcoin-pool.js'), ra = 178275n, rb = 20668520n, S = 1911566n, out = [];
+    for (let a = 1n; a < 400000n; a += 7919n) {
+      const p = x.addPlan({ ra, rb, supply: S, side: 'a', amount: a }), q = x.addPlan({ ra, rb, supply: S, side: 'b', amount: a * 100n });
+      for (const r of [p, q]) {
+        const want = (r.da * S) / ra < (r.db * S) / rb ? (r.da * S) / ra : (r.db * S) / rb;
+        out.push(r.shares === want && r.shares === x.sharesFor(r.da, r.db, ra, rb, S) && r.da * rb >= r.db * ra - ra && r.db * ra >= r.da * rb - rb);
+      }
+    }
+    const mx = x.addMax({ ra, rb, supply: S, ba: 5000n, bb: 10n ** 9n }), mb = x.addMax({ ra, rb, supply: S, ba: 10n ** 9n, bb: 500000n });
+    return { all: out.every(Boolean), n: out.length, mx: mx && [String(mx.da), String(mx.db)], mb: mb && mb.db <= 500000n && mb.da <= 10n ** 9n, none: x.addPlan({ ra, rb, supply: S, side: 'a', amount: 0n }), pct: [x.pctText(0), x.pctText(0.4), x.pctText(909), x.pctText(2500)] };
+  });
+  ok(m.all && m.n > 100, `an add's share is always the pool's own floor(min(a·S/Ra, b·S/Rb)), and its two sides are at the pool's price within a unit (${m.n} amounts)`);
+  ok(m.mx && m.mx[0] === '5000' && m.mb === true && m.none === null, `Max stops at the side that runs out first (${JSON.stringify(m.mx)})`);
+  ok(m.pct.join() === '0%,<0.01%,9.1%,25.0%', `shares read as percentages (${m.pct.join(' ')})`);
   await page.close();
 }
 

@@ -1991,6 +1991,7 @@ function btcNotes(f, status, b) {
       <p class="note">These sit at your Taproot address. Move one to your Bitcoin address to send, split, combine or trade it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
       ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv bn-row">${bnIco(n.aid)}<span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null ? '' : 'disabled'}>Move</button></div>`; })}</div>`
       : mine && BNOTES.err ? html`<p class="note">Could not read the notes bridged to Bitcoin. <button class="link" type="button" id="bn-re">Try again</button></p>` : ''}
+    ${toks.length || bridged.length ? html`<p class="note">TAC and tETH on Bitcoin can also go into the <button class="link" type="button" data-btcpool>tETH / TAC pool</button>: swap in it, or add liquidity.</p>` : ''}
     ${toks.length && !satsFor(ASSET_SEND_SATS) ? html`<p class="note warn">Sending, splitting or combining these needs about ${Number(ASSET_SEND_SATS).toLocaleString('en-US')} sats at your Bitcoin address for its fee. Add some from Receive.</p>` : ''}`);
   $$('[data-bnpick]', f).forEach((x) => x.onchange = () => { BNOTES.pick[x.dataset.bnpick] = x.value; rerender('btc'); });
   const re = $('#bn-re', f);
@@ -2467,8 +2468,17 @@ render.farm = () => {
         <div class="body" id="farm-pid${p.pid}"></div>
       </li>`);
   }
+  // the tETH and TAC pool on Bitcoin (the swap card's Bitcoin lane, Pool view): it pays its swap fee to whoever has put tokens in, and has no farm reward
+  rows.push(html`
+    <li class="farm">
+      <button type="button" data-btcpool aria-label="tETH / TAC pool on Bitcoin: swap in it or add liquidity">
+        ${logoPair('cETH', 'TAC')}
+        <span><span class="name">tETH / TAC</span><span class="kind">Pool on Bitcoin</span></span>
+        <span class="rate"><b>0.30%</b><span>swap fee</span></span>
+      </button>
+    </li>`);
   mount(list, html`${rows}`);
-  $$('.farm > button', list).forEach((b) => b.onclick = () => {
+  $$('.farm > button:not([data-btcpool])', list).forEach((b) => b.onclick = () => {
     if (running('farm')) return;
     const key = b.parentElement.dataset.farm;
     FARM.open = FARM.open === key ? null : key; FARM.touched = true;

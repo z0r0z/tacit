@@ -77,7 +77,7 @@ globalThis.fetch = async (url, opts = {}) => {
   const u = String(url), method = (opts.method || 'GET').toUpperCase();
   if (method === 'POST' && typeof opts.body === 'string' && opts.body.includes('"jsonrpc"')) return json({ jsonrpc: '2.0', id: JSON.parse(opts.body).id, result: '0x' + '00'.repeat(32) });
   if (u.includes('/amm/pools?')) return json({ pools });
-  if (u.includes(`/amm/pool/${POOL_ID}/head`)) return json(head);
+  if (/\/amm\/pool\/[0-9a-f]{64}\/head/.test(u)) return json(head);
   if (u.endsWith('/v1/fees/recommended')) return json({ fastestFee: 10, halfHourFee: 5, hourFee: 2, economyFee: 1, minimumFee: 1 });
   if (u.includes('/scripthash/')) return json([]);
   if (/\/address\/(tb1p|bc1p)[0-9a-z]+\/utxo/.test(u)) return json(receiptUtxos);
@@ -221,6 +221,77 @@ console.log('\nWhat became of a sent swap:');
   swapAccepted = { accepted: true, outcome: 'pass_through', pass_reason: 'floor miss', refund_amount: '2000' };
   const p = await dapp.bitcoinSwapOutcome('cc'.repeat(32));
   ok('refunded, with why and how much', p.state === 'refunded' && p.reason === 'floor miss' && p.refund === 2000n);
+}
+
+
+// ── liquidity: the pool page (bitcoinPoolRead), the key's position, and the add (bitcoinPoolAdd), checked against what the pool's indexer runs on it ──
+console.log('\nThe pool, as the Pool view reads it:');
+const worker = await import('../worker/src/index.js');
+const REAL_ID = 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79';
+const bp = await import('../dapp/bulletproofs.js');
+const RA2 = 178275n, RB2 = 20668520n, SH = 1911566n, LP_AID = '1f11752812aad46b9e5a58b0510b98493c71da53ce675284bc3e59e46d8dd8c3';
+pools = [{ pool_id: REAL_ID, capability_flags: 0, protocol_fee_address: '00'.repeat(33), protocol_fee_bps: 0, asset_a: TETH, asset_b: TAC, lp_asset_id: LP_AID, reserve_a: String(RA2), reserve_b: String(RB2), lp_total_shares: String(SH), fee_bps: 30, validation: 'verified', last_swap_height: 978339, last_swap_txid: 'cd'.repeat(32) }];
+head = { projected: { reserve_a: String(RA2), reserve_b: String(RB2) }, pending_count: 0 };
+dapp.clearValidatorCaches?.();
+{
+  const p = await dapp.bitcoinPoolRead({ assetA: TAC, assetB: TETH, fresh: true });
+  ok('the pair is found whichever way it is asked, with its reserves, shares and fee', p?.poolId === REAL_ID && p.assetA === TETH && p.assetB === TAC && p.reserveA === RA2 && p.reserveB === RB2 && p.supply === SH && p.feeBps === 30, JSON.stringify(p, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+  ok('the last swap and the share asset are named', p.lastSwapHeight === 978339 && p.lpAssetId === LP_AID && p.pending === 0);
+  ok('a pair with no pool is null', (await dapp.bitcoinPoolRead({ assetA: TETH, assetB: 'dd'.repeat(32) })) === null);
+  head = { projected: { reserve_a: String(RA2), reserve_b: String(RB2) }, pending_count: 2 };
+  ok('swaps in flight are counted', (await dapp.bitcoinPoolRead({ assetA: TETH, assetB: TAC, fresh: true })).pending === 2);
+  head = { projected: { reserve_a: String(RA2), reserve_b: String(RB2) }, pending_count: 0 };
+  const need = await dapp.bitcoinPoolFundsNeeded();
+  ok('an add asks for sats in whole 500s, more than a swap does', need % 500 === 0 && need > (await dapp.bitcoinSwapFundsNeeded()), String(need));
+}
+
+console.log('\nThe key\'s liquidity:');
+{
+  dapp._testSetScanHoldingsOverride(() => new Map([[LP_AID, { balance: 19115n, utxos: [{ utxo: { txid: 'ee'.repeat(32), vout: 0, value: 546, status: { confirmed: true } }, amount: 19115n, blinding: BLINDING }] }]]));
+  const pos = await dapp.bitcoinPoolPositions();
+  ok('the share notes are listed against their pool, with what they are worth', pos.length === 1 && pos[0].poolId === REAL_ID && pos[0].shares === 19115n && pos[0].total === SH && pos[0].worth.deltaA === (RA2 * 19115n) / SH && pos[0].worth.deltaB === (RB2 * 19115n) / SH, JSON.stringify(pos, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+  dapp._testSetScanHoldingsOverride(() => new Map());
+  ok('a key with none has no position', (await dapp.bitcoinPoolPositions()).length === 0);
+}
+
+console.log('\nAn add refuses before it sends anything:');
+const addFor = (x) => { const da = x, db = (x * RB2 + RA2 - 1n) / RA2; return { da, db, shares: (da * SH) / RA2 }; };
+{
+  broadcasts = []; const P = addFor(17828n);
+  const A = { poolId: REAL_ID, deltaA: P.da, deltaB: P.db };
+  ok('an amount of nothing', await refuses(() => dapp.bitcoinPoolAdd({ ...A, deltaB: 0n }), /more than zero/));
+  ok('a pool that does not exist', await refuses(() => dapp.bitcoinPoolAdd({ ...A, poolId: 'ab'.repeat(32) }), /no pool/));
+  ok('an amount too small to mint a share', await refuses(() => dapp.bitcoinPoolAdd({ poolId: REAL_ID, deltaA: 1n, deltaB: 1n }), /too small/));
+  head = { projected: { reserve_a: String(RA2), reserve_b: String(RB2) }, pending_count: 1 };
+  ok('a swap still settling (it would move the price under the add)', await refuses(() => dapp.bitcoinPoolAdd(A), /still settling/));
+  head = { projected: { reserve_a: String(RA2), reserve_b: String(RB2) }, pending_count: 0 };
+  dapp._testSetScanHoldingsOverride(() => new Map([[TETH, { balance: 100n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: 100n, blinding: BLINDING }] }]]));
+  ok('more than the key holds', await refuses(() => dapp.bitcoinPoolAdd(A), /exceeds free balance|not enough|failed to carve/i));
+  ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
+}
+
+console.log('\nAn add that goes out, read as the pool\'s indexer reads it:');
+{
+  newCoins(); const P = addFor(17828n), TAC_NOTE = 'f1'.repeat(32), TAC_BLINDING = 0x0fedcba9876543210fedcba9876543210fedcba9876543210fedcba987654321n;
+  dapp._testSetScanHoldingsOverride(() => new Map([
+    [TETH, { balance: P.da, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: P.da, blinding: BLINDING }] }],
+    [TAC, { balance: P.db, utxos: [{ utxo: { txid: TAC_NOTE, vout: 1, value: 546 }, amount: P.db, blinding: TAC_BLINDING }] }],
+  ]));
+  const stages = [];
+  const r = await dapp.bitcoinPoolAdd({ poolId: REAL_ID, deltaA: P.da, deltaB: P.db, onProgress: (x) => stages.push(x) });
+  ok('exact notes need no cutting: a commit and a reveal, in that order', broadcasts.length === 2 && r.revealTxid.length === 64 && r.commitTxid.length === 64, `${broadcasts.length} broadcasts`);
+  ok('it reports its steps', ['check', 'carve:assetA', 'carve:assetB'].every((x) => stages.includes(x)), stages.join());
+  ok('the shares it declares are what the pool mints for that pair', r.shares === P.shares && r.shares === worker.ammLpAddShares(P.da, P.db, RA2, RB2, SH), String(r.shares));
+  const tx = esploraOf(broadcasts[1], r.revealTxid), env = envelopeOf(tx);
+  const d = worker.decodeTLpAddPayload(new Uint8Array(env));
+  ok('the indexer decodes it as a variant-0 add of the pair, in the pool\'s order', !!d && d.kind === 'lp_add' && d.variant === 0 && d.asset_a === TETH && d.asset_b === TAC, d ? `${d.kind} ${d.variant}` : 'null');
+  ok('its deltas and its share amount are the ones asked', !!d && BigInt(d.delta_a) === P.da && BigInt(d.delta_b) === P.db && BigInt(d.share_amount) === P.shares);
+  ok('the share opens to the commitment it carries', !!d && bp.pedersenCommit(BigInt(d.share_amount), BigInt('0x' + d.share_r)).toRawBytes(true).every((b, i) => b === Buffer.from(d.share_c_secp, 'hex')[i]));
+  const xonly = (v) => { const spk = tx.vout[v].scriptpubkey; return /^5120[0-9a-f]{64}$/.test(spk) ? Buffer.from(spk.slice(4), 'hex') : Buffer.alloc(32); };
+  ok('the reveal spends the two exact notes and pays the share to the key and the refunds to its Taproot address', tx.vin.length === 3 && tx.vin[1].txid === NOTE_TXID && tx.vin[2].txid === TAC_NOTE && /^0014[0-9a-f]{40}$/.test(tx.vout[0].scriptpubkey) && /^5120/.test(tx.vout[1].scriptpubkey) && /^5120/.test(tx.vout[2].scriptpubkey));
+  const sideA = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TETH), deltaX: P.da, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: NOTE_TXID, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.da, BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_a), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(1), refundBlinding: hexToBytes(d.refund_a_blinding) });
+  const sideB = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TAC), deltaX: P.db, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: TAC_NOTE, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.db, TAC_BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_b), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(2), refundBlinding: hexToBytes(d.refund_b_blinding) });
+  ok('both kernel signatures verify under the pool\'s own id (the indexer\'s check)', sideA && sideB, `A ${sideA} B ${sideB}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

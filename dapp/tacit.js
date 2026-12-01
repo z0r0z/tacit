@@ -39071,6 +39071,100 @@ export async function bitcoinSwapOutcome(revealTxid) {
   } catch { return { state: 'waiting' }; }
 }
 
+// Liquidity in a Bitcoin pool for a page that draws its own form (the swap page's Bitcoin lane, Pool view). The classic app's form takes the same steps
+// inside its click handler; these take and give plain values and put up no dialog. Adding is the same builder the classic form calls; removing needs a
+// proof and stays there, so only the position is read here.
+// The sats an add needs at the trading address: it cuts one exact note for each side (a transaction pair each, none when a note is that amount), then
+// sends the add (a commit and a reveal), with room.
+export async function bitcoinPoolFundsNeeded() {
+  const rate = await getFeeRate();
+  return Math.ceil((Math.ceil(rate * 2400) + 3000) / 500) * 500;
+}
+// The pool as the add will meet it: the confirmed reserves, and how many swaps are still in flight (an add is built against the reserves it finds, so
+// one that lands behind a swap would not be the add that was built).
+async function _bitcoinPoolNow(poolIdHex) {
+  const id = String(poolIdHex || '').toLowerCase();
+  _poolListCacheUntil = 0;
+  const pool = (await bitcoinSwapPools()).find((p) => String(p.pool_id).toLowerCase() === id);
+  if (!pool) throw new Error('there is no pool for this pair');
+  const head = await _bitcoinPoolHead(id, true);
+  return { pool, pending: Number(head?.pending_count) || 0, shares: _ammCrystallizedShares(pool) };
+}
+// The pool for a pair, as a page shows it: its reserves (confirmed), the shares in it, its fee, how many swaps are in flight and the last one's block. null: none.
+export async function bitcoinPoolRead({ assetA, assetB, fresh = false }) {
+  if (fresh) _poolListCacheUntil = 0;
+  const want = [String(assetA).toLowerCase(), String(assetB).toLowerCase()].sort().join();
+  const pool = (await bitcoinSwapPools()).find((p) => [String(p.asset_a).toLowerCase(), String(p.asset_b).toLowerCase()].sort().join() === want);
+  if (!pool) return null;
+  const id = String(pool.pool_id).toLowerCase(), head = await _bitcoinPoolHead(id, fresh);
+  return {
+    poolId: id, assetA: String(pool.asset_a).toLowerCase(), assetB: String(pool.asset_b).toLowerCase(), lpAssetId: String(pool.lp_asset_id || '').toLowerCase(),
+    reserveA: BigInt(pool.reserve_a), reserveB: BigInt(pool.reserve_b), supply: _ammCrystallizedShares(pool), feeBps: pool.fee_bps,
+    pending: Number(head?.pending_count) || 0, lastSwapHeight: Number(pool.last_swap_height) || null, lastSwapTxid: pool.last_swap_txid || null,
+  };
+}
+// Whether the pool has taken an add (its reveal's id): { state: 'waiting' | 'added' }.
+export async function bitcoinPoolOpState(revealTxid) {
+  try {
+    const r = await fetch(`${WORKER_BASE}/amm/op-accepted?network=${NET.name}&txid=${revealTxid}`);
+    const j = r.ok ? await r.json() : null;
+    if (j && j.accepted && j.op === 'lp_add') { try { invalidateHoldingsCache(); } catch { } return { state: 'added', height: j.height ?? null }; }
+  } catch { }
+  return { state: 'waiting' };
+}
+// The key's liquidity in each pool it can add to: the notes that carry the pool's share asset at its trading address, with what they are worth now.
+export async function bitcoinPoolPositions() {
+  await ensurePrivkey();
+  const holdings = await scanHoldings();
+  const out = [];
+  for (const pool of await bitcoinSwapPools()) {
+    const h = holdings.get(String(pool.lp_asset_id || '').toLowerCase());
+    const notes = (h?.utxos || []).filter((x) => x?.utxo && !_assetNoteJustSpent(x.utxo.txid, x.utxo.vout))
+      .map((x) => ({ txid: x.utxo.txid, vout: Number(x.utxo.vout), amount: BigInt(x.amount), confirmed: !!x.utxo.status?.confirmed }));
+    if (!notes.length) continue;
+    const shares = notes.reduce((s, n) => s + n.amount, 0n), total = _ammCrystallizedShares(pool);
+    let worth = null;
+    try { worth = shares <= total ? _lpRemoveOutputsProportional(shares, pool.reserve_a, pool.reserve_b, total) : null; } catch { }
+    out.push({ poolId: String(pool.pool_id).toLowerCase(), assetA: String(pool.asset_a).toLowerCase(), assetB: String(pool.asset_b).toLowerCase(), shares, total, notes, worth });
+  }
+  return out;
+}
+// The add: `deltaA` and `deltaB` are in the pool's own order (its asset A, then B). The shares are worked out here from the reserves as they are now and
+// are what the transaction declares, so a pool that has moved since the page quoted it is refused, not sent. Checks the pool against a replay of its
+// Bitcoin transactions first, then cuts the two exact notes and sends the add.
+export async function bitcoinPoolAdd({ poolId, deltaA, deltaB, onProgress = null }) {
+  await ensurePrivkey();
+  const say = (stage) => { try { onProgress && onProgress(stage); } catch { } };
+  const dA = BigInt(deltaA), dB = BigInt(deltaB);
+  if (dA <= 0n || dB <= 0n) throw new Error('both amounts must be more than zero');
+  say('check');
+  const { pool, pending, shares: S } = await _bitcoinPoolNow(poolId);
+  if (pending > 0) throw new Error(`${pending === 1 ? 'A swap is' : `${pending} swaps are`} still settling in the pool, which moves its price. Add liquidity once ${pending === 1 ? 'it has' : 'they have'}, in a minute or so.`);
+  let shares;
+  try { shares = _lpAddSharesProportional(dA, dB, pool.reserve_a, pool.reserve_b, S); } catch (e) { throw new Error(`the pool cannot take this: ${e?.message || e}`); }
+  if (shares <= 0n) throw new Error('this is too small to mint a share of the pool');
+  const v = await _ammVerifyPoolBeforeAction(String(pool.pool_id).toLowerCase());
+  if (!v.ok) throw new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`);
+  let r;
+  try {
+    r = await buildAndBroadcastLpAddVariant0({
+      poolIdHex: String(pool.pool_id).toLowerCase(), assetAIdHex: String(pool.asset_a).toLowerCase(), assetBIdHex: String(pool.asset_b).toLowerCase(),
+      deltaA: dA, deltaB: dB, shareAmount: shares, feeBps: pool.fee_bps,
+      poolCapabilityFlags: Number(pool.capability_flags || 0), protocolFeeAddress: pool.protocol_fee_address || null, protocolFeeBps: Number(pool.protocol_fee_bps || 0),
+      onProgress: (stage) => say(stage),
+    });
+  } catch (e) {
+    if (/rejecting replacement|txn-mempool-conflict/i.test(String(e?.message || e))) {
+      throw new Error('An earlier transaction from this wallet that spends the same coins has not confirmed yet, so this was not sent. Try again in a minute.');
+    }
+    throw e;
+  }
+  _bitcoinPoolHeads.delete(String(pool.pool_id).toLowerCase());
+  _poolListCacheUntil = 0;
+  try { invalidateHoldingsCache(); } catch { }
+  return { commitTxid: r.commitTxid, revealTxid: r.revealTxid, shares, deltaA: dA, deltaB: dB };
+}
+
 // Etching for a page that draws its own form (the etch page). The classic app's form takes the same steps inside its click handler; these take and give plain values.
 // What an etch costs at today's rate (`fee`: the commit and the reveal) and the sats the key needs at its address to send it, with room. `pin`: a name, a link
 // or a published supply goes into a metadata blob whose CID the envelope carries in place of the image's, which makes the reveal longer.

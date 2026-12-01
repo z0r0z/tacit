@@ -2,8 +2,9 @@
 // comes with it through the trade page's Bitcoin module, which also holds the key's sign-in. Nothing here builds or signs a transaction: tacit.js does.
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { moveSatsNeeded, MOVE_SATS_FLAT } from '/btc-book.js?cb=7b5337d9';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=fd5746f3';
 
-const BTC_MODULE = '/trade/btc.js?cb=0babc619';
+const BTC_MODULE = '/trade/btc.js?cb=2c6741cc';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -37,14 +38,16 @@ const refundWhy = (r) => (!r || /slippage|floor/i.test(r) ? 'The pool had moved 
 // Where the explorer has a transaction: { block } (null while it is in the mempool), { gone } when it does not know it, undefined when it did not answer.
 const whereIs = (txid) => fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
 
-export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, onBridged = () => {}, from = 'teth' }) {
+export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, onBridged = () => {}, onView = () => {}, from = 'teth' }) {
   let slip = 100;
   try { const s = Number(localStorage.getItem(SLIP_KEY)); if (SLIPS.includes(s)) slip = s; } catch { /* storage is a convenience */ }
-  const L = { pay: from === 'tac' ? TAC : TETH, get: from === 'tac' ? TETH : TAC, amt: '', q: null, pool: null, noPool: false, bal: {}, sats: null, need: null, notes: [], unread: 0, bridgedAt: 0, ack: false, busy: false, sent: loadSent(), asking: null, line: '', cls: '', open: false };
-  let moveNeed = MOVE_SATS_FLAT, bitcoin = null, T = null, ensuring = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, reading = null;
+  const L = { pay: from === 'tac' ? TAC : TETH, get: from === 'tac' ? TETH : TAC, amt: '', q: null, pool: null, noPool: false, bal: {}, sats: null, need: null, notes: [], unread: 0, bridgedAt: 0, ack: false, busy: false, sent: loadSent(), asking: null, line: '', cls: '', open: false, view: 'swap' };
+  let poolV = null, moveNeed = MOVE_SATS_FLAT, bitcoin = null, T = null, ensuring = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, reading = null;
   const $ = (id) => host.querySelector(`#${id}`);
 
   host.innerHTML = `
+    <div class="lm" id="b-lm" role="radiogroup" aria-label="Swap or pool"><button type="button" role="radio" data-lview="swap" aria-checked="true">Swap</button><button type="button" role="radio" data-lview="pool" aria-checked="false">Pool</button></div>
+    <div id="b-swapv">
     <div class="f" id="b-pay">
       <div class="fh"><span>From</span><span class="where"><svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</span></div>
       <div class="fm"><input class="amt" id="b-amt" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="Amount to pay"><span class="coin" id="b-pay-coin"></span></div>
@@ -64,9 +67,10 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       <button class="go" id="b-go" type="button" disabled>Open your Tacit wallet</button>
       <p class="q" id="b-q" role="status"></p>
     </div>
-    <div class="sw-foot"><span>Slippage</span><span class="slip" id="b-slip" role="group" aria-label="Slippage"></span></div>`;
+    <div class="sw-foot"><span>Slippage</span><span class="slip" id="b-slip" role="group" aria-label="Slippage"></span></div>
+    </div>`;
 
-  const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('b-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; };
+  const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('b-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; if (L.view === 'pool') poolV?.say(h, cls); };
 
   // ── the library, the key and the pool ──
   // made once, however fast the lane is opened again: the first call's promise is what the rest wait on (a failed start is asked again)
@@ -241,6 +245,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     const g = gate(), go = $('b-go');
     go.textContent = g.label; go.disabled = !!g.off; go.dataset.act = g.act || ''; go.dataset.mv = g.mv ?? '';
     if (!L.busy && !L.sent.length && !L.asking && !L.line && L.noPool) say('No tETH and TAC pool on Bitcoin yet.');
+    poolV?.touch();
   }
   function paintBridged() {
     const box = $('b-brd');
@@ -252,6 +257,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     });
     if (L.unread && !L.notes.length) rows.push('<div><span>Could not read part of your Taproot address. Try again in a moment.</span></div>');
     box.hidden = !rows.length; box.innerHTML = rows.join('');
+    const pb = $('pl-brd'); if (pb) { pb.hidden = !rows.length; pb.innerHTML = rows.join(''); }
   }
 
   // ── actions ──
@@ -328,6 +334,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   host.addEventListener('change', (e) => { if (e.target.id === 'b-ackbox') { L.ack = e.target.checked; L.ackFor = L.ack && L.q ? { key: `${L.pay}>${L.get}:${L.q.din}:${slip}`, minOut: L.q.minOut, impact: impact(L.q) } : null; paint(); } });
   host.addEventListener('click', (e) => {
     const t = e.target;
+    const lv = t.closest('[data-lview]'); if (lv) { setView(lv.dataset.lview); return; }
     if (t.closest('#b-flip')) { [L.pay, L.get] = [L.get, L.pay]; L.amt = ''; $('b-amt').value = ''; L.q = null; seq++; L.ack = false; if (L.cls === 'err' && !L.busy) say(''); paint(); return; }
     const dm = t.closest('[data-dismiss]'); if (dm) { L.sent.splice(Number(dm.dataset.dismiss), 1); saveSent(); paintSent(); return; }
     const sl = t.closest('[data-slip]'); if (sl) { slip = Number(sl.dataset.slip); try { localStorage.setItem(SLIP_KEY, String(slip)); } catch { /* storage is a convenience */ } requote(true); return; }
@@ -338,6 +345,24 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (t.closest('#b-go')) { const a = $('b-go').dataset.act; if (a === 'unlock') unlock(); else if (a === 'fund') fund(); else if (a === 'swap') swap(); else if (a === 'move') { L.asking = Number($('b-go').dataset.mv); paint(); readMoveNeed().then(() => { if (L.asking != null) paint(); }); } }
   });
 
+  // ── the Swap and Pool views: the pool's own form (swap/bitcoin-pool.js) shares this lane's key, balances, fees and bridged-note moves ──
+  function setView(v) {
+    v = v === 'pool' ? 'pool' : 'swap';
+    if (L.view === v) return;
+    L.view = v; say(''); onView();
+    $('b-swapv').hidden = v === 'pool';
+    host.querySelectorAll('[data-lview]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.lview === v)));
+    if (v === 'pool') { if (L.open) poolV.show(); paintBridged(); } else { poolV.hide(); paint(); requote(true); }
+  }
+  poolV = makePoolView({
+    host,
+    ctx: {
+      T: () => T, unlocked, unlock: () => unlock(), fund, bal: (aid) => L.bal[aid], sats: () => L.sats, swapNeed: () => L.need, notes: () => L.notes, notify,
+      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'),
+      move: (aid) => { const i = readyNote(aid); if (i >= 0 && !L.busy) { L.asking = i; paint(); paintBridged(); readMoveNeed().then(() => { if (L.asking != null) paintBridged(); }); } },
+    },
+  });
+
   return {
     // The lane opens: tacit.js loads (once), the pool is read, and a key that is already open is read for its balances.
     async show() {
@@ -346,10 +371,13 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       try { await ensure(); await readPool(); } catch (e) { say(`Could not load the Bitcoin lane: ${esc(e?.message || e)}`, 'err'); return; }
       if (L.line === 'Loading…') say('');
       paint(); requote(true); readMe(); follow(1e3);
+      if (L.view === 'pool') poolV.show();
       clearInterval(refreshTimer);
       refreshTimer = setInterval(() => { if (!document.hidden && L.open) { readPool().then(() => requote(true, true)).catch(() => {}); readMe(true); } }, 45e3);
     },
-    hide() { L.open = false; clearInterval(refreshTimer); clearTimeout(poll); },
+    hide() { L.open = false; clearInterval(refreshTimer); clearTimeout(poll); poolV.hide(); },
+    // 'swap' or 'pool': the view the lane shows (set before or after it opens)
+    view(v) { if (v) setView(v); return L.view; },
     // the side it pays from, as the page names it ('teth' or 'tac'): the other is what it gets
     pair(f) {
       const pay = f === 'tac' ? TAC : TETH;

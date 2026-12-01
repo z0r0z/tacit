@@ -5,12 +5,12 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=6303e437';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, amountSafe, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=d89ad07e';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=52a679ff';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=782c0868';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=8fa48351';
-import { mountMarket } from '/shop/market.js?cb=ddce9e34';   // market view (shop/market.js): hook 1 of 4
+import { mountMarket } from '/shop/market.js?cb=da16911b';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -372,8 +372,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const cell = (label, big, small = '') => `<div><small>${label}</small><b>${big}</b>${small ? `<em>${small}</em>` : ''}</div>`;
     const one = (g, eth) => {
       const u = usdOf(g.median, eth ? ethUsd() : tacUsd()), sym = eth ? 'ETH' : 'TAC', dp = eth ? 4 : 2;
-      return cell(`Median${sm.tac && sm.eth ? ` in ${sym}` : ''}`, `${esc(amountText(g.median, dp))} ${sym}`, u ? `≈ ${esc(u)}` : '')
-        + cell('Range', `${esc(amountText(g.min, dp))} – ${esc(amountText(g.max, dp))} ${sym}`);
+      return cell(`Median${sm.tac && sm.eth ? ` in ${sym}` : ''}`, `${esc(amountSafe(g.median, dp))} ${sym}`, u ? `≈ ${esc(u)}` : '')
+        + cell('Range', `${esc(amountSafe(g.min, dp))} – ${esc(amountSafe(g.max, dp))} ${sym}`);
     };
     const main = sm.tac || sm.eth;
     const all = C.kind === 'all' && st && Number(st.count) >= sm.n;
