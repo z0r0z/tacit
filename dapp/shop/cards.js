@@ -133,6 +133,8 @@ export function vanitySvg(address) {
     + `<text x="22" y="86" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="21" fill="#f1eadb" fill-opacity=".45">0x</text>${rows}`
     + `<text x="22" y="236" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#f1eadb" fill-opacity=".7">${zeros} zeros · ${bits} bits</text></svg>`;
 }
+// The picture as an image address: UTF-8, percent-encoded (base64 of btoa would break the "·" in it).
+export const vanityArtUrl = (address) => { const svg = vanitySvg(address); return svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : ''; };
 export const nftBalanceData = (who) => SEL.balanceOf + addrWord(who);
 
 // ── reading answers ──
