@@ -51,5 +51,33 @@ const txid = (i) => i.toString(16).padStart(64, '0');
   const reads = []; for (let i = 0; i < 60; i++) reads.push(await call(env, 'GET', '/governance/proposals', '198.51.100.13'));
   ok(reads.every((c) => c !== 429), 'governance reads are not metered by this');
 }
+{ // the crossout relay: an ask reads the chain for a claim the asker names, so askers are metered (the info read is public and is not)
+  const env = { ...mkEnv(), CROSSOUT_RELAY_ENABLED: 'true' }, codes = [];
+  for (let i = 0; i < 16; i++) codes.push(await call(env, 'POST', '/crossout/relay?network=mainnet', '198.51.100.31', {}, '{}'));
+  const first = codes.indexOf(429);
+  ok(first === 10 && codes.slice(0, 10).every((c) => c === 400), `crossout relay: ten asks are read, then it is slowed (first 429 at ${first + 1})`);
+  ok(await call(env, 'POST', '/crossout/relay?network=mainnet', '198.51.100.32', {}, '{}') === 400, 'crossout relay: another client is not slowed');
+  ok(await call(env, 'POST', '/crossout/relay?network=mainnet', '198.51.100.31', { Authorization: `Bearer ${TOKEN}` }, '{}') === 400, 'crossout relay: the service\'s own token is not metered');
+  ok(await call(env, 'GET', '/crossout/relay/info?network=mainnet', '198.51.100.31') === 200, 'crossout relay: the public info read is not metered');
+}
+{ // the watchtower registration: every attempt is counted, before any signature or explorer read
+  const env = { ...mkEnv(), WATCHTOWER_REGISTER_ENABLED: 'true' }, codes = [];
+  for (let i = 0; i < 36; i++) codes.push(await call(env, 'POST', '/watchtower/bids?network=mainnet', '198.51.100.41', {}, '{}'));
+  const first = codes.indexOf(429);
+  ok(first === 30 && codes.slice(0, 30).every((c) => c === 400), `watchtower register: thirty attempts (the page's own pre-check among them), then it is slowed (first 429 at ${first + 1})`);
+  ok(await call(env, 'POST', '/watchtower/bids?network=mainnet', '198.51.100.42', {}, '{}') === 400, 'watchtower register: another client is not slowed');
+  ok(await call(env, 'POST', '/watchtower/bids?network=mainnet', '198.51.100.41', { Authorization: `Bearer ${TOKEN}` }, '{}') === 400, 'watchtower register: the service\'s own token is not metered');
+}
+{ // the watchtower registration's expiry: as long as the page offers (30 days) is taken, far beyond it is not
+  const env = { ...mkEnv(), WATCHTOWER_REGISTER_ENABLED: 'true' };
+  const now = Math.floor(Date.now() / 1000), body = (expiry) => JSON.stringify({ asset_id: 'ab'.repeat(32), bid_id: 'cd'.repeat(16), owner_pubkey: '02' + 'ee'.repeat(32), bid_pubkey: '03' + 'ff'.repeat(32), enc_bid_privkey: '11'.repeat(32), bid_price_sats: 100000, bid_amount_base: '1000', decimals: 8, expiry, funding_outpoint: { txid: '22'.repeat(32), vout: 0 }, auth_sig: '00'.repeat(64) });
+  const reply = async (expiry) => { const r = await worker.fetch(new Request('https://api.test/watchtower/bids?network=mainnet', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '198.51.100.51' }, body: body(expiry) }), env, ctx); return { status: r.status, error: (await r.json()).error }; };
+  const far = await reply(now + 100 * 86400);
+  ok(far.status === 400 && /within 40 days/.test(far.error), `watchtower register: an expiry 100 days out is refused (${far.error})`);
+  const ok30 = await reply(now + 30 * 86400);
+  ok(!/within 40 days/.test(ok30.error || '') && ok30.status === 403, `watchtower register: a 30-day expiry gets past that check, to the signature (${ok30.status} ${ok30.error})`);
+  const edge = await reply(now + 40 * 86400 - 5);
+  ok(edge.status === 403, 'watchtower register: just under 40 days is taken');
+}
 console.log(`${n} ok`);
 process.exit(0);

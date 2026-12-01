@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=b9480210';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=1528008b';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=289c6aff';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=c87af311';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -23,7 +23,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
-  const SUB = { addresses: null, cards: 'NFTs, sold by their holders for TAC or ETH, or bought privately through your shielded tETH or the Tacit chain — nobody can tie the purchase to your balance.' };
+  const SUB = { addresses: null, cards: 'Buy and sell Zombis, Zorgified, zOrgz, Miladys, AEON and FACE. Pay with TAC or ETH, or privately from your shielded balance, so nobody can tie the purchase to you.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
   // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id
@@ -47,7 +47,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function show(tab, push = true) {
     C.tab = tab === 'cards' ? 'cards' : 'addresses';
     addresses.hidden = C.tab !== 'addresses';
-    cardsEl.hidden = mineEl.hidden = C.tab !== 'cards';
+    cardsEl.hidden = C.tab !== 'cards';
+    mineEl.hidden = C.tab !== 'cards' || !(C.loaded || C.failed);   // Your cards waits for the shelf: it would otherwise be pushed down the page when the shelf arrives
     for (const b of tabs.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === C.tab));
     const sub = document.querySelector('.hero .sub');
     if (sub) { SUB.addresses ??= sub.textContent; sub.textContent = C.tab === 'cards' ? SUB.cards : SUB.addresses; }
@@ -163,7 +164,35 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   const SETTLE = 12, kept = { to: CARDS_FROM_BLOCK - 1, logs: [] };
   let shelfGen = 0;
+  // The shelf as soon as it can be shown: the copy this browser kept from its last visit, then the API's validated shelf (one read), both before the chain is read. The chain
+  // read (below) still runs, to confirm them and to know every live listing of each seller; it only redraws the page when it finds something different.
+  const SHELF_KEY = 'tacit-shop-cards-v1';
+  function showFast(list) {
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    C.list = list.filter((x) => x.listing.expiry >= now); C.loaded = true; C.failed = false;
+    render(); renderMine();
+    for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
+  }
+  async function fastShelf() {
+    if (C.loaded || C.fastBusy) return;
+    C.fastBusy = true;
+    try {
+      try { const c = JSON.parse(localStorage.getItem(SHELF_KEY) || 'null'); if (c && Date.now() - c.at < 6 * 3600e3 && !C.chainDone && !C.loaded) { const l = listingsFromApi(c.rows); if (l.length) showFast(l); } } catch { /* no copy */ }
+      let rows = [], cursor = 0;
+      for (let page = 0; page < 5; page++) {
+        const j = await (await fetch(`${LISTINGS_API}?limit=100&cursor=${cursor}`, { signal: AbortSignal.timeout(7000) })).json();
+        if (!j?.ok || !Array.isArray(j.listings)) throw new Error('no shelf');
+        rows = rows.concat(j.listings);
+        if (!j.next) break;
+        cursor = Number(j.next);
+      }
+      if (!C.chainDone) showFast(listingsFromApi(rows));
+    } catch { /* the chain read shows the shelf */ }
+    finally { C.fastBusy = false; }
+  }
+  const shelfSig = (list) => list.map((x) => `${x.id}:${x.listing.priceTac}:${x.listing.priceEth}`).sort().join();
   async function readShelf() {
+    fastShelf();
     if (!SHOP) { C.loaded = true; render(); return; }
     const gen = ++shelfGen;                               // one shelf at a time: a read that started earlier and ends later is dropped
     try {
@@ -177,11 +206,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (gen !== shelfGen) return;
       // listings this page just posted stay shown until a node has them
       const local = C.list.filter((x) => x.local && !good.some((y) => y.id === x.id) && x.listing.expiry >= BigInt(Math.floor(Date.now() / 1000)));
-      C.list = [...good, ...local];
+      const next = [...good, ...local], same = C.loaded && shelfSig(C.list) === shelfSig(next);
+      C.list = next; C.chainDone = true; C.sameShelf = same;
       C.loaded = true; C.failed = false;
+      try { localStorage.setItem(SHELF_KEY, JSON.stringify({ at: Date.now(), rows: listingRows(good) })); } catch { /* no room */ }
       if (C.pick && !C.list.some((x) => x.id === C.pick) && !C.busy) { C.pick = null; C.noteAt = 'shelf'; C.note = 'That card just sold or was taken off sale.'; C.bad = true; }
     } catch { if (gen !== shelfGen) return; C.failed = !C.loaded; }
-    render(); renderMine();
+    if (C.sameShelf) { C.sameShelf = false; renderMine(); } else { render(); renderMine(); }
     chainCheck();
     for (const x of C.list) wantArt(x.listing.collection, x.listing.tokenId);
     readHybrids(C.list.filter((x) => kindOf(x.listing.collection, x.listing.tokenId) === 'zorgz').map((x) => x.listing.tokenId));
@@ -245,7 +276,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const image = addr ? vanityArtUrl(addr) : '';
       if (!image) throw new Error('no address');
       const bits = leadingZeroBits(addr), zeros = addr.slice(2).match(/^0*/)[0].length;
-      art.set(k, { image, name: `${addr.slice(0, 8)}…${addr.slice(-6)}`, address: addr,
+      art.set(k, { image, name: `${zeros} zeros · …${addr.slice(-6)}`, address: addr,
         description: `The right to deploy any contract to ${addr}, on Ethereum, through the vanity market. Burn this token with its init code and the contract lands at exactly this address.`,
         attributes: [{ trait_type: 'Zero bits', value: bits }, { trait_type: 'Leading zeros', value: zeros }, { trait_type: 'Nonce', value: Number(nonce) }] });
     } catch { art.set(k, null); }
@@ -262,7 +293,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return undefined;
   }
   function pumpArt() {
-    while (artBusy < 6 && artQueue.length) {
+    while (artBusy < 10 && artQueue.length) {
       const { collection, id, k } = artQueue.shift(); artBusy++;
       metaFromApi(collection, id).then((m) => m ?? call(collection, tokenURIData(id)).then((r) => parseTokenUri(decodeString(r)), () => undefined)).then((m) => {
         // a read that failed is forgotten (a zOrg keeps its drawn picture), so the next drawing asks again; a card with no art is kept as none
@@ -306,7 +337,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const chipThumb = (kind) => {
     const c = CHIP_CARD[kind];
     if (!c) return '';
-    wantArt(c[0], c[1]);
+    setTimeout(() => wantArt(c[0], c[1]), 2500);        // after the cards: a 22 px circle must not take a slot from a card's picture
     return `<span class="kcthumb">${artTag(c[0], c[1])}</span>`;
   };
 
@@ -325,14 +356,14 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         <p class="note">The shop opens once its contract has had an outside review. Your own cards are below already.</p>`;
       return;
     }
-    if (!C.loaded) { cardsEl.innerHTML = `<h2>${titleText()}</h2><p class="empty">${C.failed ? 'The shelf could not be read. <button class="linkbtn" type="button" id="cagain">Try again</button>' : 'Reading the shelf…'}</p>`; return; }
+    if (!C.loaded) { cardsEl.innerHTML = `<h2>${titleText()}</h2><p class="empty">${C.failed ? 'The shelf could not be read. <button class="linkbtn" type="button" id="cagain">Try again</button>' : ''}</p>${C.failed ? '' : `<ul class="cards sk" aria-busy="true" aria-label="Reading the shelf">${'<li class="card"><div class="art wait"></div><div class="cname"><b>&nbsp;</b><small>&nbsp;</small></div><div class="cbuy"><span class="btn ghost">&nbsp;</span></div></li>'.repeat(8)}</ul>`}`; return; }
     const ethPerTac = tacUsd() && ethUsd() ? tacUsd() / ethUsd() : null;
     const byPrice = sortCards(C.list, { ethPerTac });
     // rarest first: by rank as a share of its group (Zombis, Zorgified and zOrgz are ranked apart), the cheaper first among equals
     const sorted = C.sort === 'rare' ? [...byPrice].sort((a, b) => { const x = rankOf(a.listing.collection, a.listing.tokenId), y = rankOf(b.listing.collection, b.listing.tokenId); return rarityShare(x?.r, x?.n) - rarityShare(y?.r, y?.n); }) : byPrice;
     const list = filterCards(sorted, C.kind);
     const counts = Object.fromEntries(KINDS.map(([k]) => [k, filterCards(C.list, k).length]));
-    const chips = KINDS.filter(([k]) => !CHIP_GATE[k] || isOpen(CHIP_GATE[k])).map(([k, label]) => `<button class="kc" type="button" data-kind="${k}" aria-pressed="${C.kind === k}">${chipThumb(k)}${esc(label)} <small>${counts[k]}</small></button>`).join('');
+    const chips = KINDS.filter(([k]) => !CHIP_GATE[k] || isOpen(CHIP_GATE[k])).map(([k, label]) => `<button class="kc" type="button" data-kind="${k}"${counts[k] === 0 && k !== 'all' && C.kind !== k ? ' data-zero="1"' : ''} aria-pressed="${C.kind === k}">${chipThumb(k)}${esc(label)} <small>${counts[k]}</small></button>`).join('');
     const done = C.done ? `<div class="bought" id="bought" tabindex="-1"><p>${C.done.pending
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
@@ -1051,6 +1082,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function renderMine(force = false) {
     if (C.tab !== 'cards') return;
+    mineEl.hidden = !(C.loaded || C.failed);
     // a refresh never redraws the sell form under someone typing in it (the field would lose its focus and caret)
     if (!force && C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
     if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>${HOWTO}`; return; }
@@ -1092,7 +1124,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // what the seller is told while typing: a price that cannot be read says so, otherwise where the money goes
   function sumText(tac, eth, bad, both = false) {
     if (bad) return 'A price is a positive amount with at most eight decimals (write 1000, or 1,000.00, for a thousand).';
-    if (!tac && !eth) return 'Name a price.';
+    if (!tac && !eth) return 'Enter a price in TAC or ETH.';
     return `Paid to this wallet when it sells; the shop keeps 1%. The card stays in your wallet until then.${both ? ' With both prices, a buyer pays whichever suits them, so keep the two close in value.' : ''}`;
   }
   function sellForm() {
@@ -1113,7 +1145,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${fields}
       <div class="sellrecv" id="sellrecv" aria-live="polite">${recvHtml(tac, eth)}</div>
       ${who ? `<p class="hint">${who}</p>` : ''}
-      <button class="linkbtn" type="button" id="sellmore">${both ? 'One price only' : 'Advanced: price in both TAC and ETH'}</button>
+      <button class="linkbtn" type="button" id="sellmore">${both ? 'One price only' : 'Price in both TAC and ETH'}</button>
       <label class="to"><span>On the shelf for</span><span class="sel"><select name="days">${LASTS.map(([d, t]) => `<option value="${d}" ${Number(F.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
       <p class="hint" id="sellsum">${sumText(tac, eth, bad, both)}</p>
       <p class="hint">The first listing from a collection also lets the shop move that collection's cards when one of yours sells (one approval, for the whole collection; your wallet can withdraw it).</p>
@@ -1152,7 +1184,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const lt = l?.listing.priceTac > 0n, le = l?.listing.priceEth > 0n;
     C.form = { tac: lt ? amountText(l.listing.priceTac, 8).replace(/,/g, '') : '', eth: le ? amountText(l.listing.priceEth, 8).replace(/,/g, '') : '', days: C.form.days || DEFAULT_DAYS, both: lt && le, cur: le && !lt ? 'eth' : 'tac' };
     renderMine();
-    setTimeout(() => { const f = $('#sellform'); f?.scrollIntoView?.({ block: 'nearest' }); f?.querySelector('input')?.focus?.({ preventScroll: true }); }, 0);
+    setTimeout(() => { const f = $('#sellform'); f?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); f?.querySelector('input')?.focus?.({ preventScroll: true }); }, 0);
   }
   mineEl.addEventListener('input', (e) => {
     const f = e.target.closest('#sellform'); if (!f || e.target.name === 'cur') return;

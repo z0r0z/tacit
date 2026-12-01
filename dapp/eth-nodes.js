@@ -47,7 +47,10 @@ const LIMITS = {
   'rpc.mevblocker.io': { logs: 45000, batch: 25, last: true },
   'mainnet.rpc.buidlguidl.com': { logs: 10000, last: true },
   // a full node that keeps receipts and bodies from block 25,998,000 (own-nodes/reth.toml): wide logs, batches up to the gateway's 20; it answers an older log range with an error, an older transaction with null
-  'tacit-node-gw.onrender.com/eth': { logs: 45000, since: 25_998_000, batch: 20 },
+  // logs: 15000, not the node's 45000: the gateway's cost for one eth_getLogs grows faster than the span (idle, 64 blocks 0.3 s, 5,000 0.5 s, 15,000 0.9 s, 45,000 3.5 s), and the log walk
+  // asks for one chunk at a time, so 45,000-block chunks held the gateway several seconds each and a shield's first read of the pool's wraps took 15-180 s in a fresh browser (2026-12-01:
+  // 56 getLogs, median 7 s, max 15 s; the same read with 15,000-block chunks: 4.6 s).
+  'tacit-node-gw.onrender.com/eth': { logs: 15000, since: 25_998_000, batch: 20 },
   'eth-mainnet.nodereal.io': { logs: 49999, shared: true },
   'rpc.flashbots.net': { logs: 0 },
   'robinhood-rpc.publicnode.com': { logs: 0, state: true },
