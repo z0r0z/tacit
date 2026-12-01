@@ -303,6 +303,7 @@ const REVERTS = {
   '29b3c833': 'The pool moved while it was being proved. Press again for a fresh quote.',
   '2763eb74': 'The note did not match its proof. Try again.',
   'a6226dc5': 'That proof was built for a different deployment.',
+  '7d7f9f79': 'The loan names a controller that is not a deployed contract, so it cannot go through. Reload the page and try again.',
   '3c8046cf': 'Another entry for this deposit is already waiting in the chain’s queue. Try again once it has been taken.',
   'ecdd1c29': 'It is too late to post this one. Take the deposit back instead.',
   '6fed7d85': 'It is not old enough to take back yet.',
