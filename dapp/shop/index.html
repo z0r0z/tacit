@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=a154f677">
+<link rel="modulepreload" href="/shop/app.js?cb=4e2ba38c">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -40,7 +40,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=aeb994e1">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=3ec594a9">
 <link rel="modulepreload" href="/shop/cards.js?cb=6303e437">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=52a679ff">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -408,6 +408,17 @@ html.cm-open { overflow: hidden; }
 .floorline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 10px; font-size: 13px; }
 .floorline b { font-weight: 500; } .floorline span { color: var(--mute); font-size: 12px; } .floorline .tk { width: 16px; height: 16px; vertical-align: -3px; }
 .floorline .usd { font-style: normal; color: var(--mute); font-size: 12px; }
+.cm-offers li { grid-template-columns: 1fr auto; align-items: center; }
+.cm-offers li .of-w { grid-column: 1; } .cm-offers li .btn, .cm-offers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; width: auto; min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.cm-offers li .linkbtn { padding: 0; min-height: 0; }
+.cm-offers > .btn { margin: 10px 0 0; }
+.offerform { margin: 12px 0 0; }
+.cnote.ok { color: var(--ok); }
+.yoffers { margin: 14px 0 0; } .yoffers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.yoffers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.yoffers li { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.yoffers li .of-w { grid-column: 1; } .yoffers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; }
+.floorline .linkbtn { font-size: 12.5px; margin-left: auto; }
 .cm-hist { margin: 20px 0 0; }
 .cm-hist h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
 .cm-hist ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 190px; overflow-y: auto; }
@@ -808,7 +819,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=a154f677"></script>
+<script type="module" src="/shop/app.js?cb=4e2ba38c"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">

@@ -9,7 +9,7 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
 
 import { makePrivateBuy } from '/shop/cards-private.js?cb=52a679ff';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, nextIdData, getBidsData, decodeBids, offersFor, floorBest } from '/shop/offers.js?cb=8fa48351';
+import { FLOOR, WETH, priceAt, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=8fa48351';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -21,7 +21,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
   const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
@@ -146,16 +146,26 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     } catch { C.bidsAt = 0; /* no offers are shown until a read works */ }
   }
   const nowSec = () => Math.floor(Date.now() / 1000);
+  const priceAtNow = (b) => priceAt(b, nowSec());
   const sellsHere = (c) => !!collectionOf(c);
   const offersOfCard = (collection, id) => (C.bids ? offersFor(C.bids, { collection, tokenId: id, now: nowSec(), tac: TAC, sells: sellsHere }) : []);
   const offerAmt = (o) => `${amt(o.pays, o.eth)}${(() => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return u ? ` <em class="usd">${esc(u)}</em>` : ''; })()}`;
   const offerWhat = (o) => `${o.anyId ? 'for any card of the collection' : 'for this card'}${o.climbs ? `, climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}` : ''} · ${esc(untilText(BigInt(o.expiry)))}`;
-  // a card's page: the offers it can take (its own, and the collection's floor bids), best first
-  function offersHtml(collection, id) {
-    const list = offersOfCard(collection, id);
+  // a card's page: the offers it can take (its own, and the collection's floor bids), best first. The holder of the card gets Accept on each; a bid of this wallet gets Cancel.
+  function offersHtml(collection, id, holds = false, listingId = null) {
+    const list = offersOfCard(collection, id), off = !!C.busy;
     if (C.bids === null) return '';
-    if (!list.length) return '';
-    return `<div class="cm-offers"><h4>Offers</h4><ul>${list.slice(0, 6).map((o) => `<li><span class="of-p">${offerAmt(o)}</span><span class="of-w">${offerWhat(o)}${sameAddress(o.bidder, W.account) ? ' · yours' : ''}</span></li>`).join('')}</ul></div>`;
+    const note = C.offerNote ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : '';
+    const head = `<h4>Offers</h4>${note}`;
+    const make = !holds && listingId ? (C.offer?.where === 'modal' && C.offer.cardId === listingId ? offerForm() : `<button class="btn ghost" type="button" data-offer-card="${esc(listingId)}" ${off ? 'disabled' : ''}>Make an offer</button>`) : '';
+    if (!list.length && !make && !note) return '';
+    const rows = list.slice(0, 6).map((o) => {
+      const mineBid = sameAddress(o.bidder, W.account), sym = o.eth ? 'ETH' : 'TAC';
+      const act = mineBid ? `<button class="linkbtn" type="button" data-cancelbid="${o.id}" ${off ? 'disabled' : ''}>Cancel my offer</button>`
+        : holds ? `<button class="btn" type="button" data-accept="${o.id}" data-ac="${esc(collection)}" data-at="${esc(String(id))}" ${off ? 'disabled' : ''}>Accept ${esc(full(o.pays))} ${sym}</button>` : '';
+      return `<li><span class="of-p">${offerAmt(o)}</span><span class="of-w">${offerWhat(o)}${mineBid ? ' · yours' : ''}</span>${act}</li>`;
+    }).join('');
+    return `<div class="cm-offers">${head}${list.length ? `<ul>${rows}</ul>` : '<p class="cm-meta">No offers yet.</p>'}${make}${C.noteAt === 'offer' && !(C.offer?.where === 'modal') ? NOTE : ''}</div>`;
   }
   // a tile says so when a bid names its card (a collection's floor bid is on the shelf's top line instead)
   const offerPill = (collection, id) => { const o = offersOfCard(collection, id).find((x) => !x.anyId); return o ? `<small class="offerpill" title="Someone has offered this for it">Offer ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}</small>` : ''; };
@@ -167,7 +177,189 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!col) return '';
     const f = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere })[lcAddr(col.address)];
     const o = f && (f.tac || f.eth);
-    return o ? `<p class="floorline"><b>Best offer for any ${esc(col.name)} card</b> ${offerAmt(o)}<span>${o.climbs ? `climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}, ` : ''}${esc(untilText(BigInt(o.expiry)))}</span></p>` : '';
+    const btn = isOpen(col.address) && SHOP ? ` <button class="linkbtn" type="button" data-offer-floor="${esc(col.address)}" ${C.busy ? 'disabled' : ''}>Make an offer for any ${esc(col.name)} card</button>` : '';
+    const line = o ? `<p class="floorline"><b>Best offer for any ${esc(col.name)} card</b> ${offerAmt(o)}<span>${o.climbs ? `climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}, ` : ''}${esc(untilText(BigInt(o.expiry)))}</span>${btn}</p>` : (btn ? `<p class="floorline"><span>No offers yet for any ${esc(col.name)} card.</span>${btn}</p>` : '');
+    return line + (C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : '') + (C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : '');
+  }
+  // ── making, cancelling and accepting offers (zSwap's Floorboard) ──
+  const colOf = (c) => collectionOf(c)?.name || 'the collection';
+  const askingOf = (collection, tokenId) => C.list.find((y) => sameAddress(y.listing.collection, collection) && y.listing.tokenId === BigInt(tokenId))?.listing || null;
+  const offerSym = () => (C.offer.cur === 'eth' ? 'ETH' : 'TAC');
+  function offerHintText() {
+    const O = C.offer, eth = O.cur === 'eth', sp = parsePrice(O.price), ep = O.up ? parsePrice(O.climb) : sp;
+    if (!sp) return 'Name the price you would pay.';
+    if (O.up && !ep) return 'Name the most it may climb to.';
+    const lock = ep >= sp ? ep : sp, u = usdOf(lock, eth ? ethUsd() : tacUsd());
+    return `This locks ${esc(full(lock))} ${offerSym()}${u ? ` (about ${esc(u)})` : ''} in zSwap's Floorboard until a holder takes it, it runs out, or you cancel it; what is not used comes back.${O.up ? ` It starts at ${esc(full(sp))} and climbs to ${esc(full(ep))} by the end.` : ''}`;
+  }
+  function openOffer(where, listingId = null, collection = null) {
+    const x = listingId ? C.list.find((y) => y.id === listingId) : null;
+    C.offer = { where, cardId: listingId, collection: x ? x.listing.collection : collection, tokenId: x ? String(x.listing.tokenId) : null, cardToken: x ? String(x.listing.tokenId) : null, cur: 'tac', price: '', climb: '', up: false, days: DEFAULT_OFFER_DAYS };
+    C.noteAt = 'offer'; C.note = ''; C.offerNote = '';
+    renderOfferUi(); setTimeout(() => $('#offerform input[name="oprice"]')?.focus?.({ preventScroll: false }), 0);
+  }
+  const renderOfferUi = () => { render(true); renderMine(true); if (C.view) renderModal(true); };
+  function offerForm() {
+    const O = C.offer, eth = O.cur === 'eth', sym = offerSym(), ask = O.cardToken !== null ? askingOf(O.collection, O.cardToken) : null, price = ask ? (eth ? ask.priceEth : ask.priceTac) : 0n;
+    const target = O.cardToken !== null ? `<div class="cur" role="radiogroup" aria-label="What the offer is for">${[['card', 'This card'], ['floor', `Any ${esc(colOf(O.collection))} card`]].map(([v, t]) => `<label class="curopt"><input type="radio" name="otarget" value="${v}" ${(O.tokenId === null ? 'floor' : 'card') === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>` : '';
+    const asking = price > 0n && O.tokenId !== null ? `<p class="hint">Listed at <b>${esc(full(price))} ${sym}</b>. An offer below it goes to its holder, who can take it or not.</p><div class="kcs guidefill" role="group" aria-label="An offer below the price">${[90, 80, 70].map((p) => `<button class="kc" type="button" data-ofill="${p}">${p}% · ${esc(full(((price * BigInt(p)) / 100n) - (((price * BigInt(p)) / 100n) % 10n ** 10n)))}</button>`).join('')}</div>` : '';
+    return `<form class="sellform offerform" id="offerform" novalidate>
+      <h3>${O.tokenId === null ? `Offer for any ${esc(colOf(O.collection))} card` : 'Make an offer'}</h3>
+      ${target}
+      <p class="sf-label">Pay with</p>
+      <div class="cur" role="radiogroup" aria-label="Pay with">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="ocur" value="${c}" ${O.cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>
+      <label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oprice" inputmode="decimal" autocomplete="off" placeholder="${O.up ? 'starting price' : 'your price'}" aria-label="Your price" value="${esc(O.price)}"><span class="sfx">${sym}</span></label>
+      ${asking}
+      ${O.up ? `<label class="pricein"><span class="pfx">${eth ? ETH_MARK : TAC_MARK}</span><input name="oup" inputmode="decimal" autocomplete="off" placeholder="climbs to at most" aria-label="The most it climbs to" value="${esc(O.climb)}"><span class="sfx">${sym}</span></label>` : ''}
+      <button class="linkbtn" type="button" id="oclimb">${O.up ? 'A flat offer instead' : 'Let it climb to a higher price over time'}</button>
+      <label class="to"><span>The offer stands for</span><span class="sel"><select name="odays">${OFFER_LASTS.map(([d, t]) => `<option value="${d}" ${Number(O.days) === d ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></span></label>
+      <p class="hint" id="ohint">${offerHintText()}</p>
+      <button class="btn" type="submit" id="ogo" ${C.busy ? 'disabled' : ''}>Make the offer</button>
+      <button class="linkbtn" type="button" id="ocancel">Not now</button>
+      ${C.noteAt === 'offer' ? NOTE : ''}
+    </form>`;
+  }
+  // one confirmation where the wallet sends calls together, one after another otherwise: the calls are { to, data, value, what }
+  async function sendAll(calls, who) {
+    let hash = null;
+    if (calls.length > 1 && await conn.wallet.canBatch().catch(() => false)) {
+      say(`Confirm in your wallet: one confirmation to ${calls.map((c) => c.what).join(', then ')}.`);
+      try { hash = await conn.wallet.sendCalls(calls.map(({ to, data }) => ({ to, data })), { from: who, sent: () => say('Sent. Waiting for it to be confirmed.') }); }
+      catch (e) { if (!e?.noBatch) throw e; hash = null; }
+    }
+    if (!hash) {
+      for (const [i, c] of calls.entries()) {
+        say(`Confirm in your wallet${calls.length > 1 ? ` (${i + 1} of ${calls.length})` : ''}: ${c.what}.`);
+        hash = await conn.wallet.sendTx({ to: c.to, data: c.data, value: c.value || 0n, from: who });
+        say('Sent. Waiting for it to be confirmed.');
+        const r = await conn.wallet.receipt(hash);
+        if (r.status !== '0x1') throw Object.assign(new Error(`That did not go through, and nothing was taken.${txLink(hash)}`), { shown: true });
+      }
+    }
+    return hash;
+  }
+  async function makeOffer() {
+    const O = C.offer;
+    if (!O || C.busy) return;
+    C.noteAt = 'offer';
+    if (!W.account) { await connectHere(); return; }
+    const eth = O.cur === 'eth', sp = parsePrice(O.price), ep = O.up ? parsePrice(O.climb) : sp;
+    if (!sp || (O.up && !ep)) { say('Name your price.', true); return; }
+    const t = offerTerms({ collection: O.collection, tokenId: O.tokenId, eth, tac: TAC, startPrice: sp, endPrice: ep, seconds: Number(O.days) * 86400 });
+    if (t.error) { say(esc(t.error), true); return; }
+    C.busy = 'offer'; renderOfferUi(); say('Checking your balance.');
+    let hash = null;
+    try {
+      const who = W.account, sym = eth ? 'ETH' : 'TAC', calls = [];
+      if (eth) {
+        const bal = BigInt(await rpc('eth_getBalance', [who, 'latest']));
+        if (bal <= t.escrow) { say(`You hold ${esc(full(bal))} ETH. The offer locks ${esc(full(t.escrow))} ETH, and the network fee comes on top.`, true); return; }
+      } else {
+        const bal = decodeWord(await call(TAC, balanceOfData(who)));
+        if (bal === null || bal < t.escrow) { say(`You hold ${bal === null ? 'no readable' : esc(full(bal))} TAC. The offer locks ${esc(full(t.escrow))} TAC. <a href="/?from=ETH&amp;to=TAC">Buy TAC</a>`, true); return; }
+        if ((decodeWord(await call(TAC, allowanceData(who, FLOOR))) ?? 0n) < t.escrow) calls.push({ to: TAC, data: approveData(FLOOR, t.escrow), what: `let the board hold the ${esc(full(t.escrow))} TAC the offer locks` });
+      }
+      calls.push({ to: FLOOR, data: bidData(t.terms), value: eth ? t.escrow : 0n, what: 'make the offer' });
+      if (calls.length === 1) {                                 // the offer, as a read, when no approval has to come first
+        say('Checking the offer before it is sent.');
+        try { await rpc('eth_call', [{ from: who, to: FLOOR, data: calls[0].data, ...(eth ? { value: hex(t.escrow) } : {}) }, 'latest']); }
+        catch (e) { if (!e?.revert) throw new Error('Could not reach the network to check this. Nothing was sent.'); say('The board would refuse this offer. Nothing was sent.', true); return; }
+      }
+      hash = await sendAll(calls, who);
+      C.offerNote = `Offer made: ${esc(full(t.escrow))} ${sym} is locked until a holder takes it, it runs out, or you cancel it.${txLink(hash)}`;
+      C.offer = null; C.noteAt = null; say('');
+      await readBids(true);
+    } catch (e) {
+      if (e?.shown) say(e.message, true);
+      else if (hash) say(`Sent, not confirmed yet.${txLink(hash)} Check it there before offering again.`, true);
+      else say(esc(e?.message || 'It did not go through.'), true);
+    } finally { C.busy = null; renderOfferUi(); }
+  }
+  async function cancelOffer(id) {
+    const b = (C.bids || []).find((x) => String(x.id) === String(id));
+    if (!b || C.busy) return;
+    if (!W.account) { await connectHere(); return; }
+    C.noteAt = 'offer'; C.busy = 'offer'; renderOfferUi();
+    let hash = null;
+    try {
+      say('Confirm in your wallet. Cancelling gives back everything the offer still locks.');
+      hash = await sendAll([{ to: FLOOR, data: cancelBidData(b.id, String(b.quote).toLowerCase() === WETH.toLowerCase()), what: 'cancel the offer' }], W.account);
+      C.offerNote = `Offer cancelled: what it locked is back in your wallet.${txLink(hash)}`; say('');
+      await readBids(true);
+    } catch (e) {
+      if (e?.shown) say(e.message, true); else if (hash) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
+    } finally { C.busy = null; renderOfferUi(); }
+  }
+  async function acceptOffer(bidId, collection, tokenId) {
+    const o = offersOfCard(collection, tokenId).find((x) => String(x.id) === String(bidId));
+    if (C.busy) return;
+    C.noteAt = 'offer';
+    if (!o) { say('That offer has ended.', true); return; }
+    if (!W.account) { await connectHere(); return; }
+    C.busy = 'offer'; renderOfferUi(); say('Checking the card and the offer.');
+    let hash = null;
+    try {
+      const who = W.account, id = BigInt(tokenId), calls = [];
+      if (!sameAddress(decodeAddress(await call(collection, ownerOfData(id))), who)) { say('This card is no longer in this wallet.', true); return; }
+      const approved = decodeBool(await call(collection, isApprovedForAllData(who, FLOOR)));
+      if (approved !== true) calls.push({ to: collection, data: setApprovalForAllData(FLOOR), what: `let the board take your ${esc(colOf(collection))} card when you accept (once for the collection)` });
+      const hit = { to: FLOOR, data: hitNftData(o.id, [id], o.pays, o.eth), what: `accept ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}` };
+      calls.push(hit);
+      if (calls.length === 1) {
+        say('Checking the offer before it is sent.');
+        try { await rpc('eth_call', [{ from: who, to: FLOOR, data: hit.data }, 'latest']); }
+        catch (e) { if (!e?.revert) throw new Error('Could not reach the network to check this. Nothing was sent.'); say('That offer cannot be taken now: it was taken, cancelled or has ended. Nothing was sent.', true); readBids(true); return; }
+      }
+      const mineListing = myListing({ collection, tokenId: id });
+      if (mineListing) calls.push({ to: SHOP, data: cancelData(mineListing.listing), what: 'take your listing of it off sale' });
+      hash = await sendAll(calls, who);
+      C.offerNote = `Sold to the offer: ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'} is in your wallet.${txLink(hash)}`; say('');
+      if (Array.isArray(C.mine)) C.mine = C.mine.filter((m) => !(sameAddress(m.collection, collection) && BigInt(m.tokenId) === id));
+      closeModal(false);
+      await readBids(true); readShelf();
+    } catch (e) {
+      if (e?.shown) say(e.message, true); else if (hash) say(`Sent, not confirmed yet.${txLink(hash)}`, true); else say(esc(e?.message || 'It did not go through.'), true);
+    } finally { C.busy = null; renderOfferUi(); }
+  }
+  // what is typed and chosen in the offer form is kept as it is (the hint follows without a redraw, so the keyboard stays where it is)
+  function onOfferInput(e) {
+    if (!C.offer || e.target.closest?.('#offerform') === null) return;
+    const n = e.target.name;
+    if (n === 'oprice') C.offer.price = e.target.value; else if (n === 'oup') C.offer.climb = e.target.value; else return;
+    const h = $('#ohint'); if (h) h.innerHTML = offerHintText();
+  }
+  function onOfferChange(e) {
+    if (!C.offer || e.target.closest?.('#offerform') === null) return;
+    const n = e.target.name;
+    if (n === 'ocur') { C.offer.cur = e.target.value === 'eth' ? 'eth' : 'tac'; renderOfferUi(); }
+    else if (n === 'otarget') { C.offer.tokenId = e.target.value === 'floor' ? null : C.offer.cardToken; renderOfferUi(); }
+    else if (n === 'odays') C.offer.days = Number(e.target.value) || DEFAULT_OFFER_DAYS;
+  }
+  // a press that is about offers: true when it was one
+  function onOfferClick(t) {
+    if (t.dataset.offerCard) { if (!C.busy) openOffer('modal', t.dataset.offerCard); return true; }
+    if (t.dataset.offerFloor) { if (!C.busy) openOffer('shelf', null, t.dataset.offerFloor); return true; }
+    if (t.dataset.accept) { acceptOffer(t.dataset.accept, t.dataset.ac, t.dataset.at); return true; }
+    if (t.dataset.cancelbid) { cancelOffer(t.dataset.cancelbid); return true; }
+    if (t.id === 'ocancel') { if (!C.busy) { C.offer = null; C.noteAt = null; renderOfferUi(); } return true; }
+    if (t.id === 'oclimb') { if (C.offer) { C.offer.up = !C.offer.up; renderOfferUi(); } return true; }
+    if (t.dataset.ofill) {
+      const O = C.offer, ask = O && O.cardToken !== null ? askingOf(O.collection, O.cardToken) : null, base = ask ? (O.cur === 'eth' ? ask.priceEth : ask.priceTac) : 0n;
+      if (base > 0n) { const v = (base * BigInt(Number(t.dataset.ofill) || 0)) / 100n; O.price = amountText(v - (v % 10n ** 10n), 8).replace(/,/g, ''); renderOfferUi(); }
+      return true;
+    }
+    return false;
+  }
+  // the offers this wallet has open, with Cancel: under Your cards
+  function yourOffersHtml() {
+    if (!W.account || !C.bids) return '';
+    const mine = mineOpen(C.bids, W.account, nowSec());
+    if (!mine.length && !C.offerNote) return '';
+    const rows = mine.map((b) => {
+      const eth = String(b.quote).toLowerCase() === WETH.toLowerCase(), sym = eth ? 'ETH' : 'TAC', pays = priceAtNow(b);
+      return `<li><span class="of-p">${amt(pays, eth)}</span><span class="of-w">${b.ids.length ? `for ${b.ids.length === 1 ? esc(cardName(b.token, b.ids[0])) : `${b.ids.length} named cards`}` : `for any ${esc(colOf(b.token))} card`}${b.endPrice > b.startPrice ? `, climbing to ${esc(full(b.endPrice))} ${sym}` : ''} · ${esc(untilText(BigInt(b.startTime + b.duration)))}</span><button class="linkbtn" type="button" data-cancelbid="${b.id}" ${C.busy ? 'disabled' : ''}>Cancel</button></li>`;
+    }).join('');
+    return `<div class="yoffers"><h4>Your offers</h4>${C.offerNote ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}<ul>${rows}</ul></div>`;
   }
   const lastLine = (collection, id) => { const x = C.last[keyOf(collection, id)]; return x ? `<p class="cm-meta cm-last">Last sold for ${amt(BigInt(x.price), !!x.eth)} · ${esc(agoText(x.at))}</p>` : ''; };
   const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p"><span class="cprice">${amt(BigInt(x.price), !!x.eth)}</span>${saleUsd(x)}</span></li>`;
@@ -412,6 +604,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function render(force = false) {
     if (!force && C.pick && !C.busy && $('#buyform')?.contains(document.activeElement)) return;
     if (!force && C.req.open && !C.req.busy && $('#reqform')?.contains(document.activeElement)) return;
+    if (!force && C.offer && !C.busy && $('#offerform')?.contains(document.activeElement)) return;
     if (!SHOP) {
       cardsEl.innerHTML = `<h2>${titleText()}</h2>
         <p class="empty">Buy and sell Project Zombi cards, Zorgified Zombis and zOrgz with TAC or ETH, one transaction for the buyer, the card straight from the seller's wallet.</p>
@@ -521,6 +714,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   cardsEl.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
+    if (onOfferClick(t)) return;
     if (t.id === 'cagain') { C.failed = false; render(); readShelf(); }
     else if (t.dataset.kind) { C.kind = t.dataset.kind; render(true); }
     else if (t.dataset.sort) { C.sort = t.dataset.sort; render(true); }
@@ -571,6 +765,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function renderModal(force = false) {
     if (!C.view || C.tab !== 'cards') { modalHtml = ''; if (modal.open) { setInert(false); modal.close(); } return; }
     if (!force && C.pick && !C.busy && $('#buyform')?.contains(document.activeElement)) return;
+    if (!force && C.offer && !C.busy && $('#offerform')?.contains(document.activeElement)) return;
     const x = C.view.id ? C.list.find((y) => y.id === C.view.id) : null;
     const m = C.view.k && Array.isArray(C.mine) ? C.mine.find((y) => keyOf(y.collection, y.tokenId) === C.view.k) : null;
     if (!x && !m) { C.view = null; C.pick = null; modalHtml = ''; if (modal.open) { setInert(false); modal.close(); } return; }
@@ -613,7 +808,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         <div class="cm-sale"><div class="cprices">${prices}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
           ${act}</div>
-        ${offersHtml(L.collection, L.tokenId)}
+        ${offersHtml(L.collection, L.tokenId, mine, x.id)}
         ${aboutHtml(L.collection, L.tokenId)}
         ${historyHtml(L.collection, L.tokenId)}
         ${linksHtml(L.collection, L.tokenId)}
@@ -626,7 +821,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
           ${kindOf(m.collection, m.tokenId) === 'vanity' ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
-        ${offersHtml(m.collection, m.tokenId)}
+        ${offersHtml(m.collection, m.tokenId, true)}
         ${aboutHtml(m.collection, m.tokenId)}
         ${historyHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}
@@ -660,6 +855,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   modal.addEventListener('click', (e) => {
     if (e.target === modal) { closeModal(); return; }
     const t = e.target.closest('button'); if (!t) return;
+    if (onOfferClick(t)) return;
     if (t.id === 'cmclose') closeModal();
     else if (t.dataset.pick) {
       if (!C.busy) { C.pick = t.dataset.pick; C.way = null; C.to = ''; C.noteAt = null; C.note = ''; render(true); setTimeout(() => $('#buyform h3')?.focus?.(), 0); compare(t.dataset.pick); }
@@ -672,6 +868,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     else if (t.dataset.chainclose !== undefined) { C.chain = null; render(true); }
   });
   modal.addEventListener('input', (e) => { if (e.target.id === 'cto') C.to = e.target.value.trim(); });
+  for (const el of [modal, cardsEl]) {
+    el.addEventListener('input', onOfferInput); el.addEventListener('change', onOfferChange);
+    el.addEventListener('submit', (e) => { if (e.target.id === 'offerform') { e.preventDefault(); e.stopImmediatePropagation(); makeOffer(); } }, true);
+  }
   // A new way to pay starts with an empty address (one typed for a public buy, tied on chain to this wallet, is never carried into a private one). The panel is
   // changed where it stands, so the keyboard stays on the choice.
   modal.addEventListener('change', (e) => {
@@ -1172,7 +1372,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>${HOWTO}`; return; }
     if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}${HOWTO}`; paintNote(); return; }
     if (C.mine === 'failed') { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>`; return; }
-    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds none of the cards sold here.${C.list.length ? ' The shelf above has some.' : ''}</p>${staleHtml()}${HOWTO}`; return; }
+    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds none of the cards sold here.${C.list.length ? ' The shelf above has some.' : ''}</p>${yourOffersHtml()}${staleHtml()}${HOWTO}`; return; }
     const tiles = C.mine.map((m) => {
       const k = keyOf(m.collection, m.tokenId), l = myListing(m), shut = !isOpen(m.collection), off = !!C.busy || !SHOP || shut;
       const status = shut ? 'Selling opens soon' : l ? `${l.listing.priceTac > 0n ? `${esc(full(l.listing.priceTac))} TAC` : ''}${l.listing.priceTac > 0n && l.listing.priceEth > 0n ? ' or ' : ''}${l.listing.priceEth > 0n ? `${esc(full(l.listing.priceEth))} ETH` : ''} · ${esc(untilText(l.listing.expiry))}` : 'Not listed';
@@ -1184,7 +1384,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }).join('');
     // what a listing ended with stays said under the cards once its form has closed
     const after = C.noteAt === 'sell' && !sellForm() ? NOTE : '';
-    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
+    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${yourOffersHtml()}${staleHtml()}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
     paintNote();
     if (C.view?.k) renderModal();
   }
@@ -1251,6 +1451,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   mineEl.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
+    if (onOfferClick(t)) return;
     if (t.id === 'mconnect') connectHere();
     else if (t.id === 'mscan') scanMine();
     else if (t.id === 'mstale') callStale();
