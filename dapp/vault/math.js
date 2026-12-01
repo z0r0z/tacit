@@ -117,6 +117,18 @@ export function minDebtHint({ debt, balance, minDebt, dp, sym }) {
   return `${head} You hold ${f(balance)} of the ${f(debt)} ${sym} you owe, so closing it takes ${f(ceilTo(debt - balance, dp))} more.${upTo > 0n ? ` Or repay up to ${f(upTo)} now.` : ''}`;
 }
 
+// The hint under Withdraw when the debt holds all of the vault's TAC (Max reads 0), said before anything is typed: why, what repaying with the wallet's synth would take out (the
+// contract's own figure for the debt that is left, rounded down), and what closing the vault still needs, since the borrow fee is in the debt and not in the wallet.
+export function lockedHint({ collateral, debt, balance, minDebt, pB, mint, mintText, dp, sym }) {
+  const f = (v) => fmtAmount(v, dp), t = (v) => fmtAmount(v, 2);
+  const head = `The ${f(debt)} ${sym} you owe holds all your TAC: the vault has to stay at ${mintText}.`;
+  const rep = repayLimit({ debt, balance, minDebt });
+  if (rep.all) return `${head} Repay all ${f(debt)} ${sym} to take out all ${t(collateral)} TAC.`;
+  const part = floorTo(rep.max, dp), free = part > 0n ? withdrawLimit({ collateral, debt: debt - part, pB, mint }) : 0n;
+  const close = `To close it you need ${f(ceilTo(debt - balance, dp))} more ${sym}; the debt includes the borrow fee.`;
+  return free > 0n ? `${head} Repay up to ${f(part)} ${sym} to take out ${t(free)} TAC now. ${close}` : `${head} You hold ${f(balance)} ${sym}. ${close}`;
+}
+
 // ── the health bar ──
 // A line from 100% to 500%: liquidation under `liq`, redemption up to twice it, safe beyond. Positions are fractions of the width.
 export const BAR = { lo: 10000, hi: 50000 };

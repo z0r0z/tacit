@@ -3,7 +3,7 @@
 // check the page makes, sending the price records an action needs with it (through the router, or as one bundle where the wallet takes one) or
 // recording them first. A host keeps the state object `S` with it, draws what the engine says, and gives it its wallet and its formatters: `ui`
 // shapes the few bits of a plan or a line that carry markup (an icon, a ratio's zone, the button that adds TAC), `hooks` is told what changed.
-import * as M from '/vault/math.js?cb=bddd4127';
+import * as M from '/vault/math.js?cb=57814eee';
 import { makeReader, staticCalls, parseStatic, dynamicCalls, parseDynamic, timestampCall, refusal, decString, SEL, wordAt, addrWord,
   encDeposit, encWithdraw, encBorrow, encRepay, encCancel, encApprove, encPermit, encMulticall } from '/vault/chain.js?cb=d6944a3e';
 import { RECORD_GAS, PER_TX, GAS_ROOM, encBatch, MULTICALL3 } from '/vault/feed.js?cb=bd584ab8';
@@ -213,11 +213,14 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
       P.cta = 'Withdrawing is paused'; P.hint = 'With a debt, withdrawing waits until prices are recorded.'; return P;
     }
     if (m.collateral === 0n) { P.cta = 'Nothing to withdraw'; return P; }
-    if (none) { P.cta = 'Enter an amount'; return P; }
+    // a 0 beside Max says nothing: when the debt holds every TAC the tab says so (and what frees it, and where the fee's worth of the synth is sold) without a number typed
+    const bal = d.synBal ?? 0n;
+    const held = m.debt > 0n && x.wmax === 0n ? M.lockedHint({ collateral: m.collateral, debt: m.debt, balance: bal, minDebt: x.s.minDebt, pB: d.pB, mint: x.s.mint, mintText: mint, dp: x.k.dp, sym }) + (bal < m.debt && ui.market ? ` ${ui.market(x.V.key, sym)}` : '') : '';
+    if (none) { P.cta = 'Enter an amount'; P.hint = held; return P; }
     P.cta = 'Withdraw TAC';
     if (amt > x.wmax) {
       P.err = true;
-      P.hint = m.debt === 0n ? `You have ${tac(m.collateral)} TAC in the vault.` : x.wmax > 0n ? `You can withdraw up to ${tac(x.wmax)} TAC and stay at ${mint}.` : `Every TAC here is needed to keep the vault at ${mint}. Repay some ${sym} first.`;
+      P.hint = m.debt === 0n ? `You have ${tac(m.collateral)} TAC in the vault.` : x.wmax > 0n ? `You can withdraw up to ${tac(x.wmax)} TAC and stay at ${mint}.` : held;
       return P;
     }
     P.ok = true; P.all = m.debt === 0n && amt >= m.collateral; P.amount = P.all ? M.MAX_UINT : amt;

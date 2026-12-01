@@ -444,6 +444,21 @@ try {
   await typed(u, String(Number(cast('from-wei', String(Wd))) + 1000));
   ok(/You can withdraw up to [\d,.]+ TAC and stay at 350%\./.test(await text(u, '#hint')) && await u.$eval('#go', (b) => b.disabled), 'asking for more says how much is allowed');
   await u.fill('#amt', '');
+  // the debt holds every TAC (TAC's price fell, so 100,000 TAC are worth $1,250 against 3,030 owed): Max reads 0, and the tab says why, what repaying takes out and what closing needs, before anything is typed
+  setPrice(P0 / 20n);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+  await tab(u, 'withdraw');
+  await untilText(u, '#bal', /Up to 0 · Max/);
+  const locked = await text(u, '#hint');
+  ok(/^The 3,030 TACD you owe holds all your TAC: the vault has to stay at 350%\. Repay up to 2,930 TACD to take out 72,000 TAC now\. To close it you need 30 more TACD; the debt includes the borrow fee\. /.test(locked) && !!(await u.$('#hint [data-to-pools]')) && !(await u.$eval('#hint', (h) => h.classList.contains('err'))), `with Max at 0 the tab says why before anything is typed, and what the wallet's TACD can take out (${locked.slice(0, 120)}…)`);
+  await typed(u, '1');
+  ok(await text(u, '#hint') === locked && await u.$eval('#hint', (h) => h.classList.contains('err')) && await u.$eval('#go', (b) => b.disabled), 'asking for some says the same, as the reason it cannot go');
+  await u.fill('#amt', '');
+  const snapId = await rpcA('evm_snapshot');
+  send('user', SYN.usd, 'approve(address,uint256)', USD, String(MAXU)); send('user', USD, 'repay(address,uint256)', ACC.user.a, String(2930n * E18));
+  ok(!reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18))) && reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18 + 1n))), 'and it is true: after repaying the 2,930 it names the vault takes 72,000 TAC out and refuses one wei more');
+  await rpcA('evm_revert', [snapId]); setPrice(P0);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
 
   // ── paused with a position open: repaying and depositing go on, borrowing and withdrawing wait ──
   send('deployer', ORACLE, 'setBroken(bool)', 'true');
