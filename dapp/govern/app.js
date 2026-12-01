@@ -5,7 +5,7 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
-import { openBtcWallet } from '/trade/btc-session.js?cb=6e826cee';
+import { openBtcWallet } from '/trade/btc-session.js?cb=66ae6e31';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -21,7 +21,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 //   Tacit chain: the same Tacit wallet also holds TAC on the Tacit chain; chain.js (loaded only for that) proves, with the chain's own spend proof that
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=9a3724a4';
+const TACIT_URL = '/tacit.js?cb=bf521c59';
 const CHAIN_URL = '/govern/chain.js?cb=79012807';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
@@ -671,7 +671,9 @@ async function castVotes() {
       } else {
         const tier = S.tier ?? src.btc.opts[src.btc.opts.length - 1];
         step('btc', `Proving at least ${fmtTac(tier)} TAC…`);
-        const j = await gov(async (g) => { await g.readTacBalance(); return g.votePrivate(p.id, c, tier); });
+        // a long history takes the API more than one request to verify (it keeps what it read): say so while the wallet asks again
+        const reading = (asks) => step('btc', `Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one takes a few minutes the first time…`);
+        const j = await gov(async (g) => { await g.readTacBalance(); return g.votePrivate(p.id, c, tier, { onWait: reading }); });
         step('btc', `Voted at ${fmtTac(j.weight || tier)} TAC${j.revote ? ' (changed)' : ''}.`, { ok: true });
       }
     } catch (e) {
@@ -701,7 +703,8 @@ async function openProposal(from) {
       j = await getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...c, kind: 'public', eth_sig: sig }) });
     } else {
       say(`Proving you hold ${PROPOSE_FLOOR_TAC} TAC…`);
-      j = await gov(async (g) => { await g.readTacBalance(); return g.createProposal({ ...c, snapshot_height: 0 }); });
+      const reading = (asks) => say(`Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one takes a few minutes the first time…`);
+      j = await gov(async (g) => { await g.readTacBalance(); return g.createProposal({ ...c, snapshot_height: 0 }, { onWait: reading }); });
     }
     S.busy = false; S.draft = null; S.list = null; location.hash = j.id;
   } catch (e) {

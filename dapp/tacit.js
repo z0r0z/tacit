@@ -34660,6 +34660,32 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
   });
   return bytesToHex(bytes);
 }
+// Post a weight proof (a Bitcoin vote, or opening a proposal). The API verifies the history of each note the proof cites, hop
+// by hop, and a long history takes it more than one request: it answers 503 { preparing, retry_after } and keeps what it
+// verified, so the same proof asked again gets further. Ask until it answers, for at most GOV_HISTORY_WAIT_MS, telling the
+// caller each time (onWait(asks)). One request is given GOV_POST_TIMEOUT_MS, so a server that never answers is an error
+// the holder sees, not a button that says "Voting…" for good.
+const GOV_HISTORY_WAIT_MS = 20 * 60e3, GOV_POST_TIMEOUT_MS = 60e3;   // a few hundred hops at about a second each is several minutes
+async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const until = now() + GOV_HISTORY_WAIT_MS;
+  for (let asks = 1; ; asks++) {
+    let r;
+    try {
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error(`${what} got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds. Nothing was recorded; try again shortly.`);
+      throw e;
+    }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 503 && j.preparing && now() < until) {
+      if (onWait) { try { onWait(asks); } catch { } }
+      await sleep(Math.min(30, Math.max(1, Number(j.retry_after) || 2)) * 1000);
+      continue;
+    }
+    if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
+    return j;
+  }
+}
 const _GOV_EVM_DOMAIN = new TextEncoder().encode('tacit-governance-evm-weight-v1');
 function _govBuildEvmWeightEnvelope({ notes, tier, scopeId }) {
   if (!Array.isArray(notes) || !notes.length) throw new Error('no cTAC notes to vote with');
@@ -34740,7 +34766,7 @@ function governanceApi() {
       return (await r.json()).proposal;
     },
 
-    async createProposal(content) {
+    async createProposal(content, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to propose');
       const proposer = bytesToHex(wallet.pub);
       const tip = await getTip().catch(() => 0);
@@ -34752,29 +34778,17 @@ function governanceApi() {
         tier: GOV_TIERS[2],
         expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q('/governance/proposals'), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...c, propose_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `create failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait });
     },
 
-    async votePrivate(id, choice, tier) {
+    async votePrivate(id, choice, tier, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to vote');
       const tip = await getTip().catch(() => 0);
       const envHex = _govBuildWeightEnvelope({
         scopeId: _govVoteScopeId(id, choice), sigDomain: _GOV_VOTE_DOMAIN,
         tier, expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q(`/governance/proposal/${id}/vote`), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'private', choice, weight_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `vote failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait });
     },
 
     async votePublic(id, choice, choiceLabel) {
@@ -62730,6 +62744,7 @@ export {
   deriveWatchtowerBidWalletKey, watchtowerBidWalletIndexOf, nextWatchtowerBidWalletIndex, sweepWatchtowerBidWallet, recoverWatchtowerBidWallets,
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
+  _govPostWeightProof as _testGovPostWeightProof,
   _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,

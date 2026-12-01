@@ -97,6 +97,7 @@ export function buildGovernance(deps) {
     secp, PEDERSEN_H, PEDERSEN_ZERO,
     verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
     commitmentForUtxo, verifyTacAncestry, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
+    ancestryOutOfTime = () => false,     // whether a walk's verdict is "stopped at its deadline" (tac-ancestry.js)
     ethCall, ethGetStorageAt, keccak256,
     ethCallAt, ethBlockNumber,          // snapshot reads (optional; public/cTAC snapshot voting needs them)
     ethRpc,                             // generic Ethereum JSON-RPC read, for checking an execution tx
@@ -110,6 +111,8 @@ export function buildGovernance(deps) {
   const GOV_PRED_GE = 0x00;            // matches CER_ELIGIBILITY_PRED_GE
   const TAC = GOV_TAC_BASE;            // 1 TAC @ 8 decimals (base units)
   const GOV_PROPOSE_MIN_DEFAULT = 100n * TAC;   // anti-spam floor to open a proposal
+  // How long one request spends on the histories of the notes a weight proof cites, and when the holder's page should ask again.
+  const ANCESTRY_BUDGET_MS = 20_000, ANCESTRY_RETRY_S = 2;
   const GOV_EVM_DOMAIN = enc('tacit-governance-evm-weight-v1');
   const GOV_MAX_EVM_NOTES = 8;
   // Contract selectors (computed, not hardcoded, to avoid typos).
@@ -233,12 +236,19 @@ export function buildGovernance(deps) {
     // note split into several), so this turns what would be redundant re-walks of the same shared hops
     // into memo hits.
     const ancestryMemo = new Map();
+    // One time budget for the histories of all the cited notes together. A history that does not fit is not refused: what the
+    // walk verified is kept, so the holder's next ask gets further, and the answer says to ask again (as the Tacit chain
+    // vote does while the chain is being read).
+    const walkUntil = Date.now() + ANCESTRY_BUDGET_MS;
     for (const op of dec.outpoints) {
       // Full chain-of-custody proof (kernel signature + rangeproof at every hop back to a CETCH root), not
       // just a decode of this one envelope — commitmentForUtxo alone would trust a self-declared asset_id
       // and commitment with nothing backing them (see worker/src/tac-ancestry.js for why).
-      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo });
+      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo, deadline: walkUntil });
       if (!resolved.ok) {
+        if (ancestryOutOfTime(resolved)) {
+          return { ok: false, status: 503, reason: 'weight_proof: still reading the history of your notes, try again shortly', preparing: true, retry_after: ANCESTRY_RETRY_S };
+        }
         return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
       }
       if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -703,7 +713,7 @@ export function buildGovernance(deps) {
       let envBytes;
       try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
       const v = await verifyThresholdAttestation(env, envBytes, GOV_PROPOSE_DOMAIN, proposeScopeId(contentHash), minPropose, network);
-      if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
       if (v.holderPubkeyHex !== proposerPub) return jsonResponse({ error: 'envelope holder != proposer_pubkey' }, 403, cors);
       proposerTier = v.tier;
     }
@@ -777,7 +787,7 @@ export function buildGovernance(deps) {
       try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
       const v = await verifyThresholdAttestation(env, envBytes, GOV_VOTE_DOMAIN, voteScopeId(idHex, choice), GOV_TIERS[0], network,
         p.snapshot_height > 0 ? p.snapshot_height : null);
-      if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'btc-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
       weight = v.tier; tier = v.tier; outpoints = v.outpoints;
