@@ -71,6 +71,42 @@
   setInterval(() => { if (!document.hidden) paint(); }, 30e3);
 })();
 
+// A vote that is open and that this browser has not shown yet: a dot on $TAC's entry (the header's, and the bar's on a phone) and on its Vote tab.
+// Nothing is asked for here. The pages that read proposals anyway keep what is open in the browser (GOV_OPEN: the Govern page, and the front
+// page once in a while), and the Govern page keeps the ones it has listed (GOV_SEEN), so the dot is for a vote the holder has not looked at.
+(() => {
+  const OPEN = 'tacit-gov-open-v1', SEEN = 'tacit-gov-seen-v1', TAC_HREF = '/trade/tac/?src=menu';
+  const entries = [...document.querySelectorAll(`.sn > a[href="${TAC_HREF}"], .bn a[href="${TAC_HREF}"]`)];
+  if (!entries.length) return;
+  const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const unseen = () => {
+    const open = read(OPEN)?.open, seen = read(SEEN), now = Date.now() / 1000;
+    if (!Array.isArray(open)) return 0;
+    const had = new Set(Array.isArray(seen) ? seen : []);
+    return open.filter((p) => p && typeof p.id === 'string' && Number(p.ends) > now && !had.has(p.id)).length;
+  };
+  window.tacitVotes = unseen;
+  const mark = () => { const d = document.createElement('i'); d.className = 'bd'; d.setAttribute('aria-hidden', 'true'); return d; };
+  const says = (n) => (n ? `, ${n} vote${n === 1 ? '' : 's'} open` : '');
+  const put = (l, n, name) => {
+    let d = l.querySelector(':scope > .bd');
+    if (n && !d) l.append(mark()); else if (!n && d) d.remove();
+    if (n) l.setAttribute('aria-label', name + says(n)); else l.removeAttribute('aria-label');
+  };
+  const paint = () => {
+    const n = unseen();
+    for (const l of entries) put(l, n, '$TAC');
+    const tab = document.querySelector('#sec-head[data-of="tac"] .sh-t a[data-v="vote"]');
+    if (tab) { const had = !!tab.querySelector(':scope > .bd'); put(tab, n, 'Vote'); if (had !== !!n) dispatchEvent(new Event('resize')); }      // (the pill under the current tab is placed again: the dot changed this tab's width)
+  };
+  paint();
+  addEventListener('storage', (e) => { if (!e.key || e.key === OPEN || e.key === SEEN) paint(); });
+  document.addEventListener('tacit:sec', () => queueMicrotask(paint));      // the section's tabs were drawn again
+  document.addEventListener('tacit:votes', paint);                           // this page wrote one of the two lists
+  addEventListener('focus', paint);
+  setInterval(() => { if (!document.hidden) paint(); }, 60e3);
+})();
+
 (() => {
   const nav = document.querySelector('.sn');
   if (!nav || document.getElementById('act')) return;
@@ -165,7 +201,8 @@
       ["stake", "Stake", "/tac/?v=stake&in=tac#private", "Stake TAC on the Tacit chain: it earns a share of every payment, with no lock."],
       ["bridge", "Bridge", "/#/tac/bridge", "TAC between Bitcoin and Ethereum, either way, with the steps, fee and time up front."],
       ["fast", "Fast bridge", "/fast/?in=tac", "TAC from Bitcoin in minutes, paid out by a provider for a fee; or be a provider."],
-      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."]]],
+      ["notes", "Manage", "/tac/?v=notes&in=tac#bridge", "Your TAC notes on Bitcoin: merge, split, bridge them all; and everything getting ready or on the way."],
+      ["vote", "Vote", "/govern/?in=tac", "Vote on proposals with your TAC, from Bitcoin, Ethereum or the Tacit chain. A vote moves nothing."]]],
     "defi": ["DeFi", "Swap, farm and stake, privately when you want.", [
       ["swap", "Swap", "/#/defi/swap", ""],
       ["farm", "Farm", "/farm/", "Pick a farm, put ETH in, earn TAC."],
@@ -194,7 +231,8 @@
     '#/account': '/#wallet', '#/account/wallet': '/#wallet', '#/account/addresses': '/#bitcoin/receive', '#/account/proofs': '/#prove-self' };
   const TAC_VIEW = { links: 'payments', stake: 'defi', notes: 'chains' };
   // Staking, the fast bridge and the notes are each one page in two sections: DeFi's or Chains' as it always was, and TAC's when its address says so
-  // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through.
+  // (?in=tac, which TAC's own tabs carry), so the head over the page is the section the holder came through. Govern is the menu's page as it
+  // always was, and TAC's Vote tab by the same mark: opened from the menu it has no section over it.
   const inTac = (view) => new URLSearchParams(location.search).get('in') === 'tac' && SEC.tac[2].some((v) => v[0] === view);
   const HREF = { portfolio: '/#portfolio', payments: '/#/payments', defi: '/#/defi', tac: '/trade/tac/?src=menu', chains: '/#/chains', borrow: '/vault/', rewards: '/rewards/', menu: '/#/menu' };
   const main = document.querySelector('main');
@@ -209,6 +247,7 @@
     if (p.startsWith('/fast/')) return [inTac('fast') ? 'tac' : 'chains', 'fast'];
     if (/^\/trade\/(?:tac\/)?(?:index\.html)?$/.test(p)) return ['tac', 'price'];
     if (p.startsWith('/btc/')) return ['chains', 'btc'];
+    if (p.startsWith('/govern/')) return inTac('vote') ? ['tac', 'vote'] : null;
     if (h === '#pools') whole = true; else if (h === '#btc') whole = false;      // (the page takes #pools off the address once it has shown them: they stay the whole page's until a side is asked for)
     if (p.startsWith('/vault/')) return whole ? null : ['borrow', h === '#btc' ? 'btc' : 'tac'];      // where TACD sells (linked from other pages) is the whole page's: the view of TAC's side leaves it out
     if (p.startsWith('/rewards/')) return ['rewards', ''];

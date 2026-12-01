@@ -12,6 +12,7 @@ import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, delegateMessage } from '/govern/message.js?cb=7d912cb1';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
+import { keepOpen, markSeen, openOf } from '/gov-open.js';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // TAC holders signal on proposals here, from either chain or both at once.
@@ -64,7 +65,10 @@ async function getJson(path, init) {
 // a quiet refresh keeps the last good data on screen when a read fails; the error shows only when nothing has loaded
 async function loadList({ quiet = false } = {}) {
   if (!quiet) { S.loadErr = ''; render(); }
-  try { S.list = (await getJson('/proposals')).proposals || []; S.loadErr = ''; } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
+  let read = false;
+  try { S.list = (await getJson('/proposals')).proposals || []; S.loadErr = ''; read = true; } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
+  // the dot on $TAC is for an open vote this browser has not shown: the list read here is what is open, and listing it is showing it
+  if (read) { keepOpen(S.list); if (S.route.name === 'list') markSeen(openOf(S.list).map((p) => p.id)); }
   if (S.route.name === 'list') { render(); if (chainOpenList()) readChain(null); }
 }
 const sameTally = (a, b) => a?.status === b?.status && JSON.stringify(a?.tally) === JSON.stringify(b?.tally);
@@ -77,7 +81,7 @@ async function loadProposal(id, { quiet = false } = {}) {
     if (p && sameTally(p, had)) p.votes = had.votes;
     else p = (await getJson(`/proposal/${id}?votes=1`)).proposal;
     if (S.route.id !== id) return;
-    S.p = p; S.loadErr = '';
+    S.p = p; S.loadErr = ''; markSeen([id]);
   } catch (e) {
     if (S.route.id !== id) return;
     if (!had) S.loadErr = e.status === 404 ? 'No such proposal.' : 'Could not load this proposal. Try again in a moment.';

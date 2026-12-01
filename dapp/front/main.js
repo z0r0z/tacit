@@ -1840,6 +1840,10 @@ function renderAct(...a) { if (SHEET_CODE) return SHEET_CODE.renderAct(...a); wi
 function autoClaim(...a) { if (SHEET_CODE) return SHEET_CODE.autoClaim(...a); return withSheets(() => SHEET_CODE?.autoClaim?.(...a)); }
 const sheetsWarm = () => { sheetsReady().catch(() => {}); };
 for (const t of ['pointerdown', 'keydown']) document.addEventListener(t, sheetsWarm, { once: true, capture: true, passive: true });
+// which votes are open, for the dot on $TAC (chrome.js): read once in a while, when the page is idle, and never in the way of anything
+const votesOpen = () => import('/gov-open.js').then((m) => m.refreshOpen({ api: API })).catch(() => {});
+if (document.readyState === 'complete') (window.requestIdleCallback || setTimeout)(votesOpen);
+else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(votesOpen), { once: true });
 if (document.readyState === 'complete') (window.requestIdleCallback || setTimeout)(sheetsWarm);
 else addEventListener('load', () => (window.requestIdleCallback || setTimeout)(sheetsWarm), { once: true });
 
