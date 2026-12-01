@@ -317,6 +317,25 @@ function revertText(e) {
 // What a call that failed to run says: the contract refuses it only where the node says it reverted; a node that did not answer is said as that, not as a refusal.
 const simWhy = (e, who, what = 'as it stands', lead = 'Nothing was sent') => (e?.revert ? `${lead}: ${who} refuses this ${what}. ${revertText(e) || ''}`.trim() : `${lead}: it could not be checked just now. Try again in a moment.`);
 const walletDeclined = (e) => e?.code === 4001 || /user (rejected|denied)|rejected the request|denied transaction|no wallet selected/i.test(String(e?.shortMessage || e?.message || e || ''));
+// A wallet that turns a send down for want of ETH often says how short it is (a node's "have X want Y", or "overshot Z"). That figure gives the amount that would fit, so the message can
+// name it and Max can stop there: the wallet's own fee reserve can be larger than the page's. What a wallet reserved is kept for half an hour (SEEN_RESERVE).
+const LOWFUNDS = /insufficient funds|exceeds the balance|insufficient balance|not enough funds/i;
+const SEEN_RESERVE = new Map(), SEEN_RESERVE_MS = 30 * 60e3;
+const shortOf = (m) => {
+  const w = /have (\d+),? want (\d+)/i.exec(m), o = /overshot (\d+)/i.exec(m);
+  return w ? BigInt(w[2]) - BigInt(w[1]) : o ? BigInt(o[1]) : null;
+};
+// the most that fits once the wallet's shortfall is taken off the amount, rounded down to six decimals, with a little over for a fee that moves between tries
+const fitAfter = (value, short) => { const v = value - short - 10n ** 13n; return v > 0n ? (v / 10n ** 12n) * 10n ** 12n : 0n; };
+const seenReserve = (chainId, who) => { const r = who && SEEN_RESERVE.get(`${chainId}:${String(who).toLowerCase()}`); return r && Date.now() - r.at < SEEN_RESERVE_MS ? r.reserve : 0n; };
+async function lowFunds(e, value, who, chainId) {
+  const m = String(e?.message || e?.data?.message || e?.error?.message || e || '');
+  if (!LOWFUNDS.test(m) || !(value > 0n)) return e;
+  const bal = await rpc('eth_getBalance', [who, 'latest'], rpcsOf(chainId)).then(BigInt, () => null), short = shortOf(m);
+  const fit = short != null && short > 0n ? fitAfter(value, short) : null;
+  if (fit != null && bal != null) SEEN_RESERVE.set(`${chainId}:${String(who).toLowerCase()}`, { reserve: bal > fit ? bal - fit : 0n, at: Date.now() });
+  return Object.assign(e instanceof Error ? e : Object.assign(new Error(m), e), { lowFunds: { bal, fit } });
+}
 const errText = (e) => {
   if (e?.said) return e.message;
   const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
@@ -337,6 +356,12 @@ const errText = (e) => {
   if (relayCode(e) === 'free_budget') return 'Today’s free sends are taken. Send it from your own wallet now, or free again at midnight UTC.';
   if (/prove failed:/i.test(m) && proofsBusy(m)) return failText({ status: 'failed', err: m.slice(m.search(/prove failed:/i)) });
   if (/could not make this proof|produced no proof|prove failed: exec:/i.test(m)) return 'The relay could not make this proof. Nothing was spent and what you hold is still in the pool. Try again in a few minutes, or prove it yourself.';
+  if (e?.lowFunds) {
+    const { bal, fit } = e.lowFunds;
+    return fit > 0n ? `Not enough ETH for this and its network fee. You can use up to ${fmt(fit, 18, 6)} ETH here: the rest is kept for the network fee.`
+      : fit === 0n ? `Not enough ETH for this and its network fee${bal != null ? `: this wallet holds ${fmt(bal, 18, 6)} ETH` : ''}. Add a little ETH for the fee.`
+      : `Not enough ETH for this and its network fee${bal != null ? `: this wallet holds ${fmt(bal, 18, 6)} ETH` : ''}. Press Max for what fits, or try a smaller amount.`;
+  }
   if (/insufficient funds/i.test(m)) return 'Not enough ETH for this and its network fee.';
   if (/not enough in the pool/i.test(m)) return 'Your private balance does not cover this amount and its fee.';
   if (/does not match the ceremony|verification key does not match/i.test(m)) return 'The proving key did not match its published hash, so it was not used. Reload and try again.';
@@ -2437,7 +2462,7 @@ async function sendTx({ to, data, value = 0n, chainId = 1, via = payer(), label,
     const h = actTx(await S.provider.request({ method: 'eth_sendTransaction', params: [tx] }), { label, chainId, nest, finishes });
     guessFor(h, chainId, n0, { from: S.wallet, to, value, data: tx.data });
     return h;
-  } finally { waiting(); }
+  } catch (e) { throw await lowFunds(e, BigInt(value), S.wallet, chainId); } finally { waiting(); }
 }
 async function payingAccount() {
   if (!S.address) await connect();
@@ -2554,8 +2579,8 @@ async function wrapMax(bal, keep) {
 async function ethKeep(own = false) {
   const g = await gasNow().catch(() => null), floor = 10n ** 15n;
   if (!g) return 3n * floor;
-  const need = g * (own ? 520000n : 1220000n) + 5n * 10n ** 14n + (own ? await selfGasWei() : 0n);
-  return need > floor ? need : floor;
+  const need = g * (own ? 520000n : 1220000n) + 5n * 10n ** 14n + (own ? await selfGasWei() : 0n), seen = own ? 0n : seenReserve(1, S.wallet);
+  return need > floor ? (need > seen ? need : seen) : (floor > seen ? floor : seen);
 }
 const NOT_TO = [[ADDR.pool, 'the Tacit pool'], [EVM_POOL, 'the private ETH pool'], [EVM_ROUTER, 'the private ETH router'], [ADDR.tac, 'the TAC token'], [ADDR.wrapTip, 'the wrap forwarder'],
   [ADDR.tacbtc, 'the tacBTC token'], [ADDR.tacusd, 'the tacUSD token'], [ADDR.wsteth, 'the wstETH token'], [ADDR.escrow, 'the bond helper'], [ADDR.engine, 'the loan engine'],
@@ -3784,6 +3809,7 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
 const inUse = (k, dec, dp, unit) => { const v = onItsWay(k); return v > 0n ? ` · ${fmt(v, dec, dp)} ${unit} in use` : ''; };
 const heldLabel = (k, dec, dp, unit) => P.scan ? html`Private ${fmt(spendable(k), dec, dp)} ${unit}${inUse(k, dec, dp, unit)}` : P.err ? html`Private balance unavailable` : html`Reading private balance…`;
 const maxAria = (name) => (P.scan ? html` aria-label="${name}"` : '');
+const SPLIT_ROW = (fee, ticker) => ['Splits a note first', `${fee} ${ticker} more`, '', 'The relay’s fee to cut a note of this size. It comes out of the rest of your private balance, not out of the amount you bridge.'];
 const feeRoom = (units, fee, held, notes, show, dp = 6) => {
   if (!(units <= held && held > fee)) return null;
   const q = 10n ** BigInt(8 - dp);
@@ -11423,6 +11449,8 @@ async function hxSendRun(job) {
     hxSub();
   }
 }
+// a bridge waiting for its second press keeps its 'Confirm: bridge X' label while the quote is drawn again, as long as the amount and the mode are the ones it was armed for
+const hxArmedLabel = () => { const x = HX.xoSure; return x?.label && x.mode === HX.mode && x.units === String(hxUnits()) && Date.now() - x.at < 180e3 ? x.label : ''; };
 const hxSendSentKey = () => [HX.send, HX.rcpt, HX.amt].join('|');
 const hxSendSentNow = () => { if (HX.sendSent != null && HX.sendSent !== hxSendSentKey()) HX.sendSent = null; return HX.sendSent != null; };
 const hxSendClear = () => { HX.amt = ''; const a = $('#hx-amt'); if (a) a.value = ''; hxTyped(true); };
@@ -12298,10 +12326,10 @@ async function hxQuote() {
       const over = cut > 0n && units + cut > held, range = `${fmt(min, 8, 4)} TAC`, fine = !!units && inRange && !over && !needPrivate;
       return done({ out: units ? (inRange && !over ? fmt(units - fee, 8, 4) : '—') : null, go: hxBrGo('tac'), needPrivate, bad: !!units && !inRange,
         rc: units && !inRange ? [] : [fine ? ['Arrives', `${fmt(units - fee, 8, 4)} TAC on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 4)} TAC`, '', `${fmt(xoLadder(fee * 2n), 8, 4)} TAC if its floor has moved`],
-          cut ? ['Cuts a note', `${fmt(cut, 8, 4)} TAC first`] : null, ...brxRows('out'), needPrivate ? ['Steps', 'make the TAC private, then bridge it'] : null],
+          cut ? SPLIT_ROW(fmt(cut, 8, 4), 'TAC') : null, ...brxRows('out'), needPrivate ? ['Steps', 'make the TAC private, then bridge it'] : null],
         warn: needPrivate || (!!units && !inRange) || over,
         line: [needPrivate ? `You hold ${fmt(held, 8, 4)} private TAC${units ? ', less than this' : ''}: the first press makes TAC private, the next bridges it.` : '',
-          units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 4)} TAC.` : `Bridge at least ${range}: below that the fees take too much of it.`) : over ? `The most you can use is ${fmt((held - cut) / 10000n * 10000n, 8, 4)} TAC: the relay fee to cut a note of this size comes out of it.` : ''].filter(Boolean).join(' ') });
+          units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 4)} TAC.` : `Bridge at least ${range}: below that the fees take too much of it.`) : over ? `Splits a note first. The most you can bridge is ${fmt((held - cut) / 10000n * 10000n, 8, 4)} TAC: the relay fee to cut a note of this size comes out of it.` : ''].filter(Boolean).join(' ') });
     }
     if (m === 'xo') {
       const a = XA[HX.xa], dec = xdec(a), t = await getUx();
@@ -12315,10 +12343,10 @@ async function hxQuote() {
       const tight = cut > 0n && units + cut > held;
       return done({ out: units ? (inRange && !over && !tight ? fmt(units - fee, dec, a.dp) : '—') : null, go: hxBrGo(), needPrivate, bad: !!units && (!inRange || over),
         rc: units && (!inRange || over) ? [] : [units && !tight ? ['Arrives', `${fmt(units - fee, dec, a.dp)} ${a.ticker} on Bitcoin`] : null, ['Relay fee', `${fmt(fee, dec, Math.max(a.dp, 4))} ${a.ticker}`],
-          cut ? ['Cuts a note', `${fmt(cut, dec, Math.max(a.dp, 4))} ${a.ticker} first`] : null, ...brxRows('out'), needPrivate ? ['Steps', `make the ${wsym} private, then bridge it`] : null,
+          cut ? SPLIT_ROW(fmt(cut, dec, Math.max(a.dp, 4)), a.ticker) : null, ...brxRows('out'), needPrivate ? ['Steps', `make the ${wsym} private, then bridge it`] : null,
           ...(a.key === 'cusdt' && units && inRange && !over ? await usdtBackRows(t, units - fee) : [])],
         warn: !!units && (!inRange || over || tight), line: over ? (wallet ? `You hold ${fmt(wal, dec, 4)} ${wsym} in ${your()}.` : `You hold ${fmt(held, dec, a.dp)} ${a.ticker} privately.`) : units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, dec, Math.max(a.dp, 4))} ${a.ticker}.` : `Bridge at least ${range}: below that the fees take too much of it.`)
-          : tight ? `The most you can use is ${fmt(held - cut, dec, Math.max(a.dp, 4))} ${a.ticker}: the relay fee to cut a note of this size comes out of it.` : '' });
+          : tight ? `Splits a note first. The most you can bridge is ${fmt(held - cut, dec, Math.max(a.dp, 4))} ${a.ticker}: the relay fee to cut a note of this size comes out of it.` : '' });
     }
     if (m === 'btc') {
       const two = hxTwo(units), t = await getUx();
@@ -12326,10 +12354,14 @@ async function hxQuote() {
       const min = lim?.minRaw || 0n, range = `${fmt(min, 8, 6)} tETH`, inRange = units > fee && (!lim || (units >= min && units <= lim.capRaw));
       // private tETH: more than is held is said here, as it is for the other assets, with the wallet's ETH as the way on
       const held = HX.from === 'eth' && S.key && P.scan && !P.scan.reading ? spendable('eth') : null, over = held != null && !!units && units > held;
-      return done({ out: units ? (inRange && !over ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
-        rc: units && !inRange ? [] : [units && !over ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], ...brxRows('out'), two ? ['Steps', 'make the ETH private, then bridge it'] : null],
+      // an amount that is not one of the notes is cut to size first, and that relay fee comes out of what is left: said here, as the press will do it, so the figures do not move after it
+      const cut = held != null && !over && units && inRange && !freeNotes(P.scan.eth.notes).some((n) => BigInt(n.value) === units) ? BigInt(await t.quoteOpFee('cETH', 'transfer')) : 0n;
+      const tight = cut > 0n && units + cut > held;
+      return done({ out: units ? (inRange && !over && !tight ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
+        rc: units && !inRange ? [] : [units && !over && !tight ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], cut ? SPLIT_ROW(fmt(cut, 8, 6), 'tETH') : null, ...brxRows('out'), two ? ['Steps', 'make the ETH private, then bridge it'] : null],
         alt: over && hxBrSources().includes('ether') ? { label: 'Bridge ETH from your wallet instead', go: () => { hxKeepAmt(() => { HX.br = 'ether'; HX.placePick = true; HX.placeAuto = null; HX.q = null; }); paintHx(); } } : null,
-        warn: !!units && (!inRange || over), line: over ? `You hold ${fmt(held, 8, 6)} tETH privately.` : units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 6)} tETH.` : `Bridge at least ${range}: below that the fees take too much of it.`) : '' });
+        warn: !!units && (!inRange || over || tight), line: over ? `You hold ${fmt(held, 8, 6)} tETH privately.` : units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 6)} tETH.` : `Bridge at least ${range}: below that the fees take too much of it.`)
+          : tight ? `Splits a note first. The most you can bridge is ${fmt(((held - cut) / 100n) * 100n, 8, 6)} tETH: the relay fee to cut a note of this size comes out of it.` : '' });
     }
   } catch { done({ out: '—', go: HX.q?.go || 'Continue', warn: true, line: 'The pool could not be read.', failed: true }); }
 }
@@ -12854,7 +12886,7 @@ function paintHxQ() {
   hxHave();
   const go = $('#hx-go');
   if (go && !(HX.tab === 'send' && HX.ask)) go.classList.toggle('priv', hxPrivOut());
-  if (!q.busy) { const line = $('#hx-q'); if (line) { line.textContent = q.line || ''; line.classList.toggle('warn', !!q.warn); } if (go && q.go) go.textContent = q.go; }
+  if (!q.busy) { const line = $('#hx-q'); if (line) { line.textContent = q.line || ''; line.classList.toggle('warn', !!q.warn); } if (go && q.go) go.textContent = hxArmedLabel() || q.go; }
   if (HX.goNext && !q.busy && !q.early) { HX.goNext = false; if (!q.failed) setTimeout(() => { HX.replay = true; try { hxGo(); } finally { HX.replay = false; } }); }
   const ack = $('#hx-ack');
   if (ack && !q.busy) {
@@ -14108,23 +14140,35 @@ async function hxBridgeOutGo(a, units, lead = '') {
   if (!S.key) return openSheet('wallet');
   const pub = S.key.pubHex, key = `${a.key}|${pub}|${units}`, amtText = `${fmt(units, xdec(a), a.dp)} ${a.ticker}`;
   return hxSendRun(async (run) => {
-    const st = HX.ss;
+    const st = HX.ss, g = $('#hx-go'), was = g?.textContent, armed = HX.xoSure?.key === key && Date.now() - HX.xoSure.at < 180e3;
     PROVE_AT.el = st;
+    // the review reads Bitcoin and the relay and can take a minute: the button and the line under it say so, instead of sitting unchanged
+    if (g) g.textContent = armed ? 'Bridging…' : 'Checking…';
+    if (!armed) say(st, 'Checking Bitcoin, the relay and the fee. This can take up to a minute.');
+    let confirm = false;
     try {
       if (!P.scan) await scanPrivate().catch(() => {});
       const R = await xoReview(a, units, pub);
       if (R.stop) { say(st, html`<span class="err">${R.stop}</span>`); HX.xoSure = null; return; }
       const { pf } = R, sure = HX.xoSure?.key === key && Date.now() - HX.xoSure.at < 180e3;
       if (!sure) {
-        HX.xoSure = { key, at: Date.now() };
+        HX.xoSure = { key, at: Date.now(), label: `Confirm: bridge ${amtText}`, units: String(units), mode: HX.mode };
+        confirm = true;
         const warns = pf.warnings.filter((w) => w.name !== 'funding').map((w) => xoWarn(w, pf.reflection?.lagBlocks || 0)).filter(Boolean);
-        say(st, pf.relay?.ready ? html`${lead}${XO_RELAY_NOTE(pf)}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press again to bridge ${amtText}.` : html`${lead}The Bitcoin step is sent hours from now and costs about ${pf.estSats.toLocaleString('en-US')} sats from ${viewAddr(pf.address, 6)}.${pf.warnings.some((w) => w.name === 'funding') ? html` ${xoFundingText(pf)} Send bitcoin to it from any wallet or exchange: ${addrLine(pf.address)}` : html` Keep about ${pf.needSats.toLocaleString('en-US')} sats on it until then.`}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press again to bridge ${amtText}.`);
+        say(st, pf.relay?.ready ? html`${lead}${XO_RELAY_NOTE(pf)}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press Confirm to bridge ${amtText}.` : html`${lead}The Bitcoin step is sent hours from now and costs about ${pf.estSats.toLocaleString('en-US')} sats from ${viewAddr(pf.address, 6)}.${pf.warnings.some((w) => w.name === 'funding') ? html` ${xoFundingText(pf)} Send bitcoin to it from any wallet or exchange: ${addrLine(pf.address)}` : html` Keep about ${pf.needSats.toLocaleString('en-US')} sats on it until then.`}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press again to bridge ${amtText}.`);
         return;
       }
       HX.xoSure = null;
       await xoBurnNow({ run, a, x: { units, fee: R.fee }, ready: a.key === 'tac' && fastReadyOn() && fastReadyLast(), pub, status: st, line: () => st, where: html`It is followed on <a href="/bridge/">the bridge page</a>`, sheet: '',
         clear: hxSendClear, after: hxSendAfter });
-    } catch (e) { run.fail(st, e); } finally { PROVE_AT.el = null; }
+    } catch (e) { run.fail(st, e); } finally {
+      PROVE_AT.el = null;
+      const b = $('#hx-go');
+      if (b) {
+        if (confirm) { b.textContent = HX.xoSure?.label || was; setTimeout(() => { const c = $('#hx-go'); if (c && !c.disabled) c.focus(); }, 60); }
+        else if (was != null) b.textContent = HX.q?.go || was;
+      }
+    }
   });
 }
 const hxBackA = () => (HX.mode === 'tbback' ? XA.teth : XA[HX.xa]);
