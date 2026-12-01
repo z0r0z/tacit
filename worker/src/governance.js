@@ -1066,5 +1066,11 @@ export function buildGovernance(deps) {
     return null;   // not a governance route — let index.js fall through
   }
 
-  return { handle, publicTacHolder, chainWarm, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
+  // every proposal of a network as the public list shows it, newest first (the same view GET /governance/proposals gives): for the Discord feed (govern-feed.js)
+  async function listPublic(env, network) {
+    const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
+    return (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env)).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  }
+
+  return { handle, listPublic, publicTacHolder, chainWarm, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
 }

@@ -156,6 +156,8 @@ import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
+import { makeGovernFeed } from './govern-feed.js';
+import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
 import { makeShopShelf } from './shop-shelf.js';
 import { SHOP as VANITY_SHOP, FROM_BLOCK as VANITY_FROM } from '../../dapp/shop/shelf.js';
 import { reconcileHoldings } from './nft-reconcile.js';
@@ -4683,6 +4685,13 @@ const shopSales = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_
   log: (m) => console.log(m),
 })) : null);
 async function shopSalesTick(env) { await shopSales(env)?.tick(); }
+// #govern: a message and a thread for each new proposal, and a line in the thread when voting ends (worker/src/govern-feed.js). Off until GOVERN_CHANNEL_ID names the channel.
+let _governFeed = null;
+const governFeed = (env) => (/^\d{17,20}$/.test(String(env.GOVERN_CHANNEL_ID || '')) && env.DISCORD_BOT_TOKEN ? (_governFeed ||= makeGovernFeed({
+  kv: env.REGISTRY_KV, channel: String(env.GOVERN_CHANNEL_ID), listProposals: () => _getGovernance().listPublic(env, 'mainnet'),
+  send: (channel, message) => sendBotMessageToChannel(env, channel, message), thread: (channel, messageId, name) => createBotThread(env, channel, messageId, name), log: (m) => console.log(m),
+})) : null);
+async function governFeedTick(env) { await governFeed(env)?.tick(); }
 // GET /shop/listings: what is for sale on TacitShop, checked against the chain and ready to buy (worker/src/shop-listings.js); the cron keeps the folded events.
 let _listings = null;
 const shopListings = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_listings ||= makeShopListings({
@@ -33093,6 +33102,7 @@ export default {
     // who holds each Zombi and zOrg, caught up from our own node (nft-holdings.js), for the shop's "Your cards"
     ctx.waitUntil(nftHoldingsTick(env).catch((e) => _logCronError(env, 'nftHoldings', 'mainnet', e)));
     ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
+    ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
     ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));

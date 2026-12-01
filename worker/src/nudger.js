@@ -61,6 +61,21 @@ export function parseDigest(b) {
 export const sendBotMessage = (env, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl);
 export const sendBotMessageTo = (env, channelId, message, fetchImpl = fetch) => sendMessage(env, message, fetchImpl, channelId);   // (a reply under a report in #bugs)
 
+// A public thread on a message (POST /channels/{channel}/messages/{message}/threads): { ok, id }, or { ok: false, status, error }. The name is cut to Discord's 100 characters. It stays open for a week
+// (7 days is tried first; a server that does not take that is asked for a day).
+export async function createBotThread(env, channelId, messageId, name, fetchImpl = fetch) {
+  const url = `https://discord.com/api/v10/channels/${channelId}/messages/${messageId}/threads`;
+  for (const days of [10080, 1440]) {
+    let res;
+    try { res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: String(name || 'thread').replace(/\s+/g, ' ').trim().slice(0, 100) || 'thread', auto_archive_duration: days }), signal: AbortSignal.timeout(8000) }); }
+    catch { return { ok: false, status: 0, error: 'discord did not answer' }; }
+    let data = {}; try { data = await res.json(); } catch {}
+    if (res.ok) return { ok: true, id: String(data?.id || '') };
+    if (res.status !== 400 || days === 1440) return { ok: false, status: res.status, error: String(data?.message || 'discord refused').slice(0, 120) };
+  }
+  return { ok: false, status: 400, error: 'discord refused' };
+}
+
 // opts.fix adds a "Prepare a fix" button (only when the code agent is switched on: see pr-agent.js)
 export function renderFinding(f, opts = {}) {
   const where = f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';

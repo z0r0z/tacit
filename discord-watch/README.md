@@ -211,6 +211,10 @@ With `WATCH_BUGS_CHANNEL_ID` set (and `BUGS_CHANNEL_ID`, the same id, on the API
 
 The bot needs **View Channel, Send Messages and Read Message History** in the channel (the bugs channel, or the one a ✅ is in). The reactions intent is not a privileged one: nothing to switch on in the developer portal. See `worker/src/pr-agent.js` for the replies (fixed sentences and a PR address: the model's own words are never posted in the channel).
 
+## The govern channel
+
+A channel for talking about governance proposals, one thread for each proposal. The channel is made by hand; the bot does the rest. On the API, `GOVERN_CHANNEL_ID` (the channel's id) switches on a feed that runs in the API's cron (`worker/src/govern-feed.js`): each NEW open proposal (the same list as the govern page's) gets one message in the channel (its category, title, the start of its text, when voting ends, a link) and its own public thread, named by the title, which stays open for a week; and when voting on it ends, one line says so inside its thread. The first time it runs, proposals that are no longer open are left alone (nothing is posted for old news), at most three are announced a tick, a message is never sent twice, and a thread that could not be made is tried again on the next ticks. A proposal's words are anyone's, so they are cleaned (no link, no mention, no code mark) and nothing in the message can ping anybody. The bot needs **View Channel, Send Messages, Create Public Threads and Send Messages in Threads** there. For the watcher to hear a ✅ or a tag in the channel and in its threads, put its id in `WATCH_ASK_CHANNELS` (a channel that is not open to everyone is heard only when named there).
+
 ## Run it
 
 ```
