@@ -284,6 +284,8 @@ const PREAUTH_BIDS_POST_ENABLED = false;
 function watchtowerRegisterEnabled(env) {
   return String(env?.WATCHTOWER_REGISTER_ENABLED ?? '') === 'true';
 }
+const WATCHTOWER_MAX_EXPIRY_SEC = 40 * 86400;   // the page's longest order is 30 days (btc-market.js EXPIRY_CHOICES); a registration may not outlast that by more than a margin
+const WATCHTOWER_FUNDING_REUSE = 5;             // registrations one funding output may back (a bid is placed again at most a few times)
 // 0x60–0x64: trustless ETH↔Tacit bridge.
 const T_CROSSOUT_MINT           = 0x65; // ETH→BTC cross-out mint: reflect a confidential-pool bridge_burn to Bitcoin
 // 0x6C–0x6D: the Bitcoin shielded pool (worker/src/btc-shielded-pool.js).
@@ -17921,6 +17923,9 @@ async function handleCrossoutRelayInfo(url, env, cors) {
 async function handleCrossoutRelayAsk(req, url, env, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   if (!crossoutRelayOn(env)) return jsonResponse({ error: 'the relay is not sending Bitcoin steps now' }, 410, cors);
+  // An ask reads the chain (up to two Ethereum RPC calls) for a claim the asker names, once per claim for a real bridger: 10 for an asker, then one every 6 s, and 60
+  // then one every 2 s for all askers together, so a loop of made-up claims cannot spend the node's allowance. The service's own token is not metered.
+  { const m = await meterWork(req, env, cors, 'crossout', 10, 6000) || await globalMeter(env, cors, 'crossout-all', 60, 2000); if (m) return m; }
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
   const pool = _CROSSOUT_POOL_DEPLOYMENTS[network]?.pool;
   if (!pool) return jsonResponse({ error: 'no pool on this network' }, 410, cors);
@@ -23176,6 +23181,10 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!watchtowerRegisterEnabled(env)) {
     return jsonResponse({ error: 'watchtower registration is not currently open' }, 410, cors);
   }
+  // Every attempt is counted, before the signature is checked or the funding is read: a registration that fails its funding check is not counted below (the page asks again
+  // while its just-broadcast funding is not seen), so without this a loop of fresh keys makes the service ask an explorer as often as it likes. An asker has 30 after which one
+  // every 2 s (the page's own pre-check and its retries fit), and all askers together have 300 and then 2 a second. The service's own token is not metered.
+  { const m = await meterWork(req, env, cors, 'wtreg', 30, 2000) || await globalMeter(env, cors, 'wtreg-all', 300, 500); if (m) return m; }
   let body;
   try { body = await req.json(); } catch { return jsonResponse({ error: 'invalid JSON body' }, 400, cors); }
   const assetIdHex = String(body.asset_id ?? '').toLowerCase();
@@ -23205,6 +23214,8 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!/^\d+$/.test(bidAmountBaseStr) || BigInt(bidAmountBaseStr) <= 0n || BigInt(bidAmountBaseStr) >= (1n << 64n)) return jsonResponse({ error: 'bid_amount_base must be a positive u64 integer string' }, 400, cors);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) return jsonResponse({ error: 'decimals must be in [0, 18]' }, 400, cors);
   if (!Number.isInteger(expiry) || expiry <= now) return jsonResponse({ error: 'expiry must be future unix-seconds' }, 400, cors);
+  // the record lives as long as the bid does, so an expiry far off is a record that is never let go: the page offers at most 30 days
+  if (expiry > now + WATCHTOWER_MAX_EXPIRY_SEC) return jsonResponse({ error: `expiry must be within ${Math.round(WATCHTOWER_MAX_EXPIRY_SEC / 86400)} days` }, 400, cors);
   if (!/^[0-9a-f]{64}$/.test(fundingTxidHex)) return jsonResponse({ error: 'funding_outpoint.txid must be 64 hex chars' }, 400, cors);
   if (!Number.isInteger(fundingVout) || fundingVout < 0) return jsonResponse({ error: 'funding_outpoint.vout must be a non-negative integer' }, 400, cors);
   if (!/^[0-9a-f]{128}$/.test(authSigHex)) return jsonResponse({ error: 'auth_sig must be 128 hex chars' }, 400, cors);
@@ -23225,6 +23236,9 @@ async function handleWatchtowerBidPost(req, env, network, cors) {
   if (!_peekRl.ok) return jsonResponse({ error: `register rate limited: ${_peekRl.reason}` }, 429, cors);
   const _funding = await watchtowerFundingCheck(env, network, fundingTxidHex, fundingVout, bidPubHex, bidPriceSats);
   if (_funding) return jsonResponse(_funding.body, _funding.status, cors);
+  // one funding output backs a bid: it cannot back registrations under any number of fresh owner keys and bid ids (a few, for a bid placed again)
+  const _reuse = await kvReserve(env.REGISTRY_KV, [{ key: `wt-fund:${network}:${fundingTxidHex}:${fundingVout}`, limit: WATCHTOWER_FUNDING_REUSE, reason: 'this funding output already backs as many registrations as it can' }], { ttl: WATCHTOWER_MAX_EXPIRY_SEC + 86400 });
+  if (!_reuse.ok) return jsonResponse({ error: _reuse.reason, code: 'funding_reused' }, 409, cors);
   const _orderRl = await _orderbookWriteRateLimit(req, env, ownerPubHex, 'watchtower-register');
   if (!_orderRl.ok) return jsonResponse({ error: `register rate limited: ${_orderRl.reason}` }, 429, cors);
 
