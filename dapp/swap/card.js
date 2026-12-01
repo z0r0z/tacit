@@ -1,4 +1,4 @@
-import { mountMobilePicker } from '/sheet.js?cb=f5e7f2da';
+import { mountMobilePicker } from '/sheet.js?cb=0111fd9f';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmTradeVenues, _internal as V, MULTICALL3, SPLIT_EXTRA_GAS } from '/evm-trade-venues.js?cb=9aac0fac';
 import { UserStopped } from '/trade/wallet.js?cb=ff74eb58';
@@ -2678,7 +2678,7 @@ function openPicker(side, again = false, trigger = null, animate = false) {
     pk.innerHTML = `<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${contents}</div>`;
   }
   pk.hidden = false;
-  const drawer = pkDrawer = keptDrawer || mountMobilePicker(pk, { animate });
+  const drawer = pkDrawer = keptDrawer || mountMobilePicker(pk, { animate, onDismiss: () => pkClose?.() });
   if ($('#pk-kind')) arrows($('#pk-kind'), 'data-kind');
   pkIO?.disconnect();
   pkIO = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { const i = e.target; i.src = i.dataset.src; i.removeAttribute('data-src'); pkIO.unobserve(i); } }, { root: $('#pk-l'), rootMargin: '160px 0px' });

@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=dbd49f8f">
+<link rel="modulepreload" href="/front/main.js?cb=4470374f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -92,7 +92,7 @@
 <link rel="modulepreload" href="/activity.js?cb=67ce82e0">
 <link rel="modulepreload" href="/activity-preview.js?cb=0b5a1515">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
-<link rel="modulepreload" href="/sheet.js?cb=f5e7f2da">
+<link rel="modulepreload" href="/sheet.js?cb=0111fd9f">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
 <link rel="modulepreload" href="/front/tac.js?cb=1de3ce3e">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
@@ -2379,6 +2379,7 @@ html:not([data-page="spx"]) {
 }
 #mobile-transaction { padding: 0 0 max(20px, env(safe-area-inset-bottom)); font-family: var(--sans); }
 dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
+.mobile-drawer-handle { display: none; }
 @media (max-width: 640px) {
   dialog.mobile-drawer, .swc .pk-s.mobile-drawer[data-drawer-height] {
     --drawer-viewport: 100dvh;
@@ -2415,10 +2416,18 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
   #mh-portfolio-sheet.mobile-drawer[open] { animation: none; }
   html:has(dialog.mobile-drawer[open]) { overflow: hidden; }
   .mobile-drawer[data-drawer-height] .mobile-drawer-head {
-    display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; width: 100%; max-width: 480px;
-    margin: 0 auto 8px; padding: 8px 0 4px; background: var(--card);
+    display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; width: 100%; max-width: 480px;
+    margin: 0 auto 8px; padding: 4px 0; background: var(--card);
+    touch-action: none; user-select: none; cursor: grab;
   }
-  #mobile-transaction > .mobile-drawer-head { padding-top: max(8px, env(safe-area-inset-top)); }
+  .mobile-drawer-head > .mobile-drawer-handle {
+    display: grid; place-items: center; flex-basis: 100%; height: 16px;
+  }
+  .mobile-drawer-head:active { cursor: grabbing; }
+  .mobile-drawer-handle::before {
+    content: ''; width: 36px; height: 4px; border-radius: 4px; background: var(--mute);
+  }
+  #mobile-transaction > .mobile-drawer-head { padding-top: max(4px, env(safe-area-inset-top)); }
   .mobile-drawer[data-drawer-height] .mobile-drawer-head :is(h2, b) {
     margin: 0 auto 0 0; font: italic 400 26px/1.1 var(--serif); color: var(--ink);
   }
@@ -3334,6 +3343,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=dbd49f8f"></script>
+<script type="module" src="/front/main.js?cb=4470374f"></script>
 </body>
 </html>
