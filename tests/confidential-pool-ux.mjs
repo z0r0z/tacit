@@ -100,8 +100,50 @@ test('fetchEvents: scans that ask at the same moment share one walk of the histo
   assert.deepEqual(got.map((g) => g.length), [0, 0, 0]);
   const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
   assert.equal(full.length, 1, 'the history is walked once, not once for each scan that asked');
-  assert.ok(reads.length >= 2 && reads.length <= 3, `the two that waited read at most what the first did not (${reads.length} reads)`);   // a waiter whose read is already covered by the one before it reads nothing
+  assert.ok(reads.length >= 1 && reads.length <= 3, `the two that waited read at most what the first did not (${reads.length} reads)`);   // a waiter whose read is already covered by the one before it reads nothing
   for (const r of reads.filter((x) => !full.includes(x))) assert.equal(r.fromBlock, '0x' + (head - 63).toString(16), 'the last 64 blocks');
+});
+
+test('fetchEvents: a scan that waited, and asked for the head the first one read to, takes its answer and reads nothing more', async () => {
+  const head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + head.toString(16) }) };
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  assert.equal(reads.length, 1, `one walk of the history for four scans at the same head, and no re-read of the last 64 blocks for the ones that waited (${reads.length} reads)`);
+  // a scan that asks after that read finished, and is not one that waited, still looks at the chain: the last 64 blocks, as ever
+  await ux.fetchEvents();
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].fromBlock, '0x' + (head - 63).toString(16));
+});
+
+test('fetchEvents: a scan that waited but asked for a newer head than the first one read to reads the blocks after it again', async () => {
+  let head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + (head++).toString(16) }) };   // every ask for the head finds a newer one
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
+  assert.equal(full.length, 1, 'the history is still walked once');
+  const tails = reads.filter((r) => !full.includes(r));
+  assert.ok(tails.length >= 1, `a scan whose head is newer than the finished read's looks at the chain for the blocks after it (${reads.length} reads)`);
+  for (const r of tails) assert.ok(parseInt(r.toBlock, 16) > Number(DEPLOY_BLOCK) + 1000, 'and reads up to its own head');
 });
 
 // A chain of LeavesInserted logs (one leaf each, empty memos) at the given block offsets from the deploy block, served

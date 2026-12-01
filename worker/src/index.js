@@ -6192,9 +6192,13 @@ async function _provePriceUsd(network = 'mainnet') {
 }
 // eth_getStorageAt for reading internal (no-getter) pool mappings by slot — e.g.
 // ConfidentialPool.nullifierSpent[ν], whose auto-getter was internalized to fit EIP-170.
-async function _ethGetStorageAt(network, address, slot) {
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, 'latest'] });
-  for (const rpc of (_TETH_ETH_RPCS[network] || [])) {
+// blockTag: a past block (governance snapshots) needs a node that keeps old state, so with `env` the
+// archive-capable GOV_ETH_ARCHIVE_RPC list is tried first, as _ethCallAt does. Default 'latest', as before.
+async function _ethGetStorageAt(network, address, slot, blockTag = 'latest', env = null) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, blockTag] });
+  const archive = blockTag !== 'latest' && network === 'mainnet' && env && env.GOV_ETH_ARCHIVE_RPC
+    ? String(env.GOV_ETH_ARCHIVE_RPC).split(',').map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)) : [];
+  for (const rpc of [...archive, ...(_TETH_ETH_RPCS[network] || [])]) {
     try {
       const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(8000) });
       if (!r.ok) continue;

@@ -56,7 +56,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=561639ce">
+<link rel="modulepreload" href="/trade/app.js?cb=88b601cf">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -403,6 +403,10 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .ob-row.ob-fold { font-style: italic; color: var(--mute); border-top: 1px dashed var(--line, currentColor); }
 .ob-row.ob-fold::before { display: none; }
 .ob-tag { font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--warn); margin-right: 6px; }
+/* what the marks mean, under the book: a line each, the mark first, so it is found by the eye that has just read one on the ladder */
+.ob-key { display: grid; grid-template-columns: 78px 1fr; column-gap: 8px; align-items: baseline; margin-top: 5px; }
+.ob-key:first-of-type { margin-top: 9px; }
+.ob-key .ob-tag { margin-right: 0; }
 .ob-tag.stay { color: color-mix(in srgb, var(--down) 90%, var(--ink)); }
 .ob-row.slow .p { opacity: .6; } .ob-row.slow .a, .ob-row.slow .t { color: var(--mute); }
 /* a marked amount keeps its number whole: where the two do not fit it is the mark that is cut short */
@@ -818,7 +822,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=98e04be7" defer></script>
+<script src="/chrome.js?cb=1894f0cf" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -1001,6 +1005,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=561639ce"></script>
+<script type="module" src="/trade/app.js?cb=88b601cf"></script>
 </body>
 </html>

@@ -137,6 +137,30 @@ const PREP = [503, { error: 'weight_proof: still reading the history of your not
   } catch (x) { e = x; } finally { globalThis.fetch = realFetch; }
   ok(!e && j?.id === 'cd'.repeat(32) && posts.length === 2 && JSON.stringify(waits) === '[1]', `opening a proposal asks again the same way (${e?.message || 'ok'})`);
 }
+// a proposal's snapshot must be the Bitcoin tip, give or take a block; a history read that outlasts it is not the end: the proof is made again at the new tip
+{
+  let tip = 978320;
+  answers = [PREP, [400, { error: 'snapshot_height must be the current Bitcoin tip (978322, within 1 blocks)' }], PREP, [200, { ok: true, id: 'ef'.repeat(32) }]]; posts = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => (/blocks\/tip\/height/.test(String(input?.url ?? input)) ? new Response(String(tip), { status: 200 }) : realFetch(input, init));
+  const content = { title: 't2', body: 'b', choices: ['Yes', 'No'], category: 'general', voting_ends_at: Math.floor(Date.now() / 1000) + 86400, quorum: '0', exec_target: '', exec_note: '' };
+  let j = null, e = null;
+  const origSet = globalThis.setTimeout;
+  try {
+    const p = g.createProposal(content);
+    // the tip moves on while the first proof is being read
+    const t = setInterval(() => { if (posts.length >= 2) { tip = 978322; T._testClearTipCache?.(); } }, 20);
+    j = await p; clearInterval(t);
+  } catch (x) { e = x; } finally { globalThis.fetch = realFetch; }
+  const heights = posts.map((p) => JSON.parse(p.body).snapshot_height);
+  ok(!e && j?.id === 'ef'.repeat(32), `a snapshot that went stale while the history was read is made again, not an error (${e?.message || 'ok'})`);
+  ok(posts.length === 4 && heights[0] === heights[1] && heights[2] === heights[3], `the same proof while it waits, a new one after the refusal (snapshots ${heights.join(', ')})`);
+  // and a refusal that is not about the snapshot is still a refusal
+  answers = [[400, { error: 'title required' }]]; posts = [];
+  globalThis.fetch = async (input, init) => (/blocks\/tip\/height/.test(String(input?.url ?? input)) ? new Response(String(tip), { status: 200 }) : realFetch(input, init));
+  e = null; try { await g.createProposal(content); } catch (x) { e = x; } finally { globalThis.fetch = realFetch; }
+  ok(e && /title required/.test(e.message) && posts.length === 1, 'another refusal is not asked again');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

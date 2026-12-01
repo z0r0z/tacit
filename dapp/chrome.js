@@ -129,9 +129,20 @@
     addEventListener('focus', paint);
     setInterval(() => { if (!document.hidden) paint(); }, 30e3);
   }).catch(() => {});
-  if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 2000 });
-  else if (document.readyState === 'complete') setTimeout(start, 0);
-  else addEventListener('load', () => setTimeout(start, 0), { once: true });
+  // The module (28 KB) is fetched only once there is something for the link to show: a visitor with no activity never needs it. Until then the stored activity is looked at
+  // cheaply (a key read) every few seconds and when the tab is focused or another tab writes, so the link still appears when this page itself starts something.
+  const KEY = 'tacit-lite-activity-v1';
+  const has = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return !!(v && Array.isArray(v.items) && v.items.length); } catch { return false; } };
+  let started = false;
+  const go = () => { if (started || !has()) return false; started = true; start(); return true; };
+  const idle = () => {
+    if (go()) return;
+    const t = setInterval(() => { if (go()) clearInterval(t); }, 3000);
+    addEventListener('focus', go); addEventListener('storage', (e) => { if (!e.key || e.key === KEY) go(); });
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(idle, { timeout: 2000 });
+  else if (document.readyState === 'complete') setTimeout(idle, 0);
+  else addEventListener('load', () => setTimeout(idle, 0), { once: true });
 })();
 
 (() => {
@@ -367,5 +378,10 @@
 
 // The glyph layer (glyphs.js), drawn once the page is idle. A page works the same without it, and a failure to load it is ignored.
 (() => {
-  (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  const draw = () => (window.requestIdleCallback || setTimeout)(() => import('/glyphs.js').then((g) => g.start(), () => {}));
+  // The front page's field is part of its first look, so it starts as soon as the page is idle; on every other page it starts a moment after the page has loaded, so that
+  // setting it up (about 140 ms on the main thread) is not spent while the page's own content is arriving.
+  if (location.pathname === '/' || location.pathname === '/index.html') draw();
+  else if (document.readyState === 'complete') setTimeout(draw, 800);
+  else addEventListener('load', () => setTimeout(draw, 800), { once: true });
 })();

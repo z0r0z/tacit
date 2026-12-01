@@ -34670,7 +34670,7 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
 // the body is the same, a vote sent twice is the same vote, and a proposal sent twice is refused as "already exists" with its
 // id, which is this proposal, opened. When that runs out the holder is told what is known: that no answer came, and that it
 // may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
-const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
+const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3, GOV_SNAPSHOT_REMAKES = 6;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
 async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
   const secs = (j, r) => Math.min(30, Math.max(1, Number(j?.retry_after) || Number(j?.retryAfter) || Number(r?.headers?.get?.('retry-after')) || 2));
@@ -34788,16 +34788,22 @@ function governanceApi() {
     async createProposal(content, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to propose');
       const proposer = bytesToHex(wallet.pub);
-      const tip = await getTip().catch(() => 0);
-      if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
-      const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
-      const { contentHash } = _govDeriveProposalId(c);
-      const envHex = _govBuildWeightEnvelope({
-        scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
-        tier: GOV_TIERS[2],
-        expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
-      });
-      return _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait });
+      // The API takes a proposal whose snapshot is the Bitcoin tip, give or take a block. Reading a long history can outlast that
+      // (the wallet asks again for many minutes): the proof is then made again at the new tip and asked again. Nothing was opened by
+      // the ask that was refused for its snapshot, and the history read so far is kept, so the next ask goes on from it.
+      for (let made = 1; ; made++) {
+        const tip = await getTip().catch(() => 0);
+        if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
+        const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
+        const { contentHash } = _govDeriveProposalId(c);
+        const envHex = _govBuildWeightEnvelope({
+          scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
+          tier: GOV_TIERS[2],
+          expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
+        });
+        try { return await _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait }); }
+        catch (e) { if (made >= GOV_SNAPSHOT_REMAKES || !/snapshot_height must be the current/.test(String(e?.message))) throw e; }
+      }
     },
 
     async votePrivate(id, choice, tier, { onWait = null } = {}) {
