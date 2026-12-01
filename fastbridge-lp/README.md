@@ -422,5 +422,45 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 ## TAC out of the Bitcoin shielded pool
 
 The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
-and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin, so every such swap
+shrinks what the provider can lend on Ethereum.
+
+### The stuck-TAC policy (off by default)
+
+With a `stuck` block in the config, or `FB_LP_STUCK=on`, the daemon screens each lock by the **class** of the notes it spends and their **remaining
+hop margin**, and stops advertising `anyTac`. Default off: with no `stuck` block the daemon is byte-for-byte as before (`anyTac: true`, takes
+everything).
+
+```json
+"stuck": { "enabled": true, "swapHops": 3, "cap": 255, "refuse": ["pool-exit"], "nearLimitAction": "account" }
+```
+
+- **Classes** (`lib/stuck.mjs`, from the bridge's own trace, as `dapp/burndep-ux.js` `lineage()` classes them):
+  `tracked` and `clean-traced` bring home; `pool-exit` (a shielded-pool exit, a pool/farm trade, TAC that arrived from Ethereum) never does;
+  `long` is over the proof's bound; `near-limit` is the subtle one.
+- **The hop margin.** The burn proof is bounded at `cap` (255) hops to the etch. The provider's **own lock and take are each a Tacit transfer**
+  (`dapp/adaptor-btc-tx.js`), and bringing a note home adds a pre-burn move (`docs/BRIDGE.md`), so a swap-and-bring-home spends `swapHops` (3) of
+  the budget. A `traced` note the holder can bridge at 254 hops is therefore **stuck once this provider takes it**. `near-limit` is a `traced` note
+  whose `hops + swapHops` would pass `cap`. A screen that calls every `traced` note bridgeable is wrong at this margin.
+- **What enabling does.** It installs a `policy.screen` (the Ethereum locker already calls one if the policy supplies it, `dapp/fastbridge-el.js`),
+  and drops `anyTac`. Dropping `anyTac` is what matters most: the page then routes notes the proof cannot follow to a provider that still takes them
+  (`dapp/fast/wire.js` `begin`), so this provider stops *receiving* the never-bridgeable classes. The screen is the backstop for a lock that reaches
+  it anyway, and it **fails closed**: a trace it cannot read declines the lock (nothing is taken) and asks again.
+- **`refuse` / `nearLimitAction`.** A class in `refuse` is declined at the screen. `nearLimitAction` is `account` (take near-limit notes but the
+  operator watches them — see the inventory tool) or `refuse`. **A screening refusal lands after the holder's lock is on Bitcoin**
+  (`docs/FAST-BRIDGE.md`), so it costs the holder its timelock (~a day) — the same as the existing screening behaviour for pool exits. The page
+  route-protects providers from pool exits but **not** from long histories, so refusing `long`/`near-limit` can strand a holder; `account` is the
+  default for that reason. Refuse them only if you would rather not hold them at all.
+- **Trade-offs.** Dropping `anyTac` also forgoes split-flow intake (the page splits large bridges only across `anyTac` providers) and the pool-exit
+  volume. A lock co-spending several notes has their histories unioned by the proof, so the screen bounds the **combined** history, not each note.
+
+### Seeing what is stuck, and the numbers
+
+`tools/fastbridge-lp-inventory.mjs` (read-only) now splits the bridgeable TAC into `clean` and `near-limit` — the capital one swap away from
+stranding, to bridge home promptly and alone. `node tests/stuck-capacity-sim.mjs` prints the provider's free pool-TAC after N bridges, with the
+policy and without it (today's `anyTac` daemon), on a seeded class mix: without it, capacity drains as stuck TAC piles up; with it, the stuck classes
+are never taken out of circulation. The sim also reports the `near-limit` capital a model that calls every `traced` note clean would count as
+recoverable but which strands once taken.
+
+**Not tested:** live sends, real trace latency and the page's live routing. The policy is exercised against an injected trace and the simulation
+only; the chain-touching parts are not run here.
