@@ -20,6 +20,12 @@ const FETCH_TIMEOUT_MS = parseInt(process.env.FETCH_TIMEOUT_MS || '180000', 10);
 const GATEWAYS = (process.env.IPFS_GATEWAYS || 'https://ipfs.filebase.io/ipfs/,https://ipfs.orbitor.dev/ipfs/,https://gateway.pinata.cloud/ipfs/')
   .split(',').map(s => s.trim()).filter(Boolean);
 
+// A failure that says nothing about the contribution (a gateway down, a timeout, no memory): the caller must NOT read it as "the zkey is bad".
+// The API rolls a ceremony's head back on ok:false, so only a verify that ran and said no may answer ok:false; this answers ok:null and is never cached.
+class InfraError extends Error {}
+const isInfra = (e) => e instanceof InfraError || e?.name === 'TimeoutError' || e?.name === 'AbortError' || /ENOMEM|out of memory|ENOSPC|EMFILE|Array buffer allocation failed/i.test(String(e?.message || e));
+const infraResult = (e) => ({ ok: null, retry: true, error: (e && e.message) || String(e) });
+
 const CID_RE = /^[A-Za-z0-9]{46,80}$/;
 
 // Single-flight gate. snarkjs verify holds the full r1cs + ptau + zkey in
@@ -88,7 +94,7 @@ async function fetchToFile(cid, dest) {
       console.log(`[fetch] ${gw} cid=${cid.slice(0,12)}… throw: ${(e && e.message) || e}`);
     }
   }
-  throw new Error(`all gateways failed for ${cid}: ${errs.join(' | ')}`);
+  throw new InfraError(`all gateways failed for ${cid}: ${errs.join(' | ')}`);
 }
 
 async function runVerify({ r1cs_cid, ptau_cid, new_cid }) {
@@ -211,7 +217,11 @@ const server = http.createServer(async (req, res) => {
     verifyCache.set(key, { state: 'running', startedAt: Date.now() });
     serial(() => runVerify({ r1cs_cid, ptau_cid, new_cid })).then(
       result => verifyCache.set(key, { state: 'done', result, startedAt: Date.now() }),
-      err   => verifyCache.set(key, { state: 'done', result: { ok: false, error: (err && err.message) || String(err) }, startedAt: Date.now() }),
+      err   => {
+        // A verify that could not run is not a verdict: forget it, so the next poll starts it again.
+        if (isInfra(err)) { console.log(`[verify] infra failure, not cached: ${(err && err.message) || err}`); verifyCache.delete(key); return; }
+        verifyCache.set(key, { state: 'done', result: { ok: false, error: (err && err.message) || String(err) }, startedAt: Date.now() });
+      },
     );
     return send(res, 200, { pending: true, runningMs: 0 });
   }
@@ -222,6 +232,7 @@ const server = http.createServer(async (req, res) => {
     verifyCache.set(key, { state: 'done', result, startedAt: Date.now() });
     return send(res, 200, result);
   } catch (e) {
+    if (isInfra(e)) return send(res, 503, infraResult(e));
     return send(res, 502, { ok: false, error: (e && e.message) || String(e) });
   }
 });
