@@ -71,7 +71,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
 {
   const route = cut('const hxChainWalletRoute = ', '\nconst hxSendHeld');
   const mk = (o = {}) => {
-    const env = { chainOn: () => true, S: { key: { tacit: 'tacit1mine' }, address: '0xa' }, HX: { send: o.send ?? 'wtac', rcpt: o.rcpt ?? 'tacit1theirs' }, hxSendMe: () => !!o.me, hxRcptKind: () => o.kind ?? '', chainLaneIn: () => (o.lane === false ? null : 'lane'), HXWB: { who: '0xa', at: o.read === false ? 0 : 1 }, hxChainEth: () => !!o.eth };
+    const env = { chainOn: () => true, S: { key: { tacit: 'tacit1mine' }, address: '0xa' }, HX: { send: o.send ?? 'wtac', rcpt: o.rcpt ?? 'tacit1theirs' }, hxSendMe: () => !!o.me, hxRcptKind: () => o.kind ?? '', hxRcptLane: () => (o.lane === false ? null : 'lane'), HXWB: { who: '0xa', at: o.read === false ? 0 : 1 }, hxChainEth: () => !!o.eth };
     const names = Object.keys(env);
     return new Function(...names, `${route}; return hxChainWalletRoute;`)(...names.map((n) => env[n]));
   };
