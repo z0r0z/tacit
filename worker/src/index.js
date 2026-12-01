@@ -4577,9 +4577,10 @@ async function handleNftHoldings(req, env, url, cors) {
   return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
+const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
 let _nftHist;
 const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
-  collections: NFT_SETS.map((s) => s.address),
+  collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
   fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
 }));
 async function handleNftHistory(req, env, url, cors) {
@@ -4712,7 +4713,7 @@ async function handleShopSales(req, env, url, cors) {
   const rl = await proveRateLimit(env, ip, 'shop-sales', 40, 1500);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
   const c = url.searchParams.get('c'), id = url.searchParams.get('id');
-  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,9}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
+  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,78}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
   const v = await sales.view({ limit: Number(url.searchParams.get('limit')) || 10, c, id });
   if (!v) return jsonResponse({ ok: false, error: 'the sales are still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });

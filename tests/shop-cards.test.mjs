@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -260,4 +260,22 @@ test('FACE Contributors is a collection like the others: its kind, name, ids and
   assert.ok(KINDS.some(([k]) => k === 'face'));
   assert.equal(allowedData(FACE), '0xd63a8e11' + '0'.repeat(24) + FACE.slice(2).toLowerCase());
   assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
+});
+
+test('the vanity market: its tokens are cards, named and drawn from the address, with calldata cast agrees with', () => {
+  assert.equal(collectionOf(VANITY_MARKET).key, 'vanity'); assert.equal(WIDE.length, 1);
+  assert.equal(kindOf(VANITY_MARKET, 309421054820797419522793658475n), 'vanity');
+  assert.equal(cardName(VANITY_MARKET, 5n), 'Vanity address');
+  assert.ok(KINDS.some(([k]) => k === 'vanity'));
+  assert.equal(getTokenDataData(309421054820797419522793658475n), '0xb09afec10000000000000000000000000000000000000003e7cb19007926ac53b023d86b');
+  assert.equal(computeAddressData(309421054820797419522793658475n, 7), '0xe7139a090000000000000000000000000000000000000003e7cb19007926ac53b023d86b0000000000000000000000000000000000000000000000000000000000000007');
+  assert.equal(leadingZeroBits('0x000000000000b361194cfe6312EE3210d53C15AA'), 48);
+  assert.equal(leadingZeroBits('0x0000000000013C24454E1172517f8aEa9856711f'), 47);
+  assert.equal(leadingZeroBits('0xf000000000000000000000000000000000000000'), 0);
+  assert.equal(leadingZeroBits('0x0000000000000000000000000000000000000000'), 160);
+  assert.equal(leadingZeroBits('nonsense'), 0);
+  const svg = vanitySvg('0x000000000000b361194cfe6312EE3210d53C15AA');
+  assert.match(svg, /^<svg /); assert.match(svg, /12 zeros · 48 bits/); assert.match(svg, /<tspan fill="#ffc533">0000000000<\/tspan>/); assert.match(svg, /<tspan fill="#ffc533">00<\/tspan><tspan fill="#f1eadb">b361194c<\/tspan>/, 'the zeros that end inside a row');
+  for (const bad of ['', 'nope', '0x12', '0x' + 'g'.repeat(40), '<script>']) assert.equal(vanitySvg(bad), '', bad);
+  assert.ok(!/<script|onload|href=/i.test(svg), 'nothing but drawing');
 });

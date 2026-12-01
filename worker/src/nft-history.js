@@ -23,7 +23,7 @@ export function makeNftHistory({ fetchJson, collections, pages = 4, ttl = 120000
   return async function history(collection, id) {
     const c = String(collection || '').toLowerCase(), n = String(id || '');
     if (!ok.has(c)) return { ok: false, status: 400, error: 'not a collection the shop supports' };
-    if (!/^\d{1,9}$/.test(n)) return { ok: false, status: 400, error: 'id is required' };
+    if (!/^\d{1,78}$/.test(n)) return { ok: false, status: 400, error: 'id is required' };
     const key = `${c}:${BigInt(n)}`, hit = kept.get(key);
     if (hit && now() - hit.at < ttl) return hit.r;
     let items = [], params = null, more = false;
