@@ -3,7 +3,7 @@
 // check the page makes, sending the price records an action needs with it (through the router, or as one bundle where the wallet takes one) or
 // recording them first. A host keeps the state object `S` with it, draws what the engine says, and gives it its wallet and its formatters: `ui`
 // shapes the few bits of a plan or a line that carry markup (an icon, a ratio's zone, the button that adds TAC), `hooks` is told what changed.
-import * as M from '/vault/math.js?cb=ac1ed53e';
+import * as M from '/vault/math.js?cb=bddd4127';
 import { makeReader, staticCalls, parseStatic, dynamicCalls, parseDynamic, timestampCall, refusal, decString, SEL, wordAt, addrWord,
   encDeposit, encWithdraw, encBorrow, encRepay, encCancel, encApprove, encPermit, encMulticall } from '/vault/chain.js?cb=d6944a3e';
 import { RECORD_GAS, PER_TX, GAS_ROOM, encBatch, MULTICALL3 } from '/vault/feed.js?cb=bd584ab8';
@@ -195,7 +195,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
       if (!c.ok) {
         P.err = true;
         if (c.why === 'balance') P.hint = bal < m.debt ? `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe.${x.rep.max > 0n ? ` You can repay up to ${syn(x, x.rep.max)}.` : ''} ${shortOf}` : `You hold ${syn(x, bal)} ${sym}.`;
-        else P.hint = `Debt left must be zero or at least ${syn(x, x.s.minDebt)} ${sym}. Repay ${m.debt > x.s.minDebt ? `up to ${syn(x, M.floorTo(m.debt - x.s.minDebt, x.k.dp))}, or ` : ''}all ${syn(x, m.debt)}.`;
+        else P.hint = M.minDebtHint({ debt: m.debt, balance: bal, minDebt: x.s.minDebt, dp: x.k.dp, sym });
         if (c.why === 'balance') P.cta = 'Not enough ' + sym;
         return P;
       }
