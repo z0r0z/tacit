@@ -4,7 +4,7 @@ import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
-import { mountFast } from '/fast/ui.js?cb=d83aa0c1';
+import { mountFast } from '/fast/ui.js?cb=9dee7585';
 import { mountProvide } from '/fast/provide.js?cb=cb0cf7d2';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
 import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
