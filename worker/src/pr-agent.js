@@ -151,7 +151,7 @@ export function parseReport(b) {
   }).filter(Boolean).sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity));
   const t = b.target && typeof b.target === 'object' ? b.target : null;
   const target = t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value))) || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value))) || (t.type === 'file' && FILE_PATH.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value)))) ? { type: t.type, value: String(t.value) } : null;
-  return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
+  return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), admin: clean(b.admin, 300), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
     lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), shots: clean(b.shots, 300), source: clean(b.source, 60),
     ...(b.kind === 'review' ? { findings, target, label: clean(b.label, 80) || targetLabel(target) } : {}) } };
 }
@@ -162,14 +162,15 @@ export const speak = (env, s) => { try { const o = env?.netspek?.encode?.(String
 
 // The message: plain text, no pings, no previews, with the same Useful / Noise / Already known buttons the review channel uses, so the labels measure the bot too.
 // `opts.enc` writes the free words (a title, what a run found, what it needs); the head line, the ids, addresses, file names and the screenshot reading stay exactly as they are.
+// A run that made its change but left a step only a maintainer can take (`r.admin`: a multisig call, a deploy, a key) says so, and tags the people who may ask (`opts.tag`, their ids) so it is seen.
 export function renderReport(r, id, opts = {}) {
   if (r.kind === 'review' && (r.status === 'review' || r.status === 'nothing')) return renderReview(r, id, opts);
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
-  const say = typeof opts.enc === 'function' ? opts.enc : (x) => x;
+  const say = typeof opts.enc === 'function' ? opts.enc : (x) => x, tag = r.admin && Array.isArray(opts.tag) ? opts.tag.filter((x) => /^\d{17,20}$/.test(String(x))).slice(0, 3) : [];
   const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${say(r.title)}**` : '',
     r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${say(r.text.replace(/\n+/g, ' ').slice(0, 500))}` : (r.status !== 'pr' && r.text ? say(r.text.replace(/\n+/g, ' ').slice(0, 300)) : ''),
-    r.status === 'suggestion' && r.failedGates.length ? say(`Before this can be a PR: ${r.failedGates.join('; ')}`) : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
-  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
+    r.status === 'suggestion' && r.failedGates.length ? say(`Before this can be a PR: ${r.failedGates.join('; ')}`) : '', r.admin ? `${say(`Needs a maintainer: ${r.admin}`)}${tag.map((id) => ` <@${id}>`).join('')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
+  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [], ...(tag.length ? { users: tag } : {}) }, flags: tag.length ? 0 : SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }
 
@@ -203,7 +204,7 @@ export async function postReport(env, report, now = new Date(), fetchImpl = fetc
   if (ids.length >= 79) return { status: 429, body: { ok: false, error: 'too many reports today' } };
   const nid = `${idPrefix(day)}${20 + ids.length}`;
   if (!REPORT_ID.test(nid)) return { status: 500, body: { ok: false, error: 'bad id' } };
-  const r = await sendBotMessage(env, renderReport(report, nid, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS), enc: (x) => speak(env, x) }), fetchImpl);
+  const r = await sendBotMessage(env, renderReport(report, nid, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS), enc: (x) => speak(env, x), tag: list(env.IMPROVE_USER_IDS) }), fetchImpl);
   if (!r.ok) return { status: 502, body: { ok: false, error: r.error } };
   await env.REGISTRY_KV.put(`nudge:f:${nid}`, JSON.stringify({ id: nid, status: `agent-${report.status}`, severity: 'low', file: report.findings?.[0]?.file || report.files[0] || '', line: report.findings?.[0]?.line || 0, commit: '', claim: report.title || report.text.slice(0, 200), by: 'tacit-bot', unit: 'agent', pr: report.prUrl || null, report_id: report.id, day, message: r.id, posted_at: Date.now(), label: null, ...(report.findings?.length ? { findings: report.findings } : {}) }), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(dayKey, JSON.stringify([...ids, nid]), { expirationTtl: KEEP_SECONDS });
