@@ -1194,6 +1194,15 @@ async function freeProveAllowed(type) {
 const pickJob = makeJobPicker({ confidentialJob, proveTurnEvery: CFG.proveTurnEvery, proveTurnSecs: CFG.proveTurnSecs, proveHoldSecs: CFG.proveHoldSecs });
 let pinnedNotedAt = 0;
 
+// The open-board sender loop's pass: the board is read at its poll, a job found is sent (openCycle takes the wallet's turn for the send), and an empty look waits out the poll.
+async function openSenderStep() {
+  try {
+    if (!(await fundsShort()) && await openCycle()) return;
+  } catch (e) {
+    log('open-board sender error (continuing):', e.message);
+  }
+  await sleep(Math.max(1, CFG.openBoardPollSecs));
+}
 async function cycle() {
   const short = await fundsShort();
   const paused = await pause.check();
@@ -1473,11 +1482,16 @@ async function main() {
   // and the top-up runs inside the wallet's turn so it never shares a nonce with another loop's settle.
   const count = Math.max(1, Math.min(4, Math.floor(CFG.settleConcurrency) || 1));
   if (count > 1) log(`running ${count} settle loops side by side; settles take turns on the wallet`);
+  // One more loop that only SENDS proofs from the open board and never proves: the loops above each sit in a prove for 25-43 s, and a holder's posted proof waited behind them
+  // (2026-12-01: 17 s on the board while all three were proving), then a send. Its sends take the wallet's turn like every other; the board's claim keeps two loops from sending one job.
+  const sender = CFG.openBoard && CFG.openSenderLoop;
+  if (sender) log('running a loop that only sends from the open board (OPEN_SENDER_LOOP=0 turns it off)');
   await runLoops({
-    count,
+    count: count + (sender ? 1 : 0),
     stopping: () => stopping,
     stopped: async () => { log('stopped cleanly'); process.exit(0); },
     step: async (i) => {
+      if (sender && i === count) return openSenderStep();
       try {
         let worked = await cycle();
         if (i > 0) { if (!worked) await idleWait(); return; }
