@@ -93,6 +93,23 @@ export function verdictFromTrace(res = {}) {
   return { state: 'unread' };
 }
 
+// Split a read-only inventory (tools/fastbridge-lp-inventory.mjs results: { amount, cls, hops? }) by class, folding the
+// margin rule into `bridgeable` so a note one swap from the limit shows as near-limit rather than clean. Returns five
+// buckets, each { n, amount:bigint }. `clean` is capital the provider can bring home; `nearLimit` strands once taken.
+export function splitInventory(results, cfg) {
+  const b = { clean: { n: 0, amount: 0n }, nearLimit: { n: 0, amount: 0n }, long: { n: 0, amount: 0n }, poolExit: { n: 0, amount: 0n }, unknown: { n: 0, amount: 0n } };
+  for (const r of results || []) {
+    const amount = BigInt(r.amount || 0);
+    let key;
+    if (r.cls === 'bridgeable') key = classify({ state: 'traced', hops: Number(r.hops) || 0 }, cfg).class === 'near-limit' ? 'nearLimit' : 'clean';
+    else if (r.cls === 'too long' || r.cls === 'long') key = 'long';
+    else if (r.cls === 'unknown' || r.cls == null) key = 'unknown';
+    else key = 'poolExit';   // shielded-pool exit, pool/farm trade, arrived from Ethereum, other — none bridges home
+    b[key].n++; b[key].amount += amount;
+  }
+  return b;
+}
+
 // The policy.screen the Ethereum locker calls (dapp/fastbridge-el.js:154) at lock-accept. `vet(inputs)` returns a
 // Map<`${txid}:${vout}`, verdict>. Returns { why } to refuse the lock, { why, retry:true } to ask again, or null to go on.
 export function makeStuckScreen({ vet, cfg }) {

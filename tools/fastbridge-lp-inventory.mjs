@@ -115,5 +115,12 @@ for (const [k, b] of Object.entries(by).sort((a, b) => (b[1].amount > a[1].amoun
 console.log(`  ${'TOTAL'.padEnd(22)} ${String(results.length).padStart(3)} notes  ${fmt(total).padStart(14)} TAC`);
 const sizes = results.filter((r) => r.cls === 'bridgeable').map((r) => Number(BigInt(r.amount) / 100000000n)).sort((a, b) => b - a);
 console.log('bridgeable note sizes (TAC):', sizes.slice(0, 30).join(', ') + (sizes.length > 30 ? ', …' : ''));
+// Split the bridgeable TAC by hop margin: a note within `swapHops` of the 255-hop limit strands once this provider's own
+// lock+take+move are added, so it is not really recoverable (fastbridge-lp/lib/stuck.mjs).
+const { splitInventory, stuckConfig, DEFAULT_SWAP_HOPS, DEFAULT_CAP } = await import(REPO + '/fastbridge-lp/lib/stuck.mjs');
+const sp = splitInventory(results, stuckConfig({ stuck: { swapHops: DEFAULT_SWAP_HOPS } }, {}));
+console.log(`\nbridgeable TAC by hop margin (a swap adds ${DEFAULT_SWAP_HOPS} hops toward the ${DEFAULT_CAP} limit):`);
+console.log(`  clean       ${String(sp.clean.n).padStart(3)} notes  ${fmt(sp.clean.amount).padStart(14)} TAC  (brings home after the take)`);
+console.log(`  near-limit  ${String(sp.nearLimit.n).padStart(3)} notes  ${fmt(sp.nearLimit.amount).padStart(14)} TAC  (strands once taken — bridge promptly and alone)`);
 console.log('DONE');
 process.exit(0);
