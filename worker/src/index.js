@@ -4253,6 +4253,62 @@ async function handlePoolSnapshot(req, env, url, cors) {
   if (!pub) return jsonResponse({ error: 'no snapshot yet' }, 404, { ...cors, 'Cache-Control': 'public, max-age=60' });
   return new Response(pub, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' } });
 }
+// GET /pool/snapshot/block/<cid>: one block of the pool snapshot (the manifest, a piece of logs, a piece of transaction inputs) from this origin, for a page that would
+// otherwise take it from a public IPFS gateway (third-party, slow from a browser and rate limited under concurrent requests: 2026-12-01, a first read took 6-35 s). The bytes
+// are the pinned ones: a block is fetched from the gateways once, its bytes checked against the CID (the page checks them again, so this is a mirror and no more), and kept in
+// memory. Only the blocks of the newest manifests are served, so this is not a proxy for any CID.
+const _snapBlocks = new Map();          // cid -> Uint8Array, oldest first
+let _snapBlocksBytes = 0, _snapAllowed = { at: 0, cids: new Set(), manifests: [] };
+const SNAP_BLOCK_CAP = 24 * 1024 * 1024, SNAP_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://ipfs.orbitor.dev/ipfs/', 'https://gateway.pinata.cloud/ipfs/'];
+const _snapPending = new Map();         // cid -> the read in flight, so a crowd asking for one block at once makes one request to a gateway
+function _snapBlock(cid) {
+  const have = _snapBlocks.get(cid);
+  if (have) return Promise.resolve(have);
+  let p = _snapPending.get(cid);
+  if (!p) { p = _snapBlockRead(cid).finally(() => _snapPending.delete(cid)); _snapPending.set(cid, p); }
+  return p;
+}
+async function _snapBlockRead(cid) {
+  for (const g of SNAP_GATEWAYS) {
+    try {
+      const r = await fetch(g + cid, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) continue;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length > 1024 * 1024 || (await _verifyRawCid(cid, buf)) !== true) continue;
+      _snapBlocks.set(cid, buf); _snapBlocksBytes += buf.length;
+      for (const [k, v] of _snapBlocks) { if (_snapBlocksBytes <= SNAP_BLOCK_CAP) break; _snapBlocks.delete(k); _snapBlocksBytes -= v.length; }   // the oldest go first
+      return buf;
+    } catch { /* the next gateway */ }
+  }
+  return null;
+}
+// The CIDs the newest manifests name (the manifest itself, its pieces and its transaction-input pieces); the previous one is kept for a page that loaded it just before an hourly run.
+async function _snapAllowedCids(env) {
+  const kv = env.CONFIDENTIAL_KV || env.REGISTRY_KV;
+  if (!kv) return _snapAllowed.cids;
+  if (Date.now() - _snapAllowed.at < 30_000) return _snapAllowed.cids;
+  let pub = null;
+  try { pub = JSON.parse((await kv.get('snap:pub')) || 'null'); } catch { pub = null; }
+  if (pub && /^bafkrei[a-z2-7]{52}$/.test(String(pub.cid)) && !_snapAllowed.manifests.some((m) => m.cid === pub.cid)) {
+    const buf = await _snapBlock(pub.cid);
+    let man = null;
+    try { man = buf ? JSON.parse(new TextDecoder().decode(buf)) : null; } catch { man = null; }
+    if (man) {
+      const cids = [pub.cid, ...(man.pieces || []).map((p) => p && p.cid), ...(((man.txInputs || {}).pieces) || []).map((p) => p && p.cid)].filter((c) => typeof c === 'string' && /^bafkrei[a-z2-7]{52}$/.test(c));
+      _snapAllowed.manifests = [{ cid: pub.cid, cids }, ..._snapAllowed.manifests].slice(0, 2);
+    }
+  }
+  _snapAllowed = { at: Date.now(), cids: new Set(_snapAllowed.manifests.flatMap((m) => m.cids)), manifests: _snapAllowed.manifests };
+  return _snapAllowed.cids;
+}
+async function handlePoolSnapshotBlock(req, env, url, cors) {
+  const cid = url.pathname.slice('/pool/snapshot/block/'.length);
+  if (!/^bafkrei[a-z2-7]{52}$/.test(cid)) return jsonResponse({ error: 'not a snapshot block id' }, 400, cors);
+  if (!(await _snapAllowedCids(env)).has(cid)) return jsonResponse({ error: 'not a block of the current snapshot' }, 404, { ...cors, 'Cache-Control': 'public, max-age=30' });
+  const buf = await _snapBlock(cid);
+  if (!buf) return jsonResponse({ error: 'block not available right now' }, 502, { ...cors, 'Cache-Control': 'no-store' });
+  return new Response(buf, { status: 200, headers: { ...cors, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable', ETag: `"${cid}"`, 'X-Content-Type-Options': 'nosniff' } });
+}
 
 let _chain = null;
 function chainView(env) {
@@ -29618,7 +29674,7 @@ async function _routeFetch(req, env, ctx) {
     // /points/0x…(/days) and /claim/0x… carry the address as a path segment, not a query param like every other
     // OPEN_ORIGIN_PATHS entry, so a plain Set.has() can't match them — check the prefix instead.
     const openOrigin = OPEN_ORIGIN_PATHS.has(url.pathname)
-      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/');
+      || url.pathname === '/leaderboard' || url.pathname === '/recent' || url.pathname.startsWith('/points/') || url.pathname.startsWith('/claim/') || url.pathname.startsWith('/pool/snapshot/block/');
     const cors = corsHeaders(env, req.headers.get('Origin') || '', openOrigin);
     // The proof pool (worker/src/proof-pool.js) is open to anyone: pages post wraps, miners lease and prove them.
     if (url.pathname === '/prover/pool' || url.pathname.startsWith('/prover/pool/')) return handleProofPool(req, env, url, cors);
@@ -29631,6 +29687,7 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/prover/blocks' && req.method === 'GET') return handleChainBlocks(req, env, url, cors);
     if (url.pathname === '/prover/rollup' && req.method === 'GET') return handleRollup(req, env, url, cors);
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
+    if (url.pathname.startsWith('/pool/snapshot/block/') && req.method === 'GET') return handlePoolSnapshotBlock(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
     if (url.pathname === '/shop/sales') return handleShopSales(req, env, url, cors);
     if (url.pathname === '/shop/listings') return handleShopListings(req, env, url, cors);
