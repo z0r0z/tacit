@@ -11522,7 +11522,7 @@ const VE = { p: null, E: null, M: null, VS: null, at: 0, who: null, feedAt: 0, s
 class VaultStop extends Error { constructor() { super('Cancelled in your wallet. Nothing was sent.'); } }
 const veNo = (e) => (swcNo(e)?.userStopped ? new VaultStop() : e);
 const veEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => escMap[c]);
-const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=bdb9b2ef'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=d6944a3e'), import('/vault/feed.js?cb=bd584ab8'), import('/vault/math.js?cb=57814eee')])
+const vaultEng = () => (VE.p ||= Promise.all([import('/vault/engine.js?cb=dc4b0b43'), import('/vault/deployments.js?cb=02c84743'), import('/vault/chain.js?cb=d6944a3e'), import('/vault/feed.js?cb=bd584ab8'), import('/vault/math.js?cb=57814eee')])
   .then(([eng, { DEPLOYMENTS }, C, Fd, M]) => {
     const A = /^0x[0-9a-fA-F]{40}$/, hint = (h) => (h && ['tac', 'synth', 'oracle', 'feed'].every((k) => A.test(h[k] || '')) ? Object.fromEntries(['tac', 'synth', 'oracle', 'feed'].map((k) => [k, h[k].toLowerCase()])) : null);
     VE.M = M;

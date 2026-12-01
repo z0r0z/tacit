@@ -907,6 +907,28 @@ try {
     const poolsOf = (token) => cast('call', PF, 'poolsForTokenSlice(address,uint256,uint256)(address[])', token, '0', '20', '--rpc-url', ANVIL).match(/0x[0-9a-fA-F]{40}/g) || [];
     const isqrt = (n) => { if (n < 2n) return n; let x = 1n << BigInt((n.toString(2).length + 1) >> 1); for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; } };
     const near = (a, b, rel = 1e-6) => Math.abs(Number(a - b)) <= rel * Math.abs(Number(b));
+    // Closing (3b and 7 below): an account of its own, with ETH, and a position nobody else has touched; the oracle as it stands, to be put back
+    const fresh = async (name) => {
+      const [k] = JSON.parse(cast('wallet', 'new', '--json'));
+      ACC[name] = { a: k.address, k: k.private_key };
+      await rpcA('anvil_setBalance', [k.address, '0x56bc75e2d63100000']);
+      await rpcA('anvil_impersonateAccount', [k.address]);                                             // the stub wallet sends through the node, which sends only for accounts it knows
+      return ACC[name];
+    };
+    const position = (who, key, tac, borrow) => {
+      const v = key === 'usd' ? USD : ETH;
+      mintTac(ACC[who].a, tac);
+      send(who, TAC, 'approve(address,uint256)', v, String(MAXU)); send(who, v, 'deposit(uint256)', String(tac)); send(who, v, 'borrow(uint256,uint256)', String(borrow), '100');
+    };
+    const oracleNow = () => ({ avg: big(ORACLE, 'avg()(uint256)'), short: big(ORACLE, 'short()(uint256)'), current: big(ORACLE, 'current()(uint256)'), last: big(ORACLE, 'lastSample()(uint256)'), depth: big(ORACLE, 'ethDepth()(uint256)') });
+    const oracleSet = (o) => { send('deployer', ORACLE, 'setPrices(uint256,uint256,uint256)', String(o.avg), String(o.short), String(o.current)); send('deployer', ORACLE, 'setLatest(uint256)', String(o.last)); send('deployer', ORACLE, 'setDepth(uint256)', String(o.depth)); };
+    const opened = async (who, extra, o = {}) => {
+      const x = await openPage({ who, hash: hashP(extra), ...o });
+      await connect(x.page); await until(x.page, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+      return x;
+    };
+    const readyGo = (p, re) => until(p, ([src]) => new RegExp(src).test(document.querySelector('#go')?.textContent || ''), [re.source], 30000);
+    const closed = (p) => untilText(p, '#status', /Closed\.|could not|failed|refused|Nothing was sent|Cancelled|This would fail|reverted/, 120000).catch(async (e) => { e.message += `\n  status: ${await text(p, '#status')} | go: ${await text(p, '#go')} | hint: ${(await text(p, '#hint')).slice(0, 200)}`; throw e; });
 
     // The address the factory gives a pool of this token against the test USDC, for a band and a fee (what deployments.js names, which the points service is told).
     const bandPool = (ln, ld, hn, hd, fee) => {
@@ -1027,6 +1049,17 @@ try {
     ok(r.errors.length === 0 && r.blocked.length === 0, `nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
     await closeAll(r);
 
+    // 3b. closing a vault whose token no market sells yet: the debt includes the fee and the wallet holds a little less, so the page says so and offers nothing it cannot do
+    {
+      const o0 = oracleNow(); setPrice(P0); send('deployer', ORACLE, 'setDepth(uint256)', String(2000n * E18));
+      await fresh('c5'); position('c5', 'eth', 5000n * E18, E18 / 10n);
+      r = await opened('c5', '&v=eth&t=close');
+      await until(r.page, () => /No market has TACE yet/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^You hold 0\.1 of the 0\.101 TACE you owe\. No market has TACE yet\. See the market ↓$/.test(await text(r.page, '#hint')) && /^Close vault$/.test(await text(r.page, '#go')) && await r.page.$eval('#go', (b) => b.disabled), 'with no market for the token the Close tab says what the wallet lacks and that no market sells it, and does nothing');
+      await closeAll(r);
+      oracleSet(o0);
+    }
+
     // 4. TACE against ETH, created and seeded in one click: the ETH goes with the transaction, so only TACE needs approving
     r = await openPage({ who: 'user', hash: hashP('&v=eth') });
     const ep = r.page, EL = r.walletLog;
@@ -1113,6 +1146,101 @@ try {
       await shot(r.page, 'pools-campaign');
       await closeAll(r);
 
+    }
+
+    // 7. closing a vault in one press: what the debt holds beyond the wallet (the borrow fee) is bought from the market, then all of it is repaid and the TAC comes out
+    {
+      const o0 = oracleNow(); setPrice(P0); send('deployer', ORACLE, 'setDepth(uint256)', String(2000n * E18));
+      const own = (x) => x.errors.filter((e) => !/api\.tacit\.finance\/profile\/pfps|net::ERR_FAILED/.test(e));
+      const usdc = (a) => big(USDC, 'balanceOf(address)(uint256)', a), tac = (a) => big(TAC, 'balanceOf(address)(uint256)', a), tacd = (a) => big(SYN.usd, 'balanceOf(address)(uint256)', a);
+      const pressed = (p) => p.$eval('#acts [data-t="close"]', (b) => b.getAttribute('aria-pressed') === 'true');
+      // a. 300 of the 303 owed, and no USDC to buy the rest with
+      await fresh('c1'); position('c1', 'usd', 5000n * E18, 300n * E18);
+      r = await opened('c1', '&t=close');
+      await readyGo(r.page, /Not enough USDC/);
+      const ci = await text(r.page, '#info'), ch = await text(r.page, '#hint');
+      ok(await pressed(r.page) && await r.page.$eval('#amt-box', (e) => e.hidden) && await r.page.$eval('#chips', (e) => e.hidden), 'with a debt there is a Close tab, and it has no amount to type');
+      ok(/You owe\s*303 TACD/.test(ci) && /In your wallet\s*300 TACD/.test(ci) && /You pay\s*3\.0\d USDC\s*buys 3\.0\d TACD · Peg pool, 0\.05% fee/.test(ci) && /You get back\s*5,000 TAC/.test(ci), `it shows the debt, the wallet, what the market charges for the rest and what comes back (${ci})`);
+      ok(/^Buying the rest takes about 3\.0\d USDC; you hold 0\. Add some, then close\.$/.test(ch) && await r.page.$eval('#go', (b) => b.disabled), 'a wallet with no USDC is told what it needs, and the button waits');
+      await tab(r.page, 'repay');
+      ok(!!(await r.page.$('#hint [data-to-close]')), 'the Repay tab, which says the debt includes the fee, offers to close the vault');
+      await r.page.click('#hint [data-to-close]'); await sleep(100);
+      ok(await pressed(r.page), 'and the offer opens the Close tab');
+      // with TAC at half its price the debt holds all of the TAC (Max reads 0): the Withdraw tab says what repaying the wallet's TACD takes out, and offers it too
+      setPrice(P0 / 2n); await r.page.reload();
+      await until(r.page, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+      await tab(r.page, 'withdraw');
+      await until(r.page, () => /holds all your TAC/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^The 303 TACD you owe holds all your TAC: the vault has to stay at 350%\. Repay up to 203 TACD to take out 2,200 TAC now\. To close it you need 3 more TACD; the debt includes the borrow fee\./.test(await text(r.page, '#hint')) && !!(await r.page.$('#hint [data-to-close]')), 'the Withdraw tab, where Max reads 0, says what the wallet\'s TACD takes out and offers to close too');
+      await closeAll(r);
+      setPrice(P0);
+      // b. with USDC: approve it, buy, then repay and withdraw (one signature, three transactions)
+      send('deployer', USDC, 'mint(address,uint256)', ACC.c1.a, String(100n * 10n ** 6n));
+      r = await opened('c1', '&t=close');
+      const W1 = r.walletLog;
+      await readyGo(r.page, /Buy TACD and close vault/);
+      ok(/^3 confirmations in your wallet: approve USDC, then buy TACD, then repay and take out your TAC \(and a signature that costs nothing\)\. Any TACD left over stays in your wallet\.$/.test(await text(r.page, '#hint')), 'with USDC it says what the wallet will be asked, step by step');
+      await shot(r.page, 'close-tab');
+      const u0 = usdc(ACC.c1.a), t0 = tac(ACC.c1.a);
+      await r.page.click('#go'); await closed(r.page);
+      const S1 = sends(W1), spent = u0 - usdc(ACC.c1.a), left = tacd(ACC.c1.a), v1 = vaultOf(USD, 'c1');
+      ok(S1.length === 3 && S1[0].to === USDC.toLowerCase() && S1[0].data.startsWith('0x095ea7b3') && S1[1].to === pool1.toLowerCase() && S1[1].data.startsWith('0xa6220b66') && S1[2].to === USD.toLowerCase() && S1[2].data.startsWith('0xac9650d8') && W1.signs === 1, `an approval of the USDC, the purchase from the pool, then one call to the vault with the permit (${S1.map((q) => q.data.slice(0, 10)).join(' ')}, ${W1.signs} signature)`);
+      ok(v1.c === 0n && v1.d === 0n && tac(ACC.c1.a) - t0 === 5000n * E18, 'the vault is empty, the debt is repaid, and all 5,000 TAC are back in the wallet');
+      ok(spent >= 3_000_000n && spent <= 3_020_000n && big(USDC, 'allowance(address,address)(uint256)', ACC.c1.a, pool1) === 0n, `it spent what it said (${spent} of USDC, under 3.02) and the approval was used up exactly`);
+      ok(left > 0n && left < 3n * E18 / 100n, `the margin for a price that moves left a few cents of TACD in the wallet, not a cent more than half a percent of the 3 bought (${left})`);
+      ok(/Closed\. 5,000 TAC is back in your wallet\. 0\.01\d TACD is left over\./.test(await text(r.page, '#status')) && !(await r.page.$('#acts [data-t="close"]')), 'it says so, and with the debt gone the Close tab is gone');
+      ok(own(r).length === 0, `nothing else logged (${own(r).join(' | ')})`);
+      await closeAll(r);
+      // c. a wallet that holds the whole debt buys nothing: one transaction
+      await fresh('c2'); position('c2', 'usd', 5000n * E18, 300n * E18); await mintSyn('usd', ACC.c2.a, 10n * E18);
+      r = await opened('c2', '&t=close');
+      const W2 = r.walletLog;
+      await readyGo(r.page, /^Close vault$/);
+      ok(!/You pay/.test(await text(r.page, '#info')) && /^One confirmation in your wallet: repay and take out your TAC \(and a signature that costs nothing\)\.$/.test(await text(r.page, '#hint')), 'a wallet that holds the debt buys nothing: one confirmation');
+      await r.page.click('#go'); await closed(r.page);
+      const S2 = sends(W2), v2 = vaultOf(USD, 'c2');
+      ok(S2.length === 1 && S2[0].to === USD.toLowerCase() && S2[0].data.startsWith('0xac9650d8') && W2.signs === 1 && v2.c === 0n && v2.d === 0n && tacd(ACC.c2.a) === 7n * E18, 'one call to the vault (the permit, the repayment and the withdrawal), the vault empty, and the 7 TACD it held over the debt still the wallet\'s');
+      ok(/7 TACD is left over/.test(await text(r.page, '#status')), 'and it says how much is left over');
+      await closeAll(r);
+      // d. a wallet that sends batches: the approval, the purchase, the approval, the repayment and the withdrawal as one transaction, with no signature
+      await fresh('c3'); position('c3', 'usd', 5000n * E18, 300n * E18); send('deployer', USDC, 'mint(address,uint256)', ACC.c3.a, String(100n * 10n ** 6n));
+      r = await opened('c3', '&t=close', { batch: true });
+      const W3 = r.walletLog;
+      await until(r.page, () => /^One confirmation: your wallet sends it all together\./.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      await r.page.click('#go'); await closed(r.page);
+      const v3 = vaultOf(USD, 'c3');
+      ok(W3.bundles.length === 1 && W3.bundles[0].calls.length === 5 && W3.sends.length === 0 && W3.signs === 0 && v3.c === 0n && v3.d === 0n, `one batch of five calls, no other transaction and no signature (${W3.bundles.length} batch of ${W3.bundles[0]?.calls.length}, ${W3.sends.length} sent, ${W3.signs} signed)`);
+      await closeAll(r);
+      // e. TACE, whose market is paid in ETH: no approval, the ETH goes with the purchase
+      await fresh('c4'); position('c4', 'eth', 5000n * E18, E18 / 10n);
+      r = await opened('c4', '&v=eth&t=close');
+      const W4 = r.walletLog;
+      await readyGo(r.page, /Buy TACE and close vault/);
+      ok(/^2 confirmations in your wallet: buy TACE, then repay and take out your TAC \(and a signature that costs nothing\)\. Any TACE left over stays in your wallet\.$/.test(await text(r.page, '#hint')) && /You pay\s*0\.001\d* ETH/.test(await text(r.page, '#info')), 'with ETH as the market\'s quote there is no approval to ask for');
+      await r.page.click('#go'); await closed(r.page);
+      const S4 = sends(W4), v4 = vaultOf(ETH, 'c4');
+      ok(S4.length === 2 && S4[0].to === poolsOf(SYN.eth)[0].toLowerCase() && S4[0].data.startsWith('0xa6220b66') && S4[0].value > 5n * 10n ** 14n && S4[0].value < 2n * 10n ** 15n && S4[1].to === ETH.toLowerCase() && S4[1].data.startsWith('0xac9650d8') && v4.c === 0n && v4.d === 0n, `the purchase carries its ETH (${S4[0]?.value}) and the vault call follows; the vault is empty`);
+      await closeAll(r);
+      // f. in an auction: repaying all of it ends the auction, and the TAC comes out in the same transaction
+      await fresh('c6'); position('c6', 'usd', 5000n * E18, 300n * E18); await mintSyn('usd', ACC.c6.a, 10n * E18);
+      setPrice(P0 * 21n / 100n); send('bob', USD, 'liquidate(address)', ACC.c6.a);
+      ok(vaultOf(USD, 'c6').a !== 0n, 'the vault is in an auction');
+      r = await opened('c6', '&t=close');
+      const W6 = r.walletLog;
+      await readyGo(r.page, /^Close vault$/);
+      ok(/It also ends the auction\.$/.test(await text(r.page, '#hint')), 'the tab says closing ends the auction');
+      await r.page.click('#go'); await closed(r.page);
+      const v6 = vaultOf(USD, 'c6');
+      ok(sends(W6).length === 1 && v6.c === 0n && v6.d === 0n && v6.a === 0n, 'one transaction repays it, ends the auction and takes the TAC out');
+      await closeAll(r);
+      setPrice(P0);
+      // g. a market too thin for what is missing: nothing is offered that cannot be done
+      await fresh('c7'); position('c7', 'usd', 40000n * E18, 2000n * E18); send('c7', SYN.usd, 'transfer(address,uint256)', ACC.bob.a, String(2000n * E18));
+      r = await opened('c7', '&t=close');
+      await until(r.page, () => /cannot sell/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^You hold 0 of the 2,020 TACD you owe, and the market cannot sell the 2,020 more that closing takes now\. Repay part of it, or close when the market holds more\.$/.test(await text(r.page, '#hint')) && await r.page.$eval('#go', (b) => b.disabled), 'when no market can sell what is missing the tab says so and does nothing');
+      await closeAll(r);
+      oracleSet(o0);
     }
   }
 

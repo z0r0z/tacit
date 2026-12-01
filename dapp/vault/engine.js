@@ -187,7 +187,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (t === 'repay') {
       const bal = d.synBal ?? 0n; P.max = x.rep.max; P.maxText = who() ? `You hold ${syn(x, bal)} · Max` : '';
       if (m.debt === 0n) { P.cta = 'Nothing to repay'; return P; }
-      const shortOf = `Your debt includes the borrow fee.${ui.market ? ` ${ui.market(x.V.key, sym)}` : ''}`;
+      const shortOf = `Your debt includes the borrow fee.${ui.market ? ` ${ui.market(x.V.key, sym)}` : ''}${ui.closeLink?.(x.V.key) || ''}`;
       if (bal < m.debt) P.hint = `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe. ${shortOf}`;
       if (none) { P.cta = 'Enter an amount'; return P; }
       const c = M.checkRepay({ amount: amt, debt: m.debt, balance: bal, minDebt: x.s.minDebt });
@@ -215,7 +215,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (m.collateral === 0n) { P.cta = 'Nothing to withdraw'; return P; }
     // a 0 beside Max says nothing: when the debt holds every TAC the tab says so (and what frees it, and where the fee's worth of the synth is sold) without a number typed
     const bal = d.synBal ?? 0n;
-    const held = m.debt > 0n && x.wmax === 0n ? M.lockedHint({ collateral: m.collateral, debt: m.debt, balance: bal, minDebt: x.s.minDebt, pB: d.pB, mint: x.s.mint, mintText: mint, dp: x.k.dp, sym }) + (bal < m.debt && ui.market ? ` ${ui.market(x.V.key, sym)}` : '') : '';
+    const held = m.debt > 0n && x.wmax === 0n ? M.lockedHint({ collateral: m.collateral, debt: m.debt, balance: bal, minDebt: x.s.minDebt, pB: d.pB, mint: x.s.mint, mintText: mint, dp: x.k.dp, sym }) + (bal < m.debt && ui.market ? ` ${ui.market(x.V.key, sym)}${ui.closeLink?.(x.V.key) || ''}` : '') : '';
     if (none) { P.cta = 'Enter an amount'; P.hint = held; return P; }
     P.cta = 'Withdraw TAC';
     if (amt > x.wmax) {
@@ -557,6 +557,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
   return {
     load, derive, readable, setFeed, busyNote, lapsedCure, postOf, lapsed, needs, planOf, run, loadFeed, pokeFeed, prepare, maybePrepare, checkRouter, detectBatch,
     feedOf, oracleOf, viaOf, viaPending, F, PREP, VENUE, recordHint, gasEth, tac, syn, pctOf, feeText, priceText, chainNow, chainDeadline, now,
+    simulate, withAccess, askTicket, sendAsBundle, failText, errText,           // what vault/close.js sends with
     get ethCall() { return ethCall; }, get batch() { return batch; },
   };
 }

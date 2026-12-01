@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /vault/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/vault/app.js?cb=02eb343e">
+<link rel="modulepreload" href="/vault/app.js?cb=b9200c31">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/vault/math.js?cb=57814eee">
@@ -32,10 +32,11 @@
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/vault/feed.js?cb=bd584ab8">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/vault/pools.js?cb=5444f593">
+<link rel="modulepreload" href="/vault/pools.js?cb=fafa9980">
 <link rel="modulepreload" href="/vault/batch.js?cb=4beda57b">
 <link rel="modulepreload" href="/vault/reopen.js?cb=40aab9d5">
-<link rel="modulepreload" href="/vault/engine.js?cb=bdb9b2ef">
+<link rel="modulepreload" href="/vault/close.js?cb=616e20d7">
+<link rel="modulepreload" href="/vault/engine.js?cb=dc4b0b43">
 <link rel="modulepreload" href="/vault/router.js?cb=21df6509">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
@@ -717,8 +718,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <section class="panel p-ticket" id="ticket" aria-labelledby="tk-h">
           <p class="eyebrow" id="tk-h">Move TAC and borrow</p>
           <div class="seg big tabs" id="acts" role="group" aria-label="What to do"></div>
-          <div class="lbl"><span id="amt-lbl">TAC to deposit</span><button class="linkbtn" id="bal" type="button" hidden></button></div>
-          <div class="amt"><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u" id="unit">TAC</span></div>
+          <div class="lbl" id="amt-row"><span id="amt-lbl">TAC to deposit</span><button class="linkbtn" id="bal" type="button" hidden></button></div>
+          <div class="amt" id="amt-box"><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u" id="unit">TAC</span></div>
           <div class="chips" id="chips" role="group" aria-label="Quick amounts"></div>
           <div class="rows" id="info"></div>
           <div id="after"></div>
@@ -799,6 +800,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/vault/app.js?cb=02eb343e"></script>
+<script type="module" src="/vault/app.js?cb=b9200c31"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@ import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=d694
 import * as M from '/vault/math.js?cb=57814eee';
 import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=4beda57b';
 import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
+import { quoteBuy, GAS_KEEP as BUY_GAS } from '/vault/close.js?cb=616e20d7';
 
 const WAD = 10n ** 18n, ZERO = '0x0000000000000000000000000000000000000000';
 const MIN_LIQUIDITY = 1000n, EMPTY_LP = 1000000n;
@@ -190,7 +191,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         hold.push({ to: synth, data: SEL.balanceOf + acct }, { to: synth, data: SEL.allowance + acct + addrWord(cfg.factory) });
         for (const s of qsyms) { const q = quotes[s]; hold.push(...(q.addr ? [{ to: q.addr, data: SEL.balanceOf + acct }, { to: q.addr, data: SEL.allowance + acct + addrWord(cfg.factory) }] : [{ to: MULTICALL3, data: SELS.ethBalance + acct }])); }
       }
-      const r = await batch([...calls, ...hold]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
+      const palw = acc ? markets.flatMap((x) => (x.m.quote.addr ? [{ to: x.m.quote.addr, data: SEL.allowance + acct + addrWord(x.pool) }] : [])) : [];   // what the account has let each pool take of its token quote (a purchase from the pool, vault/close.js)
+      const r = await batch([...calls, ...hold, ...palw]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
       markets = markets.map((x, i) => {
         const b = i * per;
         return { ...x, exists: w(b) === 1n, r0: w(b + 1) ?? 0n, r1: w(b + 2) ?? 0n, supply: w(b + 3) ?? 0n, sqrtNow: w(b + 4), mine: acc ? w(b + 5) ?? 0n : 0n };
@@ -200,6 +202,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         let j = markets.length * per;
         held.acc = acc; held.balS = w(j++) ?? 0n; held.allowS = w(j++) ?? 0n; held.quote = {};
         for (const s of qsyms) { const bal = w(j++) ?? 0n; held.quote[s] = { bal, allow: quotes[s].addr ? w(j++) ?? 0n : 2n ** 256n - 1n }; }
+        markets = markets.map((x) => (x.m.quote.addr ? { ...x, allowP: w(j++) ?? 0n } : { ...x, allowP: null }));
       }
       P.by[key] = { markets, hold: held, discAt, at: Date.now() };
       if (key === P.key) P.failed = false;
@@ -510,5 +513,21 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   // whether some market of `key` holds liquidity at a price it trades at
   // (null until the markets of `key` have been read)
   const live = (key) => (!keys.includes(key) || !V(key) ? null : list(key).some((m) => seeded(m) && !drained(m) && inRange(m)));
-  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live };
+  // The cheapest way to buy `want` of the vault's token now, from the pools as last read (vault/close.js quoteBuy), with what the account holds of the quote and has let the pool take:
+  // { ok: true, pool, tokenIn, amountIn, maxIn, out, minOut, qsym, qdec, bal, allow, tier, fee } or { ok: false, why: 'reading' | 'none' (no market trades) | 'thin' (none can sell that much) }.
+  // A market the account cannot pay for comes last; among those of one quote the one that takes the least wins.
+  function buyPlan(key, want) {
+    const v = V(key);
+    if (!v) return { ok: false, why: 'reading' };
+    const trading = list(key).filter((x) => seeded(x) && !drained(x) && inRange(x));
+    if (!trading.length) return { ok: false, why: 'none' };
+    const mine = v.hold?.acc && W.account && v.hold.acc.toLowerCase() === W.account.toLowerCase() ? v.hold : null;
+    const found = trading.map((x) => ({ x, q: quoteBuy(x.m, { supply: x.supply, r0: x.r0, r1: x.r1 }, want) })).filter((c) => c.q).map((c) => ({ ...c, bal: mine?.quote?.[c.x.m.quote.sym]?.bal ?? null }));
+    if (!found.length) return { ok: false, why: 'thin' };
+    const poor = (c) => (c.bal != null && c.bal < (c.q.tokenIn === ZERO ? c.q.maxIn + BUY_GAS : c.q.maxIn) ? 1 : 0);
+    found.sort((a, b) => poor(a) - poor(b) || (a.x.m.quote.sym === b.x.m.quote.sym ? (a.q.maxIn < b.q.maxIn ? -1 : a.q.maxIn > b.q.maxIn ? 1 : 0) : 0));
+    const { x, q, bal } = found[0];
+    return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
+  }
+  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }
