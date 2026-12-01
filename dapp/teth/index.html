@@ -24,7 +24,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload-roots: /teth/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/teth/app.js?cb=c576faea">
+<link rel="modulepreload" href="/teth/app.js?cb=7666daa8">
 <link rel="modulepreload" href="/relay-route.js?cb=6a45a703">
 <link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -518,6 +518,22 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .prose p { margin: 0 0 12px; color: var(--mute); font-size: 13px; max-width: 70ch; } .prose p b { color: var(--ink); font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* The TAC market keeps its own wallet controls, with the mobile Home avatar when a Tacit session is open. */
+header.top :is(.trade-brand-mobile, .trade-wallet-avatar, .trade-tacit-wallet.chip) { display: none; }
+@media (max-width: 640px) {
+  header.top .trade-brand-desktop, header.top [data-tacit-wallet-link] #wallet-chip { display: none; }
+  header.top .trade-brand-mobile { display: inline; }
+  header.top [data-tacit-wallet-link] .trade-tacit-wallet.chip { display: inline-flex; text-decoration: none; }
+  header.top :is(#wallet-chip[data-tacit-avatar], .trade-tacit-wallet.chip) {
+    width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
+  }
+  header.top #wallet-chip[data-tacit-avatar] { position: relative; }
+  header.top #wallet-chip[data-tacit-avatar] :is(#wallet-dot:not(.warn), #wallet-label, #wallet-pfp) { display: none; }
+  header.top #wallet-chip[data-tacit-avatar] #wallet-dot.warn { position: absolute; top: 2px; right: 2px; }
+  header.top :is(#wallet-chip[data-tacit-avatar], .trade-tacit-wallet) .trade-wallet-avatar[src] {
+    display: block; border-radius: 50%; image-rendering: pixelated;
+  }
+}
 </style>
 <!-- style:shared:end -->
 <style>
@@ -1045,6 +1061,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/teth/app.js?cb=c576faea"></script>
+<script type="module" src="/teth/app.js?cb=7666daa8"></script>
 </body>
 </html>

@@ -16,7 +16,7 @@ function statusOf(item, inProgress) {
 }
 
 // Mount once and update with the activity chosen by the host surface.
-export function mountActivityPreview(root, { onOpen, controls } = {}) {
+export function mountActivityPreview(root, { onOpen, controls, showHeading = true } = {}) {
   const doc = root.ownerDocument;
   const href = new URL('/activity-preview.css?cb=456a0e30', import.meta.url).href;
   if (!doc.head.querySelector('link[data-activity-preview]')) {
@@ -25,9 +25,6 @@ export function mountActivityPreview(root, { onOpen, controls } = {}) {
     doc.head.append(link);
   }
 
-  const heading = doc.createElement('h3');
-  heading.className = 'activity-preview-heading';
-  heading.textContent = 'Recent activity';
   const clock = '<span class="activity-preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 3 6m-3-2v-4h4m4-5v5l3 2"/></svg></span>';
   const arrow = '<svg class="activity-preview-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg>';
   const empty = doc.createElement('div');
@@ -52,7 +49,13 @@ export function mountActivityPreview(root, { onOpen, controls } = {}) {
       ${arrow}
     </span>`;
   if (onOpen) button.addEventListener('click', onOpen);
-  root.replaceChildren(heading, empty, button);
+  root.replaceChildren(empty, button);
+  if (showHeading) {
+    const heading = doc.createElement('h3');
+    heading.className = 'activity-preview-heading';
+    heading.textContent = 'Recent activity';
+    root.prepend(heading);
+  }
 
   const get = (name) => button.querySelector('.activity-preview-' + name);
   const label = get('label'), status = get('status'), date = get('date');

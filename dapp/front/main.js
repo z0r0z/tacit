@@ -31,7 +31,7 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { balanceRows } from '/wallet-balances.js?cb=1cd3e7a4';
 import { PLACES, portfolio, byAsset } from '/portfolio.js?cb=fe14216a';
-import { PXS_KEY, PX_CALLS, pxFigures, paintPx, pxState, pxEarly } from '/px-strip.js?cb=e591019d';
+import { PXS_KEY, PXS_MS, PX_CALLS, pxFigures, pxUsd, paintPx, pxState, pxEarly } from '/px-strip.js?cb=a9d5dc44';
 import { zapPlan, zapPlanFor, zapCalldata, zapSettleCalldata, zapSplitSearch, zapPlanExt, zapPlanExtFor, addRoute, zapWorth, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { newIntent, autoNext, afterStep, stageOf, autoLine } from '/lockmint-auto.js?cb=596b11e2';
 import { autoClaimPick, autoClaimOff, autoClaimSet, autoClaimHint, autoClaimHeldByFee, autoClaimFeeShare, AUTO_CLAIM_SHARE } from '/auto-claim.js?cb=85ec772b';
@@ -49,8 +49,8 @@ import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBri
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=85580978';
-import { mountActivityPreview } from '/activity-preview.js?cb=0b5a1515';
-import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { mountActivityPreview } from '/activity-preview.js?cb=d3872d14';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
 import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=0111fd9f';
 // The relay's API goes through the private route when a forwarder answers it (private-route.js apiFetch). The pool client below and the page's own reads of the relay take their fetch from here at each
 // call, so a call made before this has loaded is a plain fetch, as it always was.
@@ -2568,7 +2568,6 @@ function btcSend(to, sats) {
   });
 }
 
-const walletAvatarSrc = (seed) => `data:image/svg+xml;base64,${btoa(invaderSvg(seed, 64))}`;
 let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
@@ -2579,8 +2578,7 @@ function paintWallet() {
     if (avatarAddress) {
       avatar.src = walletAvatarSrc(avatarAddress);
       const placeholder = $('#wallet-avatar-placeholder');
-      // Hexadecimal ASCII for "tacit". Every wallet uses this same masked avatar.
-      if (!placeholder.hasAttribute('src')) placeholder.src = walletAvatarSrc(0x7461636974n);
+      if (!placeholder.hasAttribute('src')) placeholder.src = walletAvatarSrc(maskedAvatarSeed);
     } else avatar.removeAttribute('src');
     walletAvatarAddress = avatarAddress;
   }
@@ -6511,6 +6509,10 @@ function loadTacPrice(force = false, book = false) {
 function paintPxs(v = TPX.v) {
   const el = $('#pxs');
   if (el) paintPx(el, v);
+  if (hxHomeOn()) {
+    paintHomePrices(v);
+    if (v) dashSoon();
+  }
 }
 const sig = (x, n = 3) => (x >= 1 ? nfmt({ maximumFractionDigits: 2 }).format(x) : nfmt({ maximumSignificantDigits: n, maximumFractionDigits: 20 }).format(x));
 const satsFmt = (n) => (n >= 100 ? Math.round(n).toLocaleString('en-US') : nfmt({ maximumFractionDigits: 1 }).format(n));
@@ -14557,7 +14559,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=1ad07a4a').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=6f675860').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14675,7 +14677,7 @@ function hxSwap() {
 
 // Home borrows the existing card while its dialog is open. Keeping the node
 // preserves input, quote and proof state when the card returns to its inline slot.
-const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balanceHidden: false };
+const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balancePub: null, balanceHidden: false };
 const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
 const hxHomeOn = () => hxHomePhone() && !!S.key;
 const transactionDialog = $('#mobile-transaction');
@@ -14790,6 +14792,7 @@ function paintHeaderTotal(summary) {
   const worth = DASH.id === dashId() ? DASH.worth : null;
   const masked = !!summary && HMH.balanceHidden;
   button.hidden = !summary && !(worth?.all > 0);
+  document.documentElement.toggleAttribute('data-wallet-masked', masked);
   $('b', button).textContent = masked ? '****' : summary?.amount ?? (worth ? usdFmt(worth.all) : '—');
   if (masked) button.setAttribute('aria-label', 'Total balance hidden, open Portfolio');
   else button.removeAttribute('aria-label');
@@ -14834,13 +14837,73 @@ function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mob
     </li>`)}</ul>`;
   if (body.__view !== view.s) { body.__view = view.s; mount(body, view); }
 }
+function homeShieldShare(asset) {
+  if (asset.v == null || asset.v <= 0n || asset.rows.some((r) => r.err)) return '';
+  const shielded = asset.rows.reduce((total, row) => {
+    return row.place === 'private' || row.place === 'pay'
+      ? total + row.v * 10n ** BigInt(asset.dec - (row.dec ?? 18))
+      : total;
+  }, 0n);
+  if (shielded <= 0n) return '';
+  const share = shielded * 100n / asset.v;
+  const label = share === 0n ? '<1%' : `${share}%`;
+  return html`<span class="mh-shield-share" title="Share held in Private and Pay pools">
+    <svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span>${label}<span class="sr"> shielded</span></span>
+  </span>`;
+}
+function paintHomeHoldings() {
+  const list = $('#mh-holdings');
+  const groups = S.key && DASH.id === dashId() ? DASH.groups : null;
+  const masked = HMH.balanceHidden;
+  const assets = byAsset(groups, { kind: dashKind }).assets.filter((a) => a.rows.some((r) => r.v > 0n));
+  const mask = html`<span aria-label="Balance hidden">****</span>`;
+  const view = html`${assets.map((a) => {
+    const rounded = a.v == null ? null : fmt(a.v, a.dec, a.max);
+    const amount = rounded === '0' && a.v > 0n ? fmt(a.v, a.dec, a.dec) : rounded;
+    const icon = a.id === 'eth' ? icoHtml('tk-teth') : pfMark(a);
+    return html`<li><a href="/#portfolio" data-link="portfolio" data-mh-holding="${a.id}">
+      <span class="ppg-ic">${icon}</span>
+      <span class="mh-asset-copy"><b>${a.name}</b><small class="mh-muted mh-asset-quantity">${masked ? mask
+        : amount == null ? html`<span title="Balance unavailable">—</span>`
+        : html`<span>${amount} ${a.name}</span>${homeShieldShare(a)}`}</small></span>
+      <span class="mh-asset-value">${masked ? mask
+        : a.usd == null ? html`<span class="mh-muted" title="USD value unavailable">—</span>` : usdSmall(a.usd)}</span>
+    </a></li>`;
+  })}`;
+  if (list.__view !== view.s) {
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.mhHolding : null;
+    list.__view = view.s;
+    mount(list, view);
+    if (focused) (list.querySelector(`[data-mh-holding="${CSS.escape(focused)}"]`) || $('#mh-assets')).focus({ preventScroll: true });
+  }
+  list.hidden = !assets.length;
+  $('#mh-market').hidden = !!assets.length;
+}
+function paintHomePrices(v = TPX.v) {
+  const saved = v ? null : store.get(PXS_KEY);
+  const prices = pxUsd(v ?? (Date.now() - (saved?.at ?? 0) < PXS_MS ? saved.v : null));
+  for (const price of $$('[data-mh-price]', HMH.home)) {
+    const asset = price.dataset.mhPrice, usd = prices[asset];
+    const known = Number.isFinite(usd) && usd > 0;
+    const text = !known ? '—' : asset === 'tac' && usd < 1 ? '$' + usd.toFixed(3) : usdFmt(usd);
+    if (price.textContent !== text) price.textContent = text;
+    if (known) price.removeAttribute('title');
+    else price.title = 'Price unavailable';
+  }
+}
 function hxHomePaint() {
   if (!HMH.home) return;
   const depositRow = $('#mh-deposits');
   const on = hxHomeOn(), was = !HMH.home.hidden;
+  const pub = S.key?.pubHex ?? null;
+  if (pub !== HMH.balancePub) {
+    HMH.balancePub = pub;
+    HMH.balanceHidden = !!pub && walletMasked(pub);
+  }
   if (on !== was) {
     const promotions = $('#home-promos');
-    if (on) $('#mh-activity').before(promotions);
+    if (on) $('#mh-overview').before(promotions);
     else HMH.home.before(promotions);
   }
   HMH.home.hidden = !on;
@@ -14852,6 +14915,7 @@ function hxHomePaint() {
     if (!S.key) {
       homeActivity?.update(null);
       homeActivityPub = null;
+      paintHomeHoldings();
       if (depositRow.__view) { depositRow.replaceChildren(); depositRow.__view = ''; }
       HMH.balanceHidden = false;
       const value = $('#mh-portfolio-value');
@@ -14873,11 +14937,13 @@ function hxHomePaint() {
     // Keep the landing's automatic swap lane out of Home unless the user has already started using it.
     SWC.promoFree?.();
     hxPromoBack();
-    homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct });
+    homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct, showHeading: false });
+    paintHomePrices();
     payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
   }
   if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
   hxHomePortfolioPaint(summary);
+  paintHomeHoldings();
   const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
   const first = deposits[0], link = first && DASH_DO[first.sheet][0];
   const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
@@ -14893,6 +14959,28 @@ function hxHomeInit() {
   if (!HMH.home) return;
   HMH.requested = !!SWC.url;
   HMH.phone.addEventListener('change', hxHomePaint);
+  const tablist = $('.mh-tabs', HMH.home);
+  const tabs = [...$$('[role="tab"]', tablist)];
+  const selectTab = (tab) => {
+    for (const button of tabs) {
+      const on = button === tab;
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !on;
+    }
+  };
+  tablist.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) selectTab(tab);
+  });
+  tablist.addEventListener('keydown', (event) => {
+    const index = tabs.indexOf(event.target);
+    const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+    if (index < 0 || next == null) return;
+    event.preventDefault();
+    selectTab(tabs[next]);
+    tabs[next].focus();
+  });
   HMH.home.addEventListener('click', (e) => {
     const opener = e.target.closest('[data-mh-mode]');
     if (!opener) return;
@@ -14903,9 +14991,11 @@ function hxHomeInit() {
   });
   $('#mh-portfolio-value').onclick = () => {
     HMH.balanceHidden = !HMH.balanceHidden;
+    setWalletMasked(HMH.balancePub, HMH.balanceHidden);
     const summary = mobilePortfolioSummary();
     paintHeaderTotal(summary);
     hxHomePortfolioPaint(summary);
+    paintHomeHoldings();
   };
   const portfolioBadge = $('#mh-portfolio-badge');
   portfolioBadge.onclick = (event) => {
@@ -15467,7 +15557,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=c60ff644')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=35de738c')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

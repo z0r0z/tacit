@@ -1,4 +1,4 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=526a8274';
+import { openBtcWallet } from '/trade/btc-session.js?cb=ada64852';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';

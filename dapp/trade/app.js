@@ -12,6 +12,8 @@ import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
+import { maskedAvatarSeed, walletAvatarSrc, walletMasked } from '/wallet-avatar.js?cb=434041ab';
+import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=6111c81f';
@@ -830,7 +832,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=c60ff644').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=35de738c').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -852,11 +854,27 @@ function ethKeyFor(account) {
 }
 // The Tacit key is locked when the page's wallet moves to another account, as everywhere on the site: but only a key that wallet opened. A key
 // opened another way (the sheet's own sign-in, before a wallet was connected here, or with another wallet) is not the page wallet's to lock.
+let headerAvatarSeed = null;
+function paintTradeAvatar(key) {
+  const address = key ? bitcoin.session.evmAddress : null;
+  const seed = address && walletMasked(key.pubHex) ? maskedAvatarSeed : address;
+  const chip = $('#wallet-chip');
+  chip.toggleAttribute('data-tacit-avatar', !!seed && !!W.account);
+  chip.parentElement.toggleAttribute('data-tacit-wallet-link', !!seed && !W.account);
+  if (seed === headerAvatarSeed) return;
+  headerAvatarSeed = seed;
+  const src = seed ? walletAvatarSrc(seed) : null;
+  for (const image of chip.parentElement.querySelectorAll('.trade-wallet-avatar')) {
+    if (src) image.src = src;
+    else image.removeAttribute('src');
+  }
+}
 function syncMe() {
   const k = bitcoin?.session.unlocked ? bitcoin.session.key : null;
   if (!k) ME.pageKey = null;
   else if (k.mode === 'eth' && W.account && lc(k.address) === lc(W.account)) ME.pageKey = lc(k.pubHex);
   if (k?.mode === 'eth' && W.account && lc(k.address) !== lc(W.account) && ME.pageKey === lc(k.pubHex)) { ME.pageKey = null; bitcoin.lock(); return; }
+  paintTradeAvatar(k);
   const open = k ? lc(k.pubHex) : null, pub = open || ethKeyFor(W.account), how = open ? 'open' : pub ? 'record' : '';
   if (pub === ME.pub && how === ME.how) { renderBook(); return; }
   ME.pub = pub; ME.how = how; rebuildBook();
@@ -1450,6 +1468,14 @@ if ('IntersectionObserver' in window) {
 setTimeout(startFarm, 2500);
 
 connect.restore();
+// Restore the existing Tacit session for the mobile header without prompting for a wallet.
+const mobileHeader = matchMedia('(max-width: 640px)');
+function restoreHeaderWallet() {
+  if (mobileHeader.matches && tabKeyRead()) getBitcoin().catch(() => {});
+}
+mobileHeader.addEventListener('change', restoreHeaderWallet);
+addEventListener('pageshow', () => { restoreHeaderWallet(); if (bitcoin) syncMe(); });
+restoreHeaderWallet();
 
 {
   const stick = $('#stick'), ticket = $('.p-ticket');

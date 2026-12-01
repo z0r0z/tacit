@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
 <script src="/front-route.js?cb=3499e5e3"></script>
-<script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
+<script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=35b41df1" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=873c22c7">
+<link rel="modulepreload" href="/front/main.js?cb=cb4eb3ff">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -71,7 +71,7 @@
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
 <link rel="modulepreload" href="/portfolio.js?cb=fe14216a">
-<link rel="modulepreload" href="/px-strip.js?cb=e591019d">
+<link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
 <link rel="modulepreload" href="/auto-claim.js?cb=85ec772b">
@@ -89,10 +89,11 @@
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/activity.js?cb=85580978">
-<link rel="modulepreload" href="/activity-preview.js?cb=0b5a1515">
+<link rel="modulepreload" href="/activity-preview.js?cb=d3872d14">
+<link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/sheet.js?cb=0111fd9f">
-<link rel="modulepreload" href="/swap/card.js?cb=1ad07a4a">
+<link rel="modulepreload" href="/swap/card.js?cb=6f675860">
 <link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -2293,15 +2294,15 @@ html:not([data-page="spx"]) {
 @media (max-width: 640px) {
   .mobile-home .hero > :is(.hero-t, #hx, .starts, .proof-row, .says, .tape),
   .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
-  .mobile-home #hold-tot,
+  .mobile-home :is(#hold-tot, #pxs),
   .mobile-home #dash:not(:has(#dash-due > *)),
   .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
   :root:not([data-page="spx"]) header.top #wallet:has(> #wallet-avatar[src]) {
     width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
   }
   :root:not([data-page="spx"]) #wallet-avatar[src] { display: block; }
-  :root:not([data-page="spx"]):has(#mh-portfolio-value[data-masked]) #wallet-avatar { display: none; }
-  :root:not([data-page="spx"]):has(#mh-portfolio-value[data-masked]) #wallet-avatar-placeholder[src] { display: block; }
+  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar { display: none; }
+  :root[data-wallet-masked]:not([data-page="spx"]) #wallet-avatar-placeholder[src] { display: block; }
   :root:not([data-page="spx"]) #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
   .mh .home-promos { width: 100%; margin: 0 0 16px; }
   .mh .promo-card {
@@ -2363,6 +2364,31 @@ html:not([data-page="spx"]) {
   overflow-x: auto; scrollbar-width: none;
 }
 .mh-actions::-webkit-scrollbar { display: none; }
+.mh-tabs { display: flex; gap: 18px; }
+.mh-tabs button {
+  min-height: 44px; padding: 8px 2px 0; border: 0;
+  background: none; color: var(--mute); font: inherit; font-weight: 600; cursor: pointer;
+}
+.mh-tabs button[aria-selected="true"] { color: var(--ink); }
+.mh-assets { display: grid; margin: 0; padding: 0; list-style: none; }
+.mh-assets a {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 48px; padding: 6px 2px; color: var(--ink); text-decoration: none;
+}
+.mh-assets .tk { width: 28px; height: 28px; }
+.mh-asset-copy { display: grid; min-width: 0; }
+.mh-asset-copy :is(b, small) { overflow-wrap: anywhere; }
+.mh-asset-quantity { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
+.mh-shield-share {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: 999px;
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent);
+  font-size: 10px; font-weight: 600; white-space: nowrap;
+}
+.mh-shield-share .mh-icon { width: 11px; height: 11px; }
+.mh-asset-value { text-align: right; font-variant-numeric: tabular-nums; }
+.mh-assets [data-mh-price] { font-variant-numeric: tabular-nums; }
+.mh-assets [data-mh-price][title] { color: var(--mute); }
+@media (hover: hover) { .mh-assets a:hover b { text-decoration: underline; text-underline-offset: 3px; } }
 .mh .mh-actions button:focus-visible { outline-offset: -4px; }
 .mh-actions button {
   display: grid; justify-items: start; align-content: center; gap: 6px; min-height: 76px; padding: 10px; text-align: left;
@@ -2990,7 +3016,21 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <button type="button" data-mh-mode="shield" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 2 7 7 10 5-3 7-6 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg><span>Shield</span></button>
         <button type="button" data-mh-mode="more" aria-haspopup="dialog"><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>More</span></button>
       </div>
-      <div id="mh-activity"></div>
+      <div id="mh-overview">
+        <div class="mh-tabs" role="tablist" aria-label="Wallet overview">
+          <button type="button" role="tab" id="mh-tab-assets" aria-controls="mh-assets" aria-selected="true">Assets</button>
+          <button type="button" role="tab" id="mh-tab-activity" aria-controls="mh-activity" aria-selected="false" tabindex="-1">Activity</button>
+        </div>
+        <div id="mh-assets" role="tabpanel" aria-labelledby="mh-tab-assets" tabindex="0">
+          <ul class="mh-assets" id="mh-holdings" aria-label="Your holdings" role="list" hidden></ul>
+          <ul class="mh-assets" id="mh-market" aria-label="Asset prices in US dollars" role="list">
+            <li><a href="/cbtc/"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg><b>BTC</b><span data-mh-price="btc" title="Price unavailable">—</span></a></li>
+            <li><a href="/teth/"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><b>ETH</b><span data-mh-price="eth" title="Price unavailable">—</span></a></li>
+            <li><a href="/trade/tac/"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>TAC</b><span data-mh-price="tac" title="Price unavailable">—</span></a></li>
+          </ul>
+        </div>
+        <div id="mh-activity" role="tabpanel" aria-labelledby="mh-tab-activity" tabindex="0" hidden></div>
+      </div>
     </section>
     <div class="hero-t">
       <h1 id="hero-h">Private <span class="hero-w2">DeFi</span><span class="sr"> on BTC and ETH</span><span class="hero-pair" aria-hidden="true"><svg class="tk"><use href="#tk-btc"/></svg><svg class="tk"><use href="#tk-eth"/></svg></span></h1>
@@ -3336,6 +3376,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=873c22c7"></script>
+<script type="module" src="/front/main.js?cb=cb4eb3ff"></script>
 </body>
 </html>

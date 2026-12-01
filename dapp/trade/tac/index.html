@@ -57,7 +57,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=88b601cf">
+<link rel="modulepreload" href="/trade/app.js?cb=ee031ee9">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -73,6 +73,9 @@
 <link rel="modulepreload" href="/trade/book.js?cb=577d1f94">
 <link rel="modulepreload" href="/trade/pools.js?cb=8f983ea2">
 <link rel="modulepreload" href="/zboards.js?cb=e8d21aec">
+<link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
@@ -541,6 +544,22 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .prose p { margin: 0 0 12px; color: var(--mute); font-size: 13px; max-width: 70ch; } .prose p b { color: var(--ink); font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+/* The TAC market keeps its own wallet controls, with the mobile Home avatar when a Tacit session is open. */
+header.top :is(.trade-brand-mobile, .trade-wallet-avatar, .trade-tacit-wallet.chip) { display: none; }
+@media (max-width: 640px) {
+  header.top .trade-brand-desktop, header.top [data-tacit-wallet-link] #wallet-chip { display: none; }
+  header.top .trade-brand-mobile { display: inline; }
+  header.top [data-tacit-wallet-link] .trade-tacit-wallet.chip { display: inline-flex; text-decoration: none; }
+  header.top :is(#wallet-chip[data-tacit-avatar], .trade-tacit-wallet.chip) {
+    width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
+  }
+  header.top #wallet-chip[data-tacit-avatar] { position: relative; }
+  header.top #wallet-chip[data-tacit-avatar] :is(#wallet-dot:not(.warn), #wallet-label, #wallet-pfp) { display: none; }
+  header.top #wallet-chip[data-tacit-avatar] #wallet-dot.warn { position: absolute; top: 2px; right: 2px; }
+  header.top :is(#wallet-chip[data-tacit-avatar], .trade-tacit-wallet) .trade-wallet-avatar[src] {
+    display: block; border-radius: 50%; image-rendering: pixelated;
+  }
+}
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -847,7 +866,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 <div class="shell">
 
   <header class="top">
-    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>assets</i></a>
+    <a class="brand" href="/" aria-label="tacit"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i class="trade-brand-desktop">assets</i><i class="trade-brand-mobile" aria-hidden="true">v1</i></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
@@ -882,7 +901,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </details>
         </nav>
       <!-- chrome:nav:end -->
-      <button class="chip" id="wallet-chip" type="button" aria-label="Connect a wallet"><span class="dot" id="wallet-dot"></span><span id="wallet-label">Connect</span></button>
+      <button class="chip" id="wallet-chip" type="button" aria-label="Connect a wallet"><span class="dot" id="wallet-dot"></span><img class="trade-wallet-avatar" alt="" width="32" height="32"><span id="wallet-label">Connect</span></button>
+      <a class="chip trade-tacit-wallet" href="/#wallet" aria-label="Open Tacit wallet"><img class="trade-wallet-avatar" alt="" width="32" height="32"></a>
     </div>
   </header>
 
@@ -1011,6 +1031,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=88b601cf"></script>
+<script type="module" src="/trade/app.js?cb=ee031ee9"></script>
 </body>
 </html>

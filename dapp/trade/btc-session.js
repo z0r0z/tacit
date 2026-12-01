@@ -5,6 +5,7 @@
 // These are the ways in /tac has (dapp/tac/app.js) that need nothing but the wallet or the passkey itself. A key pasted in, one saved in
 // the browser and one an extension funds each ask for a passphrase in tacit.js's own dialogs, which belong to the classic app.
 
+import { makeEvmAccount } from '/evm-account.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
 const TACIT_URL = '/tacit.js?cb=fbe4ccce', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=ed67f38d';
@@ -68,7 +69,7 @@ export async function openBtcWallet(T, { k = null, tPriv, passkey = false }) {
 
 // `busy()`: true while the page is in the middle of an action; a key is not locked for lack of use while it is.
 export function makeBtcSession({ moved = null, busy = null } = {}) {
-  let T = null, D = null, prf = null, K = null, evm = null, loading = null, key = null, walletQ = Promise.resolve();
+  let T = null, D = null, prf = null, K = null, evm = null, loading = null, key = null, evmAddress = null, walletQ = Promise.resolve();
   const listeners = new Set(), emit = () => listeners.forEach((f) => { try { f(); } catch { /* a listener must not break the session */ } });
 
   const load = () => (loading ||= (async () => {
@@ -111,6 +112,8 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
       T.wallet.mode = DERIVED.has(k.mode) ? k.mode : null;                  // a derived key is its own backup: tacit.js asks for no export before a listing
       try { T.invalidateHoldingsCache?.(); } catch { /* the cache is rebuilt on the next read */ }
     });
+    const account = makeEvmAccount({ secp: D.secp, keccak256: D.keccak_256, sha256: D.sha256 });
+    evmAddress = account.deriveEvmAccount(D.hexToBytes(priv), 'mainnet').address;
     key = { ...rest, pubHex };
     writeJson(RECORD, key);
     tabKeyWrite({ ...k, pubHex });
@@ -118,6 +121,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   }
   function forget() {
     key = null;
+    evmAddress = null;
     if (T) { T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null; try { T.invalidateHoldingsCache?.(); } catch { /* the cache is rebuilt on the next read */ } }
   }
 
@@ -191,6 +195,7 @@ export function makeBtcSession({ moved = null, busy = null } = {}) {
   onTabKey(adopt);
   return {
     load, turn, open, setKey,
+    get evmAddress() { return evmAddress; },
     get T() { return T; }, get D() { return D; }, get key() { return key; }, get unlocked() { return !!(key && T && T.wallet.priv); },
     get address() { return key && T ? T.wallet.address() : null; },
     known: () => usable(knownIds().primary), other: () => usable(knownIds().other),
