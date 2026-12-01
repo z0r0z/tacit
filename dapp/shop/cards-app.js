@@ -47,7 +47,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function show(tab, push = true) {
     C.tab = tab === 'cards' ? 'cards' : 'addresses';
     addresses.hidden = C.tab !== 'addresses';
-    cardsEl.hidden = mineEl.hidden = C.tab !== 'cards';
+    cardsEl.hidden = C.tab !== 'cards';
+    mineEl.hidden = C.tab !== 'cards' || !(C.loaded || C.failed);   // Your cards waits for the shelf: it would otherwise be pushed down the page when the shelf arrives
     for (const b of tabs.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === C.tab));
     const sub = document.querySelector('.hero .sub');
     if (sub) { SUB.addresses ??= sub.textContent; sub.textContent = C.tab === 'cards' ? SUB.cards : SUB.addresses; }
@@ -1081,6 +1082,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function renderMine(force = false) {
     if (C.tab !== 'cards') return;
+    mineEl.hidden = !(C.loaded || C.failed);
     // a refresh never redraws the sell form under someone typing in it (the field would lose its focus and caret)
     if (!force && C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
     if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>${HOWTO}`; return; }
