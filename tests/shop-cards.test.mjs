@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -278,4 +278,11 @@ test('the vanity market: its tokens are cards, named and drawn from the address,
   assert.match(svg, /^<svg /); assert.match(svg, /12 zeros · 48 bits/); assert.match(svg, /<tspan fill="#ffc533">0000000000<\/tspan>/); assert.match(svg, /<tspan fill="#ffc533">00<\/tspan><tspan fill="#f1eadb">b361194c<\/tspan>/, 'the zeros that end inside a row');
   for (const bad of ['', 'nope', '0x12', '0x' + 'g'.repeat(40), '<script>']) assert.equal(vanitySvg(bad), '', bad);
   assert.ok(!/<script|onload|href=/i.test(svg), 'nothing but drawing');
+});
+
+test('the vanity picture is an image address a browser can read: UTF-8, no base64 (the middle dot would break it)', () => {
+  const a = '0x000000000000b361194cfe6312EE3210d53C15AA', url = vanityArtUrl(a);
+  assert.match(url, /^data:image\/svg\+xml;charset=utf-8,%3Csvg/);
+  assert.equal(decodeURIComponent(url.slice(url.indexOf(',') + 1)), vanitySvg(a));
+  assert.ok(!/base64/.test(url)); assert.equal(vanityArtUrl('nope'), '');
 });

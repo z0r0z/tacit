@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanitySvg, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=d9d993d6';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=b9480210';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=2fbc280a';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=289c6aff';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -240,10 +240,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       if (td.length < 128 || BigInt('0x' + td.slice(0, 64)) !== 1n) throw new Error('not a token');
       const nonce = BigInt('0x' + td.slice(64, 128));
       const addr = decodeAddress(await call(collection, computeAddressData(id, nonce)));
-      const svg = addr ? vanitySvg(addr) : '';
-      if (!svg) throw new Error('no address');
+      const image = addr ? vanityArtUrl(addr) : '';
+      if (!image) throw new Error('no address');
       const bits = leadingZeroBits(addr), zeros = addr.slice(2).match(/^0*/)[0].length;
-      art.set(k, { image: `data:image/svg+xml;base64,${btoa(svg)}`, name: `${addr.slice(0, 8)}…${addr.slice(-6)}`, address: addr,
+      art.set(k, { image, name: `${addr.slice(0, 8)}…${addr.slice(-6)}`, address: addr,
         description: `The right to deploy any contract to ${addr}, on Ethereum, through the vanity market. Burn this token with its init code and the contract lands at exactly this address.`,
         attributes: [{ trait_type: 'Zero bits', value: bits }, { trait_type: 'Leading zeros', value: zeros }, { trait_type: 'Nonce', value: Number(nonce) }] });
     } catch { art.set(k, null); }
