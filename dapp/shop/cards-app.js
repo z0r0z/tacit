@@ -1,3 +1,31 @@
+  // the price guide above the list: the median, the range and what has traded, for the collection chosen above (or all of them)
+  function salesStats(sm, st) {
+    const cell = (label, big, small = '') => `<div><small>${label}</small><b>${big}</b>${small ? `<em>${small}</em>` : ''}</div>`;
+    const one = (g, eth) => {
+      const u = usdOf(g.median, eth ? ethUsd() : tacUsd()), sym = eth ? 'ETH' : 'TAC', dp = eth ? 4 : 2;
+      return cell(`Median${sm.tac && sm.eth ? ` in ${sym}` : ''}`, `${esc(amountText(g.median, dp))} ${sym}`, u ? `≈ ${esc(u)}` : '')
+        + cell('Range', `${esc(amountText(g.min, dp))} – ${esc(amountText(g.max, dp))} ${sym}`);
+    };
+    const main = sm.tac || sm.eth;
+    const all = C.kind === 'all' && st && Number(st.count) >= sm.n;
+    const total = all ? Number(st.count) : sm.n;
+    const vol = [all ? (st.tac?.count ? `${esc(amountText(BigInt(st.tac.volume), 2))} TAC` : '') : (sm.tac ? `${esc(amountText(sm.tac.volume, 2))} TAC` : ''), all ? (st.eth?.count ? `${esc(amountText(BigInt(st.eth.volume), 3))} ETH` : '') : (sm.eth ? `${esc(amountText(sm.eth.volume, 3))} ETH` : '')].filter(Boolean).join(' + ');
+    return `<div class="salestats">${one(main, !sm.tac)}${cell(all ? 'Sold' : `Last ${sm.n} sold`, `${total}`, vol ? `${vol} traded` : '')}</div>`;
+  }
+  function salesHtml() {
+    const S = C.sales;
+    if (!S || !S.sales.length) return '';
+    const sm = salesSummary(S.sales, C.kind);
+    const rows = (C.kind === 'all' ? S.sales : S.sales.filter((x) => kindOf(x.c, x.id) === C.kind)).slice(0, 8);
+    if (!sm || !rows.length) return '';
+    return `<section class="sales" aria-label="Recent sales"><div class="sales-h"><h3>Recent sales</h3></div>${salesStats(sm, S.stats)}<ul class="salelist">${rows.map(saleRow).join('')}</ul></section>`;
+  }
+  // one line above the shelf when something sold in the last day (of the collection chosen, if one is): momentum, and a price to measure against
+  function justSoldHtml() {
+    const sm = C.sales ? salesSummary(C.sales.sales, C.kind) : null, x = sm?.last;
+    if (!x || Math.floor(Date.now() / 1000) - Number(x.at) > 86400) return '';
+    return `<p class="justsold" role="status"><span class="jsdot" aria-hidden="true"></span><b>${esc(cardName(x.c, x.id))}</b> sold ${esc(agoText(x.at))} for ${amt(BigInt(x.price), !!x.eth)}</p>`;
+  }
 // The shop's second tab: Zombi, Zorgified Zombis and zOrgz, sold by their holders for TAC or ETH through TacitShop (contracts/src/TacitShop.sol). The shelf is
 // read from the shop's events and every card on it is checked against its collection (still the seller's, still approved, not sold) before it is shown; a buy is one
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
@@ -5,9 +33,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=4589a99c';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, LISTINGS_API, priceGuide, salesSummary, listingsFromApi, listingRows, agoText } from '/shop/cards.js?cb=6303e437';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=fd0139f5';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=52a679ff';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -23,7 +51,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
-  const SUB = { addresses: null, cards: 'Buy and sell Zombis, Zorgified, zOrgz, Miladys, AEON and FACE. Pay with TAC or ETH, or privately from your shielded balance, so nobody can tie the purchase to you.' };
+  const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
   // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id
@@ -90,10 +118,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!SHOP || Date.now() - C.salesAt < 30e3) return;
     C.salesAt = Date.now();
     try {
-      const j = await (await fetch(`${SALES_API}?limit=12`, { signal: AbortSignal.timeout(8000) })).json();
+      const j = await (await fetch(`${SALES_API}?limit=50`, { signal: AbortSignal.timeout(8000) })).json();
       if (!j?.ok || !Array.isArray(j.sales)) return;
       C.sales = { sales: j.sales.filter((x) => collectionOf(x.c) && /^\d{1,78}$/.test(String(x.id)) && /^\d+$/.test(String(x.price))), stats: j.stats };
-      for (const x of C.sales.sales) { wantArt(x.c, x.id); const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; }
+      C.sales.sales.forEach((x, i) => { if (i < 8) wantArt(x.c, x.id); const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; });
       render(); renderMine();
     } catch { /* the shelf is as it was */ }
   }
@@ -368,7 +396,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
-    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}
+    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
         <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}</div></div>
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}

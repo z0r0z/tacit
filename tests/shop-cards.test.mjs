@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, priceGuide, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -325,4 +325,20 @@ test('price guidance: the floor and the last sale of the same kind of card, in t
   assert.equal(onlySale.floor, null); assert.deepEqual(onlySale.fills.map(([t]) => t), ['Last sale']);
   const same = priceGuide({ list: [mk(1, 10n * E18, 0)], sales: [{ c: Z, id: '9', eth: false, price: String(10n * E18), at: 1 }], collection: Z, tokenId: 5n });
   assert.deepEqual(same.fills.map(([t]) => t), ['Match the cheapest', '5% under'], 'the last sale is not offered when it equals the floor');
+});
+
+test('the sales as a price guide: median, range, count and sum for each currency, of one kind or all', () => {
+  const Z = ZOMBI, rows = [
+    { c: Z, id: '1', eth: false, price: String(10n * E18), at: 500 }, { c: Z, id: '2', eth: false, price: String(12n * E18), at: 400 }, { c: Z, id: '3', eth: false, price: String(9n * E18), at: 300 },
+    { c: Z, id: '4', eth: true, price: String(2n * 10n ** 16n), at: 450 }, { c: ZORGZ, id: '5', eth: false, price: String(3n * E18), at: 600 }];
+  const all = salesSummary(rows);
+  assert.equal(all.n, 5); assert.equal(all.last.id, '5');
+  assert.equal(all.tac.n, 4); assert.equal(all.tac.min, 3n * E18); assert.equal(all.tac.max, 12n * E18); assert.equal(all.tac.volume, 34n * E18); assert.equal(all.tac.median, 19n * E18 / 2n, 'even count: the middle two averaged');
+  assert.equal(all.eth.n, 1); assert.equal(all.eth.median, 2n * 10n ** 16n);
+  const z = salesSummary(rows, 'zombi');
+  assert.equal(z.n, 4); assert.equal(z.tac.n, 3); assert.equal(z.tac.median, 10n * E18, 'odd count: the middle one'); assert.equal(z.last.id, '1'); assert.equal(z.tac.min, 9n * E18);
+  assert.equal(salesSummary(rows, 'milady'), null);
+  assert.equal(salesSummary([]), null); assert.equal(salesSummary(null), null);
+  assert.equal(salesSummary([{ c: Z, id: '1', eth: false, price: '0', at: 1 }, { c: Z, id: '2', eth: false, price: 'x', at: 1 }, null]), null, 'a zero or bad price is not a sale');
+  assert.equal(salesSummary([{ c: Z, id: '1', eth: true, price: '5', at: 1 }]).tac, null, 'no TAC sale: no TAC figures');
 });
