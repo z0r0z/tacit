@@ -20,6 +20,8 @@ test('priceText and volText: a dash for anything that is not a whole non-negativ
   assert.equal(M.priceText('5000000000000000', 4), '0.005');
   for (const bad of [null, undefined, '', 'abc', '-5', '1.5', 1.5, NaN, {}, '0x10']) assert.equal(M.priceText(bad), M.DASH, `${String(bad)} is a dash`);
   assert.equal(M.priceText('0'), '0', 'a real zero is shown as zero');
+  assert.equal(M.priceText('10000000000000', 4), '0.00001', 'a tiny ETH price shows its digits, not 0 (the live canary offer was 0.00001 ETH)');
+  assert.equal(M.priceText('5000000000', 4), '<0.00000001'); assert.equal(M.volText('40000000000000', true), '0.00004');
   assert.equal(M.volText('890968000000000000000'), '890.96');
   assert.equal(M.volText('1234567890000000000', true), '1.234', 'ETH volume has 3 decimals');
   assert.equal(M.volText(null), M.DASH);

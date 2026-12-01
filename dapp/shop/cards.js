@@ -281,6 +281,13 @@ export function amountText(wei, dp = 4) {
   const g = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac ? `${g}.${frac}` : g;
 }
+// amountText, but an amount that would show as nothing (a tiny ETH price at four decimals) shows its digits: 0.00001, not 0
+export function amountSafe(wei, dp = 4) {
+  const t = amountText(wei, dp);
+  if (BigInt(wei) <= 0n || /[1-9]/.test(t)) return t;
+  const f = amountText(wei, 8);
+  return /[1-9]/.test(f) ? f : '<0.00000001';
+}
 export const LASTS = [[1, '1 day'], [3, '3 days'], [7, '7 days'], [30, '30 days']];
 // a signed listing stays good until it ends or is called back, so the page offers short lives and starts at three days
 export const DEFAULT_DAYS = 3;

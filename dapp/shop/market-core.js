@@ -16,9 +16,16 @@ const isWei = (v) => typeof v === 'string' && /^\d{1,78}$/.test(v) || typeof v =
 // wei text -> BigInt, or null for anything that is not a whole non-negative number (null, '', 'abc', negatives, fractions)
 export const weiOf = (v) => (isWei(v) ? BigInt(v) : null);
 // a price as text: dash for none; `dp` decimals, grouped whole part (a BigInt all the way: a huge string never goes through Number)
-export const priceText = (v, dp = 2) => { const w = weiOf(v); return w === null ? DASH : amountText(w, dp); };
+// (an amount that would show as nothing, a tiny ETH price at four decimals, shows its digits: 0.00001, not 0)
+export function amountSafe(wei, dp = 4) {
+  const t = amountText(wei, dp);
+  if (BigInt(wei) <= 0n || /[1-9]/.test(t)) return t;
+  const f = amountText(wei, 8);
+  return /[1-9]/.test(f) ? f : '<0.00000001';
+}
+export const priceText = (v, dp = 2) => { const w = weiOf(v); return w === null ? DASH : amountSafe(w, dp); };
 // a volume: a dash for none, "0" only when the API says a window has sales and its sum is zero (it never does for a real sale)
-export const volText = (v, eth = false) => { const w = weiOf(v); return w === null ? DASH : amountText(w, eth ? 3 : 2); };
+export const volText = (v, eth = false) => { const w = weiOf(v); return w === null ? DASH : amountSafe(w, eth ? 3 : 2); };
 // wei -> a JS number in whole units, for drawing and for dollars only (never for what is shown as an amount). BigInt first, so a 10^30-wei string stays finite and exact to 1e-8.
 export const unitsOf = (v) => { const w = weiOf(v); return w === null ? null : Number(w / 10n ** 10n) / 1e8; };
 export const dollars = (v, perUnit) => { const n = unitsOf(v); return n === null || !(perUnit > 0) ? null : n * perUnit; };
