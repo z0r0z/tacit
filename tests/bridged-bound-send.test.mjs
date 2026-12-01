@@ -10,6 +10,7 @@
 //   5  TAC is unchanged (a plain 0x22/0x23 transfer); a stealth recipient for a bridged token is refused before anything is sent
 //   6  the wallet names a bridged token it has no etch for (cUSDT at 6 decimals, a runtime token at its own)
 //   7  TAC held at the Taproot address is sent from there directly (sendBridgedTac): key-path inputs, recipient and change, a plain transfer the reflection folds
+//   8  tETH held at the Taproot address is sent from there the same way (sendBridged): a bound transfer the reflection folds, the recipient's note burns home
 //
 //   node tests/bridged-bound-send.test.mjs
 
@@ -220,6 +221,57 @@ await section('7. TAC sent straight from the Taproot address: no move first, and
   // nothing unconfirmed is spent
   let e3 = null; try { await run(1_000n); } catch (e) { e3 = e; }
   ok(e3 && /spendable/.test(e3.message), 'the 900 note still waiting for its confirmation is not counted');
+  dapp._testSetBridgedOpenOverride(null);
+});
+
+await section('8. tETH sent straight from the Taproot address: the same send, as the bound transfer the reflection folds', async () => {
+  const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
+  const mk = (txid, amount, blinding) => ({ txid, vout: 0, sats: NOTE_SATS, amount, blinding, confirmed: true, credited: true });
+  const A = mk('81'.repeat(32), 500n, BLINDING + 10n), B = mk('82'.repeat(32), 300n, BLINDING + 11n), PENDING = { ...mk('83'.repeat(32), 900n, BLINDING + 12n), confirmed: false };
+  const toInput = (n) => ({ utxo: { txid: n.txid, vout: 0, value: n.sats }, amount: n.amount, blinding: n.blinding });
+  dapp.rememberValidated([`${A.txid}:0`, `${B.txid}:0`]);
+  dapp._testSetBridgedOpenOverride(async () => [A, B, PENDING]);
+  const run = async (amount, assetIdHex = TETH) => { broadcasts = []; const r = await dapp.sendBridged({ assetIdHex, recipientPubHex: bytesToHex(RECIP_PUB), amount }); const [commitHex, revealHex] = broadcasts; const reveal = bs.parseTx(revealHex); return { r, commitHex, revealHex, reveal, env: dapp.decodeEnvelopeScript(reveal.inputs[0].witness[1]) }; };
+
+  // a 200 send out of the 500 note: recipient + change, signed by key path, a BOUND transfer (0x39) naming this pool
+  const s = await run(200n);
+  ok(broadcasts.length === 2, 'commit then reveal are broadcast');
+  ok(s.env && s.env.opcode === 0x39 && strip(bytesToHex(s.env.payload.slice(1, 33))) === strip(BINDING), `a bound transfer (0x${s.env.opcode.toString(16)}) naming this pool's chain binding, not a plain one: the reflection folds a plain transfer of tETH never`);
+  const d = classifyConfidentialTx('0x' + strip(s.revealHex));
+  ok(d && d.type === 'cxfer_bound' && strip(d.assetId) === TETH, 'the reflection\'s classifier reads it as cxfer_bound for tETH');
+  ok(s.reveal.inputs.length === 2 && s.reveal.inputs[1].txid === A.txid && s.reveal.inputs[1].witness.length === 1 && s.reveal.inputs[1].witness[0].length === 64, 'it spends the 500 note, by a 64-byte key-path signature');
+  ok(bytesToHex(s.reveal.outputs[0].script) === bytesToHex(p2wpkh(RECIP_PUB)) && bytesToHex(s.reveal.outputs[1].script) === bytesToHex(p2wpkh(PUB)), 'vout 0 pays the recipient\'s Bitcoin address, vout 1 is change back to the sender\'s');
+  const m = await reflect(s, { input: toInput(A), auth: '0x' + bytesToHex(XONLY), bound: 0, asset: TETH });
+  const t0 = m.triple(s.reveal.txid, 0), t1 = m.triple(s.reveal.txid, 1);
+  ok(m.folded[1] === 2 && m.skipped.length === 0 && t0 && t1 && !m.inputLive, `the reflection folds both outputs and nullifies the Taproot note (skipped: ${m.skipped.map((x) => x.reason).join(',') || 'none'})`);
+  ok(t0 && t1 && Number(t0[4]) === 1 && Number(t1[4]) === 1, 'both outputs are live as BOUND notes: the recipient can bring them back to Ethereum like the sender could');
+  // the recipient can open what it was sent (section 3 holds that such a note burns home by its bound leaf)
+  const anchor = concatBytes(hexToBytes(rev(A.txid)), Uint8Array.of(0, 0, 0, 0));
+  const out0 = s.env.payload.slice(1 + 32 + 32 + 64 + 1, 1 + 32 + 32 + 64 + 1 + 41);
+  const amt = dapp.decryptAmount(out0.slice(33, 41), dapp.deriveAmountKeystreamECDH(RECIP_SK, PUB, anchor, 0));
+  ok(amt === 200n, `the recipient opens vout 0 from its own key: ${amt} units`);
+
+  // 700 needs both Taproot notes: one reveal, two key-path inputs, both folded
+  const C = mk('84'.repeat(32), 500n, BLINDING + 13n), D = mk('85'.repeat(32), 300n, BLINDING + 14n);
+  dapp.rememberValidated([`${C.txid}:0`, `${D.txid}:0`]);
+  dapp._testSetBridgedOpenOverride(async () => [C, D, PENDING]);
+  const s2 = await run(700n);
+  ok(s2.reveal.inputs.length === 3 && s2.reveal.inputs.slice(1).every((i) => i.witness.length === 1 && i.witness[0].length === 64), 'a 700 send spends both notes, each signed by key path');
+  const m2 = await reflect(s2, { inputs: [toInput(C), toInput(D)], auth: '0x' + bytesToHex(XONLY), bound: 0, asset: TETH });
+  ok(m2.folded[1] === 2 && m2.skipped.length === 0 && !m2.inputLive && m2.after.spent === m2.before.spent + 2, 'the reflection folds it: payment and change live, both Taproot notes nullified');
+
+  // the 900 note is still waiting for its confirmation: not spent
+  let e1 = null; try { await run(1_000n); } catch (e) { e1 = e; }
+  ok(e1 && /spendable/.test(e1.message), 'the unconfirmed arrival is not counted');
+  // an asset the bridge does not carry is refused before anything is read or sent
+  broadcasts = [];
+  let e2 = null; try { await run(1n, 'ab'.repeat(32)); } catch (e) { e2 = e; }
+  ok(e2 && /bridged/.test(e2.message) && broadcasts.length === 0, `a token the bridge does not carry is refused with nothing sent (${e2 ? e2.message.slice(0, 60) : 'no error'})`);
+  // TAC through the same function is still the plain transfer
+  dapp._testSetBridgedOpenOverride(async () => [mk('86'.repeat(32), 500n, BLINDING + 15n)]);
+  dapp.rememberValidated([`${'86'.repeat(32)}:0`]);
+  const s3 = await run(100n, TAC);
+  ok(s3.env.opcode === 0x22 || s3.env.opcode === 0x23, `TAC through sendBridged is the plain transfer (0x${s3.env.opcode.toString(16)})`);
   dapp._testSetBridgedOpenOverride(null);
 });
 

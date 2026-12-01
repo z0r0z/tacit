@@ -2192,7 +2192,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=4c736f1c';
+const TACIT_URL = '/tacit.js?cb=03845120';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -3957,6 +3957,9 @@ const XA = {
     id: '0x' + CHAIN_ASSETS.cusdt.id },
 };
 const XA_REDEEM = { ...XA.cbtc, seg: false, redeem: true, pre: 'xkr', after: 'There it is burned to redeem your lock.' };
+// The Send key of a token bridged to Bitcoin: xb0x<its ERC-20> for a runtime token, and one of these for a built-in one (tETH, cBTC, cUSD, cUSDT).
+const HX_XB_BUILTIN = { xbteth: 'teth', xbcbtc: 'cbtc', xbcusd: 'cusd', xbcusdt: 'cusdt' };
+const hxIsXb = (k) => /^xb0x[0-9a-f]{40}$/.test(String(k)) || Object.hasOwn(HX_XB_BUILTIN, k);
 const CBTC_BTC_ID = '0x' + CHAIN_ASSETS.cbtc.id;
 const xoOn = (a = XA.teth) => (a.dark ? store.get(a.flag) === true : store.get(a.flag) !== false);
 const XO = { pf: null, auto: false, autoAt: 0, acked: null, rechecked: {} };
@@ -4745,8 +4748,22 @@ function xtUsdSoon(r) {
     if (eu && per > 0) { r.usd = eu / per; dashSoon(); }
   })().catch(() => {}).finally(() => { r.usdBusy = false; });
 }
+// Whether the page knows this key to hold some of a bridged token on Bitcoin: at the Bitcoin address (the address read), or at the Taproot address (this visit's read of the
+// bridged notes, or the last one kept).
+function hxOnBitcoin(a) {
+  const pub = S.key?.pubHex;
+  if (!pub || !a) return false;
+  const hex = String(a.id).replace(/^0x/, '');
+  if (BTC.pub === pub && (BTC.held || []).some((h) => h.id === hex && h.balance > 0n)) return true;
+  const XB = xbOf(a);
+  if (XB.pub === pub && XB.notes) return XB.notes.some((n) => n.amount != null);
+  const c = xbCacheGet(pub, a);
+  return !!c && c.n > 0;
+}
 const xtSends = () => [...XT.by.values()].filter((r) => r.keep && r.registered === true && !(r.rowed ?? r.builtin)).map((r) => [`xp${r.addr}`, r.sym, xtIco(r), Math.min(6, r.tdec)])
-  .concat([...XT.by.values()].filter((r) => r.bridge && (SPXP ? r.addr === SPX_A : (BTC.held || []).some((a) => a.id === r.bridge.hex) || xtTaprootHeld(r) || (HX.tab === 'send' && HX.send === `xb${r.addr}`))).map((r) => [`xb${r.addr}`, r.sym, xtIco(r), Math.min(6, r.tdec)]));
+  .concat([...XT.by.values()].filter((r) => r.bridge && (SPXP ? r.addr === SPX_A : (BTC.held || []).some((a) => a.id === r.bridge.hex) || xtTaprootHeld(r) || (HX.tab === 'send' && HX.send === `xb${r.addr}`))).map((r) => [`xb${r.addr}`, r.sym, xtIco(r), Math.min(6, r.tdec)]))
+  // tETH, cBTC, cUSD and cUSDT on Bitcoin: listed once the key holds some there (or while one is the chosen source, so a held-open list does not lose it)
+  .concat(SPXP ? [] : Object.entries(HX_XB_BUILTIN).filter(([k, key]) => hxOnBitcoin(XA[key]) || (HX.tab === 'send' && HX.send === k)).map(([k, key]) => [k, XA[key].ticker, String(XA[key].icon).replace(/^tk-/, ''), XA[key].dp]));
 // A token bridged to Bitcoin sits at the key's Taproot address, which the address read (BTC.held) does not cover, so it was listed under Bitcoin only once moved to the Bitcoin address. It
 // is listed as soon as the key is known to hold some there: by its bridged-notes read, or the last one kept. (Selecting it says what to do: the Bitcoin wallet's Notes moves it, then a Send spends it.)
 function xtTaprootAmt(r) {
@@ -4763,11 +4780,12 @@ function xtCrossedRead() {
   const pub = S.key?.pubHex;
   if (!pub || Date.now() - (XT.crossedAt || 0) < 20e3) return;
   XT.crossedAt = Date.now();
-  const xbs = () => hxSendList().filter(([k]) => /^xb0x/.test(k)).map(([k]) => k).join(), was = xbs();
+  const xbs = () => hxSendList().filter(([k]) => hxIsXb(k)).map(([k]) => k).join(), was = xbs();
   let journal = [];
   try { journal = JSON.parse(localStorage.getItem(`${XO_KEPT}${pub}`) || '[]') || []; } catch { }
   const crossed = (a) => Array.isArray(journal) && journal.some((x) => xoIs(x, a));
-  const jobs = [...XT.by.values()].filter((r) => { const a = r.bridge && XA[r.bridge.key]; return a && (crossed(a) || xbCacheGet(pub, a)); }).map((r) => loadBridged(false, XA[r.bridge.key]).catch(() => {}));
+  const jobs = [...XT.by.values()].filter((r) => { const a = r.bridge && XA[r.bridge.key]; return a && (crossed(a) || xbCacheGet(pub, a)); }).map((r) => loadBridged(false, XA[r.bridge.key]).catch(() => {}))
+    .concat(Object.values(HX_XB_BUILTIN).map((key) => XA[key]).filter((a) => crossed(a) || xbCacheGet(pub, a)).map((a) => loadBridged(false, a).catch(() => {})));
   if (jobs.length) Promise.allSettled(jobs).then(() => { const card = $('#hx'); if (HX.tab !== 'send') return; if (card?.__pkClose) card.__pkBals?.(); else if (xbs() !== was) paintHx(); });      // a picker held open is not drawn over: its balances are refreshed, the new row is there the next time it opens
 }
 const xtDec = (k) => (k === 'cusdt' ? 6 : xtOf(k)?.tdec ?? 8);
@@ -6453,10 +6471,10 @@ async function btcSendNow({ r, raw, v, token, dec, unit, pub, field, status }) {
     const stage = { 'commit-start': 'Sending the fee transaction…', 'reveal-start': 'Sending the transfer…' };
     say(status, 'Building the transfer…');
     const onProgress = (x) => { if (stage[x]) say(status, stage[x]); };
-    // more than the Bitcoin address holds: the TAC the bridge delivered to the Taproot address is spent from there too (no move first)
-    const viaTaproot = token.id === TAC_BTC_ID && token.taproot > 0n && v > token.balance - token.taproot;
-    if (viaTaproot && r.kind === 'stealth') throw new Error('TAC that just arrived from Ethereum goes to a tacit1 address or a name. To pay a shielded address with it, move it to your Bitcoin address first, in the Bitcoin wallet’s Notes.');
-    const id = (viaTaproot ? await t.sendBridgedTac({ amount: v, recipientPubHex: r.pubHex, onProgress })
+    // more than the Bitcoin address holds: what the bridge delivered to the Taproot address is spent from there too (no move first)
+    const viaTaproot = token.taproot > 0n && v > token.balance - token.taproot;
+    if (viaTaproot && r.kind === 'stealth') throw new Error(`${unit} that just arrived from Ethereum goes to a tacit1 address or a name. To pay a shielded address with it, move it to your Bitcoin address first, in the Bitcoin wallet’s Notes.`);
+    const id = (viaTaproot ? await t.sendBridged({ assetIdHex: token.id, amount: v, recipientPubHex: r.pubHex, onProgress })
       : await t.buildAndBroadcastCXfer({ assetIdHex: token.id, amount: v, ...(r.kind === 'stealth' ? { stealthAddress: r.stealthAddress } : { recipientPubHex: r.pubHex }), onProgress })).revealTxid;
     try { t.invalidateHoldingsCache?.(); } catch {}
     return id;
@@ -10121,7 +10139,7 @@ function dashItems() {
       meta: b ? 'at your Bitcoin address' : 'open to read' });
     // (every asset the Bitcoin read finds has a tile of its own, TAC and the bridged ones as much as a token the app has not met)
     for (const a of b?.held || []) if (a.known && a.balance > 0n) {
-      if (Object.values(XA).some((q) => q.runtime && q.id === '0x' + a.id && xbHeld(k, q)?.n)) continue;      // a bridged token has its row above, from the read that covers both addresses
+      if (Object.values(XA).some((q) => (q.runtime || q === XA.teth || q === XA.cusdt) && q.id === '0x' + a.id && xbHeld(k, q)?.n)) continue;      // a bridged token has its row above, from the read that covers both addresses (tETH and cUSDT as much as a runtime one: counting the address read as well added a note held there twice)
       const x = assetById(a.id), mk = wbMark(x), kind = x && !x.runtime && Object.hasOwn(DASH_BTC_KIND, x.ticker) ? DASH_BTC_KIND[x.ticker] : null;
       out.push({ key: `btc-${a.id.slice(0, 16)}`, ...(mk ? { icon: mk, ...(kind ? { kind } : {}) } : { mark: a.ticker, markId: a.id }), label: a.ticker, dec: a.decimals,
         max: x ? (a.id === TAC_BTC_ID ? 2 : x.dp ?? 4) : Math.min(a.decimals, 4), v: a.balance, meta: 'on Bitcoin', ...(x?.runtime ? { href: `#card=bridge:xb${Object.keys(CHAIN_ASSETS).find((c) => CHAIN_ASSETS[c] === x).slice(1)}` } : { open: 'btc', btcAsset: a.id }), show: true });
@@ -10710,14 +10728,18 @@ const hxChainSends = () => (chainOn() && S.key ? [['ctac', 'TAC', 'tac', 2]] : [
 const hxSendList = () => [...HX_SEND, ...hxChainSends(), ...hxRwdSends(), ...hxLpSends(), ...xtSends()].filter(([k]) => !SPXP || k === 'eth' || spxKey(k));
 const hxSendOf = (k = HX.send) => hxSendList().find(([x]) => x === k) || HX_SEND[0];
 const hxIco = (ic, cls = 'tk') => (/^[LI]:/.test(String(ic)) ? icoHtml(ic, cls) : String(ic).includes('+') ? html`<span class="pair">${String(ic).split('+').map((i) => html`<svg class="${cls}" aria-hidden="true"><use href="#tk-${i}"/></svg>`)}</span>` : html`<svg class="${cls}" aria-hidden="true"><use href="#tk-${ic}"/></svg>`);
-const hxIcoCls = (k) => (HX.tab === 'send' && (k === 'tac' || k in HX_DEVK) ? 'tk pvt' : (HX.tab === 'send' && (k === 'tacb' || /^xb0x/.test(k))) || (HX.tab === 'bridge' && HX_BR_ONBTC[k]) ? 'tk btc' : 'tk');
+const hxIcoCls = (k) => (HX.tab === 'send' && (k === 'tac' || k in HX_DEVK) ? 'tk pvt' : (HX.tab === 'send' && (k === 'tacb' || hxIsXb(k))) || (HX.tab === 'bridge' && HX_BR_ONBTC[k]) ? 'tk btc' : 'tk');
 // A token bridged from the pool is on Bitcoin under its own key (xb0x…). What a Send spends of it is its notes at the key's own Bitcoin address (the bridge puts them at
 // the Taproot address, and the Bitcoin wallet's Notes moves them here); tacit.js sends them by the bound transfer, which the reflection folds and the bridge burns home.
 // What a Bitcoin send leaves of a token, kept for half an hour: its change note is not in the address read until Bitcoin confirms it (the spent one is gone at once), so the
 // balance read 0 right after a send. The balance shows the larger of this and the read.
 const BTC_LEFT = new Map();
 const btcLeft = (pub, id) => { const e = BTC_LEFT.get(`${pub}:${id}`); return e && Date.now() - e.at < 30 * 60e3 ? e.left : 0n; };
-const hxBtcX = (k) => { const m = /^xb(0x[0-9a-f]{40})$/.exec(String(k)); return m ? XT.by.get(m[1]) || null : null; };
+// tETH, cBTC, cUSD and cUSDT bridged to Bitcoin have a key of their own in Send as a runtime token has (xb0x…): xbteth, xbcbtc, xbcusd, xbcusdt. hxBtcX gives each the
+// fields the runtime token's record has that a Send reads (its name, its decimals, its asset id and its bridge row), so one send path serves both.
+const HX_XB_REC = {};
+const hxXbBuiltin = (k) => { const a = XA[HX_XB_BUILTIN[k]]; return a ? (HX_XB_REC[k] ||= { sym: a.ticker, tdec: xdec(a), addr: k.slice(2), builtin: true, bridge: { key: a.key, hex: a.id.replace(/^0x/, ''), xb: k } }) : null; };
+const hxBtcX = (k) => { const m = /^xb(0x[0-9a-f]{40})$/.exec(String(k)); return m ? XT.by.get(m[1]) || null : Object.hasOwn(HX_XB_BUILTIN, k) ? hxXbBuiltin(k) : null; };
 const hxBtcTok = (k) => (k === 'tacb' ? (BTC.held || []).find((a) => a.id === TAC_BTC_ID) || null : hxBtcX(k)?.bridge ? (BTC.held || []).find((a) => a.id === hxBtcX(k).bridge.hex) || null : null);
 // what a token held at the Bitcoin address has in notes still waiting for their confirmation (the change of a send just made): not in the balance yet
 const hxBtcPending = (k) => (hxBtcTok(k)?.notes || []).filter((n) => !n.confirmed && n.amount != null).reduce((t, n) => t + BigInt(n.amount), 0n);
@@ -10726,16 +10748,19 @@ function hxTaproot(x) {
   const ns = XB && XB.pub === S.key.pubHex && XB.notes ? XB.notes.filter((n) => n.p2tr !== false && n.amount != null) : [];
   return { n: ns.length, v: ns.reduce((t, n) => t + BigInt(n.amount), 0n) };
 }
-// The TAC the bridge delivered to this key's Taproot address, which the address read (BTC.held) does not cover. A Send spends it from there (tacit.js sendBridgedTac), so it counts in
-// what can be sent. v: confirmed and not in a bridge in progress; wait: arrived but still waiting for its Bitcoin confirmation.
-function tacTaproot() {
-  const pub = S.key?.pubHex, XB = pub ? xbOf(XA.tac) : null;
+// What the bridge delivered of a token (TAC, tETH, cBTC, cUSD, cUSDT, a runtime token) to this key's Taproot address, which the address read (BTC.held) does not cover. A Send spends it from
+// there (tacit.js sendBridged), so it counts in what can be sent. v: confirmed and not in a bridge in progress; wait: arrived but still waiting for its Bitcoin confirmation.
+function bridgedTaproot(a) {
+  const pub = S.key?.pubHex, XB = pub && a ? xbOf(a) : null;
   const ns = XB && XB.pub === pub && XB.notes ? XB.notes.filter((n) => n.p2tr !== false && n.amount != null && !(T && T.bridgeUx().isReserved(n.txid, n.vout))) : [];
   const sum = (xs) => xs.reduce((t, n) => t + BigInt(n.amount), 0n);
   return { n: ns.length, v: sum(ns.filter((n) => n.confirmed)), wait: sum(ns.filter((n) => !n.confirmed)) };
 }
+const tacTaproot = () => bridgedTaproot(XA.tac);
 // the TAC a Send can spend: what is at the Bitcoin address, and what the bridge delivered to the Taproot address (`taproot` is that part of `balance`)
-const hxTacSendTok = () => { const a = hxBtcTok('tacb'), tp = tacTaproot(); return tp.v > 0n ? { ...(a || { id: TAC_BTC_ID, ticker: 'TAC', decimals: 8, notes: [] }), balance: (a?.balance ?? 0n) + tp.v, taproot: tp.v } : a; };
+const hxBridgedSendTok = (xa, at) => { const tp = bridgedTaproot(xa); return tp.v > 0n ? { ...(at || { id: String(xa.id).replace(/^0x/, ''), ticker: xa.ticker, decimals: xdec(xa), notes: [] }), balance: (at?.balance ?? 0n) + tp.v, taproot: tp.v } : at; };
+const hxTacSendTok = () => hxBridgedSendTok(XA.tac, hxBtcTok('tacb'));
+const hxXbSendTok = (k) => { const bx = hxBtcX(k); return bx ? hxBridgedSendTok(XA[bx.bridge.key], hxBtcTok(k)) : null; };
 const hxSendBtc = (k = HX.send) => k === 'tacb' || k === 'btc' || !!hxBtcX(k);
 const hxSendWallet = (k = HX.send) => k in HX_WTOK;
 // A payment to a Tacit address that has opened the Tacit chain, from TAC held in a wallet with no ETH to send a transaction: it goes through the Tacit chain (a shield by one signature, the gas
@@ -11487,12 +11512,18 @@ async function hxSendBtcGo(k, raw) {
     try {
       const pub = S.key.pubHex;
       await loadBtc();
-      if (tac) await loadBridged(false, XA.tac).catch(() => {});      // TAC the bridge delivered sits at the Taproot address: a send spends it from there
-      const token = tac ? hxTacSendTok() : bx ? hxBtcTok(k) : null;
+      if (tac || bx) await loadBridged(false, XA[tac ? 'tac' : bx.bridge.key]).catch(() => {});      // what the bridge delivered sits at the Taproot address: a send spends it from there
+      const tokenOf = () => (tac ? hxTacSendTok() : bx ? hxXbSendTok(k) : null);
+      let token = tokenOf();
       if (BTC.pub !== pub || BTC.got < (tac || bx ? 2 : 3)) return pre('Your Bitcoin balance could not be read. Try again in a moment.');
-      if (tac && !token) { const w = tacTaproot().wait; return pre(w > 0n ? `${fmt(w, 8, 4)} TAC arrived from Ethereum and is waiting for its Bitcoin confirmation. Send it once it has one, usually within the hour.` : 'You hold no TAC on Bitcoin.'); }
-      if ((tac || bx) && !token && btcLeft(pub, bx ? bx.bridge.hex : TAC_BTC_ID) > 0n) return pre('The change from your last send is on its way back to your Bitcoin address. Send again once the balance shows it, in a minute or so.');
-      if (bx && !token) { await loadBridged(true, XA[bx.bridge.key]).catch(() => {}); return pre(hxTaproot(bx).n ? `Your ${bx.sym} bridged to Bitcoin sits at your Taproot address. Move it to your Bitcoin address first, from the Bitcoin wallet’s Notes, then send it.` : `You hold no ${bx.sym} at your Bitcoin address.`); }
+      if ((tac || bx) && !token) {
+        const xa = XA[tac ? 'tac' : bx.bridge.key], name = tac ? 'TAC' : bx.sym, w = bridgedTaproot(xa).wait;
+        if (w > 0n) return pre(`${fmt(w, xdec(xa), 4)} ${name} arrived from Ethereum and is waiting for its Bitcoin confirmation. Send it once it has one, usually within the hour.`);
+        if (btcLeft(pub, tac ? TAC_BTC_ID : bx.bridge.hex) > 0n) return pre('The change from your last send is on its way back to your Bitcoin address. Send again once the balance shows it, in a minute or so.');
+        await loadBridged(true, xa).catch(() => {});      // a read that was a minute old said none: look once more before saying so
+        token = tokenOf();
+        if (!token) return pre(`You hold no ${name} on Bitcoin.`);
+      }
       const dec = token ? token.decimals : 8, unit = token ? token.ticker : 'BTC', v = parseUnits(HX.amt, dec), avail = token ? token.balance : BTC.sats + BTC.silent;
       if (!v) return pre('Enter an amount.');
       if (v > avail) return pre('More than you hold.');
@@ -11571,8 +11602,8 @@ function hxHaveSend(el, pub) {
   if (go && go.getAttribute('aria-busy') !== 'true') { go.disabled = (none && !hxSendBtc()) || !!hxSendFit() || !!HX.rcBad || hxSendSentNow(); go.textContent = hxSendLabel(); }
   const way = $('#hx-way'), w = HX.rcBad ? null : hxSendWay();
   if (way) { way.hidden = !w; way.textContent = hxWayText(w); way.dataset.k = w?.k || ''; }
-  const bx = hxBtcX(k), tp = bx && none ? hxTaproot(bx) : null, pend = bx && none ? hxBtcPending(k) : 0n;
-  const view = bx && none ? html`<span class="hx-pl hx-tp">${hxIco(ic, 'tk btc')}<span>${pend > 0n ? `${fmt(pend, bx.tdec, 4)} ${bx.sym} is on its way to your Bitcoin address, waiting for its confirmation.` : tp.n ? `${fmt(tp.v, bx.tdec, 4)} ${bx.sym} arrived at your Taproot address. Move it to your Bitcoin address to send it (a move costs a little BTC for its fee).` : `No ${bx.sym} at your Bitcoin address yet.`}</span>${tp.n && !pend ? html`<a class="link" href="#bitcoin/notes" data-link="bitcoin/notes">Move it →</a>` : ''}</span>`
+  const bx = hxBtcX(k), wait = bx && none ? bridgedTaproot(XA[bx.bridge.key]).wait : 0n, pend = bx && none ? hxBtcPending(k) : 0n;
+  const view = bx && none ? html`<span class="hx-pl hx-tp">${hxIco(ic, 'tk btc')}<span>${pend > 0n ? `${fmt(pend, bx.tdec, 4)} ${bx.sym} is on its way to your Bitcoin address, waiting for its confirmation.` : wait > 0n ? `${fmt(wait, bx.tdec, 4)} ${bx.sym} arrived from Ethereum and is waiting for its Bitcoin confirmation. You can send it once it has one.` : `No ${bx.sym} on your Bitcoin address yet.`}</span>${pend > 0n || wait > 0n ? '' : html`<a class="link" href="#/chains/bridge">Bridge it →</a>`}</span>`
     : k === 'tacb' && none && tacTaproot().wait > 0n ? html`<span class="hx-pl hx-tp">${hxIco(ic, 'tk btc')}<span>${fmt(tacTaproot().wait, 8, 4)} TAC arrived from Ethereum and is waiting for its Bitcoin confirmation. You can send it once it has one.</span></span>`
     : none && get ? html`<span class="hx-pl"><svg class="tk" aria-hidden="true"><use href="#tk-${ic}"/></svg><span>No ${k === 'tacb' ? 'TAC at your Bitcoin address' : k === 'ctac' ? 'TAC on the Tacit chain' : k === 'wtac' ? `TAC in ${your()}` : dp || k === 'pp' ? `${unit} held privately for payments` : `private ${unit}`} yet.</span>${dp ? html`<a class="link" href="#${get[0]}" data-link="${get[0]}">${get[1]}</a>${hxEarns(dp.pool) ? html`<span class="hx-earn"> · ${hxEarns(dp.pool)}</span>` : ''}` : html`<button class="link" type="button" data-hxin="${get[0]}">${get[1]}</button>`}</span>` : null;
   el.hidden = !view;
@@ -12478,7 +12509,8 @@ function hxHaveTb(el, pub, a = XA.teth) {
     : b?.err ? html`<span class="hx-pl">${icon}<span>Your ${a.ticker} on Bitcoin could not be read.</span><button class="link" type="button" id="hx-tb-look">Try again</button></span>`
     : !b?.notes ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
     : notes.length ? html`<span class="hx-pl">${icon}<span><b>${fmt(sum(notes), xdec(a), a.dp)} ${a.ticker}</b> on Bitcoin, in ${notes.length} note${notes.length === 1 ? '' : 's'}</span></span>
-        <span class="hx-hv">${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}); the Bitcoin tab says why the others wait.`}</span>`
+        <span class="hx-hv">${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
+        <span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>`
     : html`<span class="hx-pl">${icon}<span>No bridged ${a.ticker} on this key’s Bitcoin address.</span></span>`);
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   const look = $('#hx-tb-look');
@@ -12530,7 +12562,7 @@ function hxHeldOf(k, cid) {
     // the TAC at the key's Bitcoin address and at its Taproot address, which is what the send spends (hxSendBtcGo)
     if (BTC.pub !== pub || !(BTC.got >= 2)) return null;
     const bx = hxBtcX(k), a = bx ? hxBtcTok(k) : (BTC.held || []).find((x) => x.id === TAC_BTC_ID);
-    const left = btcLeft(pub, bx ? bx.bridge.hex : TAC_BTC_ID), bal = (a?.balance ?? 0n) + (bx ? 0n : tacTaproot().v);      // TAC counts what the bridge delivered to the Taproot address too: a send spends it from there
+    const left = btcLeft(pub, bx ? bx.bridge.hex : TAC_BTC_ID), bal = (a?.balance ?? 0n) + bridgedTaproot(bx ? XA[bx.bridge.key] : XA.tac).v;      // what the bridge delivered to the Taproot address counts too: a send spends it from there
     if (left > 0n && bal >= left) BTC_LEFT.delete(`${pub}:${bx ? bx.bridge.hex : TAC_BTC_ID}`);
     return [left > bal ? left : bal, a?.decimals ?? (bx ? bx.tdec : 8), bx ? bx.sym : 'TAC'];
   }
@@ -12633,9 +12665,9 @@ function hxSubOf(id, k) {
   if (id === 'hx-to') return k === 'wallet' ? 'public, in your wallet' : 'at your Bitcoin address';
   if (id === 'hx-from' && HX.tab === 'bridge') return k === 'ether' ? 'to Bitcoin, as tETH' : HX_BR[k] === 'btc' ? 'to Bitcoin' : 'to Ethereum, private';
   if (id === 'hx-sa' && hxIsLp(k)) return 'LP shares, a part or all of them';
-  if (id === 'hx-sa' && /^xb0x/.test(k)) {      // a token bridged to Bitcoin is at the key's Taproot address, which the balance on the right (the Bitcoin address) does not count
-    const bx = hxBtcX(k), v = bx ? xtTaprootAmt(bx) : 0n;
-    return v > 0n ? `${fmt(v, bx.tdec, 4)} bridged, at your Taproot address · move it in Notes to send` : 'on Bitcoin, to any tacit1 address';
+  if (id === 'hx-sa' && hxIsXb(k)) {      // a token bridged to Bitcoin is at the key's Taproot address, which a send spends from as it is: no move first
+    const bx = hxBtcX(k), v = bx ? bridgedTaproot(XA[bx.bridge.key]).v : 0n;
+    return v > 0n ? `includes ${fmt(v, bx.tdec, 4)} just arrived from Ethereum · sent from there, no move needed` : 'on Bitcoin, to any tacit1 address';
   }
   if (id === 'hx-sa' && k === 'tacb') { const v = tacTaproot().v; return v > 0n ? `includes ${fmt(v, 8, 4)} just arrived from Ethereum · sent from there, no move needed` : 'at your Bitcoin address'; }
   if (id === 'hx-sa') return { ether: 'Ether', wtac: 'Tacit’s token', wusdc: 'a dollar', wusdt: 'a dollar', eth: 'ETH, made private · swap, farm, borrow', tac: 'Tacit’s token · swap, farm, borrow', cusd: 'a dollar borrowed against cBTC', cbtc: 'bitcoin, 1:1 with BTC', pp: 'private ETH · pay anyone on ', ctac: 'private TAC · on the Tacit chain', ptac: 'private TAC · pay anyone on Ethereum', usdc: 'a private dollar · pay anyone on Ethereum', usdt: 'a private dollar · pay anyone on Ethereum', tacb: 'at your Bitcoin address', btc: 'a silent payment' }[k] || '';
@@ -12643,7 +12675,7 @@ function hxSubOf(id, k) {
   return { ether: 'zapped in, one transaction', wtac: 'public ERC-20', eth: 'ETH, made private', tac: 'Tacit’s token' }[k] || '';
 }
 const HX_PLACE = { wallet: 'Wallet', private: 'Private', bitcoin: 'Bitcoin' };
-const hxPlaceOf = (tab, k) => (tab === 'borrow' ? (k === 'wtac' ? 'wallet' : k === 'cbtc' ? 'private' : 'bitcoin') : ['btc', 'tb', 'tacb', 'kb', 'ub', 'ut'].includes(k) || /^xb0x/.test(k) ? 'bitcoin' : ['ether', 'wtac', 'wusdc', 'wusdt'].includes(k) || /^xw0x/.test(k) ? 'wallet' : 'private');
+const hxPlaceOf = (tab, k) => (tab === 'borrow' ? (k === 'wtac' ? 'wallet' : k === 'cbtc' ? 'private' : 'bitcoin') : ['btc', 'tb', 'tacb', 'kb', 'ub', 'ut'].includes(k) || hxIsXb(k) ? 'bitcoin' : ['ether', 'wtac', 'wusdc', 'wusdt'].includes(k) || /^xw0x/.test(k) ? 'wallet' : 'private');
 function hxGroups(tab) {
   const list = tab === 'bridge' ? hxBrSources().map((k) => { const s = HX_SH[k]; return [k, s.u, s.ic, 6, s.name]; }) : tab === 'send' ? hxSendList() : tab === 'borrow' ? [['btc', 'BTC', 'btc', 8], ['cbtc', 'cBTC', 'cbtc', 8], HX_WTAC] : [HX_ETHER, HX_WTAC, HX_TETH, HX_TACOUT, ...hxSpxSrc()];
   return Object.entries(HX_PLACE).map(([p, name]) => [name, list.filter(([k]) => hxPlaceOf(tab, k) === p), p]).filter(([, l]) => l.length);
@@ -14624,7 +14656,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=5f23ae61').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=b73c1c1f').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14917,7 +14949,7 @@ function paintHx() {
     // a token bridged to Bitcoin joins the list once the wallet's Bitcoin address is read: read it once per key, and paint again only if that adds one
     if (S.key && BTC.pub !== S.key.pubHex && !BTC.loading && HX.btcSendAsk !== S.key.pubHex) {
       HX.btcSendAsk = S.key.pubHex;
-      const xbs = () => hxSendList().filter(([k]) => /^xb0x/.test(k)).map(([k]) => k).join();
+      const xbs = () => hxSendList().filter(([k]) => hxIsXb(k)).map(([k]) => k).join();
       const was = xbs();
       loadBtc().then(() => { if (HX.tab === 'send' && xbs() !== was) paintHx(); }, () => {});
     }
@@ -15271,7 +15303,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=cd2b8ade')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=c36fd83f')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
