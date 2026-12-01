@@ -2,7 +2,7 @@
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, keyTag, lineageText, timelockText } from './fmt.js';
 import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
-import { viaSats, DESTS, destOf } from './via-sats.js';
+import { viaSats, DESTS, destOf, estimateText } from './via-sats.js';
 import { costBySize, waitLevels } from './ladder.js';
 import { feeOf, meetsPrice, noWorse, offersLineage } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
@@ -22,7 +22,7 @@ const hasRoom = (p) => capOf(p) >= p.terms.minAmount && capOf(p) > 0n;
 const feeLine = (t) => `${(t.feeBps / 100).toFixed(2)}%${t.flatFee > 0n ? ` + ${fmtTac(t.flatFee)} TAC` : ''}`;
 const range = (a, b) => `${fmtTac(a, 2)} to ${fmtTac(b, 2)} TAC`;
 
-export function mountFast({ root, keyS, signIn, open, discover, wants = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
+export function mountFast({ root, keyS, signIn, open, discover, wants = null, sellEstimate = null, face = () => '', notify = () => {}, pinned = () => null, quoteDelayMs = 350, refreshMs = 30000, retryMs = 15000, say = () => {} }) {
   const doc = root.ownerDocument;
   const S = { providers: [], empties: 0, loaded: false, termsAt: 0, sess: null, pub: null, bal: null, amt: '', quotes: [], quote: null, best: null, seq: 0, busy: false, note: '', bad: false, recs: [], stop: null, timer: 0, opening: null, want: null, told: false, watch: 0, cost: null, sure: null, checking: false, anyOnly: null, split: null, fit: null, fitNote: '', waits: null, depthTimer: 0 };
   let kept = 0;
@@ -60,7 +60,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
     <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via" open><summary>Or end up with TAC on Ethereum, by way of sats</summary><div class="fx-dest" id="fx-via-dest" role="radiogroup" aria-label="Where the TAC should arrive"></div><ol id="fx-via-in"></ol><p class="note">Three short steps, each on its own page. Each says what it costs before you confirm, and none of them can be taken back once it is done.</p></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
+    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via" open><summary>Or end up with TAC on Ethereum, by way of sats</summary><div class="fx-dest" id="fx-via-dest" role="radiogroup" aria-label="Where the TAC should arrive"></div><ol id="fx-via-in"></ol><p class="note fx-est" id="fx-via-est" aria-live="polite"></p><p class="note">Three short steps, each on its own page. Each says what it costs before you confirm, and none of them can be taken back once it is done.</p></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -80,9 +80,29 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   const DEST_KEY = 'tacit-fast-via-dest-v1';
   let viaDest = 'private';
   try { viaDest = destOf(doc.defaultView.localStorage.getItem(DEST_KEY)); } catch { }
+  // What the Bitcoin market pays now for the TAC the refusal names (fast/via-estimate.js, loaded when the card first needs it): read once for an amount and kept 30 s.
+  let est = null, estSeq = 0, estFlight = null;
+  async function paintEstimate(text) {
+    const el = $('fx-via-est');
+    if (!el) return;
+    const units = text ? parseTac(text.replace(/,/g, '')) : null;
+    if (!sellEstimate || units == null || units <= 0n) { el.textContent = ''; return; }
+    const key = String(units);
+    if (est && est.key === key && Date.now() - est.at < 30000) { el.textContent = est.text; return; }
+    if (estFlight === key) return;               // the card is drawn again while this is being read: it is read once
+    estFlight = key;
+    const seq = ++estSeq;
+    let e = null;
+    try { e = await sellEstimate(units); } catch { /* nothing is said */ }
+    if (estFlight === key) estFlight = null;
+    if (seq !== estSeq) return;
+    est = { key, at: Date.now(), text: estimateText(e, { fmtTac }) };
+    el.textContent = est.text;
+  }
   function paintVia() {
     const m = /^([\d,.]+) TAC of yours/.exec(S.note || '');
     $('fx-via-dest').innerHTML = DESTS.map((d) => `<button type="button" role="radio" aria-checked="${d.id === viaDest}" data-dest="${d.id}">${esc(d.label)}<small>${esc(d.hint)}</small></button>`).join('');
+    paintEstimate(m ? m[1] : '');
     $('fx-via-in').innerHTML = viaSats({ tac: m ? m[1] : '', dest: viaDest }).map((x) => `<li><a class="${x.n === 1 ? 'fx-now' : ''}" href="${esc(x.href)}">${esc(x.title)}</a>: ${esc(x.text)}</li>`).join('');
   }
   const lineaged = () => !!S.note && S.note === S.lineageNote;

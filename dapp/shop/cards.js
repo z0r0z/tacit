@@ -472,6 +472,19 @@ export function priceGuide({ list = [], sales = [], collection, tokenId, eth = f
   if (last && last.price % UNIT === 0n && last.price > 0n && last.price !== floor) fills.push(['Last sale', last.price]);
   return { kind, floor, last, fills };
 }
+// The recent sales as a price guide, optionally of one kind of card (a Zombi against Zombis): for each currency the median, the lowest, the highest, the count and the sum, and the
+// newest sale. `sales` are the API's rows ({ c, id, eth, price, at }, newest first). null when there are none.
+export function salesSummary(sales, kind = 'all') {
+  const rows = (Array.isArray(sales) ? sales : []).filter((r) => r && /^\d+$/.test(String(r.price)) && BigInt(r.price) > 0n && (kind === 'all' || kindOf(r.c, r.id) === kind));
+  if (!rows.length) return null;
+  const by = (eth) => {
+    const p = rows.filter((r) => !!r.eth === eth).map((r) => BigInt(r.price)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (!p.length) return null;
+    const mid = p.length >> 1, median = p.length % 2 ? p[mid] : (p[mid - 1] + p[mid]) / 2n;
+    return { n: p.length, median, min: p[0], max: p[p.length - 1], volume: p.reduce((a, b) => a + b, 0n) };
+  };
+  return { n: rows.length, tac: by(false), eth: by(true), last: rows.reduce((a, r) => (!a || r.at > a.at ? r : a), null) };
+}
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   const d = Math.max(0, now - Number(at));
   if (!Number.isFinite(d) || !at) return '';
