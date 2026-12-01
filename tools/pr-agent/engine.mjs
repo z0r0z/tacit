@@ -237,10 +237,26 @@ export function makeReviewTools({ repo, diff, findings, max = 8 }) {
   };
 }
 
+const MAX_PARSE_BLOCKS = 2;   // finish is refused this many times for an edited file that does not parse
 const MAX_FINISH_BLOCKS = 2;   // finish is refused this many times for a test that still passes with a listed change; after that the gates decide
 // testsOnly: a task that only adds a test (a test-gap task) may not change any other file. targets ({ file, list }): the numbered changes such a task must make the test fail for.
 export function makeHands({ repo, noweb, testsOnly = false, targets = null }) {
   const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  // The syntax of a file the model has just edited, read the way the gate reads it (a .js is a module here, as dapp/*.js and worker/src/*.js are: it is checked as .mjs): '' when it parses (or is not JavaScript),
+  // else what node says, with the temporary file's name replaced by the real one. A run used to learn at the end, from the gate, that the file it changed would not even load (an `export` put inside a function).
+  const edited = new Set(); let parseBlocks = 0;
+  function parseNote(rel) {
+    if (!/\.(m?js|cjs)$/.test(rel)) return '';
+    const dir = mkdtempSync(join(os.tmpdir(), 'ps-')), f = join(dir, rel.endsWith('.cjs') ? 'x.cjs' : 'x.mjs');
+    try {
+      writeFileSync(f, readFileSync(join(repo, rel)));
+      const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', env: scrubbedEnv(), timeout: 20000 });
+      if (r.status === 0 || r.error) return '';   // (a check that could not run is no reason to refuse an edit)
+      const why = (r.stderr || '').split('\n').filter(Boolean).slice(0, 4).join(' ').replace(/\S*\bx\.(?:mjs|cjs)/g, rel).slice(0, 300);   // (node prints the temporary file's real path, which on a Mac is not the one it was given)
+      return `${why}${/Unexpected token '(export|import)'/.test(why) ? ' (export and import can only stand at the top level of a file, not inside a function or a block)' : ''}`;
+    } catch { return ''; } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  const syntaxWarning = (rel) => { const n = parseNote(rel); return n ? `\n[This edit left ${rel} with a syntax error: ${n}. The file will not load until it parses: fix it with another replace now, before anything else.]` : ''; };
   function safe(p, { write = false } = {}) {
     if (typeof p !== 'string' || !p || p.includes('\0') || p.startsWith('/') || p.split('/').includes('..')) throw new Error('path must be relative to the repository root and stay inside it');
     const rel = p.replace(/^\.\//, '');
@@ -303,14 +319,14 @@ export function makeHands({ repo, noweb, testsOnly = false, targets = null }) {
       const src = readFileSync(abs, 'utf8'); const n = src.split(old).length - 1;
       if (n === 0) throw new Error('old was not found: it must match the file text exactly, including indentation');
       if (n > 1) throw new Error(`old appears ${n} times: include more surrounding text so it matches once`);
-      writeFileSync(abs, src.replace(old, () => next)); return `edited ${rel}`;
+      writeFileSync(abs, src.replace(old, () => next)); edited.add(rel); return `edited ${rel}${syntaxWarning(rel)}`;
     },
     create_file({ path, content }) {
       const { abs, rel } = safe(path, { write: true });
       if (!isTestPath(rel) || !/\.test\.mjs$/.test(rel)) throw new Error('only a new test file can be created, named like tests/<topic>.test.mjs (CI only runs files named *.test.mjs, so any other name would never run)');
       if (existsSync(abs)) throw new Error(`${rel} already exists: create_file cannot overwrite`);
       if (typeof content !== 'string' || !content.trim() || content.length > 30000) throw new Error('content must be text of at most 30,000 characters');
-      mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, content); return `created ${rel}`;
+      mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, content); edited.add(rel); return `created ${rel}${syntaxWarning(rel)}`;
     },
     run_test({ file }) {
       const { abs, rel } = safe(file);
@@ -328,6 +344,8 @@ export function makeHands({ repo, noweb, testsOnly = false, targets = null }) {
         open.length ? `It still PASSES with these (add a check that fails for each, one replace call each, then call check_mutants again):\n${listOpen(open)}` : timedOut ? 'Call check_mutants again.' : 'It fails for every one of them: call finish.'].join('\n');
     },
     finish({ summary, equivalent, admin }) {
+      // a file that still does not parse is not finished work: the run is sent back to fix it (twice at most, then the gates decide)
+      for (const rel of edited) { if (parseBlocks >= MAX_PARSE_BLOCKS) break; const n = parseNote(rel); if (n) { parseBlocks++; throw new Error(`not finished: ${rel} does not parse (${n}). Fix it with a replace, then call finish.`); } }
       const out = { done: true, summary: String(summary || '').slice(0, 300), ...(String(admin || '').trim() ? { admin: String(admin).replace(/\s+/g, ' ').trim().slice(0, 300) } : {}) };
       if (!targets || /^(NOTHING|SUGGEST)\b/i.test(out.summary)) return out;
       const eq = equivalentNumbers(equivalent); if (eq.length) { out.equivalent = eq; out.equivalentWhy = String(equivalent).slice(0, 400); }
