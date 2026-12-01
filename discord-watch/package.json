@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node index.mjs",
-    "test": "node ../tests/mod-watch-rules.test.mjs && node ../tests/mod-watch-service.test.mjs"
+    "test": "node ../tests/mod-watch-rules.test.mjs && node ../tests/mod-watch-service.test.mjs && node ../tests/bugspot.test.mjs"
   },
   "dependencies": {
     "discord.js": "^14.28.1"
