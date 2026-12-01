@@ -24,7 +24,10 @@ function encodeBids(bids) {
   return '0x' + w(32) + w(bids.length) + offs + structs.join('');
 }
 
-const live = await (await fetch('https://api.tacit.finance/shop/listings?limit=50')).json();
+// the API can answer 502 for a moment while it restarts for a deploy: ask again
+let live = null;
+for (let i = 0; i < 8 && !live; i++) { try { const r = await fetch('https://api.tacit.finance/shop/listings?limit=50'); if (r.ok) live = await r.json(); } catch { /* again */ } if (!live) await new Promise((x) => setTimeout(x, 3000)); }
+if (!live) { console.log('the API did not answer'); process.exit(1); }
 const target = live.listings.find((l) => l.collection === ZOMBI.toLowerCase());
 if (!target) { console.log('no Zombi on the shelf to test with'); process.exit(1); }
 const now = Math.floor(Date.now() / 1000);
@@ -65,7 +68,7 @@ try {
   const pills = await page.locator('.offerpill').allInnerTexts();
   ok(pills.length === 1 && /^Offer 8\.\d+ TAC$/.test(pills[0]), `one card shows an offer pill (${pills.join(' | ')}): only the card an offer names, not the whole collection`);
   const tile = page.locator(`#cards li.card:has(.offerpill)`);
-  ok(/Zombi #/.test(await tile.innerText()), 'on a Zombi tile');
+  ok(/(Zombi|Zorgified) #/.test(await tile.innerText()), 'on a Project Zombi card (a Zorgified one is also in that collection)');
 
   await page.click('[data-kind="zombi"]');
   await page.waitForTimeout(500);
