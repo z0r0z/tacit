@@ -7,10 +7,10 @@ const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34',
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const MEMPOOL = 'https://mempool.space';
 const ADDS_KEY = 'tacit-btc-pool-adds-v1', ADDS_KEEP = 5;
-// The add form is off until the first add has gone through the pool's own checks on mainnet (none has yet): a key can switch it on for itself by
-// setting this to '1' in this browser's storage, so the first one is made by its owner with what they choose to put in.
+// The add form is on for everyone (z, 12-02). ADD_ON = false turns it off again for all; a key can still switch it on for itself with this set to '1'
+// in this browser's storage.
 export const ADD_FLAG = 'tacit-btc-pool-add-v1';
-export const ADD_ON = false;
+export const ADD_ON = true;
 export const addEnabled = () => { if (ADD_ON) return true; try { return localStorage.getItem(ADD_FLAG) === '1'; } catch { return false; } };
 
 const tidy = (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');

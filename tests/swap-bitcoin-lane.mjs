@@ -494,8 +494,8 @@ const poolReady = (page) => page.waitForFunction(() => /Holds/.test(document.que
   ok(/tETH price\s*≈ 9135\.\d+ TAC/.test(st) && /TAC price\s*≈ 0\.000109\d* tETH/.test(st), `and the price both ways (${st.slice(0, 200)})`);
   ok(/Swap fee\s*0\.30%/.test(st) && /Last swap\s*block 978,339/.test(st), 'its fee and the block of its last swap');
   ok(/tETH \/ TAC/.test(await text(page, '#b-pool .pl-t')) && (await page.$$('#b-pool .pl-t svg')).length === 2, 'the pair is named, with both marks');
-  ok(!(await visible(page, '#pl-addbox')) && /opens soon/.test(await text(page, '#pl-off')), 'with adding switched off, the form is not shown and the page says so');
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-off.png`, fullPage: true });
+  ok(await visible(page, '#pl-addbox') && !(await visible(page, '#pl-off')), 'adding is on for everyone: the form is shown with no flag set');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-on.png`, fullPage: true });
   await page.click('#b-pool [data-view=swap]');
   ok(await visible(page, '#b-swapv') && !(await visible(page, '#b-pool')), '"Swap in this pool" returns to the swap form');
   ok(errs.length === 0 && csp.filter((x) => !/tacit-node-gw/.test(x)).length === 0, `no page errors or CSP violations from the pool view (${errs.concat(csp).join(' | ')})`);
