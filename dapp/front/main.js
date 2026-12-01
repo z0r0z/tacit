@@ -2549,7 +2549,7 @@ let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
   // The Tacit account's address stays the same when the gas payer changes.
-  const avatarAddress = S.acct?.address ?? null;
+  const avatarAddress = S.key ? S.acct?.address ?? null : null;
   if (avatarAddress !== walletAvatarAddress) {
     const avatar = $('#wallet-avatar');
     if (avatarAddress) {
@@ -10198,7 +10198,7 @@ function paintDash0() {
   // A connected public wallet has a complete public portfolio even when its
   // Tacit key is still locked. Do not leave the aggregate blank while the
   // individual public rows are already priced.
-  const worth = id ? dashWorth(items) : null, tot = $('#hold-tot'), delta = {};
+  const worth = dashWorth(items), delta = {};
   for (const it of items) {
     const raw = base[it.key]?.v, prev = it.noDelta || raw == null ? null : it.num ? (Number.isFinite(Number(raw)) ? Number(raw) : null) : big(raw);
     if (it.v != null && prev != null) {
@@ -10213,7 +10213,6 @@ function paintDash0() {
   if ($('#sheet-wallet').open) paintWalletBal();
   paintPortfolio();
   mount($('#dash-worth'), worth && worth.all > 0 ? html`≈ <b>${usdFmt(worth.all)}</b>${worth.priv > 0 ? html` · ${worth.priv >= worth.all * 0.999 ? 'all private' : `${usdFmt(worth.priv)} private`}` : ''}` : html``);
-  if (tot) { tot.hidden = !(worth && worth.all > 0); if (worth) tot.querySelector('b').textContent = usdFmt(worth.all); }
   const due = [];
   if (k) { const stuck = listed().filter((x) => x.self?.exit && selfWork(x)); if (stuck.length) due.push([stuck.length === 1 ? `${stuck[0].label} has been in line for a few minutes. You can send it now from ${your()}, with no relay fee.` : `${stuck.length} withdrawals have been in line for a few minutes. You can send them now from ${your()}, with no relay fee.`, 'act', 'See how']); }
   if (k && P.scan) for (const sheet of ['eth', 'tac', 'borrow', 'usdt']) { const ps = pendingFor(sheet); if (ps.some((p) => p.ticker)) due.push([waitingText(ps), sheet, 'Finish']); }
@@ -14668,7 +14667,7 @@ function hxHomeRequest() {
   hxHomeOpen(null);
   return true;
 }
-function hxHomePortfolioPaint() {
+function mobilePortfolioSummary() {
   const groups = DASH.id === dashId() ? DASH.groups : null;
   const held = pfHeldGroups(groups || []).sort((a, b) => b.usd - a.usd);
   const total = held.reduce((sum, group) => sum + group.usd, 0);
@@ -14690,8 +14689,20 @@ function hxHomePortfolioPaint() {
     return { id, name, usd, unknown };
   });
   const partial = categories.some((category) => category.unknown);
-  const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
   const amount = total > 0 || !partial ? usdSmall(total) : '—';
+  return { held, total, categories, partial, amount };
+}
+function paintHeaderTotal(summary) {
+  const button = $('#hold-tot');
+  const worth = DASH.id === dashId() ? DASH.worth : null;
+  const masked = !!summary && HMH.balanceHidden;
+  button.hidden = !summary && !(worth?.all > 0);
+  $('b', button).textContent = masked ? '****' : summary?.amount ?? (worth ? usdFmt(worth.all) : '—');
+  if (masked) button.setAttribute('aria-label', 'Total balance hidden, open Portfolio');
+  else button.removeAttribute('aria-label');
+}
+function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mobilePortfolioSummary()) {
+  const badge = $('#mh-portfolio-badge'), value = $('#mh-portfolio-value');
   const shownAmount = HMH.balanceHidden ? '****' : amount;
   value.toggleAttribute('data-masked', HMH.balanceHidden);
   const label = $('span', value);
@@ -14741,6 +14752,8 @@ function hxHomePaint() {
   }
   HMH.home.hidden = !on;
   document.documentElement.classList.toggle('mobile-home', on);
+  const summary = S.key && HMH.phone.matches && !SPXP ? mobilePortfolioSummary() : null;
+  paintHeaderTotal(summary);
   if (!on) {
     homeBreakdown.close();
     if (!S.key) {
@@ -14768,7 +14781,7 @@ function hxHomePaint() {
     payBals([...DEVICE_CHAINS.map((c) => c.chainId), ...TOKEN_POOLS.map((p) => p.slug)]).catch(() => {});
   }
   if (!was || homeActivityPub !== S.key.pubHex) hxLivePaint(listed());
-  hxHomePortfolioPaint();
+  hxHomePortfolioPaint(summary);
   const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
   const first = deposits[0], link = first && DASH_DO[first.sheet][0];
   const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
@@ -14794,7 +14807,9 @@ function hxHomeInit() {
   });
   $('#mh-portfolio-value').onclick = () => {
     HMH.balanceHidden = !HMH.balanceHidden;
-    hxHomePortfolioPaint();
+    const summary = mobilePortfolioSummary();
+    paintHeaderTotal(summary);
+    hxHomePortfolioPaint(summary);
   };
   const portfolioBadge = $('#mh-portfolio-badge');
   portfolioBadge.onclick = (event) => {

@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=3f3cff87">
+<link rel="modulepreload" href="/front/main.js?cb=dbd49f8f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -292,7 +292,14 @@ main:focus { outline: none; }
 .dash-h .dash-worth { font-size: 13px; color: var(--mute); }
 .dash-h .dash-worth b { font: 400 22px/1 var(--serif); color: var(--ink); }
 .chip.tot b { font-weight: 500; }
-@media (max-width: 640px) { .chip.tot { display: none; } }
+@media (max-width: 640px) {
+  :root:not([data-page="spx"]) header.top .chip.tot {
+    min-height: var(--tap, 44px); padding-inline: 8px; background: transparent; border: 0;
+  }
+  @media (hover: hover) {
+    :root:not([data-page="spx"]) header.top .chip.tot:hover { text-decoration: underline; text-underline-offset: 3px; }
+  }
+}
 .dash .callout { margin: 0 0 10px; }
 /* Your Tacit on the front page: what each place holds, one press from the Portfolio page that lists it. */
 .dash-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; }
@@ -2305,13 +2312,13 @@ html:not([data-page="spx"]) {
   .mobile-home #hold-tot,
   .mobile-home #dash:not(:has(#dash-due > *)),
   .mobile-home #dash :is(#dash-worth, #dash-go) { display: none; }
-  .mobile-home header.top #wallet:has(> #wallet-avatar[src]) {
+  :root:not([data-page="spx"]) header.top #wallet:has(> #wallet-avatar[src]) {
     width: var(--tap); height: var(--tap); padding: 0; border-radius: 50%;
   }
-  .mobile-home #wallet-avatar[src] { display: block; }
-  .mobile-home:has(#mh-portfolio-value[data-masked]) #wallet-avatar { display: none; }
-  .mobile-home:has(#mh-portfolio-value[data-masked]) #wallet-avatar-placeholder[src] { display: block; }
-  .mobile-home #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
+  :root:not([data-page="spx"]) #wallet-avatar[src] { display: block; }
+  :root:not([data-page="spx"]):has(#mh-portfolio-value[data-masked]) #wallet-avatar { display: none; }
+  :root:not([data-page="spx"]):has(#mh-portfolio-value[data-masked]) #wallet-avatar-placeholder[src] { display: block; }
+  :root:not([data-page="spx"]) #wallet:has(> #wallet-avatar[src]) :is(#wallet-dot, #wallet-label) { display: none; }
   .mh .home-promos { width: 100%; margin: 0 0 16px; }
   .mh .promo-card {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; min-height: 82px; padding: 14px 16px;
@@ -3395,6 +3402,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=3f3cff87"></script>
+<script type="module" src="/front/main.js?cb=dbd49f8f"></script>
 </body>
 </html>
