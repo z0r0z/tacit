@@ -691,7 +691,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const tiles = list.map((x) => tile(x)).join('');
     cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
-        <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}</div></div>
+        <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}<button class="kc sellgo" type="button" data-gomine="1" aria-pressed="false">Sell your NFT ↓</button></div></div>
       ${floorLine()}${MK.slot()}
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
       ${C.noteAt && C.noteAt !== 'sell' && C.view?.id !== C.noteAt && !list.some((x) => x.id === C.noteAt) ? NOTE : ''}
@@ -784,6 +784,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const t = e.target.closest('button'); if (!t) return;
     if (onOfferClick(t)) return;
     if (t.id === 'cagain') { C.failed = false; render(); readShelf(); }
+    else if (t.dataset.gomine) { (async () => { if (!W.account && !(await connectHere())) return; mineEl.hidden = false; mineEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); })(); }
     else if (t.dataset.kind) { C.kind = t.dataset.kind; render(true); }
     else if (t.dataset.sort) { C.sort = t.dataset.sort; render(true); }
     else if (t.dataset.view) openView({ id: t.dataset.view });

@@ -79,6 +79,7 @@ try {
   ok(/Make an offer for any Project Zombi card/.test(shelf), 'beside the button to make an offer of one\'s own');
   const order = await page.evaluate(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1; return [q('.kcs'), q('.offershelf'), q('#cards ul.cards')]; });
   ok(order[0] < order[1] && order[1] < order[2], `the collection buttons come first, then the offer, then the cards (${order.map(Math.round).join(' < ')})`);
+  ok(await page.locator('#cards [data-gomine]').count() === 1, 'a "Sell your NFT" button sits with the filters, so selling is found without scrolling to the bottom');
   if (process.env.SHOTS) await page.locator('.offershelf').screenshot({ path: `${process.env.SHOTS}/offers-shelf.png` });
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/shelf-top.png`, clip: { x: 0, y: 0, width: 1000, height: 560 } });
   await page.click('[data-kind="all"]');
