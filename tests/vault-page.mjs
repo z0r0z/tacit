@@ -415,7 +415,7 @@ try {
   await untilText(u, '#status', /Repaid\. You owe 2,030 TACD/, 60000);
   ok(W.signs === 1 && W.sends.length === 1 && vaultOf(USD, 'user').d === 2030n * E18, `a part-repayment uses the synth's permit and one transaction (${W.signs} signed, ${W.sends.length} sent)`);
   await typed(u, '1950');
-  ok(/Debt left must be zero or at least 100 TACD\. Repay up to 1,930, or all 2,030\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out');
+  ok(/Debt left must be zero or at least 100 TACD\. You hold 2,000 of the 2,030 TACD you owe, so closing it takes 30 more\. Or repay up to 1,930 now\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out: the wallet holds 2,000 of the 2,030 owed, so the page says how much more closing takes');
   // the fee, from the fee address
   await rpcA('anvil_impersonateAccount', [FEE_TO]); await rpcA('anvil_setBalance', [FEE_TO, '0x56bc75e2d63100000']);
   await rpcA('eth_sendTransaction', [{ from: FEE_TO, to: SYN.usd, data: '0xa9059cbb' + ACC.user.a.slice(2).toLowerCase().padStart(64, '0') + (30n * E18).toString(16).padStart(64, '0') }]);
