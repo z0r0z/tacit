@@ -509,7 +509,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const status = shut ? '<p class="cm-meta">Selling this collection here opens soon.</p>' : l ? `<div class="cprices">${l.listing.priceTac > 0n ? priceLine(l.listing.priceTac, false) : ''}${l.listing.priceEth > 0n ? priceLine(l.listing.priceEth, true) : ''}</div><p class="cm-meta">On sale · ${esc(untilText(l.listing.expiry))}</p>` : '<p class="cm-meta">In your wallet, not on sale.</p>';
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
-          <button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p></div>
+          ${kindOf(m.collection, m.tokenId) === 'vanity' ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
         ${aboutHtml(m.collection, m.tokenId)}
         ${historyHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}
