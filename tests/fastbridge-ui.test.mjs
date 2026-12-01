@@ -593,6 +593,30 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))), 'the fee row'); assert.doesNotMatch(m.$('fx-st').textContent, /Checking|Nothing was locked/);
 });
 
+test('PROTOTYPE: every provider turns the history away, but one names a price for it: that quote is asked for and offered, with a note of why it costs more', async () => {
+  const st = sessionStub();
+  const asked = [], realAsk = st.session.quoteAll;
+  st.session.quoteAll = async (ps, units, o = {}) => {
+    asked.push({ names: ps.map((p) => p.name), lineage: !!o.lineage });
+    const r = await realAsk(ps, units);
+    if (o.lineage) for (const x of r.quotes) { x.quote.lineage = true; x.quote.fee += units / 50n; x.quote.evmAmount -= units / 50n; }
+    return r;
+  };
+  st.session.cost = async ({ quote }) => {
+    if (quote.lineage) return { fee: 3100, take: 8046, total: 11146, have: 50000, short: false };
+    throw Object.assign(new Error('fastbridge: lineage'), { code: 'lineage', refused: [{ amount: 100n * TAC, through: 'shielded' }], left: 0n });
+  };
+  const m = mount({ session: st, discover: async () => [provider('Shinobi', { lineageBps: 200 }), provider('Plain')] });
+  await signIn(m);
+  typeIn(m, '100'); await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))) || /Nothing was locked/.test(m.$('fx-st').textContent), 'an answer');
+  assert.deepEqual(asked.map((a) => a.lineage), [false, true]);
+  assert.deepEqual(asked[1].names, ['Shinobi'], 'only a provider that names a price is asked for it');
+  assert.equal(m.$('fx-sell').hidden, true, 'no refusal: the way on is the bridge');
+  assert.match(m.$('fx-st').textContent, /Shinobi takes it for a higher fee/);
+  assert.equal(m.$('fx-go').disabled, false);
+  m.ui.destroy();
+});
+
 test('the page shows the best quote whose provider takes the TAC to be locked, and says nothing of kinds of TAC while one does', async () => {
   const st = sessionStub();
   const costed = [];
