@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stuckConfig, classify, classifyInputs, makeStuckScreen, splitInventory } from '../fastbridge-lp/lib/stuck.mjs';
+import { stuckConfig, classify, classifyInputs, makeStuckScreen, splitInventory, simulateCapacity } from '../fastbridge-lp/lib/stuck.mjs';
 
 // a config as stuckConfig would build it, enabled, for the common case
 const cfg = (over = {}) => stuckConfig({ stuck: { enabled: true, swapHops: 3, refuse: ['pool-exit'], ...over } }, {});
@@ -110,4 +110,19 @@ test('splitInventory: a bridgeable note near the limit lands in near-limit, not 
   assert.equal(s.poolExit.n, 1);
   assert.equal(s.long.n, 1);
   assert.equal(s.unknown.n, 1);
+});
+
+test('simulateCapacity: a protective policy preserves at least as much capacity as none', () => {
+  const c = stuckConfig({ stuck: { enabled: true, refuse: ['pool-exit', 'long'], nearLimitAction: 'refuse' } }, {});
+  const bridges = [
+    { amount: 100n, trueClass: 'clean-traced' },
+    { amount: 100n, trueClass: 'pool-exit' },
+    { amount: 100n, trueClass: 'near-limit' },
+    { amount: 100n, trueClass: 'long' },
+  ];
+  const r = simulateCapacity({ bridges, cfg: c, startCapacity: 1000n });
+  assert.equal(r.without.endCapacity, 700n);      // anyTac strands pool-exit + near-limit + long
+  assert.equal(r.withPolicy.endCapacity, 1000n);  // all three refused, nothing stuck taken
+  assert.equal(r.wronglyRecoverable, 100n);       // the near-limit a "traced=clean" model counts recoverable
+  assert.ok(r.withPolicy.endCapacity >= r.without.endCapacity);
 });
