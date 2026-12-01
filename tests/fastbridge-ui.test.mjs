@@ -574,9 +574,10 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   assert.match(m.$('fx-st').textContent, /Checking your TAC/, 'the wait is said');
   release(); release = null;
   await until(() => /Nothing was locked/.test(m.$('fx-st').textContent), 'the refusal said');
-  assert.match(m.$('fx-st').textContent, /5,000 TAC of yours has a history that includes a move through Bitcoin’s shielded pool, which the bridge’s proof does not follow, and no provider online takes it right now/);
+  assert.match(m.$('fx-st').textContent, /5,000 TAC of yours has a history that includes a move through Bitcoin’s shielded pool, which no provider takes right now, so the fast bridge cannot carry it/);
   assert.match(m.$('fx-st').textContent, /Your other TAC on Bitcoin, 800, can still go: try a smaller amount/);
-  assert.equal(m.$('fx-st').className, 'status err');
+  assert.equal(m.$('fx-st').className, 'status soft', 'a refused history is said calmly, not as an error');
+  assert.equal(m.$('fx-go').hidden, true, 'no dead press while the way on is to sell'); assert.equal(m.$('fx-sell').querySelector('a').className, 'btn');
   assert.equal(m.$('fx-recv').hidden, true, 'no quote is shown for a lock that would be refused');
   assert.equal(m.$('fx-go').disabled, true);
   assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
@@ -645,7 +646,7 @@ test('a holder whose lock must spend TAC the bridge\'s proof does not follow wai
   await signIn(m);
   typeIn(m, '100');
   await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait is offered, the provider that screens is no taker');
-  assert.match(m.$('fx-st').textContent, /no provider online takes it right now/);
+  assert.match(m.$('fx-st').textContent, /no provider takes right now/);
   m.$('fx-go').click(); await until(() => kept.has(m.key.key.pubHex), 'the want kept');
   await tick(120);
   assert.equal(told.length, 0, 'a provider that screens is online and takes the amount, but not this TAC: nothing is told');
@@ -662,7 +663,7 @@ test('a lock refused at the press (the check passed before, and not now) is said
   typeIn(m, '100'); await until(() => !m.$('fx-go').disabled, 'the quote');
   m.$('fx-go').click(); await until(() => /Press again/.test(m.$('fx-st').textContent), 'the first press');
   m.$('fx-go').click(); await until(() => /Nothing was locked/.test(m.$('fx-st').textContent), 'the refusal');
-  assert.match(m.$('fx-st').textContent, /3 TAC of yours has a history that includes a pool or farm trade on Bitcoin.*no provider online takes it/);
+  assert.match(m.$('fx-st').textContent, /3 TAC of yours has a history that includes a pool or farm trade on Bitcoin.*no provider takes right now/);
   assert.equal(st.calls.starts.length, 0);
 });
 

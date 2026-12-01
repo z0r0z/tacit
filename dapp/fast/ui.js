@@ -59,7 +59,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
     <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <p class="alt" id="fx-sell" hidden>Or sell it for sats on Bitcoin: <a href="/trade/tac/?lane=btc">trade TAC on Bitcoin</a>.</p>
+    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -75,13 +75,15 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   const $ = (id) => doc.getElementById(id);
 
   const note = (text, bad = false) => { S.note = text; S.bad = bad; paintNote(); say(text); };
+  const lineaged = () => !!S.note && S.note === S.lineageNote;
   function paintNote() {
     const e = $('fx-st');
     e.textContent = S.note || (S.sess && !S.busy ? problem(parseTac(S.amt)) : '');
-    e.className = `status${S.bad && S.note ? ' err' : ''}`;
-    // a refusal of this TAC's history leaves the bridge no way out, so the page says where it can be sold instead
+    // a refusal of this TAC's history is not a fault: it is said calmly, with the way on (sell it on Bitcoin) as the main press
+    const lin = lineaged();
+    e.className = `status${lin ? ' soft' : S.bad && S.note ? ' err' : ''}`;
     const sell = $('fx-sell');
-    if (sell) sell.hidden = !(S.note && S.note === S.lineageNote);
+    if (sell) { sell.hidden = !lin; $('fx-lin-wait').hidden = !(lin && waitable(parseTac(S.amt))); }
     // a split the key's notes cannot fund: the way out is one press, bridging what they can carry now, or the page that splits a note
     const fix = $('fx-fix');
     if (fix) { const on = !!(S.fit && S.note && S.note === S.fitNote), some = on && S.fit.fit > 0n; fix.hidden = !on; $('fx-fit').hidden = !some; $('fx-fit-or').hidden = !some; $('fx-fit').textContent = some ? `Bridge ${fmtTac(S.fit.fit)} TAC now` : ''; }
@@ -163,10 +165,10 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     const units = parseTac(S.amt), bad = problem(units), q = S.quote, wait = waitable(units);
     // a bridge split across providers has its own offer: a receipt of its parts, in place of a single quote's
     const sp = !q && S.split && units != null && S.split.amount === units ? S.split : null, short = !!(sp ? sp.cost && sp.cost.short : S.cost && S.cost.short);
-    go.hidden = !!S.want && !q && !sp;
+    go.hidden = (!!S.want && !q && !sp) || lineaged();
     if (wait) {
       recv.hidden = true; out.hidden = true;
-      $('fx-price').hidden = false; $('fx-price-note').textContent = priceNote(units); $('fx-maxfee').disabled = S.busy;
+      $('fx-price').hidden = lineaged(); $('fx-price-note').textContent = priceNote(units); $('fx-maxfee').disabled = S.busy;
       go.textContent = S.busy ? 'Working…' : 'Wait for a provider'; go.disabled = S.busy; paintNote(); return;
     }
     out.hidden = !q && !sp; recv.hidden = !q && !sp;
@@ -455,7 +457,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
           if (seq !== S.seq || S.sess !== sess) return;
           S.checking = false;
           if (S.note.startsWith(checking)) note('');
-          if (at < 0) { S.quotes = []; S.quote = null; S.best = null; S.anyOnly = units; note(wording(refused), true); paintForm(); return; }
+          if (at < 0) { S.quotes = []; S.quote = null; S.best = null; S.anyOnly = units; note(wording(refused)); paintForm(); return; }
           if (at > 0) { S.quotes = [S.quotes[at], ...S.quotes.filter((_, k) => k !== at)]; S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; }
           if (unread) note(wording(unread), true);
           if (c) { S.cost = c; if (c.short) note(shortText(c), true); }
@@ -606,6 +608,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     }
   }
   $('fx-go').addEventListener('click', go);
+  $('fx-lin-go').addEventListener('click', () => { const u = parseTac(S.amt); if (!S.busy && !S.checking && S.sess && waitable(u)) wait(u); });
 
   // The press for a split bridge: the first says what it does and costs, the second goes. Every provider's share is held before the first lock.
   const sureSplit = (o) => {
