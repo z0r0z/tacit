@@ -43,7 +43,6 @@ const G = {
   payments: '<path d="M4 12h14"/><path d="M13 6l6 6-6 6"/>',
   defi: '<path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/>',
   chains: '<path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/>',
-  menu: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   tasks: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   trade: '<path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/>',
   build: '<path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/>',
@@ -121,7 +120,7 @@ export function barHtml(key) {
   const rest = MAIN.slice(BAR).some(([k]) => k === key) || MORE_ALL.some(([k]) => k === key);
   return `<nav class="bn" aria-label="Sections">
   ${tabs}
-  <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('menu')}<span>More</span></a>
+  <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>
 </nav>`;
 }
 export function footHtml(label = 'tacit.finance · mainnet', id = '') {

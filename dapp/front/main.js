@@ -50,6 +50,8 @@ import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverE
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=67ce82e0';
 import { mountActivityPreview } from '/activity-preview.js?cb=0b5a1515';
+import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=f5e7f2da';
 // The relay's API goes through the private route when a forwarder answers it (private-route.js apiFetch). The pool client below and the page's own reads of the relay take their fetch from here at each
 // call, so a call made before this has loaded is a plain fetch, as it always was.
 import('/private-route.js?cb=d9ec9e79').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
@@ -2542,8 +2544,22 @@ function btcSend(to, sats) {
   });
 }
 
+const walletAvatarSrc = (seed) => `data:image/svg+xml;base64,${btoa(invaderSvg(seed, 64))}`;
+let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
+  // The Tacit account's address stays the same when the gas payer changes.
+  const avatarAddress = S.acct?.address ?? null;
+  if (avatarAddress !== walletAvatarAddress) {
+    const avatar = $('#wallet-avatar');
+    if (avatarAddress) {
+      avatar.src = walletAvatarSrc(avatarAddress);
+      const placeholder = $('#wallet-avatar-placeholder');
+      // Hexadecimal ASCII for "tacit". Every wallet uses this same masked avatar.
+      if (!placeholder.hasAttribute('src')) placeholder.src = walletAvatarSrc(0x7461636974n);
+    } else avatar.removeAttribute('src');
+    walletAvatarAddress = avatarAddress;
+  }
   $('#wallet-dot').className = 'dot' + (S.key ? ' on' : S.address ? ' live' : '');
   $('#wallet').setAttribute('aria-haspopup', S.key ? 'menu' : 'dialog');
   if (ACM) acctMenu(ACM.open);      // (shut when the key has closed; and the chip says which it opens)
@@ -3114,11 +3130,6 @@ function rerender(name) {
   keep(d, render[name]);
   syncLink();
 }
-const backdropClose = (d) => {
-  let down = null;
-  d.addEventListener('pointerdown', (e) => { down = e.target; });
-  d.addEventListener('click', (e) => { const hit = e.target === d && down === d; down = null; if (hit) d.close(); });
-};
 for (const d of $$('dialog.sheet:not(.layer)')) {
   backdropClose(d);
   d.addEventListener('close', () => {
@@ -6403,7 +6414,6 @@ async function praxisBar() {
   $('.pxb-bar', box).hidden = !pot;
   if (pot) $('#pxb-fill').style.width = `${Number(((total - left) * 1000n) / total) / 10}%`;
   box.hidden = false;
-  $('#pxb')?.setAttribute('aria-label', `Tacit Praxis ceremony: help build the key for smart contracts on Bitcoin, earn up to 5 TAC. ${said}.`);
 }
 if ($('#pxb')) setTimeout(praxisBar, 1200);
 const AIRL = {};
@@ -12556,7 +12566,7 @@ const hxChainMarks = () => {
   const names = DEVICE_CHAINS.map((c) => chainFull(c.chainId)).join(', ');
   return DEVICE_CHAINS.length > 1 ? html`<span class="cm" role="img" aria-label="${names}" title="${names}">${DEVICE_CHAINS.map((c) => html`<svg class="tk" aria-hidden="true"><use href="#${CHAIN_MARK[c.chainId] || 'c-eth'}"/></svg>`)}</span>` : names;
 };
-function hxPick(sel, opener) {
+function hxPick(sel, opener, animate = false) {
   const card = $('#hx'), panel = $('#hx-panel');
   card.__pkClose?.();
   const os = [...sel.options];
@@ -12592,7 +12602,8 @@ function hxPick(sel, opener) {
   const kindBtn = (p) => html`<button type="button" role="radio" data-kind="${p}" aria-checked="${String(p === kind)}" tabindex="${p === kind ? 0 : -1}" title="${HX_KIND[p].tip}">${p === 'wallet' ? HX_WALLET_MARK : p === 'bitcoin' ? html`<svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>` : html`<span class="lock" aria-hidden="true"></span>`}${HX_PLACE[p]}</button>`;
   box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${rows}</div></div>`.s;
   panel.append(box);
-  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus();
+  const drawer = mountMobilePicker(box, { animate });
+  const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus({ preventScroll: !!drawer });
   const applyKind = (p) => {
     kind = p;
     for (const el of $$('.pk-l [data-kind]', box)) el.hidden = el.dataset.kind !== p;
@@ -12601,6 +12612,7 @@ function hxPick(sel, opener) {
   };
   const onKey = (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); back(); return; }
+    if (drawer?.exiting) { e.preventDefault(); e.stopPropagation(); return; }
     const rows = $$('.pk-r', box).filter((b) => !b.hidden), on = box.querySelector('.pk-kind [aria-checked="true"]'), all = [$('.pk-x', box), ...(on ? [on] : []), ...rows];
     const i = all.indexOf(document.activeElement), r = rows.indexOf(document.activeElement);
     if (e.key === 'Tab') { e.preventDefault(); all[(i + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus(); return; }
@@ -12612,7 +12624,7 @@ function hxPick(sel, opener) {
     if (j != null) { e.preventDefault(); rows[(j + rows.length) % rows.length].focus(); }
   };
   const away = (e) => { if (!card.contains(e.target)) close(); };
-  const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
+  const close = () => { drawer?.release(); box.remove(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', away, true); if (card.__pkClose === close) { card.__pkClose = null; card.__pkBals = null; } };
   card.__pkClose = close;
   card.__pkBals = () => {
     if (sel.id === 'hx-to') return;
@@ -12625,15 +12637,21 @@ function hxPick(sel, opener) {
   if (sel.id !== 'hx-to') hxWarmBals(os.map((o) => o.value));
   document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', away, true);
   box.onclick = (e) => {
+    if (drawer?.exiting) return;
     const k = e.target.closest('.pk-kind [data-kind]');
     if (k) { applyKind(k.dataset.kind); return; }
     const r = e.target.closest('.pk-r');
     if (r) { close(); if (sel.value !== r.dataset.v) { sel.value = r.dataset.v; sel.dispatchEvent(new Event('change')); } back(); return; }
-    if (e.target === box || e.target.closest('.pk-x')) { close(); back(); }
+    if (e.target === box || e.target.closest('.pk-x')) {
+      const dismiss = () => { close(); back(); };
+      if (drawer) drawer.dismiss(e, dismiss);
+      else dismiss();
+    }
   };
   const now = box.querySelector('.pk-r[aria-current="true"]:not([hidden])') || box.querySelector('.pk-r:not([hidden])');
   if (tabbed && now) { const l = $('.pk-l', box); if (now.offsetTop - l.offsetTop > l.clientHeight * .6) l.scrollTop = now.offsetTop - l.offsetTop - l.clientHeight / 3; }
-  now?.focus({ preventScroll: true });
+  if (drawer) drawer.focus(now);
+  else now?.focus({ preventScroll: true });
 }
 function hxPrivOut() {
   const m = HX.mode;
@@ -14450,7 +14468,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=b481b775').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=ce842a71').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14565,32 +14583,83 @@ function hxSwap() {
 
 // Home borrows the existing card while its dialog is open. Keeping the node
 // preserves input, quote and proof state when the card returns to its inline slot.
-const HMH = { home: $('#mobile-home'), sheet: $('#mobile-transaction'), phone: matchMedia('(max-width: 640px)'), requested: false, opener: null, balanceHidden: false };
+const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balanceHidden: false };
 const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
 const hxHomeOn = () => hxHomePhone() && !!S.key;
+const transactionDialog = $('#mobile-transaction');
+const homeLauncher = $('#mh-action-menu');
+const homeTransactionBack = $('[data-mh-back]', transactionDialog);
+let homeLauncherTrigger;
+const homeTransaction = mountSheet(transactionDialog, {
+  slide: true,
+  beforeOpen(trigger) {
+    homeLauncher.hidden = trigger?.dataset.mhMode !== 'more';
+    transactionDialog.toggleAttribute('data-home-more', !homeLauncher.hidden);
+    transactionDialog.append($('#hx'), $('#hx-fback'));
+    hxHomeTitle();
+  },
+  onClose() {
+    HMH.requested = false;
+    $('#hx').__pkClose?.();
+    SWC.card?.closePicker();
+    $('.hero-t').after($('#hx'), $('#hx-fback'));
+    homeLauncher.hidden = true;
+    homeLauncherTrigger = null;
+    transactionDialog.removeAttribute('data-home-more');
+    hxHomeTitle();
+  },
+  canRestoreFocus: hxHomeOn,
+});
+const homeBreakdown = mountSheet($('#mh-portfolio-sheet'), {
+  dismissOnBackdrop: true,
+  slide: true,
+  onClose() {
+    const body = $('#mh-portfolio-body');
+    body.replaceChildren();
+    body.__view = '';
+  },
+  canRestoreFocus: hxHomeOn,
+});
 function hxHomeTitle() {
-  if (!HMH.sheet?.open) return;
-  const mode = hxHeadKey() === 'more' ? HX.tab : hxHeadKey();
-  const title = $('#mh-mode-title'), label = mode[0].toUpperCase() + mode.slice(1);
+  const head = hxHeadKey(), mode = head === 'more' ? HX.tab : head;
+  const title = $('#mh-mode-title');
+  const label = homeLauncher.hidden ? mode[0].toUpperCase() + mode.slice(1) : 'More';
   if (title.textContent !== label) title.textContent = label;
-  $('[data-mh-withdraw]', HMH.sheet).hidden = hxHeadKey() !== 'more';
+  homeTransactionBack.hidden = !homeLauncher.hidden || !transactionDialog.hasAttribute('data-home-more');
+  const panel = $('#hx-panel');
+  if (transactionDialog.contains(panel)) {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-labelledby');
+  } else if (panel && !panel.hasAttribute('role')) {
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `hx-tab-${head === 'more' ? mode : hxTabKey()}`);
+  }
 }
-function hxHomeOpen(opener) {
-  if (!hxHomeOn() || HMH.sheet.open) return;
-  HMH.opener = opener;
-  HMH.sheet.append($('#hx'), $('#hx-fback'));
-  HMH.sheet.showModal();
+function hxHomeShowLauncher() {
+  homeLauncher.hidden = false;
+  for (const [mode, description, due] of [
+    ['bridge', 'A bridge waits for you', (window.tacitBridges?.().needs || 0) > 0],
+    ['borrow', 'A step of your lock waits for you', hxBwDue()],
+  ]) {
+    const button = $(`[data-mh-launch="${mode}"]`, homeLauncher);
+    button.toggleAttribute('data-due', !!due);
+    if (due) button.setAttribute('aria-description', description);
+    else button.removeAttribute('aria-description');
+  }
+  transactionDialog.scrollTop = 0;
   hxHomeTitle();
 }
-function hxHomeClose() {
-  if (!HMH.sheet || !HMH.sheet.contains($('#hx'))) return;
-  if (HMH.sheet.open) HMH.sheet.close();
-  HMH.requested = false;
-  $('#hx').__pkClose?.();
-  SWC.card?.closePicker();
-  $('.hero-t').after($('#hx'), $('#hx-fback'));
-  if (hxHomeOn() && !$('dialog[open]')) (HMH.opener || $('[data-mh-mode="swap"]', HMH.home)).focus({ preventScroll: true });
-  HMH.opener = null;
+function hxHomeOpen(opener, animate = false) {
+  if (!hxHomeOn()) return;
+  if (!opener && homeTransaction.isOpen && !homeLauncher.hidden) {
+    homeLauncher.hidden = true;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+    return;
+  }
+  if (homeTransaction.open(opener || $('[data-mh-mode="swap"]', HMH.home), { animate }) && !homeLauncher.hidden) {
+    hxHomeShowLauncher();
+  }
 }
 function hxHomeRequest() {
   if (!hxHomePhone()) return false;
@@ -14648,7 +14717,7 @@ function hxHomePortfolioPaint() {
   const ring = $('.mh-portfolio-ring', badge);
   ring.toggleAttribute('data-empty', !stops.length);
   ring.style.background = stops.length ? `conic-gradient(${stops.join(', ')})` : '';
-  if (!$('#mh-portfolio-sheet').open) return;
+  if (!homeBreakdown.isOpen) return;
 
   const body = $('#mh-portfolio-body');
   const view = html`
@@ -14666,15 +14735,14 @@ function hxHomePaint() {
   const depositRow = $('#mh-deposits');
   const on = hxHomeOn(), was = !HMH.home.hidden;
   if (on !== was) {
-    const banner = $('#pxb');
-    if (on) $('#mh-activity').before(banner);
-    else HMH.home.before(banner);
+    const promotions = $('#home-promos');
+    if (on) $('#mh-activity').before(promotions);
+    else HMH.home.before(promotions);
   }
   HMH.home.hidden = !on;
   document.documentElement.classList.toggle('mobile-home', on);
   if (!on) {
-    const portfolioSheet = $('#mh-portfolio-sheet');
-    if (portfolioSheet.open) portfolioSheet.close();
+    homeBreakdown.close();
     if (!S.key) {
       homeActivity?.update(null);
       homeActivityPub = null;
@@ -14692,7 +14760,7 @@ function hxHomePaint() {
       badge.setAttribute('aria-label', 'Portfolio balance breakdown');
     }
     if (!hxHomePhone()) HMH.requested = false;
-    hxHomeClose();
+    homeTransaction.close();
     return;
   }
   if (!was) {
@@ -14721,31 +14789,44 @@ function hxHomeInit() {
     if (!opener) return;
     const mode = opener.dataset.mhMode;
     if (mode === 'shield' && hxHeadKey() === 'withdraw' && !SWC.card?.busy) hxPreset('shield', undefined, true);
-    else if (hxHeadKey() !== mode) $(`#hx-body [data-hxm="${mode}"]`)?.click();
-    hxHomeOpen(opener);
+    else if (mode !== 'more' && hxHeadKey() !== mode) hxPickTab(mode);
+    hxHomeOpen(opener, e.detail > 0);
   });
   $('#mh-portfolio-value').onclick = () => {
     HMH.balanceHidden = !HMH.balanceHidden;
     hxHomePortfolioPaint();
   };
-  const portfolioSheet = $('#mh-portfolio-sheet'), portfolioBadge = $('#mh-portfolio-badge');
-  backdropClose(portfolioSheet);
-  portfolioBadge.onclick = () => {
-    if (!hxHomeOn() || portfolioSheet.open) return;
-    portfolioSheet.showModal();
-    hxHomePortfolioPaint();
+  const portfolioBadge = $('#mh-portfolio-badge');
+  portfolioBadge.onclick = (event) => {
+    if (hxHomeOn() && homeBreakdown.open(portfolioBadge, { animate: event.detail > 0 })) hxHomePortfolioPaint();
   };
-  portfolioSheet.addEventListener('close', () => {
-    if (portfolioSheet.open) return;
-    const body = $('#mh-portfolio-body');
-    body.replaceChildren();
-    body.__view = '';
-    if (hxHomeOn() && !$('dialog[open]')) portfolioBadge.focus({ preventScroll: true });
-  });
   $('#sheet-wallet').addEventListener('close', hxHomePaint);
-  $('[data-mh-close]', HMH.sheet).onclick = hxHomeClose;
-  HMH.sheet.addEventListener('close', () => { if (!HMH.sheet.open) hxHomeClose(); });
-  $('[data-mh-withdraw]', HMH.sheet).onclick = () => hxPreset('withdraw', undefined, true);
+  homeLauncher.onclick = (event) => {
+    const option = event.target.closest('[data-mh-launch]');
+    if (!option) return;
+    homeLauncherTrigger = option;
+    const mode = option.dataset.mhLaunch;
+    if (mode === 'withdraw') hxPreset('withdraw', undefined, true);
+    else hxPickTab(mode);
+    homeLauncher.hidden = true;
+    transactionDialog.scrollTop = 0;
+    hxHomeTitle();
+    $('#mh-mode-title').focus();
+  };
+  homeTransactionBack.onclick = () => {
+    $('#hx').__pkClose?.();
+    SWC.card?.closePicker();
+    hxHomeShowLauncher();
+    homeLauncherTrigger?.focus({ preventScroll: true });
+  };
+}
+
+function hxPickTab(k, focusIt) {
+  if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
+  if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
+  if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
+  if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
+  if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus();
 }
 
 function paintHx() {
@@ -14873,25 +14954,19 @@ function paintHx() {
   hxWhereSync(); hxLeadPaint();
   if (m === 'borrow' && HX.bsrc === 'btc') hxBwHold();
   for (const c of $$('.coin[data-pk]:not(.one)', el)) {
-    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); };
+    c.onclick = (e) => { e.preventDefault(); hxPick($('#' + c.dataset.pk), c, e.detail > 0); };
     c.onkeydown = (e) => { if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); hxPick($('#' + c.dataset.pk), c); } };
   }
-  const pickTab = (k, focusIt) => {
-    if (SPXP && k === 'swap') { if (!spxPooled()) return; if (hxTabKey() !== 'swap') { hxKeepAmt(() => { hxSetTab('swap'); HX.q = null; SWC.ask = new URLSearchParams({ from: 'teth', to: SPX_A, private: 'both' }); }); paintHx(); if (focusIt) $('[data-hxm="swap"]')?.focus(); } return; }
-    if (SPXP && (k === 'send' || k === 'more') && hxTabKey() !== k) { hxPreset(k === 'send' ? `send:xp${SPX_A}` : `bridge:xp${SPX_A}`, undefined, true); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); return; }
-    if (HX.via && hxTabKey() === k) { hxSetTab(hxHeadKey()); paintHx(); return; }
-    if (hxTabKey() === k || ((k === 'bridge' || k === 'borrow') && HX.tab === k)) return;
-    if (HX.tab === 'swap' && ['shield', 'swap', 'withdraw'].includes(k) && SWC.card?.busy) return; hxKeepAmt(() => { hxSetTab(k); HX.q = null; }); paintHx(); if (focusIt) $(`[data-hxm="${k}"]`)?.focus(); };
-  for (const b of $$('[data-hxm]', el)) b.onclick = () => pickTab(b.dataset.hxm);
+  for (const b of $$('[data-hxm]', el)) b.onclick = () => hxPickTab(b.dataset.hxm);
   for (const b of $$('[data-hxm="send"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxWarm, { once: true });
   for (const b of $$('[data-hxm="swap"], [data-hxm="shield"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, hxActionWarm, { once: true });
   for (const b of $$('[data-hxm="more"]', el)) for (const ev of ['pointerenter', 'pointerdown', 'focus']) b.addEventListener(ev, () => hxBwLoad(), { once: true });
   const mt = $('.hx-more', el);
-  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); pickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
+  if (mt) mt.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = HX_MORE.findIndex(([x]) => x === HX.tab); hxPickTab(HX_MORE[(i + d + HX_MORE.length) % HX_MORE.length][0], true); };
   $('.hx-h', el).onkeydown = (e) => {
     const i = HX_HEAD.findIndex(([k]) => k === hxTabKey()), j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: HX_HEAD.length - 1 }[e.key];
     if (j == null) return;
-    e.preventDefault(); pickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
+    e.preventDefault(); hxPickTab(HX_HEAD[(j + HX_HEAD.length) % HX_HEAD.length][0], true);
   };
   if (focus) { const f = (focus.id && document.getElementById(focus.id)) || (focus.pk && $(`.coin[data-pk="${focus.pk}"]`, el)) || (focus.hxd && $(`[data-hxd="${focus.hxd}"]`, el)) || (focus.hxm && $(`[data-hxm="${focus.hxm}"]`, el)); if (f && f !== document.activeElement) f.focus(); }
   if (m === 'swap') { el.onclick = (e) => { const g = e.target.closest?.('[data-hxin]'); if (g) hxPreset(g.dataset.hxin, undefined, true); }; hxSwap(); return; }
