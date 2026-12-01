@@ -61,6 +61,8 @@ const workerModule = (await import('../worker/src/index.js')).default;
 
 const env = buildEnv(driver);
 const ctxFactory = createCtxFactory();
+// The team's private pidgin, from secret files on this service if they are there (never from this repository): server/netspek-host.mjs. env.netspek is null when they are not.
+env.netspek = await (await import('./netspek-host.mjs')).loadNetspek(process.env.NETSPEK_DIR || '/etc/secrets');
 // The private route for the relay's API (server/sealed-api.mjs), off until RELAY_API_GATEWAY_KEY is set; RELAY_API_FORWARDERS names the forwarders whose caller tokens it believes.
 const sealed = process.env.RELAY_API_GATEWAY_KEY
   ? (await import('./sealed-api.mjs')).makeApiSealed({ env, secret: process.env.RELAY_API_GATEWAY_KEY, forwarders: String(process.env.RELAY_API_FORWARDERS || '').split(','), log: (m) => console.log(`[tacit-api] ${m}`) })
