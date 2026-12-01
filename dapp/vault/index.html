@@ -22,7 +22,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /vault/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/vault/app.js?cb=b9200c31">
+<link rel="modulepreload" href="/vault/app.js?cb=8e8fc21d">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/vault/math.js?cb=57814eee">
@@ -32,7 +32,7 @@
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/vault/feed.js?cb=bd584ab8">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/vault/pools.js?cb=fafa9980">
+<link rel="modulepreload" href="/vault/pools.js?cb=d338f044">
 <link rel="modulepreload" href="/vault/batch.js?cb=4beda57b">
 <link rel="modulepreload" href="/vault/reopen.js?cb=40aab9d5">
 <link rel="modulepreload" href="/vault/close.js?cb=616e20d7">
@@ -317,6 +317,9 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .chips { display: flex; gap: 6px; margin: 8px 0 0; }
 .chips button { flex: 1; min-height: 30px; padding: 0 6px; font-size: 12px; color: var(--mute); background: none; border: 1px solid var(--hair-2); border-radius: 10px; cursor: pointer; transition: border-color .15s, color .15s; }
 @media (hover: hover) { .chips button:not(:disabled):hover { color: var(--ink); border-color: var(--ink); } }
+.rmbox { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--hair); }
+.rmbox .chips { margin-top: 6px; }
+.chips button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .chips button:disabled { color: color-mix(in srgb, var(--mute) 75%, var(--card)); border-color: var(--hair); cursor: not-allowed; }
 @media (pointer: coarse) { .chips button { min-height: 38px; } }
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
@@ -800,6 +803,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/vault/app.js?cb=b9200c31"></script>
+<script type="module" src="/vault/app.js?cb=8e8fc21d"></script>
 </body>
 </html>

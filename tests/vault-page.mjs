@@ -1043,7 +1043,9 @@ try {
     await until(bp, () => /Yours/.test(document.querySelector('#pools')?.textContent || ''));
     BL.sends.length = 0;
     await bp.click('#pl-rm [data-rm="50"]');
-    await untilText(bp, '#pl-status', /Taken out\./, 120000);
+    ok(BL.sends.length === 0 && /You get about/.test(await text(bp, '#pl-rm-hint')) && (await text(bp, '#pl-rm-go')) === 'Withdraw 50%', 'a chip only chooses the share and shows what comes back; nothing is sent until the Withdraw button');
+    await bp.click('#pl-rm-go');
+    await untilText(bp, '#pl-status', /Withdrawn\./, 120000);
     const S4 = sends(BL), mine2 = big(pool1, 'balanceOf(address)(uint256)', ACC.bob.a);
     ok(S4.length === 1 && S4[0].to === pool1.toLowerCase() && S4[0].data.startsWith('0xe39b0eb5') && mine2 === mine - mine / 2n, `taking half out is one transaction to the pool, and burns half the shares (${mine} → ${mine2})`);
     ok(r.errors.length === 0 && r.blocked.length === 0, `nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
