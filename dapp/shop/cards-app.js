@@ -964,14 +964,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
   }
   function myListing(m) { return C.list.find((x) => sameAddress(x.listing.seller, W.account) && sameAddress(x.listing.collection, m.collection) && x.listing.tokenId === BigInt(m.tokenId)) || null; }
+  // How to sell, under Your cards in every state: the steps as the page does them (a signature, then one transaction that posts the listing, with the collection's approval the first time)
+  const HOWTO = '<p class="hint howto"><b>How to sell:</b> connect the wallet that holds the card, press <b>Sell</b> on it, and set a price in TAC, ETH or both. You sign the listing and send one transaction to post it (the first time for a collection it also approves the shop). The card stays in your wallet until someone buys it, and you can take it off sale at any time.</p>';
   function renderMine(force = false) {
     if (C.tab !== 'cards') return;
     // a refresh never redraws the sell form under someone typing in it (the field would lose its focus and caret)
     if (!force && C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
-    if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>`; return; }
-    if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}`; paintNote(); return; }
+    if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>${HOWTO}`; return; }
+    if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}${HOWTO}`; paintNote(); return; }
     if (C.mine === 'failed') { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>`; return; }
-    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds no Zombi or zOrg.${C.list.length ? ' The shelf above has some.' : ''}</p>`; return; }
+    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds none of the cards sold here.${C.list.length ? ' The shelf above has some.' : ''}</p>${HOWTO}`; return; }
     const tiles = C.mine.map((m) => {
       const k = keyOf(m.collection, m.tokenId), l = myListing(m), shut = !isOpen(m.collection), off = !!C.busy || !SHOP || shut;
       const status = shut ? 'Selling opens soon' : l ? `${l.listing.priceTac > 0n ? `${esc(full(l.listing.priceTac))} TAC` : ''}${l.listing.priceTac > 0n && l.listing.priceEth > 0n ? ' or ' : ''}${l.listing.priceEth > 0n ? `${esc(full(l.listing.priceEth))} ETH` : ''} · ${esc(untilText(l.listing.expiry))}` : 'Not listed';
@@ -983,7 +985,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }).join('');
     // what a listing ended with stays said under the cards once its form has closed
     const after = C.noteAt === 'sell' && !sellForm() ? NOTE : '';
-    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}`;
+    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
     paintNote();
     if (C.view?.k) renderModal();
   }
