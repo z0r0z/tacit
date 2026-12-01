@@ -107,8 +107,12 @@ async function connectWallet(page) {
 }
 // open the card's page, and ask the page to read the board again (it read it, empty, before the card was known)
 async function openCard(page) {
-  await pressAt(cardOf(page).locator('[data-view]').first());
-  await page.waitForSelector('dialog[open] .cm');
+  // the shelf redraws as its other reads arrive (the market strip, the sales): a press that lands on a tile being replaced does nothing, so press again until the card's page is open
+  for (let i = 0; i < 4; i++) {
+    await pressAt(cardOf(page).locator('[data-view]').first());
+    if (await page.waitForSelector('dialog[open] .cm', { timeout: 6000 }).then(() => true, () => false)) return;
+  }
+  await page.waitForSelector('dialog[open] .cm', { timeout: 15000 });
 }
 // wait until the wallet has been asked for `n` transactions; if it was not, say what the page said
 async function sentN(page, n, ms = 45000) { try { await page.waitForFunction((k) => window.__sent.length >= k, n, { timeout: ms }); } catch { throw new Error(`the wallet was not asked (${n}): the page said "${await page.locator('#cnote').first().innerText().catch(() => '')}"`); } return sent(page); }

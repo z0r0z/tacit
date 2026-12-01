@@ -10,6 +10,7 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
 import { makePrivateBuy } from '/shop/cards-private.js?cb=52a679ff';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { FLOOR, WETH, priceAt, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=8fa48351';
+import { mountMarket } from '/shop/market.js?cb=ddce9e34';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -33,6 +34,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
   };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
+  const MK = mountMarket({ state: C, esc, prices, usdText, tac: TAC, sells: (c) => sellsHere(c) });   // market view, hook 2 of 4
 
   // ── the tabs ──
   const tabs = $('#tabs'), addresses = $('#tab-addresses'), cardsEl = $('#cards'), mineEl = $('#mine');
@@ -128,7 +130,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (h === null) return `<div class="cm-hist"><h4>History</h4><p class="cm-meta">The history could not be read just now. <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan has it.</a></p></div>`;
     if (!h.rows.length) return '';
     const who = (a) => `${addrLink(a)}${sameAddress(a, W.account) ? ' (you)' : ''}`;
-    const row = (x) => `<li><span class="h-when" title="${esc(new Date(x.at * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC">${esc(agoText(x.at))}</span><span class="h-what">${x.kind === 'mint' ? `Minted to ${who(x.to)}` : x.kind === 'burn' ? `Burned by ${who(x.from)}` : `${who(x.from)} → ${who(x.to)}`}</span><a class="h-tx" href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction on Etherscan">tx</a></li>`;
+    const row = (x) => `<li><span class="h-when" title="${esc(new Date(x.at * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC">${esc(agoText(x.at))}</span><span class="h-what">${x.kind === 'mint' ? `Minted to ${who(x.to)}` : x.kind === 'burn' ? `Burned by ${who(x.from)}` : `${who(x.from)} → ${who(x.to)}`}${MK.saleTag(x)}</span><a class="h-tx" href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction on Etherscan">tx</a></li>`;
     return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${h.more ? `<p class="cm-meta">Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.</p>` : ''}</div>`;
   }
   // ── offers: bids on zSwap's Floorboard for these collections (shop/offers.js) ──
@@ -548,7 +550,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function pumpArt() {
     while (artBusy < 10 && artQueue.length) {
-      const { collection, id, k } = artQueue.shift(); artBusy++;
+      const { collection, id, k } = MK.nextArt(artQueue); artBusy++;   // market view, hook 4 of 4: on-screen pictures first
       metaFromApi(collection, id).then((m) => m ?? call(collection, tokenURIData(id)).then((r) => parseTokenUri(decodeString(r)), () => undefined)).then((m) => {
         // a read that failed is forgotten (a zOrg keeps its drawn picture), so the next drawing asks again; a card with no art is kept as none
         if (m === undefined) { if (!art.get(k)?.partial) art.delete(k); } else art.set(k, m);
@@ -623,7 +625,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
-    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}${floorLine()}
+    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}${floorLine()}${MK.slot()}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
         <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}</div></div>
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
@@ -631,6 +633,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ${salesHtml()}
       <p class="note">Each sale pays the seller 99% and the shop keeps 1%. The card moves from the seller's wallet in the same transaction as the payment, or nothing moves.</p>
       ${reqHtml()}`;
+    MK.sync();   // market view, hook 3 of 4: puts the kept strip in its slot
     paintNote();
     renderModal(force);
   }
