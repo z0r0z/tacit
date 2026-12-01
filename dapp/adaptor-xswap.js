@@ -335,6 +335,8 @@ function checkEvmOffer(offer, { mine, expect, inLockSet, nowSecs, minClaimSecs =
   if (strip(o.recipient) !== hs(mine.recipient)) reasons.push('the lock does not pay my claim key');
   if (strip(o.asset) !== hs(expect.evmAsset) || BigInt(o.amount) !== BigInt(expect.evmAmount)) reasons.push('the Ethereum side differs from the quote');
   if (!pointOk(o.L) || !pointOk(o.presign?.R)) reasons.push('malformed points');
+  // the deadline is a time in seconds, as a number the pool's own check would read the same way (a string, or a value the leaf's eight bytes would wrap, is not one)
+  if (typeof o.deadline !== 'number' || !Number.isSafeInteger(o.deadline) || o.deadline < 0 || o.deadline > nowSecs + 2 ** 40) reasons.push('the deadline is not a time');
   if (!reasons.length) {
     const L = pt(o.L);
     const leaf = adaptorLockLeaf({ asset: o.asset, L, T: mine.T, deadline: o.deadline, recipient: o.recipient, locker: o.locker });

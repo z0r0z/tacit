@@ -187,6 +187,7 @@ type Coordinator struct {
 	bans      []netip.Prefix
 	accepted  map[string]int // contributions accepted per client address key (accepted.json)
 	sources   map[string]int // contributions accepted per transfer address key (sources.json)
+	lastTick  time.Time      // when expireL last ran: every poll and every request runs it, so a long gap means nothing reached the coordinator
 	key       ed25519.PrivateKey
 	finishRes map[string]*finishResult // the outcome of a finish call, by token (parts.go)
 	verifyMu  sync.Mutex               // one check of a contribution at a time (each holds several GB)
@@ -382,10 +383,43 @@ func short(tok string) string {
 	return tok
 }
 
+// outageGrace: the most a silence of the whole coordinator moves the head's slot clocks on (expireL).
+const outageGrace = 15 * time.Minute
+
+func minTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return b
+	}
+	return a
+}
+
 // expireL drops places whose client stopped polling, a head that did not claim in time, and a slot past its cap; it
 // starts the claim window of each new head (lock held).
 func (c *Coordinator) expireL() {
 	now := c.clock()
+	// Nothing reached the coordinator for longer than a place may go without polling: the clients could not poll (the machine, or the network in
+	// front of it, was down), so the silence is ours, not theirs. Every place starts its minute again, instead of the whole queue being dropped in one
+	// breath when the first request after the outage arrives (a place's own poll is judged before it is recorded, so it would be dropped too).
+	if !c.lastTick.IsZero() && now.Sub(c.lastTick) > c.heartbeat() && len(c.queue) > 0 {
+		gap := now.Sub(c.lastTick)
+		c.logf("queue: no request for %s (an outage, not the contributors'): %d places keep their turn", gap.Round(time.Second), len(c.queue))
+		for _, t := range c.queue {
+			t.lastSeen = now
+		}
+		// The head's clocks (its claim window, and a claimed slot's progress and cap) did not run for it either: it could not claim, download or upload
+		// while nothing got through. They are moved on by the silence, up to outageGrace, so a long outage cannot extend a slot without end.
+		if h := c.queue[0]; true {
+			shift := min(gap, outageGrace)
+			if !h.HeadSince.IsZero() {
+				h.HeadSince = minTime(h.HeadSince.Add(shift), now)
+			}
+			if !h.Claimed.IsZero() {
+				h.Claimed = minTime(h.Claimed.Add(shift), now)
+			}
+		}
+		c.saveQueueL()
+	}
+	c.lastTick = now
 	changed := false
 	kept := c.queue[:0]
 	for _, t := range c.queue {

@@ -4,9 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { checkNote, readBridges, inRow, outRow, inActs, outActs, rowNote, inDue, outDue, liveLine, nextOf, readyNow, fmtAmount, limitLine, limitsSaid, CUSDT_ID, ROUTES, ethSpan, btcSpan, satsOut, satsBack, costLine, LIMITS, IN_PREFIX, OUT_PREFIX, PLAN_KEY, TAC_ID, TETH_ID, KEEP_DONE_MS } from '../dapp/bridge/track.js';
+import { MINT_TRIES, checkNote, readBridges, inRow, outRow, inActs, outActs, rowNote, inDue, outDue, liveLine, nextOf, readyNow, fmtAmount, limitLine, limitsSaid, CUSDT_ID, ROUTES, ethSpan, btcSpan, satsOut, satsBack, costLine, LIMITS, IN_PREFIX, OUT_PREFIX, PLAN_KEY, TAC_ID, TETH_ID, KEEP_DONE_MS } from '../dapp/bridge/track.js';
 import { NOTE_MAX_RAW, CROSSOUT_TETH_MIN_RAW, CROSSOUT_CBTC_MIN_RAW, CROSSOUT_CUSD_MIN_RAW, CROSSOUT_CUSDT_DEC, CROSSOUT_CUSDT_MIN_RAW } from '../dapp/crossout-ux.js';
-import { NOTE_MAX_RAW as BURNDEP_NOTE_MAX } from '../dapp/burndep-ux.js';
+import { NOTE_MAX_RAW as BURNDEP_NOTE_MAX, mintRetryDue } from '../dapp/burndep-ux.js';
 import { makeCrossoutMintReveal } from '../dapp/crossout-mint-reveal.js';
 import { frontPage } from './lib/front-page.mjs';
 
@@ -305,6 +305,33 @@ test('a bridge waiting on its history check says where the check stands, and not
   assert.equal(liveLine(row, null), 'Its history is being checked before its burn: 2 checks are ahead of it');
   assert.equal(inRow(inRec({ path: 'deposit', stage: 'traced', lastError: { message: 'x' }, checkWait: { at: NOW, busy: true } }), NOW).checkNote, '', 'a failed bridge names its failure, not a wait');
   assert.equal(checkNote(null, NOW), '');
+});
+
+test('the front page says it is the holder\'s turn exactly when /bridge/ and the header do: its rule is inDue', () => {
+  const src = frontPage(new URL('../dapp/index.html', import.meta.url));
+  assert.match(src, /\nconst brDue = \(rec\) => inDue\(rec, Date\.now\(\), brPlanOf\(rec\)\);\n/, 'brDue is inDue, with the bridge\'s own plan');
+  assert.match(src, /\binDue\b[^\n]*\} from '\/bridge\/track\.js/, 'and inDue is /bridge/\'s');
+  assert.equal((src.match(/\nconst brDue = /g) || []).length, 1, 'said once');
+  // the cases the page's own check pins (tools/weld-check.mjs, bridge), by this rule
+  const rec = (stage, extra = {}) => ({ id: 'x:0', path: 'reflected', stage, source: { assetId: '0x' + TAC_ID, amount: { __big: '10000000000' } }, ...extra });
+  assert.equal(inDue(rec('rburn-mined', { arm: { ok: true } }), NOW), '', 'waiting for the proof, the relay armed: not the holder\'s turn');
+  assert.equal(inDue(rec('rfolded', { lastError: { message: 'free relayed settles for today are used up', until: NOW + 3 * 3600e3 } }), NOW), '', 'held by the day\'s allowance: not the holder\'s turn');
+  assert.equal(inDue(rec('rfolded', { lastError: { message: 'settle failed: prove failed', relay: true } }), NOW), '', 'a proof the relay tries again: not the holder\'s turn');
+  assert.equal(inDue(rec('not-recorded'), NOW), 'Recover');
+  assert.equal(inDue(rec('rburn-signed', { lastError: { message: 'bad-txns-inputs-missingorspent' }, errorCount: 3 }), NOW), 'Try again or cancel');
+  // and the four where the front page used to say otherwise
+  assert.equal(inDue(rec('rfolded'), NOW), 'Mint now', 'ready to mint with no relay armed');
+  assert.equal(inDue(rec('folded', { path: 'deposit', lastError: { message: 'settle timed out' } }), NOW), 'Mint now', 'ready to mint, the last try timed out');
+  assert.equal(inDue(rec('rfolded', { arm: { ok: true }, lastError: { message: 'boom' }, errorCount: 3 }), NOW), '', 'the relay has the mint: nothing to press');
+  // ...until this page's own tries have run out. From then neither the relay nor the page tries again (mintRetryDue), so it is the holder's turn
+  // wherever the rule is read; before this, an armed bridge that kept failing was nobody's turn on /bridge/ and in the header.
+  const spent = rec('rfolded', { arm: { ok: true }, lastError: { message: 'boom', at: NOW - 86400e3 }, errorCount: MINT_TRIES });
+  assert.equal(inDue(spent, NOW), 'Mint now');
+  assert.equal(mintRetryDue(spent, { at: NOW }), false, 'nothing tries it again');
+  assert.equal(mintRetryDue({ ...spent, errorCount: MINT_TRIES - 1 }, { at: NOW }), true, 'one try fewer and the page still does, so MINT_TRIES is the try the page stops at');
+  assert.equal(inDue({ ...spent, lastError: { message: 'no proof', relay: true } }, NOW), '', 'a relay fault is tried again by the page for ever, and is not counted');
+  assert.equal(inDue({ ...spent, lastError: { message: 'used up', until: NOW + 3600e3 } }, NOW), '', 'nor is the day\'s allowance');
+  assert.equal(inDue(rec('migrate-confirmed', { path: 'deposit', lastError: { message: 'boom' }, errorCount: 3 }), NOW), 'Move it back', 'moved, and its check keeps failing');
 });
 
 test('the front page words the same wait, from the same facts', () => {

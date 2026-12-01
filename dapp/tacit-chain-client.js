@@ -331,13 +331,15 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     lastBase = p ? { base: p.base, until: p.until ?? Infinity, at: now } : null;
     return p?.base ?? null;
   }
+  const INCOMING_MAX = 1000;
   async function incomingNotes() {
     await ready();
     const bases = [...new Set([cfg.leader, await incomingBase()].filter(Boolean))];
     const rs = (await Promise.all(bases.map((b) => api('GET', '/pending-notes', undefined, b).catch(() => null))))
       .filter((x) => x?.ok && Array.isArray(x.leaves) && x.leaves.length && x.memos?.length === x.leaves.length);
+    // Every leaf is trial-opened on every poll, and the endpoints are a leader's: one of them (the slot's names its own) can list as many as it likes. No more than INCOMING_MAX are opened.
     const seen = new Set(), r = { ok: true, leaves: [], memos: [] };
-    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k)) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
+    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k) && r.leaves.length < INCOMING_MAX) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
     if (!r.leaves.length) return [];
     const skip = new Set([...held().flatMap((e) => e.own || []).map((x) => leafKey(x.leaf)), ...allNotes().map((x) => leafKey(x.leaf))]);
     const page = { leaves: r.leaves, memos: r.memos, next: r.leaves.length, total: r.leaves.length };

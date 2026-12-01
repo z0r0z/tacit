@@ -6,6 +6,8 @@
 // set, does.
 
 import { createServer } from 'node:http';
+import { withRateLimit } from './lib/rate-limit.js';
+import { makeTokenBucket, clientKey } from './lib/token-bucket.js';
 import { pathToFileURL } from 'node:url';
 import {
   BtcPoolState, ReorgTooDeepError, VerifierUnavailableError, parseEnvelope, carrierPoolEnvelopes,
@@ -410,7 +412,7 @@ export function createHandler(ix, store) {
       }
       return send(404, { error: 'not found' });
     } catch (e) {
-      return send(500, { error: String(e?.message || e) });
+      return send(500, { error: 'internal error' });
     }
   };
 }
@@ -448,7 +450,12 @@ async function main() {
 
   let handler = await withRelayer(createHandler(ix, store), { ix, store, verifier, network, esploraBases: esploraBases.join(','), log });
   if (env.BTC_POOL_SP_HINTS === '1') handler = (await import('./lib/sp-hints.js')).makeSpHints({ db: store.db }).wrap(handler);
-  createServer(handler).listen(Number(env.PORT || 10000), () => log(`listening on ${env.PORT || 10000}`));
+  // Flood backstop for every route (the relayer and sp-hints keep their own, tighter limits): BTC_POOL_RATE_PER_MIN per client, default 1200.
+  const perMin = Number(env.BTC_POOL_RATE_PER_MIN) || 1200;
+  handler = withRateLimit(handler, { allow: makeTokenBucket({ perMin, burst: Math.max(60, Math.round(perMin / 4)) }), key: clientKey, exempt: ['/health', '/btc-pool/status'] });
+  const server = createServer(handler);
+  server.headersTimeout = 10_000; server.requestTimeout = 30_000; server.keepAliveTimeout = 5_000; server.maxConnections = 2000;
+  server.listen(Number(env.PORT || 10000), () => log(`listening on ${env.PORT || 10000}`));
 
   let failures = 0;
   for (;;) {

@@ -35,13 +35,13 @@ at `cd7874155e26`).
 
 ## Contribute
 
-You need about 16 GB of RAM, about 2.2 GB of free disk, and to download and upload about 1 GB (each file is
+You need about 8 GB of RAM (a contribution peaks near 4 GB), 4 or more processor cores (2 can do it, slowly), about 2.2 GB of free disk, and to download and upload about 1 GB (each file is
 1,040,779,531 bytes). Either download a release binary (built with Go 1.27.4; check it against `SHA256SUMS`) or build
 the tool yourself (Go 1.24 or later):
 
 ```sh
 # a release binary, for your computer (darwin-arm64, darwin-amd64, linux-amd64, linux-arm64, windows-amd64.exe)
-curl -fLO https://github.com/z0r0z/tacit/releases/download/ceremony-v1.1.0/tacit-ceremony-darwin-arm64
+curl -fLO https://github.com/z0r0z/tacit/releases/download/ceremony-v1.2.0/tacit-ceremony-darwin-arm64
 chmod +x tacit-ceremony-darwin-arm64
 ./tacit-ceremony-darwin-arm64 contribute --coordinator <coordinator URL> --name "<your name>" --handle @you
 
@@ -53,6 +53,11 @@ go build -o tacit-ceremony ./cmd/tacit-ceremony
 
 `<coordinator URL>` is on the ceremony's page, https://tacit.finance/praxis/ (a 0x address as the handle is where the ceremony's
 points go).
+
+Measured on a 2.4 GHz Xeon, a contribution takes 6 minutes on 56 cores, 6.5 on 16 and 9.5 on 8 (about 15 on 4 and 27 on 2), at a peak of 4 GB of memory.
+A turn gives 40 minutes from the claim to the start of the upload, with the download inside it. Before it takes a place in the line the tool checks the machine:
+under 6 GB of memory or a single core it stops with an explanation (a machine that cannot finish holds the line up for everyone); `--skip-machine-check` goes
+on anyway.
 
 Leave it running. It:
 
@@ -210,6 +215,23 @@ are copied to the mirror as they are accepted. To bring the chain up on a new ma
 Contributors' clients pin the coordinator key, so the chain continues under the same key. If the key itself were lost,
 the chain would continue from the same head under a new key, published here and on the page; receipts already issued
 stay checkable with the old key.
+
+### A second copy (Backblaze B2)
+
+The first mirror (Filebase) is fed by the HTTPS proxy. `upkeep/b2-sync.mjs` keeps a second, independent copy in a Backblaze B2 bucket,
+from a host where bandwidth is free (it needs Node 20 or later): each file of the pinned, signed chain, streamed from the coordinator
+while it still has the file and otherwise from the first mirror's gateway by CID, and recorded only when its SHA-256 is the transcript's.
+Create the bucket private, with Object Lock on, and an application key limited to it with list, read and write rights and no delete right,
+so a stolen key cannot erase the copy. Then, with `B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID` and `B2_APP_KEY` set:
+
+```sh
+node upkeep/b2-sync.mjs selftest   # writes and reads back a small object
+node upkeep/b2-sync.mjs once       # copies what is missing (the first run copies the whole chain, about 1 GB a file)
+node upkeep/b2-sync.mjs status     # verified copies in the bucket
+```
+
+`upkeep/b2-sync.service` and `upkeep/b2-sync.timer` run it every ten minutes under systemd. To restore from it, read `transcript.json` and
+`phase2-<n>` from the bucket and check each file's SHA-256 against the transcript, as for the first mirror.
 
 ## Release binaries
 

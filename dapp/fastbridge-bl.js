@@ -155,9 +155,11 @@ export function makeBitcoinLocker(ctx) {
     }));
     return { recs, pair };
   }
+  // A swap that ended 'aborted' (its lock never went out before the quote ran out) holds nothing: its note is free and a new swap may take its place.
+  const inSwap = async (id) => { const r = await store.get(id); return !!r && r.phase !== 'aborted'; };
   async function startBatch(args) {
     const { recs } = await buildSatsBatch(args);
-    for (const r of recs) if (await store.get(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
+    for (const r of recs) if (await inSwap(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
     for (const r of recs) await store.put(r);
     return recs;
   }
@@ -191,12 +193,12 @@ export function makeBitcoinLocker(ctx) {
   async function start(args) {
     if (X.isSats(args.asset)) {
       const { rec } = await buildSats(args);
-      if (await store.get(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
+      if (await inSwap(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
       await store.put(rec);
       return rec;
     }
     if (!args.notes.length) throw new Error('fastbridge: no note to lock');
-    if (await store.get(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
+    if (await inSwap(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
     const { rec } = await build(args);
     await store.put(rec);
     return rec;

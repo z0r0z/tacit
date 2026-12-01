@@ -9,6 +9,14 @@
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const CSS = `
+#wallet-pfp { width: 18px; height: 18px; flex: none; border-radius: 50%; object-fit: cover; image-rendering: pixelated; margin-right: 2px; }
+.pfp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 12px 0; }
+.pfp-opt { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--hair-2); border-radius: 12px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; text-align: center; }
+.pfp-opt small { font-size: 11px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pfp-opt.on, .pfp-opt:hover:not(:disabled) { border-color: var(--ink); }
+.pfp-opt:disabled { opacity: .6; cursor: default; }
+.pfp-art { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; background: var(--skel, rgba(128,128,128,.12)); object-fit: cover; image-rendering: pixelated; }
+.pfp-note.bad { color: var(--warn, #b4452c); }
 .bsheet { position: fixed; inset: 0; z-index: 900; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 16px; overflow: auto; overflow-x: hidden; overscroll-behavior: contain; background: var(--scrim); backdrop-filter: blur(2px); }
 .bsheet.top { z-index: 1100; place-items: center; }
 .bsheet [hidden] { display: none !important; }

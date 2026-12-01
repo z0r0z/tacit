@@ -697,8 +697,9 @@ console.log('From the wallet: the From coin chooses where the ETH comes from, a 
   const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
   await page.click('#a-go');
   await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Not enough ETH', null, { timeout: 15000 });
-  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\.$/.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
-  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="private"]');
+  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\./.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
+  ok(/Pay from your private balance instead \(1 ETH\)$/.test(await text(page, '#a-q')) && !!(await page.$('#a-q button[data-src="private"]')), 'and, the private balance holding enough, offers it in the same line');
+  await page.click('#a-q button[data-src="private"]');
   await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 5000 });
   ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap', 'and the private balance, which holds enough, is one choice away');
   await page.close();
@@ -846,6 +847,24 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.click('#a-go');
   await page.waitForFunction(() => /^Nothing was sent\.$/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
   ok((await atom(page, 'A.calls.start.length')) === 0 && (await page.evaluate(() => window.__btc.sent.length)) === 1 && !(await page.$('#mine-list [data-rec="press"]')) && /^Swap 0\.002 BTC → ETH$/.test(await text(page, '#a-go')), 'declined: nothing was sent, no swap was started, and the button offers it again');
+  await page.close();
+}
+{
+  // a payment that never shows on Bitcoin (the explorers do not list it in two minutes): nothing is swapped, and the line keeps the payment's link to look it up by
+  const { page, errs } = await fresh({ init: 'window.__atom.bal.sats = 0n; window.__atom.arrive = false;' });
+  await page.evaluate(() => { window.__btc.canSend = true; });
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Balance 0 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 15000 });
+  await page.fill('#a-amt', '0.002');
+  await page.waitForFunction(() => /^Swap 0\.002 BTC → ETH$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
+  await page.clock.install();
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Payment sent/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  await page.clock.runFor(130000);
+  await page.waitForFunction(() => /is not showing on Bitcoin yet/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  ok(/^The payment .* is not showing on Bitcoin yet\. Nothing was swapped/.test(await text(page, '#a-q')), 'the line says the payment is not showing and that nothing was swapped');
+  ok((await page.$$('#a-q a[href="https://mempool.space/tx/' + 'f0'.repeat(32) + '"]')).length === 1, 'and it still links the payment, to look it up by');
+  ok((await atom(page, 'A.calls.start.length')) === 0 && errs.length === 0, `no swap was started, no page errors (${errs.join(' | ')})`);
   await page.close();
 }
 {

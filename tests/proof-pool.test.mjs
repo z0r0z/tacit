@@ -116,6 +116,32 @@ test('the proof: public values fit only their own wrap (read on a real mainnet w
     '0x41493c60006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000023010203040506070809101112131415161718192021222324252627282930313233343500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003abcdef0000000000000000000000000000000000000000000000000000000000');
 });
 
+test('bounds: a job nobody proves expires and frees its place, a day takes only so many new jobs from all askers together, and an input is small', async () => {
+  assert.ok(PROOF_POOL.maxStdinBytes <= 8 * 1024 && WRAP_BIN.length < PROOF_POOL.maxStdinBytes / 2, 'a real wrap\'s input is far under the limit');
+  assert.equal(proofPoolConfig({ POOL_OPEN_MS: '7200000', POOL_MAX_NEW_DAY: '5' }).openMs, 7_200_000);
+  assert.equal(proofPoolConfig({ POOL_OPEN_MS: '1000' }).openMs, PROOF_POOL.openMs, 'under an hour is refused'); assert.equal(proofPoolConfig({ POOL_MAX_NEW_DAY: '0' }).maxNewPerDay, PROOF_POOL.maxNewPerDay);
+  // every open job's record carries an expiry a little past openMs
+  const ttls = new Map(), base = kv(), store = { ...base, async put(k, v, o) { if (o && o.expirationTtl) ttls.set(k, o.expirationTtl); return base.put(k, v, o); } };
+  const h = harness({ cfg: { openMs: 3_600_000, maxPending: 10, reqPerClientDay: 50 }, store });
+  const a = wrapJob(0);
+  assert.equal((await h.pool.request({ type: 'wrap', stdin: a.stdin, expect: a.expect, client: 'c1' })).status, 200);
+  assert.equal(ttls.get(`pp:job:${a.id}`), 3600 + 3600, 'the open job expires with its place in the queue (an hour of grace past openMs)');
+  // a job that is older than openMs is let go from the queue the next time anyone posts, so it no longer holds one of the places
+  h.t += 3_600_001;
+  const b = wrapJob(1);
+  assert.equal((await h.pool.request({ type: 'wrap', stdin: b.stdin, expect: b.expect, client: 'c2' })).status, 200);
+  const q = JSON.parse(h.store.m.get('pp:queue'));
+  assert.deepEqual(q.map((e) => e.id), [b.id], 'only the new job holds a place');
+  // all askers together: the day's new jobs stop at maxNewPerDay, a job already open is still deduped, and the next day starts again
+  const g = harness({ cfg: { maxNewPerDay: 3, maxPending: 100, reqPerClientDay: 50 } });
+  for (let i = 0; i < 3; i++) { const j = wrapJob(10 + i); assert.equal((await g.pool.request({ type: 'wrap', stdin: j.stdin, expect: j.expect, client: `x${i}` })).status, 200); }
+  const over = wrapJob(20), r = await g.pool.request({ type: 'wrap', stdin: over.stdin, expect: over.expect, client: 'x9' });
+  assert.deepEqual([r.status, r.body.code], [429, 'pool_full'], 'the fourth new job of the day is turned away whoever asks');
+  const again = wrapJob(10); assert.equal((await g.pool.request({ type: 'wrap', stdin: again.stdin, expect: again.expect, client: 'x5' })).body.deduped, true, 'a job already open is not a new one');
+  g.t += 86_400_000;
+  assert.equal((await g.pool.request({ type: 'wrap', stdin: over.stdin, expect: over.expect, client: 'x9' })).status, 200, 'the next day takes new jobs again');
+});
+
 test('config: the environment sets each number within its bounds, and a bad value keeps the default', () => {
   const c = proofPoolConfig({ POOL_REQ_IP_DAILY: '4', POOL_MAX_PENDING: '10', POOL_LEASE_MS: '600000', POOL_KEEP_MS: 'soon', POINTS_MINE_PER_PROOF: '25', POINTS_MINE_DAILY_CAP: '-1' });
   assert.equal(c.reqPerClientDay, 4); assert.equal(c.maxPending, 10); assert.equal(c.leaseMs, 600_000);

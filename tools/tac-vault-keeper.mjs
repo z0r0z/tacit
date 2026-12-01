@@ -495,7 +495,7 @@ function provenDue() {
 
 function proofJson() {
   if (PROOF_URL) {
-    return fetch(PROOF_URL).then((r) => {
+    return fetch(PROOF_URL, { signal: AbortSignal.timeout(20000) }).then((r) => {   // a proof server that stops answering must not hold `proving` forever
       if (!r.ok) throw new Error(`PROOF_URL answered ${r.status}`);
       return r.json();
     });

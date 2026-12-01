@@ -598,3 +598,27 @@ test('a transport failure is surfaced, never read as "no record"', async () => {
   await rejects(n.resolveName('alice.wei'), 'rpc');
   await rejects(n.primaryName(OWNER), 'rpc');
 });
+
+// A link can carry a megabyte of name: one is refused for its length before anything is hashed or asked of the chain, a label at a time (an ENS lookup hashes every ancestor of the
+// name and asks the registry for each, in turn).
+test('a name longer than a DNS name is refused at once, with no chain call and no hashing of its labels', async () => {
+  let calls = 0;
+  const n = makeConfidentialNames({ call: async () => { calls++; return '0x'; }, secp, keccak256: keccak_256 });
+  const t = Date.now();
+  for (const long of ['a.'.repeat(200_000) + 'eth', 'a.'.repeat(200_000) + 'wei', 'x'.repeat(1_000_000) + '.gwei', 'a.'.repeat(130) + 'eth']) {
+    await rejects(n.resolveAddress(long), 'bad-name');
+    await rejects(n.resolveName(long), 'bad-name');
+    assert.throws(() => n.namehash(long), (e) => e instanceof NameError && e.code === 'bad-name');
+  }
+  assert.strictEqual(calls, 0, 'nothing was asked of the chain');
+  assert.ok(Date.now() - t < 1000, `and it took no time (${Date.now() - t} ms)`);
+});
+
+test('a name of up to 255 characters is still read: the limit is the longest a name can be', async () => {
+  const n = makeConfidentialNames({ call: async () => '0x', secp, keccak256: keccak_256 });
+  const name = ('a'.repeat(30) + '.').repeat(8) + 'eth';       // 8 labels of 30 and 'eth': 251 characters
+  assert.ok(name.length > 240 && name.length <= 255);
+  assert.strictEqual(n.normalizeName(name), name);
+  assert.match(n.namehash(name), /^0x[0-9a-f]{64}$/);
+  assert.throws(() => n.normalizeName(name + 'bbbbb'), (e) => e.code === 'bad-name', 'a character past 255 is not');
+});

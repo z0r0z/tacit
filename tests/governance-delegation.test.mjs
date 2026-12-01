@@ -317,3 +317,14 @@ test('the read of an address: who it points at, and who points at it with what t
   latest[person('rae').addr] = 0;
   assert.equal((await call('GET', `/governance/delegation?address=${person('sam').addr}`)).body.delegated_to_you.count, 0);
 });
+
+test('listPublic (for the Discord feed) is the same view as GET /governance/proposals: every proposal of the network, newest first, with its status', async () => {
+  const mk = (n, o = {}) => ({ id: n.toString(16).padStart(64, '0'), network: 'mainnet', schema: 'tacit-governance-proposal-v1', title: `Proposal ${n}`, body: `Body ${n}`, choices: ['yes', 'no'], category: 'treasury', proposer_pubkey: 'aa', created_at: 1_700_000_000 + n, voting_ends_at: Math.floor(REAL_NOW() / 1000) + 86400, quorum: 1, tally: {}, finalized: false, ...o });
+  const e2 = { REGISTRY_KV: kv(), UPLOAD_KV: kv() };
+  for (const p of [mk(1, { voting_ends_at: 1_700_000_100 }), mk(2), mk(3, { finalized: true, voting_ends_at: 1_700_000_100 })]) e2.REGISTRY_KV._m.set(`gov:p:mainnet:${p.id}`, JSON.stringify(p));
+  e2.REGISTRY_KV._m.set(`gov:p:signet:${mk(9).id}`, JSON.stringify({ ...mk(9), network: 'signet' }));
+  const pub = await gov.listPublic(e2, 'mainnet'), route = (await gov.handle({ method: 'GET' }, e2, new URL('https://x/governance/proposals?network=mainnet'), 'mainnet', {}, null)).body.proposals;
+  assert.deepEqual(pub.map((p) => p.title), ['Proposal 3', 'Proposal 2', 'Proposal 1'], 'the newest first, and the other network is not in it');
+  assert.deepEqual(pub.map((p) => p.status), ['closed', 'active', 'ended']);
+  assert.deepEqual(pub, route, 'the very view the list route gives');
+});

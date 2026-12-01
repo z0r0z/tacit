@@ -11,7 +11,7 @@ import { bodyType } from '/rpc-body.js';
 import { secp, keccak_256, sha256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
 import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
-import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=2d1b0c4b';
+import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
 import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=6d43079e';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -670,7 +670,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=6a3fca14'), import('/private-route.js?cb=d9ec9e79')])
+  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=6c16db65')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

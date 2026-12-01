@@ -83,7 +83,8 @@ try {
   await sleep(300);
   const after = await page.evaluate(async () => (await (await caches.open('tacit-tokened-v2')).keys()).map((r) => r.url));
   ok(r1.ok && r1.len > 1000, 'a file under a wrong token is still served');
-  ok(!after.some((u) => u.includes('cb=00000000')) && hits.get('/bridge/track.js?cb=00000000') === 2, 'but it is not kept: the server is asked each time');
+  // each answer that does not match its token is asked for once more, past the browser's cache (a wrong copy can sit in it for a year): two requests for each of the two
+  ok(!after.some((u) => u.includes('cb=00000000')) && hits.get('/bridge/track.js?cb=00000000') === 4, `but it is not kept: the server is asked each time, and once more for each (${hits.get('/bridge/track.js?cb=00000000')})`);
 
   // other things are not touched
   const other = await page.evaluate(async () => { const r = await fetch('/rpc-body.js'); return r.ok; });

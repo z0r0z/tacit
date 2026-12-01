@@ -1,11 +1,12 @@
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import * as M from '/vault/math.js?cb=ac1ed53e';
+import * as M from '/vault/math.js?cb=57814eee';
 import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=d6944a3e';
 import { makeFeed } from '/vault/feed.js?cb=bd584ab8';
-import { makePools } from '/vault/pools.js?cb=448a04ee';
-import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=5c4d23f3';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=1a3bf99b';
+import { makePools } from '/vault/pools.js?cb=d338f044';
+import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=dc4b0b43';
+import { makeCloser } from '/vault/close.js?cb=616e20d7';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
 import { tabKeyRead } from '/tab-key.js?cb=18dd5b40';
 import * as WP from '/wallet-prompts.js';   // a namespace, and `?.` below: wallet-prompts.js has no cache token, so a visit can hold it older than this file
 
@@ -17,7 +18,7 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const icon = (key) => `<svg class="tk" aria-hidden="true"><use href="#tk-${key === 'usd' ? 'tacd' : 'tace'}"/></svg>`;
 const mk = (id) => `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-${id}"/></svg>`;
 const synMk = (x) => mk(x.V.key === 'usd' ? 'tacd' : 'tace');
-const ACTS = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw']];
+const ACTS = [['deposit', 'Deposit'], ['borrow', 'Borrow'], ['repay', 'Repay'], ['withdraw', 'Withdraw'], ['close', 'Close']];   // Close (vault/close.js) is offered while the account owes something
 
 const params = () => new URLSearchParams(location.hash.replace(/^#/, ''));
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
@@ -200,7 +201,7 @@ function renderHow() {
     <li><b>Prices move slowly.</b> They come from the TAC pools over hours, so a brief dip does not liquidate you.</li>
     <li><b>Under ${pctOf(x.s.liq)}, a vault can be auctioned.</b> Bids repay its debt for its TAC at a bonus that grows over ${esc(M.span(x.s.auctionDuration))}; only the vault’s owner can bid for the first ${esc(M.span(x.s.ownerWindow))}. Repaying or adding TAC ends it.</li>
     <li><b>${pctOf(x.s.liq)} to ${pctOf(x.safe)}, it can be redeemed against.</b> A ${sym} holder swaps it for the vault’s TAC at its price (${redeem} fee), which lowers the debt.</li>
-    <li><b>Repay any time.</b> Your debt includes the fee, so closing it takes a little more ${sym} than you borrowed: the market below sells it. The debt left must be zero or at least ${esc(syn(x, x.s.minDebt))} ${sym}.</li>
+    <li><b>Repay any time.</b> Your debt includes the fee, so closing it takes a little more ${sym} than you borrowed: the market below sells it, and Close buys it for you, repays everything and takes your TAC out in one go. The debt left must be zero or at least ${esc(syn(x, x.s.minDebt))} ${sym}.</li>
   </ol>
   <p>The owner can lower the cap, set fees (up to 5% to borrow, 2.5% to redeem) and pause auctions for up to 12 hours. Other changes are announced here 2 to 3 days ahead.</p>`);
 }
@@ -310,7 +311,9 @@ function renderTicket() {
   const sym = x?.sym || KIND[S.v]?.sym || '', isTac = t === 'deposit' || t === 'withdraw';
   const unavailable = t === 'borrow' && x && !x.paused && x.room != null && x.room < x.s.minDebt;
   $('#ticket').classList.toggle('unavailable', !!unavailable);
-  setHtml($('#acts'), ACTS.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${k === t}"${S.busy ? ' disabled' : ''}>${l}</button>`).join(''));
+  setHtml($('#acts'), ACTS.filter(([k]) => k !== 'close' || t === 'close' || (!!x && x.me.debt > 0n)).map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${k === t}"${S.busy ? ' disabled' : ''}>${l}</button>`).join(''));
+  const closing = t === 'close';
+  $('#amt-row').hidden = closing; $('#amt-box').hidden = closing; $('#chips').hidden = closing;
   const st = V && derive(V) ? statusOf(derive(V)) : null;
   setHtml($('#tk-h'), `<span>${esc(x ? `${x.k.name} vault` : 'Vault')}</span>${st ? `<span class="st s-${st.state}"><i class="sd"></i>${st.state === 'open' ? 'Borrowing open' : st.state === 'wait' ? 'Checking' : 'Borrowing not open'}</span>` : ''}`);
   $('#amt-lbl').textContent = isTac ? `TAC to ${t}` : `${sym} to ${t}`;
@@ -367,13 +370,17 @@ const feed = makeFeed({
 });
 // `ticket`: the recording under way was started from the ticket, which shows its progress too
 // the vaults' engine (vault/engine.js), with this page's state, wallet and markup; what it says lands in the ticket's status line and the feed's
+const marketLink = (key, sym) => { const live = pools.live(key); return `${live === false ? `No market has ${esc(sym)} yet. ` : ''}<button class="linkbtn" type="button" data-to-pools>${live === false ? 'See the market' : 'Get the rest in the market'} ↓</button>`; };
+// where a market trades the token, Close (the tab) buys the little the debt holds beyond the wallet: the hints say so
+const closeLink = (key) => (pools.live(key) ? ' · <button class="linkbtn" type="button" data-to-close>Close it for me</button>' : '');
+const busyHook = (on) => { if (on) S.pre = false; lockAll(); if (on) renderTicket(); else renderAll(); };
 const E = makeVaultEngine({
   S, VS, ROUTER, rpc, feed, wallet, W, who, canAct, UserStopped,
   ui: { esc, mk, synMk, txLink, zone: (z, t) => `<span class="z-${z}">${t}</span>`, fill: (amt, text) => `<button class="linkbtn" type="button" data-fill="${amt}">${esc(text)}</button>`,
-    buy: BUY, market: (key, sym) => { const live = pools.live(key); return `${live === false ? `No market has ${esc(sym)} yet. ` : ''}<button class="linkbtn" type="button" data-to-pools>${live === false ? 'See the market' : 'Get the rest in the market'} ↓</button>`; }, stop: '<button class="linkbtn" type="button" data-stop>stop waiting</button>' },
+    buy: BUY, market: marketLink, closeLink, stop: '<button class="linkbtn" type="button" data-stop>stop waiting</button>' },
   hooks: {
     say, feed: () => { renderFeed(); renderBoard(); }, all: () => renderAll(), ticket: () => renderTicket(), refresh: () => refresh(), connect: () => connectWallet(),
-    busy: (on) => { if (on) S.pre = false; lockAll(); if (on) renderTicket(); else renderAll(); },
+    busy: busyHook,
     sent: () => { S.amt = ''; $('#amt').value = ''; },
     focusAmount: () => $('#amt').focus({ preventScroll: true }),
     feedNote: (note, bad) => { const el = $('#feed-status'); if (el) { el.innerHTML = note; el.className = `status${bad ? ' err' : ''}`; } },
@@ -381,8 +388,10 @@ const E = makeVaultEngine({
 });
 const { load, derive, readable, postOf, lapsed, needs, lapsedCure, loadFeed, prepare, checkRouter, detectBatch, feedOf, oracleOf, viaOf, viaPending, F, PREP, VENUE,
   recordHint, gasEth, tac, syn, pctOf, feeText, priceText, chainNow, chainDeadline, setFeed } = E;
-const planOf = () => E.planOf(cur(), S.t, S.amt);
-const run = (kind) => E.run(cur(), S.t, S.amt, () => S.amt, kind);
+const closer = makeCloser({ E, S, W, wallet, rpc, canAct, UserStopped, StopWaiting, pools, ui: { esc, mk, synMk, txLink, market: marketLink },
+  hooks: { say, busy: busyHook, connect: () => connectWallet(), sent: () => { S.amt = ''; $('#amt').value = ''; }, closed: () => { S.t = 'deposit'; keepInHash(); } } });
+const planOf = () => (S.t === 'close' ? closer.plan(cur()) : E.planOf(cur(), S.t, S.amt));
+const run = (kind) => (S.t === 'close' && !kind ? closer.run(cur()) : E.run(cur(), S.t, S.amt, () => S.amt, kind));
 const pokeFeed = (leave = 0, what = '') => E.pokeFeed(cur(), leave, what);
 const maybePrepare = () => E.maybePrepare(cur(), S.t);
 function renderFeed() { drawFeed(); renderTicket(); }
@@ -464,12 +473,12 @@ document.addEventListener('click', (e) => {
 // The Bitcoin side's own position (vault/mine.js): loaded on the holder's first press, or with the side when this tab already has a Tacit
 // wallet open, so the side reads nothing more until then
 // with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=28497f62').then((m) => m.pickWalletSheet(list)); };
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=62e53b1d').then((m) => m.pickWalletSheet(list)); };
 let mineP = null;
 function openMine(press, btn = null) {
   if (mineP) return;
   if (btn) { btn.textContent = 'Opening…'; btn.disabled = true; }
-  mineP = import('/vault/mine.js?cb=0f3b7b44').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
+  mineP = import('/vault/mine.js?cb=7a1a2f49').then((m) => { m.mountMine($('#btc-mine'), { ticket: $('#btc-tk'), pick: pickProvider, wallet, W, connect: connectSaying }); if (press) $('#btc-mine [data-mine="open"]')?.click(); })
     .catch((err) => { mineP = null; if (btn) { btn.textContent = 'Could not load. Try again'; btn.disabled = false; } console.warn('your position:', err?.message || err); });
 }
 $('#btc').addEventListener('click', (e) => {
@@ -495,6 +504,7 @@ $('#go').addEventListener('click', () => run());
 document.addEventListener('click', (e) => {
   const f = e.target.closest('[data-fill]');
   if (f && !S.busy) { S.t = 'deposit'; S.pre = false; S.amt = f.dataset.fill; $('#amt').value = S.amt; say('', ''); keepInHash(); renderTicket(); $('#ticket').scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); return; }
+  if (e.target.closest('[data-to-close]')) { if (!S.busy) { S.t = 'close'; S.pre = false; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderTicket(); $('#ticket').scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); } return; }
   if (e.target.closest('[data-to-pools]')) { $('#pools').scrollIntoView?.({ block: 'start', behavior: 'smooth' }); return; }
   if (e.target.closest('[data-more]')) { S.more = !S.more; try { localStorage.setItem(MORE_KEY, S.more ? '1' : '0'); } catch { } renderBoard(); return; }
   if (e.target.closest('[data-refresh]')) { if (!S.busy) { refresh(); loadFeed(); } return; }

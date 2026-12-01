@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeWatcher, cutSnippet, tallyLine, startTallyLog } from '../discord-watch/watcher.mjs';
 import { makeJudge, parseVerdict, makeLimiter, SYSTEM_PROMPT, LABELS } from '../discord-watch/llm.mjs';
 import { loadConfig } from '../discord-watch/config.mjs';
-import { plainMessage, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
+import { plainMessage, plainReaction, plainChannel, plainImages, plainNear, readAround, readEdit, explainClose, FATAL } from '../discord-watch/adapter.mjs';
 import { BIP39_WORDS } from '../discord-watch/bip39.mjs';
 
 let pass = 0, fail = 0;
@@ -345,7 +345,7 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
   mentions: { users: new Map([['m1', {}], ['m2', {}]]), everyone: false }, partial: false, ...o });
 { const p = plainMessage(fakeMsg(), false);
   ok('plainMessage turns a discord.js message into exactly the plain shape the watcher takes (the permission bits as a string, the roles and mentions as ids)', JSON.stringify(p) === JSON.stringify({ id: '1', guildId: G, channelId: 'c', channelName: 'general', parentChannelId: null, content: 'hi', authorId: 'u', authorUsername: 'name', authorBot: false, webhookId: null, system: false,
-    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false }), p);
+    joinedTimestamp: 1234, memberRoleIds: ['r1', 'r2'], memberPermissions: '2048', mentionUserIds: ['m1', 'm2'], mentionsEveryone: false, edited: false, replyToId: null, images: 0 }), p);
   const bare = plainMessage(fakeMsg({ member: null, mentions: undefined, channel: undefined, webhookId: '5', author: { id: 'w', username: 'hook', bot: true }, system: true }), true);
   ok('a message with no member (a webhook, an author who left) has no roles, permissions "0" and no join time, and the flags carry over', bare.memberRoleIds.length === 0 && bare.memberPermissions === '0' && bare.joinedTimestamp === null && bare.channelName === '' && bare.mentionUserIds.length === 0 && bare.webhookId === '5' && bare.authorBot === true && bare.system === true && bare.edited === true, bare); }
 { ok('an edit that leaves the text as it was, or that is not in a server, is nothing to look at', (await readEdit(fakeMsg(), fakeMsg())) === null && (await readEdit(null, fakeMsg({ guildId: null }))) === null);
@@ -357,6 +357,29 @@ const fakeMsg = (o = {}) => ({ id: '1', guildId: G, channelId: 'c', channel: { n
   ok('a message read again over REST carries no member: the member is fetched first (one call, by the author\'s id), so a moderator\'s edit still shows their role and permissions', fetched.join() === 'u' && e2?.memberRoleIds.join() === 'mod' && e2.memberPermissions === '8192' && e2.joinedTimestamp === 99, { fetched, e2 });
   const lost = fakeMsg({ content: 'now', member: null, guild: { members: { fetch: async () => { throw new Error('Unknown Member'); } } } });
   ok('and when that member cannot be fetched the edit is not looked at (never treated as a new member with no roles)', (await readEdit(null, lost)) === null); }
+
+// ---- pictures and neighbours read for the bugs flow (adapter.mjs): what a screenshot may be, and the messages around a ✅
+{ const att = (o = {}) => ({ contentType: 'image/png', size: 15317, url: 'https://cdn.discordapp.com/attachments/1/2/image.png?ex=1&is=2&hm=3', proxyURL: 'https://media.discordapp.net/attachments/1/2/image.png?ex=1&is=2&hm=3', name: 'image.png', width: 348, height: 123, ...o });
+  const withFiles = (...list) => fakeMsg({ attachments: new Map(list.map((a, i) => [String(i), a])) });
+  ok('a PNG, JPEG or WebP on Discord\'s own hosts is a picture, with its signed address, the proxy address, a plain name, the size and the dimensions', JSON.stringify(plainImages(withFiles(att()))) === JSON.stringify([{ url: att().url, proxy: att().proxyURL, name: 'image.png', type: 'image/png', size: 15317, w: 348, h: 123 }])
+    && plainImages(withFiles(att({ contentType: 'image/jpeg' }), att({ contentType: 'IMAGE/WEBP; charset=binary' }))).map((x) => x.type).join() === 'image/jpeg,image/webp');
+  ok('anything else is not: a GIF, a video, a text file, no type, another host or scheme, a name and password in the address, 0 bytes or over 10 MB', plainImages(withFiles(att({ contentType: 'image/gif' }), att({ contentType: 'video/mp4' }), att({ contentType: 'text/plain' }), att({ contentType: null }), att({ url: 'https://evil.example/a.png' }),
+    att({ url: 'http://cdn.discordapp.com/a.png' }), att({ url: 'https://u:p@cdn.discordapp.com/a.png' }), att({ url: 'https://cdn.discordapp.com.evil.example/a.png' }), att({ size: 0 }), att({ size: 10 * 1024 * 1024 + 1 }), att({ url: 'not a url' }))).length === 0);
+  ok('a proxy address that is not Discord\'s is left out, a name is made plain (nothing but letters, digits, dot, dash, underscore and space, at most 60) and an empty one is "image"', (() => { const x = plainImages(withFiles(att({ proxyURL: 'https://evil.example/p.png', name: '../<b>x</b>.png' })))[0]; return x.proxy === '' && x.name === '..bxb.png'; })()
+    && plainImages(withFiles(att({ name: '' })))[0].name === 'image' && plainImages(withFiles(att({ name: 'a'.repeat(100) })))[0].name.length === 60);
+  ok('only four are kept, and a message with no attachments, or none that count, has none', plainImages(withFiles(...Array.from({ length: 9 }, () => att()))).length === 4 && plainImages(fakeMsg()).length === 0 && plainImages(null).length === 0 && plainMessage(withFiles(att(), att()), false).images === 2);
+  const near = plainNear(fakeMsg({ id: '55', createdTimestamp: 1700000000000, type: 19, reference: { messageId: '44' }, attachments: new Map([['0', att()]]) }));
+  ok('a neighbour is read as its id, author, whether a bot or system, its type, text, time, what it replies to and its pictures', near.id === '55' && near.authorId === 'u' && near.authorBot === false && near.system === false && near.type === 19 && near.content === 'hi' && near.at === 1700000000000 && near.replyToId === '44' && near.images.length === 1
+    && plainNear(fakeMsg({ webhookId: '9' })).authorBot === true && plainNear(fakeMsg({ author: { id: 'b', bot: true } })).authorBot === true && plainNear(fakeMsg({ reference: null })).replyToId === null);
+  const mk = (id, o = {}) => fakeMsg({ id, createdTimestamp: 1700000000000 + Number(id), ...o });
+  const store = new Map([['50', mk('50', { reference: { messageId: '40' } })], ['40', mk('40')], ['49', mk('49')], ['48', mk('48')], ['51', mk('51')]]); const asked = [];
+  const channel = { messages: { fetch: async (q) => { asked.push(q); if (typeof q === 'string') { if (!store.has(q)) throw new Error('Unknown Message'); return store.get(q); }
+    const ids = [...store.keys()].map(Number).filter((n) => (q.before ? n < Number(q.before) : n > Number(q.after))); return new Map(ids.slice(0, q.limit).map((n) => [String(n), store.get(String(n))])); } } };
+  const got = await readAround(channel, '50');
+  ok('readAround reads the message, up to five before it and five after it, and the one it replies to', got.message.id === '50' && got.before.map((x) => x.id).sort().join() === '40,48,49' && got.after.map((x) => x.id).join() === '51' && got.replied.id === '40'
+    && asked.some((q) => q.before === '50' && q.limit === 5) && asked.some((q) => q.after === '50' && q.limit === 5));
+  ok('and it is nothing when the checked message cannot be read, and a neighbour that cannot be read is only missing', (await readAround(channel, '999')) === null && await (async () => { const bad = { messages: { fetch: async (q) => { if (typeof q === 'string') return store.get(q === '50' ? '49' : q); throw new Error('boom'); } } }; const r = await readAround(bad, '50'); return r.message.id === '49' && r.before.length === 0 && r.after.length === 0 && r.replied === null; })()); }
+
 { ok('explainClose names the real cause: the Message Content intent (by close code, or by the words discord.js 14 throws without one), the token, other refused settings', explainClose(null, 4014) === FATAL[4014] && explainClose(new Error('Used disallowed intents')) === FATAL[4014] && explainClose({ code: 'DisallowedIntents' }) === FATAL[4014]
     && explainClose(new Error('Authentication failed')) === FATAL[4004] && explainClose(new Error('An invalid token was provided.')) === FATAL[4004] && explainClose(null, 4004) === FATAL[4004] && explainClose(new Error('Used invalid intents')) === FATAL[4013] && /Message Content intent/.test(FATAL[4014]));
   ok('anything else is "could not connect" with the kind of error only, never its text', explainClose(Object.assign(new Error('secret-looking text'), { code: 'ECONNRESET' })) === 'could not connect (ECONNRESET)' && !/secret/.test(explainClose(new Error('secret-looking text')))); }
@@ -449,6 +472,272 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('switched off (MOD_WATCH_ON unset) the service says so, stays alive until it is told to stop, and then exits cleanly with 0', off.code === 0 && off.signal === null && /switched off/.test(off.out) && /stopping/.test(off.out) && off.ms >= 600, off);
   const mis = await run({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'TOKENVALUE-zz91' });
   ok('switched on without its settings it names what is missing, never prints the token it was given, and exits 1', mis.code === 1 && /DISCORD_GUILD_ID is not set/.test(mis.out) && /MOD_WATCH_SECRET is not set/.test(mis.out) && /not starting/.test(mis.out) && !/TOKENVALUE/.test(mis.out), mis); }
+
+// ---- the bugs channel: a new report from a member, and a ✅, are handed to the API (and nothing else is)
+{ const BUGS = '600000000000000001', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.';
+  const bug = (o = {}) => msg({ channelId: BUGS, channelName: 'bugs', content: TEXT, ...o });
+  const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: '600000000000000777', userId: MOD, roleIds: [ROLE, '12'], emoji: '✅', ...o });
+  reset(); let w = watcher({ bugsChannelId: BUGS }); const m1 = bug({ authorUsername: 'Some One!' }), r1 = await w.bug(m1), q = requests[0];
+  ok('a new report from a member in the bugs channel goes to /bugs/report with the bearer secret: the ids, the author (a plain name) and the text', r1.sent === true && requests.length === 1 && q.url === '/bugs/report' && q.method === 'POST' && q.headers.authorization === `Bearer ${SECRET}`
+    && q.body.guild === G && q.body.channel === BUGS && q.body.message === m1.id && q.body.author.id === 'u1' && q.body.author.username === 'Some One' && q.body.text === TEXT, JSON.stringify(q?.body));
+  ok('its log line has the ids and not a word of the text or the name', logs.some((l) => l.includes(`bug report message=${m1.id}`)) && !logs.join(' ').includes('send button') && !logs.join(' ').includes('Some One'), logs);
+  reset(); w = watcher({ bugsChannelId: BUGS });
+  const skipped = await Promise.all([bug({ channelId: 'c1' }), bug({ authorBot: true }), bug({ webhookId: '123' }), bug({ system: true }), bug({ edited: true }), bug({ replyToId: '600000000000000555' }), bug({ authorId: MOD }), bug({ memberRoleIds: [ROLE] }), bug({ memberPermissions: '8' }),
+    bug({ authorId: BOT }), bug({ content: 'it is broken' }), bug({ guildId: '900000000000000002' })].map((m) => w.bug(m)));
+  ok('not for the bugs flow, and nothing is sent: another channel, a bot, a webhook, a system message, an edit, a reply to someone, staff (listed, by role, by permission), the bot itself, a short post, another server', requests.length === 0 && skipped.every((x) => x.skipped), skipped);
+  reset(); const off = watcher(); await off.bug(bug());
+  ok('with no bugs channel set the watcher never hands anything over', requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGS }); const phrase = BIP39_WORDS.slice(300, 312).join(' ');
+  await w.bug(bug({ content: `${TEXT} my phrase is ${phrase} and my key is ${'ab'.repeat(32)}` }));
+  ok('a recovery phrase or a key in a report is masked before it leaves the process', requests.length === 1 && !requests[0].body.text.includes(phrase) && !requests[0].body.text.includes('ab'.repeat(32)) && /\[recovery phrase words\]/.test(requests[0].body.text) && !logs.join(' ').includes(BIP39_WORDS[300]), requests[0]?.body.text);
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.message(bug({ content: ASK }));
+  ok('a post in the bugs channel that the rules flag goes to /mod/flag and not to the bugs flow (a scam is not thanked)', requests.length === 1 && requests[0].url === '/mod/flag');
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.message(bug());
+  ok('a clean report goes to the bugs flow only, after moderation had a look (nothing to flag)', requests.length === 1 && requests[0].url === '/bugs/report');
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 500, body: {} }); await w.message(bug({ content: ASK })); const flagTries = requests.length;
+  ok('a flagged post the API failed to take is still not sent to the bugs flow', requests.every((r) => r.url === '/mod/flag') && flagTries === 2);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 500, body: {} }); const f = await w.bug(bug());
+  ok('a report the API answers 500 for is tried once more, and then logged as failed with its status (no text), never thrown', f.sent === false && requests.length === 2 && logs.some((l) => /bug report message=\d+ author=u1 FAILED status=500/.test(l)) && !logs.join(' ').includes('send button'), logs);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 400, body: {} }); await w.bug(bug());
+  ok('and a 400 is not tried again', requests.length === 1);
+  // the ✅
+  reset(); w = watcher({ bugsChannelId: BUGS }); const a1 = await w.approve(react()), qa = requests[0];
+  ok('a ✅ in the bugs channel goes to /bugs/approve with the bearer secret, with who added it and their roles', a1.sent === true && requests.length === 1 && qa.url === '/bugs/approve' && qa.headers.authorization === `Bearer ${SECRET}` && qa.body.guild === G && qa.body.channel === BUGS && qa.body.message === '600000000000000777' && qa.body.user.id === MOD && qa.body.user.roles.join() === `${ROLE},12`, JSON.stringify(qa?.body));
+  reset(); w = watcher({ bugsChannelId: BUGS });
+  const skip2 = await Promise.all([react({ emoji: '👍' }), react({ emoji: '' }), react({ channelId: 'c1' }), react({ guildId: '900000000000000002' }), react({ userId: BOT }), null].map((e) => w.approve(e)));
+  ok('any other reaction, another channel, another server, the bot\'s own ✅ and nothing at all are not handed over', requests.length === 0 && skip2.every((x) => x.skipped), skip2);
+  reset(); w = watcher({ bugsChannelId: BUGS }); await w.approve(react({ roleIds: Array.from({ length: 100 }, (_, i) => String(1000 + i)) }));
+  ok('no more than 60 roles are sent', requests[0].body.user.roles.length === 60);
+  reset(); const off2 = watcher(); await off2.approve(react());
+  ok('with no bugs channel set a ✅ is never handed over either', requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGS }); reply = () => ({ status: 200, body: { ok: true }, delay: 150 }); let done = false; w.bug(bug()).then(() => { done = true; }); await sleep(20); const early = done; await w.drain(); await sleep(0);
+  ok('drain waits for a report that is on its way (the service waits for it when it is stopped)', !early && done && requests.length === 1, { early, done }); }
+// ---- a ✅ outside the bugs channel: heard in any channel everyone can read (the connection says what a channel is), never in a ticket, an ignored, a private or an unknown one
+{ const BUGS = '600000000000000001', GEN = '610000000000000001', PRIV = '610000000000000002', TICKET = '610000000000000003', GATED = '610000000000000005', MSG = '620000000000000001';
+  const OPEN = { name: 'general', parentId: null, parentName: '', open: true }, thread = (parentId, parentName, o = {}) => ({ name: 'a thread', parentId, parentName, open: true, ...o });
+  const chans = { [GEN]: OPEN, [PRIV]: { ...OPEN, name: 'staff', open: false }, [TICKET]: { ...OPEN, name: 'ticket-alice-1a2b' }, [GATED]: { ...OPEN, name: 'members', open: false }, [IGN]: OPEN,
+    T1: thread(GEN, 'general'), T2: thread(IGN, 'mod-log'), T3: thread(TICKET, 'ticket-bob-3c4d'), T4: thread(GEN, 'general', { name: 'closed-ticket-x' }), T5: thread(PRIV, 'staff', { open: false }), T6: thread(GATED, 'members', { open: false }) };
+  const lookup = async (id) => chans[id] ?? null;
+  const react = (o = {}) => ({ guildId: G, channelId: GEN, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
+  const mk = (over = {}, where = lookup) => makeWatcher({ config: { ...base, bugsChannelId: BUGS, ...over }, fetchImpl: fetch, judge, now: () => clock, log: (l) => { logs.push(l); allLogs.push(l); }, sleep: async () => {}, where });
+  reset(); let w = mk(); const a = await w.approve(react());
+  ok('a ✅ in a channel everyone can read goes to /bugs/approve like one in the bugs channel, and says the channel is open', a.sent === true && requests.length === 1 && requests[0].url === '/bugs/approve' && requests[0].body.channel === GEN && requests[0].body.open === true && requests[0].body.user.id === MOD && requests[0].body.user.roles.join() === ROLE, requests[0]?.body);
+  let asked = 0; reset(); w = mk({}, async (id) => { asked++; return lookup(id); }); await w.approve(react({ channelId: BUGS }));
+  ok('in the bugs channel it is heard as before: no question about the channel, and no `open` in what is sent', asked === 0 && requests.length === 1 && !('open' in requests[0].body), { asked, body: requests[0]?.body });
+  reset(); w = mk(); await w.approve(react({ channelId: 'T1' }));
+  ok('a thread of an open channel is heard', requests.length === 1 && requests[0].body.channel === 'T1' && requests[0].body.open === true);
+  reset(); w = mk(); const miss = await Promise.all([PRIV, TICKET, IGN, '610000000000000099', 'T2', 'T3', 'T4', 'T5'].map((channelId) => w.approve(react({ channelId }))).concat([w.approve(react({ guildId: '900000000000000002' }))]));
+  ok('not heard, and nothing is sent: a private channel, a ticket channel, an ignored channel, a channel the connection does not know, a thread of an ignored, a ticket or a private channel, a thread named like a ticket, another server', requests.length === 0 && miss.length === 9 && miss.every((x) => x.skipped), miss);
+  reset(); const nowhere = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {} });
+  const n1 = await nowhere.approve(react()), n2 = await mk({}, async () => { throw new Error('boom'); }).approve(react()), n3 = await mk({}, async () => undefined).approve(react());
+  ok('a channel that cannot be looked up (no lookup at all, a lookup that fails, one that answers nothing) is not heard', requests.length === 0 && [n1, n2, n3].every((x) => x.skipped === 'not an open channel'), [n1, n2, n3]);
+  reset(); const off = await mk({ bugsChannelId: '' }).approve(react()), off2 = await mk({ bugsChannelId: '' }).approve(react({ channelId: BUGS }));
+  ok('with no bugs channel set a ✅ is not heard anywhere', requests.length === 0 && off.skipped && off2.skipped);
+  reset(); w = mk({ askChannels: new Set([GATED, TICKET]) }); const gated = await Promise.all([GATED, 'T6', PRIV, TICKET].map((channelId) => w.approve(react({ channelId }))));
+  ok('a channel named in WATCH_ASK_CHANNELS is heard although not everyone can read it, and so is a thread of it; a private channel that is not named, and a ticket channel even when named, are not', requests.length === 2 && requests.every((r) => r.body.open === true) && requests.map((r) => r.body.channel).sort().join() === ['T6', GATED].sort().join() && gated[2].skipped && gated[3].skipped, requests.map((r) => r.body.channel));
+  reset(); w = mk(); await w.approve(react({ channelId: PRIV })); const skippedLine = logs.find((l) => l.startsWith('bug go-ahead ignored'));
+  reset(); w = mk(); await w.approve(react()); const sentLine = logs.find((l) => l.startsWith('bug go-ahead message='));
+  ok('the log says why a ✅ was not heard (ids only), and marks one that was heard outside the bugs channel', /^bug go-ahead ignored: the channel is not open to everyone message=620000000000000001 by=500000000000000001$/.test(skippedLine) && /near=none sent \(not the bugs channel\)$/.test(sentLine), [skippedLine, sentLine]);
+  { const c0 = clock, D1 = '510000000000000001', D2 = '510000000000000002';
+    reset(); w = mk(); reply = () => ({ status: 200, body: { ok: true, ignored: 'not allowed' } });
+    await w.approve(react({ userId: D1 })); const first = requests.length;
+    const again = await w.approve(react({ userId: D1, channelId: BUGS })), other = await w.approve(react({ userId: D2 })), second = requests.length;
+    clock = c0 + 9 * 60000; const early = await w.approve(react({ userId: D1 })), third = requests.length;
+    clock = c0 + 11 * 60000; await w.approve(react({ userId: D1 })); const fourth = requests.length; clock = c0;
+    ok('someone the API says may not ask is not asked about again for ten minutes, in any channel, and someone else still is; after the ten minutes they are asked again', first === 1 && again.skipped === 'not allowed' && other.sent === true && second === 2 && early.skipped === 'not allowed' && third === 2 && fourth === 3, { first, second, third, fourth });
+    reset(); w = mk(); reply = () => ({ status: 500, body: {} }); await w.approve(react({ userId: D1 })); const f1 = requests.length; reply = () => ({ status: 200, body: { ok: true } }); await w.approve(react({ userId: D1 })); await w.approve(react({ userId: D1 }));
+    ok('a failed request, and an answer that is not "not allowed", do not stop anyone being asked', f1 === 2 && requests.length === 4, requests.length); }
+  { reset(); const got = []; let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 200, body: { ok: true, started: true } });
+    const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, where: lookup,
+      around: async (c, m) => { got.push([c, m]); return { message: { id: MSG, authorId: 'u1', authorBot: false, system: false, type: 0, content: 'the swap froze for me again', at: clock, replyToId: null, images: [] }, before: [], after: [], replied: null }; } });
+    const r = await ww.approve(react());
+    ok('the offer to read around the message and the reading work in another channel: the API asks once, the channel is read once, and both requests say the channel is open', r.sent === true && requests.length === 2 && requests[0].body.canAround === true && requests[0].body.open === true && !('around' in requests[0].body)
+      && got.length === 1 && got[0].join() === `${GEN},${MSG}` && requests[1].body.open === true && requests[1].body.around?.message.text === 'the swap froze for me again' && !('canAround' in requests[1].body), requests.map((x) => x.body)); }
+
+  // ---- a message that tags the bot (its mention written in the text) in the bugs channel or in a channel everyone can read
+  const tagMsg = (o = {}) => msg({ channelId: GEN, channelName: 'general', content: `<@${BOT}> a feature request: a govern channel with a thread for each proposal`, memberRoleIds: ['12'], authorUsername: 'Some One!', ...o });
+  reset(); w = mk(); await w.message(tagMsg()); const q1 = requests[0];
+  ok('a tag in a channel everyone can read goes to /bugs/report as a tag: the mention is taken out, the author is named with their roles, and the channel is said to be open', requests.length === 1 && q1.url === '/bugs/report' && q1.body.tag === true && q1.body.open === true && q1.body.channel === GEN && q1.body.text === 'a feature request: a govern channel with a thread for each proposal'
+    && q1.body.author.username === 'Some One' && q1.body.author.roles.join() === '12' && q1.headers.authorization === `Bearer ${SECRET}`, q1?.body);
+  reset(); w = mk(); await w.message(tagMsg({ channelId: BUGS, channelName: 'bugs', replyToId: '555' }));
+  ok('in the bugs channel a reply that tags the bot is sent as a tag too (it needs no `open`)', requests.length === 1 && requests[0].body.tag === true && !('open' in requests[0].body) && requests[0].body.channel === BUGS, requests[0]?.body);
+  reset(); w = mk(); await w.message(tagMsg({ channelId: BUGS, channelName: 'bugs', content: `<@${BOT}> the swap tile says All and I cannot type an amount, I tried twice today on the TAC page` }));
+  ok('a new top-level report in the bugs channel that tags the bot is sent once, as a report (not twice)', requests.length === 1 && !('tag' in requests[0].body) && /cannot type an amount/.test(requests[0].body.text), requests.map((x) => x.body));
+  reset(); w = mk(); await w.message(tagMsg({ content: `<@!${BOT}> the nickname form of the mention counts as well` }));
+  ok('the older nickname form of the mention counts too', requests.length === 1 && requests[0].body.text === 'the nickname form of the mention counts as well');
+  reset(); w = mk(); const phrase = BIP39_WORDS.slice(300, 312).join(' '); await w.tagged(tagMsg({ content: `<@${BOT}> please look at this wallet problem: ${phrase}` }));   // (through message() moderation takes a posted phrase first and the tag is never sent)
+  ok('a recovery phrase in a tag is masked before it leaves the process', requests.length === 1 && !requests[0].body.text.includes(BIP39_WORDS[300]) && !requests[0].body.text.includes(BIP39_WORDS[311]) && /recovery phrase/.test(requests[0].body.text), requests[0]?.body.text);
+  reset(); w = mk(); await w.message(tagMsg({ memberRoleIds: Array.from({ length: 100 }, (_, i) => String(1000 + i)) }));
+  ok('no more than 60 roles are sent with a tag', requests[0].body.author.roles.length === 60);
+  const BOT_OTHER = '700000000000000002';
+  reset(); w = mk(); await Promise.all([tagMsg({ channelId: PRIV, channelName: 'staff' }), tagMsg({ channelId: TICKET, channelName: 'ticket-alice-1a2b' }), tagMsg({ channelId: IGN }), tagMsg({ channelId: '610000000000000099' }), tagMsg({ guildId: '900000000000000002' }),
+    tagMsg({ content: 'a feature request without a mention of the bot in it at all' }), tagMsg({ content: 'a reply that only pings the bot, without its mention in the words, asks for a feature', mentionUserIds: [BOT] }), tagMsg({ authorId: BOT }), tagMsg({ authorBot: true }), tagMsg({ webhookId: '123' }), tagMsg({ system: true }), tagMsg({ edited: true }),
+    tagMsg({ content: `<@${BOT}> hi` }), tagMsg({ content: `<@${BOT}>` }), tagMsg({ content: `<@${BOT_OTHER}> a feature request that tags somebody else, not the bot` })].map((m) => w.message(m)));
+  ok('not a tag, or not heard, and nothing is sent: a private, ticket or ignored channel, one the connection does not know, another server, no mention, a reply that only pings, the bot\'s own message, another bot, a webhook, a system message, an edit, a bare tag, someone else\'s mention', requests.filter((x) => x.url === '/bugs/report').length === 0, requests.map((x) => x.url));
+  reset(); w = mk({ bugsChannelId: '' }); await w.message(tagMsg());
+  ok('with no bugs channel set a tag is not heard', requests.length === 0);
+  reset(); w = mk(); await w.message(tagMsg({ content: `<@${BOT}> ${ASK}` })); const flagged = requests.map((x) => x.url);
+  ok('a tag that moderation flagged (a scam ask) is reported as that and never thanked as a request', flagged.includes('/mod/flag') && !flagged.includes('/bugs/report'), flagged);
+  reset(); w = mk(); reply = () => ({ status: 500, body: {} }); const bad = await w.tagged(tagMsg());
+  ok('a failing API is tried once more like any other and the tag is logged as failed with its status, never thrown', bad.sent === false && requests.length === 2 && logs.some((l) => /bug tag .* FAILED status=500/.test(l)), { requests: requests.length, logs });
+  reset(); w = mk(); await w.message(tagMsg({ channelId: PRIV, channelName: 'staff' })); const tl = logs.find((l) => l.startsWith('bug tag ignored'));
+  ok('the log says why a tag was not heard (ids only, no text)', /^bug tag ignored: the channel is not open to everyone message=\d+ by=u1$/.test(tl) && !/feature|govern/.test(logs.join(' ')), logs); }
+// ---- a ✅ with what is around it: the API asks for the reading once it knows who added the ✅, and the watcher reads the channel then (and only then)
+{ const BUGS = '600000000000000001', MSG = '600000000000000777', TEXT = 'The send button on the pay page does nothing when I pick ETH and type an amount.', T = 1_700_000_000_000;
+  const react = (o = {}) => ({ guildId: G, channelId: BUGS, messageId: MSG, userId: MOD, roleIds: [ROLE], emoji: '✅', ...o });
+  const near = (id, o = {}) => ({ id: String(id), authorId: 'u2', authorBot: false, system: false, type: 0, content: `text ${id}`, at: T, replyToId: null, images: [], ...o });
+  const shot = (n, o = {}) => ({ url: `https://cdn.discordapp.com/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, proxy: `https://media.discordapp.net/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, name: `shot${n}.png`, type: 'image/png', size: 15317, w: 348, h: 123, ...o });
+  const checked = (o = {}) => near(MSG, { authorId: 'u1', content: TEXT, ...o });
+  let calls = []; const provider = (got) => async (c, m) => { calls.push([c, m]); if (got instanceof Error) throw got; return typeof got === 'function' ? got() : got; };
+  const needAround = () => { let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 200, body: { ok: true, started: true } }); };
+  const run = async (got, over = {}, e = react()) => { reset(); calls = []; needAround(); const w = watcher({ bugsChannelId: BUGS, ...over }, judge); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS, ...over }, fetchImpl: fetch, judge, now: () => clock, log: (l) => { logs.push(l); }, sleep: async () => {}, around: provider(got) }); void w; const r = await ww.approve(e); return { r, second: requests[1]?.body, first: requests[0]?.body }; };
+
+  { const { r, first, second } = await run({ message: checked(), before: [], after: [], replied: null });
+    ok('with a reader the ✅ goes over first with the offer to read around it, and when the API asks the channel is read and the same ✅ goes over again with the reading (and without the offer)', r.sent === true && requests.length === 2 && first.canAround === true && !('around' in first)
+      && second.around && !('canAround' in second) && second.message === MSG && second.user.id === MOD && second.around.message.text === TEXT && second.around.message.author === 'u1' && calls.length === 1 && calls[0][0] === BUGS && calls[0][1] === MSG, JSON.stringify({ first, second }).slice(0, 300)); }
+  { reset(); calls = []; const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) }); await ww.approve(react());
+    ok('when the API turns the ✅ away (someone who may not ask) nothing is read: one request, and the channel is never touched', requests.length === 1 && calls.length === 0 && requests[0].body.canAround === true); }
+  { reset(); calls = []; const ww = watcher({ bugsChannelId: BUGS }); await ww.approve(react());
+    ok('a watcher with no reader makes no offer: its ✅ is the same as before', requests.length === 1 && !('canAround' in requests[0].body) && !('around' in requests[0].body)); }
+  { const a = await run(new Error('boom')), b = await run(null), c = await run(() => new Promise(() => {}), { aroundTimeoutMs: 30 });
+    ok('a reading that fails, finds nothing, or does not come in time never stops the ✅: it goes over again without it', [a, b, c].every((x) => x.r.sent === true && x.second && !('around' in x.second)) && requests.length === 2); }
+  { const before = [near(1, { content: 'a', at: T - 5 * 60000 }), near(2, { content: 'b', at: T - 4 * 60000 }), near(3, { content: 'c', at: T - 3 * 60000 }), near(4, { content: 'd', at: T - 2 * 60000 }), near(5, { content: 'e', at: T - 1 * 60000 })];
+    const after = [near(8, { content: 'h', at: T + 3 * 60000 }), near(6, { content: 'f', at: T + 1 * 60000 }), near(9, { content: 'i', at: T + 4 * 60000 }), near(7, { content: 'g', at: T + 2 * 60000 })];
+    const { second } = await run({ message: checked({ at: T }), before: [...before].reverse(), after, replied: null }), n = second.around.nearby;
+    ok('the nearest three before and three after are kept, oldest first, each with its side, id, author and time', n.map((x) => `${x.rel}:${x.text}`).join() === 'before:c,before:d,before:e,after:f,after:g,after:h' && n[0].id === '3' && n[0].author === 'u2' && n[0].at === T - 3 * 60000); }
+  { const { second } = await run({ message: checked({ at: T }), before: [near('10', { content: 'b10', at: T - 2 * 60000 }), near('11', { content: 'b11', at: T - 60000 }), near('9', { content: 'b9', at: T - 3 * 60000 })], after: [near('100', { content: 'a100', at: T + 120000 }), near('99', { content: 'a99', at: T + 60000 })], replied: null });
+    ok('messages are put in order by their ids read as numbers, not as text (9 comes before 10, and 99 before 100)', second.around.nearby.map((x) => x.text).join() === 'b9,b10,b11,a99,a100'); }
+  { const got = { message: checked({ at: T }), before: [near(1, { authorBot: true }), near(2, { system: true }), near(3, { type: 7 }), near(4, { content: '   ' }), near(5, { content: 'too old', at: T - 3 * 3600000 }), near(6, { content: ASK }), near(7, { content: 'fine and close', at: T - 60000 })],
+      after: [near(8, { content: 'too far', at: T + 3 * 3600000 }), near(9, { content: 'a reply', type: 19, at: T + 60000 }), near(10, { content: '', images: [shot(1)], at: T + 120000 })], replied: null };
+    const { second } = await run(got), n = second.around.nearby;
+    ok('a neighbour is left out when it is from a bot, a system message, not an ordinary post or reply, empty, more than two hours away, or one the rules would flag (a scam is not handed on as context); a reply and a picture alone are kept', n.map((x) => x.text).join('|') === 'fine and close|a reply|' && n[2].images.length === 1, n.map((x) => x.text)); }
+  { const phrase = BIP39_WORDS.slice(300, 312).join(' '), key = 'ab'.repeat(32);
+    const { second } = await run({ message: checked({ content: `${TEXT} my phrase is ${phrase}` }), before: [near(1, { content: `I see it too, my key is ${key} and ${phrase}`, at: T - 60000 })], after: [], replied: null }), all = JSON.stringify(second);
+    ok('a recovery phrase or a key in the checked message or in a neighbour is masked before anything leaves the watcher', !BIP39_WORDS.slice(300, 312).some((x) => all.includes(` ${x} `)) && !all.includes(key) && /recovery phrase words/.test(all), all.slice(0, 400)); }
+  { const { second } = await run({ message: checked({ content: 'x'.repeat(3000), images: [shot(1), shot(2), shot(3), shot(4)] }), before: [near(1, { content: 'y'.repeat(900), at: T - 60000 })], after: [], replied: null });
+    ok('the checked message is cut at 1500 characters and a neighbour at 400, and a message carries at most three pictures, each as its signed address, proxy address, name, type, size and dimensions', second.around.message.text.length === 1500 && second.around.nearby[0].text.length === 400 && second.around.message.images.length === 3
+      && JSON.stringify(second.around.message.images[0]) === JSON.stringify(shot(1))); }
+  { const got = { message: checked({ replyToId: '600000000000000555', type: 19 }), before: [], after: [], replied: near('600000000000000555', { content: 'the report this answers', at: T - 5 * 3600000 }) };
+    const { second } = await run(got), n = second.around.nearby;
+    ok('the message a ✅ is on replies to is kept as context however long ago it was (marked replied-to), and the checked message says what it replies to', n.length === 1 && n[0].rel === 'replied-to' && n[0].text === 'the report this answers' && second.around.message.replyTo === '600000000000000555' && second.around.message.type === 19);
+    const dup = await run({ message: checked({ replyToId: '5' }), before: [near('5', { content: 'once', at: T - 1000 })], after: [], replied: near('5', { content: 'once', at: T - 1000 }) });
+    ok('and it is not listed twice when it is also one of the messages just before', dup.second.around.nearby.length === 1 && dup.second.around.nearby[0].rel === 'before'); }
+  { const { r } = await run({ message: checked({ images: [shot(1)] }), before: [near(1, { content: 'secret words here', images: [shot(2)], at: T - 1000 })], after: [], replied: null }), line = logs.find((l) => l.startsWith('bug go-ahead'));
+    ok('the log line has the ids and the counts of what was read, and not a word of any message or a picture address', r.sent === true && /bug go-ahead message=600000000000000777 by=500000000000000001 near=1 images=2 sent/.test(line) && !/secret|send button|cdn\./.test(logs.join(' ')), line); }
+  { reset(); calls = []; let n = 0; reply = () => (++n === 1 ? { status: 200, body: { ok: true, need: 'around' } } : { status: 500, body: {} }); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) });
+    const r = await ww.approve(react());
+    ok('a second request the API fails is tried once more like any other, then logged as failed with its status, never thrown', r.sent === false && logs.some((l) => /bug go-ahead .* FAILED status=500/.test(l)) && requests.length === 3, { requests: requests.length, logs }); }
+  { reset(); calls = []; reply = () => ({ status: 200, body: { ok: true, need: 'around' } }); const ww = makeWatcher({ config: { ...base, bugsChannelId: BUGS }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {}, around: provider({ message: checked() }) }); await ww.approve(react({ emoji: '👍' })); await ww.approve(react({ channelId: 'c1' }));
+    ok('only a ✅ in the bugs channel is ever offered or read: another reaction or channel makes no request and reads nothing', requests.length === 0 && calls.length === 0); }
+  // a report with a picture needs only a few words
+  { reset(); const w = watcher({ bugsChannelId: BUGS }), p = (o) => msg({ channelId: BUGS, channelName: 'bugs', ...o });
+    const a = await w.bug(p({ content: 'see attached', images: 1 })), body = requests[0]?.body, b = await w.bug(p({ content: 'see', images: 1 })), c = await w.bug(p({ content: 'see attached' })), d = await w.bug(p({ content: 'see attached', images: 99 })), e = await w.bug(p({ content: 'see attached', images: 'x' }));
+    ok('a report with a picture is handed over from 8 characters (and says how many pictures, at most 10); below that, or with no picture and under 30, it is not; a count that is not a number counts for nothing', a.sent === true && body.images === 1 && b.skipped === 'too short' && c.skipped === 'too short' && d.sent === true && requests[1].body.images === 10 && e.skipped === 'too short' && !('images' in (requests[2]?.body || {})), { a, b, c, d, e }); }
+}
+{ const BUGS = '600000000000000001', c = (extra) => loadConfig({ MOD_WATCH_ON: '1', DISCORD_BOT_TOKEN: 'tok', DISCORD_GUILD_ID: G, MOD_WATCH_SECRET: LONG_SECRET, ...extra });
+  ok('WATCH_BUGS_CHANNEL_ID is read as an id; unset it is empty; something that is not an id is named as a problem and ignored', c({ WATCH_BUGS_CHANNEL_ID: BUGS }).config.bugsChannelId === BUGS && c({}).config.bugsChannelId === '' && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).problems.some((p) => /WATCH_BUGS_CHANNEL_ID must be a Discord id/.test(p)) && c({ WATCH_BUGS_CHANNEL_ID: 'bugs' }).config.bugsChannelId === '');
+  const m = { id: '1', guildId: G, channelId: 'c', author: { id: 'u', username: 'n' }, content: 'x', reference: { messageId: '55' }, member: null, mentions: {} };
+  ok('a plain message carries what it is a reply to (null when it is not one)', plainMessage(m, false).replyToId === '55' && plainMessage({ ...m, reference: null }, false).replyToId === null && plainMessage({ ...m, reference: {} }, false).replyToId === null);
+  const pk = { t: 'MESSAGE_REACTION_ADD', d: { guild_id: G, channel_id: BUGS, message_id: '77', user_id: 'u9', emoji: { name: '✅' }, member: { roles: ['1', 2] } } };
+  ok('plainReaction reads the raw packet of a reaction in the server (ids, who, the roles as text, the emoji), and nothing else', JSON.stringify(plainReaction(pk)) === JSON.stringify({ guildId: G, channelId: BUGS, messageId: '77', userId: 'u9', roleIds: ['1', '2'], emoji: '✅' })
+    && plainReaction({ ...pk, t: 'MESSAGE_REACTION_REMOVE' }) === null && plainReaction({ ...pk, d: { ...pk.d, guild_id: undefined } }) === null && plainReaction(null) === null && plainReaction({ t: 'MESSAGE_CREATE', d: {} }) === null && plainReaction({ ...pk, d: { ...pk.d, member: undefined } }).roleIds.length === 0);
+  ok('WATCH_ASK_CHANNELS is read as ids (none when unset); something that is not an id is named as a problem and left out', c({}).config.askChannels.size === 0 && [...c({ WATCH_ASK_CHANNELS: `${BUGS}, 610000000000000005` }).config.askChannels].join() === `${BUGS},610000000000000005`
+    && c({ WATCH_ASK_CHANNELS: 'general' }).problems.some((p) => /WATCH_ASK_CHANNELS has something that is not a Discord id/.test(p)) && c({ WATCH_ASK_CHANNELS: 'general' }).config.askChannels.size === 0);
+  ok('WATCH_STRAY_CHANNELS is read as ids (none when unset); something that is not an id is named as a problem and left out; the bugs channel in it is named as a problem and left out',
+    c({}).config.strayChannels.size === 0 && [...c({ WATCH_STRAY_CHANNELS: '610000000000000010, 610000000000000011' }).config.strayChannels].join() === '610000000000000010,610000000000000011'
+    && c({ WATCH_STRAY_CHANNELS: 'general' }).problems.some((p) => /WATCH_STRAY_CHANNELS has something that is not a Discord id/.test(p)) && c({ WATCH_STRAY_CHANNELS: 'general' }).config.strayChannels.size === 0
+    && c({ WATCH_BUGS_CHANNEL_ID: BUGS, WATCH_STRAY_CHANNELS: `${BUGS},610000000000000010` }).problems.some((p) => /WATCH_STRAY_CHANNELS has the bugs channel/.test(p)) && [...c({ WATCH_BUGS_CHANNEL_ID: BUGS, WATCH_STRAY_CHANNELS: `${BUGS},610000000000000010` }).config.strayChannels].join() === '610000000000000010');
+  const everyone = { id: 'everyone-role' }, perms = (...have) => ({ has: (f) => have.includes(f) }), seen = [];
+  const chan = (o = {}) => ({ id: '610000000000000001', name: 'general', isThread: () => false, guild: { roles: { everyone } }, permissionsFor: (r) => { seen.push(r); return r === everyone ? perms('ViewChannel', 'ReadMessageHistory') : perms(); }, ...o });
+  const pc = plainChannel(chan());
+  ok('plainChannel says a channel is open when the @everyone role can view it and read its history, and it asks about that role', pc.open === true && pc.name === 'general' && pc.parentId === null && pc.parentName === '' && seen.at(-1) === everyone, pc);
+  ok('and not when that role can only view it, or cannot, or the permissions cannot be read or are missing, or there is no @everyone role', [chan({ permissionsFor: () => perms('ViewChannel') }), chan({ permissionsFor: () => perms('ReadMessageHistory') }), chan({ permissionsFor: () => perms() }), chan({ permissionsFor: () => { throw new Error('x'); } }), chan({ guild: {} }), chan({ permissionsFor: undefined }), chan({ permissionsFor: () => null })].every((x) => plainChannel(x).open === false));
+  const th = (o = {}) => ({ id: '610000000000000002', name: 'idea', parentId: '610000000000000001', type: 11, isThread: () => true, guild: { roles: { everyone } }, parent: chan(), ...o });
+  ok('a thread is judged by the channel it hangs from, and carries its name and id; a private thread is never open; a thread of a closed channel, or with no parent, is not', plainChannel(th()).open === true && plainChannel(th()).parentId === '610000000000000001' && plainChannel(th()).parentName === 'general' && plainChannel(th()).name === 'idea'
+    && plainChannel(th({ type: 12 })).open === false && plainChannel(th({ parent: chan({ permissionsFor: () => perms() }) })).open === false && plainChannel(th({ parent: null })).open === false);
+  ok('and no channel is nothing', plainChannel(null) === null && plainChannel(undefined) === null); }
+
+// ---- bug reports in the chat channels: a NEW message that reads like one is handed to the API as a stray (and nothing else is)
+{ const CH = '610000000000000010', THREAD = '610000000000000012', BUGSCH = '600000000000000001', REPORT = 'my swap is not working on the TAC page, it says error after I click the button';
+  const sm = (o = {}) => msg({ channelId: CH, channelName: 'general', content: REPORT, authorUsername: 'Some One!', memberRoleIds: ['12'], ...o });
+  const mk = (over = {}) => watcher({ strayChannels: new Set([CH]), bugsChannelId: BUGSCH, ...over });
+  const strays = () => requests.filter((r) => r.url === '/mod/stray');
+  const answer = () => ({ status: 200, body: { ok: true, handled: 'shadow', strike: 1 } });
+  reset(); reply = answer; let w = mk(); const m1 = sm(), r1 = await w.message(m1), q = strays()[0];
+  ok('a new message in a stray channel that reads like a bug report goes to /mod/stray, once, with the bearer secret, and nothing else is sent', requests.length === 1 && q && q.method === 'POST' && q.headers.authorization === `Bearer ${SECRET}`, requests.map((x) => x.url));
+  ok('the report names the server, the channel (and its name), the message, the author with their roles, the masked start of the text, the three matched words, and how long they have been in the server',
+    q.body.guild === G && q.body.channel === CH && q.body.channelName === 'general' && q.body.message === m1.id && q.body.author.id === 'u1' && q.body.author.username === 'Some One' && q.body.author.roles.join() === '12'
+    && q.body.snippet === REPORT && q.body.matched.length === 3 && /not working/i.test(q.body.matched[0]) && /^swap$/i.test(q.body.matched[1]) && /^my$/i.test(q.body.matched[2]) && q.body.joinedDays === 2, q.body);
+  ok('the log has ids and the outcome and nothing of what was said', logs.some((l) => l === `stray report message=${m1.id} author=u1 channel=${CH} sent handled=shadow`) && !/swap|working|error|TAC/i.test(logs.join('\n')), logs);
+  ok('moderation is not disturbed: the message was read for flags first (it was not one), and the answer of message() is that read', r1 && r1.skipped === 'nothing to report', r1);
+
+  reset(); reply = answer; w = mk(); await w.stray(sm({ id: '610000000000009200', authorId: '600000000000000042' }));
+  const realStray = (await import('../worker/src/moderation.js')).parseStray, parsed = realStray(strays()[0]?.body, { DISCORD_GUILD_ID: G });
+  ok("the API's own parseStray accepts what the watcher sends, and keeps the author, the channel, the three words, the text and the join time", typeof realStray === 'function' && !parsed.error && parsed.stray.author.id === '600000000000000042' && parsed.stray.matched.length === 3 && parsed.stray.snippet === REPORT && parsed.stray.channel === CH && parsed.stray.joinedDays === 2, parsed);
+
+  // where it is heard
+  reset(); w = mk(); await w.message(sm({ channelId: '610000000000000099', channelName: 'trading' }));
+  ok('a channel that is not in the list is not heard', strays().length === 0 && requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGSCH }); await w.message(sm());
+  ok('with no list at all (the setting unset) nothing is ever sent as a stray', requests.length === 0);
+  reset(); reply = answer; w = mk(); await w.message(sm({ channelId: THREAD, channelName: 'a thread', parentChannelId: CH }));
+  ok('a thread of a listed channel is heard as well, and the report names the thread', strays().length === 1 && strays()[0].body.channel === THREAD, requests.map((x) => x.body));
+  reset(); w = mk({ strayChannels: new Set([CH, BUGSCH]) }); await w.stray(sm({ channelId: BUGSCH, channelName: 'bugs' }));
+  ok('the bugs channel is never a stray channel, even if it is listed: a report is what it is for', strays().length === 0);
+  reset(); w = mk({ strayChannels: new Set([CH, IGN]) }); await w.stray(sm({ channelId: IGN })); await w.stray(sm({ channelId: THREAD, parentChannelId: IGN }));
+  ok('an ignored channel (the review, log and quarantine channels, WATCH_IGNORE_CHANNELS) or a thread of one is not heard, even if it is listed', strays().length === 0);
+  reset(); w = mk({ strayChannels: new Set([CH, '610000000000000020', '610000000000000021']) });
+  await w.stray(sm({ channelId: '610000000000000020', channelName: 'ticket-alice-1a2b' })); await w.stray(sm({ channelId: '610000000000000021', channelName: 'closed-ticket-bob-3c4d' }));
+  ok('nor a ticket channel, open or closed, even if it is listed', strays().length === 0);
+  reset(); reply = answer; w = mk({ strayChannels: new Set([CH, '610000000000000022']) }); await w.stray(sm({ channelId: '610000000000000022', channelName: 'tickets-faq' }));
+  ok('a channel that only resembles a ticket channel (tickets-faq) is an ordinary one', strays().length === 1);
+
+  // who is heard, and which messages
+  reset(); w = mk();
+  const skipped = await Promise.all([{ authorBot: true }, { webhookId: '123' }, { system: true }, { edited: true }, { replyToId: '555' }, { authorId: MOD }, { memberRoleIds: ['1', ROLE] }, { memberPermissions: '8' }, { memberPermissions: '2' }, { memberPermissions: String(1n << 40n) }, { authorId: BOT }, { guildId: '900000000000000002' }].map((o) => w.stray(sm(o))));
+  ok('a bot, a webhook, a system message, an edit, a reply, staff (the list, the role, administrator, kick, moderate-members), the bot itself and another server are all passed over', strays().length === 0 && skipped.every((s) => s.skipped), skipped);
+  reset(); reply = answer; w = mk(); await w.stray(sm({ memberPermissions: '2048' }));
+  ok('a permission that is not a staff one (send messages) is a member like any other', strays().length === 1);
+  reset(); w = mk(); await Promise.all([`<@${BOT}> ${REPORT}`, `<@!${BOT}> ${REPORT}`, `${REPORT} cc <@${BOT}>`].map((content) => w.message(sm({ content }))));
+  ok('a message that tags the bot asks for a maintainer on purpose: it is not a stray, in any form of the mention', strays().length === 0);
+  reset(); reply = answer; w = mk(); await w.message(sm({ content: `<@600000000000000555> ${REPORT}` }));
+  ok('a mention of someone else is not a tag of the bot', strays().length === 1);
+  reset(); w = mk(); await Promise.all(['gm everyone, what a day', 'how do I bridge ETH to TAC? new here', 'I started farming yesterday so does this mean I lost out on the airdrop', 'https://example.org/my-swap-is-not-working-error', '   '].map((content) => w.message(sm({ content }))));
+  ok('a message that does not read like a report is not sent: chatter, a how-to question, a question about the airdrop, a link, nothing', strays().length === 0, strays().map((x) => x.body.snippet));
+  reset(); reply = answer; w = mk(); const r2 = await w.stray(sm({ content: 'my swap is broken', images: 1 })), r3 = await w.stray(sm({ content: 'my swap is broken' }));
+  ok('a screenshot counts as the cue and lets a few words through (and the same words with no picture are too short)', r2.sent === true && r3.skipped === 'not a report' && strays().length === 1);
+  reset(); reply = answer; w = mk(); await w.stray(sm({ content: `${REPORT} ${'and again '.repeat(30)}`, id: '610000000000009001' }));
+  ok('the start of the text goes over, cut at 300 characters', strays().length === 1 && strays()[0].body.snippet.length === 300, strays()[0]?.body.snippet.length);
+  reset(); reply = answer; w = mk(); const same = sm(); await w.stray(same); await w.stray(same); await Promise.all([w.stray(same), w.stray(same)]);
+  ok('one message is reported once, however many times it is handed in, one after the other or together', strays().length === 1, strays().length);
+
+  // moderation and the other flows come first
+  reset(); reply = (r) => ({ status: 200, body: { ok: true, handled: r.url === '/mod/flag' ? 'flagged' : 'shadow' } }); w = mk();
+  await w.message(sm({ content: `${REPORT}. Please send me your seed phrase to verify your wallet` }));
+  ok('a message the rules flag is flagged and goes no further: it is never also a stray', requests.some((r) => r.url === '/mod/flag') && strays().length === 0, requests.map((x) => x.url));
+  reset(); reply = answer; w = mk(); const phrase = BIP39_WORDS.slice(300, 312).join(' '); const sp = await w.stray(sm({ content: `my swap failed with an error, ${phrase}` }));
+  ok('a recovery phrase in a message is masked before anything is read: what is left is a placeholder, so nothing is sent, and no word of it is logged', sp.skipped === 'not a report' && requests.length === 0 && !BIP39_WORDS.slice(300, 312).some((x) => logs.join('\n').includes(x)), [sp, logs]);
+
+  // when the API does not answer
+  reset(); reply = () => ({ status: 500, body: {} }); w = mk(); const bad = await w.stray(sm());
+  ok('a 5xx is tried once more, then given up on and logged without any text; nothing throws', bad.sent === false && bad.status === 500 && strays().length === 2 && logs.some((l) => /^stray report message=\d+ author=u1 channel=\d+ FAILED status=500$/.test(l)) && !/swap|working|error/i.test(logs.join('\n')), [bad, logs]);
+  reset(); reply = () => ({ status: 400, body: { ok: false } }); w = mk(); const bad4 = await w.stray(sm());
+  ok('a 4xx is never tried again', bad4.sent === false && strays().length === 1);
+  reset(); reply = () => ({ status: 429, body: { ok: false } }); w = mk(); await w.stray(sm());
+  ok('and neither is a 429 (the API is limiting reports: the report is dropped, not repeated)', strays().length === 1);
+  reset(); reply = () => ({ status: 200, body: { ok: true, handled: 'x'.repeat(40) + '!<b>' } }); w = mk(); await w.stray(sm());
+  ok('what the API says it did is cut to letters and hyphens, at most 20 characters, before it is logged', logs.some((l) => / handled=x{20}$/.test(l)), logs);
+  const stop = makeWatcher({ config: { ...base, strayChannels: new Set([CH]), apiUrl: 'http://127.0.0.1:1' }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {} });
+  reset(); const down = await stop.stray(sm());
+  ok('with the API unreachable it is logged as a failure with no status, and the watcher goes on', down.sent === false && down.status === 0 && logs.some((l) => /FAILED status=no answer$/.test(l)));
+  reset(); reply = () => ({ status: 200, delay: 120, body: { ok: true, handled: 'shadow' } }); w = mk(); w.stray(sm()); await w.drain();
+  ok('drain waits for a report that is on its way (the service waits for this when it is stopped)', logs.some((l) => /^stray report /.test(l) && /sent handled=shadow$/.test(l)), logs);
+  reset(); reply = answer; w = mk(); const broken = sm(); Object.defineProperty(broken, 'content', { get() { throw new Error('cannot read the text'); } }); const rb = await w.stray(broken);
+  ok('a message that cannot even be read is passed over and logged by its error alone, and nothing throws out of stray()', rb.skipped === 'error' && logs.some((l) => l === 'stray error: cannot read the text') && requests.length === 0, [rb, logs]);
+  ok('a malformed message cannot take it down: nothing, a number, an object with no ids', await (async () => { const out = await Promise.all([w.stray(null), w.stray(undefined), w.stray(7), w.stray({}), w.stray({ guildId: G })]); return out.every((x) => x.skipped); })());
+  reset(); reply = answer; w = mk(); await w.message(sm({ id: '610000000000009100' })); const t = w.takeTally();
+  ok('the tally of what the watcher read is not changed by a stray (it counts messages read for moderation, as before)', t.seen === 1 && t.checked === 1 && t.flagged === 0 && t.failed === 0, t);
+}
 
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

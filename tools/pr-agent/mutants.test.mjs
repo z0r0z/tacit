@@ -5,6 +5,9 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { maskCode, mutantsOfLine, applyMutant, parses, changedLines, relatedTests, findGap, importsFile } from './mutants.mjs';
+import { functionAround, functionLocator, describeChange, killCheck } from './plant.mjs';
+import { findTargets, MAX_FN_LINES } from './mutants.mjs';
+import { makeHands } from './engine.mjs';
 
 const NOWEB = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'noweb.cjs');
 let fails = 0; const check = (n, c, x = '') => { console.log((c ? 'ok   ' : 'FAIL ') + n + (x ? '  ' + x : '')); if (!c) fails++; };
@@ -91,5 +94,61 @@ const RANGE_TEST = "import { inRange } from '../src/range.mjs';\nif (!inRange(5)
   W(root, 'src/long.mjs', head + 'export const g = (n) => n >= 0; // ' + 'x'.repeat(400) + '\n'); sh(root, 'add', '-A'); sh(root, 'commit', '-q', '-m', 'change one line');
   const r = findGap({ repo: root, noweb: NOWEB, files: ['src/long.mjs'] });
   check('a very long line is not planted in, even in an ordinary file (the one line changed lately is long, so there is nothing to plant)', r.gap === null && r.tried === 0 && r.notes.some((n) => /no plantable change/.test(n)), r.notes.join(' | ')); }
+
+// ---- not one planted change but every one nearby that no test notices (plant.mjs and findTargets)
+{ const L = ['// top', 'export function a(x) {', '  if (x) {', '    return 1;', '  }', '  return 2;', '}', 'const b = (n) => n + 1;', 'export const c = async (n) => {', '  return n;', '};', 'let z = 3;'];
+  const f = (n) => functionAround(L, n);
+  check('functionAround: a function runs from its declaration to the first closing bracket at the start of a line (an indented one inside it does not end it)', JSON.stringify(f(4)) === '{"name":"a","start":2,"end":7}' && JSON.stringify(f(2)) === '{"name":"a","start":2,"end":7}' && f(7).end === 7);
+  check('functionAround: a one-line arrow function is its line alone; a multi-line one runs to its closing bracket', JSON.stringify(f(8)) === '{"name":"b","start":8,"end":8}' && JSON.stringify(f(10)) === '{"name":"c","start":9,"end":11}');
+  check('functionAround: a line before any declaration, or after the last function ends, is in none (null)', f(1) === null && f(12) === null && functionAround([], 1) === null);
+  check('functionAround: a function with no closing bracket at the start of a line runs to the end of the file', JSON.stringify(functionAround(['function a() {', '  x;', '  y;'], 3)) === '{"name":"a","start":1,"end":3}'); }
+{ const d = (o, n, line = 2) => describeChange({ line, old: o, new: n });
+  check('describeChange: an inserted character shows the one next to it, so "<" becomes "<=" and not nothing becomes "="', d("  if (n < 10) return 'low';", "  if (n <= 10) return 'low';") === "line 2: `<` becomes `<=` in `if (n < 10) return 'low';`", d("  if (n < 10) return 'low';", "  if (n <= 10) return 'low';"));
+  check('describeChange: a swapped operator names both, and a long line is cut with dots on the sides that were cut', d('a || b', 'a && b', 7) === 'line 7: `||` becomes `&&` in `a || b`' && /^line 2: `>=` becomes `>` in `… x+ >= y+ …`$/.test(d('x'.repeat(90) + ' >= ' + 'y'.repeat(90), 'x'.repeat(90) + ' > ' + 'y'.repeat(90))), d('x'.repeat(90) + ' >= ' + 'y'.repeat(90), 'x'.repeat(90) + ' > ' + 'y'.repeat(90)));
+  check('describeChange: backticks in the code never break the code span (the text has exactly three spans)', (d('a = `x` && b', 'a = `x` || b').match(/`/g) || []).length === 6); }
+{ const SRC = "export function bucket(n) {\n  if (n < 10) return 'low';\n  if (n >= 100) return 'high';\n  return 'mid';\n}\nexport const other = (n) => n >= 3 && n <= 4;\n";
+  const WEAK = "import { bucket } from '../src/bucket.mjs';\nif (bucket(5) !== 'low' || bucket(50) !== 'mid' || bucket(500) !== 'high') process.exit(1);\nconsole.log('ok');\n";   // notices no boundary
+  const mk = (test = WEAK) => mkRepo({ 'src/bucket.mjs': SRC, 'tests/bucket.test.mjs': test });
+  const gapOf = (root) => { const lines = SRC.split('\n'); return { file: 'src/bucket.mjs', line: 2, op: 'cmp-strict', old: lines[1], new: lines[1].replace('<', '<='), tests: ['tests/bucket.test.mjs'] }; };
+  const A = mk(), tA = findTargets({ repo: A, noweb: NOWEB, gap: gapOf(A) });
+  check('findTargets: the found change is number 1, then every other change in the same function that the tests pass with, nearest first and no further than the function (nothing from `other`)',
+    tA.targets.length === 4 && tA.targets.map((t) => `${t.n}:${t.line}:${t.op}`).join() === '1:2:cmp-strict,2:2:bound-number,3:3:cmp-bound,4:3:bound-number' && tA.targets.every((t) => t.line <= 4), JSON.stringify(tA.targets.map((t) => [t.n, t.line, t.op])));
+  { const g3 = { file: 'src/bucket.mjs', line: 3, op: 'cmp-bound', old: SRC.split('\n')[2], new: SRC.split('\n')[2].replace('>=', '>'), tests: ['tests/bucket.test.mjs'] }, t3 = findTargets({ repo: A, noweb: NOWEB, gap: g3 });
+    check('findTargets: nearest first, by distance from the found line and not by line number (found on line 3: the rest of line 3, then line 2)', t3.targets.map((t) => `${t.n}:${t.line}`).join() === '1:3,2:3,3:2,4:2', JSON.stringify(t3.targets.map((t) => [t.n, t.line, t.op]))); }
+  check('findTargets: the file is left as it was', readFileSync(path.join(A, 'src/bucket.mjs'), 'utf8') === SRC);
+  check('findTargets: `max` bounds the list (the found change always stays)', findTargets({ repo: A, noweb: NOWEB, gap: gapOf(A), max: 2 }).targets.map((t) => t.n).join() === '1,2' && findTargets({ repo: A, noweb: NOWEB, gap: gapOf(A), max: 1 }).targets.length === 1);
+  const B = mk(WEAK.replace("process.exit(1);", "process.exit(1);\nif (bucket(100) !== 'high') process.exit(1);")), tB = findTargets({ repo: B, noweb: NOWEB, gap: gapOf(B) });
+  check('findTargets: a change an existing test already notices is not on the list (a test that checks 100 covers both changes to the line of 100)', tB.targets.map((t) => `${t.line}:${t.op}`).join() === '2:cmp-strict,2:bound-number', JSON.stringify(tB.targets.map((t) => [t.line, t.op])));
+  check('findTargets: a change that does not parse is skipped, and nothing is asked of a one-line function beyond its own line', (() => { const R = mkRepo({ 'src/one.mjs': 'export const inRange = (n) => n >= 0 && n <= 10;\nexport const z = (n) => n >= 5;\n', 'tests/one.test.mjs': "import { inRange } from '../src/one.mjs';\nif (!inRange(5) || inRange(-5)) process.exit(1);\n" });
+    const g = { file: 'src/one.mjs', line: 1, op: 'cmp-bound', old: 'export const inRange = (n) => n >= 0 && n <= 10;', new: 'export const inRange = (n) => n > 0 && n <= 10;', tests: ['tests/one.test.mjs'] };
+    return findTargets({ repo: R, noweb: NOWEB, gap: g }).targets.every((t) => t.line === 1); })());
+  // killCheck: each change in turn, the tests that fail say it is killed, and the file always comes back
+  const { runTest } = makeHands({ repo: A, noweb: NOWEB });
+  W(A, 'tests/kills.test.mjs', "import { bucket } from '../src/bucket.mjs';\nif (bucket(10) !== 'mid' || bucket(100) !== 'high') process.exit(1);\nconsole.log('ok');\n");
+  W(A, 'tests/half.test.mjs', "import { bucket } from '../src/bucket.mjs';\nif (bucket(10) !== 'mid') process.exit(1);\nconsole.log('ok');\n");
+  const all = killCheck({ repo: A, file: 'src/bucket.mjs', targets: tA.targets, tests: ['tests/kills.test.mjs'], runTest }), half = killCheck({ repo: A, file: 'src/bucket.mjs', targets: tA.targets, tests: ['tests/half.test.mjs'], runTest });
+  check('killCheck: a test that checks both boundaries kills all four changes', all.checked.length === 4 && all.checked.every((c) => c.killed && c.by === 'tests/kills.test.mjs') && !all.timedOut, JSON.stringify(all.checked));
+  check('killCheck: a test that checks one boundary kills the two changes there and says the other two get through', half.checked.map((c) => c.killed).join() === 'true,true,false,false', JSON.stringify(half.checked));
+  check('killCheck: the file is back after every run, after a test run that throws, and after the time ran out',
+    readFileSync(path.join(A, 'src/bucket.mjs'), 'utf8') === SRC
+    && (() => { let n = 0; try { killCheck({ repo: A, file: 'src/bucket.mjs', targets: tA.targets, tests: ['tests/half.test.mjs'], runTest: () => { if (++n === 2) throw new Error('boom'); return { ok: true }; } }); } catch {} return readFileSync(path.join(A, 'src/bucket.mjs'), 'utf8') === SRC; })()
+    && (() => { const r = killCheck({ repo: A, file: 'src/bucket.mjs', targets: tA.targets, tests: ['tests/half.test.mjs'], runTest, wallMs: -1 }); return r.timedOut && r.checked.length === 0 && readFileSync(path.join(A, 'src/bucket.mjs'), 'utf8') === SRC; })());
+  check('killCheck: a change that no longer applies (the line moved on) is not killed, and says so', (() => { const c = killCheck({ repo: A, file: 'src/bucket.mjs', targets: [{ n: 9, line: 2, old: 'something else', new: 'x' }], tests: ['tests/half.test.mjs'], runTest }).checked[0]; return c.gone === true && c.killed === false; })()); }
+
+// ---- a change inside a giant function is not a gap anyone can write a test for (the sixth real run chose one inside the 3,000-line router and the model read for 14 turns)
+{ const filler = Array.from({ length: 250 }, (_, i) => `  out.push(${i});`).join('\n');
+  const GIANT = `export function router(req) {\n  const out = [];\n${filler}\n  if (req >= 5) out.push('big');\n  return out;\n}\n`, SMALL = 'export const small = (n) => n >= 3 && n <= 4;\n';
+  const T_ROUTER = "import { router } from '../src/mix.mjs';\nif (router(1).length !== 250) process.exit(1);\nconsole.log('ok');\n", T_SMALL = "import { small } from '../src/mix.mjs';\nif (small(0) !== false) process.exit(1);\nconsole.log('ok');\n";
+  const only = mkRepo({ 'src/router.mjs': GIANT, 'tests/router.test.mjs': T_ROUTER.replace('mix', 'router') }), rOnly = findGap({ repo: only, noweb: NOWEB, files: ['src/router.mjs'] });
+  check('findGap: a line inside a function longer than 200 lines is not planted in, and the note says why (the router is not a place a test can reach)', rOnly.gap === null && rOnly.tried === 0 && rOnly.notes.some((n) => /longer than 200 lines/.test(n)), JSON.stringify(rOnly));
+  const mix = mkRepo({ 'src/mix.mjs': GIANT + SMALL, 'tests/mix.test.mjs': T_ROUTER + T_SMALL.replace("import { small } from '../src/mix.mjs';\n", "import { small } from '../src/mix.mjs';\n").replace("process.exit(1);\nconsole.log('ok');\n", "process.exit(1);\n") }), rMix = findGap({ repo: mix, noweb: NOWEB, files: ['src/mix.mjs'] });
+  const smallLine = (GIANT + SMALL).split('\n').findIndex((l) => l.startsWith('export const small')) + 1;
+  check('findGap: with a small function in the same file it is found there, and nothing is spent on the giant one', rMix.gap && rMix.gap.line === smallLine && rMix.tried <= 3, JSON.stringify({ gap: rMix.gap && [rMix.gap.line, rMix.gap.op], smallLine, tried: rMix.tried, notes: rMix.notes }));
+  const big = findGap({ repo: only, noweb: NOWEB, files: ['src/router.mjs'], maxFnLines: 1000 });
+  check('findGap: the limit can be raised (and the default is 200)', big.gap && big.gap.line === 253 && MAX_FN_LINES === 200, JSON.stringify(big.gap && [big.gap.line, big.gap.op]));
+  const L = (GIANT + SMALL).split('\n'), at = functionLocator(L), one = functionAround(L, 100);
+  check('functionLocator answers for every line from one reading of the file, the same as functionAround', JSON.stringify(at(100)) === JSON.stringify(one) && at(100).name === 'router' && at(100).end - at(100).start + 1 === 255 && at(smallLine).name === 'small' && at(smallLine).start === smallLine && at(0) === null);
+  const huge = Array.from({ length: 30000 }, (_, i) => (i % 60 === 0 ? `function f${i}(x) {` : i % 60 === 59 ? '}' : '  return x;')), t1 = Date.now(), loc = functionLocator(huge); let n = 0; for (let i = 1; i <= 30000; i += 7) if (loc(i)) n++;
+  check('and it is quick on a file of 30,000 lines asked about thousands of lines (the real worker is that long)', n > 3000 && Date.now() - t1 < 3000, `${n} answers in ${Date.now() - t1} ms`); }
 
 process.exit(fails ? 1 : (console.log('\nmutants: all tests passed'), 0));

@@ -160,13 +160,19 @@ test('the lane\'s limits are the providers\': under the least a provider takes i
   const m = mount(w);
   await m.lane.show();
   m.lane.set({ amt: '0.0001' });
-  await until(() => /^Minimum 0\.0002 BTC$/.test(go(m).textContent), 'the provider\'s least (20,000 sats in this world)');
-  assert.equal(go(m).disabled, true);
+  // (under the least the button offers the least: one tap puts that amount in, it is not a dead button)
+  await until(() => /^Use the minimum: 0\.0002 BTC$/.test(go(m).textContent), 'the provider\'s least (20,000 sats in this world)');
+  assert.equal(go(m).disabled, false);
+  assert.equal(go(m).dataset.act, 'quick');
+  assert.equal(go(m).dataset.quick, '0.0002');
   m.lane.set({ amt: '0.0003' });
   // (a quote that small pays a Bitcoin fee over 2% of it, which is accepted before the swap: either way the quote is there)
   await until(() => go(m).dataset.act === 'swap' || go(m).dataset.act === 'acceptFee', 'a quote at 0.0003 BTC');
   m.lane.set({ amt: '0.002' });
-  await until(() => /^Maximum 0\.001 BTC$/.test(go(m).textContent), 'the most a provider can take now (what its pool ETH backs: 100,000 sats here)');
+  await until(() => /^Use the maximum: 0\.001 BTC$/.test(go(m).textContent), 'the most a provider can take now (what its pool ETH backs: 100,000 sats here)');
+  assert.equal(go(m).disabled, false);
+  assert.equal(go(m).dataset.act, 'quick');
+  assert.equal(go(m).dataset.quick, '0.001');
   m.done();
 });
 

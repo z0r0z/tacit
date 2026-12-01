@@ -2,7 +2,7 @@
 import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
-import { feeOf, noWorse } from './fastbridge-price.js';
+import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -10,7 +10,8 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const isHex = (h, n) => new RegExp(`^[0-9a-f]{${n}}$`).test(strip(h));
 const big = (v, what) => { try { const b = BigInt(v); if (b < 0n) throw 0; return b; } catch { throw new Error(`the provider's ${what} is not a number`); } };
-const TERMINAL = new Set(['done', 'refunded', 'counter-took']);
+// ('aborted': the lock never went out before the quote ran out, so nothing moved and the notes are free; a lock found on Bitcoin later is found again from the key)
+const TERMINAL = new Set(['done', 'refunded', 'counter-took', 'aborted']);
 const locked = (name, fn) => (typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ? navigator.locks.request(name, fn) : fn());
 const MAX_INPUTS = 6;
 
@@ -60,8 +61,8 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
     return t;
   }
 
-  async function quote(amount) {
-    const q = await counter.quote(amount);
+  async function quote(amount, opts = {}) {
+    const q = await counter.quote(amount, opts);
     if (!q || typeof q.id !== 'string' || q.id.length > 128 || !isHex(q.claimPub, 66) || !isHex(q.btcAsset, 64) || !isHex(q.evmAsset, 64)) throw new Error('the provider\'s quote is not readable');
     for (const k of ['claimPub', 'btcAsset', 'evmAsset']) if (pinned(k) && pinned(k) !== strip(q[k])) throw new Error(`the provider's ${k === 'claimPub' ? 'key' : 'asset'} is not the one this page expects`);
     const btcValue = big(q.btcValue, 'amount'), evmAmount = big(q.evmAmount, 'payout');
@@ -86,7 +87,7 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       if (rate == null) takeUnjudged = true;
       else { const fair = fairTakeAt(rate); highTake = takeSats > TAKE_FLAG * fair; takeAbove = takeSats > TAKE_FAIR * fair; }
     }
-    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged };
+    return { ...q, claimPub: strip(q.claimPub), btcAsset: strip(q.btcAsset), evmAsset: strip(q.evmAsset), btcValue, evmAmount, fee, csvBlocks, takeSats, takeInLock: takeSats > 0 && q.takeInLock === true, highFee, highTake, takeAbove, takeUnjudged, ...(opts.lineage === true && q.lineage === true ? { lineage: true } : {}) };
   }
 
   const outpointsOf = (ns) => new Set(ns.map((n) => `${n.txid}:${n.vout}`));
@@ -134,7 +135,8 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
     const swapId = bytesToHex(X.swapIdOf(pick.notes[0].txid, pick.notes[0].vout));
     // One start of a note at a time across this browser's tabs: a second tab that presses the same note waits here, then finds the first one's record.
     return locked(`tacit-fast-start:${swapId}`, async () => {
-      if (await store.get(swapId)) throw new Error('fastbridge: this note is already part of a swap');
+      const had = await store.get(swapId);
+      if (had && had.phase !== 'aborted') throw new Error('fastbridge: this note is already part of a swap');
       if (!reserved) await reserve(q);
       policy.csvBlocks = q.csvBlocks;
       const rec = await bl.start({
@@ -178,7 +180,8 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
   async function recover({ pages = 12, providerFor = null } = {}) {
     // (a swap is known by its id, and also by its lock's output: one started as a leg of a split is kept under the leg's id, which the lone lock's id read from
     // the chain is not, and was found again a second time with no ETH amount, 2026-11-28)
-    const kept = await store.list(), known = new Set(kept.map((r) => r.id)), held = new Set(kept.filter((r) => r.lock && r.lock.txid).map((r) => `${r.lock.txid}:${r.lock.vout}`)), found = [];
+    // (an aborted swap is not known: its lock may have reached Bitcoin after all, and then this finds it again and tends its refund)
+    const kept = (await store.list()).filter((r) => r.phase !== 'aborted'), known = new Set(kept.map((r) => r.id)), held = new Set(kept.filter((r) => r.lock && r.lock.txid).map((r) => `${r.lock.txid}:${r.lock.vout}`)), found = [];
     for (const tx of await btc.history(btc.address, pages)) {
       if (!tx.vin || !tx.vin.length || !tx.status?.confirmed) continue;
       // (a swap found again is dated by its lock's block, not by the moment it was found: an old swap is not listed as one just made)
@@ -232,13 +235,15 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // Each quote is also checked against the provider's own terms (`aboveTerms`: it keeps more than its ad says) and against the most the holder said
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null } = {}) {
+  // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
+    if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount), timeoutMs);
+        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue); } catch { }
+        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }
@@ -349,6 +354,7 @@ const SAYS = {
   'refund-wait': [0, 'Returning to Bitcoin', 'The lock returns to your Bitcoin address when its timelock ends.'],
   refunded: [3, 'Returned', 'The lock came back to your Bitcoin address.'],
   'counter-took': [3, 'Done', 'The TAC is in your private balance. The provider took the Bitcoin lock.'],
+  aborted: [0, 'Not sent', 'The lock was not sent before the provider’s quote ran out, so nothing left your Bitcoin address. Bridge again for a fresh quote.'],
 };
 const REASONS = [
   [/quote expired/i, 'The provider’s quote ran out before your lock was confirmed.'],
@@ -388,7 +394,7 @@ export function describe(rec, clock = null) {
     at = 1; title = 'The provider is checking your lock';
     detail = rec.offerWhy ? `The lock is confirmed. The provider says: ${String(rec.offerWhy).replace(/\.$/, '')}.` : 'The lock is confirmed. The provider reads it from Bitcoin before it locks TAC for you.';
   }
-  const ended = TERMINAL.has(rec.phase), back = rec.phase === 'refund-wait' || rec.phase === 'refunded';
+  const ended = TERMINAL.has(rec.phase), back = rec.phase === 'refund-wait' || rec.phase === 'refunded' || rec.phase === 'aborted';
   let waitingOnTimelock = false;
   if (rec.phase === 'refund-wait') {
     const found = /found from the key/.test(rec.why || '') || !!rec.recovered, opens = opensAt(rec);
@@ -411,6 +417,7 @@ export const termsOf = (i) => ({
   feeBps: Number(i.feeBps) || 0, flatFee: BigInt(i.flatFee ?? 0), minAmount: BigInt(i.minAmount), maxAmount: BigInt(i.maxAmount),
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
+  lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
 });
 
 export function makeLocalStore(prefix, storage = globalThis.localStorage) {

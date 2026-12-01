@@ -273,5 +273,134 @@ delete env.MOD_WATCH_AUTODELETE;
 const st = await getJson('/mod/stats');
 ok('the counters say what each rule flagged, removed, had ignored and was called wrong, and whether automatic removal is on', st.status === 200 && st.json.counts['phish-link'].flagged >= 2 && st.json.counts['phish-link'].flagged !== undefined && st.json.counts['dm-me-scam'].ignored === 1 && st.json.counts['dm-me-scam'].removed >= 3 && st.json.counts['seed-posted'].removed === 2 && st.json.counts['seed-posted'].wrong === 1 && st.json.autodelete === false, st.json);
 
+// ---- a bug report in a chat channel (POST /mod/stray): off unless switched on, forward-looking only, counted per person, and in shadow mode only noted for the moderators
+{ const kv = env.REGISTRY_KV, now0 = () => Date.now();
+  let sSeq = 0; const sid = (agoMs = 0) => String((BigInt(Math.floor(Date.now() - agoMs) - 1420070400000) << 22n) + BigInt(++sSeq));   // a Discord id made `agoMs` ago
+  let uSeq = 0; const user = () => `60000000000${String(++uSeq + 5000).padStart(7, '0')}`;
+  const sb = (o = {}) => ({ guild: G, channel: CHAN, channelName: 'general', message: sid(), author: { id: MEMBER, username: 'newbie', roles: [] }, snippet: 'my swap is not working on the TAC page', matched: ['not working', 'swap', 'my'], joinedDays: 3, ...o });
+  const ledger = async (u = MEMBER, mode = 'shadow') => JSON.parse((await kv.get(`mod:bw:${mode}:${G}:${u}`)) || '[]');
+  const seed = (times, u = MEMBER, mode = 'shadow') => kv.put(`mod:bw:${mode}:${G}:${u}`, JSON.stringify(times), { expirationTtl: 3600 });
+  const clear = async (u = MEMBER) => { await kv.delete(`mod:bw:shadow:${G}:${u}`); await kv.delete(`mod:bw:on:${G}:${u}`); };
+  const brakes = async () => { await kv.delete(`mod:bwr:${Math.floor(Date.now() / 60000)}`); await kv.delete(`mod:bwr:${Math.floor(Date.now() / 60000) - 1}`); await kv.delete(`mod:bwn:${Math.floor(Date.now() / 600000)}`); await kv.delete(`mod:bwn:${Math.floor(Date.now() / 600000) - 1}`); };
+  const quiet = () => calls.filter((c) => !(c.method === 'POST' && c.path === `/channels/${LOG}/messages`)).length === 0;
+  for (const k of ['BUGWARN_MODE', 'BUGWARN_STRIKES', 'BUGWARN_GAP_MINUTES', 'BUGWARN_MAX_AGE_MINUTES', 'BUGWARN_PER_MIN']) delete env[k];
+  await clear(); await brakes(); env.BUGWARN_PER_MIN = '600';   // (the flood test below lowers it: with the default of 30 a fast machine would meet the brake in the middle of the other tests)
+  const calm = async (bucketMs, margin) => { while (bucketMs - (Date.now() % bucketMs) < margin) await new Promise((r) => setTimeout(r, 250)); };   // (not across the turn of a minute or of ten minutes)
+
+  // who may report, what is accepted
+  reset(); const noAuth = await post('/mod/stray', sb(), null), wrong = await post('/mod/stray', sb(), 'x'.repeat(40));
+  ok('no token and a wrong token are refused, and nothing is called', noAuth.status === 401 && wrong.status === 401 && calls.length === 0);
+  const a0 = await post('/mod/stray', sb());
+  ok('switched off (BUGWARN_MODE unset) it accepts the report and does nothing: no note, no count, no call', a0.status === 200 && a0.json.handled === 'off' && calls.length === 0 && (await ledger()).length === 0, a0.json);
+  for (const mode of ['1', 'true', 'shadowy', 'onn', ' ', 'jail']) { env.BUGWARN_MODE = mode; reset(); const r = await post('/mod/stray', sb()); if (!(r.json.handled === 'off' && calls.length === 0)) { ok(`a mode that is not "shadow" is off: ${mode}`, false, r.json); } }
+  ok('and so is every other value: only "shadow" and "on" switch it on', (env.BUGWARN_MODE = 'jail', (await post('/mod/stray', sb())).json.handled === 'off') && calls.length === 0);
+  env.BUGWARN_MODE = 'shadow';
+  const bad = [await post('/mod/stray', 'not json'), await post('/mod/stray', '[]'), await post('/mod/stray', sb({ guild: '900000000000000002' })), await post('/mod/stray', sb({ channel: 'x' })), await post('/mod/stray', sb({ message: 7 })),
+    await post('/mod/stray', sb({ author: null })), await post('/mod/stray', sb({ author: { id: 'u1', username: 'x' } })), await post('/mod/stray', sb({ author: { id: 5, username: 'x' } }))];
+  ok('a malformed report, another server, bad ids and a missing or malformed author are each refused (400), and nothing is called', bad.every((r) => r.status === 400) && calls.length === 0, bad.map((r) => r.status));
+  ok('a body over 8 kB is refused (413)', (await post('/mod/stray', JSON.stringify({ ...sb(), snippet: 'x'.repeat(9000) }))).status === 413 && calls.length === 0);
+  ok('without a mod-log channel there is nowhere to note it: 503, and the message is not remembered (the watcher can try again)', await (async () => { const was = env.MOD_LOG_CHANNEL_ID; delete env.MOD_LOG_CHANNEL_ID; const m = sid(); const r = await post('/mod/stray', sb({ message: m })); env.MOD_LOG_CHANNEL_ID = was; const again = await post('/mod/stray', sb({ message: m })); return r.status === 503 && again.json.handled === 'shadow'; })());
+  await clear(); await brakes(); reset();
+
+  // shadow: counted, noted, nothing sent to the person
+  const m1 = sid(), s1 = await post('/mod/stray', sb({ message: m1 })), n1 = logPosts()[0], c1 = n1?.body.content || '';
+  ok('in shadow mode a report is counted (strike 1 of 3) and noted once in the mod-log', s1.status === 200 && s1.json.handled === 'shadow' && s1.json.strike === 1 && logPosts().length === 1 && (await ledger()).length === 1, s1.json);
+  ok('the note is silent and can ping nobody, names the person (their name in code formatting), the channel and the strike, says nothing was sent, and shows the matched words, the text in a code block and a link to the message',
+    n1.body.flags === 4100 && JSON.stringify(n1.body.allowed_mentions) === '{"parse":[]}' && c1.startsWith('**Would warn** · <@600000000000000001> (`newbie`) in <#200000000000000001> · strike 1 of 3 · joined 3 d ago')
+    && /Shadow mode: a friendly reminder would be sent, and nothing was sent to them/.test(c1) && c1.includes('(`not working` `swap` `my`)') && c1.includes('```\nmy swap is not working on the TAC page\n```') && c1.includes(`https://discord.com/channels/${G}/${CHAN}/${m1}`), c1);
+  ok('nothing else happened: no message to the person, no timeout, no role, no jail, nothing removed', quiet(), calls.map((c) => `${c.method} ${c.path}`));
+  const s2 = await post('/mod/stray', sb());
+  ok('a handled message is remembered for two days (not only for the two minutes it is pending)', (await kv.get(`mod:bm:${m1}`)) === '1');
+  ok('a report is taken by POST only', (await getJson('/mod/stray')).status === 404);
+  const mBurst = sid(); await post('/mod/stray', sb({ message: mBurst }));
+  ok('so is a message that joined an earlier strike (its retry is a duplicate, whatever happens to the count)', (await kv.get(`mod:bm:${mBurst}`)) === '1');
+  ok('a second report within the hour is the same burst: no new strike and no new note', s2.json.handled === 'same-burst' && s2.json.strike === 1 && logPosts().length === 1 && (await ledger()).length === 1, s2.json);
+  const dup = await post('/mod/stray', sb({ message: m1 }));
+  ok('the same message again (a retry) is a duplicate: nothing more happens', dup.json.handled === 'duplicate' && logPosts().length === 1);
+
+  // the ladder: strikes one hour apart, three of three ends it, the count then starts again
+  reset(); await seed([now0() - 2 * 3600000]); const t2 = await post('/mod/stray', sb()), c2 = logPosts()[0]?.body.content || '';
+  ok('an hour or more after the last strike the next report is strike 2 of 3 (still only a reminder)', t2.json.handled === 'shadow' && t2.json.strike === 2 && c2.includes('strike 2 of 3') && c2.includes('a friendly reminder would be sent') && (await ledger()).length === 2, [t2.json, c2]);
+  reset(); await seed([now0() - 3 * 3600000, now0() - 2 * 3600000]); const t3 = await post('/mod/stray', sb()), c3 = logPosts()[0]?.body.content || '';
+  ok('the third strike is where the ladder ends in a jail (shadow: said, not done), and the count is cleared', t3.json.strike === 3 && c3.includes('strike 3 of 3') && c3.includes('the ladder would end in a jail here') && !c3.includes('friendly reminder') && (await ledger()).length === 0 && quiet(), [t3.json, c3]);
+  reset(); const t4 = await post('/mod/stray', sb());
+  ok('and after that the person is at strike 1 again', t4.json.strike === 1 && logPosts()[0].body.content.includes('strike 1 of 3'));
+  reset(); await seed([now0() - 31 * 86400000, now0() - 2 * 3600000]); const t5 = await post('/mod/stray', sb());
+  ok('strikes expire after 30 days: one from 31 days ago is not counted', t5.json.strike === 2, t5.json);
+  reset(); await clear(); await seed([now0() - 40 * 86400000, now0() - 35 * 86400000, now0() - 32 * 86400000]); const t6 = await post('/mod/stray', sb());
+  ok('so three old strikes are nothing: it starts at 1', t6.json.strike === 1, t6.json);
+  reset(); await clear(); await seed([now0() - 3600000 - 1000]); const t7 = await post('/mod/stray', sb()); await clear(); await seed([now0() - 3600000 + 60000]); const t8 = await post('/mod/stray', sb());
+  ok('the gap is an hour to the minute: a report 60 minutes and a second after the last strike is a new one, one 59 minutes after is the same burst', t7.json.handled === 'shadow' && t7.json.strike === 2 && t8.json.handled === 'same-burst', [t7.json, t8.json]);
+  reset(); await clear(); await seed([now0() - 3 * 3600000, now0() - 2 * 3600000], MEMBER, 'on'); const t9 = await post('/mod/stray', sb());
+  ok('what was counted under another mode is never read: a count kept for a live mode does not touch shadow, so switching modes starts clean', t9.json.strike === 1 && (await ledger(MEMBER, 'on')).length === 2, t9.json);
+  await clear(MEMBER);
+  reset(); const lone = user(), fresh = await post('/mod/stray', sb({ author: { id: lone, username: 'other' } }));
+  ok('the count is per person: someone else starts at 1', fresh.json.strike === 1 && (await ledger(MEMBER)).length === 0 && (await ledger(lone)).length === 1);
+
+  // the knobs
+  reset(); await clear(); env.BUGWARN_STRIKES = '2'; await seed([now0() - 2 * 3600000]); const k1 = await post('/mod/stray', sb()), kc = logPosts()[0]?.body.content || '';
+  ok('BUGWARN_STRIKES sets where the ladder ends (two: the second strike is the last)', k1.json.strike === 2 && kc.includes('strike 2 of 2') && kc.includes('would end in a jail') && (await ledger()).length === 0, [k1.json, kc]); delete env.BUGWARN_STRIKES;
+  reset(); await clear(); env.BUGWARN_GAP_MINUTES = '180'; await seed([now0() - 2 * 3600000]); const k2 = await post('/mod/stray', sb()); delete env.BUGWARN_GAP_MINUTES;
+  ok('BUGWARN_GAP_MINUTES sets how long a burst is (180: a report two hours after the last is still the same burst)', k2.json.handled === 'same-burst');
+  reset(); await clear(); env.BUGWARN_GAP_MINUTES = 'soon'; env.BUGWARN_STRIKES = '0'; await seed([now0() - 2 * 3600000]); const k3 = await post('/mod/stray', sb()); delete env.BUGWARN_GAP_MINUTES; delete env.BUGWARN_STRIKES;
+  ok('a setting that is not a sensible number is the default, not zero or a crash', k3.json.handled === 'shadow' && k3.json.strike === 2);
+
+  // forward-looking: only what was written just now can count
+  reset(); await clear(); const old1 = await post('/mod/stray', sb({ message: sid(2 * 3600000) })), old2 = await post('/mod/stray', sb({ message: sid(61 * 60000) })), old3 = await post('/mod/stray', sb({ message: '100000000000000001' })), fut = await post('/mod/stray', sb({ message: sid(-10 * 60000) }));
+  ok('a message older than an hour (from its own id), a very old one, and one from the future are all ignored: no strike, no note, no call', [old1, old2, old3, fut].every((r) => r.status === 200 && r.json.handled === 'old') && calls.length === 0 && (await ledger()).length === 0, [old1.json, old2.json, old3.json, fut.json]);
+  reset(); const young = await post('/mod/stray', sb({ message: sid(59 * 60000) })); await clear();
+  ok('one from 59 minutes ago still counts', young.json.handled === 'shadow');
+  reset(); env.BUGWARN_MAX_AGE_MINUTES = '5'; const late = await post('/mod/stray', sb({ message: sid(10 * 60000) })), prompt = await post('/mod/stray', sb({ message: sid(60000) })); delete env.BUGWARN_MAX_AGE_MINUTES; await clear();
+  ok('BUGWARN_MAX_AGE_MINUTES sets how old a message may be (5: ten minutes is too old, one is not)', late.json.handled === 'old' && prompt.json.handled === 'shadow');
+  reset(); env.BUGWARN_MAX_AGE_MINUTES = '99999'; const huge = await post('/mod/stray', sb({ message: sid(3 * 86400000) })); delete env.BUGWARN_MAX_AGE_MINUTES;
+  ok('and it can never be made to reach back more than a day', huge.json.handled === 'old' && calls.length === 0);
+
+  // staff are never counted
+  reset(); await clear(MODU); const staff1 = await post('/mod/stray', sb({ author: { id: MODU, username: 'boss', roles: [] } })), staff2 = await post('/mod/stray', sb({ author: { id: MEMBER, username: 'helper', roles: ['1', ROLE] } }));
+  ok('someone on the moderation list, or holding a moderator role, is never counted and never noted', staff1.json.handled === 'staff' && staff2.json.handled === 'staff' && calls.length === 0 && (await ledger(MODU)).length === 0 && (await ledger()).length === 0);
+
+  // what reaches the log is made safe
+  reset(); await clear(); const odd = await post('/mod/stray', sb({ author: { id: MEMBER, username: 'evil.xyz', roles: [] }, snippet: 'my swap is not working \u202etxt.exe `` ``` @everyone https://evil.example/x', matched: ['<@123456789012345678>', 'swap', '```x```', 'a fourth one'] })), oc = logPosts()[0]?.body.content || '';
+  ok('a name that looks like a domain is in code formatting, a link is not a link, @everyone is broken, text-direction marks are gone, the text cannot break out of its block, and matched words are plain words (at most three)',
+    odd.json.handled === 'shadow' && oc.includes('(`evil.xyz`)') && oc.includes('[link]') && oc.includes('@\u200beveryone') && !/[\u202a-\u202e]/.test(oc) && (oc.match(/```/g) || []).length === 2 && !oc.includes('<@123456789012345678>') && !oc.includes('a fourth one'), oc);
+  reset(); await clear(); const roles = await post('/mod/stray', sb({ author: { id: MEMBER, username: 'x', roles: [...Array.from({ length: 80 }, (_, i) => `7000000000000${String(i).padStart(5, '0')}`), 'junk', 5] } }));
+  ok('roles that are not ids are ignored and an enormous list is cut: it is still accepted', roles.json.handled === 'shadow');
+
+  // the brakes
+  await calm(60000, 3000); await clear(); await brakes(); reset(); env.BUGWARN_PER_MIN = '3'; const flood = []; for (let i = 0; i < 5; i++) flood.push(await post('/mod/stray', sb({ author: { id: user(), username: `p${i}`, roles: [] } }))); env.BUGWARN_PER_MIN = '600';
+  ok('a flood is limited per minute (BUGWARN_PER_MIN): the first three are taken, the rest are answered 429', flood.slice(0, 3).every((r) => r.status === 200) && flood.slice(3).every((r) => r.status === 429) && logPosts().length === 3, flood.map((r) => r.status));
+  await calm(600000, 5000); await brakes(); reset(); const many = []; for (let i = 0; i < 24; i++) many.push(await post('/mod/stray', sb({ author: { id: user(), username: `q${i}`, roles: [] } })));
+  ok('at most 20 notes in ten minutes: the others are counted, and still answered as handled', many.every((r) => r.status === 200 && r.json.handled === 'shadow' && r.json.strike === 1) && logPosts().length === 20, [many.length, logPosts().length]);
+  await brakes(); reset(); await clear();
+  const racer = user(), pair = await Promise.all([post('/mod/stray', sb({ author: { id: racer, username: 'race', roles: [] } })), post('/mod/stray', sb({ author: { id: racer, username: 'race', roles: [] } }))]);
+  ok('two reports from one person at the same moment are one strike and one note (never two)', logPosts().length === 1 && (await ledger(racer)).length === 1 && pair.every((r) => r.status === 200), [pair.map((r) => r.json.handled), logPosts().length]);
+  reset(); await clear(); answer = (m, p) => (m === 'POST' && p === `/channels/${LOG}/messages` ? { status: 500, json: {} } : null);
+  const nolog = await post('/mod/stray', sb()); answer = null;
+  ok('if the note cannot be posted the report is still counted (and the answer says the note failed)', nolog.status === 200 && nolog.json.handled === 'shadow' && nolog.json.note === 'failed' && (await ledger()).length === 1, nolog.json);
+
+  // a store that is slow or failing (reads of the count are made slow here, so two reports from one person really do overlap)
+  reset(); await clear(); await brakes();
+  const realGet = kv.get.bind(kv), realPut = kv.put.bind(kv), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  kv.get = async (k, ...a) => { const v = await realGet(k, ...a); if (String(k).startsWith('mod:bw:')) await sleep(400); return v; };
+  const overlap = user(), mA = sid(), mB = sid();
+  const pA = post('/mod/stray', sb({ message: mA, author: { id: overlap, username: 'one', roles: [] } }));
+  let pending = null; for (let i = 0; i < 200 && pending !== 'pending'; i++) { await sleep(5); pending = await realGet(`mod:bm:${mA}`); }   // (the first report is in the middle of being counted)
+  const pB = post('/mod/stray', sb({ message: mB, author: { id: overlap, username: 'one', roles: [] } })); const [rA, rB] = await Promise.all([pA, pB]); kv.get = realGet;
+  ok('while one report is being counted its message is marked pending, and a second report from the same person that overlaps it is not counted separately: one strike, one note', pending === 'pending' && rA.json.handled === 'shadow' && rB.json.handled === 'busy' && logPosts().length === 1 && (await ledger(overlap)).length === 1, [pending, rA.json, rB.json, logPosts().length]);
+  reset(); await clear(); const mErr = sid(), realErr = console.error; console.error = () => {};
+  kv.put = async (k, ...a) => { if (String(k).startsWith('mod:bw:shadow')) throw new Error('disk full'); return realPut(k, ...a); };
+  const boom = await post('/mod/stray', sb({ message: mErr })); kv.put = realPut; console.error = realErr;
+  const again = await post('/mod/stray', sb({ message: mErr }));
+  ok('if the count cannot be kept the answer is 502 (so the watcher tries again), nothing is noted, and the message is not remembered: the retry is counted', boom.status === 502 && logPosts().length === 1 && again.json.handled === 'shadow' && again.json.strike === 1, [boom.status, boom.json, again.json]);
+  await clear(); await brakes(); reset();
+
+  // the counters say what happened
+  const sst = (await getJson('/mod/stats')).json;
+  ok('the counters say the mode and how many reports were counted, struck, merged into a burst, from staff, too old and met together', sst.stray?.mode === 'shadow' && sst.stray.counts.hit >= 10 && sst.stray.counts.struck >= 8 && sst.stray.counts.same >= 2 && sst.stray.counts.staff >= 2 && sst.stray.counts.old >= 5 && sst.stray.counts.busy >= 0 && !('phish-link' in sst.stray.counts), sst.stray);
+  ok('and the rule counters are as before', sst.counts['phish-link'].flagged >= 0 && sst.autodelete === false);
+  await clear(MEMBER); await brakes(); delete env.BUGWARN_MODE; delete env.BUGWARN_PER_MIN;
+  ok('switched off again, the mode in the counters says off', (await getJson('/mod/stats')).json.stray.mode === 'off');
+}
+
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -4,7 +4,7 @@
 import { loadConfig } from './config.mjs';
 import { makeWatcher, startTallyLog } from './watcher.mjs';
 import { makeJudge } from './llm.mjs';
-import { FATAL, explainClose, plainMessage, readEdit } from './adapter.mjs';
+import { FATAL, explainClose, plainChannel, plainMessage, plainReaction, readAround, readEdit } from './adapter.mjs';
 
 const say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`);
 const { on, problems, config } = loadConfig(process.env);
@@ -23,22 +23,29 @@ if (!on) {
 if (problems.length) { for (const p of problems) say(`settings problem: ${p}`); say('not starting: fix the settings above'); process.exit(1); }
 const { Client, Events, GatewayIntentBits, Partials, Options } = await import('discord.js');   // only now: a switched-off or misconfigured service does not need it
 
-watcher = makeWatcher({ config, judge: config.agentSecret ? makeJudge({ config }) : null, log: say });
-say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s), ${config.statsMinutes > 0 ? `a stats line every ${config.statsMinutes} min` : 'no stats line'}`);
+// (what lies around a ✅: read from the channel through the live connection, a few REST calls; the watcher handles a failure or a slow answer itself)
+const around = async (channelId, messageId) => { const channel = await current?.channels.fetch(channelId); return channel?.isTextBased?.() ? readAround(channel, messageId) : null; };
+// (what a channel is, for a ✅ outside the bugs channel: from the connection's own cache, or one REST call for a thread; nothing known is nothing heard)
+const where = async (channelId) => { try { return plainChannel(await current?.channels.fetch(channelId)); } catch { return null; } };
+watcher = makeWatcher({ config, judge: config.agentSecret ? makeJudge({ config }) : null, log: say, around, where });
+say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s), ${config.strayChannels.size} chat channel(s) read for bug reports, ${config.statsMinutes > 0 ? `a stats line every ${config.statsMinutes} min` : 'no stats line'}`);
 // one line of counts every WATCH_STATS_MINUTES (no text, no names, no ids): how many messages it was handed, how many the rules read, how many were flagged, and whether the connection is up
 startTallyLog({ take: watcher.takeTally, say, minutes: config.statsMinutes, ready: () => !!current?.isReady?.() });
 
 let backoff = 5000;
 while (!stopping) {
   // (small caches: a big server must not grow this process without limit; a member that has gone from the cache is fetched again when an edit needs it)
-  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent], partials: [Partials.Message, Partials.Channel],
+  const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions], partials: [Partials.Message, Partials.Channel],
     makeCache: Options.cacheWithLimits({ MessageManager: 50, GuildMemberManager: 500, UserManager: 500, ThreadManager: 50, ReactionManager: 0, PresenceManager: 0 }) });
   current = client; config.botUserId = null;
   let closedWith = null, closed = () => {};
   const gone = new Promise((resolve) => { closed = resolve; });
   client.once(Events.ClientReady, (c) => { config.botUserId = c.user.id; backoff = 5000; say(`connected as ${c.user.tag}`); });
   // (a message that cannot even be read into the plain shape is not reported, and never takes the connection down with it; watcher.handle itself never throws)
-  client.on(Events.MessageCreate, (m) => { if (m.guildId) { try { watcher.handle(plainMessage(m, false)); } catch { /* not reported */ } } });
+  // (a new message is read for moderation first; one the rules flagged never goes on to the bugs flow, so a scam posted in the bugs channel is not thanked: watcher.message does both, in that order)
+  client.on(Events.MessageCreate, (m) => { if (m.guildId) { try { watcher.message(plainMessage(m, false)).catch(() => {}); } catch { /* not reported */ } } });
+  // a reaction: the raw packet, because it carries the member's roles (the bugs flow only hears a ✅ from the people who may ask for a change)
+  client.on('raw', (packet) => { try { const e = plainReaction(packet); if (e) watcher.approve(e); } catch { /* not heard */ } });
   client.on(Events.MessageUpdate, async (before, after) => {
     try { const plain = await readEdit(before, after); if (plain) watcher.handle(plain); } catch { /* an edit we cannot read is not reported */ }
   });

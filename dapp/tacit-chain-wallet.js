@@ -7,6 +7,8 @@ import { lockOp } from './tacit-chain-lock.js';
 export { assetField };
 const te = new TextEncoder();
 const OP_HOP = 1;
+// 200 notes a page: this many pages is four million notes, far past any chain this wallet reads
+const SCAN_PAGES_MAX = 20000;
 const OP_MIGRATE = 3;
 const OP_POOL = 4;
 
@@ -343,8 +345,10 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
   async function scan(k, leader, { from = 0, known = [], keep = true } = {}) {
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
-    let next = from;
+    let next = from, rounds = 0;
     for (;;) {
+      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
+      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
       const page = await leader.notes(next, 200);
       if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
@@ -359,6 +363,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         if (!mine.some((n) => n.index === next + i)) mine.push({ index: next + i, value: opened.value, s: opened.s, leaf: mineLeaf });
       });
       if (page.next >= page.total || page.leaves.length === 0) { next = page.total; break; }
+      if (!(page.next > next)) throw new Error('the leader\'s note pages do not move on');
       next = page.next;
     }
     const notes = [];

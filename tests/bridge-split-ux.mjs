@@ -50,6 +50,8 @@ _testSetScanHoldingsOverride(() => (globalThis.__held ? globalThis.__held() : ne
     if (!u.__split) {
       u.__split = true;
       u.noteTracking = async (ns) => new Map(ns.map((x) => [x.txid + ':' + x.vout, /^(pre|ready)$/.test(sessionStorage.getItem('__phase') || 'pre') ? 'tracked' : 'new']));
+      // the history read: unread (as when nothing answers), or, with __pool set, the first note's history goes through Bitcoin's shielded pool
+      u.lineage = async (ns) => { sessionStorage.setItem('__traced', String((Number(sessionStorage.getItem('__traced')) || 0) + ns.length)); return new Map(ns.map((x) => [x.txid + ':' + x.vout, sessionStorage.getItem('__pool') && x.vout === 0 ? { state: 'unprovable', through: 'shielded' } : { state: 'unread' }])); };
     }
     return u;
   };
@@ -197,6 +199,21 @@ try {
   await shot('#bridge-body', 'sheet-3-waiting-proof');
   const lab = await page.$$eval('#bridge-body label.brn', (xs) => xs.map((e) => ({ t: e.innerText.replace(/\s+/g, ' ').trim(), off: e.querySelector('input').disabled })));
   ok(lab.length === 2 && lab.every((l) => l.off && /From your split · Confirmed, waiting for Bitcoin’s proof on Ethereum/.test(l.t)), `sheet: each note says it is from the split and what it waits for, and cannot be picked (${JSON.stringify(lab)})`);
+
+  // ── a note whose history the bridge's proof cannot follow is told so at once, while it still waits for the proof, and the verdict is kept
+  await page.evaluate(() => sessionStorage.setItem('__pool', '1'));
+  await page.goto(BASE + '/', { waitUntil: 'commit' });
+  await tileBridge();
+  ok(await until('the bridge does not follow', '#hx-routes'), 'tile: a note with a history through the shielded pool says so without being picked, before the proof reaches it');
+  rs = await rows();
+  ok(rs.length === 2 && rs.filter((r) => /Its history includes a move through Bitcoin’s shielded pool, which the bridge does not follow\. Pick it to ask the fast bridge, or sell it for sats on Bitcoin\./.test(r.t)).length === 1
+    && rs.filter((r) => /waiting for Bitcoin’s proof on Ethereum/.test(r.t)).length === 1, `tile: that note says why, and the other still waits for the proof (${JSON.stringify(rs)})`);
+  await page.evaluate(() => { sessionStorage.removeItem('__pool'); sessionStorage.setItem('__traced', '0'); });
+  await page.goto(BASE + '/', { waitUntil: 'commit' });
+  await tileBridge();
+  ok(await until('the bridge does not follow', '#hx-routes'), 'tile: opened again, the verdict is there at once from what the browser kept');
+  ok(await page.evaluate(() => Number(sessionStorage.getItem('__traced'))) <= 1, 'tile: and the history of that note is not read again');
+  await page.evaluate(() => localStorage.removeItem('tacit-lite-bridge-deep-v1'));
 
   // ── the proof has reached them
   globalThis.__refl = 900200;

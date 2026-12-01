@@ -257,3 +257,33 @@ test('one connection is limited per day with a 429', async () => {
   assert.deepEqual(codes, [200, 200, 200, 429, 429]);
   assert.equal((await call(env, 'POST', '/zombi/support', signed(w), { ip: '203.0.113.10' })).status, 200, 'another connection is not limited');
 });
+
+// Counters under a burst (worker/src/kv-counter.js): the connection's own limit holds exactly when requests arrive together, and the day's places are taken by
+// signatures that verify, not by junk.
+test('a burst from one connection cannot all pass the limit: exactly the limit reaches validation, the rest get 429', async () => {
+  const env = { ...makeEnv(), ZOMBI_DAILY_LIMIT: '3' };
+  const codes = await Promise.all(Array.from({ length: 20 }, () => call(env, 'POST', '/zombi/support', { chain: 'eth' }, { ip: '203.0.113.50' }).then((r) => r.status)));
+  assert.equal(codes.filter((c) => c === 429).length, 17, JSON.stringify(codes));
+  assert.equal(codes.filter((c) => c === 400).length, 3, 'three get as far as being read, and refused as malformed');
+});
+
+test('the day\'s places are taken by signatures that verify: junk from many connections does not use them up', async () => {
+  const env = { ...makeEnv(), ZOMBI_GLOBAL_DAILY_LIMIT: '2' };
+  // fifty junk requests from fifty connections, each refused for what it is
+  const junk = await Promise.all(Array.from({ length: 50 }, (_, i) => call(env, 'POST', '/zombi/support', { chain: 'eth', address: '0x' + '11'.repeat(20), message: 'x', signature: '0x00' }, { ip: `203.0.113.${i + 1}` }).then((r) => r.status)));
+  assert.ok(junk.every((c) => c === 400), JSON.stringify([...new Set(junk)]));
+  // and the two places are still there for real signatures
+  const r = [];
+  for (const seed of ['p1', 'p2', 'p3']) r.push((await call(env, 'POST', '/zombi/support', signed(wallet(seed)), { ip: '198.51.100.201' })).status);
+  assert.deepEqual(r, [200, 200, 429], 'two verified signatures fit, the third is told the roll call is full');
+  const full = await call(env, 'POST', '/zombi/support', signed(wallet('p4')), { ip: '198.51.100.202' });
+  assert.match(full.body.error, /roll call is full/);
+});
+
+test('verified signatures arriving together take no more places than the day has', async () => {
+  const env = { ...makeEnv(), ZOMBI_GLOBAL_DAILY_LIMIT: '4', ZOMBI_DAILY_LIMIT: '100' };
+  const codes = await Promise.all(Array.from({ length: 12 }, (_, i) => call(env, 'POST', '/zombi/support', signed(wallet('b' + i)), { ip: `192.0.2.${i + 1}` }).then((r) => r.status)));
+  assert.equal(codes.filter((c) => c === 200).length, 4, JSON.stringify(codes));
+  const list = await call(env, 'GET', '/zombi/supporters', undefined);
+  assert.equal(list.body.count, 4, 'and the list has four, with a count that agrees');
+});

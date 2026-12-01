@@ -93,7 +93,7 @@ export function makeElectrum(url, { timeoutMs = 30_000 } = {}) {
 }
 
 // ── esplora shapes from bitcoind's JSON ──────────────────────────────────────────────────────────────────────────────────────────────────
-const TYPES = { pubkeyhash: 'p2pkh', scripthash: 'p2sh', witness_v0_keyhash: 'v0_p2wpkh', witness_v0_scripthash: 'v0_p2wsh', witness_v1_taproot: 'v1_p2tr', nulldata: 'op_return', pubkey: 'p2pk' };
+const TYPES = { pubkeyhash: 'p2pkh', scripthash: 'p2sh', witness_v0_keyhash: 'v0_p2wpkh', witness_v0_scripthash: 'v0_p2wsh', witness_v1_taproot: 'v1_p2tr', nulldata: 'op_return', pubkey: 'p2pk', multisig: 'multisig', anchor: 'anchor' };
 const spk = (s) => {
   const o = { scriptpubkey: s.hex, scriptpubkey_type: s.hex === '' ? 'empty' : TYPES[s.type] || 'unknown' };
   if (s.address) o.scriptpubkey_address = s.address;
@@ -122,7 +122,7 @@ const notHere = (why) => new Answer(501, { error: `not provided by this node: ${
 export function costOf(path) {
   if (/^\/(address|scripthash)\/[^/]+$/.test(path)) return 10;
   if (/^\/(address|scripthash)\/[^/]+\/txs/.test(path)) return 5;
-  if (/\/outspends$|^\/mempool\/txids$|^\/blocks/.test(path)) return 5;
+  if (/\/outspends$|^\/mempool\/txids$|^\/blocks|^\/block\/[0-9a-f]{64}\/txs/.test(path)) return 5;
   if (/\/utxo$|\/raw$|^\/fee-estimates$|^\/v1\/fees|^\/mempool$/.test(path)) return 3;
   return 1;
 }
@@ -169,6 +169,26 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
       }
     }
     return out;
+  };
+
+  // A block being walked, as esplora's transactions: one getblock with prevouts (verbosity 3), converted once and kept a few minutes, so
+  // the 25-transaction pages of one block are slices of one read, not 340 reads of the node. One block is built at a time (a large block
+  // is tens of MB of JSON), and a block hash never changes its transactions.
+  const walked = new Map();
+  let building = Promise.resolve();
+  const blockTxs = (hash) => {
+    const hit = walked.get(hash);
+    if (hit && nowMs() - hit.at < 300_000) return hit.p;
+    const p = building.catch(() => {}).then(async () => {
+      const b = await tryRpc('getblock', [hash, 3]);
+      const status = { confirmed: true, block_height: b.height, block_hash: hash, block_time: b.time };
+      return b.tx.map((v) => esploraTx(v, status));
+    });
+    building = p;
+    walked.set(hash, { at: nowMs(), p });
+    p.catch(() => walked.delete(hash));
+    while (walked.size > 3) walked.delete(walked.keys().next().value);
+    return p;
   };
 
   const scriptOf = (kind, id) => {
@@ -268,6 +288,14 @@ export function makeBtcIndex({ rpc, rpcBatch, electrum, historyMax = 300, spende
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/status$/))) { const h = await tryRpc('getblockheader', [m[1], true]); return json({ in_best_chain: h.confirmations >= 0, height: h.height, next_best: h.nextblockhash ?? null }); }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/raw$/))) return { status: 200, type: 'application/octet-stream', body: Buffer.from(await tryRpc('getblock', [m[1], 0]), 'hex') };
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txids$/))) return json((await tryRpc('getblock', [m[1], 1])).tx);
+    // esplora's block page: 25 full transactions from a multiple of 25 (what an indexer walks a block with), sliced from one cached block read
+    if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txs(?:\/(\d+))?$/))) {
+      const start = m[2] === undefined ? 0 : Number(m[2]);
+      if (start % 25) throw new Answer(400, 'start index must be a multiple of 25');
+      const txs = await blockTxs(m[1]);
+      if (start >= txs.length) throw notFound('Block not found');
+      return json(txs.slice(start, start + 25));
+    }
     if ((m = path.match(/^\/block\/([0-9a-f]{64})\/txid\/(\d+)$/))) { const t = (await tryRpc('getblock', [m[1], 1])).tx[Number(m[2])]; if (!t) throw notFound('Transaction index out of range'); return text(t); }
     if ((m = path.match(/^\/blocks(?:\/(\d+))?$/))) {
       const top = m[1] !== undefined ? Math.min(Number(m[1]), await rpc('getblockcount')) : await rpc('getblockcount');

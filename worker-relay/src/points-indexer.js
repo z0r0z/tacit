@@ -6,6 +6,7 @@
 // only for now — this serves a leaderboard/lookup API; it does not mint or gate anything on-chain.
 
 import { createServer } from 'node:http';
+import { rateLimiter } from './lib/rate-limit.js';
 import { readFileSync } from 'node:fs';
 import { createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -1740,6 +1741,7 @@ async function setupHolding(store) {
   return h;
 }
 function startHttp(store, evmState) {
+  const readOk = rateLimiter(Number(process.env.POINTS_RATE_GET) || 240);
   const counted = countedFor(store);
   // A day's rows are read from the database for each of these routes; every reader only reads them, so they are kept for a few seconds and shared.
   const memo = makeTtlMemo({ ttlMs: CFG.pointsReadCacheMs, max: 40 });
@@ -1779,6 +1781,9 @@ function startHttp(store, evmState) {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'content-type');
       res.statusCode = 204; res.end(); return;
+    }
+    if (req.method === 'GET' && url.pathname !== '/health' && !readOk(clientKey(req))) {
+      res.statusCode = 429; res.setHeader('Retry-After', '30'); res.end(JSON.stringify({ error: 'rate limited' })); return;
     }
     try {
       if (url.pathname === '/holding') {
@@ -2065,10 +2070,12 @@ function startHttp(store, evmState) {
     } catch (err) {
       res.statusCode = err?.status === 400 || err?.status === 413 ? err.status : 500;      // a request body that is too large or not JSON
       if (res.statusCode === 413) res.setHeader('Connection', 'close');
-      res.end(JSON.stringify({ error: String(err?.message || err) }));
+      if (res.statusCode === 500) log('http handler failed:', err?.message || err);
+      res.end(JSON.stringify({ error: res.statusCode === 500 ? 'internal error' : String(err?.message || err) }));
     }
   };
   const server = createServer(withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs }));
+  server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000; server.maxConnections = 1000;
   server.listen(CFG.pointsHttpPort, () => log(`http listening on :${CFG.pointsHttpPort}`));
 }
 

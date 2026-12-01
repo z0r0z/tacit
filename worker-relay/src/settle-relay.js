@@ -21,7 +21,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CFG, ADDR, OP_GAS, DEFAULT_OP_GAS, OP_PROVE } from './lib/config.js';
-import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
+import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, shopOrders, shopClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
 import { makeBatchWindow } from './lib/batch-window.js';
 import { memoSafeOrder } from './lib/memo-order.js';
 import { makeJobPicker } from './lib/job-picker.js';
@@ -30,6 +30,7 @@ import { makeSerial } from './lib/serial.js';
 import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
+import { makeShopSolver, SHOP_ABI, fillCall, refundCall } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
@@ -623,16 +624,16 @@ async function skipConsumed(job) {
 // A relayed wrap whose deposit the pool has not recorded can only revert. The dapp sends the job once the deposit
 // has a receipt, so a node a block behind is the usual cause: look again for a few blocks before failing it, and
 // fail it without proving.
-async function skipUnlanded(job) {
+export async function skipUnlanded(job, { client = publicClient, wait = sleep, ack = confidentialAck } = {}) {
   for (let i = 0; ; i++) {
-    const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
+    const missing = await unlandedDeposits(job, { client, pool: POOL });
     if (!missing.length) return false;
-    if (i >= 3) {
+    if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken; send it again once the deposit transaction confirms' });
+      await ack({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
-    await sleep(8);
+    await wait(8);
   }
 }
 
@@ -1085,6 +1086,35 @@ async function gasCycle() {
   return worked;
 }
 
+// TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
+// shop's service to its buyers. Off until SHOP_ADDR is set.
+let shopReadAt = 0;
+const shopSolver = CFG.shopAddr ? makeShopSolver({
+  listOrders: () => shopOrders(),
+  simulateFill: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...fillCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  simulateRefund: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...refundCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  gasPrice: () => publicClient.getGasPrice(),
+  send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
+  clear: (x) => shopClear(x),
+  maxGasWei: CFG.shopMaxGasWei,
+  log,
+}) : null;
+async function shopCycle() {
+  if (!shopSolver || Date.now() - shopReadAt < CFG.shopPollSecs * 1000) return false;
+  shopReadAt = Date.now();
+  const worked = await shopSolver.pass();
+  if (worked) shopReadAt = 0;
+  return worked;
+}
+
 async function openCycle() {
   if (!CFG.openBoard || Date.now() - openReadAt < CFG.openBoardPollSecs * 1000) return false;
   openReadAt = Date.now();
@@ -1164,6 +1194,15 @@ async function freeProveAllowed(type) {
 const pickJob = makeJobPicker({ confidentialJob, proveTurnEvery: CFG.proveTurnEvery, proveTurnSecs: CFG.proveTurnSecs, proveHoldSecs: CFG.proveHoldSecs });
 let pinnedNotedAt = 0;
 
+// The open-board sender loop's pass: the board is read at its poll, a job found is sent (openCycle takes the wallet's turn for the send), and an empty look waits out the poll.
+async function openSenderStep() {
+  try {
+    if (!(await fundsShort()) && await openCycle()) return;
+  } catch (e) {
+    log('open-board sender error (continuing):', e.message);
+  }
+  await sleep(Math.max(1, CFG.openBoardPollSecs));
+}
 async function cycle() {
   const short = await fundsShort();
   const paused = await pause.check();
@@ -1443,15 +1482,21 @@ async function main() {
   // and the top-up runs inside the wallet's turn so it never shares a nonce with another loop's settle.
   const count = Math.max(1, Math.min(4, Math.floor(CFG.settleConcurrency) || 1));
   if (count > 1) log(`running ${count} settle loops side by side; settles take turns on the wallet`);
+  // One more loop that only SENDS proofs from the open board and never proves: the loops above each sit in a prove for 25-43 s, and a holder's posted proof waited behind them
+  // (2026-12-01: 17 s on the board while all three were proving), then a send. Its sends take the wallet's turn like every other; the board's claim keeps two loops from sending one job.
+  const sender = CFG.openBoard && CFG.openSenderLoop;
+  if (sender) log('running a loop that only sends from the open board (OPEN_SENDER_LOOP=0 turns it off)');
   await runLoops({
-    count,
+    count: count + (sender ? 1 : 0),
     stopping: () => stopping,
     stopped: async () => { log('stopped cleanly'); process.exit(0); },
     step: async (i) => {
+      if (sender && i === count) return openSenderStep();
       try {
         let worked = await cycle();
         if (i > 0) { if (!worked) await idleWait(); return; }
         if (!worked) worked = await gasCycle();
+        if (!worked) worked = await shopCycle();
         // An empty queue is the common case, not an error — but it must still beat, or /prover-health
         // goes stale (and "down") after 10 quiet minutes on a perfectly healthy relay. heartbeat() itself
         // only fires on real activity (proving/settled/error), so idle time needs its own signal. While the relay is short or

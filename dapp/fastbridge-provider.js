@@ -15,7 +15,7 @@ const te = new TextEncoder();
 // A quote whose id carries its own terms: a version, when it was made and until when it stands, the fee of the take, the two amounts and a nonce, then a MAC over
 // those and this side's fixed terms under a key of its seed. Such a quote is stored only once it holds something (a hold, a lock seen for it), and is read back
 // from its id until then; a quote id of 32 hex digits is one stored when it was given (as every quote was before), and is read from the store.
-export const SEALED_QUOTE = /^01[0-9a-f]{120}$/;
+export const SEALED_QUOTE = /^0[12][0-9a-f]{120}$/;      // version 02 is a quote priced for a history the bridge's proof cannot follow (lineage)
 const LEGACY_QUOTE = /^[0-9a-f]{32}$/;
 export const isQuoteId = (v) => LEGACY_QUOTE.test(String(v)) || SEALED_QUOTE.test(String(v));
 const WIDTHS = [8, 8, 8, 16, 32];                                     // created, validUntil, takeSats, btcValue, evmAmount (hex digits)
@@ -24,6 +24,7 @@ const WIDTHS = [8, 8, 8, 16, 32];                                     // created
 export function makeQuoter({ store, now, params, macKey = null }) {
   const p = params;
   const min = BigInt(p.minAmount), max = BigInt(p.maxAmount), bps = BigInt(p.feeBps ?? 0);
+  const lineageBps = Number.isInteger(p.lineageBps) && p.lineageBps > 0 && p.lineageBps <= 10000 ? BigInt(p.lineageBps) : 0n;
   // `rate` is { num, den } (what the provider's side pays for one unit of what it takes), or a function that gives that now (dapp/fastbridge-rate.js feed.rate):
   // a price that moves with the market. A function that has none (its sources are down or disagree) means no quote, and the page is told to ask again.
   // the flat part of the fee: a number, or a function that gives it now (a provider whose flat part follows its own costs); read per quote, so a quote given keeps what it was priced at
@@ -34,11 +35,12 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     return { num: BigInt(r?.num ?? 1), den: BigInt(r?.den ?? 1) };
   };
 
-  function price(amount) {
+  function price(amount, { lineage = false } = {}) {
     const a = BigInt(amount);
+    if (lineage && !lineageBps) throw Object.assign(new Error('this provider does not take TAC with a history the bridge does not follow'), { status: 400 });
     if (a < min || a > max) throw Object.assign(new Error(`the amount must be between ${min} and ${max}`), { status: 400 });
     const { num, den } = rateNow();
-    const fee = (a * bps) / 10000n + flatNow();
+    const fee = (a * bps) / 10000n + flatNow() + (lineage ? (a * lineageBps) / 10000n : 0n);
     const out = ((a - fee) * num) / den;
     if (a <= fee || out <= 0n) throw Object.assign(new Error('the amount does not cover the fee'), { status: 400 });
     return { btcValue: a, evmAmount: out, fee };
@@ -47,9 +49,10 @@ export function makeQuoter({ store, now, params, macKey = null }) {
   const inLock = (takeSats) => p.takeInLock === true && Number(takeSats) > 0;
   const macOf = (body) => bytesToHex(hmac(sha256, macKey, te.encode(['tacit-fastbridge-quote-v1', body, p.claimPub, p.btcAsset, p.evmAsset, p.csvBlocks, p.evmWindowSecs].join('|')))).slice(0, 32);
   const sealedId = (q) => {
+    const ver = q.lineage ? '02' : '01';
     const parts = [q.created, q.validUntil, q.takeSats, q.btcValue, q.evmAmount].map((v, i) => BigInt(v).toString(16).padStart(WIDTHS[i], '0'));
     if (parts.some((h, i) => h.length !== WIDTHS[i])) return null;
-    const body = '01' + parts.join('') + randomHex(8);
+    const body = ver + parts.join('') + randomHex(8);
     return body + macOf(body);
   };
   // the quote a sealed id stands for, with this side's fixed terms as they are now; null for an id this key did not seal
@@ -67,11 +70,12 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     };
     if (inLock(q.takeSats)) q.takeInLock = true;
     q.legVouts = 1;      // (as the quote given says)
+    if (id.startsWith('02')) q.lineage = true;
     return q;
   }
 
-  async function quote(amount) {
-    const { btcValue, evmAmount } = price(amount);
+  async function quote(amount, { lineage = false } = {}) {
+    const { btcValue, evmAmount } = price(amount, { lineage });
     const q = {
       id: randomHex(16), btcAsset: p.btcAsset, btcValue: String(btcValue), evmAsset: p.evmAsset, evmAmount: String(evmAmount),
       claimPub: p.claimPub, csvBlocks: p.csvBlocks, evmWindowSecs: p.evmWindowSecs, minConfs: p.minConfsFor(btcValue),
@@ -79,6 +83,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     };
     // a provider that takes the fee of its take from a second output of the lock's own script says so; a page that does not know the word locks as it always did
     if (inLock(q.takeSats)) q.takeInLock = true;
+    if (lineage) q.lineage = true;      // the price is for a history the bridge's proof cannot follow: the lock is let through the screen (fastbridge-el.js)
     // this side answers a lock at any output of a transaction that holds several (the swap id names the output: adaptor-xswap.js legSwapId), and weighs its confirmations by
     // the total the transaction locks (fastbridge-el.js confValue): a page splits a swap across providers only among those that say so
     q.legVouts = 1;
@@ -102,7 +107,7 @@ export function makeQuoter({ store, now, params, macKey = null }) {
     const q = unseal(id);
     return q ? (await store.get(id)) || q : null;
   };
-  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id) };
+  return { price, quote, get, maxAmountFor, flat: flatNow, sealed: (id) => !!unseal(id), lineageBps: Number(lineageBps) };
 }
 
 const TERMINAL = new Set(['done', 'refunded', 'rejected', 'aborted', 'lost']);
@@ -118,7 +123,7 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   const quoter = makeQuoter({ store: quoteStore, now, macKey: hmac(sha256, seedBytes, te.encode('tacit-fastbridge-quote-mac-v1')), params: { ...config.quote, claimPub: config.claimPub, csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minConfsFor: config.policy.minConfsFor, takeSats } });
   // `perClient`: the reservations with no lock named yet that one client address holds at once (`perBoard` for the requests that come through a board,
   // which name no address); a new one past that lets go of the client's oldest, so a user who asks again is answered and one address holds a few at most
-  const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, ...(config.reserve || {}) };
+  const hold = { reserveSecs: 300, extendSecs: 7200, maxUnbackedShare: 0.5, perClient: 2, perBoard: 4, perClientLocks: 4, unseenSecs: 600, holdReads: 12, ...(config.reserve || {}) };
   let holdSeq = 0;
   const refreshSecs = config.inventory?.refreshSecs ?? 60;
   const reservations = new Map();
@@ -230,8 +235,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
     const i = await readInventory();
     if (i.held == null) return true;
     let unbacked = 0n;
-    // (a hold for a lock of sats that has not confirmed is not yet backed by it: such a lock can still be replaced by a payment elsewhere)
-    for (const r of reservations.values()) if ((!r.txid || (sats && !lockTimes.has(r.txid))) && r.until > now()) unbacked += r.amount;
+    // (a hold for a lock that has not confirmed is not yet backed by it, of sats or of a note: such a lock can still be replaced by a payment elsewhere)
+    for (const r of reservations.values()) if ((!r.txid || !lockTimes.has(r.txid)) && r.until > now()) unbacked += r.amount;
     return unbacked === 0n || unbacked + payout <= (i.held * BigInt(Math.round(hold.maxUnbackedShare * 100))) / 100n;
   }
   async function availableAmount() {
@@ -271,20 +276,34 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
   }
 
   const lockTimes = new Map();
+  // a client address holds only so many payouts for locks that have not confirmed (the board's requests share one address, and are bounded as they were)
+  const tooManyLocks = 'this address holds as many unconfirmed locks as it may just now';
+  const overLocks = (who) => !!who && who.startsWith('ip:') && hold.perClientLocks > 0 && [...reservations.values()].filter((o) => o.who === who && o.txid && o.until > now() && !lockTimes.has(o.txid)).length >= hold.perClientLocks;
   async function dropDeadHolds() {
     const maxAge = config.policy.holdAgeSecs ?? config.policy.maxOfferAgeSecs ?? 3600;
-    const gone = [];
-    for (const [id, r] of reservations) {
-      if (!r.txid || !btc.status || !btc.blockTime) continue;
+    const gone = [], vanished = [];
+    // the holds with a transaction, the one looked at least recently first, and no more than `holdReads` of them looked at each time (each is a read from the explorers)
+    const named = [...reservations].filter(([, r]) => r.txid && btc.status && btc.blockTime).sort((a, b) => (a[1].checkedAt || 0) - (b[1].checkedAt || 0));
+    let reads = 0;
+    for (const [id, r] of named) {
       let at = lockTimes.get(r.txid);
       if (at == null) {
-        try { const st = await btc.status(r.txid); if (st.confirmations > 0) { at = await btc.blockTime(st.height); lockTimes.set(r.txid, at); } } catch { continue; }
+        if (reads >= hold.holdReads) continue;
+        reads++; r.checkedAt = now();
+        try {
+          const st = await btc.status(r.txid);
+          if (st.confirmations > 0) { at = await btc.blockTime(st.height); lockTimes.set(r.txid, at); }
+          // a transaction no explorer shows ten minutes after it was named is not a lock that will confirm (it was replaced or never was): its hold is let go,
+          // and an offer for a lock that does arrive is held for at that moment
+          else if (now() - (r.extendedAt ?? r.until - hold.extendSecs) > hold.unseenSecs && btc.fetchTx && !(await btc.fetchTx(r.txid).catch(() => 'unread'))) { vanished.push(id); continue; }
+        } catch { continue; }
       }
       if (at != null && now() - at > maxAge) gone.push(id);
     }
-    for (const id of gone) { reservations.delete(id); await keep(id); }
+    for (const id of [...gone, ...vanished]) { reservations.delete(id); await keep(id); }
     if (gone.length) { stale(); log({ level: 'info', msg: 'holds for locks too old to answer were let go', count: gone.length }); }
-    return gone.length;
+    if (vanished.length) { stale(); log({ level: 'info', msg: 'holds for locks no explorer shows were let go', count: vanished.length }); }
+    return gone.length + vanished.length;
   }
   const held = async () => (await promised()).sum;
   const free = async () => { const i = await readInventory(), p = await promised(); return i.held == null ? null : i.held > p.sum ? i.held - p.sum : 0n; };
@@ -451,11 +470,12 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
       if (method === 'GET' && path === '/health') return reply({ ok: health.ok, lastTick: health.lastTick, error: health.lastError }, health.ok ? 200 : 503);
       if (method === 'GET' && path === '/info') {
         const q = config.quote, a = await availableAmount();
-        return reply({ v: 1, claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
+        return reply({ v: 1, ...(quoter.lineageBps ? { lineageBps: quoter.lineageBps } : {}), claimPub: config.claimPub, btcAsset: q.btcAsset, evmAsset: q.evmAsset, minAmount: String(q.minAmount), maxAmount: String(q.maxAmount), available: a == null ? null : String(a), feeBps: q.feeBps, flatFee: String(quoter.flat()), csvBlocks: config.csvBlocks, evmWindowSecs: config.policy.evmWindowSecs, minClaimSecs: config.policy.minClaimSecs, reserveSecs: hold.reserveSecs, anyTac: config.anyTac !== false });
       }
       if (method === 'POST' && path === '/quote') {
         if (!body || !amountOk(body.amount)) return reply({ error: 'amount must be a whole number' }, 400);
-        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount).evmAmount); const made = await quoter.quote(body.amount); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
+        const lineage = body.lineage === true;
+        return reply(await exclusive(async () => { await capacity(quoter.price(body.amount, { lineage }).evmAmount); const made = await quoter.quote(body.amount, { lineage }); if (quotesHeld !== null && !quoter.sealed(made.id)) quotesHeld++; return made; }));
       }
       if (method === 'POST' && path === '/reserve') {
         if (!body || !isId(body.quoteId)) return reply({ error: 'quoteId is required' }, 400);
@@ -528,8 +548,8 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           }
           // a hold of up to two hours is for a lock, so the transaction must pay the quoted amount to the lock of this quote: the Taproot output its terms make
           // (`lock`: the adaptor point and the refund key, with this side's claim key and the quote's timelock); any other output would hold the payout for nothing.
-          // A lock that stands for a hold that is gone is checked so for a note too (its value is the note's, so only its script)
-          if (sats || !r) {
+          // The same for a note (its value is the note's, so only its script), with a hold or without one: a hold of up to two hours is for a lock of this quote.
+          {
             let spk = null;
             try { spk = lockSpkOf(body.lock, q); } catch { spk = null; }
             if (!spk) return no('that transaction does not pay the quoted amount to a Taproot lock: the extension names no lock');
@@ -540,15 +560,18 @@ export function makeLpService({ seed, btc, evm, swaps, quoteStore, config, now =
           if (!r) {
             // the lock is seen in time whatever comes of the hold (a late offer is weighed by this), and holds the payout as a reservation would while there is room
             await keep(body.quoteId, { seenTxid: body.txid, seenAt: q.seenTxid === body.txid ? q.seenAt : now() });
+            const whoLock = client ? `ip:${client}` : 'lock';
+            if (overLocks(whoLock)) return no(tooManyLocks, true);
             try { await capacity(BigInt(q.evmAmount)); if (!(await unbackedFits(BigInt(q.evmAmount)))) throw cannotTake(); } catch (e) { if (e.status) return no(e.message, !!e.retry); throw e; }
             const until = now() + hold.extendSecs;
-            reservations.set(body.quoteId, { amount: BigInt(q.evmAmount), until, txid: body.txid, who: 'lock', seq: ++holdSeq });
+            reservations.set(body.quoteId, { amount: BigInt(q.evmAmount), until, txid: body.txid, who: whoLock, seq: ++holdSeq, extendedAt: now() });
             stale();
             await keep(body.quoteId, { seenTxid: body.txid, seenAt: q.seenTxid === body.txid ? q.seenAt : now() });
             takeEarly(body, q);
             return reply({ ok: true, until });
           }
-          r.txid = body.txid; r.until = Math.max(r.until, now() + hold.extendSecs);
+          if (overLocks(r.who)) return no(tooManyLocks, true);
+          r.txid = body.txid; r.extendedAt = now(); r.until = Math.max(r.until, now() + hold.extendSecs);
           // when the lock was first seen: a late offer for it is weighed by this (quotes.get)
           await keep(body.quoteId, { seenTxid: body.txid, seenAt: now() });
           takeEarly(body, q);
