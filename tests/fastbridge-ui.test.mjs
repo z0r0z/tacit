@@ -582,6 +582,7 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   assert.equal(m.$('fx-go').disabled, true);
   assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
   assert.equal(m.$('fx-sell').querySelector('a').getAttribute('href'), '/trade/tac/?lane=btc');
+  assert.match(m.$('fx-via-in').textContent, /Sell 5,000 TAC for sats.*Swap the sats to ETH.*Buy TAC on Ethereum/, 'and the way round, by sats, is said in order'); assert.equal(m.$('fx-via-in').querySelectorAll('a').length, 3);
   // a history that could not be read is said, and the quote stays: the press looks again
   mode = 'unread'; typeIn(m, '101'); await until(() => release, 'the second check'); release(); release = null;
   await until(() => /Could not read this TAC’s history/.test(m.$('fx-st').textContent), 'the read said');
