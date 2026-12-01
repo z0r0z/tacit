@@ -2076,6 +2076,7 @@ async function chainRecvLook(mine, c, { notes = false, pending = null } = {}) {
     if (!r.changed) return;
     recvSave(globalThis.localStorage, CHR.pub, st);
     for (const e of r.added) actPut(`chainrecv:${CHR.pub.slice(0, 8)}:${e.k}`, { kind: 'chain', recv: 1, label: `Received ${fmt(BigInt(e.units), 8, 4)} TAC on the Tacit chain`, status: 'settled', height: e.h ?? undefined });
+    for (const e of r.landed) if (actGet(`chainrecv:${CHR.pub.slice(0, 8)}:${e.k}`)) actPut(`chainrecv:${CHR.pub.slice(0, 8)}:${e.k}`, { height: e.h });     // (its row said 'still landing' until the block was known)
     document.dispatchEvent(new Event('tacit-chain-received'));
   } catch { }
 }

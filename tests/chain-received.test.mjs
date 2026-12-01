@@ -55,6 +55,7 @@ const key = (n) => '0x' + (BigInt(n) << 192n).toString(16).padStart(64, '0');   
   r = recvSee(st, { pending: [{ key: key(3), units: U(150) }], at: 2500 });
   ok(r.added.length === 0 && st.list.length === 1, 'asked again, it is not listed twice');
   r = recvSee(st, { notes: [{ key: key(1), units: U(5) }, { key: key(2), units: U(7) }, { key: key(3), units: U(150.0004) }], height: 1917, at: 3000 });
+  ok(r.landed.length === 1 && r.landed[0].h === 1917, 'and says which payments just got their block, for Activity’s row');
   ok(r.added.length === 0 && st.list[0].h === 1917 && st.list[0].at === 2000 && st.list[0].units === String(U(150)), 'once it lands the block is set; the time and amount stay as first seen');
   // a payment made while the page was closed
   r = recvSee(st, { notes: [{ key: key(1), units: U(5) }, { key: key(4), units: U(10) }], height: 1930, at: 4000 });
@@ -93,6 +94,7 @@ const key = (n) => '0x' + (BigInt(n) << 192n).toString(16).padStart(64, '0');   
   ok(/function chainRecvState\(\)/.test(src) && /CHR\.pub !== S\.key\.pubHex/.test(src), 'the page keeps a list for the open key and switches it with the key');
   const look = cut('async function chainRecvLook(', 'setInterval(() => { if (!document.hidden && S.key && chainOn()) chainScan(');
   ok(/own: \(k\) => !!c\.ownLeaf\?\.\(k\)/.test(look) && /notes: true|notes \? c\.noteList\(\)/.test(look), 'it asks the client which notes are its own, and reads the held notes only after a scan');
+  ok(/for \(const e of r\.landed\) if \(actGet\(/.test(look) && /\{ height: e\.h \}\);/.test(look), 'a payment’s Activity row, if it is still listed, gets its block when it lands');
   ok(/actPut\(`chainrecv:/.test(look) && /status: 'settled'/.test(look) && /CH !== mine \|\| CHR\.st !== st/.test(look), 'each payment shows once in Activity, and a look for another key is dropped');
   ok(/chainRecvLook\(mine, c, \{ notes: true, pending: c\.incomingLast\?\.\(\) \}\)/.test(src), 'a scan that went through feeds it');
   ok(/chainRecvLook\(mine, c, \{ pending: l \}\)/.test(src), 'so does the five-second look for payments on the way');

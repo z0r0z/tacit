@@ -29,9 +29,9 @@ export function recvSave(store, pub, st) {
 
 /// What a look at the chain found. `notes`: the notes the account holds after a scan that went through, [{ key, units }] (null when none was read); `pending`: the payments the leader holds for it, same shape.
 /// `own(key)` says a note is the account's own work. `height`: the chain's height, or null. `at`: now (ms). Changes `st`; returns the payments newly
-/// listed ([{ k, units, at, h }]) and whether anything changed (to save).
+/// listed ([{ k, units, at, h }]) those listed before whose block is now known (`landed`), and whether anything changed (to save).
 export function recvSee(st, { notes = null, pending = [], own = () => false, height = null, at = Date.now() } = {}) {
-  const known = new Set(st.known), have = new Map(st.list.map((e) => [e.k, e])), added = [];
+  const known = new Set(st.known), have = new Map(st.list.map((e) => [e.k, e])), added = [], landed = [];
   let changed = false;
   const h = Number.isSafeInteger(height) && height >= 0 ? height : null;
   const learn = (k) => { if (known.has(k)) return false; known.add(k); st.known.push(k); changed = true; return true; };
@@ -47,7 +47,7 @@ export function recvSee(st, { notes = null, pending = [], own = () => false, hei
   const first = !st.base && !!notes;
   for (const n of notes || []) {
     const k = short(n.key), e = have.get(k);
-    if (e) { if (e.h == null && h != null) { e.h = h; changed = true; } learn(k); continue; }
+    if (e) { if (e.h == null && h != null) { e.h = h; landed.push(e); changed = true; } learn(k); continue; }
     const fresh = learn(k);
     if (!fresh || first || own(n.key) || !(BigInt(n.units) > 0n)) continue;
     const x = { k, units: String(n.units), at, h };
@@ -56,7 +56,7 @@ export function recvSee(st, { notes = null, pending = [], own = () => false, hei
   if (first) { st.base = true; changed = true; }
   if (st.list.length > RECV_MAX) st.list.splice(0, st.list.length - RECV_MAX);
   if (st.known.length > RECV_KNOWN_MAX) st.known.splice(0, st.known.length - RECV_KNOWN_MAX);
-  return { added, changed };
+  return { added, landed, changed };
 }
 
 /// The list newest first, ready to show: [{ k, units (bigint), at, h }].
