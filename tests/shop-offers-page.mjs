@@ -71,19 +71,28 @@ try {
   ok(/(Zombi|Zorgified) #/.test(await tile.innerText()), 'on a Project Zombi card (a Zorgified one is also in that collection)');
 
   await page.click('[data-kind="zombi"]');
-  await page.waitForTimeout(500);
-  const floor = (await page.locator('.floorline').innerText().catch(() => '')).replace(/\s+/g, ' ');
-  ok(/Best offer for any Project Zombi card/.test(floor) && /\b9\b/.test(floor), `the shelf says the best offer for any Zombi once it is chosen (${floor})`);
+  await page.waitForSelector('.offershelf .ofcard', { timeout: 15000 });
+  const shelf = (await page.locator('.offershelf').innerText()).replace(/\s+/g, ' ');
+  ok(/for any Project Zombi card/.test(shelf) && /\b9 TAC\b/.test(shelf), `the shelf shows the best offer for any Zombi as a card once the collection is chosen (${shelf.slice(0, 110)})`);
+  ok(/from 0x1111…1111/.test(shelf), 'and who is bidding');
+  ok(/Sell a Project Zombi card to this offer/.test(shelf), 'and how a holder takes it: a button to sell a card to it');
+  ok(/Make an offer for any Project Zombi card/.test(shelf), 'beside the button to make an offer of one\'s own');
+  const order = await page.evaluate(() => { const q = (s) => document.querySelector(s)?.getBoundingClientRect().top ?? -1; return [q('.kcs'), q('.offershelf'), q('#cards ul.cards')]; });
+  ok(order[0] < order[1] && order[1] < order[2], `the collection buttons come first, then the offer, then the cards (${order.map(Math.round).join(' < ')})`);
+  if (process.env.SHOTS) await page.locator('.offershelf').screenshot({ path: `${process.env.SHOTS}/offers-shelf.png` });
   await page.click('[data-kind="all"]');
-  ok(await page.locator('.floorline').count() === 0, 'and says nothing of it for all collections together');
+  ok(await page.locator('.offershelf').count() === 0, 'and says nothing of it for all collections together');
 
   await tile.locator('[data-view]').first().click();
-  await page.waitForSelector('.cm-offers li', { timeout: 15000 });
-  const rows = (await page.locator('.cm-offers li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+  await page.waitForSelector('.cm-offers .ofcard', { timeout: 15000 });
+  const rows = (await page.locator('.cm-offers .ofcard').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
   ok(rows.length === 3, `the card's page lists its 3 offers (${rows.length})`);
-  ok(/for any card of the collection/.test(rows[0]) && /\b9\b/.test(rows[0]), `the best TAC offer first: ${rows[0]}`);
-  ok(/for this card, climbing to 12 TAC/.test(rows[1]), `then the one that names this card and climbs: ${rows[1]}`);
-  ok(/ETH/.test(rows[2]) && /0\.005/.test(rows[2]), `ETH offers after TAC ones: ${rows[2]}`);
+  ok(/for any Project Zombi card/.test(rows[0]) && /\b9 TAC\b/.test(rows[0]), `the best TAC offer first: ${rows[0].slice(0, 90)}`);
+  ok(/Rising offer/.test(rows[1]) && /for this card/.test(rows[1]) && /up to 12/.test(rows[1]) && /began 8/.test(rows[1]), `then the one that names this card and rises: ${rows[1].slice(0, 120)}`);
+  ok(/ETH/.test(rows[2]) && /0\.005/.test(rows[2]), `ETH offers after TAC ones: ${rows[2].slice(0, 70)}`);
+  ok(await page.locator('.cm-offers .ofcard.rising svg.ofsvg .dot').count() === 1 && /Rising offer/.test(await page.locator('.cm-offers .ofcard.rising .ofsvg').first().getAttribute('aria-label') || ''), 'the rising offer has its picture, described for a screen reader');
+  ok(/Only the holder of this card can sell/.test(rows[1]), 'and says who can sell to it');
+  if (process.env.SHOTS) await page.locator('.cm-offers').screenshot({ path: `${process.env.SHOTS}/offers-modal.png` });
   ok(errs.length === 0, `no page errors ${errs.slice(0, 2).join(' ')}`);
 } finally { await browser.close(); }
 console.log(fails ? `${fails} FAILED` : 'all passed');

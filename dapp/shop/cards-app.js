@@ -9,8 +9,8 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
 
 import { makePrivateBuy } from '/shop/cards-private.js?cb=782c0868';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
-import { FLOOR, WETH, priceAt, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=8fa48351';
-import { mountMarket } from '/shop/market.js?cb=da16911b';   // market view (shop/market.js): hook 1 of 4
+import { FLOOR, WETH, priceAt, climbOf, nextIdData, getBidsData, decodeBids, offersFor, floorBest, bidData, hitNftData, cancelBidData, offerTerms, mineOpen, OFFER_LASTS, DEFAULT_OFFER_DAYS } from '/shop/offers.js?cb=3c93be10';
+import { mountMarket } from '/shop/market.js?cb=0491ec57';   // market view (shop/market.js): hook 1 of 4
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -22,7 +22,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, offer: null, offerNote: '', sellTo: null, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
   const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
@@ -153,21 +153,53 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const offersOfCard = (collection, id) => (C.bids ? offersFor(C.bids, { collection, tokenId: id, now: nowSec(), tac: TAC, sells: sellsHere }) : []);
   const offerAmt = (o) => `${amt(o.pays, o.eth)}${(() => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return u ? ` <em class="usd">${esc(u)}</em>` : ''; })()}`;
   const offerWhat = (o) => `${o.anyId ? 'for any card of the collection' : 'for this card'}${o.climbs ? `, climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}` : ''} · ${esc(untilText(BigInt(o.expiry)))}`;
-  // a card's page: the offers it can take (its own, and the collection's floor bids), best first. The holder of the card gets Accept on each; a bid of this wallet gets Cancel.
+  // ── an offer as a card: what it pays now, how it climbs (a small picture), who is bidding, and how it is accepted ──
+  const leftText = (secs) => {
+    if (secs <= 0) return 'ended';
+    const m = Math.max(1, Math.floor(secs / 60)), h = Math.floor(m / 60);
+    return m < 60 ? `${m} min` : h < 48 ? `${h} h ${m % 60} min` : `${Math.round(secs / 86400)} days`;
+  };
+  // the price an offer pays now, shown with the digits a person can read (the exact figure is in the tooltip)
+  const nowAmt = (o) => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return `<span title="${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'} right now">${o.eth ? ETH_MARK : TAC_MARK}${esc(amountSafe(o.pays, o.eth ? 5 : 4))} ${o.eth ? 'ETH' : 'TAC'}</span>${u ? `<em class="usd">≈ ${esc(u)}</em>` : ''}`; };
+  // the climb as a picture: the price from where it began to the most it reaches, the solid part already travelled, a dot where it is now, and when it ends
+  function climbSvg(o) {
+    const sym = o.eth ? 'ETH' : 'TAC', c = climbOf(o, nowSec()), W = 300, H = 104, px = 12, top = 26, bot = 74;
+    const x0 = px, x1 = W - px, xn = Math.round((x0 + (x1 - x0) * c.frac) * 10) / 10;
+    const y0 = bot, y1 = top, yn = Math.round((y0 + (y1 - y0) * c.frac) * 10) / 10;
+    const said = `Rising offer: ${full(o.startPrice)} ${sym} when it began, ${full(o.pays)} ${sym} now, rising to ${full(o.endPrice)} ${sym} by the end, ${leftText(c.left)} left.`;
+    const lab = (x, y, anchor, text, cls = '') => `<text class="lab ${cls}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`;
+    return `<svg class="ofsvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(said)}"><title>${esc(said)}</title>
+      <line class="base" x1="${x0}" y1="${bot + 10}" x2="${x1}" y2="${bot + 10}"/>
+      <line class="fut" x1="${xn}" y1="${yn}" x2="${x1}" y2="${y1}"/><line class="past" x1="${x0}" y1="${y0}" x2="${xn}" y2="${yn}"/>
+      <circle class="end" cx="${x1}" cy="${y1}" r="3.5"/><circle class="dot" cx="${xn}" cy="${yn}" r="5.5"/>
+      ${lab(x1, 14, 'end', `up to ${amountSafe(o.endPrice, o.eth ? 5 : 4)} ${sym}`)}
+      ${lab(Math.min(Math.max(xn, 24), x1 - 24), Math.max(yn - 11, 24), 'middle', 'now', 'now')}
+      ${lab(x0, H - 2, 'start', `began ${amountSafe(o.startPrice, o.eth ? 5 : 4)}`)}${lab(x1, H - 2, 'end', `ends in ${leftText(c.left)}`)}</svg>`;
+  }
+  // how a holder takes an offer, said once above the offers
+  const OF_HOW = (o) => `<p class="ofexplain"><b>How it works.</b> The bidder's money is locked in zSwap's Floorboard. A holder sells to the offer in one transaction: the card goes to the bidder and the ${o && o.eth ? 'ETH' : 'TAC'} to the holder straight away, with no shop fee. A <b>rising</b> offer pays whatever it has climbed to at the moment of the sale.</p>`;
+  // `tokenId`: the card a page is about (null on the shelf, where an offer for any card is for whichever card the holder picks); `holds`: this wallet holds it
+  function offerCard(o, { tokenId = null, holds = false } = {}) {
+    const mineBid = sameAddress(o.bidder, W.account), off = !!C.busy, sym = o.eth ? 'ETH' : 'TAC', name = colOf(o.collection), left = leftText(Math.max(0, o.expiry - nowSec()));
+    const act = mineBid ? `<button class="btn ghost" type="button" data-cancelbid="${o.id}" ${off ? 'disabled' : ''}>Cancel my offer</button>`
+      : holds && tokenId !== null ? `<button class="btn" type="button" data-accept="${o.id}" data-ac="${esc(o.collection)}" data-at="${esc(String(tokenId))}" ${off ? 'disabled' : ''}>Sell this card for ${esc(amountSafe(o.pays, o.eth ? 5 : 4))} ${sym}</button>`
+      : o.anyId && tokenId === null ? `<button class="btn" type="button" data-sellto="${o.id}" aria-expanded="${C.sellTo?.id === String(o.id)}" ${off ? 'disabled' : ''}>Sell a ${esc(name)} card to this offer</button>` : '';
+    const note = mineBid ? '<p class="ofhow">This is your offer. Its money stays locked until a holder sells to it, it ends, or you cancel; what is not used comes back.</p>'
+      : !o.anyId && !holds ? '<p class="ofhow">Only the holder of this card can sell to this offer.</p>' : '';
+    return `<div class="ofcard${o.climbs ? ' rising' : ''}">
+      <div class="ofhead"><span class="ofbadge">${o.climbs ? '▲ Rising offer' : 'Offer'}</span><span class="ofwhat">${o.anyId ? `for any ${esc(name)} card` : 'for this card'}</span><span class="ofwho">from ${addrLink(o.bidder)}${mineBid ? ' (you)' : ''}</span></div>
+      <div class="ofbody"><div class="ofnow"><span class="ofp">${nowAmt(o)}</span><small>${o.climbs ? 'pays this now, and the price keeps rising' : `a fixed price · ${esc(left)} left`}</small></div>${o.climbs ? climbSvg(o) : ''}</div>
+      ${note}${act}</div>`;
+  }
+  // a card's page: the offers it can take (its own, and the collection's floor bids), best first; the holder gets a button to sell, the bidder one to cancel
   function offersHtml(collection, id, holds = false, listingId = null) {
     const list = offersOfCard(collection, id), off = !!C.busy;
     if (C.bids === null) return '';
     const note = C.offerNote ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : '';
-    const head = `<h4>Offers</h4>${note}`;
     const make = !holds && listingId ? (C.offer?.where === 'modal' && C.offer.cardId === listingId ? offerForm() : `<button class="btn ghost" type="button" data-offer-card="${esc(listingId)}" ${off ? 'disabled' : ''}>Make an offer</button>`) : '';
     if (!list.length && !make && !note) return '';
-    const rows = list.slice(0, 6).map((o) => {
-      const mineBid = sameAddress(o.bidder, W.account), sym = o.eth ? 'ETH' : 'TAC';
-      const act = mineBid ? `<button class="linkbtn" type="button" data-cancelbid="${o.id}" ${off ? 'disabled' : ''}>Cancel my offer</button>`
-        : holds ? `<button class="btn" type="button" data-accept="${o.id}" data-ac="${esc(collection)}" data-at="${esc(String(id))}" ${off ? 'disabled' : ''}>Accept ${esc(full(o.pays))} ${sym}</button>` : '';
-      return `<li><span class="of-p">${offerAmt(o)}</span><span class="of-w">${offerWhat(o)}${mineBid ? ' · yours' : ''}</span>${act}</li>`;
-    }).join('');
-    return `<div class="cm-offers">${head}${list.length ? `<ul>${rows}</ul>` : '<p class="cm-meta">No offers yet.</p>'}${make}${C.noteAt === 'offer' && !(C.offer?.where === 'modal') ? NOTE : ''}</div>`;
+    const cards = list.slice(0, 3).map((o) => offerCard(o, { tokenId: id, holds })).join('');
+    return `<div class="cm-offers"><h4>Offers</h4>${note}${list.length ? OF_HOW(list[0]) + cards + (list.length > 3 ? `<p class="cm-meta">and ${list.length - 3} more</p>` : '') : '<p class="cm-meta">No offers yet.</p>'}${make}${C.noteAt === 'offer' && !(C.offer?.where === 'modal') ? NOTE : ''}</div>`;
   }
   // a tile says so when a bid names its card (a collection's floor bid is on the shelf's top line instead)
   const offerPill = (collection, id) => { const o = offersOfCard(collection, id).find((x) => !x.anyId); return o ? `<small class="offerpill" title="Someone has offered this for it">Offer ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}</small>` : ''; };
@@ -177,11 +209,28 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (!C.bids || C.kind === 'all') return '';
     const key = FLOOR_OF[C.kind] || C.kind, col = COLLECTIONS.find((c) => c.key === key) || WIDE.find((c) => c.key === key);
     if (!col) return '';
-    const f = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere })[lcAddr(col.address)];
-    const o = f && (f.tac || f.eth);
-    const btn = isOpen(col.address) && SHOP ? ` <button class="linkbtn" type="button" data-offer-floor="${esc(col.address)}" ${C.busy ? 'disabled' : ''}>Make an offer for any ${esc(col.name)} card</button>` : '';
-    const line = o ? `<p class="floorline"><b>Best offer for any ${esc(col.name)} card</b> ${offerAmt(o)}<span>${o.climbs ? `climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}, ` : ''}${esc(untilText(BigInt(o.expiry)))}</span>${btn}</p>` : (btn ? `<p class="floorline"><span>No offers yet for any ${esc(col.name)} card.</span>${btn}</p>` : '');
-    return line + (C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : '') + (C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : '');
+    const f = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere })[lcAddr(col.address)] || { tac: null, eth: null };
+    const cards = [f.tac, f.eth].filter(Boolean).map((o) => offerCard(o)).join('');
+    const can = isOpen(col.address) && SHOP;
+    const make = can ? `<button class="btn ghost" type="button" data-offer-floor="${esc(col.address)}" ${C.busy ? 'disabled' : ''}>Make an offer for any ${esc(col.name)} card</button>` : '';
+    const head = cards ? '' : `<p class="floorline"><span>No offers yet for any ${esc(col.name)} card.</span></p>`;
+    const first = f.tac || f.eth;
+    return `<div class="offershelf">${head}${first ? OF_HOW(first) : ''}${cards}${sellToHtml()}${make ? `<div class="ofmake">${make}</div>` : ''}${C.offer?.where === 'shelf' && sameAddress(C.offer.collection, col.address) ? offerForm() : ''}${C.offerNote && !C.view ? `<p class="cnote ok" role="status">${C.offerNote}</p>` : ''}</div>`;
+  }
+  // "Sell a card to this offer": the cards this wallet holds from the collection, each with a button that sells it (the card's own page does the same for one card)
+  const floorOfferById = (id) => { const f = C.bids ? floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere }) : {}; return Object.values(f).flatMap((v) => [v.tac, v.eth]).filter(Boolean).find((o) => String(o.id) === String(id)) || null; };
+  function sellToHtml() {
+    const S = C.sellTo, o = S && floorOfferById(S.id);
+    if (!S || !o) return '';
+    const name = colOf(o.collection), sym = o.eth ? 'ETH' : 'TAC';
+    let body;
+    if (!W.account) body = `<p class="cm-meta">Connect the wallet that holds your ${esc(name)} cards.</p><button class="btn" type="button" data-sellto-connect="1">Connect a wallet</button>`;
+    else if (!Array.isArray(C.mine)) body = '<p class="cm-meta">Finding your cards…</p>';
+    else {
+      const mine = C.mine.filter((m) => sameAddress(m.collection, o.collection));
+      body = mine.length ? `<ul class="selllist">${mine.slice(0, 40).map((m) => `<li><span class="sl-art">${artTag(m.collection, m.tokenId)}</span><span class="sl-n"><b>${esc(cardName(m.collection, m.tokenId))}</b></span><button class="btn" type="button" data-pickcard="${o.id}:${esc(m.collection)}:${esc(String(m.tokenId))}" ${C.busy ? 'disabled' : ''}>Sell for ${esc(full(o.pays))} ${sym}</button></li>`).join('')}</ul>` : `<p class="cm-meta">This wallet holds no ${esc(name)} cards.</p>`;
+    }
+    return `<div class="sellto"><h4>Pick the card to sell</h4>${body}<button class="linkbtn" type="button" data-sellto-close="1">Close</button></div>`;
   }
   // ── making, cancelling and accepting offers (zSwap's Floorboard) ──
   const colOf = (c) => collectionOf(c)?.name || 'the collection';
@@ -342,6 +391,15 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (t.dataset.offerCard) { if (!C.busy) openOffer('modal', t.dataset.offerCard); return true; }
     if (t.dataset.offerFloor) { if (!C.busy) openOffer('shelf', null, t.dataset.offerFloor); return true; }
     if (t.dataset.accept) { acceptOffer(t.dataset.accept, t.dataset.ac, t.dataset.at); return true; }
+    if (t.dataset.sellto) {
+      const id = t.dataset.sellto, o = floorOfferById(id);
+      C.sellTo = C.sellTo?.id === id || !o ? null : { id, collection: o.collection };
+      if (C.sellTo && W.account && !Array.isArray(C.mine) && !C.scanning) scanMine();
+      render(true); return true;
+    }
+    if (t.dataset.selltoConnect) { connectHere().then((ok) => { if (ok && !Array.isArray(C.mine) && !C.scanning) scanMine(); render(true); }); return true; }
+    if (t.dataset.selltoClose) { C.sellTo = null; render(true); return true; }
+    if (t.dataset.pickcard) { const [bid, col, tok] = t.dataset.pickcard.split(':'); C.sellTo = null; acceptOffer(bid, col, tok); return true; }
     if (t.dataset.cancelbid) { cancelOffer(t.dataset.cancelbid); return true; }
     if (t.id === 'ocancel') { if (!C.busy) { C.offer = null; C.noteAt = null; renderOfferUi(); } return true; }
     if (t.id === 'oclimb') { if (C.offer) { C.offer.up = !C.offer.up; renderOfferUi(); } return true; }
@@ -625,9 +683,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
-    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}${floorLine()}${MK.slot()}
+    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
         <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}</div></div>
+      ${floorLine()}${MK.slot()}
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
       ${C.noteAt && C.noteAt !== 'sell' && C.view?.id !== C.noteAt && !list.some((x) => x.id === C.noteAt) ? NOTE : ''}
       ${salesHtml()}

@@ -61,6 +61,11 @@ export function priceAt(b, now) {
   return b.startPrice + ((b.endPrice - b.startPrice) * el) / BigInt(b.duration);
 }
 export const proceedsFor = (b, now, give = 1n) => (priceAt(b, now) * give) / b.initial;
+// where a bid is on its way from the start price to the ceiling, for a picture: frac 0..1 of the time elapsed, and the seconds left
+export function climbOf(o, now) {
+  const total = Math.max(0, o.expiry - o.start), el = Math.max(0, Math.min(total, now - o.start));
+  return { flat: o.endPrice === o.startPrice, frac: total > 0 ? el / total : 1, left: Math.max(0, o.expiry - now), total };
+}
 export const isLive = (b, now) => b.bidder !== ZERO && b.remaining > 0n && now >= b.startTime && now < b.startTime + b.duration;
 
 // A bid as the shop shows it: the payment is TAC or ETH (the board pays ETH bids as WETH), the card is of a collection the shop sells.
@@ -69,7 +74,7 @@ function shown(b, now, { tac, sells }) {
   const q = lc(b.quote), eth = q === lc(WETH);
   if (!eth && q !== lc(tac)) return null;
   const pays = proceedsFor(b, now);
-  return pays > 0n ? { id: b.id, bidder: b.bidder, collection: b.token, eth, pays, startPrice: b.startPrice, endPrice: b.endPrice, climbs: b.endPrice > b.startPrice, expiry: b.startTime + b.duration, remaining: b.remaining, ids: b.ids, anyId: b.ids.length === 0 } : null;
+  return pays > 0n ? { id: b.id, bidder: b.bidder, collection: b.token, eth, pays, startPrice: b.startPrice, endPrice: b.endPrice, climbs: b.endPrice > b.startPrice, start: b.startTime, expiry: b.startTime + b.duration, remaining: b.remaining, ids: b.ids, anyId: b.ids.length === 0 } : null;
 }
 // TAC offers first, then ETH ones (an amount of one is not an amount of the other), the best payment first within each, the older bid first among equals
 const byPays = (a, b) => (a.eth !== b.eth ? (a.eth ? 1 : -1) : a.pays !== b.pays ? (a.pays > b.pays ? -1 : 1) : a.id < b.id ? -1 : 1);

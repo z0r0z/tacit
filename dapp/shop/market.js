@@ -1,7 +1,7 @@
 // The shop's market view, the page's side: a collection header (floor, listed, best offer, sales, last sale), the floor's history as a small drawn chart, and a card's sale price in
 // its history. What it shows is worked out in shop/market-core.js (pure, tested); the data is the API's /shop/market and /shop/market/history.
 import { COLLECTIONS, WIDE, agoText } from '/shop/cards.js?cb=d89ad07e';
-import { floorBest } from '/shop/offers.js?cb=8fa48351';
+import { floorBest } from '/shop/offers.js?cb=3c93be10';
 import { MARKET_API, DASH, weiOf, priceText, amountText, dollars, windowText, vsFloor, keyOfKind, rowFor, floorsFromList, cleanMarket, totals, RANGES, rangeDays, cleanPoints, pickPoints, lineFor, nearest, pointText, summaryText, FEW, saleOf, saleText, nextIndex } from '/shop/market-core.js?cb=1cb569b0';
 const lc = (a) => String(a || '').toLowerCase();
 
@@ -139,6 +139,8 @@ export function mountMarket({ state: C, esc, prices, usdText, tac, sells = () =>
     if (h.state === 'building') return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: it starts here.</p></div>`;
     const ps = pickPoints(h.points, M.days, nowSec());
     if (!ps.length) return `<div class="mk-chart">${head}<p class="mk-note">The price history builds up hour by hour: nothing in this window yet.</p></div>`;
+    // a few points make a line that says nothing: until there are enough, one quiet line instead of a chart that takes half the screen
+    if (ps.length < FEW) return `<div class="mk-chart mk-few"><p class="mk-note">Floor price history builds up hour by hour (${ps.length} ${ps.length === 1 ? 'point' : 'points'} so far); the chart appears once there is enough.</p></div>`;
     const geo = { tac: lineFor(ps, 'floorTac'), eth: lineFor(ps, 'floorEth') };
     if (!geo.tac.dots.length && !geo.eth.dots.length) return `<div class="mk-chart">${head}<p class="mk-note">${esc(summaryText(ps, M.days))}</p></div>`;
     const sum = summaryText(ps, M.days), few = ps.length < FEW;

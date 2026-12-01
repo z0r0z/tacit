@@ -163,7 +163,7 @@ try {
     await openCard(page);
     await page.waitForSelector('[data-accept]', { timeout: 60000 });
     const rows = await page.locator('[data-accept]').allInnerTexts();
-    ok(rows.length === 2 && /Accept 9 TAC/.test(rows[0]), `the holder is offered Accept on each, the best first (${rows.join(' | ')})`);
+    ok(rows.length === 2 && /Sell this card for 9 TAC/.test(rows[0]), `the holder is offered a button to sell to each, the best first (${rows.join(' | ')})`);
     await pressAt(page.locator('[data-accept]').first());
     const s = await sentN(page, 3);
     ok(lc(s[0].to) === lc(ZOMBI) && s[0].data.startsWith('0xa22cb465') && s[0].data.slice(34, 74) === lc(FLOOR).slice(2), 'first the collection is approved for the board');
@@ -175,7 +175,7 @@ try {
     await connectWallet(page);
     await openCard(page);
     await page.waitForSelector('[data-cancelbid]', { timeout: 60000 });
-    ok(/yours/.test(await page.locator('.cm-offers li').first().innerText()), 'the offer is marked as the wallet\'s own');
+    ok(/\(you\)/.test(await page.locator('.cm-offers .ofcard').first().innerText()), 'the offer is marked as the wallet\'s own');
     await pressAt(page.locator('[data-cancelbid]').first());
     const s = await sentN(page, 1);
     ok(s.length === 1 && lc(s[0].to) === lc(FLOOR) && s[0].data === cancelBidData(6n, true), 'cancelUnwrap, so the escrow comes back as ETH and not WETH');
@@ -183,7 +183,7 @@ try {
   // 5. a buyer who does not hold the card is not offered Accept, and can make an offer
   await scenario('a buyer sees no Accept', (t) => ({ account: BUYER, bids: t ? [mkBid({ id: 7n, ids: [t.tokenId] })] : [] }), async (page) => {
     await openCard(page);
-    await page.waitForSelector('.cm-offers li', { timeout: 60000 });
+    await page.waitForSelector('.cm-offers .ofcard', { timeout: 60000 });
     ok(await page.locator('[data-accept]').count() === 0, 'a wallet that does not hold the card is not offered Accept');
     ok(await page.locator('[data-offer-card]').count() === 1, 'and can make an offer of its own');
   });

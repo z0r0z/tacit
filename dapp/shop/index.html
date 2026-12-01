@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=d8f02162">
+<link rel="modulepreload" href="/shop/app.js?cb=95eb2320">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -40,13 +40,13 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=09fc1e80">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=55999976">
 <link rel="modulepreload" href="/shop/cards.js?cb=d89ad07e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=782c0868">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/shop/offers.js?cb=8fa48351">
-<link rel="modulepreload" href="/shop/market.js?cb=da16911b">
+<link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
+<link rel="modulepreload" href="/shop/market.js?cb=0491ec57">
 <link rel="modulepreload" href="/shop/market-core.js?cb=1cb569b0">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
@@ -402,6 +402,37 @@ html.cm-open { overflow: hidden; }
 .cm-offers { margin: 18px 0 0; }
 .cm-offers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
 .cm-offers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.offershelf { margin: 12px 0 0; display: grid; gap: 10px; }
+.ofcard { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--hair-2); border-radius: 14px; background: var(--card); }
+.ofcard.rising { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 5%, var(--card)); }
+.ofhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--mute); }
+.ofbadge { padding: 2px 9px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11.5px; letter-spacing: .02em; }
+.ofcard.rising .ofbadge { background: var(--orange); color: #1a1205; }
+.ofwhat { color: var(--ink); font-weight: 500; } .ofwho { margin-left: auto; } .ofwho a { color: var(--ink); }
+.ofbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 8px 22px; align-items: center; }
+.ofbody:not(:has(.ofsvg)) { grid-template-columns: 1fr; }
+.ofexplain { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; line-height: 1.55; color: var(--mute); } .ofexplain b { color: var(--ink); font-weight: 500; }
+.ofnow { display: grid; gap: 2px; } .ofnow small { color: var(--mute); font-size: 12px; }
+.ofp { display: block; white-space: nowrap; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ofp .tk { width: 22px; height: 22px; vertical-align: -4px; } .ofp .usd { display: block; font-style: normal; font-size: 13px; font-weight: 400; color: var(--mute); }
+.ofsvg { width: 100%; max-width: 380px; height: auto; justify-self: end; overflow: visible; }
+.ofsvg .past { stroke: var(--orange); stroke-width: 4; stroke-linecap: round; }
+.ofsvg .base { stroke: var(--hair-2); stroke-width: 1; } .ofsvg .end { fill: none; stroke: var(--mute); stroke-width: 2; }
+.ofsvg .fut { stroke: var(--mute); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; opacity: .7; }
+.ofsvg .dot { fill: var(--orange); stroke: var(--card); stroke-width: 2; }
+.ofsvg .lab { fill: var(--mute); font-size: 11.5px; font-family: inherit; } .ofsvg .lab.now { fill: var(--ink); font-weight: 600; }
+.ofmeta { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ofhow { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--mute); }
+.ofcard > .btn { width: auto; justify-self: start; min-height: 42px; padding: 8px 18px; margin: 4px 0 0; }
+.ofmake .btn { width: auto; min-height: 40px; padding: 8px 16px; }
+.sellto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sellto h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--mute); }
+.selllist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.selllist li { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; }
+.selllist .btn { width: auto; min-height: 38px; padding: 6px 14px; font-size: 13px; }
+.sl-art .art { display: block; width: 44px; aspect-ratio: 1; border-radius: 8px; object-fit: cover; image-rendering: pixelated; background: var(--skel); }
+@media (max-width: 560px) { .ofbody { grid-template-columns: 1fr; } .ofsvg { justify-self: stretch; max-width: none; } .ofwho { margin-left: 0; } .ofcard > .btn, .ofmake .btn { width: 100%; justify-self: stretch; } }
+.cm-offers .ofcard { margin: 0 0 10px; }
 .cm-offers li { display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
 .of-p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .of-p .tk { width: 16px; height: 16px; } .of-p .usd { font-style: normal; font-weight: 400; font-size: 12px; color: var(--mute); }
@@ -821,7 +852,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=d8f02162"></script>
+<script type="module" src="/shop/app.js?cb=95eb2320"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">

@@ -127,11 +127,11 @@ try {
   ok(await page.locator('#cards .mk-plot').count() === 0, 'and draws no chart');
   await shot('milady');
 
-  // ---- a collection with only three hours of history: the chart draws, and says it is still filling ----
+  // ---- a collection with only three hours of history: no chart yet, one quiet line that says it is still filling ----
   await page.click('#cards [data-kind="zorgz"]');
-  await page.waitForSelector('#cards .mk-plot svg', { timeout: 10000 });
-  ok(/builds up hour by hour: 3 points so far/.test(await text('#cards .mk-chart')), 'few points: "builds up hour by hour: 3 points so far"');
-  ok(await page.locator('#cards .mk-plot path.l.t').count() === 1 && await page.locator('#cards .mk-plot path.l.e').count() === 0, 'a TAC line, and no ETH line when no ETH floor was ever listed');
+  await page.waitForFunction(() => /3 points so far/.test(document.querySelector('#cards .mk-chart')?.textContent || ''), null, { timeout: 10000 });
+  ok(/builds up hour by hour \(3 points so far\)/.test(await text('#cards .mk-chart')), 'few points: one line, "builds up hour by hour (3 points so far)"');
+  ok(await page.locator('#cards .mk-plot').count() === 0, 'and no empty chart taking up the screen');
   ok(/Floor\s+25 TAC.*– ETH/.test(await text('#cards .mk-stats')), 'zOrgz: 25 TAC floor, ETH a dash');
   await shot('zorgz');
 
