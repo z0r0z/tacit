@@ -71,11 +71,48 @@ const PREP = [503, { error: 'weight_proof: still reading the history of your not
   let e = null; try { await g.votePrivate('ab'.repeat(32), 0, 1000n * E8); } catch (x) { e = x; }
   ok(e && /service unavailable/.test(e.message) && posts.length === 1, 'a 503 without "preparing" is not asked again');
 }
-// a server that never answers: an error the holder sees
+// a server that never answers: asked once more, then an error the holder sees, which does not claim to know what the server did
 {
-  answers = [() => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); }]; posts = [];
-  let e = null; try { await g.votePrivate('ab'.repeat(32), 0, 1000n * E8); } catch (x) { e = x; }
-  ok(e && /got no answer from the server in 60 seconds\. Nothing was recorded/.test(e.message), `no answer is said, not waited on for good (${e?.message})`);
+  let asks = 0, clock = 0;
+  const p = T._testGovPostWeightProof('https://x.test/vote', { a: 1 }, 'vote', {
+    fetchImpl: async () => { asks++; clock += 60_000; throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); },
+    now: () => clock, sleep: async (ms) => { clock += ms; },
+  });
+  let e = null; try { await p; } catch (x) { e = x; }
+  ok(e && /got no answer from the server in 60 seconds\. It may still have gone through: look before you try again\./.test(e.message) && e.unsure === true, `no answer is said, and that it may have gone through all the same (${e?.message})`);
+  ok(!/nothing was recorded/i.test(e?.message || ''), 'it does not say nothing was recorded: the wallet cannot know');
+  ok(asks === 2 && clock < 3 * 60e3, `after two asks and about two minutes, not twenty (${asks} asks, ${Math.round(clock / 1000)} s)`);
+}
+// an outcome that is not known is asked again with the same body: a dropped connection, an answer that could not be read, a 429, a 502
+{
+  const run = async (answers) => {
+    let i = 0; const bodies = [], waits = [];
+    const p = T._testGovPostWeightProof('https://x.test/vote', { a: 1 }, 'vote', {
+      fetchImpl: async (_u, init) => { bodies.push(init.body); const a = answers[Math.min(i++, answers.length - 1)]; return a(); },
+      now: () => 0, sleep: async () => {}, onWait: (n) => waits.push(n),
+    });
+    let j = null, e = null; try { j = await p; } catch (x) { e = x; }
+    return { j, e, asks: bodies.length, same: bodies.every((b) => b === bodies[0]), waits };
+  };
+  const good = () => reply(200, { ok: true, weight: '5' });
+  const drop = () => { throw new TypeError('Failed to fetch'); };
+  const unread = () => ({ ok: true, status: 200, headers: new Headers(), json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
+  const html502 = () => new Response('<!DOCTYPE html><html>Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } });
+  let r = await run([() => reply(...PREP), drop, good]);
+  ok(r.j?.ok === true && r.asks === 3 && r.same, `a connection that drops mid-wait is asked again, not shown as "Failed to fetch" (${r.e?.message || 'ok'})`);
+  r = await run([unread, good]);
+  ok(r.j?.weight === '5' && r.asks === 2, 'an answer that could not be read is not taken for a yes: it is asked again');
+  r = await run([() => reply(429, { error: 'too many requests', retryAfter: 2 }), html502, good]);
+  ok(r.j?.ok === true && r.asks === 3, 'a 429 and a 502 are waited out');
+  r = await run([drop]);
+  ok(r.e && /could not reach the server\. It may still have gone through/.test(r.e.message) && r.asks === 4, `a server that stays out of reach is given up on after a few asks, in words (${r.asks} asks: ${r.e?.message})`);
+  r = await run([html502]);
+  ok(r.e && /the server answered 502/.test(r.e.message) && r.asks === 4, 'and so is one that keeps answering 502');
+  // a proposal whose first ask got through but whose answer was lost: the second ask is told it already exists, which is this one, opened
+  r = await run([unread, () => reply(409, { error: 'identical proposal already exists', id: 'cd'.repeat(32) })]);
+  ok(r.j?.id === 'cd'.repeat(32) && r.j.ok === true && !r.e, 'a proposal already opened by an ask whose answer was lost is opened, not an error and not opened twice');
+  r = await run([() => reply(409, { error: 'identical proposal already exists', id: 'cd'.repeat(32) })]);
+  ok(r.e && /already exists/.test(r.e.message) && r.asks === 1, 'on a first ask "already exists" is still the refusal it is');
 }
 // "still reading" does not go on for good either: after the wait limit the server's words are the error
 {
@@ -86,7 +123,7 @@ const PREP = [503, { error: 'weight_proof: still reading the history of your not
   });
   let e = null; try { await p; } catch (x) { e = x; }
   ok(e && /still reading the history of your notes/.test(e.message), 'past the wait limit the server\'s own words are the error');
-  ok(asks > 20 && asks < 80 && clock >= 20 * 60e3 && clock < 22 * 60e3, `after about twenty minutes of asking (${asks} asks, ${Math.round(clock / 60e3)} min)`);
+  ok(asks > 40 && asks < 160 && clock >= 40 * 60e3 && clock < 42 * 60e3, `after about forty minutes of asking (${asks} asks, ${Math.round(clock / 60e3)} min)`);
 }
 // opening a proposal waits the same way
 {

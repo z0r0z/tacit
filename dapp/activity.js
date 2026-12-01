@@ -109,6 +109,9 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
     if (it.status !== prev) {
       it.up = Date.now();
+      // (for a day a Tacit transaction's entry was written with its tacitscan mark under `ts`, the name of this map: such an entry is kept, with
+      // the mark where it is read now, or its next change of status would throw here)
+      if (it.ts != null && typeof it.ts !== 'object') { it.tscan ??= 1; it.ts = {}; }
       (it.ts ||= {})[it.status] ??= it.up;
       if (ended(it) && ['failed', 'stale', 'unknown'].includes(prev) && !it.sent) it.flip = true;
       it.end = ended(it) ? it.end || Date.now() : null;

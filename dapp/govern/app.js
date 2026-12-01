@@ -5,14 +5,14 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
-import { openBtcWallet } from '/trade/btc-session.js?cb=76cd96a3';
+import { openBtcWallet } from '/trade/btc-session.js?cb=1cb7d781';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, delegateMessage } from '/govern/message.js?cb=7d912cb1';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
-import { keepOpen, markSeen, openOf } from '/gov-open.js';
+import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 // TAC holders signal on proposals here, from either chain or both at once.
@@ -22,7 +22,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 //   Tacit chain: the same Tacit wallet also holds TAC on the Tacit chain; chain.js (loaded only for that) proves, with the chain's own spend proof that
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=3cb4ab88';
+const TACIT_URL = '/tacit.js?cb=901cf555';
 const CHAIN_URL = '/govern/chain.js?cb=79012807';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
@@ -387,7 +387,7 @@ function chainSource(p) {
 }
 // one source of the ballot: its line, what it voted before, the tier to pick, and the way in when it is closed
 function srcRow(s, name, p) {
-  const st = S.steps[s.key], on = S.use[s.key] && s.ready;
+  const st = S.stepsFor === p.id ? S.steps[s.key] : undefined, on = S.use[s.key] && s.ready;      // (a vote's lines are its proposal's: one being read for minutes is not shown under another the holder has opened meanwhile)
   return `<label class="src${s.ready ? '' : ' off'}${on ? ' on' : ''}${s.hot ? ' hot' : ''}" id="src-${s.key}">
     <input type="checkbox" data-src="${s.key}" ${on ? 'checked' : ''} ${s.ready ? '' : 'disabled'}>
     <span class="src-b"><span class="tags">${chainTag(s.key)}${s.key === 'chain' ? '<i class="new">New</i>' : ''}</span><span class="src-l">${esc(name)}</span>
@@ -432,7 +432,7 @@ function detailView() {
     const sel = S.choice ?? (src.eth.mine ? src.eth.mine.choice : src.btc.mine ? src.btc.mine.choice : src.chain?.mine ? src.chain.mine.choice : -1);
     if (src.btc.opts.length && !src.btc.opts.includes(S.tier)) S.tier = src.btc.opts[src.btc.opts.length - 1];
     const row = (s, name) => srcRow(s, name, p);
-    const label = S.busy ? 'Voting…' : !picked.length ? (W.account || tacitOn() ? 'Nothing to vote with' : 'Connect a wallet to vote') : `${anyMine ? 'Change vote' : 'Vote'} from ${picked.length === 3 ? 'all three' : picked.length === 2 ? (picked.includes('chain') ? `${picked[0] === 'eth' ? 'Ethereum' : 'Bitcoin'} and the Tacit chain` : 'both') : ({ eth: 'Ethereum', btc: 'Bitcoin', chain: 'the Tacit chain' })[picked[0]]}`;
+    const label = S.busy ? (S.stepsFor && S.stepsFor !== p.id ? 'Another vote is being sent…' : 'Voting…') : !picked.length ? (W.account || tacitOn() ? 'Nothing to vote with' : 'Connect a wallet to vote') : `${anyMine ? 'Change vote' : 'Vote'} from ${picked.length === 3 ? 'all three' : picked.length === 2 ? (picked.includes('chain') ? `${picked[0] === 'eth' ? 'Ethereum' : 'Bitcoin'} and the Tacit chain` : 'both') : ({ eth: 'Ethereum', btc: 'Bitcoin', chain: 'the Tacit chain' })[picked[0]]}`;
     act = `<form class="ballot" id="ballot"><p class="eyebrow">Your vote</p>
       <div class="opts">${p.choices.map((c, i) => `<label class="opt${sel === i ? ' on' : ''}"><input type="radio" name="c" value="${i}"${sel === i ? ' checked' : ''}><span>${esc(c)}</span></label>`).join('')}</div>
       <p class="eyebrow" style="margin-top:16px">Vote with</p>
@@ -653,7 +653,7 @@ async function castVotes() {
   if (c < 0) { say('Pick a choice first.', true); return; }
   const src = sources(p), use = ['eth', 'btc', 'chain'].filter((k) => src[k] && S.use[k] && src[k].ready);
   if (!use.length || S.busy) return;
-  S.busy = true; S.choice = c; S.steps = {}; render();
+  S.busy = true; S.choice = c; S.steps = {}; S.stepsFor = p.id; render();
   const step = (k, text, o = {}) => { S.steps[k] = { text, ...o }; render(); };
   for (const k of use) {
     try {
@@ -676,7 +676,7 @@ async function castVotes() {
         const tier = S.tier ?? src.btc.opts[src.btc.opts.length - 1];
         step('btc', `Proving at least ${fmtTac(tier)} TAC…`);
         // a long history takes the API more than one request to verify (it keeps what it read): say so while the wallet asks again
-        const reading = (asks) => step('btc', `Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one takes a few minutes the first time…`);
+        const reading = (asks) => step('btc', `Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`);
         const j = await gov(async (g) => { await g.readTacBalance(); return g.votePrivate(p.id, c, tier, { onWait: reading }); });
         step('btc', `Voted at ${fmtTac(j.weight || tier)} TAC${j.revote ? ' (changed)' : ''}.`, { ok: true });
       }
@@ -686,6 +686,7 @@ async function castVotes() {
   }
   S.busy = false;
   await loadProposal(p.id, { quiet: true });
+  if (S.route.id !== p.id) render();      // the holder went elsewhere while it was read: what is on show there is no longer held
 }
 async function openProposal(from) {
   if (from === 'eth' && !W.account) { await conn.connect(); return; }
@@ -707,7 +708,7 @@ async function openProposal(from) {
       j = await getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...c, kind: 'public', eth_sig: sig }) });
     } else {
       say(`Proving you hold ${PROPOSE_FLOOR_TAC} TAC…`);
-      const reading = (asks) => say(`Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one takes a few minutes the first time…`);
+      const reading = (asks) => { if (S.route.name === 'new') say(`Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`); };
       j = await gov(async (g) => { await g.readTacBalance(); return g.createProposal({ ...c, snapshot_height: 0 }, { onWait: reading }); });
     }
     S.busy = false; S.draft = null; S.list = null; location.hash = j.id;
@@ -743,6 +744,7 @@ function plain(e, lane = '') {
   if (/still reading the chain/.test(m)) return 'The API is still reading the chain. Try again in a minute.';
   if (/ballot time|too far from now|ten minutes/.test(m)) return 'This vote took too long to make. Vote again to start it fresh.';
   if (/daily limit/.test(m)) return 'Too many proposals from here today. Try again tomorrow.';
+  if (/snapshot_height must be the current/.test(m)) return 'That took too long and its snapshot went stale. Press again: the history is already read, so it will be quick.';
   if (/archive RPC|snapshot unavailable|retry shortly|tip/.test(m)) return 'A balance could not be read just now. Try again in a minute.';
   return m;
 }

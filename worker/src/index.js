@@ -12131,10 +12131,13 @@ async function verifyCeremonyEligibilityProof(env, envelopeBytes, expectedContri
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'eligibility_proof: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `eligibility_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -12230,10 +12233,13 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'discord_gate: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `discord_gate: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {

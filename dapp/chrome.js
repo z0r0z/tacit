@@ -104,6 +104,7 @@
   document.addEventListener('tacit:sec', () => queueMicrotask(paint));      // the section's tabs were drawn again
   document.addEventListener('tacit:votes', paint);                           // this page wrote one of the two lists
   addEventListener('focus', paint);
+  addEventListener('pageshow', paint);                                       // back to a page kept whole: it heard nothing while it was away
   setInterval(() => { if (!document.hidden) paint(); }, 60e3);
 })();
 
@@ -286,7 +287,7 @@
     const nav = head?.querySelector('.sh-t'), on = nav?.querySelector('a[aria-current="page"]'), ind = nav?.querySelector('.sh-i');
     if (!on || !ind || !on.offsetWidth) return;
     if (!slide) ind.style.transition = 'none';
-    // (the tabs may sit in more than one row, as $TAC's six do on a phone: the pill is the current tab's own box, in its row)
+    // (the tabs may sit in more than one row, as $TAC's seven do on a phone: the pill is the current tab's own box, in its row)
     ind.style.top = '0'; ind.style.bottom = 'auto'; ind.style.height = on.offsetHeight + 'px';
     ind.style.width = on.offsetWidth + 'px'; ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
     nav.classList.add('pill');

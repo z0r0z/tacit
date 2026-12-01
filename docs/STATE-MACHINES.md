@@ -161,13 +161,11 @@ Also: the mixer's pending records; the send tab's `_pendingSend`; the govern tab
 9. **Transactions written from pages** — journal items pending, confirmed, failed, stale, settled; each page re-checks "the earlier pending one" its own way (`vault/mine.js`, `rewards/farms.js`, `farm/app.js`).
 10. **Vault views and market status** — `dataset.side` from `#btc`; `S.t` borrow, deposit, withdraw, repay; `status.state` open, wait, paused, thin; `vault/quote.js` works out "open" a second way.
 11. **Farm deposit steps** — `say()` in `farm/zap.js` emits prepare, proving, check, confirm, sent, landed, bonding, waiting, own, done; `onStep` in `farm/app.js`.
-12. **Secret payment steps (/sats/)** — `STEPS`, `POOL_STEPS`, `phases()` gives active, done, locked, soon; state in localStorage `tacit-sats-demo-v2:<net>:<pub>`, also written by `sats/mix.js`.
-13. **Mixing steps** — `STEPS` entry, age, round, find, use in `sats/mix.js`.
-14. **Prover node (/prove/)** — `localState` none, old, paused, proving, waiting (one reducer); `data-s` on `#state` and `#net-say`.
-15. **Proof job updates** — `{status, stage}`; `stage` means one thing in `device-prover.js` and another in `self-prover.js`.
-16. **Ceremony contribution** — phases queue, prepare, work, check, done (`praxis/browser/flow.js`); coordinator `state` claim, active.
-17. **Task claims (/tasks/)** — `S.hashes[h].state` pending, done, void; `settle` every 20 s.
-18. **Fixed-pool progress** — `onStep({ step })` find, probe, sign, send, sent, read, tree, prove, quote, reprice, price, estimate, wait; mapped in `fixed-pool-pay.js` and `STEP_WORDS` on /pay/eth/.
+12. **Prover node (/prove/)** — `localState` none, old, paused, proving, waiting (one reducer); `data-s` on `#state` and `#net-say`.
+13. **Proof job updates** — `{status, stage}`; `stage` means one thing in `device-prover.js` and another in `self-prover.js`.
+14. **Ceremony contribution** — phases queue, prepare, work, check, done (`praxis/browser/flow.js`); coordinator `state` claim, active.
+15. **Task claims (/tasks/)** — `S.hashes[h].state` pending, done, void; `settle` every 20 s.
+16. **Fixed-pool progress** — `onStep({ step })` find, probe, sign, send, sent, read, tree, prove, quote, reprice, price, estimate, wait; mapped in `fixed-pool-pay.js` and `STEP_WORDS` on /pay/eth/.
 
 Also: relay stake rows (`STATE_TEXT`); `PENDING` in `prove/ops.js`; `planRedeem`; etch and shop tabs; rewards claim states; airdrop status; the recover slot `shape`; `P.mode` in `relay/prove.js`; node state on /nodes/; the service worker's install and activate.
 

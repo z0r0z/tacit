@@ -62,7 +62,9 @@ const state = (page) => page.evaluate((TAC_HREF) => {
     own: shown(document.querySelector('.hero h1')), ownLine: shown(document.querySelector('.hero .sub')),
     entryOn: entry?.getAttribute('aria-current') === 'page', entryDot: !!entry?.querySelector(':scope > .bd'), entrySays: entry?.getAttribute('aria-label') || '',
     barDot: shown(bar?.querySelector(':scope > .bd')), tabDot: !!vote?.querySelector(':scope > .bd'), tabSays: vote?.getAttribute('aria-label') || '',
-    menuGovern: !!document.querySelector('.sm-p a[href="/govern/"]'), votes: typeof window.tacitVotes === 'function' ? window.tacitVotes() : null,
+    menuGovern: !!document.querySelector('.sm-p a[href="/govern/"]'),
+    // which of the header's entries wear the "you are here" ground: $TAC's, and the menu's button
+    lit: (() => { const bg = (el) => (el ? getComputedStyle(el).backgroundColor : ''), off = (c) => !c || c === 'rgba(0, 0, 0, 0)' || c === 'transparent'; return { tac: !off(bg(entry)), more: !off(bg(document.querySelector('.sn .sm > summary'))) }; })(), votes: typeof window.tacitVotes === 'function' ? window.tacitVotes() : null,
     sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
     pill: (() => { const i = document.querySelector('#sec-head .sh-i'), on = tabs.find((a) => a.getAttribute('aria-current') === 'page'); if (!i || !on) return null; const a = i.getBoundingClientRect(), b = on.getBoundingClientRect(); return Math.abs(a.left - b.left) < 2 && Math.abs(a.width - b.width) < 2 && Math.abs(a.top - b.top) < 2; })(),
   };
@@ -101,16 +103,17 @@ try {
     const s = await state(page);
     ok(s.sec === 'tac/vote' && s.of === 'tac' && s.head === '$TAC' && s.current === 'Vote', `/govern/?in=tac is $TAC › Vote (${s.sec}, ${s.head}, ${s.current})`);
     ok(s.entryOn, '$TAC is the header entry marked');
+    ok(s.lit.tac && !s.lit.more, `and the only one lit: the menu's button, lit for Govern as the menu's page, gives way (${JSON.stringify(s.lit)})`);
     ok(!s.own && !s.ownLine, 'the page\'s own name and line step aside for the section\'s head');
     ok(/A question for holders/.test(await page.textContent('#app')), 'the proposals are listed');
     ok(s.votes === 0 && !s.entryDot && !s.tabDot, 'listed is shown: the dot is gone');
     ok(s.pill === true, 'the pill sits under Vote');
     ok(s.menuGovern, 'Govern is still in the menu');
     // a proposal opened from the list stays under the tab
-    await page.click(`#app a[href="#${A}"]`).catch(() => {});
+    await page.click(`#app a[href="#${A}"]`);
     await page.waitForTimeout(400);
     const d = await state(page);
-    ok(d.sec === 'tac/vote' && d.current === 'Vote' && new URL(page.url()).search === '?in=tac', `a proposal opened from the list stays under Vote (${page.url().replace(BASE, '')})`);
+    ok(d.sec === 'tac/vote' && d.current === 'Vote' && new URL(page.url()).search === '?in=tac' && new URL(page.url()).hash === `#${A}`, `a proposal opened from the list stays under Vote (${page.url().replace(BASE, '')})`);
     await ctx.close();
   }
   // ── a new proposal brings the dot back on any page, and opening the Govern page from the menu shows it too
@@ -119,6 +122,7 @@ try {
     const { ctx, page } = await open(DESK, '/govern/', { ...OPEN([A, B]), 'tacit-gov-seen-v1': [A] });
     const first = await state(page);
     ok(first.sec === '' && first.head === '' && first.own, `from the menu, Govern is its own page: no section over it, its own name shown (${first.sec || 'no section'})`);
+    ok(first.lit.more && !first.lit.tac, `and the menu's button is the entry lit (${JSON.stringify(first.lit)})`);
     await page.waitForFunction(() => /A second question/.test(document.querySelector('#app')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForFunction(() => window.tacitVotes?.() === 0, null, { timeout: 10000 }).catch(() => {});
     const s = await state(page);
@@ -142,6 +146,26 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.sec === 'tac/vote', null, { timeout: 10000 }).catch(() => {});
     const s = await state(page);
     ok(JSON.stringify(s.rows) === '[4,3]' && !s.sideways && s.current === 'Vote' && s.pill === true, `at 320 px too, with Vote current (${JSON.stringify(s.rows)})`);
+    await ctx.close();
+  }
+  // ── a browser that refuses the page its storage (cookies blocked): the Govern page still lists its proposals, and there is simply no dot
+  {
+    const ctx = await browser.newContext({ viewport: DESK, serviceWorkers: 'block' });
+    await ctx.addInitScript(() => { Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } }); });
+    await ctx.route('**/*', (r) => {
+      const u = r.request().url();
+      if (u.startsWith(BASE)) return r.continue();
+      if (/api\.tacit\.finance\/governance\/proposals(\?|$)/.test(u)) return r.fulfill({ status: 200, headers: CORS, body: JSON.stringify({ proposals: PROPS }) });
+      return r.abort();
+    });
+    const page = await ctx.newPage();
+    const mine = [];
+    page.on('pageerror', (e) => { if (/gov-open|chrome\.js|sec-early/.test(String(e.stack || ''))) mine.push(e.message); });
+    await page.goto(BASE + '/govern/?in=tac', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => /A second question/.test(document.querySelector('#app')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    const s = await state(page);
+    ok(/A question for holders/.test(await page.textContent('#app')) && /A second question/.test(await page.textContent('#app')), 'with storage refused the proposals are still listed');
+    ok(s.sec === 'tac/vote' && s.current === 'Vote' && !s.entryDot && !s.tabDot && mine.length === 0, `under the Vote tab, with no dot and nothing thrown by the header or the vote list (${mine.join(' | ') || 'none'})`);
     await ctx.close();
   }
   ok(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);

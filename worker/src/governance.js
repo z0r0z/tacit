@@ -229,31 +229,22 @@ export function buildGovernance(deps) {
     if (tip === null) return { ok: false, status: 502, reason: 'weight_proof: chain tip unavailable, retry shortly' };
     if (dec.expiryHeight < tip) return { ok: false, status: 403, reason: `weight_proof: expired (expiry=${dec.expiryHeight}, tip=${tip})` };
 
-    // (5) resolve outpoints: TAC, owned by holder, unspent; sum commitments.
-    let sumC = PEDERSEN_ZERO;
+    // (5) the attestation's own header: a recognised tier ≥ minTier. It needs nothing from the chain, so it is read before
+    //     anything is asked of it: a proof that is refused for its tier is refused at once, not after its notes' histories.
+    if (dec.attestation.length < 11) return { ok: false, status: 400, reason: 'weight_proof: attestation truncated' };
+    if (dec.attestation[0] !== GOV_PRED_GE) return { ok: false, status: 403, reason: 'weight_proof: predicate is not PRED_GE' };
+    let X = 0n;
+    for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
+    if (!GOV_TIERS.some((t) => t === X)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
+    if (X < minTier) return { ok: false, status: 403, reason: `weight_proof: tier ${X} below minimum ${minTier}` };
+    const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
+    if (dec.attestation.length !== 11 + proofLen) return { ok: false, status: 400, reason: 'weight_proof: proof_len mismatch' };
+    const proof = dec.attestation.slice(11, 11 + proofLen);
+
+    // (6) each cited note is the holder's, confirmed by the snapshot and unspent at it: two reads a note. Before the histories
+    //     for the same reason: a note that cannot count is refused now, not after minutes of "still reading".
     const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
-    // Shared across every outpoint in this attestation — cited UTXOs routinely share ancestry (e.g. one
-    // note split into several), so this turns what would be redundant re-walks of the same shared hops
-    // into memo hits.
-    const ancestryMemo = new Map();
-    // One time budget for the histories of all the cited notes together. A history that does not fit is not refused: what the
-    // walk verified is kept, so the holder's next ask gets further, and the answer says to ask again (as the Tacit chain
-    // vote does while the chain is being read).
-    const walkUntil = Date.now() + ANCESTRY_BUDGET_MS;
     for (const op of dec.outpoints) {
-      // Full chain-of-custody proof (kernel signature + rangeproof at every hop back to a CETCH root), not
-      // just a decode of this one envelope — commitmentForUtxo alone would trust a self-declared asset_id
-      // and commitment with nothing backing them (see worker/src/tac-ancestry.js for why).
-      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo, deadline: walkUntil });
-      if (!resolved.ok) {
-        if (ancestryOutOfTime(resolved)) {
-          return { ok: false, status: 503, reason: 'weight_proof: still reading the history of your notes, try again shortly', preparing: true, retry_after: ANCESTRY_RETRY_S };
-        }
-        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
-      }
-      if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
-        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} is not TAC` };
-      }
       let tx;
       try { tx = await apiJson(env, `/tx/${op.txid}`, {}, network); }
       catch (e) { return { ok: false, status: 502, reason: `weight_proof: failed to fetch ${op.txid}: ${e.message || 'unknown'}` }; }
@@ -280,21 +271,37 @@ export function buildGovernance(deps) {
           return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} was spent by the snapshot` };
         }
       }
+    }
+
+    // (7) each note's history: TAC, with the commitment the chain gives it; sum the commitments.
+    let sumC = PEDERSEN_ZERO;
+    // Shared across every outpoint in this attestation — cited UTXOs routinely share ancestry (e.g. one
+    // note split into several), so this turns what would be redundant re-walks of the same shared hops
+    // into memo hits.
+    const ancestryMemo = new Map();
+    // One time budget for the histories of all the cited notes together. A history that does not fit is not refused: the walk
+    // keeps what it verified and where it stopped, so the holder's next ask goes on from there, and the answer says to ask again
+    // (as the Tacit chain vote does while the chain is being read).
+    const walkUntil = Date.now() + ANCESTRY_BUDGET_MS;
+    for (const op of dec.outpoints) {
+      // Full chain-of-custody proof (kernel signature + rangeproof at every hop back to a CETCH root), not
+      // just a decode of this one envelope — commitmentForUtxo alone would trust a self-declared asset_id
+      // and commitment with nothing backing them (see worker/src/tac-ancestry.js for why).
+      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo, deadline: walkUntil });
+      if (!resolved.ok) {
+        if (ancestryOutOfTime(resolved)) {
+          return { ok: false, status: 503, reason: 'weight_proof: still reading the history of your notes, try again shortly', preparing: true, retry_after: ANCESTRY_RETRY_S };
+        }
+        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
+      }
+      if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
+        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} is not TAC` };
+      }
       try { sumC = sumC.add(secp.ProjectivePoint.fromHex(bytesToHex(resolved.commitment))); }
       catch (e) { return { ok: false, status: 500, reason: `weight_proof: commitment decode failed: ${e.message || 'unknown'}` }; }
     }
 
-    // (6) PRED_GE attestation: read X, verify it's a recognised tier ≥ minTier,
-    //     then check bpRangeAggVerify against (C_sum − X·H) ⇒ sum ≥ X.
-    if (dec.attestation.length < 11) return { ok: false, status: 400, reason: 'weight_proof: attestation truncated' };
-    if (dec.attestation[0] !== GOV_PRED_GE) return { ok: false, status: 403, reason: 'weight_proof: predicate is not PRED_GE' };
-    let X = 0n;
-    for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
-    if (!GOV_TIERS.some((t) => t === X)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
-    if (X < minTier) return { ok: false, status: 403, reason: `weight_proof: tier ${X} below minimum ${minTier}` };
-    const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
-    if (dec.attestation.length !== 11 + proofLen) return { ok: false, status: 400, reason: 'weight_proof: proof_len mismatch' };
-    const proof = dec.attestation.slice(11, 11 + proofLen);
+    // (8) PRED_GE: bpRangeAggVerify against (C_sum − X·H) ⇒ sum ≥ X.
     const shifted = X === 0n ? sumC : sumC.add(PEDERSEN_H.multiply(X).negate());
     let verified;
     try { verified = bpRangeAggVerify([shifted], proof); }

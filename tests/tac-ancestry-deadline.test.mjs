@@ -46,14 +46,14 @@ const kept = (k) => [...k.store.keys()].filter((x) => x.startsWith('tacanc:'));
 const mkEnv = (REGISTRY_KV) => ({ MAINNET_API: 'https://stub.test/api', REGISTRY_KV });
 const walk = (env, txid, vout, opts) => verifyTacAncestry(env, txid, vout, 'mainnet', opts);
 
-test('a walk whose deadline has passed reads nothing, says so, and keeps no verdict', async () => {
+test('a walk whose deadline has already passed does one hop and stops: it says so, and keeps no verdict', async () => {
   reset();
   const k = kv();
   const r = await walk(mkEnv(k), C, 0, { deadline: clock - 1 });
   assert.equal(r.ok, false);
-  assert.match(r.reason, /^ancestry walk ran out of time/);
+  assert.match(r.reason, new RegExp(`^input ${X}:0: ancestry walk ran out of time`));
   assert.equal(ancestryOutOfTime(r), true);
-  assert.deepEqual(asked, [], 'no transaction is read');
+  assert.deepEqual(asked, [C], 'the first hop is read whatever the time (every ask gets further), and nothing after it');
   assert.deepEqual(kept(k), [], 'out of time is not a verdict about the transaction');
 });
 

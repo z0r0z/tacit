@@ -189,6 +189,8 @@ export function chromePage(text, rel, dapp) {
   if (also) {
     if (!BLOCK('sec').test(out) || !/<script src="\/sec-early\.js[^"]*"><\/script>/.test(out)) throw new Error(`${rel} is a section's view by its address: it should have chrome:sec markers first in <main>, and /sec-early.js in its <head>`);
     out = out.replace(BLOCK('sec'), (m, ind, begin) => block('sec', ind, begin, secHtml(dapp, also).replace('<div class="sh" id="sec-head"', '<div class="sh" id="sec-head" data-also')));
+    // (it holds the first paint, so it is fetched once and kept: stamped as the header's own script is, and new when it changes)
+    out = out.replace(/<script src="\/sec-early\.js[^"]*"><\/script>/, `<script src="/sec-early.js?cb=${token(dapp, 'sec-early.js')}"></script>`);
   }
   return out;
 }

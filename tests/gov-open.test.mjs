@@ -36,16 +36,39 @@ test('a new proposal brings the dot back; what was seen stays seen', () => {
   assert.equal(unseen({ mem: m, now: NOW + 60e3 }), 1);
 });
 
-test('a page that is not the Govern page asks once in half an hour, and a failed read changes nothing', async () => {
-  const m = mem(), asked = [];
+test('a page that is not the Govern page asks once in six hours, whether or not it got an answer', async () => {
+  const m = mem(), asked = [], H = 3600e3;
   const answer = (list, ok = true) => async (u) => { asked.push(String(u)); return { ok, json: async () => ({ proposals: list }) }; };
   assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([P(A)]), now: NOW }), true);
   assert.match(asked[0], /^https:\/\/api\.test\/governance\/proposals\?status=active&network=mainnet$/);
   assert.equal(unseen({ mem: m, now: NOW }), 1);
-  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 29 * 60e3 }), false, 'read 29 minutes ago: not asked');
+  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 5 * H }), false, 'read 5 hours ago: not asked');
   assert.equal(asked.length, 1);
-  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([], false), now: NOW + 31 * 60e3 }), false, 'the API said no');
-  assert.equal(JSON.parse(m.getItem(GOV_OPEN)).at, NOW, 'what was kept stays');
-  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 31 * 60e3 }), true);
-  assert.equal(unseen({ mem: m, now: NOW + 31 * 60e3 }), 0);
+  // the API says no, then does not answer at all: what was kept stays, and neither is asked again by the next page
+  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([], false), now: NOW + 7 * H }), false);
+  assert.equal(JSON.parse(m.getItem(GOV_OPEN)).open.length, 1, 'what was kept stays');
+  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 8 * H }), false, 'a failed read is not made again at once');
+  assert.equal(asked.length, 2);
+  await assert.rejects(refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: async () => { asked.push('x'); throw new Error('offline'); }, now: NOW + 14 * H }));
+  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 15 * H }), false, 'nor one that threw');
+  assert.equal(await refreshOpen({ api: 'https://api.test', mem: m, fetchImpl: answer([]), now: NOW + 21 * H }), true);
+  assert.equal(unseen({ mem: m, now: NOW + 21 * H }), 0);
+});
+
+test('a browser that refuses the page its storage gets no dot, and nothing throws', async () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } });
+  try {
+    assert.doesNotThrow(() => keepOpen([P(A)]));
+    assert.doesNotThrow(() => markSeen([A]));
+    assert.equal(unseen(), 0);
+    assert.equal(await refreshOpen({ api: 'https://api.test', fetchImpl: async () => { throw new Error('should not be asked'); } }), false);
+  } finally { if (real) Object.defineProperty(globalThis, 'localStorage', real); else delete globalThis.localStorage; }
+});
+
+test('a seen list that is not a list is no list', () => {
+  const m = mem();
+  keepOpen([P(A)], { mem: m, now: NOW });
+  m.setItem(GOV_SEEN, '5');
+  assert.equal(unseen({ mem: m, now: NOW }), 1);
 });

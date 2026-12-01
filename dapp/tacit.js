@@ -34664,27 +34664,45 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
 // Post a weight proof (a Bitcoin vote, or opening a proposal). The API verifies the history of each note the proof cites, hop
 // by hop, and a long history takes it more than one request: it answers 503 { preparing, retry_after } and keeps what it
 // verified, so the same proof asked again gets further. Ask until it answers, for at most GOV_HISTORY_WAIT_MS, telling the
-// caller each time (onWait(asks)). One request is given GOV_POST_TIMEOUT_MS, so a server that never answers is an error
-// the holder sees, not a button that says "Voting…" for good.
-const GOV_HISTORY_WAIT_MS = 20 * 60e3, GOV_POST_TIMEOUT_MS = 60e3;   // a few hundred hops at about a second each is several minutes
+// caller each time (onWait(asks)).
+// An ask whose outcome is not known is asked again too, a few times in a row (GOV_UNSURE_TRIES): no answer within
+// GOV_POST_TIMEOUT_MS, a connection that dropped, an answer that could not be read, a 429, 502 or 504. Asking again is safe:
+// the body is the same, a vote sent twice is the same vote, and a proposal sent twice is refused as "already exists" with its
+// id, which is this proposal, opened. When that runs out the holder is told what is known: that no answer came, and that it
+// may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
+const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
 async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
-  const until = now() + GOV_HISTORY_WAIT_MS;
+  const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
+  const secs = (j, r) => Math.min(30, Math.max(1, Number(j?.retry_after) || Number(j?.retryAfter) || Number(r?.headers?.get?.('retry-after')) || 2));
+  const tell = (asks) => { if (onWait) { try { onWait(asks); } catch { } } };
+  let unsure = 0;      // asks in a row whose outcome is not known (no answer counts double: it has already cost a minute)
   for (let asks = 1; ; asks++) {
-    let r;
+    let r = null, j = null, lost = '';
     try {
-      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+      j = await r.json();
     } catch (e) {
-      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error(`${what} got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds. Nothing was recorded; try again shortly.`);
-      throw e;
+      const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      if (r && !timedOut && !r.ok) j = {};      // an error page that is not JSON: the status says what it is
+      else { lost = timedOut ? `got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds` : r ? 'got an answer that could not be read' : 'could not reach the server'; unsure += timedOut ? 2 : 1; }
     }
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 503 && j.preparing && now() < until) {
-      if (onWait) { try { onWait(asks); } catch { } }
-      await sleep(Math.min(30, Math.max(1, Number(j.retry_after) || 2)) * 1000);
-      continue;
+    if (!lost) {
+      if (r.status === 503 && j.preparing) {
+        unsure = 0;
+        if (now() >= until) throw new Error(j.error || `${what} failed (503)`);
+        tell(asks); await sleep(secs(j, r) * 1000);
+        continue;
+      }
+      // the same proposal, already open: an earlier ask of this one got through and its answer was lost
+      if (r.status === 409 && asks > 1 && typeof j.id === 'string') return { ...j, ok: true, id: j.id };
+      if (r.status === 429 || r.status === 502 || r.status === 504) { lost = j.error || `the server answered ${r.status}`; unsure += 1; }
+      else if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
+      else return j;
     }
-    if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
-    return j;
+    if (unsure > GOV_UNSURE_TRIES || now() >= until) {
+      throw Object.assign(new Error(`${what}: ${lost}. It may still have gone through: look before you try again.`), { unsure: true });
+    }
+    tell(asks); await sleep(secs(j, r) * 1000 + 1000);
   }
 }
 const _GOV_EVM_DOMAIN = new TextEncoder().encode('tacit-governance-evm-weight-v1');
