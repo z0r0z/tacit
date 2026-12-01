@@ -292,8 +292,8 @@ ok('the counters say what each rule flagged, removed, had ignored and was called
   ok('no token and a wrong token are refused, and nothing is called', noAuth.status === 401 && wrong.status === 401 && calls.length === 0);
   const a0 = await post('/mod/stray', sb());
   ok('switched off (BUGWARN_MODE unset) it accepts the report and does nothing: no note, no count, no call', a0.status === 200 && a0.json.handled === 'off' && calls.length === 0 && (await ledger()).length === 0, a0.json);
-  for (const mode of ['on', 'ON', '1', 'true', 'shadowy', ' ', 'jail']) { env.BUGWARN_MODE = mode; reset(); const r = await post('/mod/stray', sb()); if (!(r.json.handled === 'off' && calls.length === 0)) { ok(`a mode that is not "shadow" is off: ${mode}`, false, r.json); } }
-  ok('and so is every other value: only "shadow" switches it on', (env.BUGWARN_MODE = 'jail', (await post('/mod/stray', sb())).json.handled === 'off') && calls.length === 0);
+  for (const mode of ['1', 'true', 'shadowy', 'onn', ' ', 'jail']) { env.BUGWARN_MODE = mode; reset(); const r = await post('/mod/stray', sb()); if (!(r.json.handled === 'off' && calls.length === 0)) { ok(`a mode that is not "shadow" is off: ${mode}`, false, r.json); } }
+  ok('and so is every other value: only "shadow" and "on" switch it on', (env.BUGWARN_MODE = 'jail', (await post('/mod/stray', sb())).json.handled === 'off') && calls.length === 0);
   env.BUGWARN_MODE = 'shadow';
   const bad = [await post('/mod/stray', 'not json'), await post('/mod/stray', '[]'), await post('/mod/stray', sb({ guild: '900000000000000002' })), await post('/mod/stray', sb({ channel: 'x' })), await post('/mod/stray', sb({ message: 7 })),
     await post('/mod/stray', sb({ author: null })), await post('/mod/stray', sb({ author: { id: 'u1', username: 'x' } })), await post('/mod/stray', sb({ author: { id: 5, username: 'x' } }))];

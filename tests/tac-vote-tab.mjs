@@ -100,6 +100,7 @@ try {
     const { ctx, page } = await open(DESK, '/govern/?in=tac', OPEN([A]));
     await page.waitForFunction(() => /A question for holders/.test(document.querySelector('#app')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForFunction(() => window.tacitVotes?.() === 0, null, { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(400);      // (an entry takes its ground over 150 ms: read after it has, not at its start)
     const s = await state(page);
     ok(s.sec === 'tac/vote' && s.of === 'tac' && s.head === '$TAC' && s.current === 'Vote', `/govern/?in=tac is $TAC › Vote (${s.sec}, ${s.head}, ${s.current})`);
     ok(s.entryOn, '$TAC is the header entry marked');
