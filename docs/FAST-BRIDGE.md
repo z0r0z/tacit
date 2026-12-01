@@ -265,7 +265,8 @@ kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and
   a line saying why it costs more, and locks as for any quote (`takesAny` is true for a lineage quote). The press asks again at the same kind of price.
 - **Rollout.** Ads with an unknown member are hidden from a page that does not know it, so the order is: ship the page and the board's `AD_MEMBERS` first, let
   the cached pages age out (the service worker updates within a visit or two), and only then let providers advertise `lineageBps`. Nothing advertises it yet.
-- **Not done.** The provider-side setting (a field on the `/fast/` provider panel and in the LP daemon's config), the Bridge tab's use of a lineage quote
+- **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
+- **Not done.** The Bridge tab's use of a lineage quote
   (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
   only be traded on Bitcoin: the notes buyer, or its own book).
 

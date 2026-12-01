@@ -5,7 +5,7 @@ import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { getUx as loadUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { onMainnet, connectedInjected } from '/eth-nodes.js';
 import { mountFast } from '/fast/ui.js?cb=513d62b7';
-import { mountProvide } from '/fast/provide.js?cb=cb0cf7d2';
+import { mountProvide } from '/fast/provide.js?cb=f61834e1';
 import { mountBound } from '/fast/bound.js?cb=646fbfb0';
 import { mountReverse } from '/fast/reverse.js?cb=68f3fe67';
 import { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
