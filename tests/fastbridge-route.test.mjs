@@ -176,6 +176,43 @@ test('an offer is fitted to the note: the first provider that takes its history 
   assert.equal(await bare.fit(ob, note), ob);
 });
 
+test('every provider screens the note out but one names a price for it: the offer is that quote, asked with the price, and the receipt says why it costs more', async () => {
+  const lineage = Object.assign(new Error('refused'), { code: 'lineage' });
+  const mk = (over = {}) => {
+    const s = session(), plain = s.quoteAll;
+    s.calls.lineageAsks = [];
+    s.quoteAll = async (ps, units, o = {}) => {
+      const r = await plain(ps, units);
+      if (o.lineage) { s.calls.lineageAsks.push(ps.map((p) => p.name)); for (const x of r.quotes) { const extra = (units * 200n) / 10000n; x.quote = { ...x.quote, lineage: true, fee: x.quote.fee + extra, evmAmount: x.quote.evmAmount - extra, ...over }; } }
+      return r;
+    };
+    s.cost = async (o) => { s.calls.costs.push(o); if (!o.quote.lineage) throw lineage; return { short: false, fee: 3100, take: 8046, total: 11146 }; };
+    return s;
+  };
+  const ps = [provider('Plain', { feeBps: 20 }), provider('Priced', { feeBps: 70, lineageBps: 200 })];
+  const s = mk(), fr = routeOf(ps, s), o = await fr.offer(100n * TAC), f = await fr.fit(o, note);
+  assert.equal(f.ok, true); assert.equal(f.lineage, true); assert.equal(f.provider.name, 'Priced');
+  assert.deepEqual(s.calls.lineageAsks, [['Priced']], 'only a provider that names a price is asked for it');
+  assert.equal(f.quote.lineage, true); assert.equal(f.quote.fee, (100n * TAC * 70n) / 10000n + TAC + 2n * TAC, 'its fee and the price on top');
+  assert.deepEqual(shown(f).rc.find((r) => r[0] === 'Why more').slice(0, 2), ['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee']);
+  assert.equal(shown(o).rc.some((r) => r[0] === 'Why more'), false, 'a plain quote says nothing of it');
+  await fr.start(f, note);
+  assert.equal(s.calls.starts[0].quotes[0].quote.lineage, true, 'and the bridge starts on the lineage quote');
+  // no provider names a price: the refusal stands
+  const s2 = mk(), fr2 = routeOf([provider('A'), provider('B')], s2), n2 = await fr2.fit(await fr2.offer(100n * TAC), note);
+  assert.deepEqual([n2.ok, n2.why], [false, 'lineage']); assert.deepEqual(s2.calls.lineageAsks, []);
+  // the price is above what the tab shows (a fee over 5%): the refusal stands, and the fast page quotes it with its warning
+  const s3 = mk({ highFee: true }), fr3 = routeOf(ps, s3), n3 = await fr3.fit(await fr3.offer(100n * TAC), note);
+  assert.deepEqual([n3.ok, n3.why], [false, 'lineage']);
+  // a provider that names a price but cannot take this size is not asked
+  const s4 = mk(), fr4 = routeOf([provider('Plain'), provider('Small', { lineageBps: 200, maxAmount: 50n * TAC })], s4), n4 = await fr4.fit(await fr4.offer(100n * TAC), note);
+  assert.equal(n4.ok, false); assert.deepEqual(s4.calls.lineageAsks, []);
+  // the session cannot ask for the price: the refusal stands
+  const s5 = mk(); s5.quoteAll = async (p, u, o = {}) => { if (o.lineage) throw new Error('down'); return session().quoteAll(p, u); };
+  const fr5 = routeOf(ps, s5), n5 = await fr5.fit(await fr5.offer(100n * TAC), note);
+  assert.deepEqual([n5.ok, n5.why], [false, 'lineage']);
+});
+
 test('the bridges are not taken on when the session cannot be opened, and the caller is told', async () => {
   let failed = null;
   const fr = makeFastRoute({ discover: async () => [], open: async () => { throw new Error('no session'); } });
@@ -190,7 +227,10 @@ test('what the tab shows for an offer: the arrival, the fee, the Bitcoin cost, t
   const v = shown(o);
   assert.equal(v.out, '98.7'); assert.equal(v.go, 'Bridge fast'); assert.equal(v.fast, true); assert.equal(v.warn, false); assert.equal(v.line, '');
   assert.deepEqual(v.rc.map((r) => r.slice(0, 2)), [['Arrives', '98.7 private TAC on Ethereum'], ['Provider fee', '1.3 TAC (1.30%)'], ['Bitcoin fee', '≈ 11,146 sats'], ['Time', 'about 15 minutes'], ['If it stalls', 'the lock returns to your address after about a day']]);
-  assert.equal(v.rc[2][3], '8,046 sats of it is the provider’s take'); assert.equal(v.rc[1][3], 'Tacit');
+  assert.equal(v.rc[2][3], '8,046 sats of it is the provider’s take, and the provider keeps it if the bridge does not go through'); assert.equal(v.rc[1][3], 'Tacit');
+  o.cost = { short: false, fee: 3100, take: 8046, total: 11146, takeInLock: true };
+  assert.match(shown(o).rc[2][3], /and it comes back to you if the bridge does not go through/, 'a take locked with the lock comes back on a refund');
+  o.cost = { short: false, fee: 3100, take: 8046, total: 11146 };
   o.cost = { short: true, have: 1200, need: 11146 };
   const lacking = shown(o);
   assert.equal(lacking.warn, true); assert.match(lacking.line, /holds 1,200 sats for fees, short of the 11,146 sats this needs/);
