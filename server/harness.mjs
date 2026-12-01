@@ -89,7 +89,10 @@ export function describeClient(nodeReq, env) {
   const h = nodeReq.headers, peer = String(nodeReq.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   const kind = !peer ? 'none' : /^(127\.|::1$)/.test(peer) ? 'loopback' : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80:)/i.test(peer) ? 'private' : 'public';
   const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').filter((x) => x.trim()).length : 0;
-  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8) };
+  // each address a request carries, as the same keyed hash (which hop is the client's shows as the one that changes from one client to another)
+  const hk = (v) => ipBucket(env, ipKey(String(v).trim())).slice(0, 6);
+  const chain = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').map((x) => x.trim()).filter(Boolean).slice(-6).map(hk) : [];
+  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8), seen: { trueClientIp: h['true-client-ip'] ? hk(h['true-client-ip']) : null, peer: nodeReq.socket?.remoteAddress ? hk(nodeReq.socket.remoteAddress) : null, forwardedFor: chain } };
 }
 function rawClientIp(nodeReq, env) {
   const h = nodeReq.headers;

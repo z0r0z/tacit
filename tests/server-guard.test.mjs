@@ -79,11 +79,13 @@ await test('through the real server: a crowd asking for the board is one read of
   const hz = await (await fetch(`${base}/healthz`)).json();
   assert.equal(hz.ok, true); assert.ok(hz.guard && typeof hz.guard.lagMs === 'number' && hz.guard.shedding === false);
   // how the client address was found is said without the address: the same asker has the same key, a spoofed header changes nothing unless the proxy is trusted
-  assert.deepEqual(Object.keys(hz.client).sort(), ['forwardedHops', 'key', 'peer', 'trueClientIp', 'trusted']);
+  assert.deepEqual(Object.keys(hz.client).sort(), ['forwardedHops', 'key', 'peer', 'seen', 'trueClientIp', 'trusted']);
+  assert.deepEqual(Object.keys(hz.client.seen).sort(), ['forwardedFor', 'peer', 'trueClientIp']);
   assert.equal(hz.client.peer, 'loopback'); assert.equal(hz.client.trusted, false); assert.match(hz.client.key, /^[0-9a-f]{0,8}$|^\d+\.\d+\.\d+\.\d+$|^::/);
   assert.ok(!JSON.stringify(hz.client).includes('198.51.100'), 'a header\'s address is not echoed');
+  assert.ok(!JSON.stringify(hz.client).includes('127.0.0.1'), 'nor the connection\'s own');
   const spoof = await (await fetch(`${base}/healthz`, { headers: { 'True-Client-IP': '198.51.100.9', 'X-Forwarded-For': '1.1.1.1, 2.2.2.2, 3.3.3.3' } })).json();
-  assert.equal(spoof.client.trueClientIp, true); assert.equal(spoof.client.forwardedHops, 3); assert.equal(spoof.client.key, hz.client.key, 'with the proxy not trusted a client\'s header does not change who it is');
+  assert.equal(spoof.client.trueClientIp, true); assert.equal(spoof.client.forwardedHops, 3); assert.equal(spoof.client.seen.forwardedFor.length, 3); assert.ok(spoof.client.seen.forwardedFor.every((k) => /^[0-9a-f]{6}$/.test(k)), 'each hop is a short keyed hash'); assert.equal(spoof.client.key, hz.client.key, 'with the proxy not trusted a client\'s header does not change who it is');
   await new Promise((r) => server.close(r));
 });
 
