@@ -14,9 +14,14 @@ Bitcoin, the pool's lock set on Ethereum. The only thing that links them is a se
    `546 + 750 vB × 2 × the fee rate`, which the user's client accepts up to 30,000 sats).
 2. The user picks a note, derives `t` and `T = t·G` from its key and the note's outpoint, and moves the amount into a
    Taproot output keyed `P_LP + T` with a refund leaf `<csv> OP_CHECKSEQUENCEVERIFY OP_DROP <user> OP_CHECKSIG`. A
-   sealed OP_RETURN in the same transaction lets the user find the lock again from its key, and a plain output of
-   `takeSats` to the LP's own address pays for the take, so a provider needs no Bitcoin of its own: by the time it takes,
-   that output is confirmed with the lock. The LP refuses a lock that does not pay it, and keeps it if the user refunds.
+   sealed OP_RETURN in the same transaction lets the user find the lock again from its key, and an output of `takeSats`
+   pays for the take, so a provider needs no Bitcoin of its own: by the time it takes, that output is confirmed with the
+   lock. The LP refuses a lock that does not pay it. The output is one of two kinds. A provider that says `takeInLock` in its
+   quote (`FB_LP_TAKE_IN_LOCK=on`) is paid by a second output of the lock's own script: only its key with `t` opens it (it
+   sweeps it to its own address first and takes the note with that coin), and the user's refund leaf opens it too, so the
+   take is the provider's when the swap is done and the user's when it is not. Any other provider is paid by a plain output
+   to its own address, which it keeps if the user refunds; a page uses the first kind only when the quote asks for it, and a
+   provider answers either kind.
 3. The user sends the LP its lock offer. The LP reads the lock from the chain: the transaction and the notes it
    spends, the note the validator derives, its asset and commitment, its confirmations, and whether a spent note is
    already consumed on Ethereum.
@@ -47,7 +52,10 @@ the provider's own:
 
 - **An ad.** A provider signs an ad with its claim key: its terms (fee, limits, timelock), what it can take now, and the gateway
   key requests are sealed to. An ad stands for a few minutes and is posted again every minute. A user's page checks each
-  ad's signature itself, whoever delivered it.
+  ad's signature itself, whoever delivered it. An ad has the members `AD_MEMBERS` lists (`dapp/fastbridge-board.js`) and no
+  others, and a name of plain text (no `<` or `>`, no control characters): the board and every page refuse one that does not, so
+  a program that reads the board's `/ads` can rely on that, though it should still escape what it shows. A new member goes in
+  that list first, and a provider posts it once the board and the pages know it.
 - **A board.** The ads are posted to a small board, which also carries requests and answers: a request is sealed to the
   provider's gateway key and an answer to the request's one-time key (the private route's sealing, `dapp/sealed-request.js`),
   and only the provider the request was for can post its answer. The board can drop or delay a message and can read, change
@@ -55,9 +63,34 @@ the provider's own:
   answers what a daemon does. A provider that serves HTTP can be listed directly as well.
 - **A choice.** The page asks every provider that can take the amount for a quote, shows the best, and asks the next best
   when the first cannot hold the payout.
-- **A wait.** When no provider online takes the amount, the page keeps a want for the key in the browser and posts it to the
+- **A split.** When no one provider takes the amount whole but the providers that take any TAC hold it between them, the fast page splits
+  it (`dapp/fast/sweep.js`, `sweepOffer` and `startSweep` in `dapp/fast/wire.js`, `sweep` in `dapp/fastbridge-client.js`): at most four parts,
+  planned for the least fee kept (each provider gives its least and the cheapest rate is filled first; a part costs a small fixed amount in the
+  ranking, so a plan with fewer parts wins when it costs almost the same). Each part is a whole swap of its own, quoted by its own provider for its own
+  amount, locked from notes of its own with its own refund, so one that stops costs the others nothing. Every part's payout is held by its
+  provider before the first lock is built, so a provider that cannot hold its share is found out while the TAC is still in hand and nothing has
+  been sent; the page then plans the split again without it. The parts are then locked one at a time, each leaving alone the fee coins the parts
+  before it spent (`feeInputs` on each swap's record). A part that cannot be started after another has been leaves that one under way, and the page
+  says how much was not. Each part is listed as "Part n of m" (`sweep` on the record). A lock spends notes whole and what is left of one comes back
+  unconfirmed, so a split needs a note for each part (the page says so when the key's TAC is in too few) and a confirmed fee coin for each lock.
+- **A wait.** When no provider online takes the amount, and it cannot be split either, the page keeps a want for the key in the browser and posts it to the
   boards, signed by a key made for it alone, for up to a day. Providers see what is waiting (the provider panel, and an alert in
   the daemon); the holder is told on `/fast/`, and on the front page once, when a provider can take it. A want moves nothing.
+  A want may also name the most its holder will pay, `maxFeeBps` (what the provider keeps, its rate and its flat part together, as hundredths of a percent
+  of the amount; whole numbers from 0 to 10000, the page asks for 0 to 90%). The field is optional and is signed with the rest, so no one on the way can
+  change it; a want that names none is the want it was before prices, byte for byte, and any fee the page quotes will do. The price is the demand a
+  provider sees: the panel shows it beside the size and counts a want as one this key can take only when the fee it would keep is within it ("N more at a lower
+  fee" says how many it would take at a lower one), and the daemon's alert says what they pay at most and how many its own fee meets. The holder is told
+  only of a provider that keeps no more than the price (`meetsPrice`, `dapp/fastbridge-board.js`, the one judgement every page and the daemon use; it
+  is the provider's own sum, `feeOf`, so a want is judged as the quote will be), and the page says when every provider that could take it asks more.
+  A board needs no change for prices: it keeps a want as it came, and a reader that does not know the field leaves it out.
+- **Depth.** `/fast/` has a section, closed until opened and needing no key, that lays the providers out as a ladder (`dapp/fast/ladder.js`): what each
+  size costs, from the least any provider takes through round sizes (10, 30, 100, 300, 1,000 TAC and on) to the most that can be had now, as the page would
+  bridge it. A provider's fee is a rate and a flat part, so the cost of a size is a curve and the cheapest provider changes with it; a size one provider
+  takes whole goes to the cheapest of those that do, and a size none takes whole is split (the row says across whom), so the ladder shows what the page
+  will do and not a cheaper split it would not. Below it, what is waiting for a provider, grouped by the price it will pay (those that name none first, then
+  the highest price down), read from the boards when the section opens and each minute while it stays open. It is a view of what the quotes will say, not a
+  book that matches anything: a bridge still runs by asking a provider for a quote.
 
 A provider in a page is for modest amounts: it answers requests and takes the Bitcoin while the page is open, and swaps that
 are open when the page closes are tended again the next time the key is opened. A provider that is a process (`fastbridge-lp/`)
@@ -202,6 +235,8 @@ needed. The wait is paid once, when the TAC is made ready, not when it moves.
 | `dapp/fastbridge-evm.js` | the pool side of both machines on the pool wallet module: time, the lock set, who claimed, the lock, claim and refund ops, sending them through the relay |
 | `dapp/fastbridge-http.js` | the user's side of a provider's API: the terms, a quote, a reservation, the offer, the pool lock's offer, over HTTP or any other transport |
 | `dapp/fastbridge-provider.js` | a provider's engine: its quotes, what it can take, reservations and the handler of a user's requests, over the Ethereum-locker machine; one module for a page and a process |
+| `dapp/fastbridge-reverse-provider.js` | a provider's reverse side (Ethereum to Bitcoin): its quotes and routes (`/reverse/...`) over the Bitcoin-locker machine, from a Bitcoin address of its own, with the sends at once and the TAC out at once bounded |
+| `dapp/fastbridge-reverse-client.js` | the user's side of the reverse direction: the quote checked before it is shown, the Ethereum-locker machine, and the passes that fetch the provider's lock offer and post the pool offer back |
 | `dapp/fastbridge-board.js` | the board's rules: signed ads, sealed requests and answers, bounded queues |
 | `dapp/fastbridge-board-client.js` | a board reached over HTTP |
 | `dapp/fastbridge-mailbox.js` | requests sealed to a provider and carried by a board: the user's counter, the provider's mailbox, its ad |
@@ -214,8 +249,33 @@ needed. The wait is paid once, when the TAC is made ready, not when it moves.
 Each machine takes its chain access as arguments (`ctx`, documented in its header), keeps one JSON record per swap,
 and advances with `step(record)`.
 
+## A price for a history the proof cannot follow (prototype, not live)
+
+A provider that screens refuses a note whose history the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool), because it
+rebalances by bridging home and could not bridge that note back. It may still take such a note for a price: `lineageBps` in its terms, a rate on the amount
+kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and says nothing of it.
+
+- **Terms and ad.** `lineageBps` (an integer, 1 to 10000) is in the signed ad and `/info` of a provider that screens and names a price; `termsOf` reads it
+  as `terms.lineageBps` (null otherwise). It is an ad member (`AD_MEMBERS`), so a page that does not know it does not list that provider: see Rollout.
+- **Quote.** `POST /quote { amount, lineage: true }` answers a quote priced with the rate on top, sealed as version `02` (the version byte is under the MAC,
+  so a plain quote cannot be turned into one that passes the screen). A provider with no rate refuses to quote it.
+- **Screen.** A lock for a version-02 quote is let through for a note the proof cannot follow (`lineageScreen(inputs, { lineage })`); a note that could not
+  be read still asks again, so a price never buys a guess.
+- **Page.** When every provider turns a history away, the page asks those that name a price for it (`quoteAll(..., { lineage: true })`), shows the quote with
+  a line saying why it costs more, and locks as for any quote (`takesAny` is true for a lineage quote). The press asks again at the same kind of price.
+- **Rollout.** Ads with an unknown member are hidden from a page that does not know it, so the order is: ship the page and the board's `AD_MEMBERS` first, let
+  the cached pages age out (the service worker updates within a visit or two), and only then let providers advertise `lineageBps`. Nothing advertises it yet.
+- **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
+- **Not done.** The Bridge tab's use of a lineage quote
+  (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
+  only be traded on Bitcoin: the notes buyer, or its own book).
+
 ## Known limits
 
+- A split goes only to providers that take any TAC (`anyTac`), because a part is not looked at note by note for a history the bridge's proof follows;
+  a provider that screens takes whole bridges only. It is on the fast page: the front page's Bridge tab says the fast page can try splitting
+  an amount that no one provider takes, and leaves the rest to it. The parts are taken from the largest providers' room as advertised, then quoted
+  for real, so a provider that has less than it said is left out and the split planned again (three tries).
 - A provider prices as it likes. A bridger's client quotes a fee up to 90% of the amount and flags one over 5% (`highFee`): the fast page
   says so in the receipt and at the first press, and the front page's Bridge tab keeps the regular bridge as its choice and says the fast
   page can still do it (`dapp/fast/fmt.js`, `route.js`). A fee over 90% is not quoted.
@@ -270,11 +330,30 @@ pinned `elf/cxfer-guest`, whose verifying key is the one inside the deployed poo
 Live on mainnet: the bridge page (`/fast/`) and the front page's Bridge tab, with providers found through the board named in
 `dapp/fast/lp.json`.
 
-Built and tested: the protocol, the transaction builders, both role machines, a simulated chain, the full swap in both
-directions against the real settle guest and the real note validator, the pool adapter, the LP process with its
-HTTP API, store and explorer adapter, the board and the mailbox over it, and the bridge page (`/fast/`) with its client,
-recovery from the key, a choice among providers, a provider mode for any key, and a browser check. The page reads its
-board from `dapp/fast/lp.json`.
+Built and tested: the protocol (its messages in both directions, `tests/adaptor-xswap.test.mjs`), the transaction builders,
+both role machines, a simulated chain, the full swap Bitcoin to Ethereum against the real settle guest and the real note
+validator (`tests/fastbridge-fork.mjs`), the pool adapter, the LP process with its HTTP API, store and explorer adapter,
+the board and the mailbox over it, and the bridge page (`/fast/`) with its client, recovery from the key, a choice
+among providers, a provider mode for any key, and a browser check. The page reads its board from `dapp/fast/lp.json`.
 
-Not built: the Ethereum to Bitcoin direction in the pages, and the claim prover's options (the relay that is not the
-provider, the user's device, a prover network).
+Ethereum to Bitcoin: the two machines, unchanged and with the roles swapped (the LP the Bitcoin locker, the user the
+Ethereum locker), complete a whole swap in the simulated chain, and the LP takes its Bitcoin note back by the timelock when
+the user never locks (`tests/fastbridge-reverse.test.mjs`; that chain mirrors the pool's checks in JS). A provider's reverse
+service and the user's client over those machines (`tests/fastbridge-reverse-service.test.mjs`, same chain) complete a swap whose
+two amounts differ by the provider's fee, refuse what they should (a key that is not a key, an amount out of range or with no TAC
+behind it, a quote that is not for the user, a lock by another key), keep a stranger's offer out, survive a provider restart, and
+bound what a stream of requests can tie up. Not run for this direction: the real settle guest, and most of the failure cases the
+other direction has (a user silent after the provider locks is covered; slow confirmations, a claim that fails to land, a pool lock
+refunded after the provider claimed late, dishonest offers are not).
+
+The provider process can run the reverse service (`FB_LP_REVERSE=on`, off by default; `fastbridge-lp/README.md`, "Selling the other way"): it
+derives a Bitcoin address of its own from the provider's key, reads the confirmed TAC at that address, bounds the sends at once and the TAC out at once,
+answers `/reverse/...` next to the forward routes, and, started with a throwaway key and nothing funded, answers `/reverse/info` (`available: 0`) from that
+address, a different one from its main address. It has not been run against a funded address, a real swap, or the real settle guest.
+
+A provider that runs it says so in its ad (a `reverse` member with that direction's terms, signed with the rest, read from `/reverse/info`), and the /fast/ page
+(`fast/reverse.js`, wired by `openReverse` in `fast/wire.js`) shows a "Send TAC to Bitcoin" panel only when a listed provider's ad has one: it quotes the cheapest
+provider with room, shows what is sent and what arrives on Bitcoin, starts the swap, and tends every provider it has asked (the providers are remembered in this
+browser, so a swap that outlasts the page is tended again when it opens). Until a provider is switched on and funded, nothing on the page changes.
+
+Not built: the claim prover's options (the relay that is not the provider, the user's device, a prover network).

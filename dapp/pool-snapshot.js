@@ -21,9 +21,9 @@ export const SNAPSHOT = Object.freeze({
   cutChars: 600_000, // a piece ends at the first block boundary past this many characters of rows; split again if it still packs over maxPiece
   gateways: Object.freeze([
     'https://ipfs.filebase.io/ipfs/',
-    'https://trustless-gateway.link/ipfs/', // raw blocks only (?format=raw), which is all a snapshot is
     'https://ipfs.orbitor.dev/ipfs/',
     'https://gateway.pinata.cloud/ipfs/',
+    'https://trustless-gateway.link/ipfs/', // raw blocks only (?format=raw), which is all a snapshot is; last, its 5xx answers carry no CORS header
   ]),
 });
 
@@ -117,8 +117,35 @@ export async function encodePiece(logs, addresses, sha256, maxPiece = SNAPSHOT.m
   return [...await encodePiece(logs.slice(0, mid), addresses, sha256, maxPiece), ...await encodePiece(logs.slice(mid), addresses, sha256, maxPiece)];
 }
 
-// The three trees the logs build: { note, lock, cdp: { count, root } }. Leaves must arrive at the positions their logs name, or this throws.
-export function treesOf(logs, { decodeLogs, Tree, pool }) {
+// ── the calldata of the transactions that inserted lock leaves ────────────────────────────────────────────────────────────────────────────
+// The stealth-lock scan (confidential-lock-scan.js) reads the settle calldata of EVERY transaction that inserted lock leaves, about 350 reads of public chain
+// data from the nodes on a first visit, and the lock tree's count and root on chain (storage slots 84, 85) check what it builds from them. They are part of the
+// snapshot as pieces of their own, listed in the manifest as `txInputs` (optional: a page that does not know the field, or cannot reach a piece, reads them
+// from the nodes as before). Rows are [transaction hash, input], in the order the transactions were first seen, so a growing set changes only its last piece.
+export const TXIN = Object.freeze({ cutChars: 450_000 });   // characters of input per piece before it is encoded; split again if it still packs over maxPiece
+const HEX32 = /^0x[0-9a-f]{64}$/, HEXBYTES = /^0x(?:[0-9a-f]{2})+$/;
+export function packInputs(rows) { return JSON.stringify({ v: SNAPSHOT.version, kind: 'txin', rows: rows.map(([h, i]) => [lc(h), lc(i)]) }); }
+export function unpackInputs(text) {
+  const p = JSON.parse(text);
+  if (!p || p.v !== SNAPSHOT.version || p.kind !== 'txin' || !Array.isArray(p.rows)) throw new Error('pool-snapshot: not a piece of transaction inputs');
+  return p.rows.map((r) => { if (!Array.isArray(r) || !HEX32.test(r[0]) || !HEXBYTES.test(r[1])) throw new Error('pool-snapshot: a malformed input row'); return [r[0], r[1]]; });
+}
+export function cutInputs(rows, cutChars = TXIN.cutChars) {
+  const out = []; let cur = [], chars = 0;
+  for (const r of rows) { cur.push(r); chars += r[1].length + 70; if (chars >= cutChars) { out.push(cur); cur = []; chars = 0; } }
+  if (cur.length) out.push(cur);
+  return out;
+}
+export async function encodeInputs(rows, sha256, maxPiece = SNAPSHOT.maxPiece) {
+  const bytes = await gzip(packInputs(rows));
+  if (bytes.length <= maxPiece) return [{ cid: rawCid(bytes, sha256), bytes, n: rows.length }];
+  if (rows.length < 2) throw new Error('pool-snapshot: one transaction\'s input packs over a piece');
+  const mid = rows.length >> 1;
+  return [...await encodeInputs(rows.slice(0, mid), sha256, maxPiece), ...await encodeInputs(rows.slice(mid), sha256, maxPiece)];
+}
+
+// The three trees the logs build, before their roots are asked for. Leaves must arrive at the positions their logs name, or this throws.
+function treesBuilt(logs, { decodeLogs, Tree, pool }) {
   const t = { note: new Tree(), lock: new Tree(), cdp: new Tree() };
   for (const ev of decodeLogs(logs.filter((l) => lc(l.address) === lc(pool)))) {
     if (!ev) continue;
@@ -130,7 +157,16 @@ export function treesOf(logs, { decodeLogs, Tree, pool }) {
       for (const l of ev.lockLeaves) t.lock.insert(l);
     } else if (ev.type === 'CdpPositionInserted') t.cdp.insert(ev.leaf);
   }
-  return Object.fromEntries(Object.entries(t).map(([k, tree]) => [k, { count: tree.leaves.length, root: tree.root() }]));
+  return t;
+}
+const rootsOf = (t) => Object.fromEntries(Object.entries(t).map(([k, tree]) => [k, { count: tree.leaves.length, root: tree.root() }]));
+// The three trees the logs build: { note, lock, cdp: { count, root } }.
+export function treesOf(logs, opts) { return rootsOf(treesBuilt(logs, opts)); }
+// The same, with the levels of the trees made in `workers` first (Tree.prepare) so the page's thread is not held while the roots are worked out; a tree they leave to the page is made there.
+export async function treesOfAsync(logs, { workers, ...opts }) {
+  const t = treesBuilt(logs, opts);
+  await Promise.all(Object.values(t).map((tree) => (typeof tree.prepare === 'function' ? tree.prepare(workers) : null)));
+  return rootsOf(t);
 }
 // The trees as the pool keeps them, so a builder adds a day's leaves without the history: { note, lock, cdp: { count, root, filled[32] } },
 // each leaf inserted as ConfidentialPool._insertTreeLeaf does (keccak, zeros[i] = keccak(zeros[i-1] ‖ zeros[i-1]), depth 32).
@@ -169,13 +205,13 @@ const b32 = (h) => Uint8Array.from(String(h).replace(/^0x/, '').padStart(64, '0'
 export const treesOfFrontiers = (fr) => Object.fromEntries(Object.entries(fr).map(([k, t]) => [k, { count: t.count, root: t.root }]));
 
 // The same, as the pool's storage holds it. getStorageAt(slotHex) → a 32-byte word.
+// (all six words are asked together: the page's first read of the pool waits on them)
 export async function poolTrees(getStorageAt) {
-  const out = {};
-  for (const [k, [count, root]] of Object.entries(TREE_SLOTS)) {
+  const got = await Promise.all(Object.entries(TREE_SLOTS).map(async ([k, [count, root]]) => {
     const [c, r] = await Promise.all([getStorageAt('0x' + word(count)), getStorageAt('0x' + word(root))]);
-    out[k] = { count: Number(BigInt(c)), root: '0x' + word(BigInt(r)) };
-  }
-  return out;
+    return [k, { count: Number(BigInt(c)), root: '0x' + word(BigInt(r)) }];
+  }));
+  return Object.fromEntries(got);
 }
 export const sameTrees = (a, b) => Object.keys(TREE_SLOTS).every((k) => a?.[k] && b?.[k] && a[k].count === b[k].count && lc(a[k].root) === lc(b[k].root));
 
@@ -196,22 +232,66 @@ export function readPointer(result) {
   } catch { return null; }
 }
 
-// The bytes a raw-block CID names, from the first gateway whose answer hashes to it.
-export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000 }) {
+// The bytes a raw-block CID names, from the first gateway whose answer hashes to it. A gateway that errors or times out
+// is asked again on a second pass (their 5xx comes in short bursts); one that served the wrong bytes is not.
+// The gateway that last served a block, asked first for the next (a session sticks to what is answering).
+let fastest = null;
+
+// A block (a raw-block CID: its bytes must hash to the CID) from the gateways, raced: the first gateway is asked at once, the next only when it has not answered within `hedgeMs` (or
+// has failed, which starts the next at once), and so on; the first answer whose bytes hash to the CID wins and the others are cancelled. One at a time, a gateway that was slow
+// (20 s before it gives up) held every piece behind it: on 2026-12-01 a first read of the pool's snapshot took 6 s to 35 s, and the gateways differ by 100x (filebase 0.04-0.15 s a
+// piece, orbitor 0.7-1.8 s, pinata 4-7 s, trustless-gateway.link answering 5xx). A gateway that served other bytes is never asked again; a second pass follows a pass in which every one failed.
+export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200 }) {
   const want = cidSha(cid);
   if (!want) throw new Error(`pool-snapshot: ${cid} is not a raw-block CID`);
   let last = null;
-  for (const g of gateways) {
-    try {
-      const raw = /trustless-gateway/.test(g);
-      const r = await fetchImpl(g + cid + (raw ? '?format=raw' : ''), { headers: raw ? { accept: 'application/vnd.ipld.raw' } : {}, signal: AbortSignal.timeout(timeoutMs) });
-      if (!r.ok) { last = new Error(`${new URL(g).host}: HTTP ${r.status}`); continue; }
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      if (bytes.length <= SNAPSHOT.maxPiece && hex(sha256(bytes)) === hex(want)) return bytes;
-      last = new Error(`${new URL(g).host}: bytes that are not ${cid}`);
-    } catch (e) { last = e; }
+  const liars = new Set();
+  const ask = async (g, signal) => {
+    const raw = /trustless-gateway/.test(g);
+    const r = await fetchImpl(g + cid + (raw ? '?format=raw' : ''), { headers: raw ? { accept: 'application/vnd.ipld.raw' } : {}, signal });
+    if (!r.ok) { last = new Error(`${new URL(g).host}: HTTP ${r.status}`); if (r.status === 404 || r.status === 410) liars.add(g); return null; }
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (bytes.length <= SNAPSHOT.maxPiece && hex(sha256(bytes)) === hex(want)) return bytes;
+    liars.add(g);
+    last = new Error(`${new URL(g).host}: bytes that are not ${cid}`);
+    return null;
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) { if (liars.size === gateways.length) break; await new Promise((r) => setTimeout(r, retryMs)); }
+    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === fastest) - (a === fastest));
+    if (!order.length) break;
+    const ctls = [];
+    const got = await new Promise((resolve) => {
+      let started = 0, settled = 0, over = false, hedge = null;
+      const startNext = () => {
+        if (over || started >= order.length) return;
+        const i = started++, g = order[i], c = new AbortController(), t = setTimeout(() => c.abort(), timeoutMs);
+        ctls[i] = c;
+        ask(g, c.signal).catch((e) => { last = e; return null; }).then((bytes) => {
+          clearTimeout(t);
+          settled++;
+          if (over) return;
+          if (bytes) { over = true; clearTimeout(hedge); fastest = g; for (const x of ctls) x.abort(); resolve(bytes); }
+          else if (settled === order.length) resolve(null);
+          else if (settled === started) { clearTimeout(hedge); startNext(); }       // everything asked so far has failed: the next goes now, not after the pause
+        });
+        if (started < order.length) hedge = setTimeout(startNext, hedgeMs);
+      };
+      startNext();
+    });
+    if (got) return got;
   }
   throw last || new Error('pool-snapshot: no gateway');
+}
+
+// Run fn over items, at most n at a time, results in order.
+async function pooled(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  }));
+  return out;
 }
 
 // The manifest and every log it lists, each piece checked against its CID. `expect`: { chainId, pool, addresses, topics } the page's read needs.
@@ -221,15 +301,19 @@ export async function loadSnapshot(cid, { fetchImpl, sha256, gateways, expect })
   const has = new Set((m.addresses || []).map(lc)), topics = new Set((m.topics || []).map(lc));
   if (!expect.addresses.every((a) => has.has(lc(a))) || !expect.topics.every((t) => topics.has(lc(t)))) throw new Error('pool-snapshot: a manifest that leaves out logs the page reads');
   if (!Number.isSafeInteger(m.to) || !Array.isArray(m.pieces)) throw new Error('pool-snapshot: a malformed manifest');
-  const pieces = new Array(m.pieces.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(4, m.pieces.length) }, async () => {
-    while (next < m.pieces.length) { const i = next++; pieces[i] = unpackPiece(await gunzip(await fetchBlock(m.pieces[i].cid, { fetchImpl, sha256, gateways }))); }
-  }));
+  const pieces = await pooled(m.pieces, 4, async (p) => unpackPiece(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways }))));
   const logs = pieces.flat();
   for (let i = 1; i < logs.length; i++) if (byChainOrder(logs[i - 1], logs[i]) >= 0) throw new Error('pool-snapshot: logs out of chain order');
   if (logs.length && blockOf(logs[logs.length - 1]) > m.to) throw new Error('pool-snapshot: a log past the manifest\'s block');
-  return { manifest: m, logs };
+  // The transaction inputs the manifest lists, if it lists any: optional, so a piece that cannot be had, or is not what it says, costs the page nothing but the reads it was saving.
+  let txInputs = null;
+  if (m.txInputs && Array.isArray(m.txInputs.pieces) && m.txInputs.pieces.length) {
+    try {
+      const got = await pooled(m.txInputs.pieces, 4, async (p) => unpackInputs(await gunzip(await fetchBlock(p.cid, { fetchImpl, sha256, gateways }))));
+      txInputs = new Map(got.flat());
+    } catch { txInputs = null; }
+  }
+  return { manifest: m, logs, txInputs };
 }
 
 // The logs of `logs` an eth_getLogs with `params` ({ address, topics }) would return.

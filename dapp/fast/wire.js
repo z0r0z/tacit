@@ -6,27 +6,34 @@
 //   const p = await openProvider({ T, withKey, ux, priv, pubHex, boards, wallet })      providing, for anyone
 //   -> { address, claimPub, inventory(), start(), stop(), status() }
 //   const list = await discoverProviders({ providers, boards })                         who there is to bridge with
+//   const r = await openReverse({ T, withKey, ux, priv, pubHex, wallet })               sending private TAC for TAC on Bitcoin, with a provider that sells that way
+//   -> { address, available(), quote({ provider, units }), start({ provider, quote }), records(), pump(), run() }
 //
 //   T  tacit.js with the key's wallet open     withKey(fn)  a call under that key (tacit-session.js)     ux  the pool module (trade/poolux.js)
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=882f11ad';
-import { makeFastBridgeEvm } from '/fastbridge-evm.js?cb=04c24703';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=90794c9f';
+import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
+import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=de77400c';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeLocalStore } from '/fastbridge-client.js?cb=a59760d0';
-import { makeLpService } from '/fastbridge-provider.js?cb=36620f82';
-import { makeMailboxCounter, makeMailboxServer, makeAdPublisher, gatewayOf } from '/fastbridge-mailbox.js?cb=e88908a8';
-import { makeBoardClient } from '/fastbridge-board-client.js?cb=850e1c5e';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
+import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
+import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
+import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
+import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
+import { adLabel } from '/fastbridge-board.js';
 import { signSchnorr } from '/bulletproofs.js';
 import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bind.js?cb=b686d883';
-import { p2trAddress } from '/crossout-notes.js?cb=c8534a8d';
+import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=d17ea9e5';
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=d17ea9e5';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
+import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
-export const EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+// four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
+export const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api'];
 const enc = new TextEncoder();
 const hmacSha256 = (k, m) => hmac(sha256, k, m);
 const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -90,10 +97,11 @@ export async function followed(tiers, pick, vet) {
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
 export function lineageScreen(vet) {
-  return async (inputs) => {
+  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
+  return async (inputs, { lineage = false } = {}) => {
     const verdicts = await vet(inputs);
     const at = (n) => verdicts.get(noteId(n));
-    if (inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
+    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
     if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
     return null;
   };
@@ -102,7 +110,7 @@ export function lineageScreen(vet) {
 // The counter of a provider from the reference kept with its swaps: one that serves HTTP, or one reached through a board.
 export function counterFor(ref, { fetchImpl = (...a) => fetch(...a), call = {} } = {}) {
   if (ref && ref.kind === 'http') return makeHttpCounter({ base: ref.base, fetchImpl });
-  if (ref && ref.kind === 'mailbox') return makeMailboxCounter({ board: makeBoardClient({ base: ref.boardBase, fetchImpl }), gateway: ref.gateway, ...call });
+  if (ref && ref.kind === 'mailbox') return makeMailboxCounter({ board: makeBoardClient({ base: ref.boardBase, fetchImpl }), gateway: ref.gateway, claimPub: ref.claimPub || null, ...call });
   return makeCounter(async () => ({ status: 503, body: { error: 'the provider is not reachable from here' } }));
 }
 
@@ -126,12 +134,17 @@ export function walletSettle({ ux, wallet, ask = () => {}, sleep = (ms) => new P
     if (!from) throw new Error('the wallet gave no account');
     const to = ux.cfg.pool, data = ux.settleCalldata(x);
     await ux.rpc('eth_call', [{ from, to, data }, 'latest']);
-    const txHash = await w.request({ method: 'eth_sendTransaction', params: [{ from, to, data }] });
-    for (const end = Date.now() + waitMs; Date.now() < end; await sleep(everyMs)) {
-      const rc = await ux.rpc('eth_getTransactionReceipt', [txHash]).catch(() => null);
-      if (rc) { if (rc.status !== '0x1') throw new Error(`the settle sent from your wallet failed (${txHash})`); return { txHash }; }
-    }
-    throw new Error(`the settle sent from your wallet has not landed yet (${txHash})`);
+    // The wait follows a speed-up or cancel in the wallet (activity.js waitMined, loaded when first wanted: a speed-up sends another transaction at the same nonce and the first
+    // hash never confirms); where that cannot load, it is the plain wait it was. What is told the relay is the hash that landed.
+    const A = await import('../activity.js').catch(() => null), ask = () => w.request({ method: 'eth_sendTransaction', params: [{ from, to, data }] });
+    const txHash = A?.sendGuess ? await A.sendGuess({ read: (m, p) => ux.rpc(m, p), request: ask, from, to, data }) : await ask();   // (with the guess a wallet on a private mempool needs)
+    let got;
+    if (A?.waitMined) got = await A.waitMined({ read: (m, p) => ux.rpc(m, p), hash: txHash, timeoutMs: waitMs, every: everyMs, sleep });
+    else for (const end = Date.now() + waitMs; !got && Date.now() < end; await sleep(everyMs)) { const rc = await ux.rpc('eth_getTransactionReceipt', [txHash]).catch(() => null); if (rc) got = { rc }; }
+    if (got?.replaced) throw new Error(`the settle sent from your wallet was replaced there, by a cancel or another transaction, before it was mined, so it never ran (${txHash})`);
+    if (!got?.rc) throw new Error(`the settle sent from your wallet has not landed yet (${txHash})`);
+    if (got.rc.status !== '0x1') throw new Error(`the settle sent from your wallet failed (${txHash})`);
+    return { txHash: got.rc.transactionHash || txHash };
   }
 }
 
@@ -148,7 +161,7 @@ function sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag, forNotes, w
     ...(forNotes ? { tacit: T, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]), poolAddress: ux.cfg.pool, binding: ux.chainBindingHex(), keccak256: keccak_256, secp } : {}),
   });
   const seed = hmac(sha256, priv, enc.encode(seedTag));
-  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log });
+  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, walletPriv: priv, seed, asset: asset.evmAsset, poolAddress: ux.cfg.pool, selfSettle: wallet ? walletSettle({ ux, wallet, ask }) : null, log, trace: makeTxTracer({ fetchImpl, nodes: TRACE_NODES.filter((u) => !/tatum/.test(u)), pool: ux.cfg.pool }), quorum: makeNodeQuorum({ fetchImpl, nodes: EN.browserAgreeNodes?.() }) });
   return { prims, btc, seed, evm };
 }
 
@@ -158,7 +171,9 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   const asset = { btcAsset: TAC_ASSET, evmAsset: TAC_ASSET, ...pins };
   const { prims, btc, seed, evm } = sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag: 'tacit-fastbridge-user-seed', wallet, ask });
   const store = makeLocalStore(`tacit-fastbridge-v1:mainnet:${pubHex}:`);
-  const market = makeFastBridgeMarket({ btc, evm, store, seed, pins: asset, counterFor: counterOf, ...(now ? { now } : {}) });
+  // a note the regular bridge holds (a bridge of its own in progress on it) is not one a fast bridge takes, and the other way round
+  const taken = (txid, vout) => { try { return !!T.bridgeUx().isReserved(txid, vout); } catch { return false; } };
+  const market = makeFastBridgeMarket({ btc, evm, store, seed, pins: asset, counterFor: counterOf, makeClient: (a) => makeFastBridgeClient({ ...a, taken }), ...(now ? { now } : {}) });
   const notes = () => withKey((t) => notesOf(t, asset.btcAsset));
   const balance = async () => (await notes()).reduce((s, n) => s + n.amount, 0n);
   const fastFirst = async (all, quotes) => untrackedFirst(all, await withKey((t) => t.bridgeUx().noteTracking(all)).catch(() => null),
@@ -180,7 +195,7 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // follows: the notes the lock would spend are looked at first (`followed`) and one it would refuse is left out. A provider that takes any
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
-  const takesAny = (x) => !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
+  const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
   const pool = async (quotes, only, any = false, onProgress = null) => {
     const all = await notes();
     let tiers;
@@ -212,9 +227,51 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     }
     throw last || refused || new Error('the provider cannot hold that amount');
   }
+  // A bridge no one provider can take, split across several (fast/sweep.js). The parts are planned from the providers' terms and the key's notes,
+  // each part is quoted by its own provider, and what the lot costs on Bitcoin is priced. Only providers that take any TAC are asked: a part is not
+  // looked at note by note. `exclude` holds provider ids left out. Resolves to { ok: true, legs, fee, receive, minConfs, cost, high } or
+  // { ok: false, why }: 'size' (the providers hold less together), 'notes' (the key's notes cannot be shared out, one lock to a note), 'busy'
+  // (a provider did not quote its part, and no other split is left).
+  async function sweepOffer(providers, units, { exclude = new Set() } = {}) {
+    const amount = BigInt(units), client = market.clientFor(null), all = await notes(), free = await client.freeNotes(all), skip = new Set(exclude);
+    let busy = null;
+    for (let round = 0; round < 3; round++) {
+      const plans = splitAmount({ amount, providers, exclude: skip });
+      if (!plans.length) return busy || { ok: false, why: 'size' };
+      let chosen = null;
+      for (const plan of plans.slice(0, 12)) {
+        const funded = assignNotes(plan.legs.map((l) => l.amount), free, client.pickNotes);
+        if (funded) { chosen = { plan, funded }; break; }
+      }
+      // `fit`: the most that these notes and providers can carry now (one part, or a split they can be shared out for), so the page can say what to bridge instead
+      if (!chosen) return { ok: false, why: 'notes', parts: plans[0].legs.length, notes: free.length, held: free.reduce((s, n) => s + BigInt(n.amount), 0n), fit: reachable({ providers, notes: free, pick: client.pickNotes, exclude: skip }) };
+      const legs = await Promise.all(chosen.plan.legs.map(async (l, i) => {
+        const r = await market.quoteAll([l.provider], l.amount);
+        return { provider: l.provider, amount: l.amount, notes: chosen.funded[i].notes, quote: r.quotes[0] ? r.quotes[0].quote : null, error: r.failed[0] ? r.failed[0].error : null };
+      }));
+      const bad = legs.filter((l) => !l.quote);
+      if (bad.length) { for (const b of bad) skip.add(b.provider.id); busy = { ok: false, why: 'busy', error: bad[0].error }; continue; }
+      // priced part by part as they are locked; a cost that cannot be read (an explorer is down) is left unsaid, as for a single bridge
+      const priced = await market.sweepCost({ legs, notes: all }).catch(() => null);
+      const sats = (k) => (priced ? priced.legs.reduce((s, c) => s + (c && c[k] ? c[k] : 0), 0) : 0);
+      const stuck = priced && !priced.ok ? priced.legs[priced.at] : null;
+      return {
+        ok: true, amount, legs,
+        fee: legs.reduce((s, l) => s + (l.quote.btcValue - l.quote.evmAmount), 0n), receive: legs.reduce((s, l) => s + l.quote.evmAmount, 0n),
+        minConfs: Math.max(...legs.map((l) => Number(l.quote.minConfs) || 1)),
+        cost: priced ? { total: sats('total'), take: sats('take'), short: !!(stuck && stuck.short), at: priced.ok ? null : priced.at, need: stuck ? stuck.need || null : null, have: stuck ? stuck.have || null : null } : null,
+        high: { fee: legs.some((l) => l.quote.highFee), take: legs.some((l) => l.quote.highTake) },
+      };
+    }
+    return busy || { ok: false, why: 'busy' };
+  }
+  // The most this key can bridge now, as far as its notes reach (fast/sweep.js reachable): what Max fills in.
+  const maxNow = async (providers) => { const client = market.clientFor(null); return reachable({ providers, notes: await client.freeNotes(await notes()), pick: client.pickNotes }); };
+  const startSweep = async (offer) => market.sweep({ legs: offer.legs.map(({ provider, quote, notes: legNotes }) => ({ provider, quote, notes: legNotes })), notes: await notes() });
   return {
     address: prims.wallet.address(), notes, balance, market,
     quoteAll: (providers, units, o) => market.quoteAll(providers, units, o),
+    sweepOffer, startSweep, maxNow,
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {
       const ref = provider ? provider.ref : null, p = provider || { ref };
@@ -231,6 +288,88 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
       try { await followed([all], pick, (ns) => vet(ns)); return 'all'; } catch (e) { if (e && e.code === 'lineage') return 'any'; throw e; }
     },
     records: market.records, run, recover: market.recover,
+  };
+}
+
+// ── private TAC sent for TAC on Bitcoin: the other direction, with a provider whose ad has `reverse` terms (fastbridge-reverse-client.js) ──
+// The provider locks a Bitcoin note first; the key locks its private TAC in the pool for the provider; the provider claims it, which gives the key
+// what it needs to take the Bitcoin note. One client for each provider (its quotes and swaps are kept apart), and the providers a key has asked are
+// remembered, so a swap that outlasts the page is tended again when the page opens. `clientOf(provider)` is for a test.
+export async function openReverse({ T, withKey, ux, priv, pubHex, pins = {}, wallet = null, ask, fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc', now, call = {}, storage = globalThis.localStorage, clientOf = null }) {
+  const asset = { btcAsset: TAC_ASSET, evmAsset: TAC_ASSET, ...pins };
+  // the user reads the notes the provider locks (it is the Ethereum locker here), so its Bitcoin side reads the pool as a provider's does (forNotes)
+  const { btc, seed, evm } = sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag: 'tacit-fastbridge-user-reverse-seed', forNotes: true, wallet, ask });
+  const prefix = `tacit-fastbridge-reverse-v1:mainnet:${pubHex}:`;
+  const callOf = (ref) => (ref && ref.kind === 'mailbox'
+    ? makeMailboxCall({ board: makeBoardClient({ base: ref.boardBase, fetchImpl }), gateway: ref.gateway, claimPub: ref.claimPub || null, ...(now ? { now } : {}), ...call })
+    : makeHttpCall({ base: ref && ref.base, fetchImpl }));
+  const readIndex = () => { try { const j = JSON.parse(storage.getItem(prefix + 'providers') || '[]'); return Array.isArray(j) ? j.filter((p) => p && typeof p.id === 'string' && p.ref && typeof p.ref === 'object') : []; } catch { return []; } };
+  const writeIndex = (list) => { try { storage.setItem(prefix + 'providers', JSON.stringify(list)); } catch { /* not kept: the swap is still in its own store */ } };
+  const clients = new Map();
+  const clientFor = (p) => {
+    if (!clients.has(p.id)) {
+      clients.set(p.id, clientOf ? clientOf(p) : makeReverseClient({
+        lp: makeReverseCounter(callOf(p.ref)), btc, evm, seed, ...(now ? { now } : {}),
+        store: makeLocalStore(`${prefix}${p.id}:swaps:`, storage), quoteStore: makeLocalStore(`${prefix}${p.id}:quotes:`, storage),
+        pins: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset },
+      }));
+    }
+    return clients.get(p.id);
+  };
+  const remember = (p) => { const list = readIndex(); if (!list.some((x) => x.id === p.id)) writeIndex([...list, { id: p.id, name: p.name || 'Provider', ref: p.ref }].slice(-20)); };
+  const newest = (a, b) => (b.created || 0) - (a.created || 0);
+  const clock = () => (now ? now() : Math.floor(Date.now() / 1000));
+  // A swap the key asked a provider for has no record of its own until the provider has locked and its offer is taken: until then (and if the provider never locks)
+  // it is only in the quote store. The panel lists it from there, so a press is never followed by nothing on the page.
+  const asked = async (p) => {
+    const swaps = makeLocalStore(`${prefix}${p.id}:swaps:`, storage), out = [];
+    for (const q of await makeLocalStore(`${prefix}${p.id}:quotes:`, storage).list()) {
+      if (!q.swapId || (q.settled && !q.gaveUp) || await swaps.get(q.swapId)) continue;
+      if (q.gaveUp && clock() - (q.startedAt || 0) > 7 * 86400) continue;
+      out.push({
+        id: q.swapId, phase: q.gaveUp ? 'aborted' : 'asked', title: q.gaveUp ? 'Stopped' : 'Asking the provider', ended: !!q.gaveUp,
+        detail: q.gaveUp ? `${String(q.gaveUp).replace(/\.$/, '')}. Nothing of yours was locked.` : 'The provider is being asked to lock its Bitcoin. Your TAC is not locked until it has.',
+        amount: String(q.evmAmount ?? '0'), receive: String(q.btcValue ?? '0'), created: q.startedAt || 0, provider: p.name,
+      });
+    }
+    return out;
+  };
+  const gather = async (p, swapsOf) => [...(await swapsOf(p)).map((r) => ({ ...r, provider: p.name })), ...(await asked(p).catch(() => []))];
+  const records = async () => {
+    const out = [];
+    for (const p of readIndex()) { try { out.push(...(await gather(p, (x) => clientFor(x).records()))); } catch { /* a store that cannot be read shows nothing */ } }
+    return out.sort(newest);
+  };
+  // one pass over every provider asked (a provider that does not answer is tried again next pass)
+  const pump = async () => {
+    const out = [];
+    for (const p of readIndex()) {
+      try { out.push(...(await gather(p, (x) => clientFor(x).pump()))); }
+      // a pass that fails (an explorer that refuses, a provider that does not answer) still shows what is kept for this provider, so a swap does not vanish from the list while it goes on: the next pass tries again
+      catch { try { out.push(...(await gather(p, (x) => clientFor(x).records()))); } catch { /* a store that cannot be read shows nothing */ } }
+    }
+    return out.sort(newest);
+  };
+  // Tended by one page at a time, as the other direction's swaps are (the others show what is stored, and the first of them takes over when it closes)
+  const run = ({ everyMs = 15000, onChange = () => {} } = {}) => {
+    let stopped = false, busy = false;
+    const once = async () => { if (busy || stopped) return; busy = true; try { onChange(await pump()); } catch { /* the next pass */ } finally { busy = false; } };
+    const view = async () => { try { onChange(await records()); } catch { /* the next pass */ } };
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+    if (!locks || typeof locks.request !== 'function') { once(); const t = setInterval(once, everyMs); return () => { stopped = true; clearInterval(t); }; }
+    let tending = false, release = () => {};
+    view();
+    const timer = setInterval(() => { if (tending) once(); else view(); }, everyMs);
+    locks.request(`tacit-fastbridge-reverse-tend:${pubHex}`, () => new Promise((resolve) => { if (stopped) return resolve(); tending = true; release = resolve; once(); })).catch(() => {});
+    return () => { stopped = true; clearInterval(timer); release(); };
+  };
+  return {
+    address: btc.address,
+    // the private TAC the key can send now (its pool balance less what a lock's note cut costs)
+    available: () => evm.available(),
+    quote: async ({ provider, units }) => clientFor(provider).quote(units),
+    start: async ({ provider, quote }) => { const r = await clientFor(provider).start({ quote }); remember(provider); return r; },
+    records, pump, run,
   };
 }
 
@@ -335,7 +474,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     if (sum < want) throw new Error('your TAC on Bitcoin does not cover that amount in one go');
     const pair = binder.bindTransfer({ asset: hexToBytes(TAC_ASSET), notes: picked, sizes: sum > want ? [want, sum - want] : [want], satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
-    return { txid: pair.revealTxid };
+    return { txid: pair.revealTxid, rest: sum > want ? sum - want : 0n };
   }
 
   // MOVE: one ready bound note into the key's private balance, the relay settling it for a fee from the note
@@ -374,7 +513,10 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   let evmLog = () => {};
   const { prims, btc, seed, evm } = sides({ T, ux, priv, hrp, bases, fetchImpl, asset, seedTag: 'tacit-fastbridge-lp-seed', forNotes: true, wallet, ask, log: (o) => evmLog(o) });
   const claimPub = hex(prims.wallet.pub);
-  const adName = name || `Provider ${claimPub.slice(2, 8)}`;
+  const adName = name || defaultAdName(claimPub);
+  // What the last post of the ad did, on each board: the ad that stands (until when, under what name) or why it was not taken. This is what
+  // tells the one who provides whether bridgers can see them: `status().listed` while an ad stands, `adError` when the boards turn it away.
+  const posted = new Map();
   const swaps = makeLocalStore(`tacit-fastlp-v1:mainnet:${pubHex}:swaps:`), quoteStore = makeLocalStore(`tacit-fastlp-v1:mainnet:${pubHex}:quotes:`);
   const keys = gatewayOf(priv);
   // more Bitcoin confirmations for a larger amount
@@ -384,11 +526,17 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   async function status() {
     const recs = await swaps.list();
     const done = recs.filter((r) => r.phase === 'done');
+    // `taking`: new bridges are being answered now (a tab left in the background answers none, and posts no ad). `listed`: an ad of this
+    // provider stands on a board. `adError`: the boards turned the last post away, and no earlier one stands.
+    const t = now(), seen = [...posted.values()], live = seen.find((p) => p.until && p.until > t), failed = seen.find((p) => p.error);
     return {
       running, accepting, open: recs.filter((r) => !TERMINAL.includes(r.phase)).length, done: done.length,
       earned: done.reduce((a, r) => a + (BigInt(r.offer.btc.value) - BigInt(r.offer.evm.amount)), 0n), lastError,
       lastTake: done.filter((r) => r.take).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0]?.take.txid ?? null,
       held: service && service.held ? await service.held().catch(() => null) : null,
+      taking: running && accepting && present(),
+      listed: running && accepting && live ? { name: live.name, until: live.until } : null,
+      adError: running && accepting && !live && failed ? failed.error : null,
     };
   }
   async function inventory() {
@@ -397,7 +545,7 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   const screen = lineageScreen(vet);
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600 },
+    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
       minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
@@ -429,12 +577,27 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     const adHandle = async (req) => (taking() || (await openSwap()) ? service.handle(req) : { status: 503, body: null });
     // on the board whether it takes new bridges or only finishes open ones: a user whose bridge is open reaches it only through the board
     {
+      posted.clear();
+      const publishers = [];
       for (const base of boards) {
         const board = makeBoardClient({ base, fetchImpl });
+        // the ad's own board client records each post, so the panel can say whether bridgers see this provider (and the board's reason when they do not)
+        const adBoard = { ...board, async putAd(ad) {
+          try { const r = await board.putAd(ad); posted.set(base, { at: ad.at, until: ad.until, name: adLabel(ad) }); return r; }
+          catch (e) { posted.set(base, { error: String((e && e.message) || e).slice(0, 120) }); throw e; }
+        } };
         const mail = makeMailboxServer({ board, keys, handle, signReply: (d) => signSchnorr(d, priv), now, pollMs, log: note });
-        const ads = makeAdPublisher({ board, handle: adHandle, claimPriv: priv, claimPub, keys, name: adName, now, everySecs: 60, log: note });
+        const ads = makeAdPublisher({ board: adBoard, handle: adHandle, claimPriv: priv, claimPub, keys, name: adName, now, everySecs: 60, log: note });
         mail.start(); ads.start();
+        publishers.push(ads);
         stops.push(() => { mail.stop(); ads.stop(); });
+      }
+      // a tab that comes back is listed again at once, not at the next minute's post
+      const doc = typeof document !== 'undefined' && document && typeof document.addEventListener === 'function' ? document : null;
+      if (doc && publishers.length) {
+        const back = () => { if (!doc.hidden) for (const p of publishers) p.publish().catch(() => { /* recorded in `posted`, and the next post tries again */ }); };
+        doc.addEventListener('visibilitychange', back);
+        stops.push(() => doc.removeEventListener('visibilitychange', back));
       }
     }
     const timer = setInterval(async () => {

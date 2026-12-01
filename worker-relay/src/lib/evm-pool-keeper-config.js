@@ -9,6 +9,7 @@ import { privateSettleUrl } from './private-settle-url.js';
 import { RECEIVE_FEE_BPS } from '../../../dapp/evm-pool-gateway.js';
 import { gatewayKeys } from '../../../dapp/sealed-request.js';
 import { parseRateFeed } from './evm-pool-keeper-rates.js';
+import { OP_GAS_PRICE_ORACLE } from './evm-pool-keeper-l1.js';
 
 const ETH = '0x0000000000000000000000000000000000000000';
 // The catch-up registry, the same address on every chain the pool is on: CreateX CREATE2 under a salt anyone may use
@@ -63,6 +64,16 @@ export function checkReceiveFloor(minReceiveFeeBps) {
     throw new Error(`EVM_POOL_KEEPER_MIN_RECEIVE_FEE_BPS=${minReceiveFeeBps} is above the canonical receive fee cap ${RECEIVE_FEE_BPS}; this keeper would refuse every app's receive address`);
   }
   return minReceiveFeeBps;
+}
+
+// EVM_POOL_KEEPER_L1_FEE: '' / 0 / off = none; op / 1 = the OP GasPriceOracle predeploy; an address = another oracle with getL1Fee(bytes).
+// Anything else stops the keeper at start: a typo must not read as "no L1 fee", which is the mispricing this setting exists to remove.
+export function parseL1Fee(v) {
+  const s = String(v || '').trim();
+  if (s === '' || s === '0' || s.toLowerCase() === 'off') return null;
+  if (s === '1' || s.toLowerCase() === 'op') return OP_GAS_PRICE_ORACLE;
+  if (isAddress(s)) return getAddress(s);
+  throw new Error(`EVM_POOL_KEEPER_L1_FEE must be op, 1, 0 or an oracle address, not "${s}"`);
 }
 
 export function loadKeeperConfig(env = process.env) {
@@ -143,6 +154,11 @@ export function loadKeeperConfig(env = process.env) {
     depositGas: big(env, 'EVM_POOL_KEEPER_DEPOSIT_GAS', 500000n),
     wrapGas: big(env, 'EVM_POOL_KEEPER_WRAP_GAS', 300000n),
     sweepGas: big(env, 'EVM_POOL_KEEPER_SWEEP_GAS', 600000n),
+    // An OP-stack chain (Base, Fraxtal …) charges an L1 data fee on top of gas, out of the signer's balance and not counted in gas, so a cost of
+    // gas × price leaves it out and the keeper sells sends below what they cost. EVM_POOL_KEEPER_L1_FEE=op adds it, read from the chain's
+    // GasPriceOracle predeploy (1 is the same); an address names another oracle with getL1Fee(bytes); unset or 0 leaves it out, as on Ethereum and
+    // on a chain whose gas already carries it (Arbitrum's). Set per chain: EVM_POOL_KEEPER_L1_FEE_252=op.
+    l1FeeOracle: parseL1Fee(str(env, 'EVM_POOL_KEEPER_L1_FEE')),
     // A sweep's fee is capped at 25 bps of the box, so the smallest balance it pays for is 400 times its cost. To move smaller
     // deposits in, the keeper absorbs part of the cost itself: SWEEP_SUBSIDY_BPS of it (of 10,000), never more than
     // SWEEP_SUBSIDY_WEI per sweep (the bound when gas spikes), nor SWEEP_SUBSIDY_DAILY_WEI in a rolling day (0 = no daily bound; one budget
@@ -203,6 +219,14 @@ export function loadKeeperConfig(env = process.env) {
     // A submission endpoint that does not answer in this long (ms) is given up on (one retry after a network error); the private ones are
     // sent to at once, so a hung one does not hold a relay up.
     sendTimeoutMs: int(env, 'EVM_POOL_KEEPER_SEND_TIMEOUT_MS', 8000),
+    // A send with no receipt after this many seconds is sent again, unchanged (the same hash), to the private endpoints and the read nodes,
+    // up to resendTries times (0 seconds = never): an endpoint may take a transaction and never mine it.
+    resendSecs: int(env, 'EVM_POOL_KEEPER_RESEND_SECS', 40),
+    resendTries: int(env, 'EVM_POOL_KEEPER_RESEND_TRIES', 3),
+    // A send whose nonce another transaction from the same key has since used (a second service signing with it) can never mine: once
+    // the chain's count has passed its nonce and no receipt shows after this many seconds more (a block, for a node that is behind),
+    // it is signed again with a nonce of its own, up to twice.
+    nonceGraceSecs: int(env, 'EVM_POOL_KEEPER_NONCE_GRACE_SECS', 13),
     // The proofs of every pool share one queue; a pool with a priority of 1 goes ahead of the others by a minute of their waiting.
     proofPriority: int(env, 'EVM_POOL_KEEPER_PROOF_PRIORITY', 0),
     // How long a /quote answer is shared by everyone who asks (ms).
@@ -218,13 +242,13 @@ export function loadKeeperConfig(env = process.env) {
     expireGraceSecs: int(env, 'EVM_POOL_KEEPER_EXPIRE_GRACE_SECS', 86400),
 
     maxBody: int(env, 'EVM_POOL_KEEPER_MAX_BODY', 16384),
-    maxMemoBytes: int(env, 'EVM_POOL_KEEPER_MAX_MEMO_BYTES', 1024),
+    maxMemoBytes: int(env, 'EVM_POOL_KEEPER_MAX_MEMO_BYTES', 2048),
     maxPending: int(env, 'EVM_POOL_KEEPER_MAX_PENDING', 5000),
     minDeadlineSecs: int(env, 'EVM_POOL_KEEPER_MIN_DEADLINE_SECS', 600),
     // a call that is sent for a wallet must outlast the send, the block and the router's own run: one a few seconds from its deadline reverts at the keeper's cost
     minCallDeadlineSecs: int(env, 'EVM_POOL_KEEPER_MIN_CALL_DEADLINE_SECS', 120),
     maxDeadlineSecs: int(env, 'EVM_POOL_KEEPER_MAX_DEADLINE_SECS', 30 * 86400),
-    ratePerMin: int(env, 'EVM_POOL_KEEPER_RATE_PER_MIN', 20),
+    ratePerMin: int(env, 'EVM_POOL_KEEPER_RATE_PER_MIN', 60),
     // The private route (docs/EVM-POOL.md): a gateway key turns on POST /sealed. The addresses listed as forwarders carry many callers
     // and may send ten times the rate.
     gatewayKey: gatewayKeyOf(str(env, 'EVM_POOL_KEEPER_GATEWAY_KEY')),

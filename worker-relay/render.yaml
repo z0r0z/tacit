@@ -18,6 +18,12 @@ envVarGroups:
         value: mainnet
       - key: CHAIN_ID
         value: "1"
+      - key: PRAXIS_URL
+        value: https://tacit-praxis-ceremony.onrender.com
+      - key: PRAXIS_STALL_WARN_SECS
+        value: "7200"
+      - key: PRAXIS_STALL_CRITICAL_SECS
+        value: "10800"
       - key: POOL_ADDR
         value: "0x000000000Ed1eabD231Be41d93b719056F7febFC"
       - key: HEADER_RELAY_ADDR
@@ -220,9 +226,10 @@ services:
         value: "1"
       # A lone op waits for company at most this long, and only while jobs have been arriving faster than that (the wait is the
       # expected gap to the next job, less what the op already waited; two queued halve it). Shared proof and gas, and company
-      # in the settle. 0 disables the wait.
+      # in the settle. 0 disables the wait. 15 since 2026-11-23: at 50 to 120 settles an hour the gap to the next job is 30 to 70 s, so a 90 s cap held
+      # nearly every op for about the gap (an unwrap sat 46 s before it was offered to a GPU) for a saving of one settle's gas on the few that did share one.
       - key: SETTLE_BATCH_WAIT_MAX_SECS
-        value: "90"
+        value: "15"
       # How long a submitted settle is given to land before the next round repeats it with three times the tip. Measured over
       # 37 settles (2026-10-16): the ones that land at the first tip do so inside ~50 s, the rest sat out the whole 90 s and
       # landed within seconds of the repeat, so a shorter round brings a third of settles forward by ~40 s for the few that
@@ -239,7 +246,12 @@ services:
       # Ordered PRIVATE submission endpoints. A settle pays its bound fee to msg.sender, so it is kept out of
       # the public mempool; several endpoints mean one refusing a valid tx does not discard a paid proof.
       - key: SETTLE_RPC_URLS
-        value: "https://rpc.flashbots.net,https://rpc.mevblocker.io"
+        value: "https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy,https://rpc.beaverbuild.org,https://rpc.titanbuilder.xyz,https://rpc.lightspeedbuilder.info"
+      # Rounds of a few blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks.
+      - key: SETTLE_RECEIPT_WAIT_MS
+        value: "24000"
+      - key: SETTLE_LATE_WAIT_MS
+        value: "60000"
       # Last resort after every private endpoint refuses: the user's op still settles, though the bound fee
       # may go to another submitter. 0 keeps submission private-only.
       - key: SETTLE_ALLOW_PUBLIC
@@ -467,6 +479,13 @@ services:
       - key: POINTS_TASKS_BUDGET_WEI
         sync: false
       - key: POINTS_TASKS_END_SEC
+        sync: false
+      # The key for POST /tasks/approve (docs/TASKS.md), a secret of at least 32 characters: dashboard only, for the same reason.
+      - key: POINTS_TASKS_ADMIN_SECRET
+        sync: false
+      # Wallets whose TAC is not circulating, beyond the ops multisig, the airdrop and the distributor (GET /supply, lib/tac-circulating.js): comma-separated
+      # addresses, dashboard only so a blueprint sync cannot clear them. Keep it the same as the list given to CoinGecko's supply update.
+      - key: POINTS_SUPPLY_EXCLUDED
         sync: false
       # The liquidity campaign (lib/points-lp.js): the same rule, so that a push touching this file cannot write over them. All dashboard only;
       # it is off until the schedule, the pools, the pocket and the end are all set.
@@ -938,6 +957,10 @@ services:
   #       value: "1"
   #     # per chain: its key, its nodes (the read fallbacks and the facts nodes as the single services carry them), its start block
   #     # and confirmations, its fee floor (eth:20000000000000 on Ethereum, eth:5000000000000 on Base and Robinhood)
+  #     # An OP-stack chain also charges an L1 data fee out of the signer's balance, which gas × price leaves out: set
+  #     # EVM_POOL_KEEPER_L1_FEE_<chainId>=op there so quotes, relay fee checks and sweeps count it. Measured 22 Nov 2026 for 1 KB of
+  #     # calldata, in each chain's own gas token: Fraxtal 8e-5 FRAX (set it), Base 1e-8 ETH and MegaETH 3e-9 ETH (negligible, leave unset); Ethereum and Robinhood have no
+  #     # such oracle (the setting would fail there, loudly).
   #     - key: EVM_POOL_KEEPER_PRIV_1
   #       sync: false
   #     - key: EVM_POOL_KEEPER_PRIV_8453

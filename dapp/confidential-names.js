@@ -4,6 +4,16 @@ import { bodyType } from './rpc-body.js';
 import { ETH_NODES } from './eth-nodes.js';
 
 export const RECORD_KEY = 'finance.tacit';
+// A second record on the same name: the deposit address that takes plain ETH (a receive box, paid from any wallet or exchange),
+// written `<n>:<ns>`: the box's note key as 64 hex, then the owner's signature of it (128 hex) under the view key in the
+// pool address the name points to. Anyone can check the signature, so a name whose record was swapped pays no one else.
+export const BOX_KEY = 'finance.tacit.box';
+const BOX_RECORD = /^([0-9a-f]{64}):([0-9a-f]{128})$/;
+export function parseBoxRecord(value) {
+  const m = BOX_RECORD.exec(String(value == null ? '' : value).trim().toLowerCase());
+  if (!m) throw new NameError('bad-record', `Not a deposit address record: expected "<64 hex>:<128 hex>".`);
+  return { n: m[1], ns: m[2] };
+}
 export const WNS = '0x0000000000696760E15f265e828DB644A0c242EB';
 export const GNS = '0x9D51D507BC7264d4fE8Ad1cf7Fe191933A0a81d6';
 export const ENS_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
@@ -78,7 +88,9 @@ const isRevert = (e) => e instanceof CallRevert || (e && (e.code === 3 || (typeo
 const revertData = (e) => String((e && e.data) || '').replace(/^0x/, '').toLowerCase();
 const isOffchainRevert = (e) => revertData(e).startsWith(SEL.offchainLookup);
 
-export function makeMainnetCall({ fetchImpl, rpcs = MAINNET_RPCS, timeoutMs = 10000, agree = 2 } = {}) {
+// Asks `agree` endpoints first, in order, and one more each time one fails or disagrees (or every `hedgeMs` while none has settled it), so a lookup
+// that two endpoints agree on costs two requests. Requests still out when it is settled are cancelled.
+export function makeMainnetCall({ fetchImpl, rpcs = MAINNET_RPCS, timeoutMs = 10000, agree = 2, hedgeMs = 1500 } = {}) {
   const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   const need = Math.max(1, Math.min(agree, rpcs.length));
   return function call({ to, data, from }) {
@@ -89,11 +101,17 @@ export function makeMainnetCall({ fetchImpl, rpcs = MAINNET_RPCS, timeoutMs = 10
 
     return new Promise((resolve, reject) => {
       const answers = new Map();
-      let lastErr = null, replies = 0, settled = 0, done = false;
+      let lastErr = null, replies = 0, settled = 0, launched = 0, done = false, hedge = null;
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const signalOf = () => {
+        const t = AbortSignal.timeout(timeoutMs);
+        return ctl && typeof AbortSignal.any === 'function' ? AbortSignal.any([ctl.signal, t]) : t;
+      };
+      const end = () => { done = true; clearInterval(hedge); try { ctl?.abort(); } catch { } };
 
       const finishIfExhausted = () => {
-        if (done || settled < rpcs.length) return;
-        done = true;
+        if (done || launched < rpcs.length || settled < launched) return;
+        end();
         if (answers.size > 1) {
           reject(new NameError('rpc-disagreement', `Ethereum endpoints returned ${answers.size} different answers for this lookup, so it cannot be trusted. Try again, or paste the recipient's tacit1… address.`));
         } else {
@@ -101,16 +119,22 @@ export function makeMainnetCall({ fetchImpl, rpcs = MAINNET_RPCS, timeoutMs = 10
         }
       };
 
-      rpcs.forEach((url) => {
+      const ask = (url) => {
         (async () => {
           try {
-            const r = await f(url, { method: 'POST', headers: { 'content-type': bodyType(url) }, body, signal: AbortSignal.timeout(timeoutMs) });
+            const r = await f(url, { method: 'POST', headers: { 'content-type': bodyType(url) }, body, signal: signalOf() });
             if (!r.ok) { lastErr = new Error(`rpc ${r.status}`); return; }
             const j = await r.json();
             if (j && j.error) {
               const d = j.error.data;
               if (j.error.code === 3 || (typeof d === 'string' && /^0x/i.test(d))) {
-                if (!done) { done = true; reject(new CallRevert(j.error.message, typeof d === 'string' ? d : null)); }
+                // A revert is an answer like any other: it counts only when `need` endpoints give the same one, so a single endpoint cannot make a
+                // registered name look unpublished (what a name resolves to decides where a private send goes, so one endpoint's word is never enough).
+                replies++;
+                const rkey = `revert:${typeof d === 'string' ? d.toLowerCase() : ''}`;
+                const rseen = (answers.get(rkey) || 0) + 1;
+                answers.set(rkey, rseen);
+                if (rseen >= need && !done) { end(); reject(new CallRevert(j.error.message, typeof d === 'string' ? d : null)); }
                 return;
               }
               lastErr = new Error(j.error.message || 'rpc error');
@@ -121,15 +145,20 @@ export function makeMainnetCall({ fetchImpl, rpcs = MAINNET_RPCS, timeoutMs = 10
             const key = String(out == null ? '' : out).toLowerCase();
             const seen = (answers.get(key) || 0) + 1;
             answers.set(key, seen);
-            if (seen >= need && !done) { done = true; resolve(out); }
+            if (seen >= need && !done) { end(); resolve(out); }
           } catch (e) {
             lastErr = e;
           } finally {
             settled++;
+            // one more endpoint only when those still out could not make up the agreement
+            if (!done && (launched - settled) + Math.max(0, ...answers.values()) < need) next();
             finishIfExhausted();
           }
         })();
-      });
+      };
+      const next = () => { if (!done && launched < rpcs.length) ask(rpcs[launched++]); };
+      for (let i = 0; i < need; i++) next();
+      if (launched < rpcs.length) hedge = setInterval(() => { next(); if (launched >= rpcs.length) clearInterval(hedge); }, hedgeMs);
     });
   };
 }
@@ -142,6 +171,8 @@ export function makeConfidentialNames({ call, send = null, secp, keccak256 }) {
 
   function normalizeName(name) {
     const n = String(name == null ? '' : name).toLowerCase();
+    // no name is longer than a DNS name (253): a longer one is refused before it is hashed or asked of the chain label by label (a link can carry a megabyte of them)
+    if (n.length > 255) throw new NameError('bad-name', 'That name is too long.');
     if (!/^[a-z0-9.-]+$/.test(n)) throw new NameError('bad-name', 'Names may use only letters a–z, digits, hyphens and dots.');
     if (n.split('.').some((l) => l === '')) throw new NameError('bad-name', 'That name has an empty label (a leading, trailing or doubled dot).');
     return n;
@@ -240,18 +271,26 @@ export function makeConfidentialNames({ call, send = null, secp, keccak256 }) {
     }
   }
 
-  async function readRecord(name) {
+  async function readRecord(name, key = RECORD_KEY) {
     const c = classify(name);
     const node = namehash(c.name);
     let out;
     if (c.source === 'ENS') {
-      ({ out } = await ensQuery(c.name, textCalldata(node, RECORD_KEY)));
+      ({ out } = await ensQuery(c.name, textCalldata(node, key)));
     } else {
-      out = await guardedCall({ to: c.contract, data: textCalldata(node, RECORD_KEY) });
+      out = await guardedCall({ to: c.contract, data: textCalldata(node, key) });
     }
     if (emptyOut(out)) return null;
     const value = decodeString(out).trim();
     return value === '' ? null : value;
+  }
+
+  async function readBox(name) {
+    const value = await readRecord(name, BOX_KEY);
+    if (value == null) return null;
+    try { return { name: classify(name).name, ...parseBoxRecord(value) }; } catch {
+      throw new NameError('bad-record', `${classify(name).name} has a "${BOX_KEY}" record that is not a deposit address record.`, { name: classify(name).name });
+    }
   }
 
   async function resolveAddress(name) {
@@ -385,27 +424,38 @@ export function makeConfidentialNames({ call, send = null, secp, keccak256 }) {
     return { pubHex: r.pubHex };
   }
 
-  async function planPublish({ owner, tacitAddress }) {
+  async function planPublishKey({ owner, key, next }) {
     const from = '0x' + normAddress(owner);
-    const next = decodeTacitAddress(tacitAddress).address;
     const { primary, skipped } = await findPrimary(from);
     if (!primary) {
       throw new NameError('no-primary-name', 'No verified primary name for this wallet. Set a primary name (.wei, .gwei or .eth) that points back at this address first.', { skipped });
     }
-    const current = await readRecord(primary.name);
+    const current = await readRecord(primary.name, key);
     let to, data;
     if (primary.source === 'ENS') {
       const r = await ensResolver(primary.name);
       if (!r || !r.atName) {
-        throw new NameError('resolver-cannot-hold', `${primary.name} uses a resolver that cannot hold records set from here. Set the "${RECORD_KEY}" record where that name’s records are managed.`, { primary });
+        throw new NameError('resolver-cannot-hold', `${primary.name} uses a resolver that cannot hold records set from here. Set the "${key}" record where that name’s records are managed.`, { primary });
       }
       to = r.resolver;
-      data = setTextNodeCalldata(primary.node, RECORD_KEY, next);
+      data = setTextNodeCalldata(primary.node, key, next);
     } else {
       to = primary.source === 'WNS' ? WNS : GNS;
-      data = setTextIdCalldata(BigInt(primary.node), RECORD_KEY, next);
+      data = setTextIdCalldata(BigInt(primary.node), key, next);
     }
     return { ...primary, owner: from, current, next, changed: current !== next, tx: { from, to, data } };
+  }
+
+  async function planPublish({ owner, tacitAddress }) {
+    const next = decodeTacitAddress(tacitAddress).address;
+    return planPublishKey({ owner, key: RECORD_KEY, next });
+  }
+
+  // The plan to publish a deposit address to the owner's primary name. `n` is the box's note key (64 hex, or a bigint) and `ns` its signature.
+  async function planPublishBox({ owner, n, ns }) {
+    const nHex = typeof n === 'bigint' ? n.toString(16).padStart(64, '0') : String(n).replace(/^0x/, '');
+    const { n: n2, ns: ns2 } = parseBoxRecord(`${nHex}:${String(ns).replace(/^0x/, '')}`);
+    return planPublishKey({ owner, key: BOX_KEY, next: `${n2}:${ns2}` });
   }
 
   function revertReason(e) {
@@ -434,7 +484,7 @@ export function makeConfidentialNames({ call, send = null, secp, keccak256 }) {
 
   return {
     RECORD_KEY, namehash, normalizeName, classify, looksLikeName, dnsName, selector,
-    readRecord, resolveName, resolveAddress, resolveRecipient, primaryName, findPrimary,
-    decodeTacitAddress, planPublish, simulatePublish, publish,
+    readRecord, readBox, resolveName, resolveAddress, resolveRecipient, primaryName, findPrimary,
+    decodeTacitAddress, planPublish, planPublishBox, simulatePublish, publish,
   };
 }

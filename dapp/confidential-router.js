@@ -303,6 +303,12 @@ export function makeConfidentialRouter({ secp, keccak256, sha256, cfg } = {}) {
         { bytes: zrSwapData }, { bytes: publicValues }, { bytes: proof }, { bytesArray: memos },
       ]);
   }
+  // ETH → `tokenOut` on zRouter (the caller's calldata, paid to the router), then EXACTLY `wrapAmount` of it into the pool as a deposit bound to `commit`;
+  // what the swap paid beyond that, and any ETH it did not spend, go back to the sender (the router's zapETHToShieldedNote; msg.value is the ETH swapped)
+  function zapETHToShieldedNoteCalldata({ tokenOut, wrapAmount, commit, zrSwapData }) {
+    return '0x' + selector('zapETHToShieldedNote(address,uint256,bytes32,bytes)')
+      + abiArgs([{ static: addrWord(tokenOut) }, { static: word(BigInt(wrapAmount)) }, { static: word(commit) }, { bytes: zrSwapData }]);
+  }
   function zapETHToCanonicalNoteCalldata({ assetId, wrapAmount, commit, zrSwapData }) {
     return '0x' + selector('zapETHToCanonicalNote(bytes32,uint256,bytes32,bytes)')
       + abiArgs([{ static: word(assetId) }, { static: word(BigInt(wrapAmount)) }, { static: word(commit) }, { bytes: zrSwapData }]);
@@ -418,6 +424,12 @@ export function makeConfidentialRouter({ secp, keccak256, sha256, cfg } = {}) {
     };
   }
 
+  // Opt-in privacy for a PUBLIC LP position: burns `shares` of the caller's public LP shares in the POOL (not the router) and records the pending deposit
+  // an ordinary wrap settle consumes into a private share note bound to `commit`. Sent by the holder of the shares, to the pool.
+  function shieldSharesCalldata({ poolId, shares, commit }) {
+    return '0x' + selector('shieldShares(bytes32,uint256,bytes32)') + String(poolId).replace(/^0x/, '').padStart(64, '0') + word(BigInt(shares)) + String(commit).replace(/^0x/, '').padStart(64, '0');
+  }
+
   function buildRemoveLiquidityPublic({ tokenA, tokenB, feeBps, shares, minAmountA, minAmountB, deadline, to }) {
     return { to: routerAddr(), value: 0n, calldata: removeLiquidityPublicCalldata({ tokenA, tokenB, feeBps, shares, minAmountA, minAmountB, deadline, to }) };
   }
@@ -446,6 +458,9 @@ export function makeConfidentialRouter({ secp, keccak256, sha256, cfg } = {}) {
   }
   function buildZapETHToPayment({ tokenOut, wrapAmount, commit, zrSwapData, amount, publicValues, proof, memos }) {
     return { to: routerAddr(), value: BigInt(amount), calldata: zapETHToPaymentCalldata({ tokenOut, wrapAmount, commit, zrSwapData, publicValues, proof, memos }) };
+  }
+  function buildZapETHToShieldedNote({ tokenOut, wrapAmount, commit, zrSwapData, amount }) {
+    return { to: routerAddr(), value: BigInt(amount), calldata: zapETHToShieldedNoteCalldata({ tokenOut, wrapAmount, commit, zrSwapData }) };
   }
   function buildZapETHToCanonicalNote({ assetId, wrapAmount, commit, zrSwapData, amount }) {
     return { to: routerAddr(), value: BigInt(amount), calldata: zapETHToCanonicalNoteCalldata({ assetId, wrapAmount, commit, zrSwapData }) };
@@ -700,10 +715,10 @@ export function makeConfidentialRouter({ secp, keccak256, sha256, cfg } = {}) {
     swapPublicWithPermitCalldata, swapPublicWithPermit2Calldata, swapPublicETHCalldata,
     swapPublicPathWithPermit2Calldata, swapPublicETHPathCalldata,
     swapETHViaZRouterCalldata, swapTokenViaZRouterWithPermit2Calldata, addLiquidityPublicWithPermit2Calldata,
-    addLiquidityPublicETHWithPermit2Calldata, removeLiquidityPublicCalldata,
+    addLiquidityPublicETHWithPermit2Calldata, shieldSharesCalldata, removeLiquidityPublicCalldata,
     wrapAndSettleWithPermitCalldata, wrapAndSettleWithPermit2Calldata, wrapAndSettleETHCalldata, zapETHToPaymentCalldata,
     wrapAndMintCusdWithPermitCalldata, wrapAndMintCusdWithPermit2Calldata, wrapETHAndMintCusdCalldata,
-    zapETHToCanonicalNoteCalldata, zapTokenToCanonicalNoteWithPermit2Calldata,
+    zapETHToShieldedNoteCalldata, zapETHToCanonicalNoteCalldata, zapTokenToCanonicalNoteWithPermit2Calldata,
     zapETHToCdpMintCalldata, zapTokenToCdpMintWithPermit2Calldata,
     zapETHToCanonicalCdpMintCalldata, zapTokenToCanonicalCdpMintWithPermit2Calldata,
     buildWrapWithPermit, buildWrapWithPermit2, buildWrapETH, buildSwapPublicWithPermit2, buildSwapPublicETH,
@@ -712,7 +727,7 @@ export function makeConfidentialRouter({ secp, keccak256, sha256, cfg } = {}) {
     buildAddLiquidityPublicETHWithPermit2, buildRemoveLiquidityPublic,
     buildWrapAndSettleWithPermit, buildWrapAndSettleWithPermit2, buildWrapAndSettleETH, buildZapETHToPayment,
     buildWrapAndMintCusdWithPermit, buildWrapAndMintCusdWithPermit2, buildWrapETHAndMintCusd,
-    buildZapETHToCanonicalNote, buildZapTokenToCanonicalNoteWithPermit2,
+    buildZapETHToShieldedNote, buildZapETHToCanonicalNote, buildZapTokenToCanonicalNoteWithPermit2,
     buildZapETHToCdpMint, buildZapTokenToCdpMintWithPermit2,
     buildZapETHToCanonicalCdpMint, buildZapTokenToCanonicalCdpMintWithPermit2,
   };

@@ -3,6 +3,8 @@ const SELECTOR_SETTLE = '717fd7f2';
 const SELECTOR_RELAY_SETTLE = 'fcccb833';
 const SELECTOR_RELAY_SETTLE_SEEDED = 'e2b28725';
 const SELECTOR_SETTLE_WITH_TIP = '70b16a7d';
+export const MAX_NESTED_SETTLES = 16;
+export const MAX_NESTED_INPUT_BYTES = 256 * 1024;
 
 const READ_AHEAD = 6;
 const MAINNET_POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC';
@@ -13,19 +15,41 @@ export function makeConfidentialLockScan({ pool }) {
   const hexWord = (data, byteOff) => (data.slice(byteOff * 2, byteOff * 2 + 64) || '').padEnd(64, '0');
   const u256At = (data, byteOff) => BigInt('0x' + hexWord(data, byteOff));
 
+  // A lock's memo sits where the pool pairs it, after the note memos. A batch whose ops went in an order the pool pairs wrong (an op that makes locks ahead of one that makes notes)
+  // left a lock's memo on a note's place in the same settle, and the note memos one place on. The other memos of that settle are offered for the lock too: the openers check the
+  // lock's own leaf, so a memo that is not for it opens nothing. Only a memo of a stealth lock's size is offered (the recipient's 145 bytes, or with the sender's tail 322), which a
+  // note's memo is not, so an ordinary settle offers nothing more and a scan of the whole set costs no more than before.
+  const STEALTH_MEMO_BYTES = new Set([33 + 112, 33 + 112 + 177]);
+  const strayLockMemos = (memos, own) => (memos || []).filter((m, k) => k !== own && m != null && STEALTH_MEMO_BYTES.has(strip0x(m).length / 2));
+  const addCandidate = (list, m) => { if (m != null && !list.some((c) => String(c).toLowerCase() === String(m).toLowerCase())) list.push(m); };
+
+  // A count or a length read from calldata is only as large as the bytes that are there: it is checked before anything is looped over or padded to it, so a short input cannot ask
+  // for millions of memos or a string of megabytes (a settle any calldata carries is read here, and the input of a transaction is whatever its sender made it). A last word may
+  // be short of its padding (up to 31 bytes), which the readers fill with zeros.
+  const PAD_SLACK = 62;
+  const bytesFit = (data, start, len) => Number.isSafeInteger(len) && len >= 0 && Number.isSafeInteger(start) && start >= 0 && start + len * 2 <= data.length + PAD_SLACK;
+  const wordsFit = (data, off, count) => Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(off) && off >= 0 && (off + 32 + count * 32) * 2 <= data.length;
+  // The bytes read in all are bounded by the bytes there are (`room`, with the slack of the last word's padding): an honest encoding has no two parts on the same bytes, so
+  // memos that all point at one payload are not each read in full.
+  const roomFor = (data) => ({ left: Math.floor(data.length / 2) + 31 });
+  const readBytesIn = (data, room = roomFor(data)) => (byteOff) => {
+    const len = Number(u256At(data, byteOff));
+    const start = (byteOff + 32) * 2;
+    if (!bytesFit(data, start, len)) throw new Error('settle calldata: its bytes do not fit its input');
+    if ((room.left -= len) < 0) throw new Error('settle calldata: its parts overlap');
+    return '0x' + data.slice(start, start + len * 2).padEnd(len * 2, '0');
+  };
+
   function decodeSettleCalldata(inputHex) {
     const data = strip0x(inputHex).slice(8);
-    const readBytes = (byteOff) => {
-      const len = Number(u256At(data, byteOff));
-      const start = (byteOff + 32) * 2;
-      return '0x' + data.slice(start, start + len * 2).padEnd(len * 2, '0');
-    };
+    const readBytes = readBytesIn(data);
     const offPv = Number(u256At(data, 0));
     const offProof = Number(u256At(data, 32));
     const offMemos = Number(u256At(data, 64));
     const publicValues = readBytes(offPv);
     const proof = readBytes(offProof);
     const count = Number(u256At(data, offMemos));
+    if (!wordsFit(data, offMemos, count)) throw new Error('settle calldata: its memo count does not fit its input');
     const memos = [];
     for (let i = 0; i < count; i++) {
       const rel = Number(u256At(data, offMemos + 32 + i * 32));
@@ -34,19 +58,16 @@ export function makeConfidentialLockScan({ pool }) {
     return { publicValues, proof, memos };
   }
 
-  function decodeSettleTuple(data, byteOff) {
+  function decodeSettleTuple(data, byteOff, room = null) {
     const local = data.slice(byteOff * 2);
-    const readBytes = (o) => {
-      const len = Number(u256At(local, o));
-      const start = (o + 32) * 2;
-      return '0x' + local.slice(start, start + len * 2).padEnd(len * 2, '0');
-    };
+    const readBytes = readBytesIn(local, room || roomFor(local));
     const offPv = Number(u256At(local, 0));
     const offProof = Number(u256At(local, 32));
     const offMemos = Number(u256At(local, 64));
     const publicValues = readBytes(offPv);
     const proof = readBytes(offProof);
     const count = Number(u256At(local, offMemos));
+    if (!wordsFit(local, offMemos, count)) throw new Error('settle calldata: its memo count does not fit its input');
     const memos = [];
     for (let i = 0; i < count; i++) {
       const rel = Number(u256At(local, offMemos + 32 + i * 32));
@@ -58,10 +79,11 @@ export function makeConfidentialLockScan({ pool }) {
   function decodeSettleCallArray(data, headByteOff) {
     const arrOff = Number(u256At(data, headByteOff));
     const count = Number(u256At(data, arrOff));
-    const out = [];
+    if (!wordsFit(data, arrOff, count)) throw new Error('settle calldata: its call count does not fit its input');
+    const out = [], room = roomFor(data);
     for (let i = 0; i < count; i++) {
       const elOff = Number(u256At(data, arrOff + 32 + i * 32));
-      out.push(decodeSettleTuple(data, arrOff + 32 + elOff));
+      out.push(decodeSettleTuple(data, arrOff + 32 + elOff, room));
     }
     return out;
   }
@@ -75,10 +97,14 @@ export function makeConfidentialLockScan({ pool }) {
     throw new Error(`decodeRelaySettleCalldata: unrecognized selector 0x${selector}`);
   }
 
+  // A settle carried inside another contract's calldata is found by its selector, wherever it sits: an input is read for at most MAX_NESTED_SETTLES of them, and
+  // one larger than MAX_NESTED_INPUT_BYTES is not searched at all (no settle a forwarder carries comes near it), so one transaction's calldata cannot ask every
+  // reader for hundreds of full decodes.
   function decodeNestedSettles(inputHex) {
     const raw = strip0x(inputHex).toLowerCase();
     const out = [];
-    for (let i = raw.indexOf(SELECTOR_SETTLE, 8); i >= 0; i = raw.indexOf(SELECTOR_SETTLE, i + 1)) {
+    if (raw.length > MAX_NESTED_INPUT_BYTES * 2) return out;
+    for (let i = raw.indexOf(SELECTOR_SETTLE, 8); i >= 0 && out.length < MAX_NESTED_SETTLES; i = raw.indexOf(SELECTOR_SETTLE, i + 1)) {
       if (i % 2) continue;
       const data = raw.slice(i + 8);
       const size = BigInt(Math.floor(data.length / 2));
@@ -213,8 +239,8 @@ export function makeConfidentialLockScan({ pool }) {
             if (!sameArray(fields.lockLeaves, e.lockLeaves) || decoded.memos.length !== fields.leavesCount + fields.lockLeaves.length) continue;
             const tail = decoded.memos.slice(fields.leavesCount);
             e.lockLeaves.forEach((_, i) => {
-              const m = tail[i];
-              if (m != null && !candidates[i].some((c) => String(c).toLowerCase() === String(m).toLowerCase())) candidates[i].push(m);
+              addCandidate(candidates[i], tail[i]);
+              for (const m of strayLockMemos(decoded.memos, fields.leavesCount + i)) addCandidate(candidates[i], m);
             });
           }
         }
@@ -263,7 +289,8 @@ export function makeConfidentialLockScan({ pool }) {
           }
           if (!landed) continue;
           const lockMemos = fields.lockLeaves.map((_, i) => (tail[i] != null ? tail[i] : null));
-          found.push({ txHash: g.txHash, trusted: info.trusted, lockLeaves: fields.lockLeaves, lockMemos, lockMemoCandidates: lockMemos.map((m) => (m != null ? [m] : [])) });
+          const lockMemoCandidates = lockMemos.map((m, i) => { const list = []; addCandidate(list, m); for (const s of strayLockMemos(decoded.memos, fields.leavesCount + i)) addCandidate(list, s); return list; });
+          found.push({ txHash: g.txHash, trusted: info.trusted, lockLeaves: fields.lockLeaves, lockMemos, lockMemoCandidates });
         }
       }
     }

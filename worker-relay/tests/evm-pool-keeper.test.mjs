@@ -1227,6 +1227,53 @@ await test('a priced token\'s sweep charges its gas cost, not the relay minimum'
   assert.equal(await s.chain.balanceOf(TOKEN, KEEPER), s.cfg.sweepGas, 'charged its cost (gas at price 1), not the cap');
 });
 
+await test('on a chain with an L1 data fee a sweep charges it too, and a box whose cap does not cover gas plus that fee is left alone', async () => {
+  // gas 600000 at price 1, margin 0, the token at 1:1: a sweep costs 600,000 wei of gas; the chain's L1 data fee adds 5,000,000
+  const over = { minFees: new Map([[TOKEN.toLowerCase(), 10n ** 9n]]), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n };
+  const asks = [];
+  const withL1 = setup({ cfg: over });
+  withL1.chain.l1Fee = async (fn, args) => { asks.push([fn, args !== undefined]); return 5_000_000n; };
+  const big = await addReceive(withL1, 50);
+  withL1.chain.fund(TOKEN, big, 10n ** 10n);   // the 50 bps cap is 50,000,000, far over the cost
+  await withL1.keeper.tick();
+  assert.equal(withL1.chain.sent.length, 1);
+  assert.equal(await withL1.chain.balanceOf(TOKEN, KEEPER), 5_600_000n, 'the fee is the gas plus the L1 data fee');
+  assert.deepEqual(asks.filter(([fn]) => fn === 'sweepReceive'), [['sweepReceive', false], ['sweepReceive', true]], 'a typical sweep is priced before the proof, the exact call after it');
+
+  const small = setup({ cfg: over });
+  small.chain.l1Fee = async () => 5_000_000n;
+  const box = await addReceive(small, 50);
+  small.chain.fund(TOKEN, box, 10n ** 9n);   // the cap is 5,000,000: over the gas alone (600,000), under gas plus the L1 fee (5,600,000)
+  await small.keeper.tick();
+  assert.equal(small.chain.sent.length, 0, 'not swept at a loss');
+  assert.equal(small.prover.calls, 0, 'and no proof is made for it');
+  assert.equal(await small.chain.balanceOf(TOKEN, box), 10n ** 9n, 'the box keeps its balance for its owner to take in');
+
+  const control = setup({ cfg: over });   // the same box on a chain with no L1 fee: swept for the gas alone
+  const cbox = await addReceive(control, 50);
+  control.chain.fund(TOKEN, cbox, 10n ** 9n);
+  await control.keeper.tick();
+  assert.equal(control.chain.sent.length, 1, 'it is the L1 fee that holds the box back');
+  assert.equal(await control.chain.balanceOf(TOKEN, KEEPER), 600_000n);
+});
+
+await test('an L1 data fee the keeper cannot read stops a sweep for now instead of pricing it as free', async () => {
+  const over = { minFees: new Map([[TOKEN.toLowerCase(), 10n ** 9n]]), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n };
+  const s = setup({ cfg: over });
+  s.chain.l1Fee = async () => { throw new Error('oracle unreachable'); };
+  const box = await addReceive(s, 50);
+  s.chain.fund(TOKEN, box, 10n ** 10n);
+  await s.keeper.tick();
+  assert.equal(s.chain.sent.length, 0, 'nothing sent while the cost is unknown');
+  assert.equal(s.prover.calls, 0);
+  assert.equal(await s.chain.balanceOf(TOKEN, box), 10n ** 10n);
+  assert.notEqual(s.store.get(box).status, 'done', 'the box stays watched');
+  s.chain.l1Fee = async () => 5_000_000n;   // the oracle is back
+  s.advance(s.cfg.maxBackoffSecs);
+  await s.keeper.tick();
+  assert.equal(s.chain.sent.length, 1, 'swept once the fee can be read');
+});
+
 await test('a receive box whose capped fee does not cover gas waits for more funds; no proof is made', async () => {
   const s = setup();
   const box = await addReceive(s, 50);
@@ -1365,6 +1412,57 @@ await test('HTTP relay: a fee that covers the gas is taken after the price moved
     assert.equal(r.status, 200);
     assert.match((await r.json()).txHash, /^0x/);
     assert.equal(await chain.balanceOf(TOKEN, KEEPER), 3_675_000n);
+  } finally { server.close(); }
+});
+
+await test('/quote on a chain with an L1 data fee: the relay, deposit and sweep fees and the smallest box all carry it; an unreadable fee is a 503, not a cheap quote', async () => {
+  const cfg = mkCfg({ ratePerMin: 1000, minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n });
+  const ask = async (l1Fee) => {
+    const chain = mockChain();
+    if (l1Fee) chain.l1Fee = l1Fee;
+    const server = createServer(createIntakeHandler({ store: openKeeperStore(':memory:'), chain, zk, assetField, cfg, now: () => T0, log: () => {} }));
+    await new Promise((r) => server.listen(0, r));
+    try { const r = await fetch(`http://127.0.0.1:${server.address().port}/evm-pool/keeper/quote`); return { status: r.status, body: await r.json() }; }
+    finally { server.close(); }
+  };
+  const L1 = 7_000_000n;
+  const plain = (await ask()).body, withL1 = (await ask(async () => L1)).body;
+  // gas price 1, margin 0: relay 450000 gas, deposit 500000, sweep 600000, ETH-style 1:1 price
+  assert.deepEqual([plain.fee, plain.depositFee, plain.sweepFee], ['450000', '500000', '600000']);
+  assert.deepEqual([withL1.fee, withL1.depositFee, withL1.sweepFee], [String(450_000n + L1), String(500_000n + L1), String(600_000n + L1)], 'each is its gas plus the L1 data fee');
+  assert.equal(BigInt(withL1.receiveMin), ((600_000n + L1) * 10_000n + 24n) / 25n, 'the smallest box is the one whose 25 bps cap pays the whole cost');
+  assert.ok(BigInt(withL1.receiveMin) > BigInt(plain.receiveMin) * 10n, 'a box that paid its way without the L1 fee does not with it');
+  const broken = await ask(async () => { throw new Error('oracle unreachable'); });
+  assert.equal(broken.status, 503);
+  assert.match(broken.body.error, /L1 data fee could not be read.*your own wallet/);
+});
+
+await test('HTTP relay on a chain with an L1 data fee: the fee must cover gas plus it, the margin applies to both, and the answer tells what to pay', async () => {
+  const cfg = mkCfg({ minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]) });
+  const store = openKeeperStore(':memory:');
+  const chain = mockChain();
+  chain.gas = 10n;
+  const asked = [];
+  chain.l1Fee = async (fn, args) => { asked.push([fn, args !== undefined]); return 1_000_000n; };
+  const handler = createIntakeHandler({ store, chain, zk, assetField, cfg, now: () => T0, log: () => {} });
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}/evm-pool/keeper`;
+  const post = (path, body) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    // the mock estimates a plain transact at 350000 gas = 3,500,000 wei at price 10, plus 1,000,000 of L1 fee = 4,500,000:
+    // the quote adds 20% (5,400,000), a relay is taken at 5% (4,725,000). Without the L1 fee the same numbers were 4,200,000 and 3,675,000.
+    let r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 4_724_999n }));
+    assert.equal(r.status, 400);
+    const low = await r.json();
+    assert.match(low.error, /fee too low/);
+    assert.equal(low.needFee, '5400000', 'what a page is told to pay carries the L1 data fee');
+    r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 3_675_000n }));
+    assert.equal(r.status, 400, 'the fee that was enough without the L1 fee is not enough with it');
+    r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 4_725_000n }));
+    assert.equal(r.status, 200);
+    assert.equal(await chain.balanceOf(TOKEN, KEEPER), 4_725_000n);
+    assert.ok(asked.some(([fn, exact]) => fn === 'pool.transact' && exact), 'the fee is asked for the exact call being relayed');
   } finally { server.close(); }
 });
 
@@ -1890,6 +1988,72 @@ await test('frontFees: full headroom when the balance covers it, less when it do
   assert.deepEqual([f.ok, f.need], [false, 11_000_000n], 'below this block it cannot send at all');
 });
 
+// A stand-in node for the chain's send path: fee reads, a nonce, an estimate that can be made to fail, and the sends it takes.
+const sendNode = (o) => new Promise((res) => {
+  const word = (h) => '0x' + h.replace(/^0x/, '').padStart(64, '0');
+  const srv = createServer((req, rsp) => {
+    let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
+      const one = (x) => {
+        const r = (result) => ({ jsonrpc: '2.0', id: x.id, result });
+        switch (x.method) {
+          case 'eth_chainId': return r('0x1');
+          case 'eth_call': return r(word(POOL));
+          case 'eth_getBlockByNumber': return r({ number: '0x10', hash: '0x' + '12'.repeat(32), parentHash: '0x' + '13'.repeat(32), timestamp: '0x1', baseFeePerGas: toHex(o.base), gasLimit: '0x1c9c380', gasUsed: '0x0', transactions: [] });
+          case 'eth_maxPriorityFeePerGas': return r(toHex(o.tip));
+          case 'eth_gasPrice': return r(toHex(o.gasPrice));
+          case 'eth_getBalance': return r(toHex(10n ** 20n));
+          case 'eth_getTransactionCount': return r('0x5');
+          case 'eth_estimateGas': return o.estimate === 'revert' ? { jsonrpc: '2.0', id: x.id, error: { code: 3, message: 'execution reverted', data: '0x' } }
+            : o.estimate === 'down' ? { jsonrpc: '2.0', id: x.id, error: { code: -32603, message: 'internal error' } } : r('0x5208');
+          case 'eth_sendTransaction': o.sent.push(x.params[0]); return r('0x' + 'ab'.repeat(32));
+          case 'eth_getTransactionReceipt': return r(null);
+          default: return r('0x0');
+        }
+      };
+      const j = JSON.parse(body); rsp.setHeader('content-type', 'application/json'); rsp.end(JSON.stringify(Array.isArray(j) ? j.map(one) : one(j)));
+    });
+  }).listen(0, () => res({ srv, url: `http://127.0.0.1:${srv.address().port}` }));
+});
+
+await test('send fees: the tip is at most what the node\'s gas price implies over the base fee, never what a high tip estimate says', async () => {
+  const o = { base: 10_000_000_000n, tip: 500_000_000_000n, gasPrice: 12_000_000_000n, sent: [] };
+  const A = await sendNode(o);
+  try {
+    const chain = await makeKeeperChain({ cfg: { rpcUrls: [A.url], pool: POOL, router: ROUTER, chainId: 1, sendRpcUrls: [], allowPublicSend: true, minPriorityFee: 50_000_000n, resendSecs: 0 }, account: { address: KEEPER } });
+    let f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 2_000_000_000n, 'the gas price less the base fee');
+    assert.ok(o.base + f.maxPriorityFeePerGas <= await chain.gasPrice(), 'a send pays per gas no more than the price its fee was checked at');
+    o.tip = 1_000_000_000n;
+    f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 1_000_000_000n, 'a lower tip estimate is used as it is');
+    o.tip = 0n; o.gasPrice = o.base;
+    f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 50_000_000n, 'never under the configured floor');
+  } finally { A.srv.close(); }
+});
+
+await test('a send not mined is simulated again before it is sent again: one that would revert now is not sent, one that cannot be simulated goes to the private endpoints only', async () => {
+  const pubNode = { base: 1_000_000_000n, tip: 1_000_000n, gasPrice: 2_000_000_000n, sent: [] }, privNode = { ...pubNode, sent: [] };
+  const A = await sendNode(pubNode), P = await sendNode(privNode);
+  const PTS = '0x5555555555555555555555555555555555555555';
+  try {
+    const chain = await makeKeeperChain({ cfg: { rpcUrls: [A.url], sendRpcUrls: [P.url], allowPublicSend: true, pool: POOL, router: ROUTER, chainId: 1, minPriorityFee: 0n, resendSecs: 0, pointsAddress: PTS }, account: { address: KEEPER, type: 'json-rpc' } });
+    const args = [5n, 16n, Array.from({ length: 32 }, () => '0x' + '00'.repeat(32))];
+    const hash = await chain.send('checkpoints.post', args, { gas: 300_000n });
+    assert.equal(privNode.sent.length, 1, 'sent to the private endpoint'); assert.equal(pubNode.sent.length, 0);
+    assert.equal(await chain.resend(hash), true);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [2, 1], 'still good: sent again to both');
+    pubNode.estimate = 'down';
+    assert.equal(await chain.resend(hash), true);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [3, 1], 'not simulated: the private endpoint only');
+    pubNode.estimate = 'revert';
+    assert.equal(await chain.resend(hash), false);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [3, 1], 'would revert: not sent again anywhere');
+    pubNode.estimate = undefined;
+    assert.equal(await chain.resend(hash), false, 'and it is forgotten');
+  } finally { A.srv.close(); P.srv.close(); }
+});
+
 await test('a keeper that cannot front a send says so on /quote and /relay (503) instead of taking the job', async () => {
   const cfg = mkCfg({ ratePerMin: 100 });
   const store = openKeeperStore(':memory:');
@@ -2183,7 +2347,7 @@ function fakeService({ perMin = 1000, big = 0 } = {}) {
   const limit = new Map();
   const serve = (req, res) => {
     const [path, query = ''] = req.url.split('?');
-    const m = /^\/(\d+(?:-x[0-9a-f]+)?)\/evm-pool\/keeper(\/.*)$/.exec(path);
+    const m = /^\/(\d+(?:-[a-z][a-z0-9]*)?)\/evm-pool\/keeper(\/.*)$/.exec(path);
     const send = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (!m) return send(404, { error: 'no such chain' });
     const [, id, route] = m;
@@ -2218,7 +2382,7 @@ async function serviceRoute({ perMin, big, forwarders = [], ratePerMin = 20, sfO
 await test('the service route carries any pool\'s routes, and a burst of reads for a dozen pools is a few envelopes, each answer its keeper\'s own', async () => {
   const r = await serviceRoute();
   try {
-    const ids = ['1', '8453', '4663', '1-xdac17f958d', '1-xa0b86991c6', '8453-x833589fcd6'];
+    const ids = ['1', '8453', '4663', '1-tac', '1-tacd', '1-xdac17f958d', '1-xa0b86991c6', '8453-x833589fcd6'];
     const paths = ids.flatMap((id) => [`/${id}/evm-pool/keeper/quote`, `/${id}/evm-pool/keeper/head`]);
     const answers = await Promise.all(paths.map((p) => r.sf(`${r.base}${p}`).then((x) => x.json())));
     assert.deepEqual(answers.map((a) => `/${a.id}/evm-pool/keeper${a.route}`), paths, 'each caller has its own pool\'s answer');

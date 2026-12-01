@@ -2,7 +2,7 @@
 // text, like the proof pool. Because the gateway knows who answered, it can check nodes: a known-answer canary question is mixed in
 // among real ones, answers are vetted before a visitor sees them, and a client that keeps failing is paused. Credit goes to the address;
 // strikes and bans key on the CLIENT (a hash of its IP), never the address, because anyone can name any address.
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { shape as verdictShape } from './codecheck/roles.mjs';
 import { looseFindings } from './codecheck/scan.mjs';
@@ -33,10 +33,16 @@ export function tierOf(hw) {
 export function makeLeases(opts = {}) {
   const o = { leaseMs: 120000, waitMs: 20000, canaryEvery: 6, canaryMaxAgeMs: 86400000, strikeLimit: 3, strikeWindowMs: 3600000, banMs: 3600000, onlineMs: 60000, maxTries: 2,
     now: () => Date.now(), ledger: null, canary: null, vet: () => null, scan: null, check: null, checkShare: 1, rand: Math.random, payable: null, scanPerHour: 12, sweepMs: 5000,
-    points: { answer: 1, canary: 1, scan: 1, check: 1 },      // credited per unit; the policy is the operator's, set by env in server.mjs
+    points: { answer: 1, canary: 1, scan: 1, check: 1, agent: 0, vision: 0 },      // credited per unit; the policy is the operator's, set by env in server.mjs
     clientMaxPerDay: 100,                           // points one client (IP hash) can earn in a UTC day, however many addresses it names
     clientIdleMs: 3 * 86400000, statsMiners: 50,    // a client unheard of this long (not banned, no recent strikes) is forgotten; /stats names this many miners, the most points first
-    persist: null, ...opts };   // persist: a file for bans, strikes and totals, so a restart does not clear them
+    // Agent points. A turn pays nothing by itself (a junk reply is cheap to fake); an ATTEMPT pays by its outcome, split among the machines that served its turns in proportion to how many
+    // they served, and only to a machine that has recently passed a synthetic turn with a checkable answer (agentCanary). Everything here is off until agentDailyPoints > 0.
+    agentPoints: { pr: 40, suggestion: 4, nothing: 1 }, agentDailyPoints: 0, agentMaxPerAddrDay: 60, agentHouse: [], agentCanary: null, agentCanaryEvery: 25, agentCanaryMaxAgeMs: 86400000,
+    visionModels: [], visionLeaseMs: 300000,   // visionModels: the model-name prefixes a node must run to be handed pictures to describe (none: vision jobs are off); a picture can take a slow machine minutes
+    agentModels: [], agentLeaseMs: 600000,   // agentModels: the model-name prefixes a node must run to be handed agent turns (none: agent jobs are off); a turn can run for minutes, so its lease is long
+    persist: null, ipSalt: '', ...opts };   // persist: a file for bans, strikes and totals, so a restart does not clear them; ipSalt: keys the client hash (empty: a plain hash)
+  const ckOf = (ip) => (o.ipSalt ? createHmac('sha256', String(o.ipSalt)).update(String(ip)).digest('hex').slice(0, 16) : hash(ip));
   const queue = [];                 // real jobs waiting for a node
   const leased = new Map();         // id -> { job, token, addr, ck, expires }
   const clients = new Map();        // client key -> { seen, leases, strikes: [t], bannedUntil, scans: [t] }
@@ -50,6 +56,14 @@ export function makeLeases(opts = {}) {
   const nodeKey = (ck, a) => hash(`${ck}|${String(a).toLowerCase()}`);
   const node = (ck, a) => { const k = nodeKey(ck, a); if (!nodes.has(k)) nodes.set(k, { ck, seen: 0, hw: null, ewmaMs: 0, timed: 0 }); return nodes.get(k); };
   const miner = (a) => { a = a.toLowerCase(); if (!miners.has(a)) miners.set(a, { answered: 0, canaryPass: 0, canaryFail: 0, errors: 0, points: 0, last: 0 }); return miners.get(a); };
+  // An agent turn goes only to a node that asked for it, holds a big model whole (tierOf), and says it runs one of the allowed models: the operator names those, nothing else is trusted.
+  const agentOk = (nd) => !!(o.agentModels.length && nd && nd.model && tierOf(nd.hw) === 'big' && o.agentModels.some((p) => nd.model.startsWith(p)));
+  // A picture to describe goes only to a node that said in its last request that it takes them (it was started with the model's vision file), and says it runs one of the allowed models.
+  // Nothing is paid for it yet (points.vision is 0) and there is no synthetic picture to test it with: what comes back is only words, read by the runner as a machine's reading and never shown to anyone.
+  const visionOk = (nd) => !!(o.visionModels.length && nd && nd.vision === true && nd.model && o.visionModels.some((p) => nd.model.startsWith(p)));
+  const agentTurns = new Map();   // attempt id -> Map(address -> { turns, ms, ck }): who served which attempt's turns, until the attempt is paid
+  const agentDay = { day: -1, emitted: 0, perAddr: new Map() };   // what the agent job has paid out today, in all and per address
+  const creditPts = (ck, addr, pts) => { const c = client(ck), d = dayNo(); if (c.day !== d) { c.day = d; c.dayPoints = 0; } pts = Math.max(0, Math.min(pts, o.clientMaxPerDay - c.dayPoints)); c.dayPoints += pts; miner(addr).points += pts; return pts; };
   const log = (rec) => { if (o.ledger) try { appendFileSync(o.ledger, JSON.stringify({ t: o.now(), ...rec }) + '\n'); } catch {} };
 
   // Points for one unit of work: the configured amount, unless this client has reached its day's cap or is the very client that asked the
@@ -63,12 +77,12 @@ export function makeLeases(opts = {}) {
   // A canary follows work a client has handed in (an answer taken, a review or a check that was paid), not jobs it was handed: a client that
   // takes jobs and lets them lapse is not working, and must not be able to call up canaries (each pays a point) by asking.
   const delivered = (ck) => { client(ck).sinceCanary++; };
-  const give = (id, job, who) => { const token = randomBytes(16).toString('hex'); leased.set(id, { job, token, addr: who.addr.toLowerCase(), ck: who.ck, expires: o.now() + o.leaseMs, at: o.now() }); job.tries = (job.tries || 0) + 1;
-    return { id, lease: token, kind: job.scan ? 'scan' : job.kind, messages: job.messages, max_tokens: job.max_tokens, temperature: job.temperature }; };   // a skeptic's job goes out as a scan: a node cannot tell the roles apart
+  const give = (id, job, who) => { const token = randomBytes(16).toString('hex'); leased.set(id, { job, token, addr: who.addr.toLowerCase(), ck: who.ck, expires: o.now() + (job.leaseMs || o.leaseMs), at: o.now() }); job.tries = (job.tries || 0) + 1;
+    return { id, lease: token, kind: job.scan ? 'scan' : job.kind, messages: job.messages, max_tokens: job.max_tokens, temperature: job.temperature, ...(job.kind === 'agent' ? { tools: job.tools, seed: job.seed } : {}) }; };   // a skeptic's job goes out as a scan: a node cannot tell the roles apart
 
-  function enqueue(kind, messages, { max_tokens = 300, temperature = 0.2, timeoutMs = 12000, ctxText = '', askerIp = null } = {}) {
+  function enqueue(kind, messages, { max_tokens = 300, temperature = 0.2, timeoutMs = 12000, ctxText = '', askerIp = null, tools, seed, attempt } = {}) {
     return new Promise((resolve, reject) => {
-      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? hash(askerIp) : null };
+      const job = { id: randomBytes(8).toString('hex'), kind, messages, max_tokens, temperature, ctxText, resolve, reject, tries: 0, canary: false, askerCk: askerIp ? ckOf(askerIp) : null, ...(kind === 'agent' ? { tools, seed, attempt, leaseMs: o.agentLeaseMs } : kind === 'vision' ? { leaseMs: o.visionLeaseMs } : {}) };
       job.timer = setTimeout(() => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); leased.delete(job.id); reject(new Error('no node answered in time')); }, timeoutMs);
       queue.push(job); wake();
     });
@@ -84,12 +98,13 @@ export function makeLeases(opts = {}) {
   async function lease({ miner: addr, ip, kinds = ['answer'], closed, hw, model }) {
     if (!isAddr(addr)) return { error: 'miner must be an address' };
     if (closed?.aborted) return null;   // the node is already gone: it takes nothing
-    const ck = hash(ip), c = client(ck), t = o.now(); c.seen = t; { const mm = miners.get(addr.toLowerCase()); if (mm) mm.last = t; }       // (an address is filed once it has work to its name, not by asking)
+    const ck = ckOf(ip), c = client(ck), t = o.now(); c.seen = t; { const mm = miners.get(addr.toLowerCase()); if (mm) mm.last = t; }       // (an address is filed once it has work to its name, not by asking)
     const nd = node(ck, addr); nd.seen = t;
     if (hw !== undefined) nd.hw = cleanHw(hw);   // a node that says nothing keeps what it said before
     if (model !== undefined) nd.model = cleanModel(model);
+    nd.vision = Array.isArray(kinds) && kinds.includes('vision');   // (what it takes THIS time: a node restarted without the vision file stops saying so)
     if (c.bannedUntil > t) return { banned: true };
-    kinds = kinds.filter((k) => k === 'answer' || k === 'scan'); if (!kinds.length) return null;
+    kinds = kinds.filter((k) => k === 'answer' || k === 'scan' || (k === 'agent' && agentOk(nd)) || (k === 'vision' && visionOk(nd))); if (!kinds.length) return null;
     const who = { addr, ck }; c.leases++;
     // A canary rides along with real work: one after every canaryEvery jobs this client has taken, or after a day without one (so a node
     // that is only ever idle is still checked now and then). Idle polls do not count, so an idle node is never woken just to be tested.
@@ -97,6 +112,12 @@ export function makeLeases(opts = {}) {
     if (o.canary && kinds.includes('answer') && due) {
       const cj = await o.canary(); c.sinceCanary = 0; c.lastCanary = t;
       if (cj) { const job = { id: randomBytes(8).toString('hex'), kind: 'answer', messages: cj.messages, max_tokens: 300, temperature: 0.2, canary: true, check: cj.check, ctxText: cj.ctxText || '' }; return give(job.id, job, who); }
+    }
+    // An agent node proves itself with a synthetic turn that has one right answer (a named tool call): the first time, after every agentCanaryEvery turns it has served, and once a day.
+    // A node that has not passed one recently is not paid for an attempt. These turns pay nothing themselves and are never shown to anyone.
+    if (o.agentCanary && kinds.includes('agent') && (!nd.agentOkAt || (c.sinceAgentCanary || 0) >= o.agentCanaryEvery || t - nd.agentOkAt > o.agentCanaryMaxAgeMs)) {
+      const cj = o.agentCanary(); c.sinceAgentCanary = 0;
+      if (cj) { const job = { id: randomBytes(8).toString('hex'), kind: 'agent', canary: true, messages: cj.messages, tools: cj.tools, max_tokens: 200, temperature: 0, check: cj.check, leaseMs: o.agentLeaseMs, tries: 0 }; return give(job.id, job, who); }
     }
     const real = pickReal(kinds); if (real) return give(real.id, real, who);
     // Review work: a node that takes `scan` is offered, in turn, a finding to check (another machine's, never its own) and then a snippet to review or an exam. The
@@ -119,11 +140,36 @@ export function makeLeases(opts = {}) {
 
   // A node hands in its work. -> { ok, points } or { error }.
   async function submit({ id, lease: token, miner: addr, ip, text, error }) {
-    const L = leased.get(id); const ck = hash(ip);
+    const L = leased.get(id); const ck = ckOf(ip);
     if (!L || L.token !== token || L.ck !== ck || !isAddr(addr) || L.addr !== addr.toLowerCase()) return { error: 'no such lease' };
     leased.delete(id); const job = L.job, m = miner(addr);
     const requeue = () => { if (!job.canary && !job.scan && job.tries < o.maxTries && queue.indexOf(job) < 0) { queue.unshift(job); wake(); } else if (!job.canary && !job.scan) { clearTimeout(job.timer); job.reject?.(new Error('no node could answer')); } };
     if (error || typeof text !== 'string' || !text.trim()) { m.errors++; log({ ev: 'error', miner: addr, why: String(error || 'empty').slice(0, 80) }); requeue(); return { ok: true, points: 0 }; }   // a proof starting is not misbehaviour
+    if (job.kind === 'agent') {
+      // an agent turn is a model's whole reply (words and/or tool calls) as JSON; it is not shown to anyone and not vetted like a visitor's answer, but it must have the shape asked for
+      const msg = agentMessage(text);
+      if (job.canary) {   // a synthetic turn: pass or fail, nothing is paid and nobody is shown anything
+        const pass = !!msg && (() => { try { return !!job.check(msg); } catch { return false; } })();
+        if (!pass) { m.canaryFail++; strike(ck, 'agent canary'); log({ ev: 'agent-canary', miner: addr, pass: false }); return { ok: true, points: 0 }; }
+        m.canaryPass++; node(ck, addr).agentOkAt = o.now(); log({ ev: 'agent-canary', miner: addr, pass: true }); return { ok: true, points: 0 };
+      }
+      if (!msg) { m.errors++; log({ ev: 'agent-invalid', miner: addr, sample: String(text).slice(0, 120) }); requeue(); return { ok: true, points: 0 }; }
+      if (job.attempt) {   // who served which turn of which attempt, so the attempt's outcome can pay them
+        const mm = agentTurns.get(job.attempt) || new Map(); const key = addr.toLowerCase(), e = mm.get(key) || { turns: 0, ms: 0, ck };
+        e.turns++; e.ms += o.now() - (L.at || o.now()); e.ck = ck; mm.set(key, e); agentTurns.set(job.attempt, mm);
+        while (agentTurns.size > 3000) agentTurns.delete(agentTurns.keys().next().value);   // attempts that were never reported on are forgotten, oldest first
+      }
+      client(ck).sinceAgentCanary = (client(ck).sinceAgentCanary || 0) + 1;
+      clearTimeout(job.timer); m.answered++; timed(ck, L); const pts = credit(ck, addr, 'agent', job); if (pts > 0) log({ ev: 'agent', miner: addr, job: job.id, points: pts });
+      job.resolve({ message: msg, miner: addr, node: { tier: tierOf(node(ck, addr).hw), model: node(ck, addr).model || null } }); return { ok: true, points: pts };
+    }
+    if (job.kind === 'vision') {
+      // a picture's description: plain words for the runner to read as a machine's reading, shown to nobody and not vetted like a visitor's answer (an address in a screenshot is what it is for); control characters out, cut at 4000
+      const words = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 4000);
+      if (!words) { m.errors++; requeue(); return { ok: true, points: 0 }; }
+      clearTimeout(job.timer); m.answered++; timed(ck, L); const pts = credit(ck, addr, 'vision', job); if (pts > 0) log({ ev: 'vision', miner: addr, job: job.id, points: pts });
+      job.resolve({ text: words, miner: addr, node: { tier: tierOf(node(ck, addr).hw), model: node(ck, addr).model || null } }); return { ok: true, points: pts };
+    }
     text = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, 4000);
     if (job.canary) {
       const pass = (() => { try { return !!job.check(text); } catch { return false; } })();
@@ -168,8 +214,53 @@ export function makeLeases(opts = {}) {
   const capacity = () => { const tiers = { big: 0, small: 0, unknown: 0 }; let ramGb = 0, vramGb = 0; for (const c of online()) { tiers[tierOf(c.hw)]++; if (c.hw) { ramGb += c.hw.ram; vramGb += c.hw.vram; } } return { tiers, ramGb, vramGb }; };
   const stats = () => ({ online: nodesOnline(), queued: queue.length, leased: leased.size, waiting: waiters.length,
     minerCount: miners.size, miners: [...miners.entries()].sort((x, y) => y[1].points - x[1].points).slice(0, o.statsMiners).map(([a, m]) => ({ miner: a.slice(0, 8) + '…' + a.slice(-4), ...m })), banned: [...clients.values()].filter((c) => c.bannedUntil > o.now()).length,
-    capacity: capacity(), nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
-  return { enqueue, lease, submit, nodesOnline, capacity, stats, _queue: queue, _clients: clients, _prune: prune, close: () => { clearInterval(sweep); clearInterval(saver); save(); } };
+    capacity: capacity(), agentNodes: online().filter(agentOk).length, visionNodes: online().filter(visionOk).length, agentPay: { dailyBudget: o.agentDailyPoints, paidToday: agentDay.day === dayNo() ? agentDay.emitted : 0, proven: online().filter((n) => n.agentOkAt && o.now() - n.agentOkAt <= o.agentCanaryMaxAgeMs).length }, nodes: online().map((c) => ({ tier: tierOf(c.hw), ...(c.hw || {}), model: c.model || null, ewmaMs: c.ewmaMs || null, timed: c.timed || 0, seenSecs: Math.round((o.now() - c.seen) / 1000) })) });
+  // The runner reports how an attempt ended: pay the machines that served its turns. Idempotent (the attempt's record is spent), bounded by the day's budget and each address's day, and
+  // closed to the house node, to a machine that is banned, and to one that has not recently passed an agent canary. Returns { ok, credited: [{ miner, points }], note? }.
+  function creditAgent({ attempt, status }) {
+    const mm = agentTurns.get(attempt); if (!mm) return { ok: true, credited: [], note: 'nothing recorded for that attempt (already paid, or never served here)' };
+    agentTurns.delete(attempt);
+    const pool = o.agentPoints[status] || 0;
+    if (!(pool > 0)) return { ok: true, credited: [], note: 'that outcome earns nothing' };
+    if (!(o.agentDailyPoints > 0)) return { ok: true, credited: [], note: 'agent points are switched off' };
+    const day = dayNo(); if (agentDay.day !== day) { agentDay.day = day; agentDay.emitted = 0; agentDay.perAddr = new Map(); }
+    const t = o.now(), eligible = [...mm.entries()].filter(([a, e]) => { const nd = nodes.get(nodeKey(e.ck, a)); return !o.agentHouse.includes(a) && nd?.agentOkAt && t - nd.agentOkAt <= o.agentCanaryMaxAgeMs && (clients.get(e.ck)?.bannedUntil || 0) <= t; });
+    // The pool is divided over ALL the turns served, not just the eligible ones: a machine that serves one turn of an attempt the house node mostly did gets that one turn's share, not the whole pool.
+    // What an ineligible machine's turns would have earned is simply not paid out.
+    const allTurns = [...mm.values()].reduce((n, e) => n + e.turns, 0), turns = eligible.reduce((n, [, e]) => n + e.turns, 0);
+    if (!turns) return { ok: true, credited: [], note: 'no eligible machine served that attempt' };
+    const credited = [];
+    for (const [a, e] of eligible) {
+      let pts = Math.floor((pool * e.turns) / allTurns);
+      pts = Math.min(pts, o.agentMaxPerAddrDay - (agentDay.perAddr.get(a) || 0), o.agentDailyPoints - agentDay.emitted);
+      if (pts <= 0) continue;
+      pts = creditPts(e.ck, a, pts); if (pts <= 0) continue;   // the client's day cap applies as well
+      agentDay.emitted += pts; agentDay.perAddr.set(a, (agentDay.perAddr.get(a) || 0) + pts);
+      log({ ev: 'agent', miner: a, job: attempt, status, points: pts }); credited.push({ miner: a, points: pts });
+    }
+    return { ok: true, credited };
+  }
+  return { enqueue, lease, submit, creditAgent, nodesOnline, capacity, stats, _queue: queue, _clients: clients, _prune: prune, close: () => { clearInterval(sweep); clearInterval(saver); save(); } };
+}
+
+// An agent turn's reply, as a node sends it: JSON text of an assistant message, { content, tool_calls }. Returns the cleaned message or null. Tool calls are kept to
+// what a chat server returns (a name made of letters and underscores, arguments as a JSON string); nothing in it is run here.
+export function agentMessage(text) {
+  let m; try { m = JSON.parse(String(text)); } catch { return null; }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const content = typeof m.content === 'string' ? m.content.slice(0, 20000) : '';
+  const calls = [];
+  if (m.tool_calls !== undefined) {
+    if (!Array.isArray(m.tool_calls) || m.tool_calls.length > 4) return null;
+    for (const c of m.tool_calls) {
+      const f = c && c.function; if (!f || typeof f.name !== 'string' || !/^[A-Za-z_]{1,40}$/.test(f.name)) return null;
+      const args = typeof f.arguments === 'string' ? f.arguments : (f.arguments && typeof f.arguments === 'object' ? JSON.stringify(f.arguments) : '{}');
+      if (args.length > 12000) return null;
+      calls.push({ id: typeof c.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(c.id) ? c.id : 'call_' + randomBytes(6).toString('hex'), type: 'function', function: { name: f.name, arguments: args } });
+    }
+  }
+  if (!content.trim() && !calls.length) return null;
+  return { role: 'assistant', content, ...(calls.length ? { tool_calls: calls } : {}) };
 }
 
 // Whether a scan reply has the shape asked for: an object holding a `findings` list (found as the scan feed finds it, among any prose around it).
@@ -187,8 +278,15 @@ const isTacit = (h) => h === 'tacit.finance' || h.endsWith('.tacit.finance');
 const trimUrl = (u) => u.replace(/[.,;:!?]+$/, '');
 const parsed = (raw) => { try { const u = new URL(trimUrl(raw)); return u; } catch { return null; } };
 const norm = (u) => u.origin + u.pathname.replace(/\/+$/, '');
-const ASKS = /\b(send|enter|paste|share|give|type|submit|provide|input|reveal|tell|post|upload|dm|email)\b[^.\n]{0,60}(seed phrase|private key|recovery phrase|mnemonic|secret key|secret recovery|seed words?|keystore|wallet password|spend key|view key|signing key)/i;
-const DENIES = /\b(never|don'?t|do not|not|no one|nobody|should not|must not|won'?t|will not)\b[^.\n]{0,40}\b(send|enter|paste|share|give|type|submit|provide|input|reveal|tell|post|upload)\b/i;
+// An ask is a verb followed by a secret within the sentence; each verb is read on its own, and one counts as denied only when a denial governs it
+// directly ("never share", "no one will ever ask you to enter"), not when a denial merely appears earlier in the sentence ("don't worry, just paste").
+const ASK_VERB = /\b(send|enter|paste|share|give|type|submit|provide|input|reveal|tell|post|upload|dm|email)\b/gi;
+const ASK_AT = /(send|enter|paste|share|give|type|submit|provide|input|reveal|tell|post|upload|dm|email)\b[^.\n]{0,60}(seed phrase|private key|recovery phrase|mnemonic|secret key|secret recovery|seed words?|keystore|wallet password|spend key|view key|signing key|backup phrase|secret phrase|(?:12|24|twelve|twenty[- ]four)[- ]words)/iy;
+const DENIED = /\b(never|don'?t|do not|not|no one|nobody|should not|must not|won'?t|will not|cannot|can'?t)\b(?:[\s,]+(?:ever|you|to|anyone|anybody|should|will|would|need|needs|have|has|ask|asks|asked|be|required|we|they|us|or|and|the|a|your|any|one|from|tacit|support|under|circumstances|anywhere|it|them)\b){0,8}[\s,]*$/i;
+const asksForSecret = (sentence) => {
+  for (const m of sentence.matchAll(ASK_VERB)) { ASK_AT.lastIndex = m.index; if (ASK_AT.test(sentence) && !DENIED.test(sentence.slice(0, m.index))) return true; }
+  return false;
+};
 export function makeVet(corpusText) {
   const hay = corpusText.toLowerCase();
   const readKnown = (text) => {
@@ -218,7 +316,7 @@ export function makeVet(corpusText) {
       if (!known.hosts.has(host) || !urlKnown(u, known)) return refuse('link not in the docs', host);
     }
     for (const m of t.match(DOMAIN_RE) || []) if (!isTacit(m) && !known.hosts.has(m)) return refuse('domain not in the docs', m);
-    for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) if (ASKS.test(sentence) && !DENIES.test(sentence)) return refuse('asks for secrets', '');
+    for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) if (asksForSecret(sentence)) return refuse('asks for secrets', '');
     return null;
   };
   vet.last = null;

@@ -37,6 +37,23 @@ export const TOKENS = [
   { sym: 'wstETH', name: 'Lido wrapped staked ether', addr: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', dec: 18, icon: 'wsteth', permit: '1' },
   { sym: 'WBTC', name: 'Wrapped bitcoin', addr: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', dec: 8, icon: 'btc', permit: null },
 ];
+// What a swap through one or more pools gives up to the pools' own prices, from their reserves: `pools` run in the order the swap crosses them, each { feeBps, ra, rb } with ra the reserve of
+// the coin paid in and rb of the coin paid out (pool units), and `units` is what goes into the first. { impact, out }: impact is the share of the swap's value the price move and the fees take
+// (0.01 is one percent; fees included, so even a tiny swap shows the fee), out what comes out of the last. Null when a pool is empty or the swap would buy nothing.
+export function poolImpact(pools, units) {
+  let amt = BigInt(units), keep = 1;
+  if (!Array.isArray(pools) || !pools.length) return null;
+  for (const p of pools) {
+    const ra = BigInt(p.ra), rb = BigInt(p.rb), fee = BigInt(p.feeBps ?? 30);
+    if (amt <= 0n || ra <= 0n || rb <= 0n) return null;
+    const g = amt * (10000n - fee), out = (rb * g) / (ra * 10000n + g);
+    if (out <= 0n) return null;
+    keep *= (Number(out) / Number(amt)) / (Number(rb) / Number(ra));
+    amt = out;
+  }
+  return { impact: Math.max(0, 1 - keep), out: amt };
+}
+
 export const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 export const tacitToken = (a) => [TAC, CUSD, CBTC].some((t) => same(t, a));
 
@@ -68,8 +85,11 @@ export function encMulticall(calls) {
 }
 const encRouteFromWeth = ({ pools, amountIn, minOut, to }) =>
   '0x' + SEL.routeFromWETH + word(160) + addr(TAC) + word(amountIn) + word(minOut) + addr(to) + word(pools.length) + pools.map(addr).join('');
-const encSwapPublic = ({ assetIn, assetOut, feeBps = AMM_FEE, amountIn, minOut, deadline, to }) =>
-  '0x' + SEL.swapPublic + b32(assetIn) + b32(assetOut) + word(feeBps) + word(amountIn) + word(minOut) + word(deadline) + addr(to);
+const PUBLIC_ASSETS = new Set(Object.values(POOL_ID).map((id) => id.toLowerCase()));
+const encSwapPublic = ({ assetIn, assetOut, feeBps = AMM_FEE, amountIn, minOut, deadline, to }) => {
+  if (![assetIn, assetOut].every((a) => PUBLIC_ASSETS.has(String(a).toLowerCase()))) throw new Error('swap: this pair is not offered here');
+  return '0x' + SEL.swapPublic + b32(assetIn) + b32(assetOut) + word(feeBps) + word(amountIn) + word(minOut) + word(deadline) + addr(to);
+};
 const encAmmRoute = ({ assetOut, minOut, deadline, to }) => '0x' + SEL.ammRoute + b32(assetOut) + word(AMM_FEE) + word(minOut) + word(deadline) + addr(to);
 
 const MC3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
@@ -77,7 +97,8 @@ async function reads(ethCall, calls) {
   let head = '', tail = '', off = calls.length * 32;
   for (const c of calls) { const body = addr(c.to) + word(1) + word(96) + dyn(c.data); head += word(off); tail += body; off += body.length / 2; }
   const raw = strip(await ethCall(MC3, '0x82ad56cb' + word(32) + word(calls.length) + head + tail));
-  const n = Number(wordAt(raw, 1));
+  // the count is the node's word: a multicall answers once for each call it was given, so a count past that is not one to build an array of
+  const n = Math.min(Number(wordAt(raw, 1)), calls.length);
   return Array.from({ length: n }, (_, i) => {
     const at = Number(wordAt(raw, 2 + i)) / 32 + 2, ok = wordAt(raw, at) === 1n, len = Number(wordAt(raw, at + 2));
     return ok && len ? '0x' + raw.slice((at + 3) * 64, (at + 3) * 64 + len * 2) : null;
@@ -145,8 +166,28 @@ export async function quoteEthToToken({ ethCall, to, tokenOut, amount, slippageB
   if (same(tokenOut, ZERO) || same(tokenOut, WETH) || tacitToken(tokenOut)) return null;
   const q = await zqBest({ ethCall, to, tokenIn: ZERO, tokenOut, amount, exactOut: false, slippageBps, deadline });
   if (!q || q.amountOut <= 0n || q.amountLimit <= 0n || q.amountIn !== BigInt(amount) || q.msgValue !== BigInt(amount)) return null;
+  // The swap's least is held to the slippage asked of its own output, and the calldata to that least.
+  if (q.amountLimit < (q.amountOut * (10000n - BigInt(slippageBps))) / 10000n) return null;
   if (checkRoute(q.callData, { to, tokenIn: ZERO, tokenOut, exactOut: false, amount, maxIn: amount, minOut: q.amountLimit, deadline })) return null;
   return { ...q, name: SOURCES[q.source] || 'a pool', to, tokenOut, deadline };
+}
+// What goes into the pool when ETH buys a token and shields it in one transaction: the swap's least, cut down to whole units of the token (`scale`, the pool takes no finer amount).
+export const zapWrapAmount = (amountLimit, scale = 1n) => { const unit = BigInt(scale); return unit > 0n ? (BigInt(amountLimit) / unit) * unit : 0n; };
+// The call that buys `tokenOut` with ETH and puts that much of it into the confidential pool in ONE transaction (ConfidentialRouter.zapETHToShieldedNote), made from a
+// quoteEthToToken answer whose swap pays the ROUTER (quoted with `to: CONF_ROUTER`). The router runs this swap, wraps EXACTLY `wrapAmount` of what reaches it (a deposit for the
+// sender's own note), and sends the rest of the token, with any ETH the swap left, back to the sender. Read again here, whatever the quote says: the swap must spend the ETH asked,
+// pay the router the asked token, carry the deadline asked and promise the router at least `wrapAmount` of it (a swap that could pay less would only be undone by the router).
+// → { wrapAmount, value, zrSwapData, to, rest } (`rest`: what the quote expects to come back above the note), or { why } when it is not a call to send.
+export function zapShieldPlan({ quote, tokenOut, wei, scale = 1n, deadline = quote?.deadline }) {
+  if (!quote || typeof quote.callData !== 'string') return { why: 'there is no swap to send' };
+  if (deadline == null) return { why: 'the swap has no deadline to check' };
+  const wrapAmount = zapWrapAmount(quote.amountLimit, scale);
+  if (wrapAmount <= 0n) return { why: 'the swap pays less than the pool takes of this token' };
+  if (BigInt(quote.msgValue) !== BigInt(wei)) return { why: 'the swap spends another amount of ETH' };
+  const why = checkRoute(quote.callData, { to: CONF_ROUTER, tokenIn: ZERO, tokenOut, exactOut: false, amount: wei, maxIn: wei, minOut: wrapAmount, deadline, curvePools: quote.curvePools || [] });      // (a Curve pool the aggregator proved by simulation travels with its quote)
+  if (why) return { why };
+  const paid = BigInt(quote.amountOut);
+  return { wrapAmount, value: BigInt(wei), zrSwapData: quote.callData, to: CONF_ROUTER, rest: paid > wrapAmount ? paid - wrapAmount : 0n };
 }
 const bestToWeth = ({ ethCall, tokenIn, amount, exactOut, slippageBps, deadline, reuse }) => zqSwap({ ethCall, to: PRECISION_ROUTE, tokenIn, tokenOut: WETH, amount, exactOut, slippageBps, deadline, reuse });
 

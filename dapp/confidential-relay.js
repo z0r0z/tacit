@@ -16,7 +16,8 @@ export function relayCanProve(st) {
 // a job taken by another relay carries its address (`<id>@<relay>`), so what follows it (its status, its landing) goes back there.
 export const RELAY_AT = '@';
 export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, checkEmittedMemos, saveMismatchedMemos } = {}) {
-  const f = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+  // A page may name a fetch for the relay's API (the private route's, dapp/relay-route.js); with none, the plain fetch.
+  const f = fetchImpl || (typeof fetch !== 'undefined' ? (u, i) => (globalThis.__tacitRelayFetch || fetch)(u, i) : null);
   if (!f) throw new Error('confidential-relay: no fetch available');
   const trim = (b) => String(b || '').replace(/\/$/, '');
   const root = trim(base);
@@ -29,6 +30,27 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
 
   const jobTypes = new Map();
   const jobBy = new Map();
+  // each relayed job is sent with the hash of a secret kept here, so the page can drop it while it still waits unclaimed (a swap the pool moved under,
+  // built again: confidential-settle.js cancelJob); a page without WebCrypto sends none and its jobs run as before
+  const cancelKeys = new Map();
+  const hex = (u8) => '0x' + [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+  async function cancelPair() {
+    const c = globalThis.crypto;
+    if (!c?.getRandomValues || !c?.subtle) return null;
+    const secret = hex(c.getRandomValues(new Uint8Array(32)));
+    return { secret, hash: hex(new Uint8Array(await c.subtle.digest('SHA-256', new TextEncoder().encode(secret)))) };
+  }
+  // best effort and quick: a job that cannot be dropped is refused by the relay once taken, as before
+  async function cancel(jobId) {
+    const secret = cancelKeys.get(jobId);
+    if (!secret) return false;
+    try {
+      const res = await f(`${jobRoot(jobId)}/confidential/cancel`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jobId: bareId(jobId), secret }), ...within(5000) });
+      const r = await res.text().then((x) => JSON.parse(x), () => null).catch(() => null);
+      if (r?.ok) cancelKeys.delete(jobId);
+      return !!r?.ok;
+    } catch { return false; }
+  }
   function announce(st) {
     try {
       if (!st || !st.jobId || typeof globalThis.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
@@ -129,13 +151,15 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
       sealedJobs.delete(opKey);
     }
     const sealedIn = sealing ? await sealer({ type, op, memos: sealedMemos }) : null;
+    const cp = mode === 'prove' ? null : await cancelPair().catch(() => null);
     const body = await postSubmit(at, JSON.stringify(sealedIn
-      ? { type, mode: 'sealed', sealed: sealedIn, memos: sealedMemos, ...(feeAsset ? { feeAsset } : {}) }
-      : { type, op, memos: sealedMemos, ...(mode ? { mode } : {}), ...(feeAsset ? { feeAsset } : {}), ...(depositTx ? { depositTx } : {}), ...(exit ? { exit } : {}), ...(ahead ? { ahead: true } : {}) }, bigintSafe),
+      ? { type, mode: 'sealed', sealed: sealedIn, memos: sealedMemos, ...(feeAsset ? { feeAsset } : {}), ...(cp ? { cancel: cp.hash } : {}) }
+      : { type, op, memos: sealedMemos, ...(mode ? { mode } : {}), ...(cp ? { cancel: cp.hash } : {}), ...(feeAsset ? { feeAsset } : {}), ...(depositTx ? { depositTx } : {}), ...(exit ? { exit } : {}), ...(ahead ? { ahead: true } : {}) }, bigintSafe),
     mode === 'prove' ? 'prove' : 'settle');
     if (body && body.jobId) body.jobId = tagId(body.jobId, at);
     if (body && body.jobId) {
       if (opKey) sealedJobs.set(opKey, body.jobId);
+      if (cp && body.status === 'pending' && !body.deduped) cancelKeys.set(body.jobId, cp.secret);
       jobTypes.set(body.jobId, type);
       const by = opExpiry(type, op) * 1000; if (by) jobBy.set(body.jobId, by);
       if (onJob) { try { onJob(body.jobId, type); } catch { } }
@@ -204,6 +228,13 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
     }
   }
 
+  // A job the relay's fee check turned down after taking it is the same thing as a fee under the floor at submit: the
+  // pages ask again at a higher fee, or offer to send it from the account, on that wording.
+  function failedError(kind, st) {
+    const said = String(st.error || 'unknown'), gate = /^feeGate:\s*/i.exec(said);
+    return new Error(gate ? `${kind} failed: relay fee below the current floor (${said.slice(gate[0].length)})` : `${kind} failed: ${said}`);
+  }
+
   function openError(st) {
     const e = new Error(`settle held: proved and waiting for a sender (job ${st.jobId}); it can be sent from any account now`);
     e.code = 'open';
@@ -211,17 +242,29 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
     return e;
   }
 
-  async function waitForSettle(jobId, { intervalMs = 2000, timeoutMs = 5 * 60 * 1000, openGraceMs = 20_000, onUpdate, sleep } = {}) {
+  // `whileQueued` (optional): asked every `queuedCheckMs` while the job still waits unclaimed in the relay's queue ('pending'), never once the relay has it. It answers whether what the job was built on has gone
+  // stale (a swap's pinned reserves: the pool moved); if so the wait ends with `staleQueued`, so the caller can build it again now instead of after the relay has taken it, refused it, and the holder has learned of it.
+  async function waitForSettle(jobId, { intervalMs = 2000, timeoutMs = 5 * 60 * 1000, openGraceMs = 20_000, onUpdate, sleep, whileQueued = null, queuedCheckMs = 6000, onLeft = null } = {}) {
     const wait = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
     const deadline = Date.now() + timeoutMs;
-    let last = null, openAt = 0, nearAt = 0;
+    let last = null, lastStage, openAt = 0, nearAt = 0, queuedAt = Date.now();
     const pollState = {};
     for (;;) {
       const st = await pollStatus(jobId, pollState, { wait, intervalMs });
-      if (st.status !== last) { last = st.status; announce(st); if (onUpdate) onUpdate(st); }
+      // a change of the board's word for the job ('queued', 'starting', 'claimed': st.stage) is passed on too, without announcing the status again
+      const staged = st.stage !== lastStage; lastStage = st.stage;
+      if (st.status !== last) { last = st.status; announce(st); if (onUpdate) onUpdate(st); } else if (staged && onUpdate) onUpdate(st);
       if (st.status === 'settled') return st;
-      if (st.status === 'failed') throw new Error(`settle failed: ${st.error || 'unknown'}`);
+      if (st.status === 'failed') throw failedError('settle', st);
       if (st.status === 'unknown') throw new Error('relay lost the job (worker restart / KV miss)');
+      if (st.status === 'pending' && whileQueued && Date.now() - queuedAt >= queuedCheckMs) {
+        queuedAt = Date.now();
+        let stale = false;
+        try { stale = !!(await whileQueued(st)); } catch { stale = false; }                       // a check that cannot be made never ends the wait
+        // the job is dropped from the relay's queue (cancel; one already taken is refused there, its reserves gone), and `onLeft` lets the page stop holding its notes for it
+        if (stale) { await cancel(jobId); try { onLeft?.(jobId); } catch { } }
+        if (stale) throw Object.assign(new Error('not proved: the pool moved while this waited for the relay to take it, so nothing was spent (0x29b3c833)'), { staleQueued: true, jobId });
+      }
       if (st.status === 'open' && st.publicValues && st.proof) {
         if (!openAt) openAt = Date.now();
         if (Date.now() - openAt >= openGraceMs) throw openError(st);
@@ -262,19 +305,27 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
     return verifyEmittedMemos(st, opSpec.leaves, sealedMemos);
   }
 
-  async function waitForProof(jobId, { intervalMs = 1500, timeoutMs = 15 * 60 * 1000, onUpdate, sleep } = {}) {
+  // `queuedTimeoutMs` (opt-in): a job still waiting its turn in the relay's queue ('pending') may wait this long, and the `timeoutMs` clock starts
+  // only once the relay takes it. For a caller with nothing that goes stale (a note's way home): giving up on a queued job and asking again only
+  // queues a second job behind the first. Without it, `timeoutMs` counts from the start, as it always did.
+  async function waitForProof(jobId, { intervalMs = 1500, timeoutMs = 15 * 60 * 1000, queuedTimeoutMs = null, onUpdate, sleep } = {}) {
     const wait = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
-    const deadline = Date.now() + timeoutMs;
-    let last = null;
+    const queued = queuedTimeoutMs != null;
+    let deadline = Date.now() + (queued ? queuedTimeoutMs : timeoutMs);
+    let taken = !queued;
+    let last = null, lastStage;
     const pollState = {};
     for (;;) {
       const st = await pollStatus(jobId, pollState, { wait, intervalMs });
-      if (st.status !== last) { last = st.status; announce(st); if (onUpdate) onUpdate(st); }
+      // a change of the board's word for the job ('queued', 'starting', 'claimed': st.stage) is passed on too, without announcing the status again
+      const staged = st.stage !== lastStage; lastStage = st.stage;
+      if (st.status !== last) { last = st.status; announce(st); if (onUpdate) onUpdate(st); } else if (staged && onUpdate) onUpdate(st);
       if (st.status === 'proven') return st;
       if (st.status === 'settled') return st;
-      if (st.status === 'failed') throw new Error(`prove failed: ${st.error || 'unknown'}`);
+      if (st.status === 'failed') throw failedError('prove', st);
       if (st.status === 'unknown') throw new Error('relay lost the job (worker restart / KV miss)');
-      if (Date.now() > deadline) throw new Error('prove timed out (box offline or backlogged)');
+      if (!taken && st.status !== 'pending') { taken = true; deadline = Date.now() + timeoutMs; }
+      if (Date.now() > deadline) throw new Error(taken ? 'prove timed out (box offline or backlogged)' : `prove timed out: still waiting its turn in the relay's queue (job ${jobId})`);
       await wait(intervalMs);
     }
   }
@@ -365,5 +416,5 @@ export function makeConfidentialRelay({ base, others = [], fetchImpl, guard, che
     }
   }
 
-  return { relays: () => [root, ...alts], relayNow: () => pick, submitOp, hold, sealFor, status, state, waitForSettle, settle, waitForProof, prove, provenMemos, verifyEmittedMemos, landed, openJobs, postProof, useProver, ownProving: () => !!ownProver, useSealer, sealing: () => !!sealer };
+  return { relays: () => [root, ...alts], relayNow: () => pick, submitOp, cancel, hold, sealFor, status, state, waitForSettle, settle, waitForProof, prove, provenMemos, verifyEmittedMemos, landed, openJobs, postProof, useProver, ownProving: () => !!ownProver, useSealer, sealing: () => !!sealer };
 }

@@ -9,7 +9,7 @@
 //     the wallet's own node), and the gas limits are the keychain's baseline, raised to the bundler's estimate
 //     plus a fifth, and never past its ceilings,
 //   - the proof names the paymaster as relayer, so it is good for that operation only.
-// The bundler is the public one the keychain uses. Nothing here is signed by, or sent from, the user's wallet.
+// The bundlers are public ones (Pimlico's, the keychain's own, then Candide's: see PAYMASTERS and bundlerSet). Nothing here is signed by, or sent from, the user's wallet.
 
 import { keccak_256, secp, concatBytes, hexToBytes, bytesToHex } from './vendor/tacit-deps.min.js';
 
@@ -24,17 +24,22 @@ export const ENTRY_POINT = '0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108';
 // The standard EntryPoint v0.8 account for an EIP-7702 sender (eth-infinitism's Simple7702Account).
 export const SIMPLE_7702 = '0xe6Cae83BdE06E4c305530e199D7217f42808555B';
 
-// The paymasters and the pools each takes (the keychain's list for these chains; ours are a subset). The bundler
-// is the public one, which asks for no key.
+// The paymasters and the pools each takes (the keychain's list for these chains; ours are a subset). The bundlers
+// are public ones, which ask for no key: Pimlico's first (the keychain's own), then Candide's, which takes the same
+// operation (EntryPoint v0.8, an EIP-7702 sender, this paymaster) and is used when the first cannot be reached or
+// cannot answer. Each host is allowed by the page's connect-src. `bundler` is the first.
+const bundlersOf = (chainId) => Object.freeze([`https://public.pimlico.io/v2/${chainId}/rpc`, `https://api.candide.dev/public/v3/${chainId}`]);
 export const PAYMASTERS = Object.freeze({
   1: Object.freeze({
     paymaster: '0xB0FfCdC890E969579D348F519a9C3920C2DD04a5',
-    bundler: 'https://public.pimlico.io/v2/1/rpc',
+    bundlers: bundlersOf(1),
+    bundler: bundlersOf(1)[0],
     pools: ['0x12D66f87A04A9E220743712cE6d9bB1B5616B8Fc', '0x47CE0C6eD5B0Ce3d3A51fdb1C52DC66a7c3c2936', '0x910Cbd523D972eb0a6f4cAe4618aD62622b39DbF', '0xA160cdAB225685dA1d56aa342Ad8841c3b53f291'],
   }),
   11155111: Object.freeze({
     paymaster: '0x835ce2da8ad0d1f5d5a8462a58594006514c39b0',
-    bundler: 'https://public.pimlico.io/v2/11155111/rpc',
+    bundlers: bundlersOf(11155111),
+    bundler: bundlersOf(11155111)[0],
     pools: ['0x8C4A04d872a6C1BE37964A21ba3a138525dFF50b', '0x8cc930096B4Df705A007c4A039BDFA1320Ed2508', '0x8D10d506D29Fc62ABb8A290B99F66dB27Fc43585'],
   }),
 });
@@ -93,6 +98,24 @@ export async function readGasFeeReference(provider) {
   if (block?.baseFeePerGas == null) throw new Error('Failed to read the latest block base fee');
   const tip = await provider.request({ method: 'eth_maxPriorityFeePerGas', params: [] }).then(hostQuantity).catch(() => 0n);
   return { baseFeePerGas: hostQuantity(block.baseFeePerGas), maxPriorityFeePerGas: tip };
+}
+
+const MIN_TIP = 1_000_000n;   // 0.001 gwei: a bundler that asks for some tip is given a token one
+
+// A gas price from the wallet's own node, for when no bundler can quote one (Pimlico's quote call is the usual source; Candide's bundler has
+// none): twice the coming block's base fee, which several full blocks do not outrun, plus the highest median tip of the last ten blocks. It is
+// a ceiling like the quote: the operation pays the price in force, and what the fee in the proof does not use goes back to the recipient.
+export async function readFallbackGasPrice(provider) {
+  const h = await provider.request({ method: 'eth_feeHistory', params: ['0xa', 'latest', [50]] });
+  if (!Array.isArray(h?.reward) || !h.reward.length || h.reward.length > 10 || !Array.isArray(h.baseFeePerGas) || h.baseFeePerGas.length !== h.reward.length + 1) throw new Error('Invalid host fee history');
+  let tip = 0n;
+  for (const row of h.reward) {
+    if (!Array.isArray(row) || row.length !== 1) throw new Error('Invalid host fee history');
+    const r = hostQuantity(row[0]);
+    if (r > tip) tip = r;
+  }
+  if (tip < MIN_TIP) tip = MIN_TIP;
+  return { maxFeePerGas: hostQuantity(h.baseFeePerGas.at(-1)) * 2n + tip, maxPriorityFeePerGas: tip };
 }
 
 // The fee comes out of the note, so a bundler that quotes far over the node's own view is refused.
@@ -209,19 +232,21 @@ export async function buildDirectUserOp({ key, chainId, paymaster, paymasterData
 
 const RETRYABLE_STATUS = new Set([408, 429, 502, 503, 504]);
 
+// A bundler that has not answered in this long is passed over like one that cannot be reached, so a call that hangs does not hold the withdrawal for good.
+const BUNDLER_MS = 90_000;
 export function bundlerClient(url, fetchImpl = globalThis.fetch.bind(globalThis)) {
   let id = 1;
   return {
     url,
     async request(method, params) {
-      let res;
+      let res, body = null;
+      const signal = AbortSignal.timeout?.(BUNDLER_MS);
       try {
-        res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }) });
+        res = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }), signal });
+        try { body = await res.json(); } catch (e) { if (signal?.aborted) throw e; /* not JSON */ }
       } catch (e) {
         throw Object.assign(new Error(`the bundler could not be reached: ${e.message}`), { kind: 'network' });
       }
-      let body = null;
-      try { body = await res.json(); } catch { /* not JSON */ }
       if (body?.error) throw Object.assign(new Error(body.error.message || 'the bundler refused the request'), { kind: 'rpc', code: body.error.code, details: body.error.message, data: body.error.data });
       if (!res.ok) throw Object.assign(new Error(`the bundler answered ${res.status}`), { kind: 'http', status: res.status });
       return body?.result;
@@ -229,9 +254,59 @@ export function bundlerClient(url, fetchImpl = globalThis.fetch.bind(globalThis)
   };
 }
 
+// The bundlers an operation can go to, in order, as one client. A bundler that cannot be reached, cannot quote a price (Candide has no quote
+// call), says nothing about the operation (see estimationUnavailableReason) or answers an estimate with no gas limits for the paymaster (a sponsored
+// operation always has them; Candide hands back the limits it was sent, which says nothing) is passed over for the next; a refusal of the operation is
+// final when the first bundler asked gives it, as with one bundler. Past the last, the first error is the answer, and a refusal by a later
+// bundler never replaces it, so a single bundler that answers as a bundler does behaves exactly as bundlerClient does. An operation is sent to the first that takes it,
+// which is then asked first about it: its receipt is looked for there (an unknown operation there is an unknown one: the receipt is read from
+// the chain's logs, so another bundler would say the same), and before any send every bundler is asked. The same operation may sit in two
+// bundlers after a send whose reply was lost; the EntryPoint runs it once, and only one inclusion can pay the paymaster.
+const READS = new Set(['eth_getUserOperationReceipt', 'eth_getUserOperationByHash']);
+// An estimate of a sponsored operation says what the paymaster's validation and post-operation need; an answer without them is no estimate of it.
+const completeEstimate = (r, op) => !op?.paymaster || (r != null && r.paymasterVerificationGasLimit != null && r.paymasterPostOpGasLimit != null);
+export function bundlerSet(urls, fetchImpl) {
+  const clients = urls.map((u) => bundlerClient(u, fetchImpl));
+  let took = null;   // the index of the bundler that took the operation
+  const passable = (method, params, e) => {
+    if (READS.has(method)) return true;
+    if (method === 'eth_estimateUserOperationGas') return !!estimationUnavailableReason(e, params?.[0]);
+    if (e?.kind === 'network') return true;
+    if (e?.kind === 'http') return RETRYABLE_STATUS.has(e.status);
+    return method === 'pimlico_getUserOperationGasPrice' && e?.kind === 'rpc' && (e.code === -32601 || /unsupported method|method not found/i.test(String(e.details ?? e.message)));
+  };
+  return {
+    url: urls[0],
+    urls,
+    async request(method, params) {
+      const order = clients.map((_, i) => i);
+      if (took !== null) order.unshift(...order.splice(took, 1));
+      let first = null, unknown = false;
+      for (const i of order) {
+        let r;
+        try { r = await clients[i].request(method, params); } catch (e) {
+          if (first === null) { first = e; if (!passable(method, params, e)) throw e; }
+          continue;
+        }
+        if (method === 'eth_estimateUserOperationGas' && !completeEstimate(r, params?.[0])) {
+          if (first === null) first = Object.assign(new Error('the bundler gave no gas limits for the paymaster\'s part of the operation'), { kind: 'incomplete-estimate' });
+          continue;
+        }
+        if (method === 'eth_sendUserOperation') took = i;
+        if (r == null && READS.has(method)) { unknown = true; if (i === took) return r; continue; }
+        return r;
+      }
+      if (unknown) return null;
+      if (first !== null) throw first;
+      return null;
+    },
+  };
+}
+
 // 'transport-unavailable' or 'bundler-internal' for a failure that says nothing about the operation, undefined for
 // one that does (a refusal of it).
 export function estimationUnavailableReason(error, op) {
+  if (error?.kind === 'incomplete-estimate') return 'bundler-internal';
   if (error?.kind === 'network') return 'transport-unavailable';
   if (error?.kind === 'http') return RETRYABLE_STATUS.has(error.status) ? 'transport-unavailable' : undefined;
   if (error?.kind === 'rpc') {
@@ -265,14 +340,24 @@ const parseGas = (r) => ({
 // (the paymaster) and takes `fee`: { proof, root, nullifierHash } already checked against what was asked.
 // Gas limits and the fee in the proof depend on each other, so a change in the limits makes a new proof.
 export async function prepareSponsoredWithdrawal({
-  chainId, pool, denomination, recipient, prove, bundler, reference, key = secp.utils.randomPrivateKey(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onStep = () => {},
+  chainId, pool, denomination, recipient, prove, bundler, reference, nodePrice = null, key = secp.utils.randomPrivateKey(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onStep = () => {},
   maxFeePercent = MAX_FEE_PERCENT, priceTries = 12, priceEvery = 10_000,
 }) {
   const cfg = paymasterFor(chainId, pool);
+  // The bundler's quote; when none can give one (all are down, or only ones with no quote call answer), `nodePrice()`: the wallet's own node's price.
+  // Either is held to the same bounds against the node's view.
   const readPrice = async () => {
-    const standard = (await bundler.request('pimlico_getUserOperationGasPrice', []))?.standard;
-    if (!standard) throw new Error('The bundler gave no gas price.');
-    const p = { maxFeePerGas: BigInt(standard.maxFeePerGas), maxPriorityFeePerGas: BigInt(standard.maxPriorityFeePerGas) };
+    let p;
+    try {
+      const standard = (await bundler.request('pimlico_getUserOperationGasPrice', []))?.standard;
+      if (!standard) throw Object.assign(new Error('The bundler gave no gas price.'), { kind: 'no-price' });
+      p = { maxFeePerGas: BigInt(standard.maxFeePerGas), maxPriorityFeePerGas: BigInt(standard.maxPriorityFeePerGas) };
+    } catch (e) {
+      const unavailable = e?.kind === 'network' || e?.kind === 'no-price' || (e?.kind === 'http' && RETRYABLE_STATUS.has(e.status))
+        || (e?.kind === 'rpc' && (e.code === -32601 || /unsupported method|method not found/i.test(String(e.details ?? e.message))));
+      if (!nodePrice || !unavailable) throw e;
+      p = await nodePrice();
+    }
     assertGasPriceWithinBounds(p, reference);
     return p;
   };
@@ -297,10 +382,21 @@ export async function prepareSponsoredWithdrawal({
     return { op, fee };
   };
 
-  let gas = { ...BASELINE };
+  // The fixed limits, with the fee and proof that go with them: for a bundler that cannot say what the operation needs. They are never below the
+  // limits an estimate has already raised them to.
+  const atFallback = async (now, op, gasEstimation) => {
+    const fb = fallbackGas(now, op);
+    assertGasLimitsWithinBounds(fb, BASELINE, op);
+    const again = await build(fb);
+    assertGasLimitsWithinBounds(fb, BASELINE, again.op);
+    if (fallbackGas(fb, again.op).preVerificationGas > fb.preVerificationGas) throw new Error('The payload changed size while it was prepared.');
+    return { ...again, gasEstimation, price, sender: again.op.sender };
+  };
+  let gas = { ...BASELINE }, last = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     assertGasLimitsWithinBounds(gas, BASELINE);
     const built = await build(gas);
+    last = built;
     assertGasLimitsWithinBounds(gas, BASELINE, built.op);
     onStep({ step: 'estimate' });
     let estimated;
@@ -309,13 +405,7 @@ export async function prepareSponsoredWithdrawal({
     } catch (e) {
       const reason = estimationUnavailableReason(e, built.op);
       if (!reason) throw new Error(`The bundler would not take the withdrawal: ${e.details || e.message}. Nothing was sent.`);
-      // rebuild at the fallback limits, with the fee and proof that go with them
-      const fb = fallbackGas(gas, built.op);
-      assertGasLimitsWithinBounds(fb, BASELINE, built.op);
-      const again = await build(fb);
-      assertGasLimitsWithinBounds(fb, BASELINE, again.op);
-      if (fallbackGas(fb, again.op).preVerificationGas > fb.preVerificationGas) throw new Error('The payload changed size while it was prepared.');
-      return { ...again, gasEstimation: { status: 'fallback', reason, message: e.details || e.message }, price, sender: again.op.sender };
+      return atFallback(gas, built.op, { status: 'fallback', reason, message: e.details || e.message });
     }
     if (estimated.preVerificationGas <= 0n || estimated.verificationGasLimit <= 0n || GAS_FIELDS.some((f) => estimated[f] < 0n)) throw new Error('The bundler returned invalid gas estimates.');
     const next = { ...gas };
@@ -329,7 +419,8 @@ export async function prepareSponsoredWithdrawal({
     assertGasLimitsWithinBounds(next, BASELINE, built.op);
     gas = next;
   }
-  throw new Error('The bundler\'s gas estimates did not settle after 3 tries. Nothing was sent; try later.');
+  // Three estimates in a row still asked for more: none of them says what the operation needs.
+  return atFallback(gas, last.op, { status: 'fallback', reason: 'estimates-not-settling' });
 }
 
 // Sends the operation and waits for it to be mined. A lost reply to the send does not mean it was refused: the
@@ -341,7 +432,8 @@ export async function sendSponsoredOperation({ op, chainId, bundler, poll = 2000
   } catch (e) {
     const known = /already known/i.test(e?.details ?? '') || (await bundler.request('eth_getUserOperationByHash', [hash]).then((r) => r !== null, () => false));
     if (!known) {
-      if (e?.kind === 'rpc') throw new Error(`The bundler did not accept the withdrawal: ${e.details || e.message}. Nothing was sent.`);
+      // a price the bundler has moved past since the operation was made is told apart, so the caller can make it again at the new price
+      if (e?.kind === 'rpc') throw Object.assign(new Error(`The bundler did not accept the withdrawal: ${e.details || e.message}. Nothing was sent.`), { priceMoved: /(maxPriorityFeePerGas|maxFeePerGas) must be at least|underpriced/i.test(String(e.details || e.message)) });
       throw new Error(`Could not tell whether the bundler took the withdrawal (${e.message}). It may still go through; check the pool before trying again.`);
     }
   }

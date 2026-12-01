@@ -22,8 +22,8 @@ const { makeTacPool, parseAmount, CLAIM_HASH } = await import('../dapp/tac/pool.
 const ASSET = 'f0'.repeat(32), TAC = 100000000n;
 const pw = { addressString: 'bp1qmine', network: 'mainnet' };
 const notes = [{ nf: '01', value: String(30n * TAC), asset: ASSET }, { nf: '02', value: String(20n * TAC), asset: ASSET }];
-const calls = { pay: [], exit: [], shield: [], create: [], sweep: [], hist: [] };
-let histFail = false;
+const calls = { pay: [], exit: [], shield: [], create: [], sweep: [], hist: [], sync: [] };
+let histFail = false, joiningNow = 0n, refusedNow = [];   // what secret.js's pendingView reports: as settling (a shield waiting for its block), and the shields the pool did not take
 const Y = new Date().getUTCFullYear(), noon = (y, m, d) => Date.UTC(y, m, d, 12) / 1000;
 const HIST = [
   { txid: '1a'.repeat(32), height: 973509, time: noon(Y, 0, 15), kind: 'for-sale', delta: -98707564851n, to: 'bc1qzwnfncdgxs0hx0rmsuhd0jhgat37rfvzttg50z' },
@@ -34,23 +34,25 @@ const HIST = [
 const S = {
   TAC_ASSET_MAINNET: ASSET, pool: { id: 'pool' },
   poolWalletFor: (priv) => { assert.ok(priv instanceof Uint8Array, 'the pool wallet is derived from the key’s bytes'); return pw; },
-  pendingView: (ns) => ({ live: ns.filter((n) => !n.spent) }),
+  pendingView: (ns) => ({ live: ns.filter((n) => !n.spent), settling: joiningNow, shields: joiningNow > 0n ? [{ txid: 'cc'.repeat(32), v: joiningNow, st: 'mempool', conf: 0, need: 3, h: null, at: Date.now() }] : [], refused: refusedNow }),
+  shieldLine: (sh) => (sh?.length ? 'waiting for Bitcoin to confirm it' : ''),
   poolNotes: async () => notes,
   combinePlan: () => null,
   poolClientFor: () => ({ relayInfo: async () => ({ address: 'bp1qrelay', fundAddress: 'bc1qrelayfund', fees: { ['0x' + ASSET]: String(2n * TAC) } }), allNotes: async () => [], walletNotes: async () => notes }),
   poolHistory: async (t, w, ns, o) => { calls.hist.push({ w, n: ns.length, o }); if (histFail) throw new Error('explorer 429'); return HIST; },
   payPrivately: async (t, o) => { calls.pay.push(o); return { revealTxid: 'aa'.repeat(32), relayed: true }; },
   exitToWallet: async (t, o) => { calls.exit.push(o); return { revealTxid: 'bb'.repeat(32) }; },
-  shieldNote: async (t, o) => { calls.shield.push(o); return { revealTxid: 'cc'.repeat(32), poolNote: { value: o.note.amount } }; },
+  shieldNote: async (t, o) => { calls.shield.push(o); joiningNow = BigInt(o.note.amount); return { revealTxid: 'cc'.repeat(32), poolNote: { value: o.note.amount } }; },
+  syncPendingShields: async (t, w) => { calls.sync.push({ t, w }); },   // secret.js's look at the Bitcoin address's mempool
   recoverExitOpenings: async () => 0,
 };
 const C = {
   claimPoolWallet: () => ({ addressString: 'bp1qclaim' }),
   claimUrl: (o, p) => `${o}/#tacclaim=${p}`,
   encodeClaim: () => 'p1.x',
-  decodeClaim: (x) => { assert.match(x, /^p1\./); return { secret32: new Uint8Array(32).fill(5), txid: 'dd'.repeat(32), network: 'mainnet', pinned: false }; },
+  decodeClaim: (x) => { assert.match(x, /^p1\./); return { secret32: new Uint8Array(32).fill(5), txid: 'dd'.repeat(32), network: 'mainnet', pinned: false, version: 1 }; },
   readClaim: async () => ({ total: 5n * TAC, seen: 1, indexed: true }),
-  createClaim: async (t, o) => { calls.create.push(o); o.keep({ secret32: new Uint8Array(32).fill(9), pinned: !!o.pin, network: 'mainnet' }); return { revealTxid: 'ee'.repeat(32), link: 'https://tacit.finance/#tacclaim=p1.made' }; },
+  createClaim: async (t, o) => { calls.create.push(o); o.keep({ secret32: new Uint8Array(32).fill(9), pinned: !!o.pin, network: 'mainnet', version: 2 }); return { revealTxid: 'ee'.repeat(32), link: 'https://tacit.finance/#tacclaim=p1.made' }; },
   sweepClaim: async (t, o) => { calls.sweep.push(o); return { revealTxid: 'ff'.repeat(32), relayed: true }; },
 };
 const pubNote = { utxo: { txid: '12'.repeat(32), vout: 1 }, amount: 7n * TAC, blinding: 5n };
@@ -76,7 +78,9 @@ tp.mount(host);
 await settle();
 assert.deepEqual([...host.querySelectorAll('[data-tp]')].map((b) => b.textContent), ['Shield', 'Send', 'Withdraw', 'Receive']);
 assert.match(st('tp-bal'), /50 TAC shielded, in 2 notes/, 'the shielded balance is read for the key');
-assert.deepEqual(tp.totals(), { shielded: 50n * TAC, public: 7n * TAC, forSale: null });
+assert.deepEqual(tp.totals(), { shielded: 50n * TAC, joining: 0n, joiningLine: '', refused: [], public: 7n * TAC, forSale: null });
+assert.doesNotMatch(st('tp-bal'), /joining/, 'nothing is joining before a shield');
+assert.ok(calls.sync.length >= 1 && calls.sync.every((c) => c.w === pw && c.t === T), 'the shielded read also looks at what the key’s Bitcoin address has waiting, for the key’s own pool wallet');
 {
   // History, read only when asked for: each transaction, when, what it was and what it did to the balance, with its link
   assert.equal($('tp-hist').hidden, true, 'no history until asked for');
@@ -141,6 +145,7 @@ const kept = JSON.parse(localStorage.getItem('tacit-tac-claim-links-v1'));
 assert.equal(kept.length, 1);
 assert.equal(kept[0].link, 'https://tacit.finance/#tacclaim=p1.made');
 assert.equal(kept[0].amount, String(5n * TAC));
+assert.equal(kept[0].v, 2, 'the link is listed with the scheme it was made with');
 assert.equal($('tp-links').hidden, false, 'Links made here shows it');
 assert.match(st('tp-st-claim-make'), /5 TAC is under this link/);
 
@@ -152,6 +157,25 @@ await click('tp-exit-go');
 assert.equal(calls.exit.length, 1);
 assert.equal(calls.exit[0].amount, 3n * TAC);
 assert.ok(changed.includes('bitcoin'));
+// exitAll, the Bitcoin pool's press toward the Tacit chain: the whole shielded balance out, the transaction's id back; null when the exit waits for a block or fails
+{
+  calls.exit.length = 0; changed = [];
+  assert.equal(await tp.exitAll(), 'bb'.repeat(32), 'the id of the withdrawal comes back');
+  assert.equal(calls.exit.length, 1);
+  assert.equal(calls.exit[0].amount, 50n * TAC, 'all of the shielded balance goes, not what the box held');
+  assert.ok(changed.includes('bitcoin'), 'the page is told its TAC on Bitcoin moved');
+  const exit0 = S.exitToWallet;
+  S.exitToWallet = async (t, o) => { calls.exit.push(o); return { wait: 2, tip: 7 }; };
+  calls.exit.length = 0;
+  assert.equal(await tp.exitAll(), null, 'an exit that has to wait for a block has not gone');
+  assert.equal(calls.exit.length, 1);
+  assert.match(st('tp-st-exit'), /needs 2 more Bitcoin blocks/, 'the tab says why');
+  S.exitToWallet = async () => { throw new Error('the pool refused it'); };
+  assert.equal(await tp.exitAll(), null, 'a refused exit has not gone');
+  assert.match(st('tp-st-exit'), /the pool refused it/);
+  S.exitToWallet = exit0;
+  type('tp-exit-amt', '');
+}
 await click('tp-wt-sats');
 assert.equal($('tp-sats').textContent, 'sats panel', 'To sats draws the sale panel');
 assert.deepEqual(tp.view(), ['withdraw', 'sats']);
@@ -163,6 +187,33 @@ assert.equal(calls.shield[0].note.txid, pubNote.utxo.txid);
 assert.equal(calls.shield[0].note.amount, String(7n * TAC));
 assert.equal(calls.shield[0].note.blinding, '5'.padStart(64, '0'));
 assert.ok(changed.includes('bitcoin'));
+// the shield is in the mempool: its note is out of the public list and not yet in the pool, so the balance says it is joining
+assert.match(st('tp-bal'), /50 TAC shielded, in 2 notes · \+7 TAC joining, waiting for Bitcoin to confirm it/, 'a shield waiting for its block shows beside the balance, with where it is');
+assert.equal(tp.totals().joiningLine, 'waiting for Bitcoin to confirm it', 'and the page’s list gets that too');
+assert.match(st('tp-st-shield'), /three Bitcoin confirmations \(about 30 minutes\)/, 'the shield’s own message says how long it takes: the pool counts a block at three confirmations');
+assert.doesNotMatch(st('tp-st-shield'), /one confirmation/);
+assert.equal(tp.totals().joining, 7n * TAC, 'and the page’s list of where the TAC is gets the amount');
+assert.equal(tp.totals().shielded, 50n * TAC, 'the shielded balance itself does not count it');
+joiningNow = 0n;
+await click('tp-refresh');
+assert.doesNotMatch(st('tp-bal'), /joining/, 'once the pool lists the note it is no longer joining');
+// a shield the pool read the block of and did not take is said, with its transaction, until the pool lists a note of it
+assert.equal($('tp-wait').hidden, true, 'nothing to say while every shield is joining or listed');
+refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: '' }];
+await click('tp-refresh');
+assert.equal($('tp-wait').hidden, false);
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. It confirmed in Bitcoin in block 977900, and the pool has read that block and holds no note from it\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.ok($('tp-wait').querySelector(`a[href="https://mempool.space/tx/${'dd'.repeat(32)}"]`), 'it links the transaction');
+assert.equal(tp.totals().refused.length, 1);
+assert.doesNotMatch(st('tp-bal'), /joining/, 'and the refused amount is not counted as on its way');
+// with the pool's reason: it is said instead of the guess that the pool holds no note
+refusedNow = [{ txid: 'dd'.repeat(32), v: 7n * TAC, h: 977900, at: Date.now(), why: 'The pool did not accept the TAC note it spent as a valid note of this asset.' }];
+await click('tp-refresh');
+assert.match(st('tp-wait'), /A shield of 7 TAC did not join the pool\. The pool did not accept the TAC note it spent as a valid note of this asset\. It confirmed in Bitcoin in block 977900\. Transaction dddddddddd… · ask in the Tacit Discord/);
+assert.doesNotMatch(st('tp-wait'), /holds no note/);
+refusedNow = [];
+await click('tp-refresh');
+assert.equal($('tp-wait').hidden, true);
 
 // Receive: the page's Tacit address and the key's pool address
 await click('tp-t-receive');
@@ -179,6 +230,7 @@ assert.equal(claimBtn.disabled, false);
 claimBtn.click(); await settle();
 assert.equal(calls.sweep.length, 1);
 assert.equal(calls.sweep[0].toAddress, 'bp1qmine', 'claimed into the key’s own pool address');
+assert.equal(calls.sweep[0].version, 1, 'with the scheme the link names');
 assert.match(box.textContent, /Claimed into your shielded TAC on Bitcoin/);
 tp.stopClaim();
 
@@ -189,7 +241,7 @@ window.addEventListener('tac:wallet', () => walletEvents++);
 tp.keyChanged();
 await settle();
 assert.equal(walletEvents, 1, 'the To sats panel hears of the key change');
-assert.deepEqual(tp.totals(), { shielded: null, public: null, forSale: null }, 'what was read for the last key is let go of');
+assert.deepEqual(tp.totals(), { shielded: null, joining: 0n, joiningLine: '', refused: [], public: null, forSale: null }, 'what was read for the last key is let go of');
 await click('tp-t-send');
 type('tp-send-to', 'tacit1someone'); type('tp-send-amt', '1');
 await click('tp-send-go');

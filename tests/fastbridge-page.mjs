@@ -33,8 +33,8 @@ const STEPS = ['Lock on Bitcoin', 'Lock in the pool', 'Claim', 'Done'];
 const rec = (o) => ({ phase: 'broadcast', title: 'Waiting for Bitcoin', detail: 'The lock needs one confirmation, about ten minutes.', at: 0, steps: STEPS, ended: false, returned: false, amount: String(100n * TAC), receive: String(98n * TAC), created: 1, lockTxid: 'bb'.repeat(32), ...o });
 let recs = [
   rec({ id: '01'.repeat(36), phase: 'offered', title: 'Waiting for the pool lock', detail: 'The provider is locking TAC in the pool for you.', at: 1, amount: String(2500n * TAC), receive: String(2492n * TAC) }),
-  rec({ id: '02'.repeat(36), phase: 'done', title: 'Done', detail: 'The TAC is in your private balance.', at: 3, ended: true }),
-  rec({ id: '03'.repeat(36), phase: 'refund-wait', title: 'Returning to Bitcoin', detail: 'The lock returns to your Bitcoin address when its timelock ends.', returned: true, amount: String(40n * TAC), receive: '0' }),
+  rec({ id: '02'.repeat(36), phase: 'done', title: 'Done', detail: 'The TAC is in your private balance.', at: 3, ended: true, created: Math.floor(Date.now() / 1000) - 3000 }),
+  rec({ id: '03'.repeat(36), phase: 'refund-wait', title: 'Returning to Bitcoin', detail: 'The lock returns to your Bitcoin address when its timelock ends.', returned: true, amount: String(40n * TAC), receive: '0', opens: Math.floor(Date.now() / 1000) + 3 * 3600 }),
   rec({ id: '04'.repeat(36), phase: 'refunded', title: 'Returned', detail: 'The lock came back to your Bitcoin address.', at: 3, ended: true, returned: true, amount: String(40n * TAC), receive: '0', lockTxid: null }),
 ];
 const terms = (feeBps, flat, max, avail = null) => ({ feeBps, flatFee: flat, minAmount: 10n * TAC, maxAmount: max, available: avail });
@@ -119,8 +119,9 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 const browser = await chromium.launch();
 const text = (page, sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g, ' ').trim());
 
-async function visit(path, { entry = null } = {}) {
+async function visit(path, { entry = null, seed = null } = {}) {
   const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 } })).newPage();
+  if (seed) await page.addInitScript((kv) => { for (const [k, v] of kv) localStorage.setItem(k, v); }, seed);
   if (entry) await page.route(/\/fast\/app\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: entry }));
   const bad = [];
   page.on('pageerror', (e) => bad.push(`page error: ${e.message}`));
@@ -136,11 +137,13 @@ try {
   {
     const { page, bad, shot } = await visit(`/fast/?lp=${encodeURIComponent(lp.base)}&claimPub=${claimPub}`);
     await page.waitForFunction(() => /fee/.test(document.getElementById('fx-lp')?.textContent || ''), null, { timeout: 15000 });
-    ok((await page.title()) === 'tacit fast' && /^Bridge in minutes/.test(await text(page, 'h1')), 'the page is "tacit fast", headed "Bridge in minutes"');
+    // its own heading, under a header of sections the Chains section's head (#sec-head) over it with the Fast TAC tab marked
+    const own = await page.evaluate(() => document.querySelector('.hero h1')?.textContent.trim() || ''), sec = await page.evaluate(() => document.querySelector('#sec-head') ? `${document.querySelector('#sec-head h1')?.textContent}|${document.querySelector('#sec-head .sh-t a[aria-current="page"]')?.textContent}` : '');
+    ok((await page.title()) === 'tacit fast' && /^Bridge in minutes/.test(own) && (!sec || sec === 'Bridge|Bitcoin ⇄ Ethereum'), `the page is "tacit fast", headed "Bridge in minutes"${sec ? ' (under Bridge, its Bitcoin ⇄ Ethereum tab marked)' : ''}`);
     ok(await page.$eval('#fx-alt a', (a) => a.getAttribute('href') === '/#card=bridge'), 'the regular bridge is linked from the card');
-    ok(await page.$eval('#provide', (e) => !e.hidden) && (await text(page, '#pv-go')) === 'Open wallet', 'anyone who comes by finds the provider panel, with a way to open the wallet');
+    ok(await page.$eval('#provide', (e) => !e.hidden) && (await text(page, '#pv-go')) === 'Sign in', 'anyone who comes by finds the provider panel, with a way to open the wallet');
     ok(/0\.30% \+ 0\.000002 TAC fee/.test(await text(page, '#fx-lp')), `the provider's fee is shown (${await text(page, '#fx-lp')})`);
-    ok((await text(page, '#fx-go')) === 'Open wallet' && !(await page.$eval('#fx-go', (e) => e.hidden)), 'the button reads Open wallet');
+    ok((await text(page, '#fx-go')) === 'Sign in' && !(await page.$eval('#fx-go', (e) => e.hidden)), 'the button reads Sign in');
     ok(await page.$eval('#fx-form', (e) => e.hidden), 'no form before a key');
     ok(!(await page.$('.fx-keep')), 'with nothing under way the page does not say to keep it open');
     await shot('fast-signed-out');
@@ -160,9 +163,26 @@ try {
   {
     const { page, bad } = await visit(`/fast/?lp=${encodeURIComponent(lp.base)}&claimPub=02${'ab'.repeat(32)}`);
     await page.waitForFunction(() => /No provider is online/.test(document.getElementById('fx-lp')?.textContent || ''), null, { timeout: 15000 });
-    ok(!/ fee/.test(await text(page, '#fx-lp')) && (await text(page, '#fx-go')) === 'Open wallet', 'a provider with another key than the pinned one is not offered, and the wallet can still open to provide');
+    ok(!/ fee/.test(await text(page, '#fx-lp')) && (await text(page, '#fx-go')) === 'Sign in', 'a provider with another key than the pinned one is not offered, and the wallet can still open to provide');
     ok(bad.length === 0, `no errors (${bad.join(' | ')})`);
     await page.context().close();
+  }
+  // a visitor who comes back with nothing signed in, to a bridge this browser kept that did not go through: told at once, with the way to move it on
+  {
+    const t0 = Math.floor(Date.now() / 1000) - 3 * 86400;
+    const rec = (id, o) => [`tacit-fastbridge-v1:mainnet:02${'ab'.repeat(32)}:${id}`, JSON.stringify({ id, phase: 'refund-wait', confirmedAt: t0, csvBlocks: 144, created: t0, ...o })];
+    const { page, bad, shot } = await visit('/fast/', { seed: [rec('r1'), rec('d1', { phase: 'done' })] });
+    await page.waitForFunction(() => !document.getElementById('fx-back').hidden, null, { timeout: 15000 });
+    const t = await text(page, '#fx-back');
+    ok(/You have a bridge not finished in this browser/.test(t) && /a lock is due back now/.test(t), `a returning visitor is told of the bridge that did not finish, and that its lock is due (${t.slice(0, 110)})`);
+    ok(!!(await page.$('#fx-back-open')), 'with a button to open the wallet, which moves it on');
+    await shot('fast-returning');
+    ok(bad.length === 0, `no errors (${bad.join(' | ')})`);
+    await page.context().close();
+    const none = await visit('/fast/', { seed: [rec('d2', { phase: 'done' })] });
+    await none.page.waitForFunction(() => /No provider is online/.test(document.getElementById('fx-lp')?.textContent || ''), null, { timeout: 15000 });
+    ok(await none.page.$eval('#fx-back', (e) => e.hidden), 'a browser with only finished bridges shows nothing');
+    await none.page.context().close();
   }
   // no provider named: the list the page ships (none yet) says so, and that one can be waited for
   {
@@ -206,6 +226,20 @@ try {
     await page.click('#fx-go');
     await page.waitForFunction(() => /Started/.test(document.getElementById('fx-st').textContent), null, { timeout: 5000 });
     ok((await page.$$('#fx-list .fx-rec')).length === 5 && (await page.inputValue('#fx-amt')) === '', 'the new bridge is at the top and the amount is cleared');
+    // what a finished bridge is, and what to do with it: a private balance is not an Ethereum wallet, and the way to one is a link that carries the amount
+    {
+      const done = await page.$eval('#fx-list .fx-rec[data-phase="done"]', (e) => ({ text: e.textContent, hrefs: [...e.querySelectorAll('a')].map((a) => a.getAttribute('href')) }));
+      ok(/not yet in an Ethereum wallet/.test(done.text) && done.hrefs.includes('/#card=shield:tac:wallet'), 'a finished bridge says its TAC is private, not in a wallet yet, and links to the Withdraw tab');
+      ok(!/not yet in an Ethereum wallet/.test(await text(page, '#fx-list .fx-rec[data-phase="refunded"]')), 'a bridge that came back to Bitcoin does not say it');
+      ok(/Private TAC on Ethereum, in your Tacit wallet/.test(await text(page, '.fx-tip')) && /withdraw it afterwards/.test(await text(page, '.fx-tip')), 'the receive line says what private means and how to hold it in a wallet');
+      await page.click('#fx-how summary');
+      ok(await page.$eval('#fx-how', (e) => e.open) && /not an Ethereum wallet/.test(await text(page, '#fx-how')) && /Keep this page open until it says Done/.test(await text(page, '#fx-how')), 'the explainer opens and says what a private balance is and to keep the page open');
+      await shot('fast-explainer');
+      await page.click('#fx-how summary');
+      const back = await text(page, '#fx-back'), href = await page.$eval('#fx-back a[download]', (a) => a.getAttribute('href')).catch(() => '');
+      ok(/A lock is coming back to your Bitcoin address/.test(back) && /due in about 3 hours/.test(back) && /his page sends it back/.test(back), `a signed-in visitor is told a returning lock is due in about 3 hours and that the page sends it (${back.slice(0, 120)})`);
+      ok(/^data:text\/calendar/.test(href) && /DTSTART/.test(decodeURIComponent(href)) && /Open%20Tacit|Open Tacit/.test(decodeURIComponent(href)), 'with a calendar reminder for the time it is due');
+    }
     await shot('fast-bridges');
     // the ready-for-Ethereum panel: bound notes listed, a ready one moved, a bind sent
     ok(await page.$eval('#ready', (e) => e.hidden), 'the ready-for-Ethereum panel is unlisted');
@@ -225,7 +259,7 @@ try {
     await shot('fast-ready-bound');
     // the provider panel: shown once a key is open, read when opened, started with a fee and a size, stopped
     ok(!(await page.$eval('#provide', (e) => e.hidden)), 'the provider panel shows once a key is open');
-    await page.click('#provide > summary');
+    if (!(await page.$eval('#provide', (e) => e.open))) await page.click('#provide > summary');      // (the Chains section's view of this page opens the panel itself)
     await page.waitForFunction(() => /Your private TAC/.test(document.getElementById('pv-inv').textContent), null, { timeout: 5000 });
     ok(/4,200 TAC/.test(await text(page, '#pv-inv')) && (await page.inputValue('#pv-fee')) === '0.30' && (await page.inputValue('#pv-most')) === '1000', `the panel reads the key (${await text(page, '#pv-inv')})`);
     await page.fill('#pv-fee', '0.25'); await page.fill('#pv-most', '500');

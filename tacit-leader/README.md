@@ -2,7 +2,7 @@
 
 Follows `TacitBlocks` on Ethereum, keeps `tacit-block-node` (the chain's state and the mempool wallets submit to) in step with it, and when it
 is this leader's turn builds a block from what is waiting and the forced queue, proves it, and lands it (then sends the block's hops into the
-confidential pool). Configuration is in the header of `leader.mjs`.
+confidential pool, and tries again until the contract holds none of them). Configuration is in the header of `leader.mjs`.
 
     cargo build --release --manifest-path contracts/sp1/confidential/tacit-block/node/Cargo.toml
     RPC_URL=… BLOCKS=0x… FROM_BLOCK=… LEADER_KEY=0x… PROVER='tacit-block-gpu elf/tacit-block {stdin} --groth16' node tacit-leader/leader.mjs
@@ -45,8 +45,19 @@ is skipped: the spend goes to the house leader as before, and waits for its turn
 the front page's `connect-src`: `node tools/tacit-chain-seat-host.mjs https://your-leader.example.com` checks it is a seat holder's latest announcement, adds it and rebuilds; the change is
 committed and pushed with the dapp. The endpoint must be `https` on a DNS name and answer cross-origin reads and posts as the house leader does.
 
-Not built yet: sending blocks whose data is in blobs (the program, contract and node do it; the sender must use the post-Fusaka blob transaction
-format) and replaying blob blocks another leader landed (needs a beacon node's blob sidecars).
+**Blocks with their data in blobs.** Another leader's block that keeps its lists in blobs is read back from `BLOB_URLS` (templates with `{hash}`, the blob's
+versioned hash; default `https://api.blobscan.com/blobs/{hash}`) and then `BEACON_URL`'s blob sidecars (`BEACON_GENESIS` locates the slot), after the block's own file in
+`ARCHIVE_DIR` if there is one. What a source gives is checked against the block's public values before the node is told, and a block no source holds is looked for
+again after `BLOB_RETRY_SECS` (doubling to 10 minutes), the leader taking no other step meanwhile. Sending blocks of its own in blobs is not built yet (the program,
+contract and node do it; the sender must use the post-Fusaka blob transaction format).
+
+**The forced queue.** A block takes the queue's entries a few at a time, oldest first (`FORCED_PER_BLOCK`, default 4, once an entry has waited `FORCED_SOFT_SECS`,
+default 30), and always every entry the contract needs it to; a queue longer than a block holds (16) is taken a block at a time; `FORCED_PER_BLOCK=0` takes up to 16 at once. Once an entry has waited `FORCE_DELAY` + `WINDOW`
+the leader lands whoever's turn it is.
 
 **Restarts.** A restart rebuilds the node, from the blocks kept in `ARCHIVE_DIR` when they are the whole chain (every block from 1 to the contract's height is there, each starts where the one before ended, the last ends at the contract's `state`, and no forced entry waits), else from the logs of `BLOCKS` from `FROM_BLOCK`. Every block this leader builds or reads is kept there. `RPC_URL` may list several endpoints, comma apart (`https://a,https://b`): the first that answers is used, and one that refuses, rate-limits or has dropped old logs is passed over. Keep `ARCHIVE_DIR` on the persistent disk.
+
+**Exits.** An exit a block lands only credits the address (`owed`); the leader sends `withdraw(address)` for each, so a holder needs no ETH. An address stays listed until `owed` reads 0: after a landing a zero read is believed only `EXIT_REST_SECS` (default 300) later (a node a block behind reads 0), a failed payout is tried again after 30 s, doubling to 10 minutes, and let go after 12 failures. A step makes at most 12 reads and 3 payouts, within a minute, and every call is bounded, so a slow node never holds a block. At a start the files of the last `EXIT_ARCHIVE_BLOCKS` blocks (default 1000) are read for exits still owed. Anyone may still call `withdraw(address)`; `PAY_OUT_EXITS=0` leaves them to the holders.
+
+**Hops.** What the leader owes the pool is kept in `ARCHIVE_DIR/owed-hops.json`: a block's hops go in when it lands (the leader's own, at once; another leader's, after `HOP_GRACE_SECS`, default 120), and out when `hops(key)` reads 0. Each step sends what is due in one `sendHops`; a send that fails is tried again after 10 s, doubling to 10 minutes, and a hop the pool refuses (`HopRefused`: it takes a commitment once) is left alone. At a start the files of the last `HOP_ARCHIVE_BLOCKS` blocks (default 1000) are read for hops, so one that waited through a restart is found. Anyone may still send a waiting hop on with `sendHop(value, commit)`.
 

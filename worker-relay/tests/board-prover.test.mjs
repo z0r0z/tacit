@@ -83,6 +83,13 @@ test('with no worker seen lately the job is not posted at all', async () => {
   assert.equal(r.worker, 'gpu1', 'an unreadable liveness read does not hold the job back');
 });
 
+test('the liveness check is told the job\'s class and program, so a public job can count the community machines that race it', async () => {
+  const f = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  const asked = [];
+  await makeBoardProver({ ...f.api, alive: async (cls, program) => { asked.push([cls, program]); return true; } }).prove({ stdin, cycleLimit: 1, gasLimit: 1, cls: 'public' });
+  assert.deepEqual(asked, [['public', 'confidential']]);
+});
+
 test('another program: posted with its program and mode, and checked by the caller\'s check instead of the settle check', async () => {
   const f = fakeBoard({ script: [{ status: 'proved', worker: 'tacit-a5000', publicValues: PV, proof: 'QUJD' }], verifyOk: false });
   const seen = [];
@@ -219,4 +226,177 @@ test('a claim that answers within claimStallMs is taken; the stall clock is only
   const c = fakeBoard({ script: [...long, { ...proved }] });
   const r3 = await makeBoardProver({ ...c.api, waitMs: 240_000, claimStallMs: 0 }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n, memos: [] });
   assert.equal(r3.proof, PROOF, 'claimStallMs 0 turns it off');
+});
+
+test('a proof of an op the pool refuses as it stands fails the job at once: cancelled as stale (no mark), not a board miss, so the network is never asked', async () => {
+  const f = fakeBoard({ script: [{ status: 'claimed', worker: 'tacit-a5000' }, { status: 'proved', worker: 'tacit-a5000', publicValues: PV, proof: PROOF }], verifyOk: 'op:PoolReserveMismatch 0x29b3c833' });
+  await assert.rejects(makeBoardProver(f.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [] }), (e) => {
+    assert.equal(e.code, 'op_refused', 'not board_miss: lib/prover.js viaBoard rethrows it');
+    assert.equal(e.effect, 'PoolReserveMismatch 0x29b3c833'); assert.equal(e.worker, 'tacit-a5000');
+    assert.match(e.message, /refused/, 'the relay keeps a reason carrying "refused" in the op\'s own words (proveFailureForJob)');
+    assert.match(e.message, /nothing was spent/, 'and the API gives the free settle back for it');
+    assert.match(e.message, /0x29b3c833/, 'the selector is in the text the pages read for a pool that moved');
+    return true;
+  });
+  assert.deepEqual(f.calls.cancel, [{ jobId: '0xjob1234567890', reason: 'stale' }]);
+});
+
+test('an op refusal is not a stale proof or a bad one: those still miss, so the network gets them', async () => {
+  for (const [verifyOk, why] of [['stale', 'stale'], ['unchecked', 'unchecked'], [false, 'bad']]) {
+    const f = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }], verifyOk });
+    await assert.rejects(makeBoardProver(f.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [] }), (e) => e.code === 'board_miss', String(verifyOk));
+    assert.equal(f.calls.cancel[0].reason, why);
+  }
+});
+
+test('a community candidate for an op the pool refuses: reported with no verdict against the machine, the job fails at once', async () => {
+  const { api, calls } = fakeBoard({ script: [{ status: 'claimed', worker: 'tacit-a5000', race: [{ worker: 'c-0xabc', proof: PROOF, publicValues: PV }] }] });
+  const raced = [];
+  api.race = async (jobId, worker, ok) => { raced.push({ jobId, worker, ok }); };
+  api.verify = async () => 'op:NullifierAlreadySpent 0xb115d857';
+  await assert.rejects(makeBoardProver(api).prove({ stdin, cycleLimit: 1n, gasLimit: 1n, cls: 'public', memos: [] }), (e) => e.code === 'op_refused' && /NullifierAlreadySpent/.test(e.message));
+  assert.deepEqual(raced, [{ jobId: '0xjob1234567890', worker: 'c-0xabc', ok: null }], 'null: neither taken nor marked bad');
+  assert.deepEqual(calls.cancel, [{ jobId: '0xjob1234567890', reason: 'stale' }]);
+});
+
+test('a check that answers true is still taken as before, and a program\'s own check may answer op too', async () => {
+  const a = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }], verifyOk: true });
+  assert.equal((await makeBoardProver(a.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [] })).worker, 'gpu1');
+  const b = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  await assert.rejects(makeBoardProver(b.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [], check: async () => 'op:OverClaim 0x508ece93' }), (e) => e.code === 'op_refused');
+});
+
+// What the page is told while the board has the job (onStage; settle-relay.js stageReport -> POST /confidential/stage).
+const flush = () => new Promise((r) => setImmediate(r));
+const stageRun = async ({ script, quiet = null, onStageThrows = false }) => {
+  const { api } = fakeBoard({ script });
+  const said = [];
+  const lane = makeBoardProver({ ...api, ...(quiet ? { quiet } : {}) });
+  const r = await lane.prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [], onStage: (s) => { said.push(s); if (onStageThrows) throw new Error('api down'); } });
+  await flush();
+  return { said, r };
+};
+
+test('a job is said to be queued when it is posted, then claimed when a worker has it', async () => {
+  const { said, r } = await stageRun({ script: [{ status: 'queued' }, { status: 'queued' }, { status: 'claimed', worker: 'gpu1' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  assert.deepEqual(said, ['queued', 'claimed']);
+  assert.equal(r.worker, 'gpu1');
+});
+
+test('a worker that has gone quiet while the job waits is said to be starting, and back to queued when it polls again', async () => {
+  const quiet = (() => { const answers = [false, true, true, false]; let i = 0; return async () => answers[Math.min(i++, answers.length - 1)]; })();
+  const { said } = await stageRun({ quiet, script: [{ status: 'queued' }, { status: 'queued' }, { status: 'queued' }, { status: 'queued' }, { status: 'claimed', worker: 'gpu1' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  assert.deepEqual(said, ['queued', 'starting', 'queued', 'claimed'], 'each change once, none repeated');
+});
+
+test('quiet is only asked of a job nobody has claimed, and a claimed job stays claimed', async () => {
+  let asked = 0;
+  const { said } = await stageRun({ quiet: async () => { asked++; return true; }, script: [{ status: 'claimed', worker: 'gpu1' }, { status: 'claimed', worker: 'gpu1' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  assert.deepEqual(said, ['queued', 'claimed']);
+  assert.equal(asked, 0, 'asked about a worker while one had the job');
+});
+
+test('a stage that cannot be said, or a quiet that fails, never holds the proof up or changes it', async () => {
+  const a = await stageRun({ onStageThrows: true, script: [{ status: 'queued' }, { status: 'claimed', worker: 'gpu1' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  assert.equal(a.r.worker, 'gpu1');
+  const b = await stageRun({ quiet: async () => { throw new Error('summary unreadable'); }, script: [{ status: 'queued' }, { status: 'queued' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  assert.deepEqual(b.said, ['queued']);
+  assert.equal(b.r.worker, 'gpu1');
+});
+
+test('without an onStage, or without quiet, the lane behaves as it did', async () => {
+  const f = fakeBoard({ script: [{ status: 'queued' }, { status: 'claimed', worker: 'gpu1' }, { status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  const r = await makeBoardProver(f.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, memos: [] });
+  assert.equal(r.worker, 'gpu1');
+});
+
+// ── unclaimedMs: a job nobody has taken is handed on early; a claimed one keeps its whole wait ──
+function clocked(statusAt, { waitMs = 3_600_000 } = {}) {
+  let clock = 0;
+  const cancels = [];
+  const api = {
+    post: async () => ({ ok: true, jobId: '0xjob1234567890' }),
+    status: async () => { const s = statusAt(clock); if (s instanceof Error) throw s; return s; },
+    cancel: async (id, why) => { cancels.push([id, why, clock]); return { ok: true }; },
+    verify: async () => true, now: () => clock, sleep: async (ms) => { clock += ms; }, waitMs, pollMs: 5000,
+  };
+  return { api, cancels };
+}
+
+test('unclaimedMs: a job still queued at that time goes to the next lane then, not at the end of the whole wait', async () => {
+  const f = clocked(() => ({ status: 'queued' }));
+  await assert.rejects(makeBoardProver(f.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, unclaimedMs: 600_000 }),
+    (e) => e.code === 'board_miss' && e.unclaimed === true && /nobody claimed it within 600 s/.test(e.message));
+  assert.deepEqual(f.cancels, [['0xjob1234567890', 'timeout', 600_000]]);
+  // the factory's default applies when the call says nothing
+  const g = clocked(() => ({ status: 'queued' }));
+  await assert.rejects(makeBoardProver({ ...g.api, unclaimedMs: 120_000 }).prove({ stdin, cycleLimit: 1, gasLimit: 1 }), (e) => e.unclaimed === true && /within 120 s/.test(e.message));
+  assert.equal(g.cancels[0][2], 120_000);
+});
+
+test('unclaimedMs: a claimed job keeps the whole wait, and one claimed late and then proved is not cut', async () => {
+  const stuck = clocked((t) => (t < 100_000 ? { status: 'queued' } : { status: 'claimed', worker: 'c-0x01' }));
+  await assert.rejects(makeBoardProver(stuck.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, program: 'btc-state', unclaimedMs: 600_000 }),
+    (e) => e.code === 'board_miss' && !e.unclaimed && /within 3600 s/.test(e.message) && /c-0x01 had claimed it/.test(e.message));
+  assert.equal(stuck.cancels[0][2], 3_600_000, 'it waited the whole hour for the claimed job');
+  const late = clocked((t) => (t < 500_000 ? { status: 'queued' } : t < 800_000 ? { status: 'claimed', worker: 'c-0x01' } : { status: 'proved', worker: 'c-0x01', publicValues: PV, proof: PROOF }));
+  const r = await makeBoardProver(late.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, program: 'btc-state', unclaimedMs: 600_000 });
+  assert.equal(r.worker, 'c-0x01');
+  assert.equal(late.cancels.length, 0);
+});
+
+test('unclaimedMs: an unreadable status is not "unclaimed", 0 turns it off, and a cutoff past the wait changes nothing', async () => {
+  const blind = clocked(() => new Error('the API did not answer'), { waitMs: 1_800_000 });
+  await assert.rejects(makeBoardProver(blind.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, unclaimedMs: 600_000 }), (e) => !e.unclaimed && /within 1800 s/.test(e.message));
+  const off = clocked(() => ({ status: 'queued' }));
+  await assert.rejects(makeBoardProver(off.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, unclaimedMs: 0 }), (e) => !e.unclaimed && /within 3600 s/.test(e.message));
+  const past = clocked(() => ({ status: 'queued' }), { waitMs: 300_000 });
+  await assert.rejects(makeBoardProver(past.api).prove({ stdin, cycleLimit: 1, gasLimit: 1, unclaimedMs: 600_000 }), (e) => !e.unclaimed && /within 300 s/.test(e.message));
+});
+
+// A post the gateway could not pass on (HTTP 502) is tried again before the job is handed to the prover network (about 100 s instead of 3-20 s on the board).
+function postScript(answers) {
+  const { api, calls } = fakeBoard({ script: [{ status: 'proved', worker: 'gpu1', publicValues: PV, proof: PROOF }] });
+  let n = 0;
+  api.post = async (b) => { calls.post.push(b); const a = answers[Math.min(n++, answers.length - 1)]; if (a instanceof Error) throw a; return a; };
+  return { api, calls };
+}
+const GOOD = { ok: true, jobId: '0xjob1234567890', status: 'queued' };
+
+test('a post that gets HTTP 502 is posted again and the proof comes from the board', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }, GOOD]);
+  const logs = [];
+  const r = await makeBoardProver({ ...api, log: (m) => logs.push(m) }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n, cls: 'private', label: 'wrap' });
+  assert.equal(r.worker, 'gpu1');
+  assert.equal(calls.post.length, 2);
+  assert.ok(logs.some((m) => /the post failed \(HTTP 502\); trying again in 1500 ms \(1 of 2\)/.test(m)), logs.join('\n'));
+});
+
+test('a dropped connection is posted again too, and the pause grows', async () => {
+  const { api, calls } = postScript([new Error('fetch failed'), { ok: false, error: 'HTTP 503' }, GOOD]);
+  const logs = [];
+  const r = await makeBoardProver({ ...api, log: (m) => logs.push(m) }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n });
+  assert.equal(r.worker, 'gpu1');
+  assert.equal(calls.post.length, 3);
+  assert.ok(logs.some((m) => /trying again in 3000 ms \(2 of 2\)/.test(m)), logs.join('\n'));
+});
+
+test('after two more tries a 502 still hands the job on, as it did before', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }]);
+  await assert.rejects(() => makeBoardProver(api).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss' && /not posted: HTTP 502/.test(e.message));
+  assert.equal(calls.post.length, 3);
+});
+
+test('an answer from the API itself is final: a full board or a bad input is not posted again', async () => {
+  for (const error of ['the board is full', 'HTTP 400', 'HTTP 413', 'stdin too large']) {
+    const { api, calls } = postScript([{ ok: false, error }]);
+    await assert.rejects(() => makeBoardProver(api).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss' && e.message.includes(error));
+    assert.equal(calls.post.length, 1, error);
+  }
+});
+
+test('postRetries: 0 turns the retry off', async () => {
+  const { api, calls } = postScript([{ ok: false, error: 'HTTP 502' }]);
+  await assert.rejects(() => makeBoardProver({ ...api, postRetries: 0 }).prove({ stdin, cycleLimit: 1n, gasLimit: 1n }), (e) => e.code === 'board_miss');
+  assert.equal(calls.post.length, 1);
 });

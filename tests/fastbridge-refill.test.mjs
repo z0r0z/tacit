@@ -13,15 +13,27 @@ const T0 = 1_800_000_000;
 
 // A world with a clock and an address, a treasury and a pool; each call the refill makes is recorded.
 function world(over = {}) {
-  const w = { t: T0, free: 1000n * POOL, pub: 0n, allow: tac(50000), treasury: tac(1000000), eth: true, quiet: true, state: {}, calls: [], alerts: [], logs: [], pullFails: false, shieldFails: null, ...over };
+  const w = { t: T0, free: 1000n * POOL, pub: 0n, allow: tac(50000), treasury: tac(1000000), eth: true, quiet: true, state: {}, calls: [], alerts: [], logs: [], pullFails: false, shieldFails: null, resumeFails: null, resumed: [], resumeAnswer: { did: 'settled' }, stuck: 0n, ...over };
   const cfg = { lowWater: tac(3000), chunk: tac(5000), minShield: tac(100), maxPerDay: tac(20000), minIntervalSecs: 1800, ...(over.config || {}) };
-  const r = makeRefill({
+  const make = () => makeRefill({
     free: async () => w.free, publicTac: async () => w.pub, allowance: async () => w.allow, treasuryTac: async () => w.treasury, ethOk: async () => w.eth, quiet: async () => w.quiet,
     pull: async (v) => { w.calls.push(['pull', v]); if (w.pullFails) throw new Error('the pull reverted'); w.allow -= v; w.treasury -= v; w.pub += v; },
-    shield: async (v) => { w.calls.push(['shield', v]); if (w.shieldFails) { const e = new Error(w.shieldFails.msg); if (w.shieldFails.deposited) e.deposited = w.shieldFails.deposited; throw e; } w.pub -= v; w.free += v / 10n ** 10n; },
-    load: async () => w.state, save: async (s) => { w.state = s; }, now: () => w.t, config: cfg, log: (o) => w.logs.push(o), alert: (o) => w.alerts.push(o),
+    // a deposit that was made is kept (record) once it is mined, then the settle fails; the TAC has left the address and is not free until the settle is done
+    shield: async (v, record) => {
+      w.calls.push(['shield', v]);
+      if (w.shieldHang) { w.pub -= v; await record({ tx: '0xdef', index: 3 }); await new Promise(() => {}); }
+      if (w.shieldFails) {
+        const f = w.shieldFails, e = new Error(f.msg);
+        if (f.deposited) { w.pub -= v; w.stuck += v; e.deposited = f.deposited; if (f.index !== null) e.index = f.index ?? 7; if (!f.skipRecord) { try { await record({ tx: f.deposited, index: f.index === null ? null : f.index ?? 7 }); } catch (x) { x.deposited = f.deposited; throw x; } } }
+        throw e;
+      }
+      if (w.recordOnSuccess) await record({ tx: '0xok', index: 1 });
+      w.pub -= v; w.free += v / 10n ** 10n;
+    },
+    resume: over.noResume ? null : async (a) => { w.resumed.push(a); if (w.resumeFails) throw new Error(w.resumeFails); w.free += w.stuck / 10n ** 10n; w.stuck = 0n; return w.resumeAnswer; },
+    load: async () => w.state, save: async (s) => { if (w.saveFails && s.pending) throw new Error('disk full'); w.state = s; }, now: () => w.t, config: cfg, log: (o) => w.logs.push(o), alert: (o) => w.alerts.push(o), address: '0xPOOLACCOUNT',
   });
-  w.r = r; w.advance = (s) => { w.t += s; };
+  w.r = make(); w.restart = () => { w.r = make(); return w.r; }; w.advance = (s) => { w.t += s; };
   return w;
 }
 
@@ -168,17 +180,125 @@ test('TAC pulled but not shielded is at the address, and the next attempt shield
   assert.equal(w.allow, tac(45000), 'one pull in all');
 });
 
-test('a deposit whose settle did not go through stops the refill for good, with the transaction named, and nothing more is sent', async () => {
-  const w = world({ shieldFails: { msg: 'the relay refused', deposited: '0xabc' } });
+test('a deposit whose settle did not go through is kept, named in the alert, and not made again: its settle is asked again every few minutes, and nothing else is deposited meanwhile', async () => {
+  const w = world({ shieldFails: { msg: 'the relay refused', deposited: '0xabc', index: 7 }, resumeFails: 'settle timed out' });
   const r = await w.r.step();
   assert.equal(r.did, 'stuck');
   assert.equal(w.alerts.length, 1);
   assert.equal(w.alerts[0].level, 'error');
   assert.equal(w.alerts[0].deposit, '0xabc');
-  assert.deepEqual(w.r.halted().deposited, '0xabc');
+  assert.match(w.alerts[0].msg, /asked again/);
+  assert.deepEqual(w.state.pending, { tx: '0xabc', index: 7, amount: String(tac(5000)), at: T0 }, 'kept, with the wrap number and the amount');
+  assert.equal(w.state.day, '2027-01-15', 'the day\'s total is kept beside it'); assert.equal(w.state.pulled, String(tac(5000)));
+  assert.equal(w.r.pending().tx, '0xabc');
+  assert.equal((await w.r.step()).did, 'wait', 'not asked again at once'); assert.equal(w.resumed.length, 0);
+  w.advance(300);
+  assert.equal((await w.r.step()).did, 'stuck'); assert.equal(w.resumed.length, 1);
+  assert.deepEqual(w.resumed[0], { tx: '0xabc', index: 7, amount: tac(5000) });
+  assert.equal(w.alerts.length, 1, 'a failure that goes on is not alerted every few minutes');
+  assert.equal((await w.r.step()).did, 'wait', 'and it is not asked again at once either'); assert.equal(w.resumed.length, 1);
+  w.free = 0n; w.pub = tac(900); w.advance(86400 * 3);          // the day, TAC at the address and a low free amount: all would call for another deposit
+  for (let i = 0; i < 3; i++) { await w.r.step(); w.advance(300); }
+  assert.equal(w.calls.filter((c) => c[0] === 'shield').length, 1, 'one deposit in all, and no second one');
+  assert.equal(w.calls.filter((c) => c[0] === 'pull').length, 1, 'and no second pull');
+  assert.ok(w.alerts.length >= 2 && w.alerts.every((x) => x.level === 'error' && x.deposit === '0xabc'), 'a failure that goes on is said again after hours');
+  w.resumeFails = null; w.advance(300);
+  const done = await w.r.step();
+  assert.deepEqual([done.did, done.amount], ['resumed', tac(5000)]);
+  assert.equal(w.state.pending, null, 'struck from what is kept'); assert.equal(w.r.pending(), null);
+  assert.equal(w.state.day, '2027-01-15', 'the rest of what is kept stays');
+  const last = w.alerts[w.alerts.length - 1];
+  assert.deepEqual([last.level, last.deposit], ['info', '0xabc']); assert.match(last.msg, /settled; refilling goes on/);
+  assert.equal(w.calls.filter((c) => c[0] === 'shield').length, 1, 'and the settle was not another deposit');
+  assert.equal(w.free, 5000n * POOL, 'the settled TAC is free to lend now');
+  w.shieldFails = null; w.advance(60);
+  const next = await w.r.step();
+  assert.deepEqual([next.did, next.amount], ['refilled', tac(900)], 'refilling goes on as before: the TAC at the address is shielded');
+  assert.equal(w.calls.filter((c) => c[0] === 'shield').length, 2);
+});
+
+test('a deposit that is not settled is found again after a restart, and its settle is asked at once, with no second deposit', async () => {
+  const w = world({ shieldFails: { msg: 'the relay refused', deposited: '0xabc', index: 7 }, resumeFails: 'settle timed out' });
+  assert.equal((await w.r.step()).did, 'stuck');
+  const again = world({ state: JSON.parse(JSON.stringify(w.state)), t: w.t + 30, free: 0n, pub: tac(900) });
+  const r = await again.r.step();
+  assert.equal(r.did, 'resumed', 'asked at once, not after the few minutes');
+  assert.deepEqual(again.resumed, [{ tx: '0xabc', index: 7, amount: tac(5000) }]);
+  assert.deepEqual(again.calls, [], 'nothing was pulled or deposited by the new run');
+  assert.equal(again.state.pending, null);
+  // a restart whose settle still fails stays stopped, and alerts at once: it is a new run, and the operator has not heard from it
+  const third = world({ state: JSON.parse(JSON.stringify(w.state)), t: w.t + 30, free: 0n, pub: tac(900), resumeFails: 'settle timed out' });
+  assert.equal((await third.r.step()).did, 'stuck');
+  assert.equal(third.alerts.length, 1); assert.equal(third.alerts[0].deposit, '0xabc'); assert.deepEqual(third.calls, []);
+});
+
+test('the deposit is kept the moment it is mined, before the settle is asked: a restart while the relay settles finds it', async () => {
+  const w = world({ pub: tac(2000), shieldHang: true });
+  w.r.step();                                                    // the shield never returns: the run is killed there
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(w.state.pending, { tx: '0xdef', index: 3, amount: String(tac(2000)), at: T0 }, 'kept while the settle is still being asked');
+  const again = world({ state: JSON.parse(JSON.stringify(w.state)), t: w.t + 60, free: 0n });
+  assert.equal((await again.r.step()).did, 'resumed');
+  assert.deepEqual(again.resumed, [{ tx: '0xdef', index: 3, amount: tac(2000) }]);
+  assert.deepEqual(again.calls, []);
+});
+
+test('a deposit that settles at once is not left kept: the record made when it was mined is struck when the settle is done', async () => {
+  const plain = world({ pub: tac(2000) });
+  assert.equal((await plain.r.step()).did, 'refilled');
+  assert.equal(plain.state.pending, undefined, 'nothing is kept by a shield that keeps nothing');
+  const w = world({ pub: tac(2000), recordOnSuccess: true });
+  assert.equal((await w.r.step()).did, 'refilled');
+  assert.equal(w.state.pending, null, 'kept at the deposit, struck at the settle');
+  assert.equal(w.r.pending(), null);
+  assert.deepEqual(w.resumed, [], 'and nothing was asked again');
+  w.advance(86400 * 2); w.free = 0n; w.pub = 0n;                // nothing left at the address, low: it goes to the treasury as before, not stopped on a settled deposit
+  assert.equal((await w.r.step()).did, 'refilled');
+});
+
+test('a shield that names a deposit it did not keep still has it kept, from the error', async () => {
+  const w = world({ shieldFails: { msg: 'x', deposited: '0xabc', index: 7, skipRecord: true } });
+  assert.equal((await w.r.step()).did, 'stuck');
+  assert.deepEqual(w.state.pending, { tx: '0xabc', index: 7, amount: String(tac(5000)), at: T0 });
+  w.advance(300); w.resumeFails = null;
+  assert.equal((await w.r.step()).did, 'resumed');
+});
+
+test('a deposit the pool shows as settled already is struck from what is kept, and said so', async () => {
+  const w = world({ shieldFails: { msg: 'the relay refused', deposited: '0xabc', index: 7 }, resumeAnswer: { did: 'settled-already' } });
+  await w.r.step(); w.advance(300);
+  assert.equal((await w.r.step()).did, 'resumed');
+  assert.equal(w.state.pending, null);
+  assert.match(w.alerts[w.alerts.length - 1].msg, /settled already/);
+});
+
+test('a deposit with no wrap number known (an old record) is asked for by its transaction alone: the index is searched', async () => {
+  const w = world({ shieldFails: { msg: 'x', deposited: '0xabc', index: null } });
+  await w.r.step(); w.advance(300);
+  await w.r.step();
+  assert.deepEqual(w.resumed, [{ tx: '0xabc', index: null, amount: tac(5000) }]);
+});
+
+test('a state that cannot be written does not let a second deposit be made: the deposit is held in memory too', async () => {
+  const w = world({ shieldFails: { msg: 'x', deposited: '0xabc', index: 7 }, saveFails: true, resumeFails: 'no' });
+  assert.equal((await w.r.step()).did, 'stuck');
+  assert.equal(w.state.pending, undefined, 'it could not be written');
+  assert.equal(w.r.pending().tx, '0xabc', 'it is held in memory');
+  assert.equal(w.alerts[0].deposit, '0xabc');
+  w.free = 0n; w.pub = tac(900); w.advance(86400);
+  await w.r.step();
+  assert.equal(w.calls.filter((c) => c[0] === 'shield').length, 1);
+});
+
+test('with no way to settle again it keeps the deposit and stays stopped, alerting about it, and sends nothing more', async () => {
+  const w = world({ noResume: true, shieldFails: { msg: 'the relay refused', deposited: '0xabc', index: 7 } });
+  assert.equal((await w.r.step()).did, 'stuck');
+  assert.match(w.alerts[0].msg, /stopped until this is looked at/);
+  assert.equal(w.state.pending.tx, '0xabc');
   w.shieldFails = null; w.free = 0n; w.advance(86400 * 3);
-  assert.equal((await w.r.step()).did, 'halted');
+  assert.equal((await w.r.step()).did, 'stuck');
   assert.equal(w.calls.length, 2, 'the pull and the one deposit, and no more');
+  assert.ok(w.alerts.every((x) => x.level === 'error' && x.deposit === '0xabc'));
 });
 
 test('two steps at once are one: the second does not start while the first is under way', async () => {
@@ -202,9 +322,25 @@ test('settings that could pull nothing, or without limit, are refused when it is
   }
 });
 
-test('the daemon makes it only when the config names a treasury, never in a dry run, and the pull is the standard transferFrom from the treasury to its own address', async () => {
+test('with no treasury, TAC sent to its address is shielded at once, and when it runs low it says where to send TAC and looks again a minute later, not half an hour later', async () => {
+  const w = world({ free: 100n * POOL, allow: 0n, treasury: 0n });
+  assert.equal((await w.r.step()).did, 'none', 'low, nothing at the address, no treasury');
+  assert.match(w.alerts[0].msg, /send TAC to 0xPOOLACCOUNT/, 'the alert names the address');
+  assert.doesNotMatch(w.alerts[0].msg, /pulled/);
+  w.pub = tac(800); w.advance(60);
+  const r = await w.r.step();
+  assert.deepEqual([r.did, r.amount], ['refilled', tac(800)], 'what was sent a minute later is shielded without waiting out the long pause');
+  assert.deepEqual(w.calls, [['shield', tac(800)]], 'and nothing is pulled');
+  // still not told twice in a row while it stays low
+  const q = world({ free: 100n * POOL, allow: 0n, treasury: 0n });
+  await q.r.step(); q.advance(60); await q.r.step(); q.advance(60); await q.r.step();
+  assert.equal(q.alerts.length, 1, 'said once, then again only after the quiet period');
+});
+
+test('the daemon makes it unless the config says refill is false, never in a dry run; a treasury is optional, and the pull is the standard transferFrom from the treasury to its own address', async () => {
   const src = readFileSync(new URL('../fastbridge-lp/server.mjs', import.meta.url), 'utf8');
-  assert.match(src, /if \(C\.refill && !DRY\)/, 'off unless configured, and never in a dry run');
+  assert.match(src, /if \(C\.refill !== false && !DRY\)/, 'on unless switched off, and never in a dry run');
+  assert.match(src, /allowance: async \(\) => \(treasury \?/, 'with no treasury there is nothing to read or pull');
   assert.match(src, /0x23b872dd/, 'transferFrom(address,address,uint256)');
   assert.match(src, /'0x23b872dd' \+ word\(treasury\) \+ word\(acct\.address\) \+ word\(amount\)/, 'from the treasury to its own address, and no other recipient');
   assert.match(src, /ux\.warmWrapLogs\(\{ ticker: 'TAC' \}\)/, 'the wrap logs are read a little after start, so the first real shield is not the slow one');
@@ -213,6 +349,13 @@ test('the daemon makes it only when the config names a treasury, never in a dry 
   assert.match(src, /const selfSettle = \(x\) => turn\(/, 'the settles the provider sends itself take turns');
   assert.match(src, /pull: \(amount\) => turn\(/, 'the pull takes its turn');
   assert.match(src, /await turn\(\(\) => ux\.routerWrap\(/, 'and the deposit takes its own, outside the settle that follows it, which takes another');
+  // the deposit is kept once mined and before the relay is asked, and a kept one is settled again by the shared code, which never sends a deposit
+  assert.match(src, /shield: async \(amount, record\) =>/, 'the shield is given the way to keep the deposit');
+  const sh = src.slice(src.indexOf('shield: async (amount, record)'), src.indexOf('resume: ({ tx, index })'));
+  assert.ok(sh.indexOf('waitReceipt') < sh.indexOf('await record(') && sh.indexOf('await record(') < sh.indexOf('submitWrapSettle'), 'mined, then kept, then the relay is asked');
+  assert.match(sh, /e\.deposited = sent\.txHash; e\.index = sent\.index/, 'a deposit that was made is named with its wrap number when the settle fails');
+  assert.match(src, /resume: \(\{ tx, index \}\) => runSettle\(\{[\s\S]*send: true[\s\S]*settleDeposit\(/, 'a kept deposit is settled again from the chain, with the settle that the provider\'s own settles use');
+  assert.doesNotMatch(src.slice(src.indexOf('resume: ({ tx, index })'), src.indexOf('resume: ({ tx, index })') + 400), /routerWrap|sendDeposit/, 'and never deposited again');
   assert.doesNotMatch(src, /quiet:/, 'a refill does not wait for an hour in which no swap is locking or refunding: in a busy hour there is none');
 });
 

@@ -5,8 +5,41 @@ export async function moveSatsNeeded(feeRate) {
   let rate = 0;
   try { rate = Number(await feeRate()); } catch {}
   if (!(rate > 0)) return MOVE_SATS_FLAT;
-  const fee = (vb) => Math.max(500, Math.ceil(vb * rate * 1.5));
+  const fee = (vb) => Math.max(rate * 1.5 < 1 ? 150 : 500, Math.ceil(vb * rate * 1.5));   // the 500-sat floor is for rates of 1 sat/vB and up (tacit.js feeFor)
   return Math.ceil((DUST + fee(153) + fee(435)) / 500) * 500;
+}
+// What a listing costs in sats. A whole note is listed by a signature alone, nothing on Bitcoin. When no note holds exactly the amount, the lot is cut first by
+// one commit and reveal (tacit.js carveExactAmount), and a listing of two or more pieces fans the lot out by a second pair (publishPreauthSaleChunks).
+// The sizes are tacit.js estCommitVb and estCXferRevealVb for 2, 4 and 8 outputs (tests/btc-list-fee.test.mjs holds them to those). `notes` are the base amounts of the
+// notes free to list; null when they are not known, and then there is nothing to say. -> { sats, cut } (sats rounded up to 500; flat sums when the fee rate is not known)
+export const LIST_SATS_FLAT_CUT = 7000, LIST_SATS_FLAT_FAN = 5000;
+const COMMIT_VB = 153, REVEAL_VB = { 2: 492, 4: 592, 8: 773 }, REVEAL_VB_PER_EXTRA_INPUT = 60;
+export function listSatsNeeded({ notes, amountBase, k = 1, feeRate = 0 } = {}) {
+  if (!Array.isArray(notes)) return null;
+  let amt;
+  try { amt = BigInt(amountBase); } catch { return null; }
+  if (amt <= 0n) return null;
+  const have = notes.map((n) => { try { return BigInt(n); } catch { return 0n; } }).sort((x, y) => (x < y ? 1 : x > y ? -1 : 0));
+  const cut = !have.some((n) => n === amt), fan = k >= 2;
+  if (!cut && !fan) return { sats: 0, cut };
+  const rate = Number(feeRate);
+  const round = (n) => Math.ceil(n / 500) * 500;
+  if (!(rate > 0)) return { sats: cut && fan ? LIST_SATS_FLAT_CUT + LIST_SATS_FLAT_FAN : cut ? LIST_SATS_FLAT_CUT : LIST_SATS_FLAT_FAN, cut };
+  const fee = (vb) => Math.max(rate * 1.5 < 1 ? 150 : 500, Math.ceil(vb * rate * 1.5));   // the margin and the floor of moveSatsNeeded
+  let need1 = 0, spent1 = 0, need2 = 0;
+  if (cut) {
+    let nIn = 0, sum = 0n;
+    const single = [...have].reverse().find((n) => n >= amt);
+    if (single !== undefined) nIn = 1; else for (const n of have) { nIn++; sum += n; if (sum >= amt) break; }
+    const reveal = fee(REVEAL_VB[2] + REVEAL_VB_PER_EXTRA_INPUT * Math.max(0, nIn - 1)), commit = fee(COMMIT_VB);
+    need1 = DUST + reveal + commit + DUST + 1000;                // what the cut asks of the balance before it starts
+    spent1 = reveal + commit + DUST * Math.max(0, 2 - nIn);      // what it uses up: the fees and the dust of its new outputs
+  }
+  if (fan) {
+    const m = k + 1 <= 2 ? 2 : k + 1 <= 4 ? 4 : 8;
+    need2 = DUST * m - DUST + fee(REVEAL_VB[m]) + fee(COMMIT_VB);
+  }
+  return { sats: round(cut && fan ? Math.max(need1, spent1 + need2) : cut ? need1 : need2), cut };
 }
 export const STALE_INTENT_SEC = 12 * 3600;
 export const EXPIRY_GUARD_SEC = 60;
@@ -237,6 +270,19 @@ export function ladderLevels(rows, side) {
   return out;
 }
 
+// The asks of a ladder priced far above its cheapest (more than FAR_ASK_RATIO times it) are folded into one row of their own: they set no price anyone pays, and a book with a few
+// of them (a thousand TAC at ten times the market) reads as a wall. The person's own orders are never folded. `levels` is ladderLevels(asks, 'ask'), cheapest first.
+// -> { near: the levels to draw, far: null | { list, levels, count, amount, sats, from, to } }
+export const FAR_ASK_RATIO = 3;
+export function foldFarAsks(levels, ratio = FAR_ASK_RATIO) {
+  const base = levels.find((l) => l.flag !== 'mine');
+  if (!base) return { near: levels, far: null };
+  const list = levels.filter((l) => l.flag !== 'mine' && l.unit > base.unit * ratio);
+  if (!list.length) return { near: levels, far: null };
+  const out = new Set(list);
+  return { near: levels.filter((l) => !out.has(l)), far: { list, levels: list.length, count: list.reduce((t, l) => t + l.count, 0), amount: list.reduce((t, l) => t + l.amount, 0n), sats: list.reduce((t, l) => t + l.sats, 0), from: list[0].unit, to: list[list.length - 1].unit } };
+}
+
 export function planBuy(book, { spendSats = null, receiveBase = null, maxUnit = Infinity, maxBase = null, includeIntents = true, excludeIds = null } = {}) {
   const dec = book.decimals;
   const skip = excludeIds || new Set();
@@ -362,14 +408,17 @@ export function limitCrossesBook(book, side, unit) {
   return book.bestBid != null && unit <= book.bestBid;
 }
 
+export const MAX_PIECES = 3, MIN_PIECE_SATS = 25000;
 export function listingShape(amountBase, unit, decimals) {
   const amt = BigInt(amountBase);
   const totalSats = satsForAmount(amt, unit, decimals);
   if (amt <= 0n || totalSats < DUST) return { k: 0, totalSats, listedBase: 0n };
-  for (let k = 7; k >= 2; k--) {
+  // A piece costs its share of two Bitcoin transactions, one listing and one cancel, and the API
+  // allows 50 listings a key a day: at most MAX_PIECES, each worth at least MIN_PIECE_SATS.
+  for (let k = MAX_PIECES; k >= 2; k--) {
     const perLotBase = amt / BigInt(k);
     const perLotSats = satsForAmount(perLotBase, unit, decimals);
-    if (perLotBase <= 0n || perLotSats < DUST * 2) continue;
+    if (perLotBase <= 0n || perLotSats < Math.max(DUST * 2, MIN_PIECE_SATS)) continue;
     return { k, perLotBase, perLotSats, listedBase: perLotBase * BigInt(k), totalSats: perLotSats * k };
   }
   return { k: 1, perLotBase: amt, perLotSats: totalSats, listedBase: amt, totalSats };

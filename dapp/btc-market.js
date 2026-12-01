@@ -1,7 +1,7 @@
 
 import {
-  DUST, buildBook, planBuy, planSell, withinBounds, ladderLevels, listingShape,
-  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT,
+  DUST, buildBook, planBuy, planSell, withinBounds, ladderLevels, foldFarAsks, FAR_ASK_RATIO, listingShape,
+  parseAmount, parseNumber, fmtAmount, fmtUnit, fmtSats, amountForSats, satsForAmount, moveSatsNeeded, MOVE_SATS_FLAT, listSatsNeeded,
 } from './btc-book.js';
 
 const REFRESH_MS = 10_000;
@@ -90,7 +90,7 @@ function createMarket(host, ctx) {
   const prefKey = `tacit-btc-market-v1:${aid}`;
   const pref = LS.get(prefKey, {});
   const S = {
-    book: null, bookSig: '', levelsSig: '',
+    book: null, bookSig: '', levelsSig: '', feeRate: 0, feeRateAt: 0,
     bids: [], stats: null, loadedOnce: false,
     side: pref.side === 'sell' ? 'sell' : 'buy',
     type: pref.type === 'limit' ? 'limit' : 'market',
@@ -100,7 +100,7 @@ function createMarket(host, ctx) {
     includeManual: pref.includeManual === true,
     expirySec: EXPIRY_CHOICES.some(([s]) => s === pref.expirySec) ? pref.expirySec : 86400,
     watchtower: pref.watchtower !== false,
-    showAllAsks: false, showAllBids: false,
+    showAllAsks: false, showAllBids: false, showFarAsks: false,
     busy: false, destroyed: false, cancelling: new Set(),
     lastOk: 0, lastErr: null, timer: null, statsAt: 0,
     lane: ctx.initialLane === 'eth' && ctx.mountEth ? 'eth' : 'btc',
@@ -176,19 +176,19 @@ function createMarket(host, ctx) {
             <p class="bm-mode-note" data-k="mode-note"></p>
             <label class="bm-field bm-field-price" data-show="limit">
               <span class="bm-label">Price <em>sats per ${T}</em></span>
-              <span class="bm-inputrow"><input data-k="limit-price" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Limit price in sats per ${T}"></span>
+              <span class="bm-inputrow"><input data-k="limit-price" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="0" aria-label="Limit price in sats per ${T}"></span>
               <span class="bm-pricechips" data-k="pricechips"></span>
             </label>
             <label class="bm-field">
               <span class="bm-label" data-k="amount-label">Amount</span>
               <span class="bm-inputrow">
-                <input data-k="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount">
+                <input data-k="amount" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="0" aria-label="Amount">
                 <button type="button" class="bm-unit" data-k="unit" data-act="unit"></button>
               </span>
             </label>
             <label class="bm-field" data-show="limit">
               <span class="bm-label">Total <em>sats</em></span>
-              <span class="bm-inputrow"><input data-k="total" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Total in sats"><span class="bm-unit bm-unit-static">${ctx.icons?.btc || ''}sats</span></span>
+              <span class="bm-inputrow"><input data-k="total" inputmode="numeric" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="0" aria-label="Total in sats"><span class="bm-unit bm-unit-static">${ctx.icons?.btc || ''}sats</span></span>
             </label>
             <div class="bm-chips" data-k="chips"></div>
             <div class="bm-bal" data-k="bal"></div>
@@ -336,11 +336,18 @@ function createMarket(host, ctx) {
       <span class="p">${fmtUnit(lv.unit)}</span><span class="a">${tag}${fmtAmount(lv.amount, dec, 4)}</span><span class="t">${fmtSats(lv.sats)}</span></button>`;
   }
 
+  function foldRowHtml(f) {
+    const open = S.showFarAsks, s = f.count === 1 ? '' : 's', tip = `${f.count} ask${s} priced more than ${FAR_ASK_RATIO} times the cheapest, from ${fmtUnit(f.from)} sats/${asset0.ticker || 'token'}: ${fmtAmount(f.amount, dec, 0)} ${asset0.ticker || 'token'} in all. Click to ${open ? 'fold' : 'show'} ${f.count === 1 ? 'it' : 'them'}.`;
+    return `<button type="button" class="bm-row ask bm-fold" data-act="far" aria-expanded="${open}" title="${esc(tip)}"><span class="p">${fmtUnit(f.from)}+</span><span class="a"><i class="bm-tag">${open ? 'fold' : 'far'}</i>${fmtAmount(f.amount, dec, 0)}</span><span class="t">${f.count} ask${s}</span></button>`;
+  }
+
   function paintBook() {
     const b = S.book;
     const ref = ctx.asset().markUnit || (b.bestAsk && b.bestBid ? (b.bestAsk + b.bestBid) / 2 : b.bestAsk || b.bestBid);
     const near = (r) => r.mine || !ref || (r.unit >= ref * FAR_BELOW && r.unit <= ref * FAR_ABOVE);
-    const askLv = ladderLevels(S.showAllAsks ? b.asks : b.asks.filter(near), 'ask');
+    const askAll = ladderLevels(S.showAllAsks ? b.asks : b.asks.filter(near), 'ask');
+    const fold = foldFarAsks(askAll);   // (asks priced far above the cheapest are one row of their own until it is opened)
+    const askLv = S.showFarAsks ? askAll : fold.near;
     const bidLv = ladderLevels(S.showAllBids ? b.bids : b.bids.filter(near), 'bid');
     const farAsks = b.asks.length - b.asks.filter(near).length;
     const farBids = b.bids.length - b.bids.filter(near).length;
@@ -350,11 +357,12 @@ function createMarket(host, ctx) {
     const askCum = cum(askShown), bidCum = cum(bidShown);
     const maxCum = Math.max(askCum[askCum.length - 1] || 0, bidCum[bidCum.length - 1] || 0, 1);
     const pct = (v) => Math.max(1, Math.round((v / maxCum) * 100));
-    const sig = [askShown, bidShown].map((ls) => ls.map((l) => l.key + ':' + l.amount + ':' + l.count).join(',')).join('|') + S.showAllAsks + S.showAllBids;
+    const foldRow = fold.far && (S.showAllAsks || askLv.length <= LADDER_ROWS) ? foldRowHtml(fold.far) : '';   // (only when every nearer level is drawn: it stands past the last of them)
+    const sig = [askShown, bidShown].map((ls) => ls.map((l) => l.key + ':' + l.amount + ':' + l.count).join(',')).join('|') + S.showAllAsks + S.showAllBids + S.showFarAsks + (foldRow ? fold.far.count + ':' + fold.far.amount : '');
     if (sig !== S.levelsSig) {
       S.levelsSig = sig;
       el.asks.innerHTML = askShown.length
-        ? askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i]))).reverse().join('')
+        ? foldRow + askShown.map((l, i) => rowHtml(l, 'ask', pct(askCum[i]))).reverse().join('')
         : `<div class="bm-empty">No one is selling right now.${S.side === 'buy' ? ' Place a limit bid and sellers can fill it.' : ''}</div>`;
       el.bids.innerHTML = bidShown.length
         ? bidShown.map((l, i) => rowHtml(l, 'bid', pct(bidCum[i]))).join('')
@@ -370,7 +378,9 @@ function createMarket(host, ctx) {
     el.bidMore.title = (farAsks + farBids) ? `Includes ${farAsks + farBids} priced far from the market` : '';
     const a = ctx.asset();
     let sp = '';
-    if (a.markUnit > 0) sp += `<span class="bm-sp-last" title="Price of the last trade"><b>${fmtUnit(a.markUnit)}</b><em>last</em></span>`;
+    // a last trade more than a day old is dimmed and carries its age: it is not today's price
+    const lastOld = a.lastTradeTs > 0 && nowSec() - a.lastTradeTs > 86400;
+    if (a.markUnit > 0) sp += `<span class="bm-sp-last${lastOld ? ' old' : ''}" title="${lastOld ? `The last trade was ${ago(a.lastTradeTs)} ago` : 'Price of the last trade'}"><b>${fmtUnit(a.markUnit)}</b><em>${lastOld ? `last · ${ago(a.lastTradeTs)} ago` : 'last'}</em></span>`;
     if (b.bestAsk != null && b.bestBid != null) {
       if (b.overlap) {
         const autoAbove = b.bids.some((x) => !x.mine && x.auto && x.unit > b.bestAsk);
@@ -655,7 +665,7 @@ function createMarket(host, ctx) {
       if (p.overBase > 0n) html += `<div class="bm-q bm-note">Includes ${fmtAmount(p.overBase, dec, 4)} ${T} extra — offers are sold in whole pieces.</div>`;
       const big = p.skipped.find((s) => s.reason === 'too-big' && s.ask.unit < p.avgUnit);
       if (big && o.spendSats != null) html += `<div class="bm-q bm-muted">A cheaper piece (${fmtAmount(big.ask.amount, dec, 4)} ${T} at ${fmtUnit(big.ask.unit)}) needs ${fmtSats(big.ask.sats)} sats.</div>`;
-      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers the seller confirms — usually seconds.</div>`;
+      if (p.needsMaker) html += `<div class="bm-q bm-muted">Some of this fills from offers a seller confirms, usually in seconds. A seller has to be online: if one does not answer in 30 seconds the page moves on to the next offer, and the small network fee for setting your coin aside is not returned.</div>`;
       el.quote.innerHTML = html;
       if (m && m.unlocked && m.sats != null && m.sats < p.sats + p.feesEst) { needSats(p.sats + p.feesEst, m.sats); return; }
       setGo(`Review buy`, true, 'review');
@@ -733,11 +743,18 @@ function createMarket(host, ctx) {
     }
     html += row('Listed as', sh.k >= 2 ? `${sh.k} pieces of ${fmtAmount(sh.perLotBase, dec, 4)} ${T}` : 'one piece');
     html += existingOrderNote('sell', o.unit);
+    // Listing part of a note, or in pieces, costs sats on Bitcoin before it lists (btc-book.js listSatsNeeded); a whole note costs none.
+    const cost = m?.unlocked ? listSatsNeeded({ notes: freeNotes(m), amountBase: sh.listedBase, k: sh.k, feeRate: S.feeRate }) : null;
+    if (cost && cost.sats > 0) {
+      html += row('Network fees', `≈ ${fmtSats(cost.sats)} sats`, 'muted');
+      html += `<div class="bm-q bm-note">${cost.cut ? `No note of yours holds exactly ${fmtAmount(sh.listedBase, dec, 4)} ${T}, so it is cut out first` : `Listing it in ${sh.k} pieces splits it first`}: about ${fmtSats(cost.sats)} sats for the Bitcoin fees, paid from your balance here${m.sats != null && m.sats >= cost.sats ? '' : ' (the fees are paid before it lists)'}.</div>`;
+    }
     if (q.crosses) html += `<div class="bm-q bm-note">Bids already pay ${fmtUnit(q.bestSellable)} or more — a <button type="button" class="bm-link" data-act="to-market">market sell</button> gets you that now.</div>`;
     html += `<div class="bm-q bm-muted">Buyers take it without you online. Cancel any time (one network fee).</div>`;
     el.quote.innerHTML = html;
     const freeList = m?.unlocked ? freeBase(m) : null;
     if (freeList != null && o.base > freeList) { setGo(`Not enough ${asset0.ticker}`, false); return; }
+    if (cost && cost.sats > 0 && m.sats != null && m.sats < cost.sats) { needSats(cost.sats, m.sats); return; }
     setGo('Review listing', true, 'review');
   }
 
@@ -798,6 +815,27 @@ function createMarket(host, ctx) {
       mine.push({ id: 'sell:' + iid, side: 'sell', amount: BigInt(sale.amount), unit: sale.unit, sats: sale.sats, lock: BigInt(sale.amount), status: sellStatusText(sale), action: sale.state === 'posted' ? 'cancel' : null, kind: 'sale', raw: { intent_id: iid } });
     }
     return mine;
+  }
+
+  // The notes a listing could be cut from or listed whole: the wallet's, less one for each of its own open listings. null when the context does not say.
+  function freeNotes(m) {
+    if (!Array.isArray(m?.assetNotes)) return null;
+    const left = [...m.assetNotes];
+    for (const r of myOrderRows()) {
+      if (r.side !== 'sell' || !(r.lock > 0n)) continue;
+      const i = left.findIndex((n) => BigInt(n) === r.lock);
+      if (i >= 0) left.splice(i, 1);
+    }
+    return left;
+  }
+  // The fee rate the listing estimate uses: the context's, asked at most once a minute (without one the estimate is a flat sum).
+  async function loadFeeRate() {
+    if (typeof ctx.feeRate !== 'function' || Date.now() - S.feeRateAt < 60_000) return;
+    S.feeRateAt = Date.now();
+    try {
+      const r = Number(await withTimeout(Promise.resolve(ctx.feeRate()), 8000));
+      if (r > 0 && r !== S.feeRate) { S.feeRate = r; if (!S.destroyed && S.side === 'sell' && S.type === 'limit') paintQuote(); }
+    } catch { /* the flat sum stands */ }
   }
 
   function lockedBase() { return myOrderRows().reduce((t, r) => t + r.lock, 0n); }
@@ -1034,6 +1072,7 @@ function createMarket(host, ctx) {
       rebuildBook();
       paintAll();
       paintChart();
+      loadFeeRate();
     })().finally(() => { inflight = null; });
     return inflight;
   }
@@ -1201,6 +1240,7 @@ function createMarket(host, ctx) {
         ${row('Average price', `${fmtUnit(p.avgUnit)} sats/${T}`)}
         ${row('Limits', `at most ${fmtUnit(maxUnit)} sats/${T} · ${fmtSats(maxSats)} sats`)}
         <p class="bm-q bm-muted">If an offer is taken before you, the page moves to the next one — only within these limits. Otherwise it stops and nothing more is spent.</p>
+        ${p.fills.some((f) => !f.ask.instant) ? `<p class="bm-q bm-muted">Offers marked “seller confirms” need their seller online. If one does not answer in 30 seconds, nothing is bought from it and the small network fee for setting your coin aside is not returned.</p>` : ''}
         ${stepsHtml(p.fills.map((f) => ({ status: 'queued', label: fillLabel(f), note: f.ask.instant ? '' : 'seller confirms' })))}`);
       md.buttons([{ label: 'Cancel', onClick: close }, { label: 'Buy now', primary: true, onClick: () => { clearTimeout(prepTimer); runBuy(md, p, bounds, o); } }]);
       prepareAfterDwell(p.fills.map((f) => f.ask.raw));
@@ -1339,7 +1379,7 @@ function createMarket(host, ctx) {
     for (const s of steps) if (s.status === 'queued') { s.status = 'skipped'; s.note = 'not attempted'; }
     const title = got > 0n ? `Bought ${fmtAmount(got, dec, 6)} ${T}` : 'Nothing bought';
     const summary = got > 0n
-      ? `<p class="bm-q">Paid ${fmtSats(spent)} sats · average ${fmtUnit((spent * Math.pow(10, dec)) / Number(got))} sats/${T}. It shows in your wallet now and confirms with the next Bitcoin block.</p>${err ? `<p class="bm-q bm-warn">The rest didn't go through: ${esc(ctx.friendlyError(err))}</p>` : ''}`
+      ? `<p class="bm-q">Paid ${fmtSats(spent)} sats · average ${fmtUnit((spent * Math.pow(10, dec)) / Number(got))} sats/${T}. It shows in your wallet now and confirms with the next Bitcoin block.</p>${ctx.afterBuyNote?.({ got, spent }) || ''}${err ? `<p class="bm-q bm-warn">The rest didn't go through: ${esc(ctx.friendlyError(err))}</p>` : ''}`
       : `<p class="bm-q">${err ? esc(ctx.friendlyError(err)) : 'The offers were taken before you — nothing was spent.'}</p>`;
     const leftover = order.spendSats != null ? order.spendSats - spent : 0;
     md.set(`<h2>${title}</h2>${summary}${stepsHtml(steps)}`);
@@ -1733,6 +1773,7 @@ function createMarket(host, ctx) {
       }
       primeFromRow(t.dataset.side, t.dataset.key); return;
     }
+    if (act === 'far') { S.showFarAsks = !S.showFarAsks; paintBook(); return; }
     if (act === 'more-bids') { const f = !(S.showAllAsks && S.showAllBids); S.showAllAsks = f; S.showAllBids = f; paintBook(); return; }
     if (act === 'cancel') { cancelOrder(t.dataset.id); return; }
     if (act === 'tf') { LS.set('tacit-btc-market-tf', t.dataset.v); paintChart(); return; }

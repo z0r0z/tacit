@@ -1,15 +1,19 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=93fb3527';
-import { overlay, esc } from '/trade/sheet.js?cb=d857446c';
-import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=d31a80e0';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=6e826cee';
+import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
+import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=36c51eb5';
+import { count } from '/metrics.js?cb=48a20c0d';
+import { notesAt } from '/trade/ext-notes.js?cb=ce8ef699';
 
-const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=0f3f9ed2';
+const MARKET_URL = '/btc-market.js', CSS_URL = '/trade/btc-market.css?cb=028348ba';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TAC_ASSET = { id: TAC, title: 'TAC on Bitcoin', after: 'To sell TAC you hold on Ethereum, bridge it to Bitcoin first. <a href="/#bridge">Bridge →</a>' };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Counted for TAC's own market only (a count with no one in it: what happened, not who), as the trade page counts what the sheet does: a lot checked, and a trade done.
 
-export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '' } = {}) {
+export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange = () => {}, wallet = () => null, asset = TAC_ASSET, purpose = 'trade on Bitcoin', prefer = '', busy = null } = {}) {
   const AID = asset.id;
-  const session = makeBtcSession({ moved: (why) => { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); notify(why); } });
+  // (`busy()`: the page is in the middle of something the key is needed for, which counts as use: the key is not locked for want of a click meanwhile)
+  const session = makeBtcSession({ busy, moved: (why) => { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); notify(why); } });
   let main = null, host = null, ctl = null, meState = null, meTimer = 0, off = null;
   const changed = () => { try { onChange(); } catch { } };
   session.onChange(() => { if (!session.unlocked) meState = null; changed(); });
@@ -18,7 +22,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const here = wallet(), btcFirst = prefer === 'btc' && session.btcSeen() && !session.known() && !here;
     return signInSheet(session, {
       pick: pickWalletSheet, first: btcFirst ? 'btc' : 'eth', here,
-      why: `Open your Tacit wallet to ${purpose}. It comes from a signature or a passkey, so there is nothing to back up, and it stays open in this tab only, until you close it, lock it, or leave the site idle for 30 minutes.`,
+      why: `Sign in to ${purpose}. One signature or a passkey; nothing to back up. It stays open in this tab until you close it or leave the site idle for 30 minutes.`,
     });
   }
   function pickFor(k) {
@@ -51,6 +55,16 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     });
   }
   const fund = (opts) => { fundDialog(opts).catch(() => {}); };
+  // Before a Bitcoin wallet outside Tacit is asked to send: its address is read for coins that may carry a Tacit note (trade/ext-notes.js). The wallet
+  // picks its own coins and does not know Tacit, so with such a coin there it is not asked at all, and a read that cannot be made in full asks nothing either.
+  async function noteSafe(x) {
+    const from = x?.state?.address;
+    let r;
+    try { r = await notesAt(from); } catch (e) {
+      throw Object.assign(new Error('The coins of your Bitcoin wallet could not be checked for TAC just now, so nothing was sent. Try again in a moment.'), { scanFailed: true, cause: e });
+    }
+    if (r.carriers.length) throw Object.assign(new Error('Your Bitcoin wallet holds TAC on some of its coins. Sending from it now could spend them as plain sats and lose the TAC, so nothing was sent.'), { carriers: r.carriers.length, from });
+  }
   async function connectExt() {
     await session.load();
     return session.turn(async () => {
@@ -70,9 +84,9 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const connected = session.key?.mode === 'btc' && !!session.T?.extWallet?.state;
     const money = (n) => { const f = fiat(n); return `${n.toLocaleString('en-US')} sats${f ? ` (${f})` : ''}`; };
     const uri = `bitcoin:${addr}${send ? `?amount=${(send / 1e8).toFixed(8)}` : ''}`;
-    o.body.innerHTML = `<p style="margin:0 0 12px">${send ? `Send about ${esc(money(send))}` : 'Send sats'} to your Tacit wallet’s Bitcoin address, from any Bitcoin wallet or exchange.</p>
+    o.body.innerHTML = `<p style="margin:0 0 12px">${send ? `Send about ${esc(money(send))}` : 'Send sats'} to your Tacit wallet’s Bitcoin address, from any Bitcoin wallet or exchange.${send && send > lack && lack > 0 ? ` That is the ${esc(lack.toLocaleString('en-US'))} sats this needs, with a little over in case the fee rises.` : ''}</p>
       ${send && (connected || session.btcSeen()) ? `<button class="btn" type="button" data-send>Send ${esc(money(send))} from ${connected && session.T.extWallet.state.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet'}</button>` : ''}
-      <div style="display:flex;gap:14px;align-items:center;margin:14px 0 4px"><span data-qr style="flex:none;line-height:0"></span><p class="addr" style="margin:0;min-width:0"><code>${esc(addr)}</code></p></div>
+      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:14px 0 4px"><span data-qr style="flex:none;line-height:0"></span><p class="addr" style="margin:0;flex:1 1 160px;min-width:min(160px,100%)"><code>${esc(addr)}</code></p></div>
       <div class="bsheet-actions"><button class="btn ghost" type="button" data-copy>Copy address</button><a class="btn ghost" href="${esc(uri)}" data-open>Open in a wallet app</a></div>
       <p class="note" data-st role="status" style="margin:12px 0 0">Waiting for the sats to arrive…</p>`;
     const st = o.body.querySelector('[data-st]'), say = (t) => { st.textContent = t; };
@@ -80,22 +94,28 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const c = o.body.querySelector('[data-copy]');
     c.onclick = () => navigator.clipboard?.writeText(addr).then(() => { c.textContent = 'Copied'; }, () => { c.textContent = 'Could not copy'; });
     const b = o.body.querySelector('[data-send]');
+    let reads = 0;
     if (b) b.onclick = async () => {
       b.disabled = true; say('Confirm it in your wallet…');
       try {
         const x = connected ? session.T.extWallet : await connectExt();
+        await noteSafe(x);
         await x.sendSats(addr, send);
-        say('Sent. Waiting for Bitcoin to show it…');
+        say('Sent. Waiting for Bitcoin to show it…'); reads = 0;
       } catch (e) {
         const m = e?.message || String(e);
-        say(/reject|cancel|denied|declin/i.test(m) ? 'Nothing was sent.' : `Could not send: ${m}`);
+        say(e?.carriers || e?.scanFailed ? m : /reject|cancel|denied|declin/i.test(m) ? 'Nothing was sent.' : `Could not send: ${m}`);
         b.disabled = false;
       }
     };
     const read = async () => { const u = await session.T.getUtxos(addr).catch(() => null); return Array.isArray(u) ? u.reduce((a, x) => a + (Number(x.value) > 546 ? Number(x.value) : 0), 0) : null; };
     let base = await read();
-    for (let i = 0; i < 360 && !o.closed; i++) {
-      await sleep(5000);
+    // every 5 s for the first minute, then slower up to once a minute; no reads while the tab is hidden
+    const until = Date.now() + 30 * 60e3;
+    while (Date.now() < until && !o.closed) {
+      await sleep(reads < 12 ? 5000 : Math.min(60e3, 10e3 * 2 ** Math.floor((reads - 12) / 3)));
+      if (o.closed || globalThis.document?.hidden) continue;
+      reads++;
       const now = await read();
       if (now == null) continue;
       if (base == null || now <= base) { base = base == null ? now : Math.min(base, now); continue; }
@@ -149,14 +169,14 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     meState = {
       pubHex: my.pubHex, h160: T.bytesToHex(T.hash160(T.wallet.pub)), unlocked: true,
       sats: raw ? spendable(raw, null) : null,
-      assetBase: kept, address: T.wallet.address(), bridged: meState?.pubHex === my.pubHex ? meState.bridged : undefined,
+      assetBase: kept, assetNotes: !blank && meState?.pubHex === my.pubHex ? meState.assetNotes : undefined, address: T.wallet.address(), bridged: meState?.pubHex === my.pubHex ? meState.bridged : undefined,
     };
     changed(); ctl?.refresh?.({ soft: true });
     T.bridgedAtTaproot().then((b) => { if (session.key !== my || !meState || seq !== meSeq || b.count == null || meState.bridged === b.count) return; meState = { ...meState, bridged: b.count }; changed(); ctl?.refresh?.({ soft: true }); }).catch(() => {});
     holdingsP.then((holdings) => {
       if (session.key !== my || !meState || seq !== meSeq) return;
       const h = holdings instanceof Map ? holdings.get(AID) : null;
-      meState = { ...meState, sats: raw && holdings instanceof Map ? spendable(raw, holdings) : meState.sats, assetBase: h && typeof h.balance === 'bigint' ? h.balance : (holdings ? 0n : kept) };
+      meState = { ...meState, sats: raw && holdings instanceof Map ? spendable(raw, holdings) : meState.sats, assetBase: h && typeof h.balance === 'bigint' ? h.balance : (holdings ? 0n : kept), assetNotes: h && Array.isArray(h.utxos) ? h.utxos.map((x) => x.amount) : (holdings ? [] : meState.assetNotes) };
       changed(); ctl?.refresh?.({ soft: true });
     });
   }
@@ -176,7 +196,8 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
     const base = T._btcMarketCtx(AID);
     if (!base.asset()?.ticker || base.asset().ticker === '?') throw new Error('the market data did not load');
     const logo = (h) => (typeof h === 'string' ? h.replace('src="tac-logo.png"', 'src="/tac-logo.png"') : h);
-    const settled = (fn, kind) => async (...a) => { try { await fn?.(...a); } finally { try { await refreshMe({ blank: true }); } catch { } onTraded({ kind, ...(a[0] || {}) }); } };
+    const tally = (name) => { if (AID === TAC) count(name); };
+    const settled = (fn, kind) => async (...a) => { try { await fn?.(...a); tally(`btc_${kind}`); } finally { try { await refreshMe({ blank: true }); } catch { } onTraded({ kind, ...(a[0] || {}) }); } };
     return {
       ...base,
       mountEth: null, initialLane: 'btc', onLane: null,
@@ -185,6 +206,10 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       friendlyError: (...a) => { const m = base.friendlyError?.(...a); return typeof m === 'string' ? m.replace('retry with the Swap tile or pick another row', 'try again or pick another row') : m; },
       unlock, feeRate: () => T.getFeeRate(), fundSats: (o) => fund({ fiat: (n) => { const px = Number(base.btcUsd?.() || 0); return px > 0 ? `$${((n / 1e8) * px).toFixed(2)}` : ''; }, ...(o || {}) }),
       confirm: confirmDialog,
+      // what to do with TAC just bought: it is at the Tacit wallet's own Bitcoin address (the amount is hidden, the address is not) until it is shielded
+      afterBuyNote: () => (AID === TAC ? '<p class="bm-q">The TAC is at your Bitcoin address: the amount is hidden, but anyone can see the address holds it. <a href="/tac/">Shield it to make it private →</a></p>' : ''),
+      // the lot checks the sheet watches: begun, and how each ended (the listener is single, so a check the sheet is not watching is not counted)
+      onLotCheck: base.onLotCheck ? (fn) => base.onLotCheck((e) => { if (e.phase === 'start') tally('lot_check_start'); else if (e.phase === 'end') tally(e.ok ? 'lot_check_pass' : 'lot_check_fail'); fn(e); }) : undefined,
       toast: (m, k, ms) => notify(m, k, ms),
       onError: (e) => { recovery(e).catch(() => {}); },
       goBack: () => main?.close(),
@@ -217,7 +242,7 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
       await Promise.all([session.load(), ensureCss()]);
       // a bridged token other than TAC is sold into bound bids (trade/bound.js), never by the atomic sales of the book below
       if (asset.bound) {
-        const { mountBoundMarket } = await import('/trade/bound.js?cb=31be3073');
+        const { mountBoundMarket } = await import('/trade/bound.js?cb=50564172');
         if (main !== mine) return;
         box.replaceChildren();
         ctl = mountBoundMarket(box, { T: session.T, asset: { id: AID, ticker: asset.ticker || 'tokens', decimals: asset.decimals ?? 8 }, unlock, notify });
@@ -261,6 +286,18 @@ export function makeBitcoin({ notify = () => {}, onTraded = () => {}, onChange =
   return {
     open, session, recovery, get isOpen() { return !!main; },
     openHere, refresh: refreshMe, fund, signIn: unlock,
+    // A Bitcoin wallet in this browser (the one the key was opened with, or one connected now) pays `sats` to the Tacit wallet's own address, in one prompt
+    // of its own: its coin choice is the wallet's, so a coin that carries an inscription or a rune is never spent by this page. -> { txid, wallet }
+    canSendIn: () => !!(session.key?.mode === 'btc' || session.btcSeen()),
+    async sendIn(sats) {
+      const addr = session.address, n = Number(sats);
+      if (!addr) throw new Error('Open your Tacit wallet first.');
+      if (!Number.isSafeInteger(n) || n <= DUST) throw new Error('There is nothing to send.');
+      const x = session.key?.mode === 'btc' && session.T?.extWallet?.state ? session.T.extWallet : await connectExt();
+      await noteSafe(x);
+      const txid = await x.sendSats(addr, n);
+      return { txid: String(txid || '').toLowerCase(), wallet: x.state?.provider === 'unisat' ? 'UniSat' : 'your Bitcoin wallet' };
+    },
     get me() { return meState; },
     lock() { session.lock(); meState = null; ctl?.refresh?.({ soft: true }); changed(); },
   };

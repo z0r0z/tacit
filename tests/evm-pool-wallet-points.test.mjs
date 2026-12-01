@@ -203,6 +203,20 @@ await check('a point whose edge folds to a root the pool never held is not used'
   assert.equal(s.balance, 107n);
 });
 
+await check('a point whose edge holds an entry at or above the field size is passed over for the one before it', async () => {
+  const FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+  const pool = fakePool();
+  for (let i = 1; i <= 6; i++) pay(pool, i === 4 ? self : other, i === 4 ? 100n : 1n);
+  const e0 = pool.edge(); pool.post(e0.size, pool.tip, e0.filled);          // a good point at block 6 (12 leaves)
+  for (let i = 7; i <= 30; i++) pay(pool, i === 25 ? self : other, i === 25 ? 7n : 1n);
+  const e = pool.edge();
+  e.filled[1] += FIELD;                                                     // the same field element, written unreduced
+  pool.post(e.size, pool.tip, e.filled);
+  const W = wallet(pool, { history: false }), s = await W.sync();
+  assert.deepEqual(s.behind, { size: 12, block: 6 }, 'the point before it');
+  assert.equal(s.balance, 7n);
+});
+
 await check('historyFrom: the point while the history behind it is unread, kept once it is read and holds nothing of the key\'s, else the first block', async () => {
   const mk = (mineBefore) => {
     const pool = fakePool();
@@ -262,6 +276,23 @@ await check('a refund box taken while a read is under way keeps its number when 
   assert.ok(box, 'the box was taken during the read');
   assert.notEqual(await W.refundBox(), box, 'the next refund box is a new one');
   assert.notEqual(await makeEvmPoolWallet({ zk, keys, prove: null, store, partial: false, chain }).refundBox(), box, 'and so for a wallet made from the stored state');
+});
+
+await check('a rescan in a partial wallet that held the whole history reads it whole again, and the stored state stays until it has', async () => {
+  const pool = pointed(), store = memStore(), W = wallet(pool, { store });
+  await W.sync();
+  assert.equal(await W.backfill(), true);
+  assert.equal((await W.sync()).balance, 107n);
+  const skey = `tacit-evm-pool-v1:8453:${POOL.toLowerCase()}:${keys.address}`, before = store.kv.get(skey), writes = [];
+  const set = store.set; store.set = (k, v) => { if (k === skey) writes.push(v); return set(k, v); };
+  const seen = [], R = makeEvmPoolWallet({ zk, keys, prove: null, store, partial: true, chain: { chainId: 8453, pool: POOL, router: ROUTER, rpc: pool.node(seen), deployBlock: 1, confirmations: 0 } });
+  const s = await R.rescan();
+  assert.equal(s.balance, 107n, 'the notes behind the point are still there');
+  assert.equal(s.behind, null);
+  assert.equal(firstFrom(seen), 1, 'read from the first block');
+  assert.ok(writes.length >= 1 && writes[0] !== before);
+  const back = makeEvmPoolWallet({ zk, keys, prove: null, store, partial: true, chain: { chainId: 8453, pool: POOL, router: ROUTER, rpc: pool.node(), deployBlock: 1, confirmations: 0 } });
+  assert.equal((await back.sync()).balance, 107n, 'and so in storage');
 });
 
 console.log(`${n} checks passed`);

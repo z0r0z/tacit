@@ -63,7 +63,7 @@ const cand = renderFinding(parseDigest(digest([finding(1, { status: 'candidate',
 ok('a community reviewer\'s finding says so and who made it, and is not called verified', cand.content.includes('community reviewer') && cand.content.includes('by 0x1c0a\u20268d28') && !cand.content.includes('verified'));
 ok('a status that is neither verified nor outside is a community one: the least trusted', ['maybe', undefined, '', 'REAL', 7].every((st) => parseDigest(digest([finding(1, { status: st })])).digest.findings[0].status === 'candidate') && parseDigest(digest([finding(1, { status: 'real' })])).digest.findings[0].status === 'real');
 ok('what a reviewer names itself by is one clean line of at most 20 characters, never a link or a ping', parseDigest(digest([finding(1, { by: 'x @everyone https://evil.example y' })])).digest.findings[0].by === 'x @\u200beveryone [link]');
-ok('a message stays under Discord\'s limit, pings nobody, shows no previews, and has three buttons with the finding in each id', m.content.length <= 1900 && m.allowed_mentions.parse.length === 0 && m.flags === 4
+ok('a message stays under Discord\'s limit, pings nobody, shows no previews, and has three buttons with the finding in each id', m.content.length <= 1900 && m.allowed_mentions.parse.length === 0 && m.flags === 4100
   && m.components[0].components.length === 3 && m.components[0].components.every((b) => b.custom_id.endsWith(':n261112-1') && b.custom_id.length < 100));
 
 // ---- the routes

@@ -1,7 +1,7 @@
 // jsonRpc over several nodes, and the wallet's log scan against nodes with different eth_getLogs range limits.
 import assert from 'node:assert/strict';
-import { jsonRpc, makeEvmPoolWallet, evmPoolKeys, recipientOf, logFailure, sealNote, openNote, paymentKey, sealState, openState, mergePlan, feedStart } from '../dapp/evm-pool-wallet.js';
-import { poolAsset } from '../dapp/evm-pool-zk.js';
+import { jsonRpc, makeEvmPoolWallet, evmPoolKeys, recipientOf, logFailure, sealNote, openNote, paymentKey, sealState, openState, mergePlan, feedStart, wrapBoxAddress, depositBoxAddress } from '../dapp/evm-pool-wallet.js';
+import { poolAsset, publicAmount } from '../dapp/evm-pool-zk.js';
 import { makeEvmPoolZk } from '../dapp/evm-pool-zk.js';
 import { receiveKeys, receiveBoxAddress, RECEIVE_FEE_BPS } from '../dapp/evm-pool-gateway.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from 'poseidon-lite';
@@ -173,6 +173,34 @@ await check('a scan through a rate-limited node beside one that refuses every ra
   } finally { clearInterval(alive); }
   const windows = calls.filter(([u, m]) => u === 'base' && m === 'eth_getLogs').length;
   assert.ok(windows < 3 * Math.ceil((TIP + 1) / 2000) + 6, `${windows} base windows for a 10,001-block stream at 2,000 blocks`);
+});
+
+await check('a window quartered on a vague failure widens again; a limit a node names holds', async () => {
+  const run = async (...msgs) => {
+    const sizes = [];
+    let failed = false;
+    const rpc = async (m, p) => {
+      if (m === 'eth_blockNumber') return '0x' + TIP.toString(16);
+      if (m !== 'eth_getLogs') throw new Error(`unexpected ${m}`);
+      const size = Number(BigInt(p[0].toBlock)) - Number(BigInt(p[0].fromBlock)) + 1;
+      if (!failed) { failed = true; throw Object.assign(new Error(msgs[0]), { all: msgs.map((message) => ({ message })) }); }
+      if (size > 1000) throw Object.assign(new Error('too wide'), { all: [{ message: 'eth_getLogs is limited to a 1,000 range' }] });
+      sizes.push(size);
+      return [];
+    };
+    const w = makeEvmPoolWallet({
+      zk, keys: evmPoolKeys(zk, new Uint8Array(32).fill(12)), prove: null,
+      chain: { chainId: 8453, pool: '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', router: '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5', rpc, deployBlock: 0, confirmations: 0, logChunk: 1000 },
+    });
+    await w.sync();
+    return sizes;
+  };
+  const vague = await run('upstream request timed out', 'ranges over 10000 blocks are not supported on free plan');
+  assert.equal(vague[0], 250);
+  assert.equal(Math.max(...vague), 1000, 'back to the full window');
+  assert.ok(vague.length < 20, `${vague.length} windows for a 10,001-block stream`);
+  const named = await run('eth_getLogs is limited to a 400 range');
+  assert.ok(named.every((x) => x <= 400), 'a named limit is kept');
 });
 
 await check('state saved with every leaf and nullifier loads as a tree of unspent notes only', async () => {
@@ -412,20 +440,6 @@ await check('the quote can be priced for a spend that burns more gas, and toV1 h
   assert.ok(urls.includes('/quote?gas=700000'), 'toV1 asked for the quote priced for its own gas');
 });
 
-await check('toV1 counts its hour-long deadline from the chain time it is given', async () => {
-  const POOLA = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', RELAYER = '0x7c9f8aE4e48Cbb2727F95b6477a1cf92bCFc43D0';
-  const calls = [];
-  const rpc = async (m, p) => { if (m === 'eth_call') calls.push(p[0].data); return m === 'eth_blockNumber' ? '0x64' : m === 'eth_getLogs' ? [] : '0x0'; };
-  const w = makeEvmPoolWallet({
-    zk, keys: evmPoolKeys(zk, new Uint8Array(32).fill(5)), prove: null, store: null, keeper: 'https://k.test',
-    fetchImpl: async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ chainId: 1, pool: POOLA, relayer: RELAYER, fee: '5000000000000' }) }),
-    chain: { chainId: 1, pool: POOLA, router: '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5', rpc, deployBlock: 0, confirmations: 0, relayer: RELAYER },
-  });
-  const now = 1_900_000_000;
-  await assert.rejects(() => w.toV1({ amount: 10n ** 12n, commit: '0x' + '11'.repeat(32), via: 'relay', now }), /not enough in the pool/);
-  const box = calls.find((d) => d && d.length === 10 + 64 * 8);                   // wrapBoxOf(the wrap intent, eight words)
-  assert.equal(BigInt('0x' + box.slice(10 + 64 * 6, 10 + 64 * 7)), BigInt(now + 3600), 'the intent\'s deadline is that time plus an hour');
-});
 
 await check('a feed page is kept as soon as it checks, so a feed that fails partway loses only the page it was reading', async () => {
   const POOLA = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
@@ -704,22 +718,23 @@ async function quickly(fn) {
 // the k-th read of the chain's tip from now. s.ready() is the wallet's first sync; s.rescans counts the reads from the
 // deploy block after it.
 const RELAYER = '0xfA2afbaB631C7Eda7CeA6AE1440605C504E322Ec';
-function spender(seed, { sealed = false, extra = [] } = {}) {
+function spender(seed, { sealed = false, extra = [], chainId = 8453 } = {}) {
+  const A = chainId === 8453 ? ASSETF : poolAsset({ chainId: BigInt(chainId), pool: POOLF, token: '0x0000000000000000000000000000000000000000' });
   const keys = evmPoolKeys(zk, new Uint8Array(32).fill(seed)), self = { V: keys.V, A: keys.A, N: keys.N };
   const pool = fakePool();
-  const o = sealNote(zk, { to: self, value: 10n ** 16n, asset: ASSETF });
+  const o = sealNote(zk, { to: self, value: 10n ** 16n, asset: A });
   const { firstIndex } = pool.transact({ out: [o.leaf, 21n], memo: [o.memo, null] });
   // further notes of the wallet's, of the values given
-  for (const [i, v] of extra.entries()) { const e = sealNote(zk, { to: self, value: v, asset: ASSETF }); pool.transact({ out: [e.leaf, 40n + BigInt(i)], memo: [e.memo, null] }); }
-  const nf = zk.nullifier(openNote(zk, keys, { memo: o.memo, leaf: o.leaf, asset: ASSETF }).nk, o.leaf, firstIndex);
+  for (const [i, v] of extra.entries()) { const e = sealNote(zk, { to: self, value: v, asset: A }); pool.transact({ out: [e.leaf, 40n + BigInt(i)], memo: [e.memo, null] }); }
+  const nf = zk.nullifier(openNote(zk, keys, { memo: o.memo, leaf: o.leaf, asset: A }).nk, o.leaf, firstIndex);
   const seen = [], inner = nodeOf(pool, seen);
   let proofs = 0, after = 0, base = 0;
   const fromStart = () => seen.filter((f) => Number(f.fromBlock) === 1).length;
   const s = {
-    pool, nf, asked: [], feed: null, keeperHeaders: () => null,
+    pool, nf, asked: [], calls: [], hosts: {}, inputs: [], feed: null, keeperHeaders: () => null,
     reserve: () => [404, { error: 'this keeper does not queue' }],
     relay: () => [500, { error: 'internal error' }],
-    quote: () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER, fee: '1000000000000' }],
+    quote: () => [200, { chainId, pool: POOLF, relayer: RELAYER, fee: '1000000000000' }],
     spend: () => pool.transact({ nf: [nf, 0n] }),
     spendAfter: (k) => { after = k; },
     get proofs() { return proofs; },
@@ -732,27 +747,78 @@ function spender(seed, { sealed = false, extra = [] } = {}) {
     if (m === 'eth_call' && p[0]?.from && s.callFail) throw new Error('fetch failed');
     if (m === 'eth_call' && p[0]?.from && s.callRevert) throw Object.assign(new Error('execution reverted'), { data: s.callRevert });
     if (m === 'eth_blockNumber' && after && !--after) s.spend();
-    return inner(m, p);
+    const answered = s.answer?.(m, p);
+    return answered !== undefined ? answered : inner(m, p);
   };
   const fetchImpl = async (url, init) => {
-    const path = url.slice('https://k.test'.length).split('?')[0];
-    s.asked.push(path);
-    const [status, body] = path === '/quote' ? s.quote(s.count(path)) : path === '/reserve' ? s.reserve(s.count(path), JSON.parse(init.body))
-      : path === '/relay' ? s.relay(s.count(path), JSON.parse(init.body)) : path === '/cancel' ? [200, { ok: true }]
-        : path === '/events' && s.feed ? [s.feedStatus ?? 200, s.feed(Number(new URL(url).searchParams.get('from')))] : [404, { error: 'not found' }];
+    const u = new URL(url), origin = u.origin, path = u.pathname.replace(/^\/evm-pool\/keeper/, '').replace(/\/$/, '');
+    s.asked.push(path); s.calls.push(origin + path);
+    const h = (name) => s.hosts[origin]?.[name] ?? s[name];      // a relay at another origin may answer in its own way: s.hosts[origin] = { quote, reserve, relay }
+    const [status, body] = await (path === '/quote' ? h('quote')(s.count(path)) : path === '/reserve' ? h('reserve')(s.count(path), JSON.parse(init.body))
+      : path === '/relay' ? h('relay')(s.count(path), JSON.parse(init.body)) : path === '/cancel' ? [200, { ok: true }]
+        : path === '/events' && s.feed ? [s.feedStatus ?? 200, s.feed(Number(new URL(url).searchParams.get('from')))] : [404, { error: 'not found' }]);
     return { ok: status === 200, status, headers: { get: (h) => s.keeperHeaders(h) }, json: async () => body };
   };
   fetchImpl.sealed = sealed;
-  s.make = () => (s.w = makeEvmPoolWallet({
+  s.make = (chainExtra = {}) => (s.w = makeEvmPoolWallet({
     zk, keys, keeper: 'https://k.test', fetchImpl, feed: !!s.feed, store: null,
-    prove: async () => { if (s.gate) await s.gate; proofs++; return { proof: { pi_a: ['1', '2'], pi_b: [['1', '2'], ['3', '4']], pi_c: ['1', '2'] }, publicSignals: Array(11).fill('0') }; },
-    chain: { chainId: 8453, pool: POOLF, router: ROUTERF, rpc, deployBlock: 1, confirmations: 0, relayer: RELAYER },
+    prove: async (input) => { if (s.gate) await s.gate; s.inputs.push(input); proofs++; return { proof: { pi_a: ['1', '2'], pi_b: [['1', '2'], ['3', '4']], pi_c: ['1', '2'] }, publicSignals: Array(11).fill('0') }; },
+    chain: { chainId, pool: POOLF, router: ROUTERF, rpc, deployBlock: 1, confirmations: 0, relayer: RELAYER, ...chainExtra },
   }));
   return s;
 }
 const TO = '0x' + '22'.repeat(20);
 const slotOf = (pool) => [200, { id: 'a'.repeat(24), root: String(pool.root), size: String(pool.size), pending: [], oldRoot: String(pool.root), start: String(pool.size) }];
-const isSpent = (e) => e.said === true && e.message === 'Those funds were already spent. Check Activity.';
+const isSpent = (e) => e.said === true && e.spent === true && e.message === 'Those funds were already spent. Check Activity.';
+
+await check('a move into V1 pays the wrap box computed from its intent (whatever a node answers for a view), with an hour-long deadline from the chain time it is given', async () => {
+  const s = spender(26, { chainId: 1 });
+  let body = null;
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n, b) => { body = b; return [200, { txHash: s.spend().tx }]; };
+  const WRAP_BOX_OF = topic('wrapBoxOf((bytes32,uint256,uint256,address,bytes32,address,uint64,uint256))').slice(0, 10);
+  s.answer = (m, p) => (m === 'eth_call' && String(p[0]?.data).startsWith(WRAP_BOX_OF) ? '0x' + '00'.repeat(12) + '99'.repeat(20) : undefined);
+  s.make();
+  await s.ready();
+  const now = 1_900_000_000;
+  await quickly(() => s.w.toV1({ amount: 10n ** 15n, commit: '0x' + '11'.repeat(32), via: 'relay', now }));
+  assert.ok(body?.wrap, 'the relay was given the wrap intent');
+  assert.equal(body.wrap.deadline, String(now + 3600), 'the intent\'s deadline is that time plus an hour');
+  const intent = { ...body.wrap, amount: BigInt(body.wrap.amount), tip: 0n, deadline: BigInt(body.wrap.deadline), nonce: BigInt(body.wrap.nonce) };
+  assert.equal(body.tx.recipient.toLowerCase(), wrapBoxAddress(intent, ROUTERF), 'the proof pays wrapBoxOf(intent)');
+  assert.notEqual(body.tx.recipient.toLowerCase(), '0x' + '99'.repeat(20));
+});
+
+await check('a deposit box is computed from its intent and must be the box the relay names', async () => {
+  const OTHER = '0x' + '99'.repeat(20);
+  let posted = null, named = null;
+  const rpc = async (m) => (m === 'eth_blockNumber' ? '0x64' : m === 'eth_getLogs' ? [] : m === 'eth_call' ? '0x' + '00'.repeat(12) + OTHER.slice(2) : '0x0');
+  const w = makeEvmPoolWallet({
+    zk, keys: evmPoolKeys(zk, new Uint8Array(32).fill(6)), prove: null, store: null, keeper: 'https://k.test',
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/deposit')) { posted = JSON.parse(init.body); return { ok: true, status: 200, headers: new Map(), json: async () => ({ box: named(posted.intent) }) }; }
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ chainId: 8453, pool: POOLF, relayer: RELAYER, fee: '1' }) };
+    },
+    chain: { chainId: 8453, pool: POOLF, router: ROUTERF, rpc, deployBlock: 0, confirmations: 0, relayer: RELAYER },
+  });
+  const big = (i) => ({ ...i, amount: BigInt(i.amount), outLeaf0: BigInt(i.outLeaf0), outLeaf1: BigInt(i.outLeaf1), deadline: BigInt(i.deadline), nonce: BigInt(i.nonce) });
+  const args = { amount: 10n ** 15n, fee: 10n ** 12n, refund: '0x' + '33'.repeat(20), deadline: 1_900_000_000 };
+  named = (i) => depositBoxAddress(big(i), ROUTERF);
+  const r = await w.depositBox(args);
+  assert.equal(r.box, depositBoxAddress(big(posted.intent), ROUTERF), 'the box is depositBoxOf(intent)');
+  named = () => OTHER;
+  await assert.rejects(() => w.depositBox(args), /did not take this deposit/);
+});
+
+await check('the wrap and deposit boxes computed here are the router’s wrapBoxOf / depositBoxOf (values read from the router on Ethereum)', () => {
+  const R = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5', ZERO = '0x0000000000000000000000000000000000000000', REF = '0x2222222222222222222222222222222222222222';
+  const EMPTY = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
+  assert.equal(wrapBoxAddress({ assetId: '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', amount: 123n * 10n ** 16n, tip: 0n, tipTo: ZERO,
+    commit: '0x' + '11'.repeat(32), refund: REF, deadline: 1790000000n, nonce: 123456789012345678901234567890n }, R), '0xb3e8d8e83680e258ca87eb1b9609b2d6904a2564');
+  const d = { amount: 10n ** 18n, outLeaf0: 12345n, outLeaf1: 0n, memo0Hash: EMPTY, memo1Hash: EMPTY, refund: REF, deadline: 1790000000n, nonce: 77n };
+  assert.equal(depositBoxAddress(d, R), '0x563537209f9952ba8b7b93c5d8d56bb0eb0d9dc5');
+  assert.equal(depositBoxAddress(d, '0x000000fA029Eaf69840C1490Bf9AA6C094794D5a'), '0xb6859e9d2d8dce707e63f37ae11dddf03ce947ff');
+});
 
 await check('a note the relay already queues a spend of: nothing is proved, and once that spend lands the wallet says the funds were spent', async () => {
   const s = spender(21);
@@ -796,6 +862,153 @@ await check('a withdrawal gives the leaves of the notes it spends before it is p
   assert.equal(order[1], 'relay');
   assert.deepEqual(order[2], ['sent', h], 'the hash the relay gave');
   assert.equal(order.length, 3);
+});
+
+const dropped = () => new TypeError('Failed to fetch');
+const blipThenLand = (s, then) => (n) => { if (n === 1) throw dropped(); return then(n); };
+
+await check('a relay request that gets no answer at once (the network changed under it) is sent again with the same proof, and the spend goes through', async () => {
+  const s = spender(31), bodies = [], steps = [];
+  s.reserve = () => slotOf(s.pool);
+  s.relay = blipThenLand(s, (n, b) => [200, { txHash: s.spend().tx }]);
+  const relay = s.relay;
+  s.relay = (n, b) => { bodies.push(JSON.stringify(b)); return relay(n, b); };
+  s.make();
+  await s.ready();
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', onStep: (x) => steps.push(x) }); });
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.equal(s.count('/relay'), 2, 'asked twice');
+  assert.equal(s.proofs, 1, 'proved once');
+  assert.equal(bodies[0], bodies[1], 'the same proof both times');
+  assert.ok(steps.includes('the relay did not answer; trying again'), steps.join(' | '));
+});
+
+await check('a quick gateway error with no word of the relay (502) is sent again too', async () => {
+  const s = spender(32);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => (n === 1 ? [502, {}] : [200, { txHash: s.spend().tx }]);
+  s.make();
+  await s.ready();
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.equal(s.count('/relay'), 2);
+});
+
+await check('a relay that never answers is asked three times, then the wallet says it may still have sent it, with one proof made', async () => {
+  const s = spender(33);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = () => { throw dropped(); };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), (e) => e.said === true && e.maybeSent === true && /did not answer, and it may still have sent your payment/.test(e.message)));
+  assert.equal(s.count('/relay'), 3);
+  assert.equal(s.proofs, 1);
+});
+
+await check('a request that waited a long time for no answer is not sent again', async () => {
+  const s = spender(34);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = async () => { await new Promise((r) => setTimeout(r, 60_000)); throw dropped(); };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), (e) => e.said === true && /did not answer/.test(e.message)));
+  assert.equal(s.count('/relay'), 1, 'asked once');
+});
+
+await check('a repeat that finds the first request did land (its answer was lost) says the funds were spent, and sends nothing twice', async () => {
+  const s = spender(35);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => { if (n === 1) { s.spend(); throw dropped(); } return [400, { error: 'the transaction reverts: AlreadyNullified' }]; };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), isSpent));
+  assert.equal(s.count('/relay'), 2);
+  assert.equal(s.proofs, 1);
+});
+
+await check('a repeat of a request that landed, answered as the relay answers a spend whose root has moved on (409 StaleRoot), reads the pool again and says the funds were spent, with no second proof', async () => {
+  const s = spender(37);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => { if (n === 1) { s.spend(); throw dropped(); } return [409, { error: "StaleRoot: re-prove against the pool's current root", stale: true }]; };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), isSpent));
+  assert.equal(s.count('/relay'), 2);
+  assert.equal(s.proofs, 1, 'no second proof');
+});
+
+await check('a repeat that finds the first request still on its way waits for it', async () => {
+  const s = spender(36);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => { if (n === 1) { s.spendAfter(3); throw dropped(); } return [409, { error: 'this spend is already being relayed', stale: true }]; };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), isSpent));
+  assert.equal(s.count('/relay'), 2);
+  assert.equal(s.proofs, 1);
+});
+
+await check('a repeat that finds the first request on its way, which the wallet never reads as landing, says it may have gone out', async () => {
+  const s = spender(38);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => { if (n === 1) throw dropped(); return [409, { error: 'this spend is already being relayed', stale: true }]; };
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), (e) => e.said === true && e.maybeSent === true && e.spent !== true && /already on its way/.test(e.message)));
+  assert.equal(s.count('/relay'), 2);
+});
+
+// The pool's own answer to isSpent(bytes32[]), from the fake pool's logs: one word per note, 1 once a Transact spent it.
+const IS_SPENT = '0x' + Buffer.from(keccak_256(new TextEncoder().encode('isSpent(bytes32[])'))).toString('hex').slice(0, 8);
+const spentAnswer = (s) => (m, p) => {
+  if (m !== 'eth_call' || !String(p[0]?.data).startsWith(IS_SPENT)) return undefined;
+  const words = String(p[0].data).slice(10).match(/.{64}/g).slice(2).map((h) => BigInt('0x' + h));
+  return '0x' + w64(32) + w64(words.length) + words.map((nf) => w64(s.pool.logs.some((l) => [l.topics[1], l.topics[2]].some((t) => BigInt(t) === nf)) ? 1 : 0)).join('');
+};
+const NEVER_MINED = '0x' + 'ab'.repeat(32);
+
+await check('a relay that gives a hash which is never mined, with the notes unspent on the chain, ends with "it did not go through", frees the notes, and a second try goes', async () => {
+  const s = spender(41);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = (n) => (n === 1 ? [200, { txHash: NEVER_MINED }] : [200, { txHash: s.spend().tx }]);
+  s.answer = spentAnswer(s);
+  s.make();
+  await s.ready();
+  let steps = [];
+  const delays = await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', onStep: (x) => steps.push(x) }),
+    (e) => e.said === true && e.unmined === true && e.hash === NEVER_MINED && e.maybeSent !== true && /did not go through.*never mined.*nothing was spent/.test(e.message)));
+  assert.ok(delays.reduce((a, b) => a + b, 0) >= 150_000, 'after the wait for a receipt');
+  assert.ok(!delays.some((d) => d >= 60_000), 'and without a further minute of waiting for a spend that is not coming');
+  assert.equal(s.count('/relay'), 1);
+  const again = await quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.equal(s.count('/relay'), 2, 'its notes are free: a second try is sent');
+  assert.equal(s.proofs, 2);
+});
+
+await check('the same with the notes spent on the chain (the hash given has no receipt, a transaction replaced it): no such message, the spend is taken as sent', async () => {
+  const s = spender(42);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = () => { s.spend(); return [200, { txHash: NEVER_MINED }]; };   // the spend is in the pool (by another transaction: the hash given has no receipt)
+  s.answer = spentAnswer(s);
+  s.make();
+  await s.ready();
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.equal(h, NEVER_MINED);
+  assert.equal(s.count('/relay'), 1);
+});
+
+await check('a node that does not serve the spent-notes read leaves the wait as it was: the spend is returned as sent, not called a failure', async () => {
+  const s = spender(43);
+  s.reserve = () => slotOf(s.pool);
+  s.relay = () => [200, { txHash: NEVER_MINED }];
+  s.make();
+  await s.ready();
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.equal(h, NEVER_MINED);
 });
 
 await check('a withdrawal the relay refuses gave its notes and no hash; one whose notes are spent already gave neither; a callback that throws changes nothing', async () => {
@@ -1142,6 +1355,289 @@ await check('notes under the dust floor are not kept, whoever pays them; with no
   // a sweep to a receive box is under the same floor
   const c = mk(10n ** 12n); c.pool.sweep(keys, 1, 500n); c.pool.sweep(keys, 2, 5n * 10n ** 12n); c.pool.tip += 5;
   assert.equal((await c.w.sync()).balance, 5n * 10n ** 12n, 'a sweep of 500 wei is not kept, one of 5e12 is');
+});
+
+// ── several relays ──
+// Two relays, k.test (the chain's own keeper, pinned to RELAYER) and k2.test (listed, pinned to RELAYER2), each with a fee to quote.
+const RELAYER2 = '0x' + 'b2'.repeat(20), K1 = 'https://k.test', K2 = 'https://k2.test', K2URL = K2 + '/evm-pool/keeper';   // K1, K2: the origins the stub tells apart
+function twoRelays(seed, { fee1 = '2000000000000', fee2 = '1000000000000', weights = {}, keepers = null } = {}) {
+  const s = spender(seed);
+  s.bodies = { [K1]: [], [K2]: [] };
+  s.quote = () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER, fee: fee1 }];
+  s.relay = (n, body) => { s.bodies[K1].push(body); return [200, { txHash: s.spend().tx }]; };
+  s.hosts[K2] = {
+    quote: () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER2, fee: fee2 }],
+    relay: (n, body) => { s.bodies[K2].push(body); return [200, { txHash: s.spend().tx }]; },
+  };
+  s.make({ keepers: keepers ?? [{ url: K2URL, relayer: RELAYER2, weight: weights[K2] }] });
+  return s;
+}
+const sentTo = (s) => s.calls.filter((c) => c.endsWith('/relay'));
+const withRandom = async (v, fn) => { const r = Math.random; Math.random = () => v; try { return await fn(); } finally { Math.random = r; } };
+const lc = (x) => String(x).toLowerCase();
+
+await check('a displayed spend quote uses the withdrawal selector, while the service quote stays with the built-in relay', async () => {
+  const s = twoRelays(82);
+  await s.ready();
+  const q = await s.w.spendQuote();
+  assert.equal(q.fee, '1000000000000');
+  assert.equal(q.relay.url, K2URL);
+  assert.equal(q.relay.relayer, RELAYER2);
+  assert.equal((await s.w.quote()).fee, '2000000000000', 'receive and deposit metadata still comes from the built-in relay');
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual(sentTo(s), [K2 + '/relay']);
+  assert.equal(lc(s.bodies[K2][0].tx.relayer), lc(RELAYER2));
+});
+
+await check('a displayed spend quote and its withdrawal both fall back to a community relay when the built-in cannot quote', async () => {
+  const s = twoRelays(83);
+  s.quote = () => [503, { error: 'the built-in relay is down' }];
+  await s.ready();
+  const q = await s.w.spendQuote();
+  assert.equal(q.fee, '1000000000000');
+  assert.equal(q.relay.url, K2URL);
+  await assert.rejects(() => s.w.quote(), /the built-in relay is down/);
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual(sentTo(s), [K2 + '/relay']);
+  assert.equal(lc(s.bodies[K2][0].tx.relayer), lc(RELAYER2));
+  assert.equal(String(s.bodies[K2][0].tx.fee), q.fee);
+});
+
+await check('a spend given the quote spendQuote drew goes through the relay that gave it, at its fee, where a fresh draw would take the other', async () => {
+  const fees = { fee1: '1200000000000', fee2: '1000000000000' };      // within a quarter of each other: both are drawn from
+  const s = twoRelays(84, fees);
+  await s.ready();
+  const q = await withRandom(0.999, () => s.w.spendQuote());
+  assert.equal(q.relay.url, K1, 'this draw took the dearer relay');
+  assert.equal(q.fee, fees.fee1);
+  const asked = s.count('/quote');
+  let h;
+  await withRandom(0.0, () => quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', quote: q }); }));
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual(sentTo(s), [K1 + '/relay'], 'sent through the relay whose fee was reckoned with, not the one this draw would take');
+  assert.equal(String(s.bodies[K1][0].tx.fee), q.fee, 'at that fee');
+  assert.equal(s.count('/quote'), asked, 'and no relay was asked again');
+
+  // a copy has lost its relay, and a quote over the most the caller allows is not taken: each spend is priced afresh
+  const c = twoRelays(85, fees);
+  await c.ready();
+  const cq = await withRandom(0.999, () => c.w.spendQuote());
+  await withRandom(0.0, () => quickly(async () => { await c.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', quote: { ...cq } }); }));
+  assert.deepEqual(sentTo(c), [K2 + '/relay'], 'the copy was priced again, and that draw took the cheaper');
+  const d = twoRelays(86, fees);
+  await d.ready();
+  const dq = await withRandom(0.999, () => d.w.spendQuote());
+  await assert.rejects(() => d.w.send({ to: d.w.address, amount: 10n ** 15n, via: 'relay', maxFee: BigInt(fees.fee2), quote: dq }), (e) => e.feeMoved === BigInt(fees.fee1));
+  assert.deepEqual(sentTo(d), [], 'nothing was sent above the fee the caller allows');
+});
+
+await check('two relays: the spend goes through the cheaper one, and the proof names that relay\'s address and fee', async () => {
+  const s = twoRelays(61);
+  await s.ready();
+  let h;
+  await quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual(sentTo(s), [K2 + '/relay'], 'sent through k2 alone');
+  assert.equal(lc(s.bodies[K2][0].tx.relayer), lc(RELAYER2));
+  assert.equal(String(s.bodies[K2][0].tx.fee), '1000000000000');
+  assert.ok(s.calls.includes(K1 + '/quote') && s.calls.includes(K2 + '/quote'), 'both were asked for a quote');
+});
+
+await check('two relays: one that cannot be reached for its quote is left out, and the spend goes through the other', async () => {
+  const s = twoRelays(62);
+  s.hosts[K2].quote = () => { throw new Error('fetch failed'); };
+  await s.ready();
+  await quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.deepEqual(sentTo(s), [K1 + '/relay']);
+  assert.equal(lc(s.bodies[K1][0].tx.relayer), lc(RELAYER));
+  assert.equal(String(s.bodies[K1][0].tx.fee), '2000000000000');
+});
+
+await check('two relays: one that never answers its quote holds the spend for the grace, not for its timeout, and the spend goes through the one that did', async () => {
+  const s = twoRelays(81);
+  s.hosts[K2].quote = () => new Promise(() => {});      // a relay that takes the request and never answers (the cheaper one)
+  await s.ready();
+  const t0 = Date.now();
+  let h;
+  await Promise.race([
+    (async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); })(),
+    new Promise((_, no) => setTimeout(() => no(new Error('the spend waited on the relay that never answers')), 20000)),
+  ]);
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.ok(Date.now() - t0 < 10000, `took ${Date.now() - t0} ms`);
+  assert.deepEqual(sentTo(s), [K1 + '/relay']);
+  assert.equal(lc(s.bodies[K1][0].tx.relayer), lc(RELAYER));
+});
+
+await check('two relays: a quote that names an address other than the one the relay is pinned to is refused, not signed for', async () => {
+  const s = twoRelays(63);
+  s.hosts[K2].quote = () => [200, { chainId: 8453, pool: POOLF, relayer: '0x' + '99'.repeat(20), fee: '1000' }];     // cheap, but not the pinned address
+  await s.ready();
+  await quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+  assert.deepEqual(sentTo(s), [K1 + '/relay'], 'the cheap one with the wrong address was not used');
+});
+
+await check('two relays: a quote for another chain or pool is refused the same way', async () => {
+  for (const bad of [{ chainId: 1 }, { pool: '0x' + '77'.repeat(20) }]) {
+    const s = twoRelays(64);
+    s.hosts[K2].quote = () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER2, fee: '1000', ...bad }];
+    await s.ready();
+    await quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); });
+    assert.deepEqual(sentTo(s), [K1 + '/relay'], JSON.stringify(bad));
+  }
+});
+
+await check('two entries at one URL: only the one whose address the server names is used, so an entry made for the real relay\'s URL cannot take its place', async () => {
+  const SQUATTER = '0x' + '99'.repeat(20);
+  // the squatter's entry comes first and weighs fifty to one; the server at the URL names RELAYER2, which only the second entry is pinned to
+  const s = twoRelays(80, { keepers: [{ url: K2URL, relayer: SQUATTER, weight: 50 }, { url: K2URL, relayer: RELAYER2 }] });
+  await s.ready();
+  await withRandom(0.0, () => quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); }));
+  assert.deepEqual(sentTo(s), [K2 + '/relay'], 'through the relay that is cheaper, by the entry that matches it');
+  assert.equal(lc(s.bodies[K2][0].tx.relayer), lc(RELAYER2));
+  assert.equal(s.calls.filter((c) => c === K2 + '/quote').length, 2, 'both entries were quoted: neither was dropped for sharing a URL');
+});
+
+await check('two relays: with none answering, the first relay\'s own error is what is said, and nothing is proved', async () => {
+  const s = twoRelays(65);
+  s.quote = () => [503, { error: 'the relay is down' }];
+  s.hosts[K2].quote = () => { throw new Error('fetch failed'); };
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), /the relay is down/));
+  assert.equal(s.proofs, 0); assert.deepEqual(sentTo(s), []);
+});
+
+await check('two relays: the fee shown is a ceiling: only a relay at or under it is used, and when every quote is over it the spend says what the fee is now', async () => {
+  const s = twoRelays(66);
+  await s.ready();
+  await quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', maxFee: 1_500_000_000_000n }); });
+  assert.deepEqual(sentTo(s), [K2 + '/relay'], 'k2 is under 1.5e12');
+  const t = twoRelays(67);
+  await t.ready();
+  await quickly(() => assert.rejects(t.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', maxFee: 500_000_000_000n }), (e) => e.feeMoved === 1_000_000_000_000n));
+  assert.equal(t.proofs, 0); assert.deepEqual(sentTo(t), []);
+});
+
+await check('two relays priced alike: the draw decides, by weight', async () => {
+  for (const [r, want] of [[0.1, K1], [0.9, K2]]) {
+    const s = twoRelays(68, { fee1: '1000000000000', fee2: '1000000000000' });
+    await s.ready();
+    await withRandom(r, () => quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); }));
+    assert.deepEqual(sentTo(s), [want + '/relay'], `a draw of ${r}`);
+  }
+  const heavy = twoRelays(69, { fee1: '1000000000000', fee2: '1000000000000', weights: { [K2]: 9 } });
+  await heavy.ready();
+  await withRandom(0.5, () => quickly(async () => { await heavy.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); }));
+  assert.deepEqual(sentTo(heavy), [K2 + '/relay'], 'k2 weighs nine to one, so a draw of one half falls in it');
+});
+
+// A relay that takes the spend for a fee a little over the other's, drawn first.
+const nearTwo = (seed) => twoRelays(seed, { fee1: '1000000000000', fee2: '1200000000000' });
+const refuse = (s, status, body) => { s.hosts[K2].relay = (n, b) => { s.bodies[K2].push(b); return [status, body]; }; };
+
+await check('a relay that is full: the spend is built again for the other relay, with that relay\'s address and fee, and goes through', async () => {
+  const s = nearTwo(71);
+  refuse(s, 503, { error: 'the keeper is at capacity; try again later' });
+  await s.ready();
+  const steps = [];
+  let h;
+  // k2 (the dearer one) is drawn first: both are within the margin, and the draw falls on it
+  await withRandom(0.99, () => quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', onStep: (m) => steps.push(m) }); }));
+  assert.match(h, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual(sentTo(s), [K2 + '/relay', K1 + '/relay'], 'refused at k2, then sent through k');
+  assert.equal(lc(s.bodies[K2][0].tx.relayer), lc(RELAYER2)); assert.equal(String(s.bodies[K2][0].tx.fee), '1200000000000');
+  assert.equal(lc(s.bodies[K1][0].tx.relayer), lc(RELAYER), 'the second proof names the second relay');
+  assert.equal(String(s.bodies[K1][0].tx.fee), '1000000000000', 'and its fee');
+  assert.equal(s.proofs, 2, 'one proof for each relay');
+  assert.ok(steps.includes('trying another relay'), steps.join(' | '));
+  // the spend was built again for the second fee, not carried over: what the circuit is given balances for each relay's own fee
+  assert.equal(s.inputs.length, 2);
+  assert.equal(BigInt(s.inputs[0].publicAmount), publicAmount(-(10n ** 15n), 1_200_000_000_000n), 'the first proof: the amount out, less the first fee');
+  assert.equal(BigInt(s.inputs[1].publicAmount), publicAmount(-(10n ** 15n), 1_000_000_000_000n), 'the second: the same amount, less the second fee');
+  assert.notEqual(String(s.inputs[0].extDataHash), String(s.inputs[1].extDataHash), 'and it commits to the second relay and its fee');
+});
+
+await check('a relay rate limiting this connection, or one whose fee went up, hands the spend on in the same way', async () => {
+  for (const [status, body] of [[429, { error: 'rate limited' }], [400, { error: 'fee too low: it costs more', needFee: '3000000000000' }]]) {
+    const s = nearTwo(72);
+    refuse(s, status, body);
+    await s.ready();
+    let h;
+    await withRandom(0.99, () => quickly(async () => { h = await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); }));
+    assert.match(h, /^0x[0-9a-f]{64}$/, String(status));
+    assert.equal(sentTo(s).at(-1), K1 + '/relay', String(status));
+    assert.equal(lc(s.bodies[K1][0].tx.relayer), lc(RELAYER), String(status));
+  }
+});
+
+await check('a relay that refuses with no other relay at or under the fee shown: the spend ends as it did with one relay, and nothing goes elsewhere', async () => {
+  const s = nearTwo(73);
+  refuse(s, 503, { error: 'the keeper is at capacity; try again later' });
+  await s.ready();
+  // the fee shown covers k2 (1.2e12) but not k (1.0e12 is under it too): make k the dearer, so that it is over the ceiling
+  s.quote = () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER, fee: '1250000000000' }];
+  await withRandom(0.0, () => quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', maxFee: 1_200_000_000_000n }), /at capacity/)));
+  assert.deepEqual(sentTo(s), [K2 + '/relay'], 'k was never asked to send: its fee is over the one shown');
+});
+
+await check('a relay whose fee went up, with the other relay over the fee shown: the spend says what the fee is now, as it did with one relay', async () => {
+  const s = twoRelays(74, { fee1: '1300000000000', fee2: '1000000000000' });     // k is over the 1.1e12 shown, k2 is under it
+  s.hosts[K2].relay = (n, b) => { s.bodies[K2].push(b); return [400, { error: 'fee too low', needFee: '9000000000000' }]; };
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay', maxFee: 1_100_000_000_000n }), (e) => e.feeMoved === 9_000_000_000_000n));
+  assert.deepEqual(sentTo(s), [K2 + '/relay'], 'k was not asked to send: its fee is over the one shown');
+});
+
+await check('an answer that does not say whether the relay sent it is not handed to another relay: the spend ends saying it may have gone', async () => {
+  const s = nearTwo(75);
+  refuse(s, 502, {});                         // a gateway with no word from the relay behind it
+  await s.ready();
+  await withRandom(0.99, () => quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), (e) => e.maybeSent === true)));
+  assert.ok(sentTo(s).every((c) => c === K2 + '/relay'), 'only the relay that may have sent it was asked: ' + sentTo(s).join(' '));
+});
+
+await check('a spend through a relay keeps its queue slot, proof and send at that relay: the reservation is asked of it and given up at it', async () => {
+  const s = nearTwo(76);
+  s.hosts[K2].reserve = () => slotOf(s.pool);
+  refuse(s, 503, { error: 'the keeper is at capacity; try again later' });
+  await s.ready();
+  await withRandom(0.99, () => quickly(async () => { await s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }); }));
+  const at = (path) => s.calls.filter((c) => c.endsWith(path));
+  assert.deepEqual(at('/reserve'), [K2 + '/reserve', K1 + '/reserve'], 'a slot asked of each relay, in turn, not of one for the other');
+  assert.deepEqual(at('/cancel'), [K2 + '/cancel'], 'the refused relay\'s slot was given up at that relay');
+  assert.equal(s.bodies[K2][0].reservation, 'a'.repeat(24), 'the send to k2 names k2\'s slot');
+});
+
+await check('with a single relay nothing changes: no quote is asked of any other, and a refusal is final as it was', async () => {
+  const s = spender(77);
+  s.quote = () => [200, { chainId: 8453, pool: POOLF, relayer: RELAYER, fee: '1000000000000' }];
+  s.relay = () => [503, { error: 'the keeper is at capacity; try again later' }];
+  s.make();
+  await s.ready();
+  await quickly(() => assert.rejects(s.w.withdraw({ to: TO, amount: 10n ** 15n, via: 'relay' }), /at capacity/));
+  assert.ok(s.calls.every((c) => c.startsWith(K1)), 'only the one relay was ever asked');
+  assert.equal(s.proofs, 1);
+});
+
+await check('history is read from another relay when the first has none to give, and a spend still goes through the relay it was priced at', async () => {
+  const keys = evmPoolKeys(zk, new Uint8Array(32).fill(78));
+  const pool = fakePool();
+  pool.sweep(keys, 1, 4000n); pool.tip += 5;
+  const good = feedOf(pool), asked = [];
+  const fetchImpl = async (url, init) => {
+    asked.push(new URL(url).origin);
+    return url.startsWith(K1) ? { ok: false, status: 500, headers: new Map(), json: async () => ({ error: 'down' }) } : good(url, init);
+  };
+  const seen = [];
+  const w = makeEvmPoolWallet({ zk, keys, prove: null, store: null, keeper: K1, fetchImpl, chain: { chainId: 8453, pool: POOLF, router: ROUTERF, rpc: nodeOf(pool, seen), deployBlock: 1, confirmations: 0, relayer: RELAYER, keepers: [{ url: K2URL, relayer: RELAYER2 }] } });
+  const s = await w.sync();
+  assert.equal(s.balance, 4000n, 'the note was found');
+  assert.equal(seen.length, 0, 'from the feed of the second relay, with no chain logs read');
+  assert.equal(asked[0], K1, 'the first relay was asked first'); assert.ok(asked.includes(K2));
 });
 
 console.log(`\n${n} checks passed`);

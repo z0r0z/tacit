@@ -523,7 +523,7 @@ test('recipient field: names resolve and pin the key; a bare account address is 
 });
 
 // ── mainnet eth_call helper ──
-test('makeMainnetCall: falls through failing endpoints, treats a revert as final', async () => {
+test('makeMainnetCall: falls through failing endpoints, and a revert is final once two endpoints give it', async () => {
   const seen = [];
   const mk = (handler) => async (url, init) => { seen.push({ url, body: JSON.parse(init.body) }); return handler(url); };
   const ok = (result) => ({ ok: true, json: async () => ({ result }) });
@@ -537,11 +537,31 @@ test('makeMainnetCall: falls through failing endpoints, treats a revert as final
 
   seen.length = 0;
   const reverting = makeMainnetCall({ rpcs: ['https://a', 'https://b'], fetchImpl: mk(() => ({ ok: true, json: async () => ({ error: { code: 3, message: 'execution reverted', data: '0xdeadbeef' } }) })) });
-  // Every endpoint is asked at once; the first revert settles the call as a revert, never as an answer.
+  // Two that revert the same way settle the call as a revert, never as an answer.
   await assert.rejects(reverting({ to: WNS, data: '0x' }), (e) => e instanceof CallRevert && e.data === '0xdeadbeef');
 
   const down = makeMainnetCall({ rpcs: ['https://a', 'https://b'], fetchImpl: mk(() => { throw new Error('boom'); }) });
   await assert.rejects(down({ to: WNS, data: '0x' }), (e) => e instanceof NameError && e.code === 'rpc');
+});
+
+// A revert needs the same agreement as an answer: one endpoint cannot make a registered name look unpublished.
+test('makeMainnetCall: a lone revert is not believed against endpoints that agree, and a revert with nothing agreeing is a disagreement, not a revert', async () => {
+  const REAL = '0x' + '11'.repeat(32);
+  const revertBody = { ok: true, json: async () => ({ error: { code: 3, message: 'execution reverted', data: '0xdeadbeef' } }) };
+  const ok = (result) => ({ ok: true, json: async () => ({ result }) });
+  const mk = (handler) => async (url) => handler(url);
+  // the reverting endpoint answers first; the two honest ones then agree
+  const lone = makeMainnetCall({ rpcs: ['https://hostile', 'https://b', 'https://c'], fetchImpl: mk((u) => (u === 'https://hostile' ? revertBody : new Promise((r) => setTimeout(() => r(ok(REAL)), 20)))) });
+  assert.strictEqual(await lone({ to: WNS, data: '0x' }), REAL, 'two endpoints that agree beat one that reverts');
+  // one reverts and one answers, nothing else: no agreement, so a refusal the user can act on and not "no record"
+  const split = makeMainnetCall({ rpcs: ['https://a', 'https://b'], fetchImpl: mk((u) => (u === 'https://a' ? revertBody : ok(REAL))) });
+  await assert.rejects(split({ to: WNS, data: '0x' }), (e) => e instanceof NameError && e.code === 'rpc-disagreement');
+  // one endpoint reverts and the others are down: not two that agree either
+  const aloneRevert = makeMainnetCall({ rpcs: ['https://a', 'https://b'], fetchImpl: mk((u) => (u === 'https://a' ? revertBody : { ok: false, status: 503 })) });
+  await assert.rejects(aloneRevert({ to: WNS, data: '0x' }), (e) => e instanceof NameError && e.code === 'rpc');
+  // two reverting differently are not agreement; the same revert twice is a revert
+  const different = makeMainnetCall({ rpcs: ['https://a', 'https://b'], fetchImpl: mk((u) => ({ ok: true, json: async () => ({ error: { code: 3, message: 'execution reverted', data: u === 'https://a' ? '0xaa' : '0xbb' } }) })) });
+  await assert.rejects(different({ to: WNS, data: '0x' }), (e) => e instanceof NameError && e.code === 'rpc-disagreement');
 });
 
 // What a name resolves to decides where a private send goes, so one endpoint's word is never enough.
@@ -553,7 +573,7 @@ test('makeMainnetCall: an answer needs two endpoints that agree, and a disagreem
 
   const agreeing = makeMainnetCall({ rpcs: ['https://a', 'https://b', 'https://c'], fetchImpl: mk(() => ok(REAL)) });
   assert.strictEqual(await agreeing({ to: WNS, data: '0x' }), REAL);
-  assert.strictEqual(seen.length, 3, 'every endpoint is asked at once; the first two that match settle it');
+  assert.strictEqual(seen.length, 2, 'two endpoints are asked first; when they match, no other is');
 
   // A single lying endpoint ahead of the honest ones neither wins nor poisons the answer.
   seen.length = 0;
@@ -577,4 +597,28 @@ test('a transport failure is surfaced, never read as "no record"', async () => {
   const n = makeConfidentialNames({ call: async () => { throw new NameError('rpc', 'down'); }, secp, keccak256: keccak_256 });
   await rejects(n.resolveName('alice.wei'), 'rpc');
   await rejects(n.primaryName(OWNER), 'rpc');
+});
+
+// A link can carry a megabyte of name: one is refused for its length before anything is hashed or asked of the chain, a label at a time (an ENS lookup hashes every ancestor of the
+// name and asks the registry for each, in turn).
+test('a name longer than a DNS name is refused at once, with no chain call and no hashing of its labels', async () => {
+  let calls = 0;
+  const n = makeConfidentialNames({ call: async () => { calls++; return '0x'; }, secp, keccak256: keccak_256 });
+  const t = Date.now();
+  for (const long of ['a.'.repeat(200_000) + 'eth', 'a.'.repeat(200_000) + 'wei', 'x'.repeat(1_000_000) + '.gwei', 'a.'.repeat(130) + 'eth']) {
+    await rejects(n.resolveAddress(long), 'bad-name');
+    await rejects(n.resolveName(long), 'bad-name');
+    assert.throws(() => n.namehash(long), (e) => e instanceof NameError && e.code === 'bad-name');
+  }
+  assert.strictEqual(calls, 0, 'nothing was asked of the chain');
+  assert.ok(Date.now() - t < 1000, `and it took no time (${Date.now() - t} ms)`);
+});
+
+test('a name of up to 255 characters is still read: the limit is the longest a name can be', async () => {
+  const n = makeConfidentialNames({ call: async () => '0x', secp, keccak256: keccak_256 });
+  const name = ('a'.repeat(30) + '.').repeat(8) + 'eth';       // 8 labels of 30 and 'eth': 251 characters
+  assert.ok(name.length > 240 && name.length <= 255);
+  assert.strictEqual(n.normalizeName(name), name);
+  assert.match(n.namehash(name), /^0x[0-9a-f]{64}$/);
+  assert.throws(() => n.normalizeName(name + 'bbbbb'), (e) => e.code === 'bad-name', 'a character past 255 is not');
 });

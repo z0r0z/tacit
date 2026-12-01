@@ -1,3 +1,4 @@
+import '/relay-route.js?cb=6a45a703';
 // The tip splitter page: what an EthSplitter holds, who it pays and in what proportion, a button that sends the balance on, a form the owner
 // uses to change the list, and a form that deploys a new one. Reads go to Ethereum's public nodes, one after another; sends go through the
 // injected wallet. Nothing is kept except the address of the splitter being looked at (and the arguments of the one deployed here, for
@@ -72,14 +73,23 @@ async function rpc(method, params, hosts = RPCS) {
   }
   throw last || new Error('no node answered');
 }
-async function waitReceipt(hash, ms = 20 * 60e3) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
-    if (r) { if (r.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`); return r; }
-    if (Date.now() > end) throw new Error('Not confirmed after 20 minutes. It can still land: check the transaction on Etherscan.');
-    await new Promise((res) => setTimeout(res, 4000));
+// The wait follows a speed-up or cancel in the wallet (activity.js waitMined, loaded when first wanted: a speed-up sends another transaction at the same nonce and the
+// first hash never confirms); where that cannot load, it is the plain wait it was.
+async function waitMined(hash, ms) {
+  const A = await import('../activity.js').catch(() => null);
+  if (A?.waitMined) return A.waitMined({ read: rpc, hash, timeoutMs: ms, every: 4000 });
+  for (const end = Date.now() + ms; Date.now() <= end; await new Promise((res) => setTimeout(res, 4000))) {
+    const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (rc) return { rc };
   }
+  return { timeout: true };
+}
+async function waitReceipt(hash, ms = 20 * 60e3) {
+  const w = await waitMined(hash, ms);
+  if (w.replaced) throw new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined.');
+  if (!w.rc) throw new Error('Not confirmed after 20 minutes. It can still land: check the transaction on Etherscan.');
+  if (w.rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
+  return w.rc;
 }
 
 // ── wallet ──
@@ -88,6 +98,7 @@ async function ensureChain() {
   const id = await provider().request({ method: 'eth_chainId' });
   if (parseInt(id, 16) === 1) return;
   await provider().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] });
+  if (parseInt(await provider().request({ method: 'eth_chainId' }), 16) !== 1) throw new Error('Switch your wallet to Ethereum, then try again.');
 }
 async function connect() {
   if (!provider()) throw new Error('No wallet found in this browser. The Safe batch below works without one.');
@@ -100,7 +111,8 @@ async function connect() {
 async function sendTx(tx) {
   if (!S.account) await connect();
   await ensureChain();
-  return provider().request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx }] });
+  const A = await import('../activity.js').catch(() => null), ask = () => provider().request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx, chainId: '0x1' }] });
+  return A?.sendGuess ? A.sendGuess({ read: rpc, request: ask, from: S.account, to: tx.to, value: tx.value ? BigInt(tx.value) : 0n, data: tx.data || '0x' }) : ask();   // (with the guess a wallet on a private mempool needs)
 }
 const walletWords = (e) => (e?.code === 4001 || /user (rejected|denied)/i.test(e?.message || '') ? declinedWords(e) : String(e?.message || e).slice(0, 240));
 
@@ -141,7 +153,7 @@ async function loadExtras() {
   if (!S.addr || !S.shares) return;
   const at = S.addr;
   const [quote, logs] = await Promise.all([
-    fetch(`${API}/confidential/quote?asset=cETH`, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then((r) => r.json()).then((j) => j.tipSplitter || j.recommendedTipRecipient || null).catch(() => null),
+    (globalThis.__tacitRelayFetch || fetch)(`${API}/confidential/quote?asset=cETH`, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then((r) => r.json()).then((j) => j.tipSplitter || j.recommendedTipRecipient || null).catch(() => null),
     // the last two weeks (100,000 blocks) as the two spans of 50,000 the widest public node serves, through the nodes that serve logs
     Promise.all([[S.block - 99999, S.block - 50000], [S.block - 49999, S.block]].filter(([, t]) => t >= 0).map(([f, t]) => rpc('eth_getLogs', [{ address: at, topics: [TOPIC.distributed], fromBlock: '0x' + Math.max(0, f).toString(16), toBlock: '0x' + t.toString(16) }], ETH_LOG_NODES)))
       .then((parts) => parts.flat()).catch(() => null),
@@ -371,7 +383,7 @@ function paintDeploy() {
     const rc = await waitReceipt(tx);
     if (!isAddress(rc.contractAddress)) throw new Error('The transaction did not create a contract.');
     S.addr = rc.contractAddress; S.dirty = false; S.rows = null; D.ownerOk = false;
-    store.set({ addr: S.addr, deployed: { addr: S.addr, args: encDeployArgs(D.owner, to, weight), tx } });   // its own key: opening another splitter leaves it be
+    store.set({ addr: S.addr, deployed: { addr: S.addr, args: encDeployArgs(D.owner, to, weight), tx: rc.transactionHash || tx } });   // its own key: opening another splitter leaves it be
     location.hash = S.addr;
     say_(h('span', { class: 'ok' }, 'Deployed at ', scan(`address/${S.addr}`, S.addr), '.'));
     await load();
@@ -432,7 +444,7 @@ if (provider()?.on) {
   let missed = false;
   loadRelay(); setInterval(() => { if (document.hidden) missed = true; else loadRelay(); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && missed) { missed = false; loadRelay(); } });
-  rpc('eth_gasPrice', []).then((g) => { S.gas = BigInt(g); paintDeploy(); }).catch(() => {});
+  rpc('eth_gasPrice', []).then((g) => { S.gas = BigInt(g); if (!typing($('#p-deploy'))) paintDeploy(); }).catch(() => {});   // not under someone typing: the fee shows on the next redraw
   paintChip();
   if (provider()) provider().request({ method: 'eth_accounts' }).then((a) => { if (a[0]) { S.account = lc(a[0]); paint(); } }).catch(() => {});
   const fromHash = location.hash.replace(/^#/, '');

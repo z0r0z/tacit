@@ -32,6 +32,30 @@ test('Bitcoin -> Ethereum: the LP ends with the Bitcoin note and the user with t
   assert.deepEqual(w.evm.submitted.map((j) => j.type), ['adaptorlock', 'adaptorclaim']);
 });
 
+test('a Bitcoin lock whose refund leaves too little margin only for the moment is waited for, not ended: the Ethereum lock follows once it has room', async () => {
+  // the margin is measured from now and from the blocks the refund is still away, so it grows as time passes: a lock of 70 blocks is short of the two hours the deadline needs at the first
+  // look and has them half an hour on. A swap ended by that first look (the page's reverse swap was, 11-23: short by under six minutes, and nothing could be done but start again) is a swap lost for nothing.
+  const w = world({ lp: { minCsv: 60 }, user: { csvBlocks: 70 } });
+  await w.start();
+  const first = [];
+  await w.run(async () => { const r = await w.lp(); if (r && !first.length) first.push(r.phase); return (await w.user())?.phase === 'done' && r?.phase === 'done'; }, 3000);
+  const lp = await w.lp(), user = await w.user();
+  assert.equal(lp.phase, 'done', 'the LP locked once the margin was there and the swap ran to its end (it was: ' + lp.phase + (lp.why ? ' - ' + lp.why : '') + ')');
+  assert.equal(user.phase, 'done');
+  assert.equal(w.evm.locks.leaves.length, 1, 'one lock for one swap');
+});
+
+test('a Bitcoin lock whose refund is near for good is never answered: it is waited on while the deadline leaves time, and the swap ends with no Ethereum lock made', async () => {
+  const w = world({ lp: { minCsv: 10 }, user: { csvBlocks: 12 } });
+  await w.start();
+  await w.run(async () => ['aborted', 'refund-wait', 'done'].includes((await w.lp())?.phase), 3000);
+  const lp = await w.lp();
+  assert.equal(lp.phase, 'aborted', 'a lock that can be refunded within the window is never answered, however long it waits');
+  // it ends by the deadline leaving too little time, or by the locker's own refund spending the lock while it waited (a 12-block lock opens its refund in about two hours)
+  assert.match(lp.why, /refunded too soon|too little time|spent before it could be answered/);
+  assert.equal(w.evm.locks.leaves.length, 0, 'no Ethereum lock was made');
+});
+
 test('the LP is unreachable: the user takes its Bitcoin note back once the timelock runs', async () => {
   const w = world();
   w.lpUp = false; w.lpOnline = false;
@@ -363,6 +387,60 @@ test('a take whose commit never spreads (its funding coin was spent elsewhere) i
   await w.run(async () => (await w.user())?.phase === 'done' && (await w.lp())?.phase === 'done');
   assert.equal((await w.lp()).phase, 'done');
   void rec;
+});
+
+test('a take whose commit cannot be read (every explorer limits the LP) is not built again: a read that failed is not a transaction that is not there', async () => {
+  const w = world();
+  let failing = true, attempts = 0;
+  const real = w.lBtc.broadcast, realFetch = w.lBtc.fetchTx;
+  w.lBtc.broadcast = async (...a) => { if (failing) { attempts++; throw new Error('broadcast refused: every explorer is rate limited'); } return real(...a); };
+  w.lBtc.fetchTx = async (id) => { if (failing && attempts >= 1) throw new Error('/tx -> 429 slow down'); return realFetch(id); };   // (from the first refused broadcast on)
+  await w.start();
+  await w.run(async () => attempts >= 2);
+  w.clock.advance(1200);                                   // well past the ten minutes a pair has to spread
+  const before = attempts;
+  await w.run(async () => attempts >= before + 3);
+  assert.equal(((await w.lp()).takeRebuilds || 0), 0, 'not built again on a read that failed');
+  failing = false;
+  await w.run(async () => (await w.user())?.phase === 'done' && (await w.lp())?.phase === 'done');
+  assert.equal((await w.lp()).phase, 'done');
+});
+
+// The simulated chain sends a pair again with no complaint; a node does not. Once a take has confirmed, its commit's output is spent by its reveal, and a node refuses the commit
+// as having no inputs (bad-txns-inputs-missingorspent). A live provider's swaps all sat in `taking` for hours for this: the take had landed, the step sent it again every tick,
+// threw at the refusal, and never reached the check that ends the swap (two ended only when a block came between the send and the check).
+const refusesConfirmed = (w) => {
+  const real = w.lBtc.broadcast, log = { sentUnconfirmed: 0, afterConfirm: 0 };
+  w.lBtc.broadcast = async (pair, ...rest) => {
+    if ((await w.lBtc.status(pair.txid)).confirmations) { log.afterConfirm++; throw new Error('broadcast refused: sendrawtransaction RPC error: {"code":-25,"message":"bad-txns-inputs-missingorspent"}'); }
+    log.sentUnconfirmed++;
+    return real(pair, ...rest);
+  };
+  return log;
+};
+
+test('a take that has confirmed is not sent again, and the swap ends: a node refuses it as missing its inputs, which is no failure, while one not yet confirmed is still sent each step', async () => {
+  const w = world();
+  const sends = refusesConfirmed(w);
+  await w.start();
+  await w.run(async () => (await w.user())?.phase === 'done' && (await w.lp())?.phase === 'done');
+  const lp = await w.lp();
+  assert.equal(lp.phase, 'done'); assert.ok(lp.take && !lp.lastError, 'the LP took the Bitcoin and ended without an error standing');
+  assert.ok(await w.noteOf(lp.take.txid, 0), 'its Bitcoin note is valid');
+  assert.ok(sends.sentUnconfirmed >= 2, `the take was sent again while it waited for a block (${sends.sentUnconfirmed} sends), so a dropped one is not lost`);
+  assert.equal(sends.afterConfirm, 0, 'and not once after it had confirmed');
+});
+
+test('a take whose status cannot be read just now is still sent, and the swap ends once it can be read', async () => {
+  const w = world();
+  const sends = refusesConfirmed(w);
+  const realStatus = w.lBtc.status;
+  let unreadable = 0;
+  w.lBtc.status = async (txid) => { const t = (await w.lp())?.take?.txid; if (t && txid === t && unreadable < 6) { unreadable++; throw new Error('the explorer did not answer'); } return realStatus(txid); };
+  await w.start();
+  await w.run(async () => (await w.user())?.phase === 'done' && (await w.lp())?.phase === 'done');
+  assert.equal((await w.lp()).phase, 'done'); assert.equal(unreadable, 6, 'the status failed as often as it was made to');
+  assert.ok(sends.sentUnconfirmed >= 1);
 });
 
 let passed = 0, ran = 0;

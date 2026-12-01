@@ -67,9 +67,21 @@ export function tradePrices(trades, decimals = 8) {
     const amount = Number(t.amount) / 10 ** decimals, sats = Number(t.price_sats);
     if (amount > 0 && sats > 0 && Number.isFinite(Number(t.ts))) pts.push({ t: Number(t.ts), price: sats / amount, vol: amount });
   }
-  if (pts.length < 3) return pts.sort((a, b) => a.t - b.t);
-  const sorted = [...pts].map((x) => x.price).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
-  return pts.filter((x) => x.price >= med * 0.2 && x.price <= med * 5).sort((a, b) => a.t - b.t);
+  pts.sort((a, b) => a.t - b.t);
+  if (pts.length < 3) return pts;
+  // An off-market fill is judged against the trades around it in time, not the whole ring: TAC has repriced about fivefold, so the ring's overall median sits at its old price
+  // and would throw out every fill at today's.
+  return pts.filter((x, i) => {
+    const near = pts.slice(Math.max(0, i - OUTLIER_NEIGHBOURS), i + OUTLIER_NEIGHBOURS + 1).map((y) => y.price).sort((a, b) => a - b), med = near[near.length >> 1];
+    return x.price >= med * 0.2 && x.price <= med * 5;
+  });
+}
+const OUTLIER_NEIGHBOURS = 5;
+
+// The newest fill that is drawn, as { price (sats per TAC), t }, or null: the page's "last trade" is this, so it is always a point on the chart.
+export function lastTrade(trades, decimals = 8) {
+  const pts = tradePrices(trades, decimals);
+  return pts.length ? { price: pts[pts.length - 1].price, t: pts[pts.length - 1].t } : null;
 }
 
 export function candlesFromTrades(trades, period, decimals = 8) {
@@ -86,6 +98,28 @@ export const ethLaneUsd = (bar, ethUsd) => scale(invert(bar), ethUsd);
 export const btcLaneUsd = (bar, btcUsd) => scale(bar, btcUsd / 1e8);
 
 export const gap = (a, b) => (a > 0 && b > 0 ? b / a - 1 : null);
+
+// How long ago, in words: 'just now', '12 min ago', '5 h ago', '1 day ago', '10 days ago'.
+export function ageWords(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400);
+  return d === 1 ? '1 day ago' : `${d} days ago`;
+}
+
+// The Bitcoin book's last trade as a page should state it. A trade more than `fresh` seconds old is not today's price: the page shows it with its age,
+// and the price it states for Bitcoin is the cheapest ask (what a buyer pays) until a trade is recent again. `source`: 'trade' (a recent trade),
+// 'ask' (the cheapest ask, the last trade being old), 'old' (only the old trade is known), null (nothing). `lastTs` unknown: the mark is taken as current.
+export const LAST_FRESH_SEC = 86400;
+export function lastTradeView({ mark, lastTs, ask, now, fresh = LAST_FRESH_SEC }) {
+  const age = lastTs > 0 && now >= 0 ? Math.max(0, now - lastTs) : null;
+  const stale = age != null && age > fresh;
+  const hasMark = mark > 0, hasAsk = ask > 0;
+  const [sats, source] = hasMark && !stale ? [mark, 'trade'] : hasAsk ? [ask, 'ask'] : hasMark ? [mark, 'old'] : [null, null];
+  return { age, stale, sats, source, words: age == null ? '' : ageWords(age) };
+}
 
 export function closeAt(bars, t) {
   let lo = 0, hi = bars.length - 1, ans = null;

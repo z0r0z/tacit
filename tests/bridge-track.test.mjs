@@ -8,6 +8,7 @@ import { checkNote, readBridges, inRow, outRow, inActs, outActs, rowNote, inDue,
 import { NOTE_MAX_RAW, CROSSOUT_TETH_MIN_RAW, CROSSOUT_CBTC_MIN_RAW, CROSSOUT_CUSD_MIN_RAW, CROSSOUT_CUSDT_DEC, CROSSOUT_CUSDT_MIN_RAW } from '../dapp/crossout-ux.js';
 import { NOTE_MAX_RAW as BURNDEP_NOTE_MAX } from '../dapp/burndep-ux.js';
 import { makeCrossoutMintReveal } from '../dapp/crossout-mint-reveal.js';
+import { frontPage } from './lib/front-page.mjs';
 
 const NOW = 1_760_000_000_000;
 const PUB = '02' + 'ab'.repeat(32);
@@ -170,7 +171,7 @@ test('the limits the page shows are the ones the bridge enforces', () => {
   assert.equal(NOTE_MAX_RAW, 10n ** 18n); assert.equal(BURNDEP_NOTE_MAX, NOTE_MAX_RAW);
   for (const k of ['tac', 'teth', 'cbtc', 'cusd', 'cusdt']) { assert.equal(LIMITS[k].out.max, NOTE_MAX_RAW, `${k} out`); assert.equal(LIMITS[k].in.max, NOTE_MAX_RAW, `${k} in`); }
   assert.equal(LIMITS.teth.out.min, CROSSOUT_TETH_MIN_RAW); assert.equal(LIMITS.cbtc.out.min, CROSSOUT_CBTC_MIN_RAW); assert.equal(LIMITS.cusd.out.min, CROSSOUT_CUSD_MIN_RAW); assert.equal(LIMITS.cusdt.out.min, CROSSOUT_CUSDT_MIN_RAW);
-  const front = readFileSync(new URL('../dapp/index.html', import.meta.url), 'utf8');
+  const front = frontPage(new URL('../dapp/index.html', import.meta.url));
   const tacMin = /tac: \{ key: 'tac'[^\n]*?\bmin: ([0-9_]+)n/.exec(front);
   assert.ok(tacMin, 'the front page keeps a TAC minimum');
   assert.equal(LIMITS.tac.out.min, BigInt(tacMin[1].replaceAll('_', '')));
@@ -239,9 +240,12 @@ test('what a way costs is the app\'s own figure, at the live fee rate', () => {
   for (const rate of [1, 2, 3, 7.5, 40]) assert.equal(satsOut(rate), mr.estimateSats({ feeRate: rate, dust: 546 }), `at ${rate} sat/vB`);
   // The way back is bridgeCost's 'reflected' path for a P2TR note; its constants are pinned to the source it is built from.
   const src = readFileSync(new URL('../dapp/burndep-ux.js', import.meta.url), 'utf8');
-  assert.ok(/feeFor\(p2tr \? 218 : 228\)/.test(src) && /commitVb = \(n\) => 85 \+ 68 \* n/.test(src) && /Math\.max\(500, Math\.ceil\(vb \* at\)\)/.test(src), 'bridgeCost no longer reads as satsBack expects');
+  assert.ok(/feeFor\(p2tr \? 218 : 228\)/.test(src) && /commitVb = \(n\) => 85 \+ 68 \* n/.test(src) && /Math\.max\(at < 1 \? 150 : 500, Math\.ceil\(vb \* at\)\)/.test(src), 'bridgeCost no longer reads as satsBack expects');
   assert.equal(satsBack(1), 1000); assert.equal(satsBack(2), 1000);
   assert.equal(satsBack(5), Math.ceil(218 * 5) + Math.ceil(153 * 5));
+  // Under 1 sat/vB (the network is taking such rates) each transaction's floor is 150 sats, not 500; at 1 and up nothing is different.
+  assert.equal(satsBack(0.26), 300, 'two 150-sat floors'); assert.equal(satsBack(0.5), 300);
+  assert.equal(satsBack(0.9), Math.ceil(218 * 0.9) + 150, 'the reveal is over its floor, the commit is not');
 });
 
 test('the tile\'s cost line says what a way costs now, and nothing when it cannot say', () => {
@@ -304,7 +308,7 @@ test('a bridge waiting on its history check says where the check stands, and not
 });
 
 test('the front page words the same wait, from the same facts', () => {
-  const src = readFileSync(new URL('../dapp/index.html', import.meta.url), 'utf8');
+  const src = frontPage(new URL('../dapp/index.html', import.meta.url));
   const m = /function brCheckNote\(cw\) \{[\s\S]*?\n\}\n/.exec(src);
   assert.ok(m, 'the front page has brCheckNote');
   const real = Date.now; Date.now = () => NOW;
@@ -403,6 +407,24 @@ test('a burn the proof passed without recording goes nowhere by itself, and says
   assert.equal(inRow(inRec({ stage: 'recovering' }), NOW).moving, true);
   assert.equal(inRow(inRec({ stage: 'reclaim-sent' }), NOW).moving, true);
   assert.equal(inRow(inRec({ stage: 'burn-mined' }), NOW).moving, false);
+});
+
+test('a move back Bitcoin will not take shows why, and after three refusals offers a fresh one beside Try again', () => {
+  const sent = (extra = {}) => inRec({ stage: 'reclaim-sent', reclaim: { txid: 'd'.repeat(64) }, ...extra });
+  const none = inRow(sent(), NOW);
+  assert.equal(none.due, '', 'a move back that is simply waiting is nobody’s turn');
+  assert.deepEqual(none.acts.map((a) => a.kind), [], 'and has no press');
+  const once = inRow(sent({ lastError: { message: 'Bitcoin has not taken the move back: mempool min fee not met' }, errorCount: 1 }), NOW);
+  assert.deepEqual(once.acts.map((a) => a.kind), ['poll'], 'one refusal offers Try again');
+  assert.match(once.note, /mempool min fee not met/, 'and the row says what Bitcoin said');
+  const stuck = inRow(sent({ lastError: { message: 'Bitcoin has not taken the move back: mempool min fee not met' }, errorCount: 3 }), NOW);
+  assert.equal(stuck.due, 'Move it back again');
+  assert.deepEqual(stuck.acts.map((a) => a.kind + (a.main ? '*' : '') + ':' + a.label), ['reclaim*:Move it back again', 'poll:Try again']);
+  assert.match(stuck.note, /Your TAC has not moved\. Move it back again signs a fresh move/);
+  assert.equal(stuck.moving, true, 'it still reads as moving back');
+  assert.equal(nextOf(stuck).due, 'Move it back again');
+  const done = inRow(sent({ stage: 'reclaimed', lastError: { message: 'old' }, errorCount: 5 }), NOW);
+  assert.deepEqual(done.acts, [], 'a move back that was mined offers nothing');
 });
 
 test('the Bitcoin transaction a way in links to is the one the front page links: never a burn only signed, the move for a two-step bridge before its burn', () => {

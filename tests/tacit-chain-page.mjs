@@ -22,6 +22,8 @@ import { poseidon2, poseidon3, poseidon4, poseidon5 } from '../dapp/vendor/tacit
 import { makeChainClient } from '../dapp/tacit-chain-client.js';
 import { makeChainWallet, assetField, worthOf } from '../dapp/tacit-chain-wallet.js';
 import { makeTacitAddress } from '../dapp/tacit-address.js';
+import { keepRoot } from '../dapp/tacit-chain-lane.js';
+import { rootToPhrase } from '../dapp/tacit-chain-phrase.js';
 import { ETH_NODES } from '../dapp/eth-nodes.js';
 import { fmtTac, sharePrice } from '../dapp/chain/ui.js';
 
@@ -157,10 +159,13 @@ const hopsWaiting = (now) => [{ units: '700000000', commit: '0x' + '88'.repeat(3
 // the leader, on the page's own server under /tacit-chain-leader
 const directory = new Map();
 const LEAVES = 365, SPENT = 151, SPENDS = 987, SWEEP_FEE = '40000000000000000';
+// what the leader says it holds: pending (null: what the pressed shields leave), and the new notes of its payments (null: no such list, as on an older leader)
+const HOLD = { pending: null, notes: null };
 // (the chain address the leader's fee is paid to: a key of its own)
 const LEADER_ADDRESS = w.encodeAddress(await makeChainClient({ cfg: cfgOf('http://x'), rpcCall, priv: Buffer.from('1eade4'.padEnd(64, '5'), 'hex'), system: () => null, storage: null }).address());
 const LEADER = {
-  'GET /state': () => [200, { height: 1234 + landed(), pending: press.spends.length && !landed() ? 1 : 0, leaves: LEAVES + 2 * landed(), nullifiers: SPENT, spends: SPENDS + landed(), pool: String(RATE.pool), shares: String(RATE.shares) }],
+  'GET /state': () => [200, { height: 1234 + landed(), pending: HOLD.pending ?? (press.spends.length && !landed() ? 1 : 0), leaves: LEAVES + 2 * landed(), nullifiers: SPENT, spends: SPENDS + landed(), pool: String(RATE.pool), shares: String(RATE.shares) }],
+  'GET /pending-notes': () => (HOLD.notes ? [200, { leaves: HOLD.notes, memos: HOLD.notes.map(() => '0x' + '22'.repeat(1152)) }] : [404, { error: 'not here' }]),
   'GET /fee': () => [200, { address: LEADER_ADDRESS, fee: '1500000', shieldCap: '100000000000', sweepFee: SWEEP_FEE, at: NOW_S }],
   'POST /spend': (q, body) => {
     const j = JSON.parse(body);
@@ -239,15 +244,16 @@ const text = (page, sel) => page.$eval(sel, (e) => e.textContent.replace(/\s+/g,
 const rowsOf = (page, sel) => page.$$eval(`${sel} .kv`, (rs) => Object.fromEntries(rs.map((r) => [r.firstElementChild.textContent.trim(), r.lastElementChild.textContent.replace(/\s+/g, ' ').trim()])));
 const NODE_HOSTS = new Set(ETH_NODES.map((u) => new URL(u).host));
 
-async function visit({ viewport = { width: 1280, height: 900 }, colorScheme = 'light', touch = false } = {}) {
+async function visit({ viewport = { width: 1280, height: 900 }, colorScheme = 'light', touch = false, seed = {}, host = WEB } = {}) {
   const ctx = await browser.newContext({ viewport, colorScheme, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
   const asked = [], bad = [];
-  await ctx.addInitScript(({ dev, pk, kept, hk, hops }) => {
+  await ctx.addInitScript(({ dev, pk, kept, hk, hops, seed }) => {
+    for (const [k, v] of Object.entries(seed)) localStorage.setItem(k, v);
     localStorage.setItem('tacit-chain-dev', JSON.stringify(dev));
     const now = Date.now();
     localStorage.setItem(pk, JSON.stringify(kept.map((e) => ({ ...e, at: now - e.at, ...(e.pay ? { pay: { until: now + e.pay.until } } : {}), ...(e.forced ? { forced: { ...e.forced, at: now - e.forced.at } } : {}) }))));
     localStorage.setItem(hk, JSON.stringify(hops.map((h) => ({ ...h, at: now - h.at }))));
-  }, { dev: { blocks: BLOCKS, leader: `${WEB}/tacit-chain-leader` }, pk: pendingKey, hk: hopsKey,
+  }, { dev: { blocks: BLOCKS, leader: `${host}/tacit-chain-leader` }, pk: pendingKey, hk: hopsKey, seed,
     // (times as offsets from the page's now, which the script adds)
     kept: kept(0).map((e) => ({ ...e, at: -e.at, ...(e.pay ? { pay: { until: e.pay.until } } : {}), ...(e.forced ? { forced: { ...e.forced, at: -e.forced.at } } : {}) })),
     hops: hopsWaiting(0).map((h) => ({ ...h, at: -h.at })) });
@@ -268,7 +274,7 @@ async function visit({ viewport = { width: 1280, height: 900 }, colorScheme = 'l
   page.on('request', (r) => asked.push(r.url()));
   page.on('pageerror', (e) => bad.push(`page error: ${e.message}`));
   page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) bad.push(`console: ${m.text()} ${m.location()?.url || ''}`); });
-  await page.goto(`${WEB}/tac/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${host}/tac/`, { waitUntil: 'domcontentloaded' });
   const tag = `${viewport.width}-${colorScheme}`;
   return { page, ctx, asked, bad, shot: async (name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `chain-${name}-${tag}.png`), fullPage: true }); } };
 }
@@ -276,7 +282,8 @@ const noSideways = (page) => page.evaluate(() => document.documentElement.scroll
 // the key pasted in the front page's wallet sheet, which TAC's page shares
 async function signIn(page) {
   await page.click('#tcd-go');
-  await page.waitForSelector('#sheet-wallet[open] [data-in="paste"]', { timeout: 10000 });
+  await page.waitForSelector('#sheet-wallet[open] [data-in="paste"]', { state: 'attached', timeout: 10000 });
+  await page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
   await page.click('#sheet-wallet [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#sheet-wallet [data-in="key"]');
@@ -313,7 +320,7 @@ try {
     // the page is the chain's: named at its head, with what it rests on; the card beside the chain, its button on the first screen
     const head = await page.evaluate(() => ({ h1: document.querySelector('#tac-h')?.textContent.replace(/\s+/g, ' ').trim(), lead: document.querySelector('.tpg-hero .lead')?.textContent.trim(), what: document.querySelector('.tpg-hero .tpg-what')?.textContent.trim(), marks: [...document.querySelectorAll('.tpg-trust a')].map((a) => a.textContent.trim()) }));
     ok(head.h1 === 'tacit chain' && head.marks.join('|') === 'No owner or upgrade key|Every block proven|Data on Ethereum|Forced inclusion', `the page is named for the chain, with what it rests on (${JSON.stringify(head)})`);
-    ok(head.lead === 'Stake TAC privately, earn from every payment, pay in about a minute.' && /^A zk-rollup settled on Ethereum/.test(head.what || ''), `its first line is what a holder does here, its second what the chain is (${head.lead} / ${head.what})`);
+    ok(head.lead === 'Stake TAC privately and earn from every payment.' && /^A zk-rollup settled on Ethereum/.test(head.what || ''), `its first line is what a holder does here, its second what the chain is (${head.lead} / ${head.what})`);
     await page.waitForFunction(() => !!document.querySelector('#tpg-live .cl-chain li a, #tpg-live .cl-chain li.sl') && !!document.querySelector('#tcd-go'), null, { timeout: 20000 }).catch(() => {});
     const wide = await laid(page);
     ok(wide.card.left >= wide.live.right && wide.card.top < wide.live.bottom && wide.go.bottom <= wide.screen, `on a wide screen the card is beside the chain, its button on the first screen (${JSON.stringify(wide)})`);
@@ -326,7 +333,7 @@ try {
     await page.waitForFunction(() => /1,234/.test(document.querySelector('#tpg-nets')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     const r = await cells(page);
     ok(r.Blocks === '1,234' && /^[4-8]\d s ago$/.test(r['Last block']) && r['Share price'] === sharePrice(RATE.pool, RATE.shares, 5) && r['Pool, TAC'] === fmtTac(RATE.pool, 2)
-      && r['Leader fee, TAC'] === '0.015' && r['Shield cap, TAC'] === '1,000', `the chain's figures (${JSON.stringify(r)})`);
+      && r['Leader fee, TAC'] === '0.015' && !('Shield cap, TAC' in r), `the chain's figures (${JSON.stringify(r)})`);
     // what holders earn, and what the chain has landed, are figures in the chain panel (a share's worth is in the networks fold above); the pool's notes
     // are drawn under them, a dot each
     await page.waitForFunction((want) => [...document.querySelectorAll('#tpg-mid .cl-stats > div .v')].some((e) => e.textContent === want), `${apyText(WK.apy)}APY`, { timeout: 20000 }).catch(() => {});
@@ -342,7 +349,7 @@ try {
       for (let i = 3; i < d.length; i += 4) if (d[i]) inked++;
       return { shown: !f.hidden, says: f.querySelector('figcaption').textContent.replace(/\s+/g, ' ').trim(), inked, height: Math.round(c.getBoundingClientRect().height) };
     });
-    ok(pool?.shown && pool.says.startsWith(`${LEAVES} notes made, ${SPENT} spent.`) && pool.inked > LEAVES && pool.height > 30 && pool.height < 90, `the pool's notes are drawn, the leader's counts under them (${JSON.stringify(pool)})`);
+    ok(pool?.shown && pool.says.startsWith(`${LEAVES} notes made, ${SPENT} spent, ${LEAVES - SPENT} still unspent.`) && pool.inked > LEAVES && pool.height > 30 && pool.height < 90, `the pool's notes are drawn, the leader's counts under them (${JSON.stringify(pool)})`);
     await page.waitForFunction(() => /GPUs? prove/.test(document.querySelector('#tpg-part')?.textContent || ''), null, { timeout: 20000 }).catch(() => {});
     const ways = await page.$$eval('#tpg-part .cl-part li', (ls) => ls.map((l) => [l.querySelector('b').textContent.trim(), l.querySelector('div span').textContent.trim()]));
     ok(ways.map((x) => x[0]).join('|') === 'Stake|Pay|Lead|Prove|Verify' && /^2 GPUs prove its blocks\./.test(ways[3]?.[1] || ''), `the ways to take part, staking and paying first, then one for each step of the path, the board's provers counted (${ways.map((x) => x[0]).join(', ')}: ${ways[3]?.[1]})`);
@@ -379,12 +386,32 @@ try {
       .then(() => ok(true, `the key's TAC on the Tacit chain, found from the note sealed to it (${WANT_BAL})`), async () => ok(false, `chain row: ${await text(page, '.tpg-leg')}`));
     await page.waitForFunction(() => /moves have not landed yet/.test(document.querySelector('#tpg-top')?.textContent || ''), null, { timeout: 30000 })
       .then(async () => ok(true, `what waits is said, with the tile's move that shows it (${await text(page, '#tpg-top .note')})`), async () => ok(false, `kept: ${await text(page, '#tpg-top')}`));
+    // a hop that landed and was not sent on into the pool (the leader sends them itself, and had missed this one) leaves its TAC on neither side: it is said on
+    // TAC's page apart from the moves that have not landed, and in the front page's list of what needs doing, each with a button that sends it on
+    await page.waitForFunction(() => /7 TAC to the private pool has not been sent on/.test(document.querySelector('#tpg-top')?.textContent || '') && !!document.querySelector('#tpg-top [data-chainhop]'), null, { timeout: 30000 })
+      .then(async () => ok(true, `a landed hop not sent on is said on TAC's page, with its button (${await text(page, '#tpg-top [data-chainhop]')})`), async () => ok(false, `hop: ${await text(page, '#tpg-top')}`));
+    const top = await text(page, '#tpg-top');
+    ok(/\b3 of your Tacit chain moves have not landed yet/.test(top), `and it is not counted among the moves that have not landed (${(top.match(/\d+ of your Tacit chain moves[^.]*\./) || [''])[0]})`);
+    await page.waitForFunction(() => /7 TAC to the private pool has not been sent on/.test(document.querySelector('#dash-due')?.textContent || '') && !!document.querySelector('#dash-due [data-chainhop]'), null, { timeout: 30000 })
+      .then(async () => ok(true, `and in the list of what needs doing (${await text(page, '#dash-due')})`), async () => ok(false, `dash: ${await text(page, '#dash-due')} / ${await page.evaluate(() => document.querySelector('#dash')?.outerHTML.slice(0, 300))}`));
+    // pressed, each reports in its own line (the dash is not shown on this page, so its button is pressed by script), and the account sends the hop on
+    const sent0 = press.raw.length;
+    for (const [btn, line, what] of [['#tpg-top [data-chainhop]', '#tpg-top-st', "TAC's page"], ['#dash-due [data-chainhop]', '#dash-due .status', 'the list']]) {
+      await page.evaluate((sel) => document.querySelector(sel).click(), btn);
+      await page.waitForFunction((sel) => /In the private pool|Sent |Confirm it in/.test(document.querySelector(sel)?.textContent || ''), line, { timeout: 30000 })
+        .then(async () => ok(true, `${what}: the button reports in its own line (${await text(page, line)})`), async () => ok(false, `${what}: press: ${await text(page, line)}`));
+      await page.waitForFunction((sel) => /In the private pool/.test(document.querySelector(sel)?.textContent || ''), line, { timeout: 30000 })
+        .then(() => ok(true, `${what}: and it ends with the TAC in the pool, to be finished`), async () => ok(false, `${what}: ended: ${await text(page, line)}`));
+    }
+    ok(press.raw.length === sent0 + 2 && press.raw.every((r) => r.includes(strip(BLOCKS)) && r.includes(sel('sendHop(uint256,bytes32)') + word(700000000n) + '88'.repeat(32))), `two sends, each sendHop(7 TAC, the hop's commitment) to the chain's contract (${press.raw.length - sent0})`);
+    press.raw.length = sent0;       // (the pressed shields below count what the account sent)
     // its account holds ETH, so a shield's gas is its own: one signature, then one transaction, no fee; the leader's way, for its fee in TAC, is a press away
     await page.waitForFunction(() => /\d in /.test(document.querySelector('#tcd-have')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
     await page.waitForFunction(() => !!document.querySelector('#tcd-q [data-tcd-way]'), null, { timeout: 30000 }).catch(() => {});
     const own = await shieldQuote(page, '250'), picked = () => page.$eval('#tcd-q [data-tcd-way][aria-pressed="true"]', (b) => b.dataset.tcdWay).catch(() => null);
     ok(/^≈ 249\.\d+ TAC, private$/.test(own.Arrives) && own.Gas === 'your ETH, no fee' && (await picked()) === 'own' && (await text(page, '#tcd-have')) === '1,000 in this key’s address',
       `with ETH in the account a shield pays its own gas (${JSON.stringify(own)}, ${await text(page, '#tcd-have')})`);
+    ok(/^[\d.,]+ TAC \([\d.,]+ stays with the chain’s holders, [\d.,]+ to the leader that lands it\)$/.test(own.Fee || ''), `the shield names what comes off it, in TAC, whichever way the gas is paid (${own.Fee})`);
     await page.click('#tcd-q [data-tcd-way="permit"]');
     await page.waitForFunction(() => document.querySelector('#tcd-q [data-tcd-way="permit"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 }).catch(() => {});
     const relayed = await quoteRows(page);
@@ -399,9 +426,149 @@ try {
     for (let i = 0; i < 40 && directory.size === 0; i++) await new Promise((r) => setTimeout(r, 500));
     ok(directory.size === 1, 'the address is in the leader\'s directory, published as the key opened');
     ok(leaderAsked.includes('GET /fee') && leaderAsked.some((x) => x.startsWith('GET /notes')), 'the leader was asked for its terms and its notes');
+    await page.waitForFunction(() => /Generate PQ ID/.test(document.querySelector('#tcd-pq')?.textContent || ''), null, { timeout: 20000 }).catch(() => {});
+    const pqOffer = await text(page, '#tcd-pq');
+    ok(/Experimental/i.test(pqOffer) && /Generate PQ ID/.test(pqOffer) && /Tacit address stays the same/.test(pqOffer) && /may change as post-quantum research/.test(pqOffer),
+      `under the address a PQ ID is offered, marked experimental (${pqOffer.slice(0, 90)}…)`);
     await shot('signed-in');
     ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
     await ctx.close();
+  }
+  // a PQ ID kept on this device, as Generate PQ ID leaves it: the Tacit address is the same, chain lane and all, the panel says it is on, and the
+  // chain address published as the key opens is the PQ ID's
+  if (PRESS !== 'only') {
+    const vault = new Map();
+    keepRoot(KEY, new Uint8Array(32).fill(0x77), 'cred-pq', { getItem: (k) => vault.get(k) ?? null, setItem: (k, v) => vault.set(k, v), removeItem: (k) => vault.delete(k) });
+    directory.clear();
+    const { page, ctx, bad, shot } = await visit({ seed: Object.fromEntries(vault) });
+    await signIn(page);
+    await page.click('#tcd-t-receive');
+    await page.waitForFunction(`/^tacit1/.test(${TACIT_ROW})`, null, { timeout: 30000 }).catch(() => {});
+    const addr = await page.evaluate(TACIT_ROW).catch(() => '');
+    let same = false;
+    try { same = Buffer.from(makeTacitAddress({ secp }).decodeTacitAddress(addr).lanes.chain.hash).equals(Buffer.from(lane)); } catch { /* not an address */ }
+    ok(same, `with a PQ ID the Tacit address is the same, chain lane and all (${addr.slice(0, 18)}…)`);
+    await page.waitForFunction(() => /On/.test(document.querySelector('#tcd-pq .tpq-on')?.textContent || ''), null, { timeout: 20000 }).catch(() => {});
+    const pqOn = await text(page, '#tcd-pq');
+    ok(/sealed to keys no published key leads to/.test(pqOn), `the panel says the PQ ID is on (${pqOn.slice(0, 90)}…)`);
+    for (let i = 0; i < 40 && directory.size === 0; i++) await new Promise((r) => setTimeout(r, 500));
+    ok(directory.size === 1 && !directory.has(strip(hx(lane))), 'the chain address published as the key opens is the PQ ID\'s, not the lane\'s');
+    // its backup phrase, from the root this device keeps: the 24 words of that root, and "Done" only once they are written down
+    await page.click('#tpq-show');
+    await page.waitForSelector('#tcd-pq .tpq-words li', { timeout: 10000 }).catch(() => {});
+    const shown = await page.$$eval('#tcd-pq .tpq-words li', (ls) => ls.map((l) => l.lastChild.textContent.trim()).join(' '));
+    ok(shown === rootToPhrase(new Uint8Array(32).fill(0x77)), `"Back up your PQ ID" shows the root's 24 words (${shown.split(' ').slice(0, 3).join(' ')}…)`);
+    const doneOff = await page.$eval('#tpq-done', (b) => b.disabled).catch(() => null);
+    await page.check('#tpq-saved');
+    const doneOn = await page.$eval('#tpq-done', (b) => !b.disabled).catch(() => null);
+    ok(doneOff === true && doneOn === true, '"Done" waits for the words to be written down');
+    await page.click('#tpq-done');
+    await page.waitForFunction(() => /Show backup phrase/.test(document.querySelector('#tcd-pq')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+    ok(/Show backup phrase/.test(await text(page, '#tcd-pq')), 'once backed up, the phrase is a link away');
+    await shot('pq-on');
+    ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
+    await ctx.close();
+  }
+  // a new device with nothing kept: the PQ ID restored from its backup phrase, a wrong word refused with a reason, the Tacit address the same
+  if (PRESS !== 'only') {
+    directory.clear();
+    const { page, ctx, bad } = await visit();
+    await signIn(page);
+    await page.click('#tcd-t-receive');
+    await page.waitForSelector('#tpq-restore-open', { timeout: 20000 }).catch(() => {});
+    await page.click('#tpq-restore-open');
+    const phrase = rootToPhrase(new Uint8Array(32).fill(0x77));
+    await page.fill('#tpq-phrase', phrase.replace(/ \w+$/, ' zoo'));
+    await page.click('#tpq-restore');
+    await page.waitForFunction(() => /check does not match|not a backup phrase word/.test(document.querySelector('#tcd-pq')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
+    ok(/check does not match/.test(await text(page, '#tcd-pq')) && (await page.$eval('#tpq-phrase', (t) => t.value).catch(() => '')).startsWith(phrase.split(' ')[0]), 'a wrong word is refused with a reason, the typed words kept');
+    await page.fill('#tpq-phrase', phrase);
+    await page.click('#tpq-restore');
+    await page.waitForFunction(() => /On/.test(document.querySelector('#tcd-pq .tpq-on')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    ok(/sealed to keys no published key leads to/.test(await text(page, '#tcd-pq')), 'the right phrase restores the PQ ID');
+    const addr = await page.evaluate(TACIT_ROW).catch(() => '');
+    let same = false;
+    try { same = Buffer.from(makeTacitAddress({ secp }).decodeTacitAddress(addr).lanes.chain.hash).equals(Buffer.from(lane)); } catch { /* not an address */ }
+    ok(same, 'and the Tacit address is the same');
+    ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
+    await ctx.close();
+  }
+  // Passkey wallets through the browser's own WebAuthn, on a virtual authenticator with PRF (a passkey needs a secure origin: localhost). A new
+  // passkey wallet makes its PQ ID from its own passkey: the phrase, then on (automatic PQ ID switched off in that browser). By default a passkey
+  // that is backed up brings its PQ ID with the sign-in itself, and says where to write its phrase down; one kept on a single device does not.
+  if (PRESS !== 'only') {
+    const LOCAL = WEB.replace('127.0.0.1', 'localhost');
+    const passkeyVisit = async ({ backedUp = true, auto = false } = {}) => {
+      const v = await visit({ host: LOCAL, seed: auto ? {} : { 'tacit-pq-signin': '0' } });
+      const cdp = await v.ctx.newCDPSession(v.page);
+      await cdp.send('WebAuthn.enable', { enableUI: false });
+      await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true, defaultBackupEligibility: backedUp, defaultBackupState: backedUp } });
+      await v.page.click('#tcd-go');
+      await v.page.waitForSelector('#sheet-wallet[open] [data-in="new"]', { state: 'attached', timeout: 10000 });
+      await v.page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
+      await v.page.click('#sheet-wallet [data-in="new"]');
+      await v.page.waitForFunction(() => /tacit1/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+      await v.page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+      const signedIn = /tacit1/.test(await text(v.page, '#wallet-label'));
+      const kept = () => v.page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('tacit-chain-root-v1:')));
+      return { ...v, signedIn, kept };
+    };
+    {
+      const { page, ctx, bad, signedIn, kept } = await passkeyVisit();
+      ok(signedIn, 'a new passkey wallet opens through the browser\'s WebAuthn (virtual authenticator with PRF)');
+      ok(!(await kept()), 'with automatic PQ ID switched off in this browser, its sign-in keeps no PQ ID root');
+      await page.click('#tcd-t-receive');
+      await page.waitForSelector('#tpq-go', { timeout: 20000 }).catch(() => {});
+      await page.click('#tpq-go');
+      await page.waitForFunction(() => document.querySelectorAll('#tcd-pq .tpq-words li').length === 24, null, { timeout: 20000 }).catch(() => {});
+      const n = await page.$$eval('#tcd-pq .tpq-words li', (ls) => ls.length);
+      ok(n === 24 && !(await kept()), 'Generate PQ ID asks its passkey and shows 24 words, and nothing is kept until they are written down');
+      await page.check('#tpq-saved');
+      await page.click('#tpq-on');
+      await page.waitForFunction(() => /On/.test(document.querySelector('#tcd-pq .tpq-on')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+      ok(/sealed to keys no published key leads to/.test(await text(page, '#tcd-pq')) && (await kept()), 'turned on: the PQ ID is on and its root kept on this device');
+      ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
+      await ctx.close();
+    }
+    {
+      const { page, ctx, bad, signedIn, kept } = await passkeyVisit({ auto: true });
+      ok(signedIn && (await kept()), 'by default, a backed-up passkey: the sign-in itself keeps the PQ ID root (one ceremony, two salts)');
+      const nudged = await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /quantum-private.*backup phrase/.test(t.textContent)), null, { timeout: 10000 }).then(() => true, () => false);
+      ok(nudged, 'and a message says the payments are now quantum-private and where to write the phrase down');
+      await page.click('#tcd-t-receive');
+      await page.waitForFunction(() => /On/.test(document.querySelector('#tcd-pq .tpq-on')?.textContent || ''), null, { timeout: 30000 }).catch(() => {});
+      ok(/Back up your PQ ID/.test(await text(page, '#tcd-pq')), 'and the panel says it is on, with its backup phrase still to write down');
+      ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
+      await ctx.close();
+    }
+    {
+      const { ctx, bad, signedIn, kept } = await passkeyVisit({ auto: true, backedUp: false });
+      ok(signedIn && !(await kept()), 'by default, a passkey kept on one device: the sign-in opens the wallet and keeps no root');
+      ok(bad.length === 0, `no errors or CSP violations (${bad.join(' | ')})`);
+      await ctx.close();
+    }
+  }
+  // the chain panel's Payments line: a shield waiting on its deposit is held out of blocks, so it is no payment waiting for one; the leader's list of the
+  // new notes of its payments says which it holds, and a leader without the list is taken at its count
+  if (PRESS !== 'only') {
+    for (const [what, notes, want, forming] of [
+      ['one spend pending, the leader lists no payment notes (a shield waiting on its deposit)', [], 'ok', false],
+      ['one spend pending, the leader lists a payment\'s notes', ['0x' + '11'.repeat(32)], 'busy', true],
+      ['one spend pending, a leader with no list', null, 'busy', true],
+    ]) {
+      HOLD.pending = 1; HOLD.notes = notes;
+      const { page, ctx, bad } = await visit();
+      // (a cell still being read is a bare .cl-n, and the strip shows empty slots until the blocks are read: wait for every cell, the verdict and a block, then read together)
+      await page.waitForFunction(() => { const ns = [...document.querySelectorAll('#tpg-mid .cl-n')]; return ns.length > 0 && ns.every((e) => /\b(ok|busy|bad)\b/.test(e.className)) && !!document.querySelector('#tpg-live .cl-v')?.dataset.s && !!document.querySelector('#tpg-live .cl-chain li:not(.sl)'); }, null, { timeout: 30000 }).catch(() => {});
+      const { cells, nx, head } = await page.evaluate(() => ({
+        cells: Object.fromEntries([...document.querySelectorAll('#tpg-mid .cl-n')].map((e) => [e.querySelector('.cl-k')?.textContent, [...e.classList].find((c) => /^(ok|busy|bad)$/.test(c)) || ''])),
+        nx: !!document.querySelector('#tpg-live .cl-chain li.nx'), head: document.querySelector('#tpg-live .cl-v')?.dataset.s || '' }));
+      ok(cells.Payments === want && nx === forming && (want !== 'ok' || head === 'ok'),
+        `${what}: the Payments line is ${want}${want === 'ok' ? ' and the panel says Working' : ''}, ${forming ? 'a block forming' : 'no block forming'} (${JSON.stringify(cells)}, forming ${nx}, panel ${head})`);
+      ok(bad.length === 0, `and no errors (${bad.join(' | ')})`);
+      await ctx.close();
+    }
+    HOLD.pending = null; HOLD.notes = null;
   }
   // a phone and a desk, light and dark: nothing sideways. On the phone the card comes under the chain's newest blocks and over its path, its amount
   // on the first screen. These accounts hold no ETH: the leader sends a shield in for its fee, with nothing else to choose

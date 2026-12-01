@@ -13,7 +13,7 @@ export async function resolve(spec, ctx, next) {
   return next(spec, ctx);
 }`));
 
-const { makeFlow, parseEther, formatEther } = await import('../dapp/fixed-pool-flow.js');
+const { makeFlow, newSession, parseEther, formatEther } = await import('../dapp/fixed-pool-flow.js');
 const { planSplit, FIXED_POOLS, parseNoteString, deriveSecrets, commitmentBytes32 } = await import('../dapp/fixed-pool-notes.js');
 import { keccak_256, secp, hexToBytes, bytesToHex, concatBytes } from '../dapp/vendor/tacit-deps.min.js';
 
@@ -27,6 +27,7 @@ const rejects = async (p, re) => {
   try { await p; } catch (e) { if (!re.test(e.message)) throw new Error(`wrong error: ${e.message}`); return e; }
   throw new Error('did not throw');
 };
+const assert = (c, m = 'assertion failed') => { if (!c) throw new Error(m); };
 const E = 10n ** 18n;
 const enc = new TextEncoder();
 const sel = (s) => bytesToHex(keccak_256(enc.encode(s)).slice(0, 4));
@@ -47,9 +48,9 @@ const signReal = async (json) => {
   return '0x' + bytesToHex(sig.toCompactRawBytes()) + (sig.recovery + 27).toString(16);
 };
 
-function world({ chainId = 11155111, atomic = false, flaky = false, wrongDenomination = null, noCode = null, failSendAt = null } = {}) {
+function world({ chainId = 11155111, atomic = false, flaky = false, wrongDenomination = null, noCode = null, failSendAt = null, flakyReceipts = 0, flakyCommitments = 0 } = {}) {
   const pools = new Map(FIXED_POOLS[chainId].map((p) => [p.address.toLowerCase(), { ...p, seen: new Set(), spent: new Set() }]));
-  const log = { signs: 0, sends: [], batches: [], calls: 0 };
+  const log = { signs: 0, sends: [], batches: [], calls: 0, rc: 0, cm: 0 };
   let flip = 0;
   const provider = {
     async request({ method, params = [] }) {
@@ -72,7 +73,7 @@ function world({ chainId = 11155111, atomic = false, flaky = false, wrongDenomin
             const d = wrongDenomination && wrongDenomination.toLowerCase() === to.toLowerCase() ? p.denomination * 2n : p.denomination;
             return '0x' + d.toString(16).padStart(64, '0');
           }
-          if (s === sel('commitments(bytes32)')) return '0x' + (p.seen.has(arg) ? '1' : '0').padStart(64, '0');
+          if (s === sel('commitments(bytes32)')) { if (log.sends.length && log.cm++ < flakyCommitments) throw new Error('rpc busy'); return '0x' + (p.seen.has(arg) ? '1' : '0').padStart(64, '0'); }
           if (s === sel('isSpent(bytes32)')) return '0x' + (p.spent.has(arg) ? '1' : '0').padStart(64, '0');
           throw new Error('unknown call ' + s);
         }
@@ -94,7 +95,7 @@ function world({ chainId = 11155111, atomic = false, flaky = false, wrongDenomin
           land(tx);
           return '0x' + String(log.sends.length).padStart(64, '0');
         }
-        case 'eth_getTransactionReceipt': return { status: '0x1' };
+        case 'eth_getTransactionReceipt': if (log.rc++ < flakyReceipts) throw new Error('rpc busy'); return { status: '0x1' };
         default: throw new Error('unexpected ' + method);
       }
     },
@@ -111,12 +112,47 @@ function world({ chainId = 11155111, atomic = false, flaky = false, wrongDenomin
 const flow = (w, chainId = 11155111, extra = {}) => makeFlow({ provider: w.provider, account: ACCOUNT, chainId, poll: 1, timeout: 2000, ...extra });
 const planFor = (eth, chainId = 11155111, o = { minDenominationWei: E / 10n }) => planSplit(parseEther(eth), chainId, o);
 
+console.log('notes made without sending');
+await test('prepareNotes signs for each number and returns the calls, and sends nothing', async () => {
+  const w = world(); const f = flow(w);
+  const notes = await f.prepareNotes(planFor('0.3'));
+  eq(notes.length, 3); eq(w.log.sends.length, 0, 'nothing sent'); eq(w.log.batches.length, 0);
+  eq(notes.map((n) => n.nonce).join(), '0,1,2');
+  for (const n of notes) {
+    eq(n.call.to, n.pool.address); eq(n.call.value, n.pool.denomination);
+    eq(n.call.data, '0xb214faa5' + commitmentBytes32(n.secrets.commitment).slice(2), 'the deposit call carries this note\'s commitment');
+    eq(w.pools.get(n.pool.address.toLowerCase()).seen.size, 0, 'no pool has it yet');
+  }
+});
+await test('landedNotes keeps the notes whose commitment is in the pool, and the next deposit starts after them', async () => {
+  const w = world(); const store = new Map(); const st = { get: (k) => store.get(k) ?? null, set: (k, v) => store.set(k, v) };
+  const f = flow(w, 11155111, { store: st });
+  const notes = await f.prepareNotes(planFor('0.3'));
+  // only the first two reach their pool
+  for (const n of notes.slice(0, 2)) w.pools.get(n.pool.address.toLowerCase()).seen.add(commitmentBytes32(n.secrets.commitment).slice(2));
+  const ok = await f.landedNotes(notes, { wait: false });
+  eq(ok.length, 2); eq(ok.map((n) => n.nonce).join(), '0,1');
+  const out = await flow(w, 11155111, { store: st }).deposit(planFor('0.1'));
+  eq(out.notes[0].nonce, 2, 'numbering continues after the notes that landed');
+});
+await test('a note that never lands is not counted, and does not move the hint', async () => {
+  const w = world(); const f = flow(w);
+  const notes = await f.prepareNotes(planFor('0.1'));
+  eq((await f.landedNotes(notes, { wait: false })).length, 0);
+});
+
 console.log('amounts');
 await test('parseEther and formatEther', () => {
   eq(parseEther('100.001234'), 100n * E + 1234n * 10n ** 12n);
-  eq(parseEther('0.1'), E / 10n); eq(parseEther('.5'), E / 2n); eq(parseEther('5.'), 5n * E); eq(parseEther('1,000'), 1000n * E);
+  eq(parseEther('0.1'), E / 10n); eq(parseEther('.5'), E / 2n); eq(parseEther('5.'), 5n * E);
   for (const bad of ['', '.', 'abc', '1e3', '-1', '1.0000000000000000001', '1 2']) eq(parseEther(bad), null, bad);
   eq(formatEther(100n * E + 1234n * 10n ** 12n), '100.001234'); eq(formatEther(E / 10n), '0.1'); eq(formatEther(0n), '0');
+});
+
+await test('commas are read as the Pay page reads them: a decimal comma is a decimal point, thousands separators are taken out, an ambiguous one is not an amount', () => {
+  eq(parseEther('1,5'), E * 3n / 2n, '1,5 is 1.5, not 15'); eq(parseEther('12,5'), E * 25n / 2n); eq(parseEther('0,5'), E / 2n);
+  eq(parseEther('1,000.5'), 1000n * E + E / 2n); eq(parseEther('1,000,000'), 1000000n * E); eq(parseEther('12,345.67'), 12345n * E + 67n * E / 100n);
+  for (const amb of ['1,000', '1,500', '1,2,3', '1,5,', ',,', '1,00,000', '1.000,5']) eq(parseEther(amb), null, amb + ' is ambiguous or malformed');
 });
 
 console.log('deposit');
@@ -125,6 +161,7 @@ await test('three 0.1 notes in order, one transaction each, from nonce 0', async
   const out = await f.deposit(planFor('0.3'));
   eq(out.sent, 'sequential'); eq(w.log.sends.length, 3); eq(out.notes.length, 3);
   eq(out.notes.map((n) => n.nonce).join(), '0,1,2');
+  for (const tx of w.log.sends) eq(tx.chainId, '0xaa36a7', 'each deposit names its chain');
   for (const n of out.notes) {
     const pool = w.pools.get(n.pool.address.toLowerCase());
     eq(pool.seen.has(commitmentBytes32(n.secrets.commitment).slice(2)), true, 'commitment landed');
@@ -177,6 +214,45 @@ await test('a wallet whose signature changes is refused, and nothing is sent', a
   await rejects(flow(w).deposit(planFor('0.1')), /signs the same request differently/);
   eq(w.log.sends.length, 0);
 });
+await test('flows given one session sign each note number once and check the wallet once; flows with none do both again', async () => {
+  const w = world(); const session = newSession();
+  const out = await flow(w, 11155111, { session }).deposit(planFor('0.1'));
+  eq(w.log.signs, 3, 'nonce 0 twice (the check), nonce 1 once (the gap)');
+  const note = { nonce: out.notes[0].nonce, pool: out.notes[0].pool.address };
+  const after = w.log.signs;
+  const text = await flow(w, 11155111, { session }).noteText(note);
+  eq(w.log.signs, after, 'taking the note out after depositing it asks for nothing');
+  eq(text, out.notes[0].text, 'and gives the same note');
+  eq(await flow(w).noteText(note), text, 'a flow without the session gets the same note'); eq(w.log.signs, after + 2, 'but signs it twice');
+  await flow(w, 11155111, { session }).noteText({ nonce: 7, pool: note.pool });
+  eq(w.log.signs, after + 3, 'a number not signed before is asked for once, with no second check');
+});
+await test('a wallet refused for signing differently is refused again through the same session, and nothing is kept as checked', async () => {
+  const w = world({ flaky: true }); const session = newSession();
+  await rejects(flow(w, 11155111, { session }).deposit(planFor('0.1')), /signs the same request differently/);
+  eq(session.checked, false); eq(session.sigs.size, 0, 'no signature of a wallet that failed the check is kept');
+  await rejects(flow(w, 11155111, { session }).deposit(planFor('0.1')), /signs the same request differently/);
+});
+await test('a step says it signs only where the wallet will be asked', async () => {
+  const w = world(); const session = newSession(), seen = [];
+  const run = () => flow(w, 11155111, { session }).deposit(planFor('0.1'), { onStep: (s) => seen.push(s) });
+  await run();
+  const first = seen.splice(0).filter((s) => s.step === 'probe' || s.step === 'sign');
+  assert(first.length >= 3); eq(first[0].step, 'probe'); eq(first[0].signs, true, 'the first number is new'); eq(first.find((s) => s.step === 'sign').signs, false, 'the note itself was signed for in the scan');
+  await run();
+  const again = seen.filter((s) => s.step === 'probe');
+  eq(again.find((s) => s.n === 0).signs, false, 'number 0 was signed for already'); eq(again.some((s) => s.signs === true), true, 'a number past the last one is new');
+});
+await test('a receipt read that fails once after the transaction was sent does not make the deposit a failure (a retry would deposit it again)', async () => {
+  const w = world({ flakyReceipts: 2 }); const f = flow(w);
+  const out = await f.deposit(planFor('0.2'));
+  eq(out.notes.length, 2); eq(w.log.sends.length, 2, 'each note was sent once');
+});
+await test('commitment reads that fail after the deposits were sent are asked again, and the notes are returned', async () => {
+  const w = world({ flakyCommitments: 3 }); const f = flow(w);
+  const out = await f.deposit(planFor('0.1'));
+  eq(out.notes.length, 1); eq(w.log.sends.length, 1);
+});
 await test('a rejected second transaction keeps the first, and says so', async () => {
   const w = world({ failSendAt: 1 });
   const e = await rejects(flow(w).deposit(planFor('0.3')), /rejected/);
@@ -216,6 +292,47 @@ await test('a chain with no pools has nothing to find', async () => {
   const w = world(); const f = flow(w, 8453);
   const { found } = await f.scan({ gap: 1 });
   eq(found.length, 0);
+});
+
+console.log('the split as one transaction with one sender (depositWith)');
+const landAll = (w, notes) => { for (const n of notes) w.pools.get(n.pool.address.toLowerCase()).seen.add(commitmentBytes32(n.secrets.commitment).slice(2)); };
+const memStore = () => { const m = new Map(); return { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) }; };
+await test('every note is signed for, one sender is called with all of them, and the notes it landed are returned with the hash', async () => {
+  const w = world(); const f = flow(w);
+  let got = null;
+  const out = await f.depositWith(planFor('0.3'), async (notes) => { got = notes; landAll(w, notes); return '0xabc'; });
+  eq(w.log.signs, 4, 'one signature a note, and one to find the next free number'); eq(got.length, 3, 'the sender got all three'); eq(w.log.sends.length, 0, 'the flow sent nothing itself');
+  eq(out.hash, '0xabc'); eq(out.sent, 'one transaction'); eq(out.notes.length, 3);
+  eq(out.notes.every((n) => typeof n.text === 'string' && n.text.length > 10), true, 'each note has its text');
+});
+await test('the next deposit starts after the notes that landed', async () => {
+  const w = world(); const f = flow(w, 11155111, { store: memStore() });
+  await f.depositWith(planFor('0.2'), async (notes) => { landAll(w, notes); return '0x1'; });
+  const notes = await f.prepareNotes(planFor('0.1'));
+  eq(notes[0].nonce, 2, 'numbers 0 and 1 are used');
+});
+await test('a sender that throws with nothing landed is an error that kept nothing, and the numbers are free again', async () => {
+  const w = world(); const f = flow(w, 11155111, { store: memStore() });
+  const e = await rejects(f.depositWith(planFor('0.2'), async () => { throw new Error('User rejected the request.'); }), /rejected/);
+  eq(e.done.length, 0, 'nothing was placed'); eq(e.notes.length, 2);
+  const again = await f.prepareNotes(planFor('0.1'));
+  eq(again[0].nonce, 0, 'the first number is still free');
+});
+await test('a sender that throws after the transaction landed is not a failure: the notes are in their pools', async () => {
+  const w = world(); const f = flow(w);
+  const out = await f.depositWith(planFor('0.2'), async (notes) => { landAll(w, notes); throw new Error('the wallet lost its wait'); });
+  eq(out.notes.length, 2); eq(out.hash, null, 'its hash is not known');
+});
+await test('a sender that returns a hash with a note still missing says the note is not in the pool yet, and names the notes', async () => {
+  const w = world(); const f = flow(w);
+  const e = await rejects(f.depositWith(planFor('0.2'), async (notes) => { landAll(w, notes.slice(0, 1)); return '0x2'; }), /not in the pool yet/);
+  eq(e.done.length, 2, 'the notes are named so the caller can keep them');
+});
+await test('sendOne sends one call as a transaction from the account and returns its hash', async () => {
+  const w = world(); const f = flow(w);
+  const [n] = await f.prepareNotes(planFor('0.1'));
+  const r = await f.sendOne(n.call);
+  eq(w.log.sends.length, 1); eq(w.log.sends[0].from, ACCOUNT); eq(typeof r.hash, 'string');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

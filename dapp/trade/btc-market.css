@@ -194,6 +194,8 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-tag { font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; margin-right: 6px; vertical-align: 1px; color: var(--ink-mid); }
 .bm-tag.you { color: var(--orange); }
 .bm-tag.auto { color: var(--green); }
+.bm-row.bm-fold { font-style: italic; color: var(--ink-mid); border-top: 1px dashed var(--bm-line, currentColor); }
+.bm-row.bm-fold::before { display: none; }
 .bm-tag.wait { color: var(--amber); }
 .bm-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .bm-dot.wait { background: var(--amber); } .bm-dot.auto { background: var(--green); }
@@ -205,6 +207,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 .bm-spread:empty { display: none; }
 .bm-sp-last { display: inline-flex; align-items: baseline; gap: 6px; }
 .bm-sp-last b { font-size: 15px; color: var(--ink); font-weight: 700; }
+.bm-sp-last.old b { color: var(--ink-mid); font-weight: 400; }
 .bm-sp-last em { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; }
 .bm-sp-note { cursor: help; letter-spacing: 0.02em; }
 .bm-more { display: block; width: 100%; background: none; border: 0; border-top: 1px solid var(--bm-line); height: 30px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mid); cursor: pointer; }

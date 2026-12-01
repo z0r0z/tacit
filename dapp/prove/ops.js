@@ -3,15 +3,15 @@
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ed67f38d';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=843803d6';
-import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=1c3a7226';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
 import { secp, keccak_256, sha256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
-import { makeEvmTx } from '/evm-tx.js?cb=4e36f545';
-import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=0feadbff';
+import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
+import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
 import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=6d43079e';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -84,7 +84,7 @@ const S = { provider: null, address: null };
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
 
 async function rpc(method, params) {
-  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': bodyType(RPC) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then((r) => r.json());
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': bodyType(RPC) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30_000) }).then((r) => r.json());
   // A node reports a contract's revert reason as data next to the message; keep it so a caller can read it.
   if (r.error) throw new Error(r.error.message + (typeof r.error.data === 'string' ? ` ${r.error.data}` : ''));
   return r.result;
@@ -138,17 +138,23 @@ async function send({ to, data, gas, value = 0n }) {
   if (!S.address) await connect();
   await ensureMainnet();
   await noneOnItsWay();
-  const hash = await S.provider.request({ method: 'eth_sendTransaction', params: [{ from: S.address, to, data, gas: '0x' + gas.toString(16), chainId: '0x1', ...(value ? { value: '0x' + value.toString(16) } : {}) }] });
+  const tx = { from: S.address, to, data, gas: '0x' + gas.toString(16), chainId: '0x1', ...(value ? { value: '0x' + value.toString(16) } : {}) }, A = await import('../activity.js').catch(() => null), ask = () => S.provider.request({ method: 'eth_sendTransaction', params: [tx] });
+  const hash = A?.sendGuess ? await A.sendGuess({ read: rpc, request: ask, from: S.address, to, value, data }) : await ask();   // (with the guess a wallet on a private mempool needs)
   if (!TX_HASH.test(String(hash))) throw new Error('The wallet did not return a transaction hash.');
   pendingSet({ from: S.address, hash: String(hash).toLowerCase(), at: Date.now() });
   return String(hash).toLowerCase();
 }
 // A missed poll is tried again; a transaction still unconfirmed after five minutes is left to Etherscan, and stays the wallet's last send.
+// The wait follows a speed-up or cancel in the wallet (activity.js waitMined, loaded when first wanted: a speed-up sends another transaction at the same nonce and the first
+// hash never confirms); where that cannot load, it is the plain wait it was.
 async function waitReceipt(hash) {
-  for (let i = 0; i < 100; i++) {
-    try { const r = await rpc('eth_getTransactionReceipt', [hash]); if (r) { if (pendingGet()?.hash === hash) pendingSet(null); return r; } } catch {}
-    await sleep(3000);
-  }
+  const A = await import('../activity.js').catch(() => null);
+  let w;
+  if (A?.waitMined) w = await A.waitMined({ read: rpc, hash, timeoutMs: 100 * 3000, every: 3000 });
+  else for (let i = 0; i < 100 && !w; i++) { try { const rc = await rpc('eth_getTransactionReceipt', [hash]); if (rc) w = { rc }; } catch {} if (!w) await sleep(3000); }
+  if ((w?.rc || w?.replaced) && pendingGet()?.hash === hash) pendingSet(null);
+  if (w?.rc) return w.rc;
+  if (w?.replaced) throw new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined, so it never ran.');
   throw new Error('Not confirmed after 5 minutes. It can still land: follow it on Etherscan from the link above.');
 }
 const landed = (r) => r?.status === '0x1' || r?.status === 1;
@@ -516,13 +522,16 @@ function relayAcct(make = false) {
   if (!/^0x[0-9a-f]{64}$/.test(priv || '')) {
     if (!make) return null;
     priv = '0x' + evmAcct.toValidScalar(crypto.getRandomValues(new Uint8Array(32))).toString(16).padStart(64, '0');
+    // Never hand out an address whose key was not kept: ETH sent to it would be lost. Read it back before using it.
     ls.set(RELAY_KEY, priv);
+    if (ls.get(RELAY_KEY) !== priv) throw new Error('This browser would not keep the relay account’s key (private window or blocked site data), so no account was made. Use a normal window, then try again.');
+    navigator.storage?.persist?.().catch(() => {});
   }
   A.acct = { priv, address: evmAcct.addressFromPriv(priv) };
   return A.acct;
 }
 async function sendPrivate(raw) {
-  const j = await fetch(PROTECT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }) }).then((r) => r.json());
+  const j = await fetch(PROTECT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(30_000) }).then((r) => r.json());
   if (j.error || !TX_HASH.test(j.result || '')) throw new Error(j.error?.message || 'Flashbots Protect did not take it');
   return j.result.toLowerCase();
 }
@@ -541,9 +550,10 @@ async function paintAuto(read = true) {
   if (a && read) A.bal = await rpc('eth_getBalance', [a.address, 'latest']).then(BigInt, () => A.bal);
   const t = a ? autoRelay().today() : null;
   box.innerHTML = a ? `<p>Relay account <b>${addrView(a.address, 4)}</b> <button class="link" type="button" data-auto-copy>copy</button> · ${A.bal == null ? '—' : `${esc(ethText(A.bal))} ETH`}`
+      + ` · <button class="link" type="button" data-auto-key>Copy key</button> · <button class="link" type="button" data-auto-import>Use a saved key</button>`
       + ` · <button class="link" type="button" data-auto-add${A.adding ? ' disabled' : ''}>Add 0.01 ETH</button>${A.bal > 0n ? ` · <button class="link" type="button" data-auto-out${A.taking ? ' disabled' : ''}>Take out</button>` : ''}</p>`
       + `<p>Today: ${esc(plural(t.sent, 'settle'))} sent · earned ${esc(ethText(BigInt(t.earnedWei)))} ETH · gas ${esc(ethText(BigInt(t.gasWei)))} ETH</p>`
-    : '<p>Start makes a relay account in this browser. Add a little ETH to it for gas; keep only that much there.</p>';
+    : '<p>Start makes a relay account in this browser. Add a little ETH to it for gas; keep only that much there. Copy its key once it exists: clearing this browser’s data loses it.</p><p><button class="link" type="button" data-auto-import>Use a saved key</button></p>';
   btn.textContent = A.on ? 'Stop' : 'Start';
   btn.setAttribute('aria-pressed', String(A.on));
   const low = A.on && A.bal != null && A.bal < AUTO_RESERVE_WEI * 2n;
@@ -565,7 +575,7 @@ async function autoTick() {
 function autoSet(on) {
   A.on = on; ls.set(AUTO_ON, on ? '1' : null);
   A.said = on ? 'Watching the board…' : 'Stopped.';
-  if (on) { relayAcct(true); autoTick(); }
+  if (on) { try { relayAcct(true); } catch (e) { A.on = false; ls.set(AUTO_ON, null); A.said = String(e.message); paintAuto().catch(() => {}); return; } autoTick(); }
   paintAuto().catch(() => {});
 }
 // One add at a time: the box is drawn again while it waits (a fresh button each time), so the add in flight is kept here, not on the button.
@@ -574,7 +584,7 @@ async function autoAdd() {
   A.adding = true; paintAuto();
   try {
     const a = relayAcct(true);
-    const hash = await send({ to: a.address, data: '0x', gas: 21000n, value: 10n ** 16n });
+    const hash = await send({ to: a.address, data: '0x', gas: 60000n, value: 10n ** 16n });
     A.said = 'Sending 0.01 ETH to the relay account…'; paintAuto();
     if (!landed(await waitReceipt(hash))) throw new Error('That transfer did not go through.');
     toast('0.01 ETH added to the relay account');
@@ -592,9 +602,11 @@ async function autoOut() {
   try {
     if (!S.address) await connect();
     const [bal, nonce, block] = await Promise.all([rpc('eth_getBalance', [a.address, 'latest']).then(BigInt), rpc('eth_getTransactionCount', [a.address, 'pending']).then(BigInt), rpc('eth_getBlockByNumber', ['latest', false])]);
-    const tip = 10n ** 8n, maxFee = BigInt(block.baseFeePerGas) * 2n + tip, value = bal - 21000n * maxFee;
+    // 60,000 gas, not 21,000: an account with code (a smart account, an EIP-7702 delegation) runs it on receiving ETH and a bare 21,000 reverts. The unused gas is refunded.
+    const GAS = 60000n;
+    const tip = 10n ** 8n, maxFee = BigInt(block.baseFeePerGas) * 2n + tip, value = bal - GAS * maxFee;
     if (value <= 0n) throw new Error('The relay account holds too little to cover the transfer’s own network fee.');
-    const { raw } = evmTx.signEip1559({ chainId: 1n, nonce, maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: 21000n, to: S.address, value, data: '0x' }, a.priv);
+    const { raw } = evmTx.signEip1559({ chainId: 1n, nonce, maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: GAS, to: S.address, value, data: '0x' }, a.priv);
     const hash = await rpc('eth_sendRawTransaction', [raw]);
     A.said = `Sending ${ethText(value)} ETH to ${short(S.address)}…`; paintAuto();
     if (!landed(await waitReceipt(hash))) throw new Error('That transfer did not go through.');
@@ -623,6 +635,22 @@ $('#auto-box')?.addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.matches('[data-auto-copy]')) { navigator.clipboard?.writeText(relayAcct()?.address || '').then(() => toast('Address copied'), () => {}); return; }
+  if (b.matches('[data-auto-key]')) {
+    const k = relayAcct()?.priv;
+    if (k) navigator.clipboard?.writeText(k).then(() => toast('Key copied. Keep it private: it controls this account'), () => toast('Could not copy the key'));
+    return;
+  }
+  if (b.matches('[data-auto-import]')) {
+    if (A.on || A.running || inFlight()) { toast('Stop the relay and let any settle land first'); return; }
+    const k = (prompt('Paste the relay account’s saved key (0x and 64 hex digits). It replaces the account in this browser; copy the current key first if it holds ETH.') || '').trim().toLowerCase();
+    if (!k) return;
+    if (!/^0x[0-9a-f]{64}$/.test(k)) { toast('That is not a key'); return; }
+    ls.set(RELAY_KEY, k);
+    if (ls.get(RELAY_KEY) !== k) { toast('This browser would not keep it'); return; }
+    A.acct = null; A.relay = null; A.bal = null;
+    paintAuto();
+    return;
+  }
   if (b.matches('[data-auto-add]')) busy(b, autoAdd).then(() => paintAuto());
   if (b.matches('[data-auto-out]')) busy(b, autoOut).then(() => paintAuto());
 });
@@ -637,6 +665,16 @@ evm.onElsewhere(restoreWallet);                                  // a wallet con
 const inView = () => !document.hidden && [...document.querySelectorAll('.tab.ops')].some((t) => !t.hidden);
 const readAll = () => { refresh().catch(() => {}); refreshProof().catch(() => {}); refreshBoard().catch(() => {}); };
 let started = false;
+// The Pay relays card (prove/pay-relays.js): the registry's relays, and an owner's controls for the wallet connected here. Started when the Relay tab opens.
+let payStarted = false;
+export function startPay() {
+  if (payStarted) return;
+  payStarted = true;
+  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=6c16db65')])
+    .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
+    .catch(() => { payStarted = false; });
+}
+
 export function startOps() {
   if (started) return;
   started = true;

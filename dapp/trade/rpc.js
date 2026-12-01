@@ -1,25 +1,47 @@
 import { bodyType } from '../rpc-body.js';
-import { refuses } from '../eth-nodes.js';
+import { refuses, logSpan } from '../eth-nodes.js';
+import * as NODES from '../eth-nodes.js';
 import { pace } from '../rpc-pace.js';
+import { communityTail } from '../community-nodes.js';
 export { bodyType };
 export const hedgeDelay = (fallback = 2500) => { try { const v = localStorage.getItem('tacit-trade-hedge-ms'); return v == null || v === '' || !Number.isFinite(Number(v)) ? fallback : Math.max(0, Number(v)); } catch { return fallback; } };
 const idOf = (h) => (typeof h === 'string' ? h.replace(/^https?:\/\//, '') : h.id);
 const LIMITED = /rate.?limit|usage limit|too many|\b429\b|compute units|capacity|quota|throttl|slow down/i;
-export const QUOTA = /api usage limit|usage limit|quota|daily limit/i;
+// a used-up allowance, as opposed to a busy moment: '… request units per day for origin …' is BuidlGuidl's cap on every visitor of this site together, which no retry in the next minutes can clear
+export const QUOTA = /api usage limit|usage limit|quota|daily limit|request units per (?:hour|day)/i;
 
+// Cheap reads of the LATEST state go to a light node first (ours, or the reader's own at 127.0.0.1): it answers from proofs and its limits are published
+// (eth-nodes.js LIMITS: logs 512, no numbered-block state), so the public nodes keep their per-address budgets for the deep reads only they can serve.
+// Receipts, transactions, blocks and logs are NOT here: a light node has no history index and answers an old transaction with null, which a caller reads as
+// "not there". 'tacit-light-first' = '0' in localStorage turns this off for one browser. A light node is recognised by its published log span, no host named here.
+const SHALLOW = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBalance', 'eth_getCode', 'eth_getStorageAt', 'eth_getTransactionCount', 'eth_call', 'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas']);
+const isLight = (h) => typeof h === 'string' && logSpan(h) === 512;
+// A node that keeps history only from a published block (eth-nodes.js LIMITS since: ours) has no older transaction or receipt, and its null for one is not "not there": such an
+// answer is passed over while another node is left to ask. Read through the namespace with `?.`: eth-nodes.js is served without a cache token, so a page can hold it older than this file.
+const NULL_IS_MISS = new Set(['eth_getTransactionByHash', 'eth_getTransactionReceipt']);
+const partialHistory = (h) => typeof h === 'string' && NODES.historyFrom?.(h) != null;
+const lightFirst = (hosts, method) => {
+  if (!SHALLOW.has(method) || !hosts.some(isLight)) return hosts;
+  try { if (localStorage.getItem('tacit-light-first') === '0') return hosts; } catch { }
+  return [...hosts.filter(isLight), ...hosts.filter((h) => !isLight(h))];
+};
+
+// A node that says when its allowance comes back ('retry in 51528 s', data.retryAfter) is believed, up to an hour: BuidlGuidl's cap is on every visitor of this site together, so a
+// probe every few minutes from every browser can only fail. Not exported: this file is served without a cache token, and a page may hold it older than the one that imports it.
+const toldMs = (e) => { const s = Number(e?.data?.retryAfter) || Number(/retry in ~?(\d+)\s*s\b/i.exec(String(e?.message || ''))?.[1]); return Number.isFinite(s) && s > 0 ? s * 1000 : null; };
 const SHARED = new WeakMap(), PAGE = {};
 export function nodeHealth({ now = () => Date.now(), store = null, key = 'tacit-rpc-rest-v1', strict = false, shared = false } = {}) {
   const scope = shared ? (typeof shared === 'object' || typeof shared === 'function' ? shared : PAGE) : null;
   const records = scope ? SHARED.get(scope) || SHARED.set(scope, new Map()).get(scope) : null;
   if (records?.has(key)) return records.get(key);
-  const REST = { limited: 15e3, slow: 20e3, down: 30e3, quota: 60e3 }, LONGEST = 120e3, QUOTA_LONGEST = 300e3, until = new Map(), strikes = new Map(), quota = new Set();
-  try { for (const [k, t] of Object.entries(JSON.parse(store?.getItem(key) || 'null') || {})) { const q = k.startsWith('q!'), id = q ? k.slice(2) : k; if (t > now()) { until.set(id, Math.min(t, now() + (q ? QUOTA_LONGEST : LONGEST))); if (q) quota.add(id); } } } catch { }
-  const save = () => { try { store?.setItem(key, JSON.stringify(Object.fromEntries([...until].filter(([, t]) => t > now()).map(([id, t]) => [quota.has(id) ? 'q!' + id : id, t])))); } catch { } };
+  const REST = { limited: 15e3, slow: 20e3, down: 30e3, quota: 60e3 }, LONGEST = 120e3, QUOTA_LONGEST = 300e3, TOLD_LONGEST = 3600e3, until = new Map(), strikes = new Map(), quota = new Set(), told = new Set();
+  try { for (const [k, t] of Object.entries(JSON.parse(store?.getItem(key) || 'null') || {})) { const q = k.startsWith('q!'), tq = k.startsWith('t!'), id = q || tq ? k.slice(2) : k; if (t > now()) { until.set(id, Math.min(t, now() + (tq ? TOLD_LONGEST : q ? QUOTA_LONGEST : LONGEST))); if (q || tq) quota.add(id); if (tq) told.add(id); } } } catch { }
+  const save = () => { try { store?.setItem(key, JSON.stringify(Object.fromEntries([...until].filter(([, t]) => t > now()).map(([id, t]) => [told.has(id) ? 't!' + id : quota.has(id) ? 'q!' + id : id, t])))); } catch { } };
   const health = {
     strict,
     order(hosts) { const t = now(), tired = (h) => (until.get(idOf(h)) || 0) > t; return [...hosts.filter((h) => !tired(h)), ...hosts.filter(tired)]; },
-    fail(h, kind = 'down') { const id = idOf(h), n = Math.min((strikes.get(id) || 0) + 1, 4); strikes.set(id, n); if (kind === 'quota') quota.add(id); else quota.delete(id); until.set(id, now() + Math.min(REST[kind] * 2 ** (n - 1), kind === 'quota' ? QUOTA_LONGEST : LONGEST)); save(); },
-    ok(h) { const id = idOf(h); strikes.delete(id); quota.delete(id); if (until.delete(id)) save(); },
+    fail(h, kind = 'down', toldFor = null) { const id = idOf(h), n = Math.min((strikes.get(id) || 0) + 1, 4); strikes.set(id, n); if (kind === 'quota') quota.add(id); else quota.delete(id); const tell = kind === 'quota' && toldFor > 0; if (tell) told.add(id); else told.delete(id); until.set(id, now() + (tell ? Math.min(Math.max(toldFor, REST.quota), TOLD_LONGEST) : Math.min(REST[kind] * 2 ** (n - 1), kind === 'quota' ? QUOTA_LONGEST : LONGEST))); save(); },
+    ok(h) { const id = idOf(h); strikes.delete(id); quota.delete(id); told.delete(id); if (until.delete(id)) save(); },
     quotaRest(h) { const id = idOf(h); return quota.has(id) && (until.get(id) || 0) > now(); },
   };
   records?.set(key, health);
@@ -32,13 +54,14 @@ const sendVia = (h, method, params, signal) => new Promise((resolve, reject) => 
 });
 export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeoutMs = 12e3, lastTimeoutMs = 30e3, fetchImpl = (...a) => fetch(...a), health = null } = {}) {
   return new Promise((resolve, reject) => {
-    const usable = hosts.filter((h) => typeof h === 'string' || !h.usable || h.usable(method, params));
+    // community nodes are appended last, for fee reads only and only once a pinned key has verified a list (community-nodes.js); no money-gating read reaches them
+    const usable = [...hosts, ...communityTail(method, params)].filter((h) => typeof h === 'string' || !h.usable || h.usable(method, params));
     if (!usable.length) return reject(new Error('no RPC answered'));
-    const ordered = health ? health.order(usable) : usable;
+    const ordered = health ? health.order(lightFirst(usable, method)) : lightFirst(usable, method);
     const urls = ordered.filter((h) => typeof h === 'string'), fine = urls.filter((h) => !refuses(h, method, params));
     const list = fine.length ? ordered.filter((h) => typeof h !== 'string' || fine.includes(h)) : ordered;
     const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), ctrls = new Set();
-    let next = 0, live = 0, over = false, last = null, hedge = 0, hedged = false;
+    let next = 0, live = 0, over = false, last = null, hedge = 0, hedged = false, softNull = false;
     const finish = (f, v) => { if (over) return; over = true; clearTimeout(hedge); for (const c of ctrls) c.abort(); f(v); };
     const launch = () => {
       if (over || next >= list.length) return;
@@ -53,12 +76,15 @@ export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeo
         if (!('result' in j)) throw new Error('rpc: no result');
         return j.result;
       })().then(
-        (v) => { clearTimeout(timer); ctrls.delete(ctrl); health?.ok(h); if (hedgeMs > 0) for (const c of ctrls) if (Date.now() - c.at >= hedgeMs) health?.fail(c.node, 'slow'); finish(resolve, v); },
+        (v) => {
+          clearTimeout(timer); ctrls.delete(ctrl); health?.ok(h);
+          if (v === null && NULL_IS_MISS.has(method) && partialHistory(h) && (next < list.length || live > 1)) { softNull = true; live--; if (next < list.length) launch(); return; }
+          if (hedgeMs > 0) for (const c of ctrls) if (Date.now() - c.at >= hedgeMs) health?.fail(c.node, 'slow'); finish(resolve, v); },
         (e) => {
           clearTimeout(timer); ctrls.delete(ctrl); live--; if (over) return;
           if (e.revert) return finish(reject, e);
-          if (health && (!e.rpc || health.strict || LIMITED.test(e.message))) health.fail(h, ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down');
-          last = e; if (next < list.length) launch(); else if (!live) finish(reject, last);
+          if (health && (!e.rpc || health.strict || LIMITED.test(e.message))) { const kind = ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down'; health.fail(h, kind, kind === 'quota' ? toldMs(e) : null); }
+          last = e; if (next < list.length) launch(); else if (!live) { if (softNull) finish(resolve, null); else finish(reject, last); }
         },
       );
     };

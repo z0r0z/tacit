@@ -6,7 +6,8 @@
 // Run: node tests/confidential-settle.mjs
 
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
-import { makeConfidentialSettler } from '../worker/src/confidential-settle.js';
+import { makeConfidentialSettler, CANCELLED } from '../worker/src/confidential-settle.js';
+import { createHash, randomBytes } from 'node:crypto';
 import assert from 'node:assert';
 
 const hash = (s) => '0x' + Buffer.from(keccak_256(new TextEncoder().encode(s))).toString('hex');
@@ -412,12 +413,12 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   ok('a sender whose job is proving waits for the others before their next');
 
   // a settler built afresh over the same store with a shared map (the worker builds one per request) reads each sender once
-  const store3 = freshStore(), shared = new Map();
+  const store3 = freshStore(), shared = new Map(), sharedKinds = new Map();
   const q3 = makeConfidentialSettler({ storage: store3, hash, now, sleep: instantSleep, senders: new Map() });
   for (let i = 0; i < 5; i++) await q3.submitJob({ type: 'transfer', op: op(`k${i}`), mode: 'prove', client: `s${i % 2}/24` });
   let reads = 0;
   const counted = { ...store3, getJob: async (id) => { reads++; return store3.getJob(id); } };
-  const fresh = () => makeConfidentialSettler({ storage: counted, hash, now, sleep: instantSleep, senders: shared });
+  const fresh = () => makeConfidentialSettler({ storage: counted, hash, now, sleep: instantSleep, senders: shared, kinds: sharedKinds });
   await fresh().nextJob();
   const firstLook = reads;
   reads = 0;
@@ -428,7 +429,7 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
 
 // ───────────────── 21. one sender's share of the queue is capped; others still get in ─────────────────
 {
-  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, maxProveOnlyPerSender: 0 });   // the tighter prove-only limit is test 24's business
   const op = (n) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n });
   for (let i = 0; i < 32; i++) await q.submitJob({ type: 'transfer', op: op(`c${i}`), mode: 'prove', client: '203.0.113.0/24' });
   await assert.rejects(q.submitJob({ type: 'transfer', op: op('c32'), mode: 'prove', client: '203.0.113.0/24' }), /32 of your jobs are already waiting/);
@@ -440,6 +441,296 @@ const routeOp = { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1000', 
   await assert.rejects(q.submitJob({ type: 'transfer', memos: [], mode: 'sealed', sealed, client: '203.0.113.0/24' }), /32 of your jobs/);
   assert.strictEqual((await q.submitJob({ type: 'transfer', memos: [], mode: 'sealed', sealed, client: '10.9.9.0/24' })).status, 'pending');
   ok('a sender with 32 jobs waiting is refused a 33rd (a sealed one too); a resend, another sender and a job with no sender still get in');
+}
+
+// ───────────────── 22. a settle is not counted behind prove-only jobs (the relay takes settles first), except one it is proving right now ───────────────
+{
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  const p1 = await q.submitJob({ type: 'transfer', op: op('ah-p1'), memos: [], mode: 'prove' });
+  const p2 = await q.submitJob({ type: 'transfer', op: op('ah-p2'), memos: [], mode: 'prove' });
+  const s1 = await q.submitJob({ type: 'transfer', op: op('ah-s1'), memos: [] });
+  const s2 = await q.submitJob({ type: 'transfer', op: op('ah-s2'), memos: [] });
+  assert.strictEqual((await q.jobStatus(s1.jobId)).ahead, 0, 'a settle with only prove-only jobs before it has nobody ahead: the relay takes it first');
+  assert.strictEqual((await q.jobStatus(s2.jobId)).ahead, 1, 'a second settle has the first one ahead, not the two prove-only jobs');
+  assert.strictEqual((await q.jobStatus(p2.jobId)).ahead, 1, 'a prove-only job still counts everything before it, as it waits behind them');
+  const claimed = await q.nextJob({ mode: 'prove' });
+  assert.strictEqual(claimed.jobId, p1.jobId);
+  assert.strictEqual((await q.jobStatus(s1.jobId)).ahead, 1, 'the prove-only job the relay is on right now holds the loop, so it counts');
+  ok('`ahead` for a settle counts the settles before it and the job being proved, not prove-only jobs it will pass');
+}
+
+// ───────────────── 23. the queue picture names what is waiting by kind and what the loop has been on longest ───────────────
+{
+  let t0 = 5000; const clock = () => t0;
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now: clock, sleep: instantSleep });
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  await q.submitJob({ type: 'farmunbond', op: op('qp1'), memos: [], mode: 'prove' });
+  await q.submitJob({ type: 'farmunbond', op: op('qp2'), memos: [], mode: 'prove' });
+  await q.submitJob({ type: 'transfer', op: op('qs1'), memos: [] });
+  assert.strictEqual((await q.queueStats()).pendingProveOnly, 2);
+  assert.strictEqual((await q.queueStats()).provingType, null, 'nothing is being proved yet');
+  await q.nextJob({ mode: 'prove' });
+  t0 += 200_000;
+  const st = await q.queueStats();
+  assert.strictEqual(st.proving, 1); assert.strictEqual(st.provingType, 'farmunbond (prove-only)');
+  assert.ok(st.oldestProvingSec >= 200, `the loop has been on it ${st.oldestProvingSec} s`);
+  assert.strictEqual(st.pendingProveOnly, 1); assert.strictEqual(st.pendingSettle, 1);
+  ok('queueStats: pendingProveOnly, and what the loop has been proving longest (a stuck queue shows here)');
+}
+
+// ───────────────── 24. one sender may have only a few prove-only jobs waiting (the relay is paid nothing for them); settles, paid and pre-proved ones are not held to it ───────────────
+{
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  const A = '203.0.113.0/24', B = '198.51.100.0/24';
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, maxProveOnlyPerSender: 3 });
+  const mine = [];
+  for (let i = 0; i < 3; i++) mine.push((await q.submitJob({ type: 'farmunbond', op: op(`po${i}`), memos: [], mode: 'prove', client: A })).jobId);
+  await assert.rejects(q.submitJob({ type: 'farmunbond', op: op('po3'), memos: [], mode: 'prove', client: A }), /3 of your prove-only jobs are already waiting/, 'a fourth prove-only job from the same network is turned back');
+  assert.ok((await q.submitJob({ type: 'farmunbond', op: op('po0'), memos: [], mode: 'prove', client: A })).deduped, 'the same job sent again is still answered, it takes no new place');
+  assert.strictEqual((await q.submitJob({ type: 'transfer', op: op('s0'), memos: [], client: A })).status, 'pending', 'a relayed settle from the same network is not held to it');
+  assert.strictEqual((await q.submitJob({ type: 'farmunbond', op: op('b0'), memos: [], mode: 'prove', client: B })).status, 'pending', 'another network is not affected');
+  assert.strictEqual((await q.submitJob({ type: 'farmunbond', op: op('e0'), memos: [], mode: 'prove', client: A, early: true })).status, 'pending', 'a proof asked for ahead of a press (the page pre-proving) is exempt');
+  assert.strictEqual((await q.submitJob({ type: 'farmunbond', op: op('p0'), memos: [], mode: 'prove', client: A, paid: true })).status, 'pending', 'one the relay is paid for is exempt');
+  assert.strictEqual((await q.submitJob({ type: 'farmunbond', op: op('n0'), memos: [], mode: 'prove' })).status, 'pending', 'a job with no sender is held to no one’s share');
+  // a slot frees when one ends
+  const claimed = await q.nextJob({ mode: 'prove' });
+  await q.ackJob(claimed.jobId, { error: 'groth16 proof failed' });
+  assert.strictEqual((await q.submitJob({ type: 'farmunbond', op: op('po4'), memos: [], mode: 'prove', client: A })).status, 'pending', 'once one of theirs has ended a new one may join');
+  // the default is six, and 0 turns it off
+  const d = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  for (let i = 0; i < 6; i++) await d.submitJob({ type: 'farmunbond', op: op(`d${i}`), memos: [], mode: 'prove', client: A });
+  await assert.rejects(d.submitJob({ type: 'farmunbond', op: op('d6'), memos: [], mode: 'prove', client: A }), /6 of your prove-only jobs/);
+  const off = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, maxProveOnlyPerSender: 0 });
+  for (let i = 0; i < 10; i++) await off.submitJob({ type: 'farmunbond', op: op(`o${i}`), memos: [], mode: 'prove', client: A });
+  ok('a sender is held to a few prove-only jobs waiting (default 6): settles, paid, pre-proved, other networks and unsent-from ones are not; a slot frees when one ends; 0 turns it off');
+}
+
+// ───────────────── 25. ops that pin the pool's reserves are taken first, and the rest are held back only so long ─────────────────
+{
+  const t0 = t;
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map() });
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  const tr1 = await q.submitJob({ type: 'transfer', op: op('pin-t1'), memos: [], client: 'a/24' });
+  const tr2 = await q.submitJob({ type: 'transfer', op: op('pin-t2'), memos: [], client: 'b/24' });
+  const sw1 = await q.submitJob({ type: 'route', op: op('pin-s1'), memos: [], client: 'c/24' });
+  const sw2 = await q.submitJob({ type: 'swap', op: op('pin-s2'), memos: [], client: 'c/24' });
+  const lp1 = await q.submitJob({ type: 'lp', op: op('pin-l1'), memos: [], client: 'd/24' });
+  assert.strictEqual((await q.jobStatus(tr1.jobId)).ahead, 3, 'a transfer queued first has the three that pin reserves ahead of it');
+  assert.strictEqual((await q.jobStatus(sw1.jobId)).ahead, 0);
+  const got = [];
+  for (let k = 0; k < 5; k++) got.push((await q.nextJob()).jobId);
+  assert.deepStrictEqual(got, [sw1.jobId, lp1.jobId, sw2.jobId, tr1.jobId, tr2.jobId],
+    'the pinned ones go first, each sender in turn (c’s second after the others’ first), then the rest in arrival order');
+  ok('a swap, route or liquidity add is taken before a transfer queued earlier, senders still in turn');
+
+  // a sender's turns are counted within each group: their swap is their first among the swaps, though a transfer of theirs came before it
+  const q1b = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map() });
+  await q1b.submitJob({ type: 'transfer', op: op('rd-t'), memos: [], client: 'a/24' });
+  const aSwap = await q1b.submitJob({ type: 'swap', op: op('rd-a'), memos: [], client: 'a/24' });
+  const bSwap = await q1b.submitJob({ type: 'swap', op: op('rd-b'), memos: [], client: 'b/24' });
+  assert.strictEqual((await q1b.nextJob()).jobId, aSwap.jobId, 'a’s swap is a’s first swap and came first');
+  assert.strictEqual((await q1b.nextJob()).jobId, bSwap.jobId);
+  ok('a sender’s turns among the swaps do not count their transfers');
+
+  // a job that has waited the head start is no longer behind them, and takes its place by arrival
+  const q2 = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map() });
+  t = t0 + 1000;
+  const old = await q2.submitJob({ type: 'transfer', op: op('age-t'), memos: [], client: 'a/24' });
+  t = t0 + 1000 + 100_000;
+  const fresh1 = await q2.submitJob({ type: 'swap', op: op('age-s1'), memos: [], client: 'b/24' });
+  assert.strictEqual((await q2.jobStatus(old.jobId)).ahead, 1, 'inside the head start the transfer is behind the swap');
+  t = t0 + 1000 + 125_000;
+  const fresh2 = await q2.submitJob({ type: 'swap', op: op('age-s2'), memos: [], client: 'c/24' });
+  assert.strictEqual((await q2.jobStatus(old.jobId)).ahead, 0, 'past it the transfer is first again, by its arrival');
+  const order = [];
+  for (let k = 0; k < 3; k++) order.push((await q2.nextJob()).jobId);
+  assert.deepStrictEqual(order, [old.jobId, fresh1.jobId, fresh2.jobId]);
+  t = t0;
+  ok('a job passed over for two minutes goes back to its place by arrival, so a run of swaps cannot hold the others back');
+
+  // a record with no queue time (queued before it was kept) is never held behind, and the kinds are read once across settlers sharing a map
+  const store3 = freshStore(), shared = new Map(), sharedKinds = new Map();
+  const q3 = makeConfidentialSettler({ storage: store3, hash, now, sleep: instantSleep, senders: shared, kinds: sharedKinds });
+  const noTime = await q3.submitJob({ type: 'transfer', op: op('nt-t'), memos: [], client: 'a/24' });
+  const j = await store3.getJob(noTime.jobId); delete j.createdAt; await store3.putJob(noTime.jobId, j);
+  sharedKinds.clear(); shared.clear();
+  const sw = await q3.submitJob({ type: 'swap', op: op('nt-s'), memos: [], client: 'b/24' });
+  assert.strictEqual((await q3.nextJob()).jobId, noTime.jobId, 'with no queue time on record the job keeps its place by arrival');
+  let reads = 0;
+  const counted = { ...store3, getJob: async (id) => { reads++; return store3.getJob(id); } };
+  sharedKinds.clear(); shared.clear();
+  await makeConfidentialSettler({ storage: counted, hash, now, sleep: instantSleep, senders: shared, kinds: sharedKinds }).nextJob();
+  const first = reads; reads = 0;
+  await makeConfidentialSettler({ storage: counted, hash, now, sleep: instantSleep, senders: shared, kinds: sharedKinds }).nextJob();
+  assert.ok(first >= 2 && reads < first, `a later settler over the same maps reads no kind again (${first} reads, then ${reads})`);
+  assert.ok(sw.jobId);
+  ok('a job with no queue time on record is not held behind, and a job’s kind is read once across settlers sharing a map');
+
+  // a sender whose swap was refused because the pool moved has one place at the head of the queue for their next swap or add
+  const MOVED = 'swap not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)';
+  const store5 = freshStore(), q5 = makeConfidentialSettler({ storage: store5, hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map(), retries: new Map() });
+  const stale = await q5.submitJob({ type: 'route', op: op('rl-stale'), memos: [], client: 'a/24' });
+  const others = [];
+  for (const [i, c] of ['b/24', 'c/24', 'd/24'].entries()) others.push((await q5.submitJob({ type: i ? 'swap' : 'route', op: op(`rl-o${i}`), memos: [], client: c })).jobId);
+  assert.strictEqual((await q5.nextJob()).jobId, stale.jobId);
+  await q5.ackJob(stale.jobId, { error: MOVED });
+  const again = await q5.submitJob({ type: 'route', op: op('rl-again'), memos: [], client: 'a/24' });
+  assert.strictEqual((await q5.jobStatus(again.jobId)).ahead, 0, 'the sender’s second try is first, ahead of the swaps that were already waiting');
+  const second = await q5.submitJob({ type: 'route', op: op('rl-again2'), memos: [], client: 'a/24' });
+  assert.strictEqual((await q5.jobStatus(second.jobId)).ahead, 4, 'the place was used once: a third job from the sender waits behind the others (and their own first)');
+  const restarted = makeConfidentialSettler({ storage: store5, hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map(), retries: new Map() });
+  assert.strictEqual((await restarted.jobStatus(again.jobId)).ahead, 0, 'the place is on the job’s record: a worker restarted since still has it first');
+  const lane = []; for (let k = 0; k < 5; k++) lane.push((await q5.nextJob()).jobId);
+  assert.deepStrictEqual(lane, [again.jobId, ...others, second.jobId]);
+  ok('a swap refused for a moved pool gives its sender one place at the head of the queue for the next');
+
+  // not for other senders, other refusals, other kinds of job, or after it ends
+  const q6 = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map(), retries: new Map() });
+  const fail = async (type, client, error, n) => { const x = await q6.submitJob({ type, op: op(n), memos: [], client }); const c = await q6.nextJob(); await q6.ackJob(c.jobId, { error }); return x; };
+  await fail('route', 'a/24', MOVED, 'x1');
+  await fail('route', 'e/24', 'swap failed: the relay fee is below the floor', 'x2');
+  await fail('transfer', 'f/24', MOVED, 'x3');
+  await q6.submitJob({ type: 'route', op: op('x-w'), memos: [], client: 'g/24' });
+  const e1 = await q6.submitJob({ type: 'route', op: op('x4'), memos: [], client: 'e/24' });
+  const f1 = await q6.submitJob({ type: 'route', op: op('x5'), memos: [], client: 'f/24' });
+  const a1 = await q6.submitJob({ type: 'route', op: op('x6'), memos: [], client: 'z/24' });
+  assert.strictEqual((await q6.jobStatus(e1.jobId)).ahead, 1, 'another kind of refusal gives no place');
+  assert.strictEqual((await q6.jobStatus(f1.jobId)).ahead, 2, 'a refusal of a transfer gives no place');
+  assert.strictEqual((await q6.jobStatus(a1.jobId)).ahead, 3, 'a stranger gets none');
+  t = t0 + 11 * 60 * 1000;
+  const late = await q6.submitJob({ type: 'route', op: op('x7'), memos: [], client: 'a/24' });
+  assert.strictEqual((await q6.jobStatus(late.jobId)).ahead, 4, 'after ten minutes the place is gone');
+  t = t0;
+  ok('the place is for the same sender, after a pool-moved refusal of a swap or add, and lapses');
+
+  // the maps are pruned like the senders one
+  const big = new Map(), bigKinds = new Map();
+  for (let i = 0; i < 300; i++) { big.set(`x${i}`, 'z'); bigKinds.set(`x${i}`, { pinned: false, at: 0 }); }
+  const q4 = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: big, kinds: bigKinds });
+  await q4.submitJob({ type: 'swap', op: op('prune'), memos: [], client: 'a/24' });
+  await q4.nextJob();
+  assert.ok(big.size < 10 && bigKinds.size < 10, `ids no longer queued are dropped from both maps (${big.size}, ${bigKinds.size})`);
+  ok('the sender and kind maps drop jobs that left the queue');
+}
+
+// ───────────────── 25b. the proofs nobody watches (a bridge mint, a swap's pool refund) wait behind the ops a person is waiting on, for two minutes ─────────────────
+{
+  const t0 = t;
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  const mk = () => makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map() });
+  // a run of bridge mints and fast-bridge proofs came first; a person's unwrap, send and wrap came after, and a swap came last
+  const q = mk();
+  const m1 = await q.submitJob({ type: 'bridgemint', op: op('pt-m1'), memos: [], client: 'a/24' });
+  const l1 = await q.submitJob({ type: 'adaptorrefund', op: op('pt-l1'), memos: [], client: 'b/24' });
+  const c1 = await q.submitJob({ type: 'bridgestealthmint', op: op('pt-c1'), memos: [], client: 'c/24' });
+  const u1 = await q.submitJob({ type: 'unwrap', op: op('pt-u1'), memos: [], client: 'd/24' });
+  const tr = await q.submitJob({ type: 'transfer', op: op('pt-t1'), memos: [], client: 'e/24' });
+  const w1 = await q.submitJob({ type: 'wrap', op: op('pt-w1'), memos: [], client: 'f/24' });
+  const sw = await q.submitJob({ type: 'swap', op: op('pt-s1'), memos: [], client: 'g/24' });
+  assert.strictEqual((await q.jobStatus(m1.jobId)).ahead, 4, 'the bridge mint queued first has the swap and the three ops a person waits on ahead of it');
+  const got = [];
+  for (let k = 0; k < 7; k++) got.push((await q.nextJob()).jobId);
+  assert.deepStrictEqual(got, [sw.jobId, u1.jobId, tr.jobId, w1.jobId, m1.jobId, l1.jobId, c1.jobId],
+    'the swap first, then what a person waits on in arrival order, then the patient ones in arrival order');
+  ok('a bridge mint and a swap\'s refund are taken after the unwrap, send and wrap that arrived behind them');
+
+  // a swap's pool lock and claim are watched (the Bitcoin page): taken in their place by arrival, with what a person waits on
+  const q4 = mk();
+  const lk = await q4.submitJob({ type: 'adaptorlock', op: op('pw-l'), memos: [], client: 'a/24' });
+  const cl = await q4.submitJob({ type: 'adaptorclaim', op: op('pw-c'), memos: [], client: 'b/24' });
+  const uw = await q4.submitJob({ type: 'unwrap', op: op('pw-u'), memos: [], client: 'c/24' });
+  const seen4 = [];
+  for (let k = 0; k < 3; k++) seen4.push((await q4.nextJob()).jobId);
+  assert.deepStrictEqual(seen4, [lk.jobId, cl.jobId, uw.jobId], 'a swap\'s lock and claim are not held behind an unwrap that came after them');
+  ok('a swap\'s pool lock and claim are taken by arrival, not held two minutes behind the others');
+
+  // a patient job that has waited the head start is back in its place by arrival: a run of unwraps cannot hold a bridge mint back
+  const q2 = mk();
+  t = t0 + 1000;
+  const old = await q2.submitJob({ type: 'bridgemint', op: op('pa-m'), memos: [], client: 'a/24' });
+  t = t0 + 1000 + 100_000;
+  const u2 = await q2.submitJob({ type: 'unwrap', op: op('pa-u1'), memos: [], client: 'b/24' });
+  assert.strictEqual((await q2.jobStatus(old.jobId)).ahead, 1, 'inside the two minutes the mint is behind the unwrap');
+  t = t0 + 1000 + 125_000;
+  const u3 = await q2.submitJob({ type: 'unwrap', op: op('pa-u2'), memos: [], client: 'c/24' });
+  assert.strictEqual((await q2.jobStatus(old.jobId)).ahead, 0, 'past them it is first again, by its arrival');
+  const order = [];
+  for (let k = 0; k < 3; k++) order.push((await q2.nextJob()).jobId);
+  assert.deepStrictEqual(order, [old.jobId, u2.jobId, u3.jobId]);
+  t = t0;
+  ok('a bridge mint that has waited two minutes goes back to its place by arrival, so a run of unwraps cannot hold it back');
+
+  // alone, a patient job is taken at once: nothing is held for the others
+  const q3 = mk();
+  const only = await q3.submitJob({ type: 'adaptorrefund', op: op('pl-c'), memos: [], client: 'a/24' });
+  assert.strictEqual((await q3.nextJob()).jobId, only.jobId);
+  ok('a patient job with nothing else waiting is taken at once');
+}
+
+// ───────────────── 26. the queue says how many swaps and liquidity adds wait for the relay (it does not hold them for company or a prove-only job) ─────────────────
+{
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep, senders: new Map(), kinds: new Map(), retries: new Map() });
+  const op = (k) => ({ chainBinding: '0xcb', spendRoot: '0xr', fee: 0, n: k });
+  assert.strictEqual((await q.queueStats()).pendingPinned, 0);
+  await q.submitJob({ type: 'transfer', op: op('ps-t'), memos: [] });
+  await q.submitJob({ type: 'route', op: op('ps-r1'), memos: [] });
+  await q.submitJob({ type: 'lp', op: op('ps-l'), memos: [] });
+  await q.submitJob({ type: 'lpremove', op: op('ps-rm'), memos: [] });
+  await q.submitJob({ type: 'swap', op: op('ps-s-proveonly'), memos: [], mode: 'prove' });
+  await q.submitJob({ type: 'swap', op: op('ps-s-early'), memos: [], mode: 'prove', early: true });
+  const st = await q.queueStats();
+  assert.strictEqual(st.pendingPinned, 3, 'a relayed route, a liquidity add and a removal count; a transfer, a prove-only swap and a proof asked for ahead of a press do not');
+  const c = await q.nextJob();
+  assert.strictEqual(c.type, 'route');
+  assert.strictEqual((await q.queueStats()).pendingPinned, 2, 'one being proved is not waiting');
+  await q.ackJob(c.jobId, { error: 'swap not proved: the pool moved after this was built (0x29b3c833)' });
+  assert.strictEqual((await q.queueStats()).pendingPinned, 2);
+  assert.strictEqual((await q.nextJob()).type, 'lp', 'then the add, then the removal, both before the transfer queued first');
+  assert.strictEqual((await q.nextJob()).type, 'lpremove');
+  assert.strictEqual((await q.nextJob()).type, 'swap', 'a prove-only swap is the same kind of job for its pool');
+  assert.strictEqual((await q.nextJob()).type, 'transfer');
+  ok('queueStats: pendingPinned counts the relayed swaps and adds that wait, not prove-only, early, claimed or other kinds');
+}
+
+// ───────────────── cancel: a sender drops its own job while it waits unclaimed, with the secret only it holds ─────────────────
+{
+  const pair = () => { const secret = '0x' + randomBytes(32).toString('hex'); return { secret, hash: '0x' + createHash('sha256').update(secret).digest('hex') }; };
+  const q = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const k = pair(), other = pair();
+  const a = await q.submitJob({ type: 'route', op: routeOp, cancel: k.hash, client: '1.2.3.0/24' });
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: other.secret })).ok, false, 'a wrong secret drops nothing');
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: 'nope' })).ok, false, 'a malformed secret drops nothing');
+  assert.strictEqual(await q.pendingCount(), 1);
+  const r = await q.cancelJob({ jobId: a.jobId, secret: k.secret.toUpperCase().replace('0X', '0x') });
+  assert.strictEqual(r.ok, true, 'the secret drops it (hex case aside)');
+  assert.strictEqual(await q.pendingCount(), 0, 'out of the queue');
+  const st = await q.jobStatus(a.jobId);
+  assert.strictEqual(st.status, 'failed');
+  assert.strictEqual(st.error, CANCELLED);
+  assert.match(CANCELLED, /nothing was spent/);
+  assert.strictEqual(await q.nextJob(), null, 'nothing left to claim');
+  assert.strictEqual((await q.cancelJob({ jobId: a.jobId, secret: k.secret })).ok, false, 'twice is a no-op');
+  const again = await q.submitJob({ type: 'route', op: routeOp, cancel: k.hash });
+  assert.strictEqual(again.status, 'pending', 'the same op can be sent again after a cancel (a failed job is resubmittable)');
+  ok('cancelJob: the right secret drops a pending job (failed, out of the queue, never claimed); a wrong or malformed one does nothing');
+
+  const q2 = makeConfidentialSettler({ storage: freshStore(), hash, now, sleep: instantSleep });
+  const b = await q2.submitJob({ type: 'route', op: routeOp, cancel: k.hash });
+  const c = await q2.nextJob();
+  assert.strictEqual(c.jobId, b.jobId);
+  const late = await q2.cancelJob({ jobId: b.jobId, secret: k.secret });
+  assert.strictEqual(late.ok, false, 'a claimed job runs its course');
+  assert.strictEqual(late.status, 'proving');
+  assert.strictEqual((await q2.jobStatus(b.jobId)).status, 'proving');
+  const d = await q2.submitJob({ type: 'swap', op: swapOp });
+  assert.strictEqual((await q2.cancelJob({ jobId: d.jobId, secret: k.secret })).ok, false, 'a job sent without a cancel hash cannot be dropped');
+  const e = await q2.submitJob({ type: 'swap', op: lpOp, mode: 'prove', cancel: k.hash });
+  assert.strictEqual((await q2.cancelJob({ jobId: e.jobId, secret: k.secret })).ok, false, 'a prove-only job keeps no cancel hash');
+  const sealed = { worker: 'w1', epk: '0x02' + '11'.repeat(32), iv: 'AAAAAAAAAAAAAAAA', ct: 'B'.repeat(64) };
+  const sj = await q2.submitJob({ type: 'route', mode: 'sealed', sealed, memos: [], cancel: other.hash });
+  assert.strictEqual((await q2.cancelJob({ jobId: sj.jobId, secret: other.secret })).ok, true, 'a sealed job is dropped the same way');
+  ok('cancelJob: a claimed job, one sent without a hash and a prove-only one are never dropped; a sealed one is');
 }
 
 console.log(`\n${n} confidential-settle checks passed.`);

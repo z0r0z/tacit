@@ -10,16 +10,11 @@
     "https://tacit.finance"
   ],
   "trustProxy": true,
+  "clientIp": { "header": "x-forwarded-for", "hops": 2, "proxies": "cloudflare" },
   "tickSecs": 15,
   "alertSecs": 3600,
   "lowFreeTac": 2000,
   "lowEth": "0.002",
-  "refill": {
-    "treasury": "0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2",
-    "lowWaterTac": 5000,
-    "chunkTac": 5000,
-    "maxPerDayTac": 20000
-  },
   "btcBases": [
     "https://mempool.space/api",
     "https://blockstream.info/api",
@@ -33,10 +28,15 @@
   "reserve": {
     "reserveSecs": 300,
     "extendSecs": 7200,
-    "maxUnbackedShare": 0.5
+    "maxUnbackedShare": 0.5,
+    "perClient": 2,
+    "perBoard": 4
   },
   "inventory": {
     "refreshSecs": 60
+  },
+  "refill": {
+    "minShieldTac": 10
   },
   "quote": {
     "minAmount": "1000000000",

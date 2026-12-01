@@ -24,6 +24,16 @@ export const ownWhy = (e) => (e?.code === 'open'
   : e?.code === 'relay_held'
     ? 'The relay is catching up on its sends, so your wallet sends this one: the relay proves it, then you confirm it (a network fee, paid in ETH).'
     : 'Today’s free relay sends for this are used up, so your wallet sends this one: the relay proves it, then you confirm it (a network fee, paid in ETH).');
+// An add is proved against the pool's exact reserves (PoolReserveMismatch, 0x29b3c833): a trade landing while it is proved ends that proof for good, from a
+// relay or from a wallet alike. `moved` is what the front page's own send tags such a refusal with.
+export const poolMoved = (e) => !!e?.moved || /29b3c833|PoolReserveMismatch|the pool moved while/i.test(`${e?.data?.data || e?.data || ''} ${e?.message || ''}`);
+// A proof the relay holds open for any sender: whether the pool, as it stands now, refuses it as moved (so it is proved again and not waited for). False when it
+// cannot be told (no memos to send it with, or it is refused for another reason): the caller then waits for it as before.
+export async function openProofMoved(t, open) {
+  if (!open?.publicValues || !open?.proof || !Array.isArray(open.memos)) return false;
+  try { await t.rpc('eth_call', [{ to: t.cfg.pool, data: t.settleCalldata({ publicValues: open.publicValues, proof: open.proof, memos: open.memos }) }, 'latest']); return false; }
+  catch (e) { return !!(e?.revert || /revert/i.test(String(e?.message || e))) && poolMoved(e); }
+}
 // → selfSettle for the pool module's steps: the proof sent to the pool from `from` (an address, or a function giving it), after the node
 // has estimated it (a step that would not go through is not sent). null without a wallet that sends.
 export function walletSettle(t, wallet, from, { confirm = () => {} } = {}) {
@@ -35,13 +45,13 @@ export function walletSettle(t, wallet, from, { confirm = () => {} } = {}) {
     let gas = null;
     try { gas = (BigInt(await t.rpc('eth_estimateGas', [{ from: who, to, data }])) * 13n) / 10n; }
     catch (e) {
-      if (e?.revert || /revert/i.test(String(e?.message || e))) throw new Error('This step would not go through as the pool stands now, so nothing was sent. Press again.');
+      if (e?.revert || /revert/i.test(String(e?.message || e))) throw Object.assign(new Error('This step would not go through as the pool stands now, so nothing was sent. Press again.'), poolMoved(e) ? { moved: true } : {});
     }
     confirm();
     const hash = await wallet.sendTx({ to, data, from: who, ...(gas ? { gas } : {}) });
     const rc = await wallet.receipt(hash);
     if (rc?.status !== '0x1') throw new Error(`The transaction did not go through (${String(hash).slice(0, 10)}…). Nothing was lost but its network fee: press again.`);
-    return { txHash: hash };
+    return { txHash: rc.transactionHash || hash };                                  // a speed-up in the wallet went in under another hash: the pool module reads the memos from that one's receipt
   };
 }
 // The step through the relay; when the relay will prove it but not send it, again with the wallet sending (`onOwn(e)` first, to say so).
@@ -124,6 +134,13 @@ export function farmManager(t, named) {
   if (named && String(named).toLowerCase() !== String(mine).toLowerCase()) throw new Error('This farm names a manager other than the configured one, so nothing was added.');
   return mine;
 }
+// The two coin names of a pool, for a page: the pool's own tickers where it has them and, for a coin it has no ticker for (SPX), the one the farm's pair
+// names that the other side is not (a page printed "null" for it).
+export function coinNames(a, b, pair) {
+  const bare = (x) => String(x || '').replace(/^c/, '').replace(/^tETH$/, 'ETH');
+  const left = String(pair || '').split('/').map((x) => x.trim()).filter(Boolean).filter((x) => bare(x) !== bare(a) && bare(x) !== bare(b));
+  return [a || left.shift() || 'a coin', b || left.shift() || 'a coin'];
+}
 // The controller a pool's farm entry bonds into: a standalone farm's own, else the manager. What the farm program (an API answer) names must match
 // this page's configuration, so the answer can never point an entry at another contract.
 export function farmControllerOf(t, p, manager) {
@@ -132,4 +149,5 @@ export function farmControllerOf(t, p, manager) {
   if (!f || String(f.controller).toLowerCase() !== String(p.controller).toLowerCase()) throw new Error('This farm names a controller other than the configured one, so nothing was added.');
   return f.controller;
 }
-export const bond = (t, priv, { manager, aNote, bNote, feeBps, waitOpts, own = null, onOwn }) => relayedOrOwn((s) => t.lpBond({ walletPriv: priv, controller: farmManager(t, manager), aNote, bNote, feeBps: Number(feeBps ?? 30), waitOpts, ...via(s) }), own, onOwn);
+// `pool` is the farm program's row for the pool being joined (its `standalone`, `lpAsset` and `controller`); with none the entry is the launch manager's.
+export const bond = (t, priv, { manager, pool, aNote, bNote, feeBps, waitOpts, own = null, onOwn }) => relayedOrOwn((s) => t.lpBond({ walletPriv: priv, controller: farmControllerOf(t, pool, manager), aNote, bNote, feeBps: Number(feeBps ?? 30), waitOpts, ...via(s) }), own, onOwn);

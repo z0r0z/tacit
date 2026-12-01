@@ -1,14 +1,14 @@
-import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=67d4d4de';
+import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=62e53b1d';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { wrapEth, wrapFirst, wrapCalldata, settle, relayState, relayStopped, relayWords } from '/teth/wrap.js?cb=831e546a';
-import { wrapQuote, WRAP_TIP } from '/teth/read.js?cb=c02d8bf6';
+import { wrapEth, wrapFirst, wrapCalldata, settle, relayState, relayStopped, relayWords } from '/teth/wrap.js?cb=ce5e16c2';
+import { wrapQuote, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
 import { secp, keccak_256, sha256, bytesToHex } from '/vendor/tacit-deps.min.js';
-import { makeRunner } from '/activity.js?cb=a0384066';
+import { makeRunner } from '/activity.js?cb=5323f19f';
 
 export { Cancelled, relayWords };
 
 let namesP = null;
-const names = () => (namesP ||= import('/confidential-names.js?cb=d41cb8bd').then(({ makeConfidentialNames, makeMainnetCall }) => makeConfidentialNames({ call: makeMainnetCall(), secp, keccak256: keccak_256 })).catch((e) => { namesP = null; throw e; }));
+const names = () => (namesP ||= import('/confidential-names.js?cb=5a3ba07b').then(({ makeConfidentialNames, makeMainnetCall }) => makeConfidentialNames({ call: makeMainnetCall(), secp, keccak256: keccak_256 })).catch((e) => { namesP = null; throw e; }));
 export async function resolveTacit(raw) {
   const n = await names();
   const local = (s) => {
@@ -21,11 +21,14 @@ const API = 'https://api.tacit.finance';
 const lc = (s) => String(s || '').toLowerCase();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const floorMiss = (e) => /fee below the current floor/i.test(String(e?.message || ''));
+const FLOOR_TRIES = 2;
 const pending = (e) => !!e?.open || /settle timed out|status polling for job|prove timed out|waiting for a sender|settle held/i.test(String(e?.message || ''));
 const IN_USE_MS = 20 * 60e3;
 const mayGoThrough = (words, cause) => Object.assign(new Error(`${words} Your swap may still go through: check your private balance in a few minutes before swapping again.`), { pending: true, cause });
 const twoDigits = (v) => { if (v <= 0n) return 0n; const d = BigInt(String(v).length); if (d <= 2n) return v; const m = 10n ** (d - 2n); return ((v + m - 1n) / m) * m; };
-const kept = (msg, cause) => Object.assign(new Error(msg), { kept: true, cause });
+const kept = (msg, cause, extra = null) => Object.assign(new Error(msg), { kept: true, cause, ...extra });
+// Why a swap stopped when its price moved: past the least the holder takes, or because the pool kept moving under every build of it (confidential-pool-ux.js route, submitWrapSwap).
+const movedWords = (e) => (e?.poolMoving ? 'the pool kept moving while it was proved.' : 'the price moved past what was quoted.');
 const ZERO = '0x0000000000000000000000000000000000000000', ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4', E10 = 10n ** 10n;
 const EXIT_TTL = 1800;
 const nonce = () => BigInt('0x' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')).toString();
@@ -36,6 +39,15 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   const busy = new Map();
   const free = (n) => !(Date.now() - (busy.get(lc(n.leaf)) || 0) < IN_USE_MS);
   const run = () => (wait ? { wait } : runner ||= makeRunner({ api: API, base: async () => API, pub: () => key.key?.pubHex || null }));
+  // A timeline of the last private swap or send, to see where the time goes: when each step began and how long since the one before. Kept in this page only (never sent
+  // anywhere): copy(tacitTimeline()) in the console shows it. 2026-11-19: a tETH to cUSD swap took 3 minutes, 50 s of it between the split landing and the swap being posted,
+  // and the code alone did not say where.
+  const TL = [];
+  const mark = (what) => { const t = Date.now(); TL.push({ at: t, since: TL.length ? t - TL[TL.length - 1].at : 0, what }); if (TL.length > 60) TL.shift(); try { console.debug('[tacit timeline]', `+${TL[TL.length - 1].since} ms`, what); } catch { } };
+  const timeline = () => TL.map((x) => ({ time: new Date(x.at).toISOString().slice(11, 23), sinceMs: x.since, step: x.what }));
+  if (typeof window !== 'undefined') window.tacitTimeline = timeline;
+  // the page's wait object, with the moment its job is posted marked
+  const marked = (w, label) => { if (!w || typeof w !== 'object') return w; const j = w.onJob; w.onJob = (id, ...r) => { try { mark(`${label}: job posted ${String(id).slice(0, 12)}`); } catch { } return typeof j === 'function' ? j(id, ...r) : undefined; }; return w; };
 
   function reset() { held = null; heldP = null; busy.clear(); }
   function lock() { if (!session) key.lock(); forgetUx(); reset(); }
@@ -57,6 +69,10 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     })().catch((e) => { readFailed = true; throw e; }).finally(() => { heldP = null; }));
   }
   const of = (id) => { const g = held?.byAsset?.[lc(id)]; const notes = (g?.notes || []).filter(free); return { value: notes.reduce((a, n) => a + BigInt(n.value), 0n), notes }; };
+  // Where a note stands in the balance last read: 'free' (it can be spent), 'busy' (a job on it may still go through: it is held back) or 'gone' (not in the balance: it was spent).
+  const noteStand = (id, leaf) => { const n = (held?.byAsset?.[lc(id)]?.notes || []).find((x) => lc(x.leaf) === lc(leaf)); return !n ? 'gone' : free(n) ? 'free' : 'busy'; };
+  // The note a swap made, found again later: the first spendable note of the asset that was not there before (`before`, its leaves) and holds at least the least the swap pays.
+  const newer = (id, before, min) => of(id).notes.find((x) => !before.has(lc(x.leaf)) && BigInt(x.value) >= BigInt(min)) || null;
   const byValue = (a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : BigInt(a.value) > BigInt(b.value) ? 1 : 0);
 
   const AHEAD_MAX = 12, SLOTS_KEY = 'tacit-swap-slots-v1:', PROOFS_KEY = 'tacit-swap-proofs-v1:';
@@ -217,24 +233,27 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     await read(true);
     const has = of(asset).notes.find((n) => BigInt(n.value) === units);
     if (has) return has;
-    const t = await getUx(), fee = HERE ? 0n : BigInt(await t.quoteOpFee(ticker, 'transfer')), need = units + fee, up = [...of(asset).notes].sort(byValue);
+    const t = await getUx(), fee = FREE() ? 0n : BigInt(await t.quoteOpFee(ticker, 'transfer')), need = units + fee, up = [...of(asset).notes].sort(byValue);
     let picked = up.filter((n) => BigInt(n.value) >= need).slice(0, 1), sum = picked.length ? BigInt(picked[0].value) : 0n;
     for (const n of picked.length ? [] : [...up].reverse()) { if (sum >= need || picked.length === 16) break; picked.push(n); sum += BigInt(n.value); }
     if (sum < need) throw Object.assign(new Error('short'), { code: 'short', most: sum > fee ? sum - fee : 0n, fee });
     say(picked.length > 1 ? 'combine' : 'split');
+    mark(`${picked.length > 1 ? `combining ${picked.length} notes` : 'splitting a note'} to ${units}`);
     const before = new Set(of(asset).notes.map((n) => lc(n.leaf)));
     const cut = (f) => t.transfer({ walletPriv: key.priv(), notes: picked, recipientPubHex: t.identity(key.priv()).pubHex, amount: units, fee: f, selfSettle: selfFor(t, picked.length > 1 ? 'Combine notes' : 'Split a note'),
-      waitOpts: { ...run().wait(picked.length > 1 ? 'Combine notes' : 'Split a note', 15 * 60e3), intervalMs: 4000, ...relayOnly() } });
+      waitOpts: { ...marked(run().wait(picked.length > 1 ? 'Combine notes' : 'Split a note', 15 * 60e3), 'cut'), intervalMs: 4000, ...relayOnly() } });
     try {
       try { await cut(fee); }
       catch (e) { const f2 = t.ladderFee(fee * 2n); if (floorMiss(e) && sum >= units + f2) await cut(f2); else throw e; }
     } catch (e) { if (pending(e)) for (const n of picked) busy.set(lc(n.leaf), Date.now()); throw e; }
     for (const n of picked) busy.set(lc(n.leaf), Date.now());
-    for (let i = 0; i < 10; i++) {
+    mark('cut settled: looking for its note');
+    // a read is 2-5 s, so a long pause between reads was most of the wait: the same ceiling (about 50 s), asked more often
+    for (let i = 0; i < 25; i++) {
       await read(true).catch(() => null);
       const n = of(asset).notes.find((x) => BigInt(x.value) === units && !before.has(lc(x.leaf)));
-      if (n) return n;
-      await sleep(5000);
+      if (n) { mark(`its note shows (read ${i + 1})`); return n; }
+      await sleep(1500);
     }
     throw Object.assign(new Error('Your note was cut to size, but it is not showing yet. Press again in a minute to swap it.'), { said: true });
   }
@@ -246,7 +265,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   }
 
   let stageP = null;
-  const stage = async () => (stageP ||= (async () => { const t = await getUx(); const { makeConfidentialStage } = await import('/confidential-stage.js?cb=8dfd1b9f'); return makeConfidentialStage({ ux: t }); })());
+  const stage = async () => (stageP ||= (async () => { const t = await getUx(); const { makeConfidentialStage } = await import('/confidential-stage.js?cb=92962e8b'); return makeConfidentialStage({ ux: t }); })());
   async function stagedSwap(plan, say) {
     const t = await getUx();
     if (plan.path?.length !== 1 || lc(plan.asset) !== lc(t.assetByTicker.cETH.assetId)) return null;
@@ -339,12 +358,15 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
 
   let SELF = false;
   let HERE = false;
+  // The person chose to send the settle from their own account (swapSelf): the relay only proves, and charges no fee, so a swap too small for the relay's fee can still be made.
+  let SELFREQ = false;
+  const FREE = () => HERE || SELFREQ;
   const relayOnly = () => (HERE ? {} : { viaRelay: true });
   const selfFor = (t, label) => (SELF && selfSettle ? selfSettle(t, { label }) : null);
   async function relayOpen() {
     if (HERE) { SELF = true; return; }
     const rs = await relayState();
-    SELF = rs?.state === 'held' && !!selfSettle;
+    SELF = (rs?.state === 'held' || SELFREQ) && !!selfSettle;
     if (relayStopped(rs) || (rs?.state === 'held' && !selfSettle)) throw notNow();
   }
   const notNow = () => Object.assign(new Error('This private swap can’t start right now, so nothing was sent. Try again in a few minutes.'), { notNow: true });
@@ -357,15 +379,17 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   };
   async function route({ note, units, path, fee, minOut, ticker, label, say }) {
     const t = await getUx();
-    if (HERE) fee = 0n;
+    mark('route: begins');
+    if (FREE()) fee = 0n;
     const priced = async (f) => {
       const q = await t.quoteRoute({ asset0: note.asset, amountIn: units, path, fee: f });
       if (!q || q.amountOut < minOut) throw Object.assign(new Error('The price moved past what was quoted, so the swap was not sent.'), { moved: true });
       return q;
     };
     let q = await priced(fee);
+    mark('route: priced');
     const send0 = (f) => t.route({ walletPriv: key.priv(), inNote: note, amountIn: units, path, minOut, fee: f, selfSettle: selfFor(t, label),
-      waitOpts: { ...run().wait(label, 15 * 60e3), intervalMs: 4000, ...relayOnly() } });
+      waitOpts: { ...marked(run().wait(label, 15 * 60e3), 'route'), intervalMs: 4000, ...relayOnly(), onAgain: () => say('again') } });
     const send = async (f) => {
       for (let left = HERE ? 2 : 0; ; left--) {
         try { return await send0(f); }
@@ -378,44 +402,56 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       say('posted');
       try { r = await t.routeAheadSend(ahead, { waitOpts: { ...run().wait(label, 15 * 60e3), intervalMs: 4000, viaRelay: true } }); RAH.delete(ahead.slot.k); q = { amountOut: ahead.out }; }
       catch (e) {
-        if (!e?.notPosted) { if (pending(e)) busy.set(lc(note.leaf), Date.now()); throw e; }
+        // a proof made ahead is for the reserves it was made on: when the pool has moved since and the job was refused for good, it is built again on the reserves now, below
+        const moved = !e?.notPosted && !!t.routeMoved && await t.routeMoved(e, { asset0: note.asset, amountIn: units, path, fee, hops: ahead.hops });
+        if (!e?.notPosted && !moved) { if (pending(e)) busy.set(lc(note.leaf), Date.now()); throw e; }
         RAH.delete(ahead.slot.k);
+        if (moved) q = await priced(fee);
       }
     }
     if (!r) say('route');
     try {
-      if (!r) try { r = await send(fee); }
-      catch (e) {
-        if (heldNow(e)) { SELF = true; r = await send(fee); }
-        else {
-          if (!floorMiss(e)) throw e;
-          const one = BigInt(await t.quoteOpFee(ticker, 'route')), now = path.length > 1 ? twoDigits((one * 14n) / 10n) : one, f2 = now > fee ? now : t.ladderFee(fee * 2n);
-          q = await priced(f2);
-          r = await send(f2);
+      // A relay that turns the fee back is asked again at the fresh quote, or twice the last fee when that is not higher: up to twice more, as gas can climb past a quote between one try and the next
+      // (a refusal costs nothing, it comes before anything is proved). Each new fee is priced again first, so a swap whose fee has grown past what the holder will take stops there.
+      for (let f = fee, tries = 0, sent = !!r; !sent; tries++) {
+        try { r = await send(f); sent = true; }
+        catch (e) {
+          if (heldNow(e)) { SELF = true; r = await send(f); sent = true; }
+          else {
+            if (!floorMiss(e) || tries >= FLOOR_TRIES) throw e;
+            const one = BigInt(await t.quoteOpFee(ticker, 'route')), now = path.length > 1 ? twoDigits((one * 14n) / 10n) : one;
+            f = now > f ? now : t.ladderFee(f * 2n);
+            q = await priced(f);
+          }
         }
       }
     } catch (e) { if (pending(e)) busy.set(lc(note.leaf), Date.now()); throw e; }
     busy.set(lc(note.leaf), Date.now());
     held = null;
-    return { txHash: r?.txHash || null, out: q.amountOut };
+    return { txHash: r?.txHash || null, out: r?.amountOut ?? q.amountOut };
   }
 
   async function escrowOf(t, recipe) {
     const r = String(await t.ethCall(t.cfg.router, t.router.escrowAddressForCalldata(recipe))).replace(/^0x/, '');
     const a = '0x' + r.slice(-40);
     if (r.length < 64 || /^0x0{40}$/.test(a)) throw new Error('The exit’s escrow could not be read, so nothing was sent. Try again in a moment.');
+    // The same address computed here from the recipe: the router's clone of its executor (created at the router's nonce 1).
+    const router = lc(t.cfg.router).replace(/^0x/, '');
+    const impl = '0x' + bytesToHex(keccak_256(Uint8Array.from([0xd6, 0x94, ...(router.match(/../g) || []).map((b) => parseInt(b, 16)), 0x01]))).slice(24);
+    if (lc(t.router.exitRecipeEscrow(impl, recipe, t.cfg.router)) !== lc(a)) throw new Error('The exit’s escrow does not match its recipe, so nothing was sent.');
     return lc(a);
   }
   async function newNote(asset, before, min) {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 25; i++) {
       await read(true).catch(() => null);
       const n = of(asset).notes.find((x) => !before.has(lc(x.leaf)) && BigInt(x.value) >= min);
-      if (n) return n;
-      await sleep(5000);
+      if (n) { mark(`the new note shows (read ${i + 1})`); return n; }
+      await sleep(1500);
     }
     return null;
   }
 
+  // `label` is the Activity row's name: a function of what the exit pays (in wei) names the payout by its own amount, once the fee is known
   async function exitNote({ note, out, label, say }) {
     const t = await getUx(), eth = !out.token;
     let minFee = BigInt(out.minFee);
@@ -434,7 +470,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       const built = t.buildUnwrap({ note, walletPriv: key.priv(), recipient: to, feeOpts: { minFee } });
       if (BigInt(built.op.fee) !== fee || lc(built.op.recipient) !== to) throw new Error('The exit did not come out as priced, so nothing was sent.');
       say(eth ? 'exit' : 'exitswap');
-      const waitOpts = { ...run().wait(label, 15 * 60e3), intervalMs: 4000, viaRelay: true };
+      const waitOpts = { ...run().wait(typeof label === 'function' ? label(wei) : label, 15 * 60e3), intervalMs: 4000, viaRelay: true };
       let st, jobId = null;
       try {
         const sub = await t.relay.submitOp({ type: 'unwrap', op: built.op, memos: [], ...(recipe ? { exit: recipe } : {}) }, waitOpts);
@@ -465,19 +501,22 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     if (SELF) throw notNow();
     if (!plan.path?.length) {
       const note = await exactNote({ asset: plan.eth, units: plan.units, ticker: 'cETH', say });
-      return exitNote({ note, out: plan.out, label: plan.label, say });
+      return exitNote({ note, out: plan.out, label: plan.exitLabel || plan.label, say });
     }
     await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
     const n = await coveringNote({ asset: plan.asset, units: plan.units, ticker: plan.ticker, say });
     const before = new Set((held?.byAsset?.[lc(plan.eth)]?.notes || []).map((x) => lc(x.leaf)));
-    const r = await route({ note: n, ...plan, say });
+    // the swap and the payout are two relay jobs: each is its own row in Activity, the first named for the swap it is (its output is tETH, in the sender's own private balance)
+    const r = await route({ note: n, ...plan, label: plan.routeLabel || plan.label, say });
     say('note');
+    // what the card keeps if the payout does not start: the swap is done and its tETH is in the private balance, to be sent on (the note, when it is known)
+    const left = (x) => ({ left: { asset: plan.eth, value: x ? String(x.value) : null, leaf: x ? x.leaf : null, min: String(plan.minOut), before: [...before].slice(0, 24), routeTx: r.txHash || null } });
     const tNote = await newNote(plan.eth, before, plan.minOut);
-    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. Press again in a minute to send it on.');
-    try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.label, say })), routeTx: r.txHash }; }
+    if (!tNote) throw kept('Swapped privately to tETH, but its note is not showing yet. It is in your private balance, not lost.', null, left(null));
+    try { return { ...(await exitNote({ note: tNote, out: plan.out, label: plan.exitLabel || plan.label, say })), routeTx: r.txHash }; }
     catch (e) {
       if (e.stuck || pending(e)) throw e;
-      throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)}`, e);
+      throw kept(`Swapped privately to tETH, but it did not leave the pool: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)} The tETH is in your private balance, not lost.`, e, left(tNote));
     }
   }
   async function exitCalls(recipe) {
@@ -486,6 +525,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   }
 
   async function swap(plan, { wallet, from, say = () => {} }) {
+    TL.length = 0;
+    mark(`swap begins (${plan.wallet ? 'from the wallet' : 'inside the pool'})`);
     await open();
     const own = !!(await getUx()).relay.ownProving?.();
     let relayDown = HERE;
@@ -545,9 +586,10 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       if (!plan.path?.length) return sendOn({ plan, made: { made: plan.units, txHash: hash }, before, say, direct: note });
     } else {
       await price(plan.asset, plan.units, plan.path, plan.fee, plan.minOut);
-      const fast = !plan.sendTo && !HERE && await stagedSwap(plan, say).catch((e) => { if (e?.pending) throw e; return null; });
+      const fast = !plan.sendTo && !FREE() && await stagedSwap(plan, say).catch((e) => { if (e?.pending) throw e; return null; });
       if (fast) return fast;
       note = await coveringNote({ asset: plan.asset, units: plan.units, ticker: plan.ticker, say });
+      mark('a note to spend is in hand');
     }
     const outAsset = plan.path?.length ? plan.path[plan.path.length - 1].assetNext : plan.asset;
     before = new Set((held?.byAsset?.[lc(outAsset)]?.notes || []).map((n) => lc(n.leaf)));
@@ -555,10 +597,18 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     try { made = await route({ note, ...plan, say }); }
     catch (e) {
       if (pending(e)) throw mayGoThrough(relayWords(e), e);
-      if (plan.wallet) throw kept(`Your ETH is private now as tETH, but the swap stopped: ${e.moved ? 'the price moved past what was quoted.' : relayWords(e)}`, e);
+      if (plan.wallet) throw kept(`Your ETH is private now as tETH, but the swap stopped: ${e.moved ? movedWords(e) : relayWords(e)}`, e);
       throw e;
     }
     return plan.sendTo ? sendOn({ plan, made, before, say }) : made;
+  }
+
+  // From the private balance, settled from the person's own account: the relay proves (free) and charges no fee, the page sends the settle, the network fee is theirs.
+  async function swapSelf(plan, o) {
+    if (!selfSettle) throw notNow();
+    if (plan.wallet || plan.sendTo) throw new Error('Sending it yourself is for a swap from your private balance that stays in it.');
+    SELFREQ = true;
+    try { return await swap({ ...plan, fee: 0n }, o); } finally { SELFREQ = false; SELF = false; }
   }
 
   async function swapHere(plan, o) {
@@ -590,12 +640,18 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     held = null;
     say('swap', hash);
     try {
-      const r = await t.submitWrapSwap({ walletPriv: priv, built, waitOpts: { ...run().wait(plan.label, 15 * 60e3), intervalMs: 4000, viaRelay: true } });
-      return { txHash: r?.txHash || null, out: built.amountOut };
+      // the deposit waits in the pool for the swap, so a swap the pool moved under (it is refused for good) is built again on the reserves now, and says what it paid
+      const rebuild = () => t.buildWrapSwap({ walletPriv: priv, toAsset: hop.assetNext, amountWei: plan.wei, feeBps: hop.feeBps, fee: plan.fee, minOut: plan.minOut, index });
+      // The wallet's confirmation and the block took time the pool did not wait through: the swap built before them is priced on reserves that are older by now, and was the one most often refused.
+      // It is built again on the pool as it is, spending the same deposit (the same index), before the relay sees it. A quote that fell past the least stops it here, the deposit kept as tETH.
+      try { built = await rebuild(); }
+      catch (e0) { if (/below minOut/.test(String(e0?.message))) throw Object.assign(new Error('The price moved past what was quoted, so the swap was not sent.'), { moved: true, said: true }); }
+      const r = await t.submitWrapSwap({ walletPriv: priv, built, rebuild, waitOpts: { ...run().wait(plan.label, 15 * 60e3), intervalMs: 4000, viaRelay: true, onAgain: () => say('again') } });
+      return { txHash: r?.txHash || null, out: r?.amountOut ?? built.amountOut };
     } catch (e) {
       if (pending(e)) throw mayGoThrough(relayWords(e), e);
       await settle({ t, built: asWrap(), hash, say });
-      throw kept(`Your ETH is private now as tETH, but the swap stopped: ${/reserve|amm|state/i.test(String(e?.message)) ? 'the pool’s price moved while it was proved.' : relayWords(e)}`, e);
+      throw kept(`Your ETH is private now as tETH, but the swap stopped: ${e?.moved ? movedWords(e) : /reserve|amm|state/i.test(String(e?.message)) ? 'the pool’s price moved while it was proved.' : relayWords(e)}`, e);
     }
   }
 
@@ -604,7 +660,8 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
     say('note');
     const note = direct || await newNote(outAsset, before, plan.minOut);
     const stay = (why) => Object.assign(new Error(`Swapped, and it is in your private balance, but it was not sent on: ${why}`), { stayed: true, made });
-    if (!note) throw stay('its note is not showing yet. Press again in a minute to send it.');
+    // the swap is done: pressing it again would swap once more, so the way on is Your Tacit
+    if (!note) throw stay('its note is not showing yet. Do not swap again: once your private balance shows it, send it from Your Tacit.');
     const t = await getUx();
     try {
       say('send');
@@ -623,7 +680,7 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
       return { ...made, sent: { to: plan.sendTo.name || null, txHash: r?.txHash || null } };
     } catch (e) {
       if (pending(e)) { busy.set(lc(note.leaf), Date.now()); throw Object.assign(new Error(`${relayWords(e)} It may still go through: check your private balance in a few minutes before sending it again.`), { pending: true, made }); }
-      throw stay(relayWords(e));
+      throw stay(`${relayWords(e)} Do not swap again: send it from Your Tacit.`);
     }
   }
 
@@ -645,10 +702,12 @@ export function makePrivate({ getUx, pick, onKey = () => {}, session = null, ope
   }
 
   return {
-    open, lock, reset, read, swap, swapOut, exitCalls, of, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
+    open, lock, reset, read, timeline, swap, swapOut, exitCalls, of, noteStand, newer, most, keyHex, sendPrivate, ahead, aheadOf, routeAhead, routeAheadOf, keep, tierOf, stagedSizes, stageNeed, stageSizes, stageWhole, deviceStaging, isStaging,
     swapHere, get canHere() { return !!here && !!selfSettle; },
+    swapSelf, get canSelf() { return !!selfSettle; },
     relayOpen, priceOk: (asset, units, path, fee, minOut) => (path?.length ? price(asset, units, path, fee, minOut) : Promise.resolve(null)),
     get unlocked() { return key.unlocked; },
+    get pub() { return key.key?.pubHex || null; },
     get held() { return held; },
     get readFailed() { return readFailed; },
   };

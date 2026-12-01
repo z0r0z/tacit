@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // What the Wallet sheet and the Bitcoin tab's Receive show of the open key (dapp/index.html), in a real browser under the page's own CSP, with a pasted key and a
 // Bitcoin address that holds 0.0025 BTC and 0.00007 arriving (the page's only answers; every other host is refused):
-//   · the Tacit address is on a card of its own under the balances: its two ends at first, the whole 276 characters after Show all, and Copy puts
+//   · the Tacit address is on a card of its own under the balances: its two ends at first, the whole 328 characters after Show all, and Copy puts
 //     the whole one on the clipboard; it is not listed a second time below;
 //   · the public key: the key's compressed secp256k1 point, in full, and Copy puts it on the clipboard;
 //   · the Bitcoin address: the key's own bc1q…, the same one Receive shows; the Ethereum address: the key's own 0x, the one Add ETH shows;
 //   · Balances: the Bitcoin address's BTC (and what is arriving) is a row under Bitcoin, read when the sheet opens, matching the landing card;
-//   · Receive carries the public key and a folded Tacit address too;
+//   · Receive carries the public key, the Ethereum address (Copy puts it on the clipboard) and a folded Tacit address too;
 //   · the Bitcoin address has a QR code (the same drawing as the page's other codes), in the sheet and in Receive;
 //   · Refresh reads the Bitcoin address again; a row goes to its sheet and puts the Wallet sheet away; the old "connects when you lock BTC" row is gone;
 //   · the Balances box has an id of its own: the ETH form's balance (#w-bal) lands in that form, not in Balances.
@@ -18,6 +18,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { secp } from '../dapp/vendor/tacit-deps.min.js';
 import { unifiedAddress } from '../dapp/tacit-unified.js';
+import { chainLane } from '../dapp/tacit-chain-lane.js';
 import { qrSvg } from '../dapp/qr.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
@@ -37,7 +38,7 @@ const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails+
 
 const KEY = '11'.repeat(31) + '22';
 const PUB = Buffer.from(secp.getPublicKey(Uint8Array.from(Buffer.from(KEY, 'hex')), true)).toString('hex');
-const TACIT = unifiedAddress(KEY).address;
+const TACIT = unifiedAddress(KEY, chainLane(KEY)).address;          // the page names the key's chain lane in it too
 const CORS = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
 let utxoReads = 0, lastRead = 0;
 const UTXOS = [{ txid: 'aa'.repeat(32), vout: 0, value: 250000, status: { confirmed: true, block_height: 900000, block_time: 1700000000 } }, { txid: 'bb'.repeat(32), vout: 1, value: 7000, status: { confirmed: false } }];
@@ -55,13 +56,14 @@ try {
   const errors = []; page.on('pageerror', (e) => errors.push(String(e.message || e)));
   await page.goto(BASE + '/', { waitUntil: 'commit' });
   await page.waitForSelector('#wallet', { timeout: 30000 });
-  await page.click('#wallet');
+  await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');      // (with a key open the chip is the account's menu, and the wallet sheet its first entry)
   await page.waitForSelector('#ws-in', { timeout: 15000 });
+  await page.$eval('#ws-in .more-in', (d) => { d.open = true; });           // 'Paste a key' sits under 'Other ways to sign in'
   await page.click('#ws-in [data-in="paste"]');
   await page.fill('#ws-hex', KEY);
   await page.click('#ws-in [data-in="key"]');
   await page.waitForFunction(() => (document.querySelector('#wd-id')?.textContent || '').length > 12, null, { timeout: 30000 });
-  await page.click('#wallet');
+  await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
   await page.waitForSelector('#w-keys summary', { timeout: 20000 });
   ok(await page.$eval('#w-keys details', (d) => !d.open) && !(await page.isVisible('#w-keys .keyrow')), 'the public addresses and key are shut until asked for');
   await page.click('#w-keys summary');
@@ -72,7 +74,7 @@ try {
 
   // the Tacit address, on the card at the top: its ends, then the whole of it
   const hero = '#w-tacit';
-  ok(TACIT.length === 276, 'the unified Tacit address is the 276-character one');
+  ok(TACIT.length === 328, 'the unified Tacit address, with its chain lane, is the 328-character one');
   const ends = await text(`${hero} .ends`);
   ok(ends.startsWith(TACIT.slice(0, 14)) && ends.endsWith(TACIT.slice(-12)) && ends.length < 60, `the Tacit address shows its two ends first: ${ends}`);
   ok(!(await page.isVisible(`${hero} .full`)), 'and not the whole until it is asked for');
@@ -108,6 +110,9 @@ try {
   ok((await page.$$eval('#wbal-box .wbal li', (es) => es.every((e) => e.querySelectorAll('button, a').length <= 1))), 'a row is one press: no button of its own beside it');
   ok(await page.evaluate(() => { const b = document.querySelector('#wbal-box'), a = document.querySelector('#w-tacit'); return !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the balances come before the Tacit address card');
 
+  // the key's backup sits right under the address card, ahead of the rest, and says what to do for a pasted key
+  ok(await page.evaluate(() => { const a = document.querySelector('#w-tacit'), k = document.querySelector('#w-key'), p = document.querySelector('#pay-h'); return !!(a.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(k.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING) && /Back up your key/.test(k.textContent) && /pasted this key in/.test(k.nextElementSibling?.textContent || ''); }), 'Back up your key comes right under the address card and says a pasted key is its own backup');
+
   // the old placeholder row is gone
   ok(!/connects when you lock BTC/.test(await text('#wallet-body')), 'the sheet no longer says the Bitcoin wallet "connects when you lock BTC to borrow"');
 
@@ -133,7 +138,7 @@ try {
   await page.keyboard.press('Escape');
 
   // Refresh reads the Bitcoin address again
-  await page.click('#wallet');
+  await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
   await page.waitForSelector('#wbal-re', { timeout: 15000 });
   // tacit.js answers an address's coins from a 15-second cache, so Refresh is pressed once the last read is older than that
   await page.waitForTimeout(Math.max(0, lastRead + 15500 - Date.now()));
@@ -151,12 +156,15 @@ try {
   // Receive, from the Bitcoin sheet the row opened
   await page.click('[data-btcm="receive"]');
   await page.waitForSelector('#btc-form .keyrow', { timeout: 20000 });
-  await page.waitForFunction(() => document.querySelectorAll('#btc-form .keyrow code').length >= 4, null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelectorAll('#btc-form .keyrow code').length >= 5, null, { timeout: 20000 });
   const labels = await page.$$eval('#btc-form .keyrow > .kv:first-child > span:first-child', (es) => es.map((e) => e.textContent.trim()));
-  ok(labels.join('|') === 'Bitcoin address|Tacit address|Public key|Silent payments', `Receive lists the addresses and the public key: ${labels.join(', ')}`);
-  ok((await page.$eval('#btc-form .keyrow:nth-of-type(3) code', (e) => e.textContent.trim())) === PUB, 'its public key is the same one');
+  ok(labels.join('|') === 'Bitcoin address|Ethereum address|Tacit address|Public key|Silent payments', `Receive lists the addresses and the public key: ${labels.join(', ')}`);
+  ok((await page.$eval('#btc-form .keyrow:nth-of-type(4) code', (e) => e.textContent.trim())) === PUB, 'its public key is the same one');
   ok((await page.$eval('#btc-form .keyrow:nth-of-type(1) code', (e) => e.textContent.trim())) === bc, 'and its Bitcoin address the same one');
-  ok(!!(await page.$('#btc-form .keyrow:nth-of-type(1) [data-qr]')) && !(await page.$('#btc-form .keyrow:nth-of-type(2) [data-qr]')), 'with a QR code on the Bitcoin address only');
+  ok((await page.$eval('#btc-form .keyrow:nth-of-type(2) code', (e) => e.textContent.trim())) === acct, 'and its Ethereum address the key\'s own 0x, the one the Wallet sheet and Add ETH show');
+  await page.click('#btc-form .keyrow:nth-of-type(2) [data-copy-addr]');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === acct && (await page.$$eval('#toast-container .toast', (es) => es.map((e) => e.textContent))).some((t) => t.includes('Ethereum address copied')), 'Copy puts the Ethereum address on the clipboard and says which thing was copied');
+  ok(!!(await page.$('#btc-form .keyrow:nth-of-type(1) [data-qr]')) && (await page.$$('#btc-form [data-qr]')).length === 1, 'with a QR code on the Bitcoin address only');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors[0] : ''}`);
   await ctx.close();
 } finally { await browser.close(); server.close(); }

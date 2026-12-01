@@ -114,10 +114,107 @@ test('a note of the exact size is cut with no fee first, from one note or severa
   assert.equal(await evm.available(), 893n, '900 held, less the 7 a cut may cost');
   held.notes = [note(3, '5')];
   assert.equal(await evm.available(), 0n, 'never below nothing');
+  // whether a lock of an amount can be made: a note of exactly the amount needs no cut, so nothing is kept back for one (a note just shielded for a swap)
+  held.notes = [note(9, '897')];
+  assert.equal(await evm.available(), 890n, 'available keeps the cut fee back even then');
+  assert.equal(await evm.covers(897n), true, 'but a note of exactly 897 covers a lock of 897');
+  assert.equal(await evm.covers(895n), false, '895 has to be cut from it, and 897 does not hold 895 and the fee');
+  assert.equal(await evm.covers(890n), true, 'up to what it holds less the fee');
+  held.notes = [note(1, '400'), note(2, '500')];
+  assert.equal(await evm.covers(893n), true, 'notes that are cut: the amount and the fee');
+  assert.equal(await evm.covers(894n), false);
+  held.notes = [];
+  assert.equal(await evm.covers(1n), false, 'nothing held covers nothing');
   // any other failure is not papered over
   ux.transfer = async () => { throw new Error('the relay did not take the job'); };
   held.notes = [note(8, '1000')];
   await assert.rejects(prep, /relay did not take the job/);
+});
+
+test('a take of a note that waits is replaced from the same coins at a rate that outpays the pair, once the refund is near and not before', async () => {
+  const { makeEthereumLocker } = await import('../dapp/fastbridge-el.js');
+  const { makeBtcWallet } = await import('../dapp/bitcoin-taproot-wallet.js');
+  const adaptor = await import('../dapp/adaptor-signature.js');
+  const { prims } = makeBtcWallet({ priv: new Uint8Array(32).fill(9), hrp: 'bc', fetchUtxos: async () => [], broadcastTx: async () => {}, fetchFeeRate: async () => 1 });
+  const t = 0x4242n, T = adaptor.adaptorPoint(t);
+  let tip = 900000, n = 0;
+  const built = [], sent = [];
+  const c1 = { txid: 'c1'.repeat(32), vout: 0, value: 20000 }, c2 = { txid: 'c2'.repeat(32), vout: 1, value: 90000 };
+  const btc = {
+    prims, wallet: { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) },
+    tip: async () => tip, status: async () => ({ confirmations: 0, height: 0 }), feeRate: async () => 10, satsUtxos: async () => [c2], coinsIn: async () => [],
+    fetchTx: async () => ({}), broadcast: async (p) => { sent.push(p.txid); },
+    tx: {
+      vsizeOf: () => 150,
+      claimTransfer: ({ satsUtxos, feeRate }) => { n++; built.push({ feeRate, first: satsUtxos[0].txid }); return { commitTx: { inputs: [{ txid: satsUtxos[0].txid, vout: satsUtxos[0].vout }] }, commitTxid: 'aa'.repeat(31) + String(n).padStart(2, '0'), revealTxid: 'bb'.repeat(31) + String(n).padStart(2, '0'), commitHex: '00', revealHex: '00', commitFee: 150 * feeRate, revealFee: 600 * feeRate }; },
+    },
+  };
+  const recs = new Map();
+  const store = { get: async (id) => (recs.has(id) ? JSON.parse(JSON.stringify(recs.get(id))) : null), put: async (r) => { recs.set(r.id, JSON.parse(JSON.stringify(r))); }, list: async () => [...recs.values()] };
+  let clock = 10000;
+  const el = makeEthereumLocker({ seed: new Uint8Array(32), now: () => clock, policy: {}, store, quotes: { get: async () => null }, btc, evm: { now: async () => clock }, counter: {} });
+  const id = 'cd'.repeat(36);
+  const rec = {
+    v: 1, role: 'el', id, phase: 'taking', created: 1, updated: 1, t: '0x' + t.toString(16), lockTxid: 'dd'.repeat(32), lockVout: 0, lockValue: 546, csvBlocks: 144, lockHeight: 899900,
+    offer: { T: '0x' + T.toHex(true), btc: { asset: 'ab'.repeat(32), lockerXonly: '11'.repeat(32), value: '1000', rLock: '05' } },
+    take: { txid: 'bb'.repeat(32), commitTxid: 'aa'.repeat(32), commitHex: '00', revealHex: '00', at: 0, feeRate: 10, fee: 7500, commitVsize: 150, bumps: 0, coins: [c1] }, takes: ['bb'.repeat(32)],
+  };
+  await store.put(rec);
+  let r = await el.step(rec);
+  assert.equal(built.length, 0, 'with the refund 43 blocks away a slow take is left to confirm');
+  tip = 899900 + 144 - 1 - 30;
+  r = await el.step(r);
+  assert.equal(built.length, 1, 'with the refund 30 blocks away it is replaced');
+  assert.equal(built[0].first, c1.txid, 'from the coin the waiting commit spent first, so the new commit replaces it');
+  assert.ok(built[0].feeRate * 150 >= 7500 + 150, 'the new commit alone pays more than the pair it replaces');
+  assert.deepEqual(r.takes.length, 2, 'both takes are watched: either landing ends the swap');
+  assert.equal(sent.at(-1), r.take.txid);
+  clock += 100;
+  r = await el.step(r);
+  assert.equal(built.length, 1, 'a replacement waits takeBumpSecs before the next');
+});
+
+test('the balance and the free amount asked together share one note scan; for ETH it leaves out the TAC and cBTC walks, for TAC it does not', async () => {
+  const scans = [];
+  const mk = (ticker) => {
+    const ux = {
+      pool: { nullifier: (l) => l, leaf: () => '0x00' }, rpc: async () => '0x0', identity: () => ({ pubHex: '03' }), chainBindingHex: () => '0x00',
+      poolTickerOf: () => ticker, quoteOpFee: async () => 0n, ladderFee: () => 0n,
+      balance: (priv, opts) => { scans.push(opts || null); return new Promise((r) => setTimeout(() => r({ byAsset: { ['0x' + ASSET]: { notes: [note(1, '700')] } } }), 20)); },
+    };
+    return makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256: (k, m) => hmac(sha256, k, m), walletPriv: new Uint8Array(32).fill(1), seed: new Uint8Array(32), asset: ASSET, poolAddress: '0x' + '11'.repeat(20) });
+  };
+  const eth = mk('cETH');
+  const [held, again] = await Promise.all([eth.heldFree(), eth.heldFree()]);
+  assert.equal(held, 700n); assert.equal(again, 700n);
+  assert.equal(scans.length, 1, 'one scan for both');
+  assert.deepEqual(scans[0], { bridge: false, cbtc: false });
+  await eth.heldFree();
+  assert.equal(scans.length, 2, 'a read after the first ended scans again (nothing is kept past it)');
+  scans.length = 0;
+  await mk('cTAC').heldFree(); await mk(null).heldFree();
+  assert.deepEqual(scans, [null, null], 'TAC, and an asset the module cannot name, get the whole scan');
+});
+
+test('a claim\'s window is read in batches where the pool module offers them, and what a batch left out is read one by one', async () => {
+  const POOL = '0x' + '11'.repeat(20), nu = '0x' + 'aa'.repeat(32);
+  const txs = { '0xa1': { input: '0xdead', to: POOL }, '0xa2': { input: '0xcafe', to: POOL }, '0xa3': { input: '0xbeef', to: POOL } };
+  const single = [], batched = [];
+  const ux = {
+    pool: { nullifier: (l) => l, leaf: () => '0x00' },
+    rpc: async (m, a) => { if (m === 'eth_getTransactionByHash') { single.push(a[0]); return txs[a[0]] || null; } return m === 'eth_getStorageAt' ? '0x01' : null; },
+    readTxs: async (hs) => { batched.push(...hs); return new Map(hs.filter((h) => h !== '0xa3').map((h) => [h, { hash: h, ...txs[h] }])); },
+    identity: () => ({}), chainBindingHex: () => '0x00',
+    fetchEvents: async () => Object.keys(txs).map((txHash) => ({ txHash, type: 'NullifiersSpent' })),
+    lockScan: {
+      decodeSettleCalls: (input) => ({ calls: [{ publicValues: input }], direct: true }),
+      decodePublicValuesAdaptorFields: (pv) => ({ lockNullifiers: pv === '0xcafe' ? [nu] : [], adaptorClaimS: ['0x07'] }),
+    },
+  };
+  const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256: (k, m) => hmac(sha256, k, m), walletPriv: new Uint8Array(32).fill(1), seed: new Uint8Array(32), asset: ASSET, poolAddress: POOL });
+  assert.deepEqual(await evm.findClaim(nu), ['0x07']);
+  assert.deepEqual(batched, ['0xa1', '0xa2', '0xa3']);
+  assert.deepEqual(single, ['0xa3'], 'only the one the batch did not give');
 });
 
 let passed = 0, ran = 0;

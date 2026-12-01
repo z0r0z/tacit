@@ -1,15 +1,16 @@
+import '/relay-route.js?cb=6a45a703';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=b758e60b';
-import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=67d4d4de';
-import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=c02d8bf6';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=831e546a';
-import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=d9e1968c';
-import { overlay } from '/trade/sheet.js?cb=d857446c';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
+import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=62e53b1d';
+import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=ce5e16c2';
+import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=f9644c86';
+import { overlay } from '/trade/sheet.js?cb=dc9667e1';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
-import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=a0713849';
-import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=2282c6db';
-import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=1d2cd8d3';
+import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
+import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=c10a7882';
+import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=9c8b4133';
 
 const ETHBLUE = '#627eea', ORANGE = '#f7931a';
 const SCAN = 'https://etherscan.io/';
@@ -182,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=44248ec4')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=c87db1b0')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -515,8 +516,10 @@ function failFirst(e, at, q, lane) {
   }
   if (e instanceof UserStopped || e?.userStopped || e?.code === 4001) { paintSteps(null); say(`${esc(e.message)}${keep}`); return; }
   paintSteps(at, { failed: true });
+  // Cancelled in the wallet, or another transaction took its place: the deposit never went in.
+  if (e?.replaced) { say(`<span class="err">${esc(e.message)} Nothing was deposited.</span>`); return; }
   // Sent and not yet confirmed: the deposit and its settle land together or not at all, so it is only waited on.
-  if (e?.sent) { S.stuck = { hash: e.sent, wei: q.wei, landed: false, first: true }; renderGo(); say(stuckText(e, S.stuck)); return; }
+  if (e?.sent) { S.stuck = { hash: e.sent, wei: q.wei, landed: false, first: true, seen: e.seen || null }; renderGo(); say(stuckText(e, S.stuck)); return; }
   const words = lane === 'device' ? deviceWords(e) : ownWords(e);
   say(`<span class="err">${esc(words)}</span>${keep || (/nothing was sent/i.test(words) ? '' : ' Nothing was sent.')}${lane === 'own' && e?.code === 'prover_credit' ? ' <button class="linkbtn" type="button" id="ps-open">Add PROVE</button>' : ''}`);
 }
@@ -586,10 +589,17 @@ async function landing(st) {
   S.busy = true; S.steps = STEPS.slice(3); lockTicket(); renderGo();
   try {
     say('Waiting for the deposit to land…'); paintSteps('landing');
-    const rc = await wallet.receipt(st.hash);
+    const t = st.seen ? await wallet.trace?.(st.hash, st.seen).catch(() => null) : null;      // a speed-up in the wallet may have landed while nobody was waiting
+    if (t?.replaced) { S.stuck = null; paintSteps('landing', { failed: true }); say(`<span class="err">The deposit was replaced in your wallet, by a cancel or another transaction, before it was mined. Nothing was lost.</span>`); return false; }
+    const rc = t?.landed || await wallet.receipt(st.hash);
     if (rc.status !== '0x1') { S.stuck = null; paintSteps('landing', { failed: true }); say(`<span class="err">The transaction failed (${esc(st.hash.slice(0, 10))}…). Nothing was lost but its network fee.</span>`); return false; }
+    st.hash = rc.transactionHash || st.hash;                                                    // the hash it went in under is the one the settle names
     return (st.landed = true);
-  } catch (e) { paintSteps('landing', { failed: true }); say(stuckText(e, st)); return false; }
+  } catch (e) {
+    paintSteps('landing', { failed: true });
+    if (e?.replaced) { S.stuck = null; say(`<span class="err">The deposit was replaced in your wallet, by a cancel or another transaction, before it was mined. Nothing was lost.</span>`); return false; }
+    st.seen = e?.seen || st.seen; say(stuckText(e, st)); return false;
+  }
   finally { S.busy = false; lockTicket(); renderGo(); }
 }
 async function retry({ relay = false } = {}) {
@@ -808,10 +818,11 @@ function refreshCredit() {
 function pollCredit(before) {
   const until = Date.now() + 6 * 60e3, pub = O.pub;
   O.waiting = until; O.waitFrom = before; renderOwn();
+  // only the latest top-up's loop runs: a newer one replaces O.waiting and this loop stops
   const tick = async () => {
-    if (O.pub !== pub || !key.unlocked) return;
+    if (O.pub !== pub || !key.unlocked || O.waiting !== until) return;
     await refreshCredit();
-    if (!O.waiting) return;
+    if (O.waiting !== until) return;
     if (Date.now() < until) setTimeout(tick, 20e3); else { O.waiting = 0; renderOwn(); }
   };
   setTimeout(tick, 20e3);
@@ -856,7 +867,7 @@ function openProverSheet() {
     <h3 class="ps-h">Add PROVE</h3>
     <div class="seg" id="ps-mode" role="group" aria-label="Add from"><button type="button" data-ps-mode="prove" aria-pressed="true">PROVE in your wallet</button><button type="button" data-ps-mode="eth" aria-pressed="false">Pay with ETH</button></div>
     <div class="lbl"><span id="ps-lbl">PROVE to add</span><button class="linkbtn" type="button" id="ps-bal" hidden></button></div>
-    <div class="amt"><input id="ps-amt" inputmode="decimal" autocomplete="off" aria-label="Amount to add" value="${esc(O.f.amt)}"><span class="u" id="ps-unit">PROVE</span></div>
+    <div class="amt"><input id="ps-amt" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to add" value="${esc(O.f.amt)}"><span class="u" id="ps-unit">PROVE</span></div>
     <p class="ps-size" id="ps-size" hidden></p>
     <div id="ps-quote"></div>
     <button class="btn" type="button" id="ps-go">Add PROVE</button>
@@ -1049,7 +1060,7 @@ function renderUse() {
   const onBtc = mine && h.value != null ? bridgedHeld(key.key.pubHex) : null;
   if (onBtc) $('#held').insertAdjacentHTML('beforeend', `<div class="held"><span><b class="num">${esc(fmtUnits(BigInt(onBtc.v) * E10, 18, 8))}</b> <span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH on Bitcoin${onBtc.n > 1 ? `, in ${esc(String(onBtc.n))} notes` : ''}</span></span><a class="linkbtn" href="/#private/bitcoin/back">Bring back</a></div>`);
   // the amount box is built once, so a repaint (every minute) keeps its focus and caret; only the links under it are drawn again
-  if (!$('#use-amt')) $('#uses').innerHTML = `<div class="lbl"><span>Amount</span><span class="mute">optional</span></div><div class="amt"><input id="use-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="tETH to use" value="${esc(S.useAmt)}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>`
+  if (!$('#use-amt')) $('#uses').innerHTML = `<div class="lbl"><span>Amount</span><span class="mute">optional</span></div><div class="amt"><input id="use-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="tETH to use" value="${esc(S.useAmt)}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>`
     + '<div id="use-rows"></div>';
   $('#use-rows').innerHTML = useRowsHtml();
   $('#use-note').textContent = 'These open on the front page. Swap and Back to ETH carry your amount. Use the same wallet or passkey there.';
@@ -1207,7 +1218,7 @@ Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); render
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
   S.ready = true;
-  if (params.get('amount') && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64 && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
   paintAll();
 });
 // the minute's reads, painted once when they are all in

@@ -83,8 +83,13 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
   const mark = () => { if (!dirty) { dirty = true; queueMicrotask(draw); } };
   const nowS = () => (R.chain ? R.chain.t + (Date.now() - R.chain.at) / 1000 : Date.now() / 1000);
   const say = (t) => { el('live').textContent = t; };
+  // GET /pending-notes lists the new notes of the payments the leader holds for a block, and never a shield's: a shield waits on its deposit and
+  // is held out of blocks until it comes. With the list empty, what is pending is shields alone. A leader that does not answer is taken at its count.
+  const notesHeld = async () => { const j = await once(cfg.leader + '/pending-notes'); return Array.isArray(j?.leaves) ? j.leaves.length > 0 : null; };
+  const held = async (s) => { R.notes = Number(s?.pending) > 0 ? await notesHeld() : undefined; return s; };
+  const payments = (state) => { const p = Number(state?.pending || 0); return p > 0 && R.notes === false ? 0 : p; };
   function waiting(state) {
-    const p = Number(state?.pending || 0), h = Number(state?.height);
+    const p = payments(state), h = Number(state?.height);
     if (!p) P.since = 0; else if (!P.since || h !== P.h) P.since = Date.now();
     P.h = h;
   }
@@ -112,7 +117,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
 
   const cell = (name, cls, title, small, brief) => ({ name, cls, title, small, brief });
   function health({ state, board, chain }, now) {
-    const pending = Number(state?.pending || 0), forced = chain ? chain.queued - chain.done : 0, SK = (name) => cell(name, 'sk', '', '', '');
+    const pending = payments(state), forced = chain ? chain.queued - chain.done : 0, SK = (name) => cell(name, 'sk', '', '', '');
     const out = [];
     if (state === undefined) out.push(SK('Payments'));
     else if (!state) out.push(cell('Payments', '', 'Payments unread', 'Read again shortly', 'unread'));
@@ -211,7 +216,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     const dots = pts.slice(from).map((q, k) => { const i = from + k; return `<i class="pt${i === pts.length - 1 ? ' last' : ''}" data-i="${i}" style="--i:${few ? i : 0};left:${(CH.xs[i] * 100).toFixed(2)}%;top:${(CH.ys[i] * 100).toFixed(2)}%"></i>`; }).join('');
     return `<figure><div class="cl-plot${intro()}"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="A share's worth from block ${x0} to block ${x1}, ${pts[0][1].toFixed(5)} to ${pts.at(-1)[1].toFixed(5)} TAC">
       <line class="gd" x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}"/><path class="ar" d="${d} L${W} ${H} L0 ${H} Z"/><path class="ln" d="${d}"/></svg>${dots}
-      <span class="yl num">${lo.toFixed(5)}</span><i class="xh" hidden></i><span class="tip num" hidden></span></div>
+      <i class="xh" hidden></i><span class="tip num" hidden></span></div>
       <figcaption><span>block ${int(x0)} · ${pts[0][1].toFixed(5)}</span><span>block ${int(x1)} · ${pts.at(-1)[1].toFixed(5)} TAC</span></figcaption></figure>`;
   }
   // The pool's yield from fees over the past `days` days: what the fees paid holders, against the pool as it stands (what a share bought now is
@@ -294,7 +299,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     if (!hist.length) return [1, 2, 3, 4, 5, 6].map(() => '<li class="sl"><span></span></li>').join('');
     const head = chain ? { n: chain.n, t: chain.t + (Date.now() - chain.at) / 1000 } : null, lit = FRESH.h != null && LAND.at && Date.now() - LAND.at < 2600;
     const newest = Math.max(hist[0].height, chain?.height || 0), mine = mineForming();
-    const next = (Number(state?.pending || 0) > 0 && Number(state?.height) <= newest) || mine
+    const next = (payments(state) > 0 && Number(state?.height) <= newest) || mine
       ? `<li class="nx${mine ? ' me' : ''}" title="Block ${int(newest + 1)}, forming${mine ? ', with yours in it' : ''}"><span><b class="num">#${int(newest + 1)}</b><small>${mine ? 'yours' : 'forming'}</small></span></li>` : '';
     return next + hist.slice(0, shown).map((x, i) => {
       const at = head ? head.t - Math.max(0, head.n - x.ethBlock) * 12 : null, me = MINE.heights.has(x.height);
@@ -306,7 +311,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     }).join('');
   }
   const POOL_H = 56, POOL_MOST = 6000;
-  function pool(state) {
+  function pool(state, anon) {
     const fig = el('pool');
     if (!fig) return;
     const n = Number.isSafeInteger(state?.leaves) && state.leaves > 0 ? state.leaves : null;
@@ -315,7 +320,9 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     POOL.n = n;
     fig.hidden = false;
     const cv = fig.firstElementChild, cap = fig.lastElementChild, spent = Number.isSafeInteger(state.nullifiers) && state.nullifiers >= 0 ? state.nullifiers : null;
-    const text = `<b class="num">${int(n)}</b> notes made${spent != null ? `, <b class="num">${int(spent)}</b> spent` : ''}. All look alike: only their owners know which are spent.`;
+    // still unspent is made minus spent; the last day's growth is from the cached read (GET /tacit-chain/anonymity), and the line stands without it
+    const left = spent != null && spent <= n ? n - spent : null, d1 = anon?.d1 && Number.isSafeInteger(anon.d1.notes) && anon.d1.notes >= 0 && anon.d1.secs >= 20 * 3600 ? anon.d1 : null;
+    const text = `<b class="num">${int(n)}</b> notes made${spent != null ? `, <b class="num">${int(spent)}</b> spent` : ''}${left != null ? `, <b class="num">${int(left)}</b> still unspent` : ''}. All look alike: only their owners know which are spent.${d1 ? ` <b class="num">${int(d1.notes)}</b> new in the last day.` : ''}`;
     if (cap.__h !== text) { cap.__h = text; cap.innerHTML = text; }
     cv.setAttribute('aria-label', `${int(n)} notes in the pool, drawn as dots that all look alike`);
     const per = Math.ceil(n / POOL_MOST), dots = Math.ceil(n / per), w = cv.clientWidth, cs = getComputedStyle(cv), key = `${n}|${POOL.lit}|${w}|${cs.color}`;
@@ -409,7 +416,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     const now = nowS();
     part(() => {
       const hc = health(R, now), v = verdict(hc), e = el('verdict');
-      put('flow', flow(hc, Number(R.state?.pending || 0) > 0));
+      put('flow', flow(hc, payments(R.state) > 0));
       e.dataset.s = v.s; e.lastElementChild.textContent = v.t; e.firstElementChild.className = `dot ${v.s}`;
       if (said !== v.t) { said = v.t; if (v.t !== 'Reading…') say(v.t); }
     });
@@ -419,7 +426,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     let wk = null, dy = null;
     part(() => { wk = pace(hist, R.chain, WEEK, true); dy = pace(hist, R.chain, 1); });
     part(() => { put('stats', stats(R, wk)); countUp(); });
-    part(() => pool(R.state));
+    part(() => pool(R.state, R.anon));
     part(() => put('chart', chart(R.blocks === undefined && !hist.length ? undefined : hist)));
     part(() => { put('yield', yields(R, wk, dy)); put('earned', earned(wk)); });
     part(() => { if (hero) { const h = heroLine(wk); if (hero.__h !== h) { hero.__h = h; hero.innerHTML = h; } } });
@@ -445,6 +452,7 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     if (document.hidden) return;
     const s = await once(cfg.leader + '/state');
     if (!s) return;
+    await held(s);
     const was = Number(R.state?.height);
     R.state = s; waiting(s); mark();
     if (Number(s.height) > was) { if (busy) stale = true; else refresh(); }
@@ -453,8 +461,8 @@ export function mountChainLive({ top, mid, rest, earn = document.createElement('
     if (busy || document.hidden) return;
     busy = true;
     const src = {
-      state: () => getJson(cfg.leader + '/state'), fee: () => getJson(cfg.leader + '/fee'),
-      blocks: () => getJson(API + '/prover/blocks'), board: () => getJson(API + '/prover/board'), chain: () => onchain(),
+      state: async () => held(await getJson(cfg.leader + '/state')), fee: () => getJson(cfg.leader + '/fee'),
+      blocks: () => getJson(API + '/prover/blocks'), anon: () => getJson(API + '/tacit-chain/anonymity'), board: () => getJson(API + '/prover/board'), chain: () => onchain(),
       ...(cfg.dev ? {} : { lead: () => leadRead() }),
     };
     try {

@@ -11,6 +11,9 @@
 
 // A claimed-but-unfinished job is reclaimable after this (prover crash). It outlasts the relay's own per-job limit
 // (SETTLE_JOB_TIMEOUT_SECS, 15 min), so a slow proof is never handed to a second prover while the first still runs.
+// Error text is republished to anyone who asks for a job's status, so no address or blob of calldata rides in it (the relay scrubs
+// its own, this covers a relay that does not). A transaction hash stays: those are published on purpose.
+const scrubPublic = (s) => String(s ?? '').replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>').replace(/0x[0-9a-fA-F]{65,}/g, '<hex>').replace(/0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g, '<addr>');
 const CLAIM_TTL_MS = 16 * 60 * 1000;
 // The open board: a job proved and waiting for any sender. A relay that takes one to send has this long before it
 // goes back on the board. A relayed job stays until its own deadline (its holder asked the relay to send it, and the relay
@@ -26,10 +29,12 @@ export const OPEN_TYPES = ['wrap', 'unwrap', 'transfer', 'swap', 'route', 'lp', 
 // A proof posted from elsewhere may also be a wrap-swap whose deposit already waits in the pool (a staged deposit, or one sent first): its settle
 // is then a plain pool.settle too, and verifyPosted's simulation refuses one whose deposit is not there, so a proof meant to go with its deposit
 // through the router never goes on the board.
-export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap'];
+// And an atomic swap's pool lock proved ahead (prove only, while the other chain's lock waits for its block), posted by its holder the moment that lock is
+// confirmed: when it lands is the holder's choice, made by when it posts it, and once posted it should land at once.
+export const POSTED_TYPES = [...OPEN_TYPES, 'wrapswap', 'adaptorlock'];
 // The posted steps the relay sends with no fee in them, on its free settles for the day, as it does the same step relayed: a stealth send's lock
-// (the recipient's claim pays the relay). Proved ahead of the press, the lock is then only sent at it.
-export const FREE_POSTED_TYPES = ['stealthlock'];
+// (the recipient's claim pays the relay), and an atomic swap's pool lock (relayed, it is fee-less too: FEELESS_TYPES). Proved ahead, each is then only sent.
+export const FREE_POSTED_TYPES = ['stealthlock', 'adaptorlock'];
 // KV has no compare-and-swap (real Cloudflare KV doesn't either, and this queue must stay portable to
 // it — see server/kv-store.mjs), so a plain read-then-write claim races once more than one poller hits
 // the same pending job. CLAIM_VERIFY_DELAY_MS narrows that window from "the whole poll interval" to
@@ -41,6 +46,24 @@ const CLAIM_VERIFY_DELAY_MS = 400;
 const MAX_PENDING_JOBS = 512;
 // One sender's share of it: well past what a person or an integrator has waiting at once, and far short of the whole queue.
 const MAX_PENDING_PER_SENDER = 32;
+// Ops that pin the pool's exact reserves (a remove, its pro-rata share of them) go stale each time the pool moves, and a stale one is refused and proved again, so they are taken before the
+// rest, which wait only this long behind them (after it a job takes its place in the arrival order, so a stream of swaps cannot hold the others back).
+const PINNED_TYPES = ['route', 'swap', 'wrapswap', 'wraplp', 'lp', 'lpbond', 'lpremove'];
+const PINNED_HEAD_START_MS = 120 * 1000;
+// Proofs a person is not watching a spinner for: a bridge mint (the Bitcoin burn behind it took an hour to confirm) and a swap's pool refund (hours of margin on its deadline). They are
+// taken behind the ops a person is waiting on (an unwrap, a send, a wrap), for the same two minutes the others are held behind a swap, and after that by arrival: a run of them cannot be
+// held back, and a run of them cannot hold back a person's unwrap either. A swap's pool lock and claim are not among them: the Bitcoin page's swaps are watched as they go, and two
+// minutes held on each added four to every swap.
+const PATIENT_TYPES = ['bridgemint', 'bridgestealthmint', 'adaptorrefund'];
+// A sender whose swap or liquidity add was refused because the pool had moved has already waited its turn once, and the page builds it again on the pool's
+// reserves at once, so that second job goes before every other: queued behind the rest again it would be stale by the time it was looked at. Each refusal
+// gives its sender one such place, for RETRY_LANE_MS (about the page's own budget for chasing a swap).
+const RETRY_LANE_MS = 10 * 60 * 1000;
+const POOL_MOVED = /pool moved|PoolReserveMismatch|0x29b3c833/i;
+// A prove-only job is one the holder sends themselves, so the relay is paid nothing for it, yet each costs a full proof attempt (minutes of the single settle loop and the
+// proving credit when its op cannot run: 30 such jobs from one network held the relay for most of an afternoon). One sender may have this many waiting that are neither paid
+// nor proved ahead of a press (those are the page's own pre-proving, and a sender's few real ones stay far under it). 0 turns it off (env PROVE_ONLY_PER_SENDER).
+const MAX_PROVE_ONLY_PER_SENDER = 6;
 const MAX_JOB_BYTES = 256 * 1024; // op + memos, serialized; the largest real op is ~15 KB
 
 // A relayed exit to an L2 may carry its ConfidentialRouter ExitRecipe, so the relay can call the permissionless
@@ -77,6 +100,7 @@ function normalizeExit(e) {
 }
 
 // Promise-chain mutex: each fn starts after the previous one settles, whether it resolved or threw.
+export { scrubPublic };
 export function makeLock() {
   let tail = Promise.resolve();
   return (fn) => {
@@ -89,8 +113,16 @@ export function makeLock() {
 // `checkOp({ type, op, memos })`: what is missing from an op its prover could never read (worker/src/op-input-check.js), or null; such
 // an op is refused at submit. Without it every op is queued as it comes.
 // `senders`: a Map kept across the settlers built over one store, of each queued job's sender (see servedOrder); a sender never changes, so each is
-// read once. Without it the settler keeps its own.
-export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee, sleep, lock, verifyPosted, expiryOf, refund, checkOp = null, senders = new Map() }) {
+// read once. Without it the settler keeps its own. `kinds` is the same for each job's `{ pinned, at }` (whether it pins reserves, and when it was queued). `retries`: a Map kept the same way, of each sender's one place at the head of the queue and when it ends (see RETRY_LANE_MS).
+// A job's cancel hash (submit's `cancel`): sha256 of the page's secret, hex. The words a cancelled job ends with name what happened and that nothing was spent.
+const CANCEL_HASH = (h) => typeof h === 'string' && /^0x[0-9a-f]{64}$/i.test(h);
+export const CANCELLED = 'cancelled by its sender before the relay took it: it was built again on the pool as it is now, so nothing was spent';
+async function sha256Hex(s) {
+  const d = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  return '0x' + [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee, sleep, lock, verifyPosted, expiryOf, refund, checkOp = null, senders = new Map(), kinds = new Map(), retries = new Map(), maxProveOnlyPerSender = MAX_PROVE_ONLY_PER_SENDER }) {
   // storage: { getPending()->id[], putPending(id[]), getJob(id)->job|null, putJob(id, job) }
   // feeGate({ type, op }) -> bool : OPTIONAL profitability gate for the relayed (mode:'settle') flow — reject
   //   a fee below the current gas-priced floor (relay-quote.js `passesFloor`) before burning a prove cycle.
@@ -121,24 +153,59 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   // The queue is served by sender, not only by arrival: every sender's first job in the order they came, then every sender's second, and
   // so on, so a sender who queues many jobs delays only their own. A sender is the submitter's network (worker/src/index.js senderOf); a
   // job queued before senders were kept counts as one shared sender, and a job whose record is gone as one of its own.
+  // A sender's place at the head of the queue, used at most once and only while it lasts.
+  function takeRetry(sender, type) {
+    if (!sender || !PINNED_TYPES.includes(type)) return false;
+    const until = retries.get(sender);
+    if (until === undefined) return false;
+    retries.delete(sender);
+    return until > clock();
+  }
+  function giveRetry(j, error) {
+    if (!j.client || !PINNED_TYPES.includes(j.type) || !POOL_MOVED.test(String(error))) return;
+    if (retries.size > 256) for (const [k, until] of retries) if (until <= clock()) retries.delete(k);
+    retries.set(j.client, clock() + RETRY_LANE_MS);
+  }
   async function senderOfJob(id) {
-    if (!senders.has(id)) { const j = await storage.getJob(id); senders.set(id, j ? String(j.client || '') : `gone:${id}`); }
+    if (!senders.has(id) || !kinds.has(id)) {
+      const j = await storage.getJob(id);
+      senders.set(id, j ? String(j.client || '') : `gone:${id}`);
+      kinds.set(id, { pinned: !!j && PINNED_TYPES.includes(j.type), patient: !!j && PATIENT_TYPES.includes(j.type), at: j ? Number(j.createdAt) || 0 : 0, retry: !!j && !!j.retryLane });
+    }
     return senders.get(id);
   }
+  // Within a sender's turns the order is by arrival, but a job a refusal sent back comes before all (see RETRY_LANE_MS), then the jobs that pin reserves (see PINNED_TYPES), and a job that has waited
+  // PINNED_HEAD_START_MS or has no queue time on record is no longer behind them. The jobs nobody is watching (PATIENT_TYPES) come after the other fresh ones. The rounds are counted within each group.
   async function servedOrder(pend) {
-    await Promise.all(pend.filter((id) => !senders.has(id)).map(senderOfJob));
-    if (senders.size > 2 * pend.length + 64) { const keep = new Set(pend); for (const id of senders.keys()) if (!keep.has(id)) senders.delete(id); }
-    const turn = new Map();
-    return pend.map((id, i) => { const s = senders.get(id), r = turn.get(s) || 0; turn.set(s, r + 1); return { id, r, i }; })
-      .sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.id);
+    await Promise.all(pend.filter((id) => !senders.has(id) || !kinds.has(id)).map(senderOfJob));
+    if (senders.size > 2 * pend.length + 64 || kinds.size > 2 * pend.length + 64) {
+      const keep = new Set(pend);
+      for (const m of [senders, kinds]) for (const id of m.keys()) if (!keep.has(id)) m.delete(id);
+    }
+    const t = clock(), turn = new Map();
+    return pend.map((id, i) => {
+      const s = senders.get(id), k = kinds.get(id), c = k.retry ? -1 : k.pinned || !k.at || t - k.at > PINNED_HEAD_START_MS ? 0 : k.patient ? 2 : 1, key = `${c}|${s}`, r = turn.get(key) || 0;
+      turn.set(key, r + 1);
+      return { id, c, r, i };
+    }).sort((a, b) => a.c - b.c || a.r - b.r || a.i - b.i).map((x) => x.id);
   }
   // Whether a new job may join the queue: not when it is full, nor when its sender already has their share waiting.
-  async function roomFor(pend, sender) {
+  // `proveOnly`: the new job is a prove-only one the relay is not paid for and that nobody proved ahead of a press; such a sender is held to fewer (see MAX_PROVE_ONLY_PER_SENDER).
+  async function roomFor(pend, sender, proveOnly = false) {
     if (pend.length >= MAX_PENDING_JOBS) throw new Error('submitJob: queue full, retry later');
     if (!sender) return;
     await servedOrder(pend);
-    if (pend.filter((x) => senders.get(x) === sender).length >= MAX_PENDING_PER_SENDER) {
+    const mine = pend.filter((x) => senders.get(x) === sender);
+    if (mine.length >= MAX_PENDING_PER_SENDER) {
       throw new Error(`submitJob: ${MAX_PENDING_PER_SENDER} of your jobs are already waiting, retry once one is done`);
+    }
+    if (proveOnly && maxProveOnlyPerSender > 0 && mine.length >= maxProveOnlyPerSender) {
+      let n = 0;
+      for (const id of mine) {
+        const j = await storage.getJob(id);
+        if (j && (j.mode || 'settle') === 'prove' && !j.paid && !j.early && (j.status === 'pending' || j.status === 'proving')) n++;
+      }
+      if (n >= maxProveOnlyPerSender) throw new Error(`submitJob: ${maxProveOnlyPerSender} of your prove-only jobs are already waiting, retry once one is done`);
     }
   }
 
@@ -167,14 +234,14 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   const chargeOf = (c) => (c && typeof c === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(String(c.day)) && Array.isArray(c.names)
     ? { day: String(c.day), names: c.names.map(String).slice(0, 6) } : null);
   // `client`: who sent it (a short key for the sender's network), for the order the queue is served in and the per-sender cap.
-  async function submitJob({ type, op, memos, mode = 'settle', feeAsset = null, exit = null, publicValues = null, proof = null, paid = false, sealed = null, charge = null, early = false, free = false, client = null }) {
+  async function submitJob({ type, op, memos, mode = 'settle', feeAsset = null, exit = null, publicValues = null, proof = null, paid = false, sealed = null, charge = null, early = false, free = false, client = null, cancel = null }) {
     if (mode === 'preproven') return postProven({ type, memos, publicValues, proof, exit, free: !!free && FREE_POSTED_TYPES.includes(type), charge: free ? chargeOf(charge) : null });
     const sender = typeof client === 'string' && /^[0-9A-Za-z.:/_-]{1,64}$/.test(client) ? client : null;
     if (mode === 'sealed') {
       if (!type || !SEALED_SHAPE(sealed)) throw new Error('submitJob: a sealed job needs type + sealed { worker, epk, iv, ct }');
       if (!OPEN_TYPES.includes(type)) throw new Error(`submitJob: a ${type} cannot be sent sealed (its settle is not a plain pool.settle)`);
       if (exit != null) throw new Error('submitJob: a sealed job cannot carry an exit recipe');
-      return submitSealed({ type, sealed, memos: memos || [], feeAsset, sender });
+      return submitSealed({ type, sealed, memos: memos || [], feeAsset, sender, cancel });
     }
     if (!type || !op) throw new Error('submitJob: type + op required');
     // Drop a caller-supplied feeUsd FIRST, before anything derives from `op`.
@@ -236,6 +303,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       ...(sender ? { client: sender } : {}),
       status: 'pending', createdAt: clock(), claimedAt: 0, txHash: null, error: null,
       publicValues: null, proof: null,
+      ...(mode === 'settle' && CANCEL_HASH(cancel) ? { cancelHash: cancel.toLowerCase() } : {}),
     };
     // Dedupe, backpressure, record and queue entry are one step: the record is what makes a later submit
     // read as a duplicate, so it is only ever left behind together with its queue entry.
@@ -254,9 +322,10 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
         return { jobId: id, status: existing.status, deduped: true };
       }
       // Backpressure: bound the unauthenticated queue (a new, non-deduped op only), and each sender's share of it.
-      if (!pend.includes(id)) await roomFor(pend, sender);
+      if (!pend.includes(id)) await roomFor(pend, sender, mode === 'prove' && !paid && !early);
+      if (!pend.includes(id) && takeRetry(sender, type)) job.retryLane = true;
       await storage.putJob(id, job);
-      senders.set(id, sender || '');
+      senders.set(id, sender || ''); kinds.set(id, { pinned: PINNED_TYPES.includes(type), patient: PATIENT_TYPES.includes(type), at: job.createdAt, retry: !!job.retryLane });
       if (!pend.includes(id)) {
         pend.push(id);
         try { await storage.putPending(pend); }
@@ -364,6 +433,9 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
 
   // A settled job has no further use for its op (the user's witness) or a sealed input's ciphertext: its id, memos and transaction stay.
   const forgetWitness = (j) => { delete j.op; if (j.sealed) j.sealed = { worker: j.sealed.worker }; };
+  // An exit's recipe names where the holder's funds go (finalRecipient, the calls). The relay keeps it only until it has reported the
+  // activation, one way or the other; after that the job needs to know that it had an exit, not what the exit was.
+  const forgetExit = (j) => { if (j.exit) j.exit = { forgotten: true }; };
 
   // A settle sent outside the relay (by the holder's own account, or another relayer from the board) closes its job once
   // verify(job, txHash) has seen it on chain. Only a job whose public values are known can be checked: open, sending, or
@@ -415,7 +487,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   // `mode`, when given, takes only jobs of that mode ('prove' or 'settle'), oldest first; others stay queued.
   // `openable` takes only a relayed job that may go on the board once proved (the relay proves those while it cannot
   // pay for settles, so a sender can take them).
-  async function submitSealed({ type, sealed, memos, feeAsset, sender = null }) {
+  async function submitSealed({ type, sealed, memos, feeAsset, sender = null, cancel = null }) {
     const id = hash(JSON.stringify({ type, sealed: sealed.ct }));
     return exclusive(async () => {
       const seen = await storage.getJob(id);
@@ -424,14 +496,34 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
         id, type, op: null, mode: 'settle', sealed: { worker: sealed.worker, epk: sealed.epk, iv: sealed.iv, ct: sealed.ct }, memos,
         feeUnits: null, feeUsd: null, feeToken: null, feeAsset: feeAsset || null, exit: null, activateTx: null, activateError: null,
         ...(sender ? { client: sender } : {}),
+        ...(CANCEL_HASH(cancel) ? { cancelHash: cancel.toLowerCase() } : {}),
         status: 'pending', createdAt: clock(), claimedAt: 0, txHash: null, error: null,
       };
       const pend = await storage.getPending();
       if (!pend.includes(id)) await roomFor(pend, sender);
+      if (!pend.includes(id) && takeRetry(sender, type)) job.retryLane = true;
       await storage.putJob(id, job);
-      senders.set(id, sender || '');
+      senders.set(id, sender || ''); kinds.set(id, { pinned: PINNED_TYPES.includes(type), patient: PATIENT_TYPES.includes(type), at: job.createdAt, retry: !!job.retryLane });
       if (!pend.includes(id)) { pend.push(id); await storage.putPending(pend); }
       return { jobId: id, status: 'pending' };
+    });
+  }
+
+  // A sender drops its own job while it still waits unclaimed: a swap whose pool moved before the relay took it is built again by the page, and the
+  // job left behind would only take the relay's look (and a place at the front of the queue, with the other swaps) to be refused. The job was
+  // submitted with `cancel` = sha256 of a secret only the page holds, so nobody else can drop it; once claimed ('proving') it runs its course.
+  async function cancelJob({ jobId, secret } = {}) {
+    if (typeof jobId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(jobId) || typeof secret !== 'string' || !/^0x[0-9a-f]{64}$/i.test(secret)) return { ok: false, error: 'cancel needs jobId and secret (0x + 64 hex each)' };
+    const want = await sha256Hex(secret.toLowerCase());
+    return exclusive(async () => {
+      const j = await storage.getJob(jobId);
+      if (!j || !j.cancelHash || j.cancelHash !== want) return { ok: false, error: 'no such job to cancel' };
+      if (j.status !== 'pending') return { ok: false, status: j.status, error: `the job is ${j.status}, so it runs its course` };
+      await storage.putJob(jobId, { ...j, status: 'failed', error: CANCELLED, cancelledAt: clock() });
+      const pend = await storage.getPending();
+      if (pend.includes(jobId)) await storage.putPending(pend.filter((x) => x !== jobId));
+      senders.delete(jobId); kinds.delete(jobId);
+      return { ok: true, jobId, status: 'failed' };
     });
   }
 
@@ -451,7 +543,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
         if (!claimable) return null;
         if (j.retryAfter && clock() < j.retryAfter) return null;                // a job the relay failed on its own account waits a little before its one more try
         const nonce = crypto.randomUUID();
-        j.status = 'proving'; j.claimedAt = clock(); j.claimNonce = nonce;
+        j.status = 'proving'; j.claimedAt = clock(); j.claimNonce = nonce; j.stage = null; j.stageAt = 0;
         await storage.putJob(id, j);
         return { j, nonce };
       });
@@ -512,7 +604,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
         if (named.some((k) => roots[k] !== undefined && String(roots[k]).toLowerCase() !== String(op[k]).toLowerCase())) return null;
         for (const k of named) roots[k] = op[k];
         const nonce = crypto.randomUUID();
-        j.status = 'proving'; j.claimedAt = clock(); j.claimNonce = nonce;
+        j.status = 'proving'; j.claimedAt = clock(); j.claimNonce = nonce; j.stage = null; j.stageAt = 0;
         await storage.putJob(id, j);
         return { id, j, nonce };
       });
@@ -537,13 +629,27 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   // recorded activation tx is final, while a recorded error can still be followed by a tx.
   function recordActivation(j, activateTx, activateError) {
     if (j.status !== 'settled' || !j.exit || j.activateTx) return false;
-    if (activateTx && TX_RE.test(String(activateTx))) { j.activateTx = String(activateTx).toLowerCase(); j.activateError = null; return true; }
-    if (activateError) { j.activateError = String(activateError).slice(0, 300); return true; }
+    if (activateTx && TX_RE.test(String(activateTx))) { j.activateTx = String(activateTx).toLowerCase(); j.activateError = null; forgetExit(j); return true; }
+    if (activateError) { j.activateError = scrubPublic(activateError).slice(0, 300); forgetExit(j); return true; }
     return false;
   }
   const ackView = (j) => ({ ok: true, status: j.status, txHash: j.txHash, publicValues: j.publicValues, proof: j.proof, activateTx: j.activateTx || null });
 
   function ackJob(jobId, ack = {}) { return exclusive(() => ackJobLocked(jobId, ack)); }
+  // Where a job being proved stands at the prover board, said by the relay as it changes ('queued': posted and waiting for a worker, 'starting': waiting
+  // and the board's worker has gone quiet, restarting its GPU server or finishing another proof, 'claimed': a worker has it), so the page can name the wait instead of showing one bar.
+  // Only a job being proved takes one, and only a word from this list; it is cleared when the job is claimed again, and read only while it is proving.
+  const STAGES = ['queued', 'starting', 'claimed'];
+  function stageJob(jobId, stage) {
+    return exclusive(async () => {
+      if (!STAGES.includes(stage)) return { ok: false, reason: 'unknown stage' };
+      const j = await storage.getJob(jobId);
+      if (!j) return { ok: false, reason: 'unknown job' };
+      if (j.status !== 'proving') return { ok: true, ignored: true };
+      if (j.stage !== stage) { j.stage = stage; j.stageAt = clock(); await storage.putJob(jobId, j); }
+      return { ok: true };
+    });
+  }
   // A failed job sent again as it was, for a failure that was the relay's and not the op's (a prover that could not run, a
   // board that was away): back to pending with the op or sealed input it kept, so the relay takes it once more and a page that
   // asks after it finds it proving, then proven or settled. A job in any other state, or one that kept nothing to prove, is left.
@@ -599,7 +705,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     // given one more try a few minutes later, when the job still has what it needs to prove: a hiccup then costs the holder a wait,
     // not a press. A failure that names the op (it cannot execute, its root is stale, its fee is short) is final, and so is the second.
     if (error && !j.retried && RELAY_SIDE_FAILURE(String(error)) && (j.op || (j.sealed && j.sealed.ct))) {
-      Object.assign(j, { status: 'pending', claimedAt: 0, error: null, retried: true, retryAfter: clock() + RETRY_DELAY_MS, lastError: String(error).slice(0, 300) });
+      Object.assign(j, { status: 'pending', claimedAt: 0, error: null, retried: true, retryAfter: clock() + RETRY_DELAY_MS, lastError: scrubPublic(error).slice(0, 300) });
       await storage.putJob(jobId, j);
       const pend = await storage.getPending();
       if (!pend.includes(jobId)) { pend.push(jobId); await storage.putPending(pend); }
@@ -607,7 +713,8 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     }
     let owed = null;
     if (error) {
-      j.status = 'failed'; j.error = String(error);
+      j.status = 'failed'; j.error = scrubPublic(error);
+      giveRetry(j, error);
       if (j.charge && refund && NOT_THE_HOLDERS(String(error))) { owed = j.charge; j.charge = null; }
       // A settle can be given up on and still be included: a private endpoint keeps re-submitting an
       // accepted bundle long after the relay stops waiting. Keeping the hashes on the job is what makes
@@ -625,7 +732,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       delete j.broadcastHashes;
     } else if ((j.mode || 'settle') === 'prove') {
       if (!publicValues || !proof) { j.status = 'failed'; j.error = 'prove-only ack missing publicValues/proof'; }
-      else { j.status = 'proven'; j.publicValues = publicValues; j.proof = proof; }
+      else { j.status = 'proven'; j.publicValues = publicValues; j.proof = proof; forgetWitness(j); }   // the proof is all the page needs back; the witness it was made from is not kept
     } else {
       j.status = 'settled'; j.txHash = txHash || null;
       if (LANES.includes(lane)) j.lane = lane;
@@ -661,7 +768,7 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
       const pend = await storage.getPending();
       if (!pend.includes(jobId)) { pend.push(jobId); await storage.putPending(pend); }
     } else if (error) {
-      j.status = 'failed'; j.error = String(error);
+      j.status = 'failed'; j.error = scrubPublic(error);
       if (Array.isArray(broadcastHashes) && broadcastHashes.length) j.broadcastHashes = broadcastHashes.slice(0, 8).map((h) => String(h));
       await storage.putJob(jobId, j);
       await dropOpen();
@@ -686,10 +793,13 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     let ahead = -1;
     if (status === 'pending') {
       const pend = await servedOrder(await storage.getPending()), before = pend.slice(0, Math.max(0, pend.indexOf(jobId)));
-      ahead = j.early ? before.length : (await Promise.all(before.map((id) => storage.getJob(id)))).filter((x) => x && !x.early).length;
+      // The relay takes relayed settles before prove-only jobs (settle-relay.js, lib/job-picker.js), so for a settle only the settles ahead of it count,
+      // and a job the relay is proving right now whatever its kind (the loop is busy with it); a prove-only job waits behind every one.
+      const mine = j.mode || 'settle';
+      ahead = j.early ? before.length : (await Promise.all(before.map((id) => storage.getJob(id)))).filter((x) => x && !x.early && (mine !== 'settle' || (x.mode || 'settle') === 'settle' || x.status === 'proving')).length;
     }
     return { jobId, type: j.type, mode: j.mode || 'settle', status, txHash: j.txHash, error: j.error, lane: j.lane || null, sealed: !!j.sealed,
-      createdAt: j.createdAt, ...(ahead >= 0 ? { ahead } : {}), publicValues: j.publicValues || null, proof: j.proof || null,
+      createdAt: j.createdAt, ...(ahead >= 0 ? { ahead } : {}), ...(status === 'proving' && j.stage ? { stage: j.stage, stageAt: j.stageAt || 0 } : {}), publicValues: j.publicValues || null, proof: j.proof || null,
       // An open job's memos are public for the same reason: any sender needs them, and they go on chain with the settle.
       memos: (j.status === 'proven' || j.status === 'open' || j.status === 'sending') && Array.isArray(j.memos) ? j.memos : null,
       ...(j.status === 'open' || j.status === 'sending' ? { openSince: j.openSince || 0, expiresAt: j.expiresAt || 0, posted: !!j.posted } : {}),
@@ -708,20 +818,27 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
   async function queueStats() {
     const pend = await storage.getPending();
     const t = clock();
-    let pending = 0, proving = 0, oldestPendingMs = 0, oldestProvingMs = 0, pendingSettle = 0, oldestPendingSettleMs = 0;
+    let pending = 0, proving = 0, oldestPendingMs = 0, oldestProvingMs = 0, pendingSettle = 0, oldestPendingSettleMs = 0, pendingProveOnly = 0, pendingPinned = 0, provingType = null;
     for (const id of pend) {
       const j = await storage.getJob(id);
       if (!j) continue;
       if (j.status === 'pending') {
         pending++; oldestPendingMs = Math.max(oldestPendingMs, t - (j.createdAt || t));
+        if ((j.mode || 'settle') === 'prove') pendingProveOnly++;
         // Only a relayed settle can share a settle with another: a prove-only job is handed back to its page and is never batched.
         if ((j.mode || 'settle') === 'settle' && !j.exit && !(j.retryAfter && t < j.retryAfter)) { pendingSettle++; oldestPendingSettleMs = Math.max(oldestPendingSettleMs, t - (j.createdAt || t)); }
+        // A relayed swap or liquidity add the relay could take now: its reserves go stale as the pool moves, so the relay does not hold it for company or for a prove-only job (settle-relay.js).
+        if ((j.mode || 'settle') === 'settle' && !j.early && !j.exit && PINNED_TYPES.includes(j.type) && !(j.retryAfter && t < j.retryAfter)) pendingPinned++;
       }
-      else if (j.status === 'proving') { proving++; oldestProvingMs = Math.max(oldestProvingMs, t - (j.claimedAt || t)); }
+      else if (j.status === 'proving') {
+        proving++;
+        const age = t - (j.claimedAt || t);
+        if (age >= oldestProvingMs) { oldestProvingMs = age; provingType = `${j.type}${(j.mode || 'settle') === 'prove' ? ' (prove-only)' : ''}`; }   // what the loop has been on longest: a stuck queue shows here
+      }
     }
     // `open`: proved jobs waiting on the board for a sender (they are not in the pending queue).
     const open = (await getOpen()).length;
-    return { pending, proving, open, pendingSettle, oldestPendingSec: Math.round(oldestPendingMs / 1000), oldestPendingSettleSec: Math.round(oldestPendingSettleMs / 1000), oldestProvingSec: Math.round(oldestProvingMs / 1000) };
+    return { pending, proving, open, pendingSettle, pendingPinned, pendingProveOnly, oldestPendingSec: Math.round(oldestPendingMs / 1000), oldestPendingSettleSec: Math.round(oldestPendingSettleMs / 1000), oldestProvingSec: Math.round(oldestProvingMs / 1000), provingType };
   }
 
   async function pendingCount() {
@@ -751,29 +868,37 @@ export function makeConfidentialSettler({ storage, hash, now, feeGate, priceFee,
     });
   }
 
-  return { submitJob, nextJob, nextBatch, ackJob, requeueJob, renewJobOp, jobStatus, pendingCount, queueStats, jobIdOf, openList, nextOpen, landedJob };
+  return { submitJob, cancelJob, nextJob, nextBatch, ackJob, stageJob, requeueJob, renewJobOp, jobStatus, pendingCount, queueStats, jobIdOf, openList, nextOpen, landedJob };
 }
 
 // KV-backed wiring for the worker runtime. KV keys: cps:pending (id[]), cps:open (id[]), cps:job:<id> (job).
 // The worker builds a settler per request, so the queue lock lives per KV namespace, not per settler.
 const kvLocks = new WeakMap();
 const kvSenders = new WeakMap();
-// A job record lives thirty days from its last write: far past the day an open job can wait and the hours a settle takes, and it is gone after.
-const JOB_TTL_SECS = 30 * 86400;
+const kvKinds = new WeakMap();
+const kvRetries = new WeakMap();
+// A job record lives three days from its last write: past the day an open job can wait and the hours a settle takes (a page follows its job for minutes, and checks the chain itself after), and it is gone after.
+const JOB_TTL_SECS = 3 * 86400;
 // A job that ended failed is looked at for a day or two (its holder reads why, the operator may put it back on the queue, a late ack may promote it), and keeps its op
 // for that time only.
 const FAILED_JOB_TTL_SECS = 3 * 86400;
+// A settled exit that still holds its recipe (the activation was never reported) keeps it for a day, not a month.
+const SETTLED_EXIT_TTL_SECS = 86400;
+const jobTtl = (job) => (job && job.status === 'failed' ? FAILED_JOB_TTL_SECS : job && job.status === 'settled' && job.exit && job.exit.finalRecipient ? SETTLED_EXIT_TTL_SECS : JOB_TTL_SECS);
 export function buildConfidentialSettler(env, { hash, feeGate, priceFee, verifyPosted, expiryOf, refund, checkOp = null }) {
   const KV = env.CONFIDENTIAL_KV || env.REGISTRY_KV;
   if (KV && !kvLocks.has(KV)) kvLocks.set(KV, makeLock());
   if (KV && !kvSenders.has(KV)) kvSenders.set(KV, new Map());
+  if (KV && !kvKinds.has(KV)) kvKinds.set(KV, new Map());
+  if (KV && !kvRetries.has(KV)) kvRetries.set(KV, new Map());
   const storage = {
     getPending: async () => { const s = await KV.get('cps:pending'); return s ? JSON.parse(s) : []; },
     putPending: async (ids) => KV.put('cps:pending', JSON.stringify(ids)),
     getJob: async (id) => { const s = await KV.get('cps:job:' + id); return s ? JSON.parse(s) : null; },
-    putJob: async (id, job) => KV.put('cps:job:' + id, JSON.stringify(job), { expirationTtl: job && job.status === 'failed' ? FAILED_JOB_TTL_SECS : JOB_TTL_SECS }),
+    putJob: async (id, job) => KV.put('cps:job:' + id, JSON.stringify(job), { expirationTtl: jobTtl(job) }),
     getOpen: async () => { const s = await KV.get('cps:open'); return s ? JSON.parse(s) : []; },
     putOpen: async (ids) => KV.put('cps:open', JSON.stringify(ids)),
   };
-  return makeConfidentialSettler({ storage, hash, feeGate, priceFee, verifyPosted, expiryOf, refund, checkOp, lock: kvLocks.get(KV), senders: kvSenders.get(KV) });
+  const proveOnlyCap = /^\d{1,3}$/.test(String(env.PROVE_ONLY_PER_SENDER ?? '')) ? Number(env.PROVE_ONLY_PER_SENDER) : undefined;   // unset or malformed: the default
+  return makeConfidentialSettler({ storage, hash, feeGate, priceFee, verifyPosted, expiryOf, refund, checkOp, lock: kvLocks.get(KV), senders: kvSenders.get(KV), kinds: kvKinds.get(KV), retries: kvRetries.get(KV), ...(proveOnlyCap != null ? { maxProveOnlyPerSender: proveOnlyCap } : {}) });
 }

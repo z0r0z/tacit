@@ -21,6 +21,7 @@ DRY_RUN=1 ONCE=1 node tools/community-runner.mjs           # what it would send 
 RUNNER_KEY=0x… node tools/community-runner.mjs             # all three modes, each on its own loop
 RUNNER_KEY=0x… node tools/community-runner.mjs settles     # one mode: headers, attest or settles
 node tools/community-runner.mjs mirror                       # keep the board public on Nostr; no key, no gas
+FORWARD_URL=https://your.host node tools/community-runner.mjs forward   # carry private requests; no key, no gas (needs a public https address)
 ```
 
 Use a fresh key that holds only ETH for gas. The board pays its fees to the sending account, and an account with
@@ -112,12 +113,36 @@ two places, and either one alone is enough:
 Copies the API's open jobs to the Nostr relays, as *settles* does on each pass, and sends nothing. It needs no key
 and no gas, so anyone can keep the board public. Up to four jobs a minute, each posted once an hour.
 
+### forward (opt-in, not part of `all`)
+
+A forwarder for the EVM pool's private route (docs/EVM-POOL.md, "Private route"). A wallet seals each request to a keeper's gateway key and sends
+it to a forwarder; the forwarder hands it to the keeper's `POST /sealed` and returns the sealed answer. It sees the sender's address and the size and
+time of each envelope, never what is in one; it holds no key, forwards nothing of the sender's and keeps nothing. It needs no key and no ETH.
+
+- **Needs:** a public **https** address that reaches this machine: a VPS, or a machine behind a tunnel you run. A home connection with no way in cannot
+  carry one. `PORT` (default 10000) is where it listens; put TLS in front of it.
+- **Run:** `PORT=10000 FORWARD_URL=https://your.host node tools/community-runner.mjs forward`. With `FORWARD_URL` set it sends a sealed read to the keepers
+  through that address, now and every fifteen minutes, and says whether it came back (and whether the browser's CORS check will pass).
+- **Check it from outside:** `node tools/private-route-check.mjs --service https://tacit-evm-pool-keepers.onrender.com --gateway <the public key `GET /1/evm-pool/keeper/info` shows as `sealed.key`> --forwarder https://your.host` runs the checks a listing needs: health, the browser's CORS preflight, a burst of sealed reads that match the direct answers, and what the route refuses.
+- **Join the list:** a page lists the forwarders it uses, so send the address to Tacit. A forwarder run by the keepers' own operator hides nothing from it,
+  which is why the list should be independent operators.
+- **Limits:** 60 requests a minute per sender (`FORWARDER_RATE_PER_MIN`). The keeper counts everything behind one forwarder as that forwarder's, so a
+  forwarder that carries many people should be named in the keepers' `EVM_POOL_KEEPER_FORWARDERS`.
+
+### relay-check (opt-in, not part of `all`)
+
+`node tools/community-runner.mjs relay-check https://relay.example/1/evm-pool/keeper` checks a Pay relay you run, the way a wallet reaches it: its quote names an
+address, it shows a private route key signed for by that address, the relay registry lists it there, and a sealed quote comes back through Tacit's forwarders. It
+needs no key and no ETH, says which step fails and what to do about it, and exits 1 if any does. How to run and list a relay: [RUN-A-PAY-RELAY.md](./RUN-A-PAY-RELAY.md).
+A forwarder that also carries the relays the registry lists runs with `FORWARDER_RPC_URL` set (docs/EVM-POOL.md, "Relays from the registry").
+
 ### board (opt-in, not part of `all`)
 
-Race Tacit's own prover for the prover board's public jobs. These are ops whose program input holds no one's secret: a wrap, and a swap or a payment from a staged deposit (a deposit only its key can spend, made ahead of the press). `board` claims one at a time (`POST /prover/community/claim` with your address), proves it with `tacit-prover` beside it and hands the proof back. Claiming takes the job from no one: Tacit's worker goes on with it, the relay checks each proof that comes back as it checks its own (a simulated settle) and uses the first that passes. A proof that does not pass costs nothing but a mark on the board's summary against the address.
+Race Tacit's own prover for the prover board's public jobs. These are plain wraps, whose program input holds no one's secret and tells a prover nothing the chain does not already show: the settle consumes one deposit and inserts that depositor's own note in the same transaction, for an amount the underlying transfer reveals. Ops that pay someone else are not raced, even though their inputs hold no secret either: an input carries the commitment and owner behind each leaf the pool publishes only as a hash, so whoever proves one would learn which inserted leaf is the recipient's and could follow it to the moment it is spent. Those are proved on a machine trusted with a witness, or by the payer ([Prove it yourself](#prove-for-the-wrap-pool)). `board` claims one at a time (`POST /prover/community/claim` with your address), proves it with `tacit-prover` beside it and hands the proof back. Claiming takes the job from no one: Tacit's worker goes on with it, the relay checks each proof that comes back as it checks its own (a simulated settle) and uses the first that passes. A proof that does not pass costs nothing but a mark on the board's summary against the address.
 
 - **Needs:** `tacit-prover` running, and `MINER=0x…`, the address the board credits. No key and no ETH: nothing is sent on chain.
 - **Who wins:** a press waits a few minutes at most, so a machine that proves in under a minute (a desktop GPU) wins races; a laptop's 10 to 15 minutes does not. After its first proof the runner passes over a job due sooner than its last proof took. Laptops earn more from [Prove for the wrap pool](#prove-for-the-wrap-pool), whose wraps wait.
+- **Tacit chain blocks, by draw:** in an open race the fastest machine wins every block. With `PROVER_BOARD_BLOCK_DRAW_PCT` set (0, off, by default), that share of blocks is first offered to one machine picked by lottery, as a Bitcoin block goes to a miner with odds by hashpower. A place's odds are its speed: 1 ÷ its usual seconds per block, from the blocks the relay has taken from it, shown as `blocks`, `blockSecs` (proving) and `blockFelt` (the whole wait: the block posted, or opened to the race when the machine was not the one drawn, to its answer arriving) on `GET /prover/board`. The odds use the whole wait, so a machine that is slow to ask for work, or busy with another proof when a block is posted, weighs less than one with the same GPU that is not; a block drawn for a machine and taken from another counts its wait against that machine. Its proving time still sets the lease and when the race joins it. Only a machine that asked for work in the last 6 s (`PROVER_BOARD_BLOCK_DRAW_FRESH_MS`) is drawn: a machine busy with another proof, or asking less often than that, would not see the block inside its 15 s offer, and the user would wait the whole offer; it is drawn at the moments it happens to have asked just before. `PROVER_BOARD_BLOCK_DRAW_NEW` (15 by default) is the share of the odds kept for places with no record yet, so new machines can earn one, as long as the board has taken at least one proof of any kind from them. Those places take turns: `PROVER_BOARD_BLOCK_DRAW_SEATS` (3 by default) of them, the ones that have waited longest, hold a ticket at a time and split that share, and a place that is drawn goes to the back of the line (a block taken gives it a record, which sets its odds by speed from then on). A machine reads its place in the line as `line` on `GET /prover/board?address=…`. One ticket per place: more addresses on one connection buy no more odds. The block waits 15 s for the drawn machine to take it. Once the drawn machine passes 1.5 times its usual time (10 s at least, 30 s for a machine with no record), the race joins it: it keeps its claim and is still paid if it answers first, and being slow does not count against it. A lapse (three times its usual time: 20 s at least, 45 s with no record), a block given back or a wrong proof opens the block to the race, and that place goes after the others for a while. The fastest machine still wins most blocks, and the rest win their share and stay ready.
 - **Points:** each proof the relay takes earns the address `POINTS_BOARD_PER_PROOF` points (20 by default; a Bitcoin-state batch earns 1,000 and a Tacit chain block 100), with no daily count unless `POINTS_BOARD_DAILY_CAP` sets one; a refused or unchecked proof earns nothing. The day's tally is at `GET /prover/board/credits?day=<n>`, the proof pool's shape. The points service's proof-mining campaign reads it beside the pool's and sums each address's points from both for the day.
 - **Off:** `PROVER_BOARD_COMMUNITY=0` on the API closes the routes.
 
@@ -145,7 +170,7 @@ curl -fsSL https://tacit.finance/prove.sh | sh -s -- --uninstall      # stop it 
 [tacit prove](https://tacit.finance/prove/) gives the same command with your address filled in, then starts and pauses the installed prover and shows the
 proof under way and what the address has earned (it talks to `tacit-prover` on 127.0.0.1: `GET /mine`, `POST /mine {miner, on}`, kept in
 `~/.tacit-prover/mine.json`). [`dapp/prove.sh`](../dapp/prove.sh) picks the build
-for the machine (an Apple-silicon Mac or x86-64 Linux; on Windows, run it inside WSL 2, see [On Windows](../contracts/sp1/confidential/device-prover/README.md#on-windows)), downloads the release it pins and runs nothing from it unless the
+for the machine (an Apple-silicon Mac, or x86-64 or arm64 Linux; on Windows, run it inside WSL 2, see [On Windows](../contracts/sp1/confidential/device-prover/README.md#on-windows)), downloads the release it pins and runs nothing from it unless the
 archive's sha256 is the pinned one, puts the program in `~/.tacit-prover/bin`, and sets it to start at login (a launchd agent, or a systemd user unit). Run
 again, it updates the program and keeps the address. Cutting a new release means `node tools/prove-pins.mjs tacit-prover-vX.Y.Z`, which writes its sums into the script.
 
@@ -153,7 +178,7 @@ again, it updates the program and keeps the address. Cutting a new release means
   with 16 GB or more (13 minutes measured on an 8 GB MacBook Air) and uses the processor while it runs, so a laptop does best plugged in. The program makes one proof
   at a time and asks the pool for the next as soon as one is done (once a minute while the pool is empty).
 - **Costs:** nothing else. No key and no ETH are involved and nothing is signed; the address only receives points. A proof it cannot make is handed back, unpaid.
-- **Earns:** up to 20 points a proof, with no daily count: a proof that comes back within a minute of its lease earns all 20, and one that takes longer earns less, in a straight line down to half (10 points) at ten minutes and beyond, so a laptop's proof still earns and a fast one earns more (`POOL_PAY_FULL_SECS` 60, `POOL_PAY_FLOOR_SECS` 600, `POOL_PAY_FLOOR_PCT` 50; 100 pays every proof the same; `GET /prover/pool` shows them as `terms.pay`). Once the day is over, the points service shares that day's TAC between the provers by points, no point
+- **Earns:** up to 20 points a proof, with no daily count: a proof that comes back within a minute of its lease earns all 20, and one that takes longer earns less, in a straight line down to half (10 points) at ten minutes and beyond, so a laptop's proof still earns and a fast one earns more (`POOL_PAY_FULL_SECS` 60, `POOL_PAY_FLOOR_SECS` 600, `POOL_PAY_FLOOR_PCT` 50; 100 pays every proof the same; `GET /prover/pool` shows them as `terms.pay`). A job that came back (a lease ran out or was handed back) is timed by its age from the page's request instead, so taking up a job after a long wait earns at the floor. A lease held for 25 minutes (`POOL_HOUSE_TAKEOVER_MS`, 0 turns it off; `terms.takeoverSecs`) without a proof can be taken over by Tacit's own prover once it is free: the late proof is not taken, and the lapse counts against that place (a place is shut out for the UTC day at 4 lapses, `POOL_LAPSES_PER_DAY`; `GET /prover/pool` shows `lapsedToday`). A new job is held for 30 seconds for the place whose turn it is, a place's turn being one draw whatever addresses it asks under, an address's turns counting at most three of its places at once (`POOL_TICKETS_PER_ADDRESS`; `terms.ticketsPerAddress`), and a place with a lapse today going last. Once the day is over, the points service shares that day's TAC between the provers by points, no point
   paid more than a cap, so a proof pays up to 20 times the cap. [`GET https://tacit-points.onrender.com/mine`](https://tacit-points.onrender.com/mine) gives the
   terms, when they end and what is left in the pocket; add `?address=0x…` for what an address has been credited. [tacit prove](https://tacit.finance/prove/) and `--status` read it.
 
@@ -168,6 +193,14 @@ A machine with an NVIDIA GPU runs the prover board's community worker with
 your address filled in). It races the Tacit chain's blocks on the board ([`TACIT-BLOCKS.md`](./TACIT-BLOCKS.md)), proves the
 proof pool's wraps between jobs, and on a card of 24 GB or more takes its turn at the board's Bitcoin-state batches. Each proof the
 relay or the pool takes earns the address its points.
+
+`curl -fsSL https://tacit.finance/prove-gpu.sh | sh -s -- --status` says whether it is running and where it stands: the proofs the board
+has taken from it, its Tacit chain block record (blocks taken, its usual time per block), how often it was drawn, and whether it is in
+the [block draw](#board-opt-in-not-part-of-all) now with its odds, or, if not, why (not asking for work, or last asked more than 6 s ago, blocks switched off, no accepted
+proof yet, a missed turn it is waiting out, a usual block time over 60 s, another machine on the same connection holding its one
+ticket, or a place in the line of machines with no block record yet, with how many must be drawn before it holds a ticket). The same answer is `GET /prover/board?address=0x…` (JSON, or plain text with `&format=text`): the facts on the board's own
+public summary, put in one place. A new machine needs one accepted proof of any kind, a wrap for the pool counts, before it holds a
+ticket, and its odds start low and rise as its block record forms.
 
 ## Tests
 

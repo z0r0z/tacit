@@ -14,7 +14,9 @@ import { makeNoteResolver } from '../../dapp/btc-pool-zap.js';
 import * as X from '../../dapp/adaptor-xswap.js';
 import * as adaptor from '../../dapp/adaptor-signature.js';
 import { G, SECP_N, modN, pedersenCommit, bigintToBytes32, signSchnorr, verifySchnorr } from '../../dapp/bulletproofs.js';
-import { bytesToHex, hexToBytes, sha256 as dappSha256 } from '../../dapp/vendor/tacit-deps.min.js';
+import { bytesToHex, hexToBytes, sha256 as dappSha256, hmac } from '../../dapp/vendor/tacit-deps.min.js';
+import { lockMemoKey, sealLockMemo, openLockMemo } from '../../dapp/fastbridge-evm.js';
+const hmacSha256 = (k, m) => hmac(dappSha256, k, m);
 import { tacit } from './btc-sim.mjs';
 
 export const sha256 = (b) => new Uint8Array(createHash('sha256').update(Buffer.from(b)).digest());
@@ -36,7 +38,7 @@ export function makeClock(start = 1_800_000_000) {
 
 // ── Bitcoin ──
 export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
-  const sim = { tip: baseHeight, txs: new Map(), mempool: [], spends: new Map(), blockTimes: new Map([[baseHeight, clock.now()]]), consumed: new Set(), broadcasts: [] };
+  const sim = { tip: baseHeight, txs: new Map(), mempool: [], spends: new Map(), blockTimes: new Map([[baseHeight, clock.now()]]), consumed: new Set(), broadcasts: [], replaced: [], rbf: false, holdBack: null };
   const confirmed = (txid) => sim.txs.get(txid)?.height ?? null;
   sim.addConfirmed = (op) => { sim.txs.set(op.txid, { esplora: op.esplora, height: sim.tip }); for (const i of op.esplora.vin) sim.spends.set(`${i.txid}:${i.vout}`, op.txid); };
   sim.fetchTx = async (txid) => {
@@ -50,18 +52,29 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
   sim.outspend = async (txid, vout) => sim.spends.get(`${txid}:${vout}`) || null;
   const esploraOf = (pair) => ({
     txid: pair.revealTxid,
-    vin: pair.revealTx.inputs.map((i) => ({ txid: i.txid, vout: i.vout, witness: i.witness.map(bytesToHex) })),
+    vin: pair.revealTx.inputs.map((i) => ({ txid: i.txid, vout: i.vout, witness: i.witness.map(bytesToHex), sequence: i.sequence })),
     vout: pair.revealTx.outputs.map((o) => ({ scriptpubkey: bytesToHex(o.script), value: o.value })),
   });
   sim.broadcast = async (pair) => {
     if (sim.txs.has(pair.revealTxid)) return;
+    const replaces = new Set();
     for (const i of pair.revealTx.inputs) {
       const by = sim.spends.get(`${i.txid}:${i.vout}`);
-      if (by && by !== pair.revealTxid) throw new Error(`bad-txns-inputs-missingorspent: ${i.txid}:${i.vout} is spent by ${by}`);
+      if (!by || by === pair.revealTxid) continue;
+      // opt-in replacement by fee (`sim.rbf`): a spender that has not confirmed gives way to a transaction that pays more
+      const old = sim.txs.get(by);
+      if (sim.rbf && old && old.height == null && (fees.get(pair.revealTxid)?.fee ?? 0) > (fees.get(by)?.fee ?? 0)) { replaces.add(by); continue; }
+      throw new Error(`bad-txns-inputs-missingorspent: ${i.txid}:${i.vout} is spent by ${by}`);
+    }
+    for (const by of replaces) {
+      sim.txs.delete(by);
+      for (const [k, v] of [...sim.spends]) if (v === by) sim.spends.delete(k);
+      sim.replaced.push(by);
     }
     // a relative timelock is enforced the way consensus does it
-    for (const [k, i] of pair.revealTx.inputs.entries()) {
-      if (k === 0 || i.sequence >= 0xfffffffd) continue;
+    // (a reveal's first input is its commit, which never has a timelock; a sats transaction's first input may be the lock)
+    for (const i of pair.revealTx.inputs) {
+      if (i.sequence >= 0xfffffffd) continue;
       const parent = sim.txs.get(i.txid);
       if (!parent || parent.height == null || sim.tip + 1 < parent.height + i.sequence) throw new Error('non-BIP68-final');
     }
@@ -73,7 +86,13 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
     for (let k = 0; k < n; k++) {
       if (advance) clock.advance(600);
       sim.tip += 1; sim.blockTimes.set(sim.tip, clock.now());
-      for (const e of sim.txs.values()) if (e.height == null) e.height = sim.tip;
+      // `sim.holdBack(txid, satPerVb)` (opt-in) keeps a transaction in the mempool this block: a fee too low to be mined
+      for (const [id, e] of sim.txs) {
+        if (e.height != null) continue;
+        const f = fees.get(id);
+        if (sim.holdBack && sim.holdBack(id, f ? f.fee / f.vsize : Infinity)) continue;
+        e.height = sim.tip;
+      }
     }
   };
   // The note the validator derives from an output, as the Ethereum locker reads it.
@@ -85,8 +104,14 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
   // the seam both machines use; `builder` is a makeAdaptorBtcTx whose pairs the sim records, `sats()` the wallet's plain coins
   sim.adapter = ({ prims, builder, sats }) => ({
     prims, wallet: { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) }, address: prims.wallet.address(), tx: recordingBuilder(builder),
-    history: async () => [...sim.txs.entries()].reverse().map(([txid, e]) => ({ ...e.esplora, txid, status: { confirmed: e.height != null, block_height: e.height ?? undefined } })),
+    history: async () => [...sim.txs.entries()].reverse().map(([txid, e]) => ({ ...e.esplora, txid, status: { confirmed: e.height != null, block_height: e.height ?? undefined, block_time: e.height != null ? sim.blockTimes.get(e.height) : undefined } })),
     satsUtxos: async () => sats(), feeRate: async () => 3,
+    // the plain-sat coins a confirmed transaction paid to this wallet that are still unspent (what a lock leaves for the take of it)
+    coinsIn: async (txid) => {
+      const e = sim.txs.get(txid), mine = bytesToHex(prims.p2wpkhScript(prims.wallet.pub));
+      if (!e || e.height == null) return [];
+      return e.esplora.vout.map((o, vout) => ({ txid, vout, value: o.value, spk: o.scriptpubkey })).filter((o) => o.spk === mine && o.value > 546 && !sim.spends.has(`${txid}:${o.vout}`)).map(({ spk, ...c }) => c).sort((a, b) => b.value - a.value);
+    },
     broadcast: async (p) => {
       const id = p.revealTxid || p.txid, tx = pairs.get(id);
       if (!tx) throw new Error('chain-sim: this reveal was not built by a builder of this run');
@@ -100,16 +125,22 @@ export function makeBitcoinSim(clock, { baseHeight = 800_000 } = {}) {
 
 // A stored pair is hex; the sim keeps the decoded reveal each builder produced, keyed by its txid.
 const pairs = new Map();
+const fees = new Map();   // txid -> { fee, vsize } of what a builder made, for the sim's opt-in fee rules
 function recordingBuilder(builder) {
-  const wrap = (fn) => (...a) => { const p = fn(...a); pairs.set(p.revealTxid, p.revealTx); return p; };
-  return { ...builder, lockTransfer: wrap(builder.lockTransfer), claimTransfer: wrap(builder.claimTransfer), refundTransfer: wrap(builder.refundTransfer) };
+  const wrap = (fn) => (...a) => { const p = fn(...a); pairs.set(p.revealTxid, p.revealTx); fees.set(p.revealTxid, { fee: p.revealFee, vsize: builder.vsizeOf(p.revealTx) }); return p; };
+  return {
+    ...builder,
+    lockTransfer: wrap(builder.lockTransfer), claimTransfer: wrap(builder.claimTransfer), refundTransfer: wrap(builder.refundTransfer),
+    lockSats: wrap(builder.lockSats), lockSatsMany: wrap(builder.lockSatsMany), claimSats: wrap(builder.claimSats), refundSats: wrap(builder.refundSats),
+    ...(builder.childSats ? { childSats: wrap(builder.childSats) } : {}),
+  };
 }
 
 // ── Ethereum ──
 export function makeEvmSim(clock) {
   const sim = {
     notes: new pool.Tree(), noteRoots: new Set(), spentNotes: new Set(), locks: new pool.Tree(), lockRoots: new Set(), lockSpent: new Set(),
-    claims: new Map(), jobs: new Map(), submitted: [], inventory: new Map(), paused: false,
+    claims: new Map(), jobs: new Map(), submitted: [], inventory: new Map(), paused: false, lockMemos: [],
   };
   sim.noteRoots.add(sim.notes.root());
   sim.addNote = (leaf) => { const i = sim.notes.insert(leaf); sim.noteRoots.add(sim.notes.root()); return i; };
@@ -128,6 +159,7 @@ export function makeEvmSim(clock) {
     if (clock.now() > op.deadline) throw new Error('Expired');
     sim.spentNotes.add(nu);
     sim.locks.insert(op.lockLeaf);
+    sim.lockMemos.push(op.lockMemo ?? null);                         // the memo the lock's settle carried, as the pool's calldata holds it
     sim.lockRoots.add(sim.locks.root());
   };
   const pt = (cx, cy) => rootSecp.ProjectivePoint.fromHex('04' + strip(cx).padStart(64, '0') + strip(cy).padStart(64, '0'));
@@ -232,8 +264,16 @@ export function makeEvmParty({ evm, keys, clock }) {
       nNote: { cx: h.cx, cy: h.cy, owner: h.owner, blinding: h.blinding, leafIndex: h.leafIndex, path, secret: h.nk },
       amount, lBlinding: scalarHex(rEvmLock), T: aff(T), deadline, recipient: '0x' + strip(recipient), refundPub: '0x' + bytesToHex(refundXonly),
     });
+    // the lock's memo, sealed to the party's key as dapp/fastbridge-evm.js lockOp seals it
+    op.lockMemo = sealLockMemo({ hmacSha256, key: lockMemoKey({ hmacSha256, walletPriv: keys.seed }), swapId: rec.id, offer: rec.offer, deadline });
     h.used = true;
     return { op, lockLeaf: op.lockLeaf, lockNu: pool.nullifier(op.lockLeaf) };
+  };
+  // every lock of the pool whose memo this party sealed (dapp/fastbridge-evm.js makeOwnLockFinder over the sim's lock set)
+  party.findOwnLocks = async () => {
+    const key = lockMemoKey({ hmacSha256, walletPriv: keys.seed }), out = [];
+    evm.locks.leaves.forEach((leaf, i) => { const f = openLockMemo({ hmacSha256, key, memo: evm.lockMemos[i] }); if (f) out.push({ ...f, lockLeaf: '0x' + bytesToHex(leaf) }); });
+    return out;
   };
   party.refundOp = async ({ rec, position }) => {
     const { op } = rec.lock;

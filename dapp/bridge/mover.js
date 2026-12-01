@@ -2,23 +2,23 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=67d4d4de';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery } from '/bridge-tick.js?cb=42d78071';
-import { ROUTES } from '/bridge/track.js?cb=20103ab7';
-import { parseUnits } from '/trade/util.js?cb=1d2cd8d3';
+import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery } from '/bridge-tick.js?cb=8f677598';
+import { ROUTES } from '/bridge/track.js?cb=960a3b4b';
+import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { relayWords } from '/relay-outcome.js?cb=17e48a9a';
+import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=91395b2e';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=82f53abc';
 
-const TACIT_URL = '/tacit.js?cb=23076b7a';
+const TACIT_URL = '/tacit.js?cb=9a3724a4';
 const PLAN_KEY = 'tacit-lite-bridge-plan-v1', SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const memory = { get: read, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is a convenience */ } } };
 // Bitcoin's history for an address: mempool.space, then Blockstream (both are in this page's connect-src)
-const EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 async function esplora(path) {
   let last = null;
   for (const base of EXPLORERS) {
@@ -166,10 +166,15 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
       return say(after.stage === 'rburn-mined' ? 'Looking again: it is waiting for Bitcoin’s proof on Ethereum to record the burn.' : 'Checked.');
     }
     if (kind === 'cancel') {
-      if (!confirmed(id)) { if (!armed(id)) drop = { id, at: Date.now() }; say('Cancelling drops this bridge from this page once Bitcoin is asked again and has neither of its transactions; what it holds stays where it is. Press “Yes, cancel it” to go ahead.'); return; }
+      if (!confirmed(id)) { if (!armed(id)) drop = { id, at: Date.now() }; say('Cancelling drops this bridge from this page once Bitcoin is asked again and has neither of its transactions; what it holds stays where it is. If its TAC was already spent by another bridge, Cancel also sends the bitcoin its first transaction held back to your address. Press “Yes, cancel it” to go ahead.'); return; }
       drop = null;
       say('Asking Bitcoin for its transactions once more…');
-      const txid = rec.burn?.txid || rec.migrate?.revealTxid, after = await ux.cancelSigned(pub, id);
+      const txid = rec.burn?.txid || rec.migrate?.revealTxid, after = await TS.withKey(() => ux.cancelSigned(pub, id, { walletPriv: priv() }), pub);
+      if (after?.gaveUp) {
+        const sats = (n) => `${Number(n).toLocaleString('en-US')} sats`;
+        return say(`Cancelled. This bridge could never finish: its TAC was already spent by another bridge${after.spent?.by ? ` (${after.spent.by})` : ''}. ${after.swept ? `The ${sats(after.swept.sats)} its first transaction held are on their way back to your Bitcoin address (${after.swept.txid}). They show there once it confirms.`
+          : after.moved ? `The bitcoin its first transaction held was already moved (${after.moved}).` : `Its first transaction held only ${sats(after.held)}, too little to be worth moving.`}`);
+      }
       return say(after ? 'Bitcoin has this bridge’s transaction, so it was not cancelled: it goes on from its row.' : `Cancelled. What it held is where it was.${txid ? ` Its transaction id, should it ever show on Bitcoin: ${txid}` : ''}`);
     }
     say('That press is on the front page.', row.href || true);

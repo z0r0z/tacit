@@ -3,6 +3,7 @@ import { getConfidentialDeployment, activeNetwork, syncProtectedOutpoints, shown
 import { bodyType } from './rpc-body.js';
 import { hedgedRpc, nodeHealth, QUOTA } from './trade/rpc.js';
 import { walletNode, connectedInjected, logSpan, refuses, isShared } from './eth-nodes.js';
+import * as ethNodes from './eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token, and a browser may hold an older one without batchSize)
 import { pace, once } from './rpc-pace.js';
 import { makeEvmAccount } from './evm-account.js';
 import { makeConfidentialIndexer } from './confidential-indexer.js';
@@ -33,6 +34,8 @@ import { signSchnorr, SECP_N } from './bulletproofs.js';
 import { randomScalar, bppH, G as BPP_G } from './bulletproofs-plus.js';
 import { hmac, sha256 as vendorSha256 } from './vendor/tacit-deps.min.js';
 import { loadSnapshot, pointerCall, readPointer, poolTrees, sameTrees, selectLogs, snapshotCovers, treesOf } from './pool-snapshot.js';
+import * as poolSnap from './pool-snapshot.js';
+import { sharedTreeWorkers as treeWorkers } from './confidential-tree-workers-shared.js';
 import { makeConfidentialRecovery, privBytes, deriveOutputKeys } from './confidential-recovery.js';
 import { makeImportedFarmStore } from './confidential-secret-store.js';
 import { makeBtcHistoryProvider } from './confidential-recovery-btc.js';
@@ -40,6 +43,19 @@ import { makeCbtcNoteRecovery } from './cbtc-note-recovery.js';
 
 let _externalTacHolders = () => [];
 export function setExternalTacHolders(fn) { _externalTacHolders = typeof fn === 'function' ? fn : () => []; }
+
+// The pool-minted tokens (TAC, cBTC, cUSD) are listed under their shared ids only: the same token registered again under its own id is not an asset of its own.
+const POOL_MINTED = {
+  1: {
+    '0xa1313eb9f3a445606d9583bcac3ebeb56a858279': '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b',
+    '0xdf1d99148beb7a9aff1d95c49b3d22b7ed90d696': '0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8',
+    '0x23cacffac2674514a6d4f6cd420b4cc2ac921564': '0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d',
+  },
+};
+export function withoutShadowRegistrations(chainId, list) {
+  const shared = POOL_MINTED[Number(chainId)] || {};
+  return (list || []).filter((x) => { const id = shared[String(x?.underlying).toLowerCase()]; return !id || id === String(x.assetId).toLowerCase(); });
+}
 
 let _logDb = null;
 function browserLogStore() {
@@ -60,6 +76,9 @@ function browserLogStore() {
 }
 
 const _keyForgetters = new Set();
+// treeWorkers (above): the workers that make the levels of the pool's trees (Tree.prepare), one set for the page. Namespace imports and optional calls below, as these sit in plain
+// modules that can be a copy apart for a few minutes after a deploy: a tree or a module without them is made as it always was.
+
 export function forgetKeys() {
   for (const forget of _keyForgetters) { try { forget(); } catch { } }
 }
@@ -67,7 +86,8 @@ export function forgetKeys() {
 export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, network, logStore, snapshotOpts = {} } = {}) {
   const cfg = getConfidentialDeployment(network);
   if (!cfg || !cfg.pool) throw new Error(`confidential pool not deployed on "${network || activeNetwork()}"`);
-  const _fetch = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
+  // A page may name a fetch for the relay's API (tacit.js sets one that goes through the private route); with none, the plain fetch.
+  const _fetch = fetchImpl || (typeof fetch !== 'undefined' ? (u, i) => (globalThis.__tacitRelayFetch || fetch)(u, i) : null);
 
   const evm = makeEvmAccount({ secp, keccak256, sha256 });
   const indexer = makeConfidentialIndexer({ secp, keccak256, sha256 });
@@ -244,7 +264,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
         const id = lc(l.topics?.[1]), u = '0x' + lc(l.topics?.[2]).slice(26);
         if (/^0x[0-9a-f]{64}$/.test(id) && /^0x[0-9a-f]{40}$/.test(u) && !/^0x0{40}$/.test(u)) all.set(id, { assetId: id, underlying: u, block: _blockOf(l) });
       }
-      const list = [...all.values()];
+      const list = withoutShadowRegistrations(cfg.chainId, [...all.values()]);
       try { _store?.setItem(_REG_KEY, JSON.stringify({ through: head, list })); } catch { }
       return list;
     })().catch((e) => { _regP = null; throw e; }));
@@ -291,7 +311,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     try { j = await r.json(); } catch { }
     if (j && j.error) {
       const msg = String(j.error.message || 'rpc error');
-      throw Object.assign(new Error(msg), { kind: r.status === 429 || /rate limit|too many requests|usage limit|requests per/i.test(msg) ? 'busy' : 'rpc', quota: QUOTA.test(msg) });
+      throw Object.assign(new Error(msg), { kind: r.status === 429 || /rate limit|too many requests|usage limit|requests per/i.test(msg) ? 'busy' : 'rpc', quota: QUOTA.test(msg), retryMs: (Number(j.error.data?.retryAfter) || Number(/retry in ~?(\d+)\s*s\b/i.exec(msg)?.[1]) || 0) * 1000 });
     }
     if (!r.ok || !j) throw Object.assign(new Error(`rpc ${r.status}`), { kind: r.status === 429 ? 'busy' : 'http' });
     return j.result;
@@ -308,6 +328,62 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     }
     if (lastErr?.rpc) throw Object.assign(lastErr, { kind: 'rpc' });
     throw Object.assign(new Error(`Ethereum's public nodes did not answer (${String(lastErr?.message || 'no answer').slice(0, 80)})`), { kind: 'transport', unreachable: true, cause: lastErr });
+  }
+
+  // Transactions by hash, many at once → Map(lowercase hash → { hash, input, to } | null). They go as JSON-RPC batches to the nodes that take them (eth-nodes.js
+  // batchSize), a few batches at a time, each to the first such node in health order that answers it; a transaction is taken only when the node names it by the
+  // hash asked for. What no batch gave (a node down, an error or a null for one of them) is read one by one through rpc(), as it always was. A first look for a
+  // key's swaps reads the ~380 lock transactions and a window of settles: one request each took 12 to 14 s from the public nodes, batches of 25 take about 2 s
+  // (measured from a browser's network, 2026-11-25).
+  const TX_BATCH_AT_ONCE = 3, TX_BATCH_MS = 12e3, TX_SINGLE_AT_ONCE = 6;
+  // A transaction found does not change, so a later look at the same hashes (a swap list is read again on every sign-in, quote and reload of its page) is answered from here, not from the nodes.
+  const _txSeen = new Map();
+  async function readTxs(hashes) {
+    const all = [...new Set((hashes || []).map((h) => String(h).toLowerCase()).filter((h) => /^0x[0-9a-f]{64}$/.test(h)))];
+    const out = new Map();
+    for (const h of all) if (_txSeen.has(h)) out.set(h, _txSeen.get(h));
+    const want = all.filter((h) => !out.has(h));
+    const batchOf = (u) => Number(ethNodes.batchSize?.(u)) || 0;
+    const nodes = want.length > 1 && _fetch ? (cfg.rpcs || []).filter((u) => typeof u === 'string' && batchOf(u) > 1) : [];
+    if (nodes.length) {
+      const size = Math.min(...nodes.map(batchOf)), groups = [];
+      for (let i = 0; i < want.length; i += size) groups.push(want.slice(i, i + size));
+      let next = 0;
+      const one = async (group) => {
+        for (const url of _health.order(nodes)) {
+          if (_health.quotaRest(url)) continue;
+          const ask = group.filter((h) => !out.has(h));
+          if (!ask.length) return;
+          try {
+            const signal = AbortSignal.timeout(TX_BATCH_MS);
+            const body = JSON.stringify(ask.map((h, id) => ({ jsonrpc: '2.0', id, method: 'eth_getTransactionByHash', params: [h] })));
+            const r = await pace(url, 'eth_getTransactionByHash', () => _fetch(url, { method: 'POST', headers: { 'content-type': bodyType(url) }, body, signal }), signal);
+            let j = null; try { j = await r.json(); } catch { }
+            if (!Array.isArray(j)) {
+              const msg = String((j && j.error && j.error.message) || `rpc ${r.status}`);
+              _health.fail(url, QUOTA.test(msg) ? 'quota' : r.status === 429 || /rate.?limit|too many/i.test(msg) ? 'limited' : 'down');
+              continue;
+            }
+            _health.ok(url);
+            for (const x of j) {
+              const h = x && Number.isInteger(x.id) ? ask[x.id] : null, t = x && x.result;
+              if (h && t && String(t.hash || '').toLowerCase() === h && typeof t.input === 'string') out.set(h, { hash: h, input: t.input, to: t.to == null ? null : String(t.to).toLowerCase() });
+            }
+          } catch (e) { _health.fail(url, e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'slow' : 'down'); }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(TX_BATCH_AT_ONCE, groups.length) }, async () => { while (next < groups.length) await one(groups[next++]); }));
+    }
+    const rest = want.filter((h) => !out.has(h));
+    let k = 0;
+    await Promise.all(Array.from({ length: Math.min(TX_SINGLE_AT_ONCE, rest.length) }, async () => {
+      while (k < rest.length) {
+        const h = rest[k++];
+        try { const t = await rpc('eth_getTransactionByHash', [h]); out.set(h, t && typeof t.input === 'string' ? { hash: h, input: t.input, to: t.to == null ? null : String(t.to).toLowerCase() } : null); } catch { /* left out: the caller reads it again */ }
+      }
+    }));
+    for (const [h, t] of out) if (t) _txSeen.set(h, t);
+    return out;
   }
 
   function ethCall(to, data) { return rpc('eth_call', [{ to: String(to).toLowerCase(), data }, 'latest']); }
@@ -328,7 +404,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       for (let pass = 0; pass < 2 && !got; pass++) {
         if (pass > 0) await new Promise((res) => setTimeout(res, 400));
         const narrow = (e) => e.span < 5000;
-        const wide = _eps.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (narrow(a) - narrow(b)) || (isShared(a.url) - isShared(b.url)) || (a.span < b.span) - (a.span > b.span) || i - j).map(([e]) => e);
+        const last = (e) => !!ethNodes.lastResort?.(e.url), wide = _eps.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (last(a) - last(b)) || (narrow(a) - narrow(b)) || (isShared(a.url) - isShared(b.url)) || (a.span < b.span) - (a.span > b.span) || i - j).map(([e]) => e);
         const byUrl = new Map(wide.map((e) => [e.url, e]));
         const ordered = _logHealth.order(wide.map((e) => e.url)).map((u) => byUrl.get(u));
         const refused = (ep) => refuses(ep.url, 'eth_getLogs', [{ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + Math.min(ep.span, to - start + 1) - 1).toString(16) }], to);
@@ -345,7 +421,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
               const wide = !narrow(ep);
               if (wide || !lastWide) { lastErr = e; lastWide = wide; }
               const n = _narrower(e, span);
-              if (!n) { _logHealth.fail(ep.url, e.quota ? 'quota' : e.kind === 'busy' ? 'limited' : e.timeout ? 'slow' : 'down'); break; }
+              if (!n) { _logHealth.fail(ep.url, e.quota ? 'quota' : e.kind === 'busy' ? 'limited' : e.timeout ? 'slow' : 'down', e.quota ? e.retryMs : null); break; }
               if (n.cap && n.cap < ep.span) { ep.span = n.cap; _keepSpan(ep); }
               span = n.span;
             }
@@ -391,21 +467,60 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _snapFits = (params) => Number(cfg.chainId) === 1 && snapshotCovers(params, { addresses: _snapAddrs(), topics: _allTopics() }) &&
     [].concat(params.address).some((a) => String(a).toLowerCase() === String(cfg.pool).toLowerCase()) &&
     [evmLog.TOPIC0.LeavesInserted, evmLog.TOPIC0.LockLeavesInserted, evmLog.TOPIC0.CdpPositionInserted].every((t) => [].concat(params.topics[0]).map((x) => String(x).toLowerCase()).includes(String(t).toLowerCase()));
+  // A snapshot that could not be had because something failed at once (a pointer read that errored, a gateway that answered with an error) is asked for again, twice at most, before the
+  // page gives up on it: with none, the page's first read of the pool walks the whole history block range by block range, which took minutes. No record at all is an answer, not a failure,
+  // and is not asked again; an attempt that already spent 8 s or more (a gateway that hangs) is not repeated, so a slow failure never costs more than it did.
   let _snapRun = null;
   function _snapshot() {
     return _snapRun ||= (async () => {
-      let ptr = readPointer(await rpc('eth_call', [pointerCall(keccak256), 'latest']).catch(() => null));
-      if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (!ptr || !ptr.cid) return null;
-      return await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } });
-    })().catch(() => null);
+      for (let i = 0; ; i++) {
+        const t0 = Date.now(), r = await _snapOnce();
+        if (r.got || !r.retry || i === 2 || Date.now() - t0 >= 8000) return r.got;
+        await new Promise((res) => setTimeout(res, snapshotOpts.retryMs ?? 1500 * (i + 1)));
+      }
+    })();
+  }
+  async function _snapOnce() {
+    let erred = false;
+    let ptr = readPointer(await rpc('eth_call', [pointerCall(keccak256), 'latest']).catch(() => { erred = true; return null; }));
+    if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => { erred = true; return null; });
+    if (!ptr || !ptr.cid) return { got: null, retry: erred };
+    try {
+      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } }), retry: false };
+    } catch { return { got: null, retry: true }; }
   }
   async function _treesHold(logs, to) {
     try {
-      const mine = treesOf(logs, { decodeLogs: evmLog.decodeLogs, Tree: indexer._pool.Tree, pool: cfg.pool });
+      const opts = { decodeLogs: evmLog.decodeLogs, Tree: indexer._pool.Tree, pool: cfg.pool };
+      const mine = poolSnap.treesOfAsync ? await poolSnap.treesOfAsync(logs, { ...opts, workers: treeWorkers }) : treesOf(logs, opts);
       const tag = '0x' + to.toString(16);
       return sameTrees(mine, await poolTrees((slot) => rpc('eth_getStorageAt', [cfg.pool, slot, tag])));
     } catch { return false; }
+  }
+  // The snapshot's transaction inputs (the settle calldata of the transactions that inserted lock leaves, which the lock scan would read one by one from the
+  // nodes) are taken into the cache the scan reads first, but only after a few of them, drawn at random, are found equal to what a node says: a snapshot that
+  // lied about one would be found out with the first draws, and the scan's own check (the lock tree's count and root on chain, strict) stands behind the rest.
+  // A draw no node can answer proves nothing; with none proved, nothing is taken and the scan reads from the nodes as before.
+  async function _seedTxInputs(snap) {
+    const held = snap && snap.txInputs;
+    if (!(held instanceof Map) || !held.size) return 0;
+    try {
+      const keys = [...held.keys()], draws = new Set(), r = new Uint32Array(Math.min(3, keys.length));
+      (globalThis.crypto || {}).getRandomValues ? globalThis.crypto.getRandomValues(r) : r.forEach((_, i) => { r[i] = Math.floor(Math.random() * 2 ** 32); });
+      for (const x of r) draws.add(keys[x % keys.length]);
+      // (the draws are asked together: the page's first read of the pool waits on them)
+      const said = await Promise.all([...draws].map((h) => rpc('eth_getTransactionByHash', [h]).then((t) => [h, t], () => [h, null])));
+      let proved = 0;
+      for (const [h, t] of said) {
+        if (!t || !t.input) continue;
+        if (String(t.input).toLowerCase() !== held.get(h)) return 0;
+        proved++;
+      }
+      if (!proved) return 0;
+      let n = 0;
+      for (const [h, i] of held) if (!_txInputs.has(h)) { _txInputs.set(h, i); n++; }
+      return n;
+    } catch { return 0; }
   }
   const _audits = new Set();
   function _auditSnapshot(params, from, snapTo, key) {
@@ -427,7 +542,16 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _logsBusy = new Map();
   async function getLogsChunked(params, from, to) {
     const key = _qkey(params, from);
-    for (let r; (r = _logsBusy.get(key)); ) await r.catch(() => {});
+    let queued = false;
+    for (let r; (r = _logsBusy.get(key)); ) { queued = true; await r.catch(() => {}); }
+    // A caller that waited behind a read of this very query takes its answer when that read reached the head the caller asked for: a block after it is read again, as ever. Every such caller
+    // used to read the last 64 blocks from a node again whatever the head, one after another (a page asks the same question eight times in its first twenty seconds, 3-5 s each on the
+    // gateway, so the last one waited half a minute or more). The answer is exactly what that re-read would have returned, since the head is the same; a read that finished more than 8 s ago, or
+    // a caller that did not wait, always looks at the chain.
+    if (queued) {
+      const c = _logsCache.get(key);
+      if (c && c.at && Date.now() - c.at < 8000 && c.toBlock >= to) return c.logs.filter((l) => _blockOf(l) <= to);
+    }
     const run = _getLogsChunked(params, from, to, key);
     _logsBusy.set(key, run);
     try { return await run; } finally { if (_logsBusy.get(key) === run) _logsBusy.delete(key); }
@@ -449,7 +573,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     let snapTo = cached ? cached.snapTo || null : null;
     if (!cached && from <= Number(cfg.deployBlock || 0) && _snapFits(params)) {
       const s = await _snapshot();
-      if (s && s.manifest.to < to) { snapTo = s.manifest.to; cached = { toBlock: snapTo + FINAL, logs: selectLogs(s.logs, params), stored: true, snap: true }; }
+      if (s && s.manifest.to < to) { snapTo = s.manifest.to; cached = { toBlock: snapTo + FINAL, logs: selectLogs(s.logs, params), stored: true, snap: true }; await _seedTxInputs(s); }
     }
     const walkFrom = cached ? Math.max(from, cached.toBlock - FINAL + 1) : from;
     const prog = { next: walkFrom, logs: [] };
@@ -463,7 +587,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       snapTo = null;
       if (_kept) _kept.del(key).catch(() => {});
     }
-    _logsCache.set(key, { toBlock: to, logs, snapTo });
+    _logsCache.set(key, { toBlock: to, logs, snapTo, at: Date.now() });
     if (_kept && sound && Date.now() - (_keptAt.get(key) || 0) > 60000) {
       _keptAt.set(key, Date.now());
       _kept.put(key, { v: 1, finalTo: to - FINAL, logs: logs.filter((l) => _blockOf(l) <= to - FINAL), ...(snapTo ? { snap: snapTo } : {}) }).catch(() => {});
@@ -589,7 +713,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return promise;
   }
   let _forgets = 0;
-  const forget = () => { _forgets++; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _walking.clear(); };
+  const forget = () => { _forgets++; _ownKeys.clear(); _btcHistoryCache.clear(); _bridgeFound.clear(); _wrapWalks.clear(); _wrapMemos.clear(); _walking.clear(); };
   _keyForgetters.add(forget);
   const _lockVBtcCache = new Map();
   async function _cbtcLockVBtcMany(outputs) {
@@ -760,6 +884,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return p;
   }
   const _wrapWalks = new Map();
+  // What the walks of a key have worked out, kept for the next walk of it (the walk runs again for every new wrap in the pool): derived from the key, so dropped with it, by forget above.
+  const _wrapMemos = new Map();
   const _walking = new Map();
   async function _walkWrapsOf(id, events) {
     const assets = [...new Map(_poolAssets.map((a) => [lc(a.assetId), a])).values()];
@@ -775,7 +901,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const wk = lc(id.pubHex), kept = _wrapWalks.get(wk);
     let w = kept && kept.key === key ? kept.w : null;
     if (!w) {
-      const run = _walking.get(wk + key) || (() => { const r = recovery().walkWrapsSliced({ priv: id.priv, events, assets, minIndex: (assetId) => _wrapIndexHint(id.pubHex, assetId) }); _walking.set(wk + key, r); r.then(() => _walking.delete(wk + key), () => _walking.delete(wk + key)); return r; })();
+      const run = _walking.get(wk + key) || (() => { const R = recovery(), memo = _wrapMemos.get(wk) || _wrapMemos.set(wk, R.newWrapMemo()).get(wk), r = R.walkWrapsSliced({ priv: id.priv, events, assets, memo, minIndex: (assetId) => _wrapIndexHint(id.pubHex, assetId) }); _walking.set(wk + key, r); r.then(() => _walking.delete(wk + key), () => _walking.delete(wk + key)); return r; })();
       const forgets = _forgets;
       w = await run;
       const byAsset = new Map(w.scanned.map((sc) => [lc(sc.assetId), { ids: ids.get(lc(sc.assetId)) || new Set(), through: sc.scannedThrough, used: new Set(w.found.filter((n) => lc(n.asset) === lc(sc.assetId)).map((n) => n.index)) }]));
@@ -789,6 +915,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const id = identity(walletPriv);
     const { leaves, spent } = indexer.index(events);
     const tree = indexer.buildTree(leaves);
+    await tree.prepare?.(treeWorkers);
     const root = tree.root();
     const slot = new Map();
     leaves.forEach((l, i) => { if (l) slot.set(lc(l.leaf), i); });
@@ -983,6 +1110,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
 
   async function balance(scanPriv, opts) {
     const o = opts || {};
+    treeWorkers.warm?.().catch(() => {});          // the workers that make the tree's levels start while the history is read
     const events = withSavedMemos(await fetchEvents({ fromBlock: o.fromBlock, toBlock: o.toBlock, include: o.positions ? ['wraps', 'bonds'] : ['wraps'] }));
     const st = await _scanNotes({ walletPriv: scanPriv, events, cbtc: o.cbtc !== false, btcHistory: o.btcHistory || null, bridge: o.bridge !== false, bridgeAmounts: o.bridgeAmounts || [], recent: o.recent || 0 });
     const notes = st.notes;
@@ -994,7 +1122,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       byAsset[id].notes.push(n);
     }
     const ctac = assetByTicker.cTAC;
-    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null) {
+    // (a scan that left out the bridge-mint walk, or read only the newest leaves, may not hold all of the key's cTAC: the holder tier is set only from a whole one)
+    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false && !(st.diag && st.diag.quick)) {
       const held = byAsset[String(ctac.assetId).toLowerCase()];
       _privateTacWei = held ? held.value * BigInt(ctac.unitScale || '1') : 0n;
       if (ctac.underlying) {
@@ -1173,6 +1302,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (selfSettle) {
       const proven = await relay.prove(depositTx ? { ...spec, depositTx } : spec, waitOpts);
       if (proven.status === 'settled') return proven;
+      _proofFor(proven, [built.leaf]);
       const memos = proven.memos || built.memos;
       const sent = await selfSettle({ jobId: proven.jobId, publicValues: proven.publicValues, proof: proven.proof, memos });
       return relay.verifyEmittedMemos({ jobId: proven.jobId, status: 'settled', ...sent }, [built.leaf], memos);
@@ -1209,6 +1339,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       try {
         const head = await headBlock();
         if (!Number.isFinite(head)) throw new Error('no head block');
+        // The wallet's own pass of the pool holds every Wrap log (see _knownWraps), and on a first visit that pass starts from the snapshot. A read of an asset's deposits that started while the
+        // pass was still under way found nothing known and walked the asset's whole history block range by block range, beside the pass and for as long as it took (2026-12-01: 140 reads and
+        // 4 minutes, for a shield pressed while the snapshot was still downloading). It waits for a pass that is under way. It never starts one: a caller that asks for one asset's deposits
+        // alone (an integrator's wrap) reads only that asset's, as before.
+        for (let r; !_knownWraps(asset) && (r = _logsBusy.get(_qkey(_allParams(), Number(cfg.deployBlock || 0)))); ) await r.catch(() => {});
         const known = _knownWraps(asset);
         const logs = await getLogsChunked({ address: cfg.pool, topics: [evmLog.TOPIC0.Wrap, null, asset] }, known ? Math.max(deploy, known.through + 1) : deploy, head);
         return known ? [...known.logs, ...logs] : logs;
@@ -1441,15 +1576,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (send) {
       try { txHash = await rpc('eth_sendRawTransaction', [signed.raw]); }
       catch (e) {
-        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.hash;
+        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.txHash;
         else { if (e?.kind === 'transport') e.maybeSent = true; throw e; }
       }
     }
     return { txHash, nonce: n, signedRaw: signed.raw };
   }
   async function _waitReceipt(txHash, tries = 60) {
-    for (let i = 0; i < tries; i++) {
-      const r = await rpc('eth_getTransactionReceipt', [txHash]);
+    // a read that fails (nodes busy for a moment) says nothing of a sent transaction: it is read again, within a minute of the time the polls take
+    const end = Date.now() + tries * 3000 + 60000;
+    for (let i = 0; i < tries && Date.now() < end; i++) {
+      let r = null;
+      try { r = await rpc('eth_getTransactionReceipt', [txHash]); } catch { }
       if (r && r.blockNumber) {
         if (r.status === '0x0') {
           const err = new Error(`transaction ${txHash} reverted on chain, so it changed nothing`);
@@ -1594,7 +1732,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return { meta, value, blinding, cx, cy, owner, depositId: pool.depositId(meta.assetId, value, cx, cy, owner) };
   }
 
-  async function wrapLp({ walletPriv, aTicker, bTicker, aAmountWei, bAmountWei, feeBps = 30, fee = 0n, deadline = 0n, aIndex = 0, bIndex = 0, selfRelay = false, selfSettle = null, maxDonationBps, waitOpts } = {}) {
+  async function _wrapLpOnce({ walletPriv, aTicker, bTicker, aAmountWei, bAmountWei, feeBps = 30, fee = 0n, deadline = 0n, aIndex = 0, bIndex = 0, selfRelay = false, selfSettle = null, maxDonationBps, waitOpts } = {}) {
     const id = identity(walletPriv);
     let A = _depositLeg({ id, ticker: aTicker, amountWei: aAmountWei, index: aIndex });
     let B = _depositLeg({ id, ticker: bTicker, amountWei: bAmountWei, index: bIndex });
@@ -1643,7 +1781,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const ephRand = freshEph;
     const sealedMemos = guard.sealMemosForOutputs({ outputs, ephRand });
     guard.assertOutputsRecoverable({ leaves: [shareLeaf], outputs, memos: sealedMemos });
-    const r = await _dispatch({ type: 'wraplp', spec: { op, leaves: [shareLeaf], outputs, ephRand }, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts, pair: sharesPre === 0n ? { assetA, assetB, feeBps } : null });
+    const r = await _dispatch({ type: 'wraplp', spec: { op, leaves: [shareLeaf], outputs, ephRand }, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts: res ? _watchQueued(waitOpts, () => _poolMoved(routePoolId(assetA, assetB, feeBps), { reserveA: rA, reserveB: rB, totalShares: sharesPre })) : waitOpts, pair: sharesPre === 0n ? { assetA, assetB, feeBps } : null });
     return { ...r, dShares, pid, lpAsset, assetA, assetB, firstMint: sharesPre === 0n };
   }
 
@@ -1701,12 +1839,25 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   }
 
   async function wrapSwap({ walletPriv, fromTicker, toTicker, toAsset = null, amountWei, feeBps = 30, minOut = 0n, fee = 0n, deadline = 0n, index = 0, selfRelay = false, selfSettle = null, waitOpts } = {}) {
-    const b = await buildWrapSwap({ walletPriv, fromTicker, toTicker, toAsset, amountWei, feeBps, minOut, fee, deadline, index });
-    return submitWrapSwap({ walletPriv, built: b, selfRelay, selfSettle, waitOpts });
+    const args = { walletPriv, fromTicker, toTicker, toAsset, amountWei, feeBps, minOut, fee, deadline, index };
+    const b = await buildWrapSwap(args);
+    return submitWrapSwap({ walletPriv, built: b, rebuild: () => buildWrapSwap(args), selfRelay, selfSettle, waitOpts });
   }
-  async function submitWrapSwap({ walletPriv, built: b, selfRelay = false, selfSettle = null, waitOpts } = {}) {
-    const r = await _dispatch({ type: 'wrapswap', spec: { op: b.op, leaves: b.leaves, outputs: b.outputs, ephRand: b.ephRand }, sealedMemos: b.memos, selfRelay, selfSettle, walletPriv, waitOpts });
-    return { ...r, amountOut: b.amountOut, pid: b.pid, assetIn: b.assetIn, assetOut: b.assetOut };
+  // `rebuild` (optional) builds the same swap again on the pool's reserves now. Given one, a settle the pool refused because it moved (see routeMoved) is sent again that way, as often as the pool moves
+  // under it: the deposit the swap spends is still waiting in the pool, and the holder's least (minOut) still bounds the price, so a quote that fell past it stops here. The answer carries what the sent swap pays.
+  async function submitWrapSwap({ walletPriv, built: b, rebuild = null, selfRelay = false, selfSettle = null, waitOpts } = {}) {
+    const again = swapRetry(waitOpts);
+    for (;;) {
+      try {
+        const r = await _dispatch({ type: 'wrapswap', spec: { op: b.op, leaves: b.leaves, outputs: b.outputs, ephRand: b.ephRand }, sealedMemos: b.memos, selfRelay, selfSettle, walletPriv, waitOpts: rebuild ? _watchQueued(waitOpts, () => _poolMoved(b.pid, { reserveA: b.reserveA, reserveB: b.reserveB })) : waitOpts });
+        return { ...r, amountOut: b.amountOut, pid: b.pid, assetIn: b.assetIn, assetOut: b.assetOut };
+      } catch (e) {
+        if (!rebuild || !(await wrapSwapMoved(e, b))) throw e;
+        if (!(await again(e))) throw _poolKeptMoving(e, ' Press again for a fresh quote.');
+        try { b = await rebuild(); }
+        catch (e2) { throw /below minOut/.test(String(e2?.message)) ? _priceMoved() : e2; }
+      }
+    }
   }
   async function proveWrapSwap({ walletPriv, fromTicker = 'cETH', toTicker = null, toAsset = null, amountWei, feeBps = 30, deadline = 0n, index, ahead = false, waitOpts, onBuilt } = {}) {
     if (!cfg.router) throw new Error('ConfidentialRouter not deployed for this network');
@@ -1875,9 +2026,16 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (dShares <= 0n) throw new Error('lp-bond: zero derived shares (check the add ratio / reserves)');
 
     const addr20 = (a) => '0x' + String(a).replace(/^0x/, '').padStart(40, '0').slice(-40);
+    const pid = pool.evmPoolId(assetA, assetB, feeBps), lpAsset = pool.evmLpShareId(pid);
+    // The farm a pool's shares bond into is the farm program's to say, not the caller's: a standalone farm holds only its own pool's shares, and
+    // the launch manager holds none of them. A controller that does not fit the pool is refused by the pool AFTER the proof has been made, so the
+    // pool's own farm is used here, and a standalone farm named for another pool is refused before anything is proved.
+    const solo = (cfg.farm && cfg.farm.standalone) || [], low = (x) => String(x || '').toLowerCase();
+    const owning = solo.find((x) => low(x.lpAsset) === low(lpAsset));
+    if (owning) controller = owning.controller;
+    else if (solo.some((x) => low(x.controller) === low(addr20(controller)))) throw new Error('lp-bond: that farm takes a different pool’s liquidity than this one');
     const controller32 = '0x' + '00'.repeat(12) + addr20(controller).replace(/^0x/, '');
     const cb = chainBindingHex();
-    const pid = pool.evmPoolId(assetA, assetB, feeBps), lpAsset = pool.evmLpShareId(pid);
     const aOwner = nA.owner || id.owner, bOwner = nB.owner || id.owner;
     const anchorLeaf = pool.leaf(assetA, nA.cx, nA.cy, aOwner);
     const position = lpBondPosition({ walletPriv, controller: addr20(controller), lpAsset, anchorLeaf });
@@ -1899,7 +2057,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       opDeadline: Number(opDeadline), fee: fee.toString(),
     };
     const receiptLeaf = pool.farmReceiptLeaf(controller32, lpAsset, dShares, owner, bondNonce);
-    return { op, dShares, assetA, assetB, dA, dB, lpAsset, pid, bondNonce, receiptOwner: owner, receiptLeaf, anchorLeaf };
+    return { op, dShares, assetA, assetB, dA, dB, lpAsset, pid, bondNonce, receiptOwner: owner, receiptLeaf, anchorLeaf, controller: addr20(controller) };
   }
 
   async function sameRoot(walletPriv, a, b, { scan = balance } = {}) {
@@ -1913,7 +2071,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return [a2, b2];
   }
 
-  async function lpBond({ walletPriv, controller, aNote, bNote, feeBps = 30, selfRelay = false, selfSettle = null, maxDonationBps, waitOpts } = {}) {
+  async function _lpBondOnce({ walletPriv, controller, aNote, bNote, feeBps = 30, selfRelay = false, selfSettle = null, maxDonationBps, waitOpts } = {}) {
     if (!controller) throw new Error('lp-bond: farm controller not configured for this network');
     [aNote, bNote] = await sameRoot(walletPriv, aNote, bNote);
     const res = await poolReserves(routePoolId(aNote.asset, bNote.asset, feeBps));
@@ -1926,8 +2084,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const outputs = [{ seedDerived: true }];
     const sealedMemos = guard.sealMemosForOutputs({ outputs, ephRand: freshEph });
     guard.assertOutputsRecoverable({ leaves, outputs, memos: sealedMemos });
-    const r = await _dispatch({ type: 'lpbond', spec: { op: b.op, leaves, outputs, ephRand: freshEph }, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts });
-    return { ...r, dShares: b.dShares, bondNonce: b.bondNonce, receiptOwner: b.receiptOwner, receiptLeaf: b.receiptLeaf, anchorLeaf: b.anchorLeaf, lpAsset: b.lpAsset, assetA: b.assetA, assetB: b.assetB };
+    const rec = ((cfg.farm && cfg.farm.standalone) || []).some((x) => String(x.lpAsset).toLowerCase() === String(b.lpAsset).toLowerCase()) ? lpBondRecord({ walletPriv, controller: b.controller, lpAsset: b.lpAsset, anchorLeaf: b.anchorLeaf, shares: b.dShares, receiptLeaf: b.receiptLeaf }) : null;
+    let r;
+    try { r = await _dispatch({ type: 'lpbond', spec: { op: b.op, leaves, outputs, ephRand: freshEph }, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts: _watchQueued(waitOpts, () => _poolMoved(routePoolId(aNote.asset, bNote.asset, feeBps), res)) }); }
+    catch (e) {
+      // proved and waiting to be sent, or still in the relay's line: it may yet land, and its position is then kept all the same
+      if (rec && e && (e.code === 'open' || e.open || /settle timed out|status polling for job/i.test(String(e.message || '')))) keepFarmPosition(rec, { walletPriv, quick: 0 }).catch(() => {});
+      throw e;
+    }
+    const out = { ...r, dShares: b.dShares, bondNonce: b.bondNonce, receiptOwner: b.receiptOwner, receiptLeaf: b.receiptLeaf, anchorLeaf: b.anchorLeaf, lpAsset: b.lpAsset, assetA: b.assetA, assetB: b.assetB, controller: b.controller };
+    // a stand-alone farm leaves nothing on chain a position can be found by, so the record is made here, once the settle can be seen (no throw: the bond has landed)
+    if (rec) out.kept = await keepFarmPosition(rec, { walletPriv }).catch(() => false);
+    return out;
   }
 
   const _farmCfg = () => {
@@ -1996,11 +2164,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       const receiptIndex = slot.get(d.receiptLeaf);
       if (receiptIndex != null && !hits.has(d.receiptLeaf)) hits.set(d.receiptLeaf, { lpAsset: d.lpAsset, anchorLeaf: d.anchorLeaf, receiptLeaf: d.receiptLeaf, receiptIndex, via: 'bonded-event' });
     }
+    if ((farm.standalone || []).length) await recoverSoloFarmPositions({ walletPriv, st, events: evs });
     const imported = [];
     for (const rec of await _importedFarmRecords(walletPriv)) {
       const receiptIndex = slot.get(String(rec.receiptLeaf).toLowerCase());
       if (receiptIndex == null || hits.has(String(rec.receiptLeaf).toLowerCase())) continue;
-      hits.set(String(rec.receiptLeaf).toLowerCase(), { lpAsset: rec.lpAsset, anchorLeaf: null, receiptLeaf: rec.receiptLeaf, receiptIndex, shares: rec.shares, via: 'imported-record' });
+      hits.set(String(rec.receiptLeaf).toLowerCase(), { lpAsset: rec.lpAsset, anchorLeaf: null, receiptLeaf: rec.receiptLeaf, receiptIndex, shares: rec.shares, via: 'imported-record', own: !!rec.own });
       imported.push(rec.receiptLeaf);
     }
     const prog = farmProgram();
@@ -2019,20 +2188,21 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ...(_farmSolo(h.lpAsset) ? { standalone: true } : {}),
       shares: p.shares, receiptLeaf: h.receiptLeaf, receiptIndex: h.receiptIndex, anchorLeaf: h.anchorLeaf,
       unlockAt: p.unlockAt, pendingUnits: p.pendingUnits, pendingTac: p.pendingTac,
-      ...(h.via === 'imported-record' ? { imported: true } : {}),
+      ...(h.via === 'imported-record' && !h.own ? { imported: true } : {}),
     })).sort((a, b) => a.receiptIndex - b.receiptIndex);
   }
   const _farmPoolOf = (lpAsset) => [...(_farmCfg().pools || []), ...(_farmCfg().standalone || [])].find((p) => String(p.lpAsset).toLowerCase() === String(lpAsset).toLowerCase());
 
   const _farmStore = makeImportedFarmStore({ sha256 });
   const _importedFarmRecords = (walletPriv) => _farmStore.list(walletPriv);
-  async function importFarmPosition(record, { events, walletPriv } = {}) {
+  async function importFarmPosition(record, { events, walletPriv, own = false } = {}) {
     const farm = _farmCfg();
     const r = record || {};
     const hex32 = (v, what) => { const h = String(v || '').toLowerCase(); if (!/^0x[0-9a-f]{64}$/.test(h)) throw new Error(`farm-import: ${what} must be a 32-byte hex value`); return h; };
     const rec = {
       lpAsset: hex32(r.lpAsset, 'lpAsset'), receiptLeaf: hex32(r.receiptLeaf, 'receiptLeaf'),
       owner: hex32(r.owner, 'owner'), nonce: hex32(r.nonce, 'nonce'), ownerPriv: hex32(r.ownerPriv, 'ownerPriv'), shares: String(BigInt(r.shares)),
+      ...(own ? { own: true } : {}),
     };
     const ctl = _farmControllerOf(rec.lpAsset);
     if (r.controller && String(r.controller).toLowerCase() !== String(ctl).toLowerCase()) throw new Error('farm-import: the record is for a different farm');
@@ -2052,6 +2222,80 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const saved = await _farmStore.add(walletPriv || null, rec);
     await _farmStore.migrate(walletPriv || null).catch(() => ({}));
     return { imported: true, persisted: saved.persisted, receiptLeaf: rec.receiptLeaf, pid: cur.pid, lpAsset: rec.lpAsset, shares: cur.shares, unlockAt: cur.unlockAt, pendingUnits: cur.pendingUnits };
+  }
+
+  // What a page keeps of a position it opened with lpBond. A stand-alone farm emits nothing a position could later be found by, and the shares of
+  // an add-and-bond sit in no note, so without this record the position is on chain and nowhere on the page. The keys re-derive from the wallet
+  // key; the record is the shape importFarmPosition takes (its secret is sealed under the wallet key by the store).
+  function lpBondRecord({ walletPriv, controller, lpAsset, anchorLeaf, shares, receiptLeaf }) {
+    const { owner, nonce, ownerPriv } = lpBondPosition({ walletPriv, controller, lpAsset, anchorLeaf });
+    return { lpAsset, receiptLeaf, owner, nonce, ownerPriv, shares: String(shares), controller };
+  }
+  // importFarmPosition refuses a position that is not visible yet (the settle not mined, a node or an event read a block behind): those are tried
+  // again; a record that cannot be right is not.
+  const _keepLater = (e) => !/different farm|no pool for this LP asset|do not reproduce|not the private key|does not match|must be a 32-byte/i.test(String((e && e.message) || e));
+  // Keep a record once its position can be seen: `quick` tries, `quickGapMs` apart, are waited for; then, if it is still not visible, it is tried
+  // quietly for a few minutes more. Never throws. → true when the record is kept.
+  async function keepFarmPosition(rec, { walletPriv, importer = importFarmPosition, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), quick = 5, quickGapMs = 4000, later = 12, laterGapMs = 15000, background = true } = {}) {
+    const once = async () => { try { await importer(rec, { walletPriv, own: true }); return 'kept'; } catch (e) { return _keepLater(e) ? 'later' : 'no'; } };
+    for (let i = 0; i < quick; i++) {
+      const st = await once();
+      if (st !== 'later') return st === 'kept';
+      if (i < quick - 1) await sleep(quickGapMs);
+    }
+    if (background) (async () => { for (let i = 0; i < later; i++) { await sleep(laterGapMs); if ((await once()) !== 'later') return; } })().catch(() => {});
+    return false;
+  }
+
+  // Positions opened with lpBond into a stand-alone farm before a page kept a record of them (keepFarmPosition), and positions on a device that never had
+  // one, are found from the settle that opened each. The wallet's spent notes say which settles to read: only one that spent two of them which could be the
+  // two sides of a stand-alone farm's pool is fetched, once per page, and its entry is the wallet's only if the wallet's own key re-derives its receipt leaf.
+  // A position found is kept as a record (importFarmPosition checks it is in the pool tree and live in the farm), so it is listed, harvested and exited like
+  // any other. Never throws. → the receipt leaves kept.
+  const _soloChecked = new Set();
+  async function recoverSoloFarmPositions({ walletPriv, st, events, getTxInput = async (h) => { const t = await rpc('eth_getTransactionByHash', [h]); return t && t.input; }, importer = importFarmPosition, checked = _soloChecked } = {}) {
+    const kept = [];
+    try {
+      const solo = (cfg.farm && cfg.farm.standalone) || [];
+      if (!solo.length || !st || !Array.isArray(st.owned) || !st.spent) return kept;
+      const spentIn = new Map();
+      for (const e of events || []) if (e && e.type === 'NullifiersSpent' && e.txHash) for (const nf of e.nullifiers || []) spentIn.set(lc(nf), e.txHash);
+      const byTx = new Map();
+      for (const n of st.owned) {
+        const nu = lc(n.nullifier), h = nu && st.spent.has(nu) ? spentIn.get(nu) : null;
+        if (!h) continue;
+        if (!byTx.has(h)) byTx.set(h, []);
+        byTx.get(h).push(n);
+      }
+      const sides = (notes) => {
+        const assets = [...new Set(notes.map((n) => lc(n.asset)))];
+        for (let i = 0; i < assets.length; i++) for (let j = i + 1; j < assets.length; j++) for (const f of solo) {
+          if (lc(pool.evmLpShareId(pool.evmPoolId(assets[i], assets[j], f.feeBps ?? 30))) === lc(f.lpAsset)) return true;
+        }
+        return false;
+      };
+      const who = lc(st.id && st.id.pubHex);
+      for (const [h, notes] of byTx) {
+        const key = `${who}:${lc(h)}`;
+        if (checked.has(key) || notes.length < 2 || !sides(notes)) continue;
+        let input;
+        try { input = await getTxInput(h); } catch { continue; }
+        if (!input) continue;
+        const decoded = _lockScan.decodeSettleCalls(input), mints = [];
+        for (const call of (decoded && decoded.calls) || []) { try { mints.push(...recovery().decodeCdpFields(call.publicValues).mints); } catch { /* a call that does not read holds none */ } }
+        const hits = recovery().deriveStandalonePositions({
+          mints, standalone: solo, anchors: notes.map((n) => ({ leaf: n.leaf || _noteLeaf(n) })),
+          lpBondPosition: ({ controller, lpAsset, anchorLeaf }) => lpBondPosition({ walletPriv, controller, lpAsset, anchorLeaf }),
+        });
+        let done = true;
+        for (const p of hits) {
+          try { await importer({ ...p, shares: String(p.shares) }, { events, walletPriv, own: true }); kept.push(p.receiptLeaf); }
+          catch (e) { if (/not in the pool tree/i.test(String((e && e.message) || e))) done = false; }   // not visible yet: looked at again; a closed position is not
+        }
+        if (done) checked.add(key);
+      }
+    } catch { /* recovery is best effort: what it cannot read it leaves */ }
+    return kept;
   }
 
   const FARM_UNBOND_DUST_UNITS = 100000n;
@@ -2150,7 +2394,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     wire.fee = Number(op.fee ?? 0n);
     return wire;
   }
-  async function lpAdd({ walletPriv, aNote, bNote, feeBps = 30, fee = 0n, deadline = 0n, selfRelay = false, selfSettle = null, contributeA = null, contributeB = null, maxDonationBps, waitOpts } = {}) {
+  async function _lpAddOnce({ walletPriv, aNote, bNote, feeBps = 30, fee = 0n, deadline = 0n, selfRelay = false, selfSettle = null, contributeA = null, contributeB = null, maxDonationBps, waitOpts } = {}) {
     if (!aNote || !bNote) throw new Error('lp-add: need an A note and a B note');
     if (BigInt(aNote.asset) === BigInt(bNote.asset)) throw new Error('lp-add: A and B must be different assets');
     [aNote, bNote] = await sameRoot(walletPriv, aNote, bNote);
@@ -2221,7 +2465,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     guard.assertOutputsRecoverable({ leaves: allLeaves, outputs: allOutputs, memos });
 
     const opWire = toLpAddWire(op);
-    const r = await _dispatch({ type: 'lp', spec: { op: opWire, leaves: allLeaves, outputs: allOutputs, ephRand }, sealedMemos: memos, selfRelay, selfSettle, walletPriv, waitOpts, pair: sharesPre === 0n ? { assetA, assetB, feeBps } : null });
+    const r = await _dispatch({ type: 'lp', spec: { op: opWire, leaves: allLeaves, outputs: allOutputs, ephRand }, sealedMemos: memos, selfRelay, selfSettle, walletPriv, waitOpts: res ? _watchQueued(waitOpts, () => _poolMoved(routePoolId(assetA, assetB, feeBps), { reserveA: reserveAPre, reserveB: reserveBPre, totalShares: sharesPre })) : waitOpts, pair: sharesPre === 0n ? { assetA, assetB, feeBps } : null });
     return { ...r, dShares: op.dShares, pid, lpAsset, assetA, assetB, firstMint: sharesPre === 0n };
   }
 
@@ -2295,7 +2539,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     wire.b = { cx: b.cx, cy: b.cy, owner: b.owner, sigR: bSig.R, sigZ: bSig.z };
     return wire;
   }
-  async function lpRemove({ walletPriv, assetA, assetB, feeBps = 30, shareNote, fee = null, deadline = 0n, selfRelay = false, selfSettle = null, waitOpts } = {}) {
+  async function _lpRemoveOnce({ walletPriv, assetA, assetB, feeBps = 30, shareNote, fee = null, deadline = 0n, selfRelay = false, selfSettle = null, waitOpts } = {}) {
     if (!shareNote) throw new Error('lp-remove: need an LP-share note');
     if (!shareNote.path || shareNote.root == null) throw new Error('lp-remove: share note is missing its membership witness — rescan first');
     const id = identity(walletPriv);
@@ -2347,7 +2591,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (f > 0n) { const u = await feeUsdFor(f, tickerA).catch(() => null); if (u != null) op.feeUsd = u; }
 
     const opWire = toLpRemoveWire(op);
-    const r = await _dispatch({ type: 'lpremove', spec: { op: opWire, leaves, outputs: [outA, outB], ephRand }, sealedMemos: memos, selfRelay, selfSettle, walletPriv, waitOpts });
+    const r = await _dispatch({ type: 'lpremove', spec: { op: opWire, leaves, outputs: [outA, outB], ephRand }, sealedMemos: memos, selfRelay, selfSettle, walletPriv, waitOpts: _watchQueued(waitOpts, () => _removalMoved(routePoolId(a, b, feeBps), op.dA, op.dB, burn)) });
     return { ...r, burned: burn, dA: op.dA, dB: op.dB, netA: op.dA - f, fee: f, pid, lpAsset, assetA: a, assetB: b };
   }
 
@@ -2542,8 +2786,10 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return { op, leaves: outLeaves, outputs, memos, fee, amount: total - fee, asset };
   }
 
-  async function fastlaneExit({ selfRelay = true, selfSettle = null, waitOpts, ...args } = {}) {
-    const b = buildFastlaneExitOp(args);
+  // `built`: an op buildFastlaneExitOp made for an earlier try. The same op is the same job to the API (it dedupes a submit by the op), so a
+  // try that ran out of patience picks up the job it left in the queue instead of queuing a second.
+  async function fastlaneExit({ selfRelay = true, selfSettle = null, waitOpts, built = null, ...args } = {}) {
+    const b = built || buildFastlaneExitOp(args);
     return _dispatch({ type: 'fastlane', spec: { op: b.op, leaves: b.leaves, outputs: b.outputs, ephRand: freshEph }, sealedMemos: b.memos, selfRelay, selfSettle, walletPriv: args.walletPriv, waitOpts });
   }
 
@@ -2628,12 +2874,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       if (got.length !== want.length || got.some((lf, i) => lf !== want[i])) continue;
       if (call.memos.length !== fields.leavesCount + fields.lockLeaves.length) continue;
       const tail = call.memos.slice(fields.leavesCount);
-      const mismatched = [];
-      memos.forEach((m, i) => { if (norm(tail[i]) !== norm(m)) mismatched.push({ index: i, lockLeaf: lockLeaves[i], expected: norm(m), emitted: tail[i] == null ? null : norm(tail[i]) }); });
+      const mismatched = [], moved = [];
+      memos.forEach((m, i) => {
+        if (norm(tail[i]) === norm(m)) return;
+        // The memo is in this settle, only not where the pool pairs it for the lock (a batch whose ops went in an order that pairs wrong). The lock scan offers the settle's other
+        // stealth-sized memos for a lock, so the recipient and the sender still find it: that is not a lock the recipient may miss.
+        if (call.memos.some((x) => norm(x) === norm(m))) { moved.push(i); return; }
+        mismatched.push({ index: i, lockLeaf: lockLeaves[i], expected: norm(m), emitted: tail[i] == null ? null : norm(tail[i]) });
+      });
       if (mismatched.length && typeof saveMismatchedMemos === 'function') {
         try { await saveMismatchedMemos({ txHash, leaves: lockLeaves, memos, memoCheck: { ok: false, mismatched } }); } catch { }
       }
-      return { ok: mismatched.length === 0, mismatched };
+      return { ok: mismatched.length === 0, mismatched, ...(moved.length ? { moved } : {}) };
     }
     return { ok: null, mismatched: [], reason: 'this settle carries no matching lock-leaf set — the lock memo was not checked' };
   }
@@ -2641,6 +2893,32 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const LOCK_COUNT_SLOT = '0x54';
   const LOCK_ROOT_SLOT = '0x55';
   const _txInputs = new Map();
+  // The lock transactions' inputs are kept across visits: a transaction does not change, and a returning page read all of them again from the nodes (about 420 requests on every
+  // load, 2026-11-26). They are held only as what the nodes said, with a digest that tells a copy cut short or damaged in storage from a whole one (which is then read from the
+  // nodes again and replaced), and the lock scan below still checks the set it builds against the lock tree's count and root on chain.
+  const _inputsKey = () => `lockinputs|${cfg.chainId}|${String(cfg.pool).toLowerCase()}`;
+  const _digestOf = (items) => _hex(sha256(new TextEncoder().encode(items.map(([h, i]) => `${h}:${i}`).join(','))));
+  let _inputsLoaded = null, _inputsSavedAt = 0, _inputsSavedN = 0;
+  function _loadTxInputs() {
+    return _inputsLoaded ||= (async () => {
+      if (!_kept) return;
+      try {
+        const rec = await _kept.get(_inputsKey());
+        if (rec && rec.v === 1 && Array.isArray(rec.items) && rec.d === _digestOf(rec.items)) {
+          for (const it of rec.items) {
+            const h = Array.isArray(it) ? it[0] : null, i = Array.isArray(it) ? it[1] : null;
+            if (typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h) && typeof i === 'string' && /^0x[0-9a-f]*$/i.test(i) && !_txInputs.has(h)) _txInputs.set(h, i);
+          }
+        }
+      } catch { /* read from the nodes, as before */ }
+      _inputsSavedN = _txInputs.size;
+    })();
+  }
+  function _keepTxInputs() {
+    if (!_kept || _txInputs.size <= _inputsSavedN || Date.now() - _inputsSavedAt < 20000) return;
+    _inputsSavedAt = Date.now(); _inputsSavedN = _txInputs.size;
+    Promise.resolve().then(() => { const items = [..._txInputs]; return _kept.put(_inputsKey(), { v: 1, d: _digestOf(items), items }); }).catch(() => {});
+  }
   let _lockSetAt = null;
   async function scanLockSet(opts = {}) {
     const requested = opts && opts.toBlock;
@@ -2654,7 +2932,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return p;
   }
   async function _readLockSet(opts, head) {
+    await _loadTxInputs();
     const events = (opts && opts.events) || await fetchEvents({ ...opts, toBlock: head });
+    // the lock transactions not held yet (from the snapshot, or an earlier scan) are read together first, so the scan below finds them all here
+    const need = [...new Set(events.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => String(e.txHash).toLowerCase()))].filter((h) => !_txInputs.has(h));
+    if (need.length > 1) { try { for (const [h, t] of await readTxs(need)) if (t && t.input) _txInputs.set(h, t.input); } catch { /* the scan reads them one by one */ } }
     const getTxInput = async (txHash) => {
       const k = String(txHash).toLowerCase();
       if (_txInputs.has(k)) return _txInputs.get(k);
@@ -2670,7 +2952,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ]);
       return { count, root };
     };
-    return _lockScan.scanLockLeaves({ events, getTxInput, getLockState, strict: true });
+    const set = await _lockScan.scanLockLeaves({ events, getTxInput, getLockState, strict: true });
+    _keepTxInputs();
+    return set;
   }
 
   async function scanStealthLocks({ walletPriv, opts } = {}) {
@@ -2787,6 +3071,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return { ...r, net, asset: lockRecord.asset };
   }
 
+  // the lock set read last is let go, so the next look reads it afresh (a swap that waits longer than it should on a lock: dapp/fastbridge-evm.js forget)
+  function forgetLockSet() { _lockSetAt = null; }
   async function stealthLockPosition({ lockLeaf, opts } = {}) {
     const { tree, lockLeaves, lockSetRoot } = await scanLockSet(opts);
     const lIndex = lockLeaves.findIndex((l) => String(l).toLowerCase() === String(lockLeaf).toLowerCase());
@@ -3005,9 +3291,99 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const wireOp = { ...op, change: (op.change || []).map((c) => ({ cx: c.cx, cy: c.cy, owner: c.owner })) };
     return { q, spec: { op: wireOp, leaves, outputs, ephRand }, sealedMemos };
   }
+  // A route's proof binds the pools' reserves as they stood when it was built, and the pool refuses it (PoolReserveMismatch, 0x29b3c833) unless they are still exact when it settles. A trade landing
+  // in the minutes between build and settle fails the job for good and leaves the note unspent. `routeMoved` says whether `e` is that: a refusal the relay called final (not a wait that ran out, not
+  // a broadcast that may still land) while the pools now hold other reserves than the op bound. The reserves are read from the chain, so it holds whether or not the relay named the revert.
+  // How a settle was refused, from what the relay said: 'named' when the ack carries PoolReserveMismatch, 'final' when the job ended for good on some other revert, null for anything that may
+  // still land or is about something else (a wait that ran out, a broadcast that may still land, the fee floor).
+  function _poolRefusal(e) {
+    const m = String(e?.message || '');
+    if (e?.open || e?.notPosted || /possibly still pending/i.test(m)) return null;
+    if (/29b3c833|PoolReserveMismatch/i.test(`${e?.data?.data || e?.data || ''} ${m}`)) return 'named';
+    return /^settle (failed|reverted)/i.test(m) && !/fee below the current floor/i.test(m) ? 'final' : null;
+  }
+  async function routeMoved(e, { asset0, amountIn, path, fee = 0n, hops }) {
+    const how = _poolRefusal(e);
+    if (how !== 'final') return how === 'named';
+    const now = await quoteRoute({ asset0, amountIn, path, fee }).catch(() => null);
+    return !!now && now.hops.length === hops.length
+      && now.hops.some((h, i) => BigInt(h.reserveAPre) !== BigInt(hops[i].reserveAPre) || BigInt(h.reserveBPre) !== BigInt(hops[i].reserveBPre));
+  }
+  // The same for a wrap-swap (`built` is what buildWrapSwap returned): the one pool it binds now holds other reserves than it was built on.
+  async function wrapSwapMoved(e, built) {
+    const how = _poolRefusal(e);
+    if (how !== 'final') return how === 'named';
+    const now = await poolReserves(built.pid).catch(() => null);
+    return !!now && (BigInt(now.reserveA) !== BigInt(built.reserveA) || BigInt(now.reserveB) !== BigInt(built.reserveB));
+  }
+  // The same swap built again on the reserves now, as often as the pool moves under it: the holder's least (minOut) still bounds what it may take, so a price that fell past it stops here.
+  // How often depends on what the refusal cost. One BEFORE any proof (the relay's check, "… not proved: the pool moved") cost the relay nothing and the holder some seconds, so it is tried again promptly
+  // and several times, after a short pause for the chain to move on. One AFTER the proof (the pool moved while it was proved) cost a proof and about a minute, so it is tried fewer times. A swap is
+  // A swap whose pool moved while it still waited unclaimed in the relay's queue (`waitOpts.whileQueued`, see confidential-relay.js waitForSettle) is built again at once and counted apart (`queued`): the relay was asked for nothing.
+  // not chased for longer than the budget either way, which runs from the FIRST refusal: the wait in the relay's queue before it (minutes, when it is busy) is not the swap being chased, and each
+  // new try waits its own turn there. `waitOpts.onAgain({ cheap, attempt })` lets a page say that it is happening.
+  const MOVED = { cheap: 6, dear: 4, queued: 12, pauseMs: 1500, budgetMs: 480_000 };
+  const _refusedBeforeProof = (e) => /not proved: the pool moved/i.test(String(e?.message || ''));
+  const _wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  function swapRetry(waitOpts, now = Date.now) {
+    let t0 = null;
+    const used = { cheap: 0, dear: 0, queued: 0 };
+    return async (e) => {                              // -> true: build it again and send it; false: stop
+      const queued = !!e?.staleQueued, cheap = queued || _refusedBeforeProof(e), kind = queued ? 'queued' : cheap ? 'cheap' : 'dear', t = now();
+      if (t0 === null) t0 = t;
+      if (++used[kind] > MOVED[kind] || t - t0 > MOVED.budgetMs) return false;
+      try { waitOpts?.onAgain?.({ cheap, attempt: used.cheap + used.dear + used.queued }); } catch { /* a page's wording never stops a swap */ }
+      if (cheap && !queued) await (waitOpts?.sleep || _wait)(MOVED.pauseMs);       // (a swap that went stale while queued is built again at once: nothing was asked of the relay)
+      return true;
+    };
+  }
+  // A liquidity add, bond or removal the pool moved under is built again on the pool as it is now, as a swap is. The pool pins an add's reserves and share total exactly and takes a removal only up to its pro-rata share of the
+  // pool as it stands, so a trade landing between the build and the settle refuses either (PoolReserveMismatch): the relay says so before any proof ("… not proved: the pool moved") or the pool does after one. The notes are
+  // unspent either way, and a build reads the pool afresh, so the same press goes again, within swapRetry's counts and budget. Only a refusal that names that revert is chased.
+  // What a job still waiting in the relay's queue is built on, read again while it waits (see waitOpts.whileQueued): a swap's hops, an add's reserves and share total, a removal's withdrawal against the pool now.
+  const _watchQueued = (waitOpts, moved) => ({ ...waitOpts, whileQueued: moved });
+  async function _hopsMoved({ asset0, amountIn, path, fee, hops }) {
+    const now = await quoteRoute({ asset0, amountIn, path, fee });
+    return !!now && now.hops.length === hops.length && now.hops.some((h, i) => BigInt(h.reserveAPre) !== BigInt(hops[i].reserveAPre) || BigInt(h.reserveBPre) !== BigInt(hops[i].reserveBPre));
+  }
+  async function _poolMoved(poolId, res) {
+    const now = await poolReserves(poolId);
+    return !!now && (BigInt(now.reserveA) !== BigInt(res.reserveA) || BigInt(now.reserveB) !== BigInt(res.reserveB) || (res.totalShares != null && BigInt(now.totalShares) !== BigInt(res.totalShares)));
+  }
+  async function _removalMoved(poolId, dA, dB, burn) {
+    const now = await poolReserves(poolId);
+    return !!now && (BigInt(dA) * BigInt(now.totalShares) > BigInt(now.reserveA) * BigInt(burn) || BigInt(dB) * BigInt(now.totalShares) > BigInt(now.reserveB) * BigInt(burn));
+  }
+  async function _againOnMove(waitOpts, run) {
+    const again = swapRetry(waitOpts);
+    for (;;) {
+      try { return await run(); }
+      catch (e) {
+        if (_poolRefusal(e) !== 'named') throw e;
+        if (!(await again(e))) throw _poolKeptMoving(e, ' Nothing was spent; press again for a fresh quote.', 'liquidity');
+      }
+    }
+  }
+  const lpRemove = (args = {}) => _againOnMove(args.waitOpts, () => _lpRemoveOnce(args));
+  const lpAdd = (args = {}) => _againOnMove(args.waitOpts, () => _lpAddOnce(args));
+  const lpBond = (args = {}) => _againOnMove(args.waitOpts, () => _lpBondOnce(args));
+  const wrapLp = (args = {}) => _againOnMove(args.waitOpts, () => _wrapLpOnce(args));
+  const _priceMoved = () => Object.assign(new Error('The price moved past what was quoted, so the swap was not sent.'), { moved: true, said: true });
+  const _poolKeptMoving = (cause, tail, what = 'swap') => Object.assign(new Error(`The pool kept moving while your ${what} was proved, so it did not go through.${tail}`), { moved: true, said: true, poolMoving: true, cause });
   async function route({ walletPriv, inNote, amountIn, path, minOut, fee = 0n, split = null, selfRelay = false, selfSettle = null, waitOpts } = {}) {
-    const { spec, sealedMemos } = await _routeBuild({ walletPriv, inNote, amountIn, path, minOut, fee, split });
-    return _dispatch({ type: 'route', spec, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts });
+    const again = swapRetry(waitOpts);
+    for (let first = true; ; first = false) {
+      const { q, spec, sealedMemos } = await _routeBuild({ walletPriv, inNote, amountIn, path, minOut, fee, split });
+      if (!first && q.amountOut < BigInt(minOut)) throw _priceMoved();
+      let r;
+      try { r = await _dispatch({ type: 'route', spec, sealedMemos, selfRelay, selfSettle, walletPriv, waitOpts: _watchQueued(waitOpts, () => _hopsMoved({ asset0: inNote.asset, amountIn, path, fee, hops: q.hops })) }); }
+      catch (e) {
+        if (!(await routeMoved(e, { asset0: inNote.asset, amountIn, path, fee, hops: q.hops }))) throw e;
+        if (!(await again(e))) throw _poolKeptMoving(e, ' Nothing was spent; press again for a fresh quote.');
+        continue;
+      }
+      return r && typeof r === 'object' ? { ...r, amountOut: q.amountOut } : r;
+    }
   }
   async function routeAhead({ walletPriv, inNote, amountIn, path, minOut, fee = 0n, split = null, waitOpts } = {}) {
     const b = await _routeBuild({ walletPriv, inNote, amountIn, path, minOut, fee, split });
@@ -3111,10 +3487,34 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return e;
   }
 
+  // The leaves a proof's public values append (the pool's PublicValues.leaves, the fifth field, which it emits as LeavesInserted), read
+  // as wrapProofFits reads them. A proof sent from the holder's own account carries every output leaf the op was built with.
+  function _proofLeaves(publicValues) {
+    const h = String(publicValues).replace(/^0x/, '').toLowerCase(), w = (i) => BigInt('0x' + h.slice(i * 64, i * 64 + 64));
+    if (w(0) !== 32n) throw new Error('public values');
+    const at = 1 + Number(w(5) / 32n), len = Number(w(at));
+    if (len > 4096 || h.length < (at + 1 + len) * 64) throw new Error('public values');
+    return Array.from({ length: len }, (_, k) => w(at + 1 + k));
+  }
+  function _proofHasLeaves(publicValues, leaves) {
+    if (!Array.isArray(leaves) || !leaves.length) return true;
+    try {
+      const got = new Set(_proofLeaves(publicValues)), n = (x) => (typeof x === 'bigint' ? x : BigInt('0x' + String(x).replace(/^0x/i, '')));
+      return leaves.every((lf) => got.has(n(lf)));
+    } catch { return false; }
+  }
+  function _proofFor(proven, leaves) {
+    if (proven && proven.publicValues != null && !_proofHasLeaves(proven.publicValues, leaves)) {
+      throw Object.assign(new Error('the proof returned is not for this operation, so it is not used and nothing was sent'), { code: 'wrong_proof' });
+    }
+    return proven;
+  }
+
   async function _dispatch({ type, spec, sealedMemos, selfRelay, selfSettle = null, walletPriv, waitOpts, pair = null }) {
     if (!selfRelay && !selfSettle) return relay.settle({ type, ...spec, memos: sealedMemos }, waitOpts);
     const proven = await relay.prove({ type, ...spec, memos: sealedMemos }, waitOpts);
     if (proven.status === 'settled') return proven;
+    _proofFor(proven, spec.leaves);
     const memos = proven.memos || sealedMemos;
     if (selfSettle) return { jobId: proven.jobId, ...(await selfSettle({ jobId: proven.jobId, publicValues: proven.publicValues, proof: proven.proof, memos, pair })) };
     return settleFromAccount({ settlerPriv: walletPriv, publicValues: proven.publicValues, proof: proven.proof, memos, pair });
@@ -3131,7 +3531,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     for (const [min, bps] of HOLDER_FEE_TIERS) if (whole >= min) return bps;
     return RELAY_FEE_BPS;
   }
-  const CTAC_FEE_FLOOR_UNDERLYING = 2000000000000000000n;
+  const CTAC_FEE_FLOOR_UNDERLYING = 750000000000000000n;
   const RELAY_FEE_ASSETS = {
     cETH:  { usd: 'eth',    minUnderlying: 100000000000000n },
     cUSDC: { usd: 'stable', minUnderlying: 300000n },
@@ -3172,9 +3572,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     } catch { return _proveCost.v || PROVE_COST_WEI; }
   }
   let _gp = null;
+  // The nodes the page asks do not agree on the gas price (the project's own gateway said 0.20 to 0.31 gwei while the public nodes said 0.14 to 0.16, and the first to answer wins), so one read
+  // quoted a relay fee 30% different from the next, and now and then one node said something wild (1.3 gwei at a minute when the chain's base fee never left 0.19) that the whole quote followed.
+  // Up to five nodes are asked at once and the price is the second highest answer when three or more came (one node out of line, high or low, is outvoted; the highest of two), a node that
+  // does not answer in four seconds is left out, and if none does the usual race runs.
+  const _gasReads = async () => {
+    const urls = (cfg.rpcs || []).map((u) => (typeof u === 'string' ? u : u && u.url)).filter(Boolean).slice(0, 5);
+    const got = (await Promise.allSettled(urls.map((url) => _postNow({ url }, 'eth_gasPrice', [], 4000)))).filter((x) => x.status === 'fulfilled' && /^0x[0-9a-f]+$/i.test(String(x.value))).map((x) => BigInt(x.value)).sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
+    return got.length ? '0x' + (got.length >= 3 ? got[1] : got[0]).toString(16) : rpc('eth_gasPrice', []);
+  };
   const _gasPriceNow = () => {
     if (_gp && Date.now() - _gp.at < 8e3) return _gp.p;
-    const p = Promise.resolve(rpc('eth_gasPrice', []));
+    const p = Promise.resolve(_gasReads());
     _gp = { at: Date.now(), p };
     p.catch(() => { if (_gp && _gp.p === p) _gp = null; });
     return p;
@@ -3188,10 +3597,53 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     const scale = 10n ** (digits - 2n);
     return ((x + scale - 1n) / scale) * scale;
   };
+  // A token the pool holds by registration (SPX …) has no row in the table of assets a fee is paid in, but the relay still prices it, through the pool that pairs it with
+  // tETH (the ratio of the two reserves, less 20%), and holds a relayed route or withdrawal to the same gas floor as any asset. Offered nothing, the job is turned back
+  // ("relay fee below the current floor"), after a note may already have been combined for it. So its fee is the tETH fee for the same op, in the token at that price with the
+  // 20% put back. A transfer stays free (the relay carries a fee-less one), and a token no pool pairs with tETH keeps the 0 it had.
+  const TOKEN_FEE_KINDS = new Set(['route', 'unwrap', 'sendunwrap']);
+  const TOKEN_FEE_TIERS = [30, 5, 100, 1];
+  const AMM_HAIRCUT_BPS = 2000n;
+  async function tokenMinFee(meta, opKind) {
+    const eth = assetByTicker.cETH;
+    if (!eth || !meta.assetId || lc(meta.assetId) === lc(eth.assetId)) return 0n;
+    const tokLo = BigInt(meta.assetId) <= BigInt(eth.assetId);
+    const [ethFee, reads] = await Promise.all([gasAwareMinFee('cETH', opKind), Promise.all(TOKEN_FEE_TIERS.map((f) => poolReserves(routePoolId(meta.assetId, eth.assetId, f)).catch(() => null)))]);
+    let low = null;                                          // the lowest tETH-per-token reading across the tiers that hold both: the relay takes the lowest too
+    for (const r of reads) {
+      if (!r) continue;
+      const rTok = tokLo ? r.reserveA : r.reserveB, rEth = tokLo ? r.reserveB : r.reserveA;
+      if (rTok > 0n && rEth > 0n && (low == null || rEth * low[1] < low[0] * rTok)) low = [rEth, rTok];
+    }
+    if (!low) return 0n;
+    const num = BigInt(ethFee) * low[1] * 10000n, den = low[0] * (10000n - AMM_HAIRCUT_BPS);
+    return _ladderFee((num + den - 1n) / den);
+  }
+  // The floor comes from the gas price, which the ten nodes the page asks do not agree on (the project's own gateway said 0.20 to 0.31 gwei while the public nodes said 0.14 to 0.16, and the
+  // first to answer wins), so quoted twice a moment apart it came out 0.00023 to 0.00042 ETH with nothing changed; a press that held the fee it was shown against a fresh one was stopped
+  // on the difference, one press in two. The quote is now the highest of the last ninety seconds' readings (each reading itself the second highest of several nodes, _gasReads, so one wild node
+  // does not set it): a reading below it changes nothing, so what a card shows cannot be undercut and then overtaken by the next read; it rises at once when a reading is higher and falls only when
+  // the high readings age out. The relay's own floor sits several times under the quote at today's gas, so the extra is the price of a figure that holds still. A fee the relay refuses lets go
+  // of the history (_floorRefused).
+  const _held = new Map(), HOLD_MS = 90000;
+  const _steady = (key, v) => {
+    const t = Date.now(), seen = (_held.get(key) || []).filter((x) => t - x.t < HOLD_MS);
+    seen.push({ t, v });
+    if (seen.length > 64) seen.splice(0, seen.length - 64);
+    _held.set(key, seen);
+    return seen.reduce((m, x) => (x.v > m ? x.v : m), 0n);
+  };
   async function gasAwareMinFee(ticker, opKind) {
     const staticFloor = relayMinFee(ticker);
     const pol = RELAY_FEE_ASSETS[ticker];
     const meta = assetByTicker[ticker];
+    if (!pol && meta && TOKEN_FEE_KINDS.has(opKind)) return tokenMinFee(meta, opKind).catch(() => staticFloor);
+    // TAC has no price feed, so its fee was the flat floor whatever the gas was. At 6 gwei the relay's floor for a TAC route is about 6 TAC and the page offered 2, so every TAC swap and
+    // exit was turned back and quoting again changed nothing. It is priced like a registered token, from the pool that pairs it with tETH, and never under its flat floor.
+    if (pol && !pol.usd && meta) {
+      const priced = await tokenMinFee(meta, opKind).catch(() => 0n);
+      return priced > staticFloor ? (staticFloor > 0n && priced > staticFloor * 50n ? _ladderFee(staticFloor * 50n) : priced) : staticFloor;
+    }
     if (!pol || !meta) return staticFloor;
     let gwei; try { gwei = BigInt((await _gasPriceNow()) || '0'); } catch { return staticFloor; }
     if (gwei <= 0n) return staticFloor;
@@ -3202,6 +3654,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     let floor;
     if (pol.usd === 'eth') {
       floor = _ladderFee(costWei / _unitScaleOf(ticker));
+      // held to a thousand times the static floor (0.1 ETH), as the floors below are held to fifty
+      if (staticFloor > 0n && floor > staticFloor * 1000n) floor = _ladderFee(staticFloor * 1000n);
     } else if (pol.usd) {
       const ethPx = await ethUsdPrice();
       const assetPx = pol.usd === 'stable' ? 1 : await feedUsdPrice(pol.usd);
@@ -3213,7 +3667,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     } else {
       return staticFloor;
     }
-    return _ladderFee(floor > staticFloor ? floor : staticFloor);
+    return _steady(`${ticker}:${opKind}`, _ladderFee(floor > staticFloor ? floor : staticFloor));
   }
 
   async function quoteTransferFee(amount, ticker = 'cETH', { minFee } = {}) {
@@ -3347,17 +3801,16 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     } finally { stop = true; }
   }
 
-  const _floorRefused = (e) => /fee below the current floor/i.test(String((e && e.message) || e));
+  const _floorRefused = (e) => { const hit = /fee below the current floor/i.test(String((e && e.message) || e)); if (hit) _held.clear(); return hit; };
+  // A fee the relay turns back is sent again at twice the last, up to twice more (a refusal costs nothing: it comes before anything is proved), as gas can climb past a quote between one try and the next.
   async function _withFloorRetry(ticker, opKind, feeOpts, run) {
-    const minFee = await gasAwareMinFee(ticker, opKind);
-    try { return await run({ ...feeOpts, minFee }); }
-    catch (e) {
-      if (!_floorRefused(e)) throw e;
-      const higher = (minFee > 0n ? minFee : relayMinFee(ticker)) * 2n;
-      try { return await run({ ...feeOpts, minFee: higher }); }
-      catch (e2) {
-        if (_floorRefused(e2)) throw Object.assign(new Error('The network fee rose while this was being sent. Try again in a minute; the fee is worked out again each time.'), { code: 'FEE_MOVED', cause: e2 });
-        throw e2;
+    let minFee = await gasAwareMinFee(ticker, opKind);
+    for (let tries = 0; ; tries++) {
+      try { return await run({ ...feeOpts, minFee }); }
+      catch (e) {
+        if (!_floorRefused(e)) throw e;
+        if (tries >= 2) throw Object.assign(new Error('The network fee rose while this was being sent. Try again in a minute; the fee is worked out again each time.'), { code: 'FEE_MOVED', cause: e });
+        minFee = (minFee > 0n ? minFee : relayMinFee(ticker)) * 2n;
       }
     }
   }
@@ -3488,6 +3941,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       const sealed = guard.sealMemosForOutputs({ outputs: changeOut, ephRand });
       const proven = await relay.prove({ ...spec, memos: sealed }, waitOpts);
       if (proven.status === 'settled') return { ...out, jobId: proven.jobId, status: 'settled', txHash: proven.txHash || null };
+      _proofFor(proven, [changeLeaf]);
       const memos = proven.memos || sealed;
       const sent = await selfSettle({ jobId: proven.jobId, publicValues: proven.publicValues, proof: proven.proof, memos });
       const checked = await relay.verifyEmittedMemos({ jobId: proven.jobId, status: 'settled', ...sent }, [changeLeaf], memos);
@@ -3679,8 +4133,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   });
 
   return { cfg, assets: _poolAssets, assetByTicker, addAsset, externalAsset, externalAssets, readAsset, registerTokenCall, tokenTicker, registeredTokens, pooledTokens, lpShareId: (poolId) => String(_lp.lpShareId(poolId)).toLowerCase(), account, identity, rpc, useWallet: (get) => { _walletGet = typeof get === 'function' ? get : null; }, ethCall, fetchEvents, balance, poolStatsFromEvents, tickerOf, poolTickerOf,
-    deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, stealthClaim, stealthRefund, stealthLockPosition, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
-    settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
+    deriveOutput, receiveCode, parseReceiveCode, buildWrap, buildShareWrap, nextShareIndex, releaseShareIndex, shareDeposits, nextWrapIndex, warmWrapLogs, releaseWrapIndex, wrap, submitWrapSettle, buildRouterWrap, routerWrap, routerConfigured, buildWrapTransferOp, wrapAndSend, wrapAndMintCusdCall, resumeWrapAndSend, proveWrap, wrapProofFits, wrapSettleCall, sendPreparedTx, buildTransferOp, transfer, stealthSend, scanStealthLocks, scanLockSet, readTxs, stealthClaim, stealthRefund, stealthLockPosition, forgetLockSet, crossOut, payInvoice, quoteUnwrapFee, ladderFee: _ladderFee, poolLeafCount, refreshFarmPending, holderFeeBps, setPublicTacHeld, quoteTransferFee, quoteOpFee: gasAwareMinFee, feeUsdFor, relayFeeEligible, buildUnwrap, unwrap, sendUnwrap, sendUnwrapExitOp: _sendUnwrapExit, exitAhead, exitAheadSend, exitForAnyone, watchSpent, cutForAnyone, lockForAnyone, addBridgeAmountHint, buildAttestMeta, chainBindingHex,
+    settleFromAccount, erc2612Nonce: _erc2612Nonce, waitReceipt: _waitReceipt, poolReserves, poolFeeApr, poolCurrentRoot, sameRoot, routePoolId, quoteRoute, route, routeMoved, swapRetry, routeAhead, routeAheadSend, transferAhead, transferAheadSend, stealthSendAhead, stealthSendAheadSend, swapBatched, swapBatchPending, swapBatchFlush, lpBondPosition, buildLpBondOp, lpBond, farmProgram, farmBond, farmPositions, importFarmPosition, lpBondRecord, keepFarmPosition, recoverSoloFarmPositions, decodeCdpMints: (pv) => recovery().decodeCdpFields(pv).mints, recover, recoverCdpPositions, scanSentLocks, farmHarvest, farmUnbond, farmRedeem, buildFastlaneExitOp, fastlaneExit, lpAdd, lpRemove, quoteLpAdd, wrapLp, wrapSwap, buildWrapSwap, submitWrapSwap, proveWrapSwap, ensureExactNote, mintCbtc, defiActions, cdp: _cdp, cdpPositionTree, submitSettle, settleCalldata,
     cbtcLockState, syncCbtcLockReservations, cbtcBonds, forgetKeys: forget,
     relay, indexer, evmLog, evmTx, pool, memo, router: _router, stealth: _stealth, bridgeMint: _bridgeMint, bridgeBurn: _bridgeBurn, bridgeBurnToPool, airdrop: _airdrop, tacAirdrop: _tacAirdrop, lockScan: _lockScan };
 }

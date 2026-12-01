@@ -8,12 +8,13 @@
 // `joinAt` is an element the join with both sides is drawn in instead (the farm page's own card, on the farm `choose` names), with what
 // it says as it runs; `onAct(name, ok)` is told when an action ends. `more(tk, { pid, alone })` is the page's own words for getting a coin the
 // key holds none of (links, as HTML; `alone` names the other coin when the key holds that one), drawn in that card when a side is missing.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=67d4d4de';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { makeRunner } from '/activity.js';
-import { walletSettle, ownWhy, canHarvest, canUnbond, unharvested, locked, harvest, unbond, rewardNotes, relayable, redeem, wtacWithdrawCall, wtacBalanceCall, worthHarvesting, lpNotes, takeOut, HARVEST_WORTH, UNBOND_DUST, bFor, aFor, joinTerms, notesOf, exactOf, cutPick, cutSized, bond } from '/farm-ops.js?cb=82280a4d';
-import { relayWords } from '/relay-outcome.js?cb=17e48a9a';
-import { esc, wordAt, parseUnits, rpc } from '/trade/util.js?cb=1d2cd8d3';
+import { walletSettle, ownWhy, canHarvest, canUnbond, unharvested, locked, harvest, unbond, rewardNotes, relayable, redeem, wtacWithdrawCall, wtacBalanceCall, worthHarvesting, lpNotes, takeOut, HARVEST_WORTH, UNBOND_DUST, bFor, aFor, joinTerms, notesOf, exactOf, cutPick, cutSized, bond, coinNames, poolMoved, openProofMoved } from '/farm-ops.js?cb=c5192cc4';
+import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
+import { esc, wordAt, parseUnits, rpc } from '/trade/util.js?cb=9c8b4133';
+import { holdingOf, pctText, unitsText } from '/farm/holdings.js';
 
 const API = 'https://api.tacit.finance';
 const day = (sec) => new Date(sec * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -57,7 +58,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
       const ux = await getUx(), [list, bal, wt, clock] = await Promise.all([ux.farmPositions({ walletPriv: priv }), ux.balance(priv).catch(() => null), walletWtac(ux), chainNow(ux).catch(() => null)]);
       if (my !== seq || key.key?.pubHex !== pub) return;
       const cur = D?.pub === pub ? D : null;                                         // what was typed, said or started while this was read is kept
-      D = { pub, list: Array.isArray(list) ? list : [], notes: bal?.notes || [], notesOk: !!bal, wtac: wt, clock: clock || cur?.clock || null, said: cur?.said || null, sayAt: cur?.sayAt || null, form: cur?.form || wanted || {}, terms: cur?.terms || {}, busy: cur?.busy || null };
+      D = { pub, list: Array.isArray(list) ? list : [], hold: holdings(ux, Array.isArray(list) ? list : []), notes: bal?.notes || [], notesOk: !!bal, wtac: wt, clock: clock || cur?.clock || null, said: cur?.said || null, sayAt: cur?.sayAt || null, form: cur?.form || wanted || {}, terms: cur?.terms || {}, busy: cur?.busy || null };
       try { onRead(D.list); } catch { /* the page's own note of them */ }
     } catch (e) { if (my === seq) D = { pub, err: String(e?.message || e).slice(0, 160) }; }
     paint();
@@ -123,8 +124,11 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     // again, and one no node holds is let go only after a quarter of an hour (a node asked may not have seen one still going round)
     const earlier = J.state.items.find((x) => x.kind === 'tx' && x.status === 'pending' && /^tx:1:/.test(x.id) && /^Turn .* into TAC$/.test(x.label || '') && (!x.to || x.to.toLowerCase() === to.toLowerCase()));
     if (earlier) {
-      const rc = await rpc('eth_getTransactionReceipt', [earlier.hash]).catch(() => null);
-      if (rc) J.put(earlier.id, rc.status === '0x1' ? { status: 'confirmed' } : { status: 'failed', err: 'The transaction reverted.' });
+      // (what the wallet's trace says first: a speed-up that landed is the turn, and a cancel took its place means it never ran)
+      const tr = await wallet.trace?.(earlier.hash, earlier.seen, { read: rpc }).catch(() => null);
+      const rc = tr?.landed || await rpc('eth_getTransactionReceipt', [earlier.hash]).catch(() => null);
+      if (tr?.replaced) J.put(earlier.id, { status: 'failed', err: 'It was replaced in your wallet, by a cancel or another transaction, before it was mined.', hash: tr.replaced, replaced: true });
+      else if (rc) J.put(earlier.id, rc.status === '0x1' ? { status: 'confirmed', hash: rc.transactionHash || earlier.hash } : { status: 'failed', err: 'The transaction reverted.' });
       else if ((await rpc('eth_getTransactionByHash', [earlier.hash]).catch(() => true)) !== null || Date.now() - earlier.at < 15 * 60e3) throw new Error('An earlier turn into TAC is not confirmed yet. Wait for it, or speed it up or cancel it in your wallet, before pressing again.');
       else J.put(earlier.id, { status: 'stale' });
     }
@@ -141,8 +145,8 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     say('Confirm turning the wTAC into TAC in your wallet…');
     const hash = await wallet.sendTx({ ...wtacWithdrawCall(bal, to), from: to }), id = `tx:1:${String(hash).toLowerCase()}`;
     J.put(id, { kind: 'tx', label: `Turn ${tacTxt(bal)} wTAC into TAC`, chain: 1, hash, to, status: 'pending' });
-    const rc = await wallet.receipt(hash);
-    J.put(id, rc?.status === '0x1' ? { status: 'confirmed' } : { status: 'failed', err: 'The transaction reverted.' });
+    const rc = await wallet.receipt(hash).catch((e) => { if (e?.replaced) J.put(id, { status: 'failed', err: e.message, hash: e.hash, replaced: true }); else if (e?.seen) J.put(id, { seen: e.seen }); throw e; });   // (what the wait learned is kept, so a later press can follow a speed-up)
+    J.put(id, rc?.status === '0x1' ? { status: 'confirmed', hash: rc.transactionHash || hash } : { status: 'failed', err: 'The transaction reverted.' });
     if (rc?.status !== '0x1') throw new Error('Turning the wTAC into TAC did not go through. The wTAC is in your wallet: press again.');
     return `Turned ${tacTxt(bal)} wTAC into TAC, in your wallet.${small ? ` ${small} smaller reward${small === 1 ? ' is' : 's are'} worth less than the relay’s fee to unwrap: the front page can send ${small === 1 ? 'it' : 'them'} from this key’s address.` : ''}`;
   }
@@ -180,13 +184,32 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
 
   // ── joining ──
   // the farms open to join, and the one picked
+  // What each position holds, from the pool the page has already read: its share of the pool and the two coins that share is worth at the pool's reserves now, by pool.
+  // A position the page has no pool for (a stand-alone farm's) shows what it did before. Never throws: a row without it is the row as it was.
+  function holdings(ux, list) {
+    const out = new Map();
+    for (const pos of list) {
+      try {
+        const pool = (program()?.pools || []).find((p) => Number(p.pid) === Number(pos.pid)), res = pool?.reserves;
+        const h = res && holdingOf({ shares: pos.shares, reserves: res });
+        if (!h) continue;
+        const nameOf = (id) => { const tk = ux.poolTickerOf(String(id).toLowerCase()); return tk ? tkName(tk) : null; };
+        const [tkA, tkB] = coinNames(nameOf(res.assetA), nameOf(res.assetB), pool.pair);
+        const shown = (x) => (x === 'cTAC' ? 'TAC' : x);                              // the row's title says TAC for the private coin
+        out.set(`${pos.pid}:${pos.receiptIndex}`, { ...h, tkA: shown(tkA), tkB: shown(tkB) });
+      } catch { /* the row without it */ }
+    }
+    return out;
+  }
   const openFarms = () => (program()?.pools || []).filter((p) => p.reserves?.assetA && Number(p.tacPerDayForPool) > 0);
   const chosen = () => { const fs = openFarms(), pid = String(D?.form?.pool ?? fs[0]?.pid); return fs.find((p) => String(p.pid) === pid) || (joinAt ? null : fs[0]) || null; };
   // The pool's terms, kept for QUOTE_FRESH while the form is in use: what the form quotes is what a press is held to.
   async function terms(pool, fresh = false) {
     const t = await getUx(), k = String(pool.pid), j = D?.terms?.[k];
     if (!fresh && j && Date.now() - j.at < QUOTE_FRESH) return j;
-    const v = { ...(await joinTerms(t, pool)), at: Date.now(), tkA: tkName(t.poolTickerOf(String(pool.reserves.assetA).toLowerCase())), tkB: tkName(t.poolTickerOf(String(pool.reserves.assetB).toLowerCase())) };
+    const nameOf = (id) => { const tk = t.poolTickerOf(String(id).toLowerCase()); return tk ? tkName(tk) : null; };
+    const [tkA, tkB] = coinNames(nameOf(pool.reserves.assetA), nameOf(pool.reserves.assetB), pool.pair);
+    const v = { ...(await joinTerms(t, pool)), at: Date.now(), tkA, tkB };
     if (D) (D.terms ||= {})[k] = v;
     return v;
   }
@@ -267,15 +290,27 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     const now = await terms(pool, true);
     if (bFor(a, now.res) !== b) { updateInfo(); throw Object.assign(new Error(`The pool’s price moved while your notes were cut to size: the second side is now ${units8(bFor(a, now.res))} ${tm.tkB}. Press again: the notes are ready and nothing was added.`), { said: true }); }
     say(`Step ${n} of ${n} · the relay is proving your farm entry…`);
-    // proved and sent a little later by the relay ("open"), or still in its queue when the wait runs out: followed until it lands
-    const w = run().wait(`Add ${name(pool)} liquidity and farm it`, 20 * 60e3);
-    let jid = null;
-    try { settled(await bond(t, priv(), { manager: prog.manager, aNote: nA, bNote: nB, feeBps: now.res.feeBps ?? pool.feeBps, own: own(t), onOwn, waitOpts: { ...w, onJob: (id, ty) => { jid = id; w.onJob?.(id, ty); } } })); }
-    catch (e) {
-      const id = e?.open?.jobId || jid;
-      if (!id || !(e?.code === 'open' || e?.open || /settle timed out|status polling for job/i.test(String(e?.message || '')))) throw e;
-      say('Proved. The relay sends it in turn: waiting for it to land…');
-      settled(await t.relay.waitForSettle(id, { openGraceMs: Infinity, timeoutMs: 30 * 60e3, intervalMs: 5000 }));
+    // proved and sent a little later by the relay ("open"), or still in its queue when the wait runs out: followed until it lands. An add is proved against the
+    // pool's exact reserves, so a trade landing while it is proved ends that proof, which nothing can then send: it is proved again at the pool's new reserves
+    // (the notes are untouched), twice at most, and a pool that has moved off the notes' ratio says so (the check above, in the pool's own words).
+    const dead = (id, again) => { if (id && run().journal.get('job:' + id)) run().journal.put('job:' + id, { status: 'failed', err: 'The pool moved while it was being proved. Nothing was spent: it is still in your private balance. Try again for a fresh quote.', ...(again ? { retried: true } : {}) }); };
+    for (let left = 2; ;) {
+      const w = run().wait(`Add ${name(pool)} liquidity and farm it`, 20 * 60e3);
+      let jid = null;
+      try { settled(await bond(t, priv(), { manager: prog.manager, pool, aNote: nA, bNote: nB, feeBps: now.res.feeBps ?? pool.feeBps, own: own(t), onOwn, waitOpts: { ...w, onJob: (id, ty) => { jid = id; w.onJob?.(id, ty); } } })); break; }
+      catch (e) {
+        const id = e?.open?.jobId || jid, held = e?.code === 'open' || !!e?.open;
+        if (poolMoved(e) || (held && await openProofMoved(t, e.open))) {
+          dead(id, left > 0);
+          if (!left--) throw Object.assign(new Error('The pool moved while this was being proved, three times running. Nothing was sent: press again.'), { said: true });
+          say('The pool traded while this was being proved, so it is proved again at the new price. Nothing has been sent…');
+          continue;
+        }
+        if (!id || !(held || /settle timed out|status polling for job/i.test(String(e?.message || '')))) throw e;
+        say('Proved. The relay sends it in turn: waiting for it to land…');
+        try { settled(await t.relay.waitForSettle(id, { openGraceMs: Infinity, timeoutMs: 30 * 60e3, intervalMs: 5000 })); break; }
+        catch (e2) { if (!poolMoved(e2)) throw e2; dead(id, left > 0); if (!left--) throw e2; say('The pool traded while this was being proved, so it is proved again at the new price. Nothing has been sent…'); }
+      }
     }
     if (D) D.form = joinAt ? { pool: D.form.pool, open: true } : {};
     return prog?.epoch?.active ? 'In the farm: TAC is streaming to your private position.' : 'In the farm. It earns once the next reward period starts.';
@@ -292,13 +327,13 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
       // the page's own card: its farm, the first side's amount, the second at the pool's ratio, one press
       const mx = tm && D.notesOk ? maxJoin(pool, tm) : 0n;
       return `<div class="lbl"><span>${esc(tm?.tkA || 'tETH')}, private</span>${mx > 0n ? `<button class="linkbtn" type="button" data-pf="max" title="The most both sides cover, from your private balance">Max ${esc(units8(mx))}</button>` : ''}</div>
-        <div class="amt"><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${esc(tm?.tkA || 'tETH')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}><span class="u">${esc(tm?.tkA || 'tETH')}</span></div>
+        <div class="amt"><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(tm?.tkA || 'tETH')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}><span class="u">${esc(tm?.tkA || 'tETH')}</span></div>
         <div class="fm-rcpt" id="pf-info">${joinInfo(pool, tm, a) || '<p class="note">The second side is worked out at the pool’s ratio.</p>'}</div>
         <button class="btn" type="button" data-pf="join"${D.busy || !tm || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : `Add both and farm`}</button>`;
     }
     return `<details class="pf-join"${f.open || f.a ? ' open' : ''}><summary>Join a private farm</summary>
       <dl class="kv"><div><dt>Farm</dt><dd><select id="pf-pool" aria-label="Farm to join"${D.busy ? ' disabled' : ''}>${fs.map((p) => `<option value="${esc(String(p.pid))}"${String(p.pid) === pid ? ' selected' : ''}>${esc(name(p))}</option>`).join('')}</select></dd></div>
-      <div><dt>${esc(tm?.tkA || 'First side')}</dt><dd><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${esc(tm?.tkA || 'First side')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}></dd></div></dl>
+      <div><dt>${esc(tm?.tkA || 'First side')}</dt><dd><input id="pf-a" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(tm?.tkA || 'First side')} to put in" value="${esc(f.a || '')}"${D.busy ? ' disabled' : ''}></dd></div></dl>
       <div id="pf-info">${joinInfo(pool, tm, a)}</div>
       <div class="acts"><button type="button" data-pf="join"${D.busy || !tm || short ? ' disabled' : ''}>${D.busy === 'join' ? 'Adding…' : 'Add and farm'}</button><a href="/#farm/private-${esc(pid)}">With one side only</a></div>
     </details>`;
@@ -341,8 +376,9 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
     else if (D.err) h = `<p class="more err">${esc(D.err)} <button class="linkbtn" type="button" data-pf="again">Try again</button></p>`;
     else {
       const rows = D.list.map((pos, i) => {
-        const b = D.busy, tac = Number(pos.pendingTac || 0), lk = locked(pos, now());
-        return `<dl class="kv"><div><dt>${pair(pos.pid)}${esc(name(pos))}</dt><dd class="num">${esc(tac.toLocaleString('en-US', { maximumFractionDigits: 4 }))} TAC earned</dd></div>${lk ? `<div><dt>Bonded until</dt><dd>${esc(day(Number(pos.unlockAt)))}</dd></div>` : ''}</dl>
+        const b = D.busy, tac = Number(pos.pendingTac || 0), lk = locked(pos, now()), hd = D.hold?.get(`${pos.pid}:${pos.receiptIndex}`);
+        const holds = hd ? `<div><dt>Your share</dt><dd class="num">${esc(pctText(hd.pct))} of the pool</dd></div><div><dt>Holds about</dt><dd class="num">${esc(unitsText(hd.a))} ${esc(hd.tkA)} + ${esc(unitsText(hd.b))} ${esc(hd.tkB)}</dd></div>` : '';
+        return `<dl class="kv"><div><dt>${pair(pos.pid)}${esc(name(pos))}</dt><dd class="num">${esc(tac.toLocaleString('en-US', { maximumFractionDigits: 4 }))} TAC earned</dd></div>${holds}${lk ?`<div><dt>Bonded until</dt><dd>${esc(day(Number(pos.unlockAt)))}</dd></div>` : ''}</dl>
           <div class="acts">
             <button type="button" data-pf="harvest" data-i="${i}"${b || !canHarvest(pos) ? ' disabled' : ''}>${b === `harvest:${i}` ? 'Harvesting…' : 'Harvest'}</button>
             <button type="button" data-pf="unbond" data-i="${i}"${b || !canUnbond(pos, now()) ? ' disabled' : ''}>${b === `unbond:${i}` ? 'Unbonding…' : 'Unbond'}</button>

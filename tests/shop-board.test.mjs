@@ -1,0 +1,101 @@
+// TacitShop's private-buy board (worker/src/shop-board.js) and the settle relay's pass over it (worker-relay/src/lib/shop-solver.js): the ids the board computes
+// against the contract's own, what a posted entry must be, how orders are kept and served, and when the relay fills, refunds, leaves or clears an order.
+//   node --test tests/shop-board.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { listingId, orderKey, checkShopEntry, makeShopBoard, SHOP_BOARD } from '../worker/src/shop-board.js';
+import { makeShopSolver, fillCall, refundCall } from '../worker-relay/src/lib/shop-solver.js';
+
+const SHOP = '0x00000000000000000000000000000000000000AA';
+const L = { collection: '0x000000000000765241E6295cd414DEaBd647A1a1', tokenId: '1001410', seller: '0x1111111111111111111111111111111111111111', priceTac: '50000000000000000000', priceEth: '20000000000000000',
+  tacCommit: '0x' + 'aa'.repeat(32), ethCommit: '0x' + 'bb'.repeat(32), payTo: '0x2222222222222222222222222222222222222222', expiry: '1800000000', nonce: '3' };
+const O = { listing: '0x' + 'dd'.repeat(32), recipient: '0x3333333333333333333333333333333333333333', eth: true, pay: '20000000000000000', refundCommit: '0x' + 'ee'.repeat(32), refundTo: '0x4444444444444444444444444444444444444444', deadline: '1800003600' };
+const SIG = '0x' + 'cc'.repeat(64) + '1b';
+
+test('the ids are the contract\'s: listingId (from TacitShop.listingId on a compiled shop at 0x…AA) and orderKey (cast keccak of abi.encode)', () => {
+  assert.equal(listingId(L, SHOP), '0x71364d68995f0343394f35482d25e02b8d105c7503cb4cf6ef5523986f3688b1');   // chain id 1
+  assert.equal(orderKey(O), '0xd660619d0d547bfe52889f0c49d94bfa0195b9c8db72f4c8154dc5d8c3decc12');
+  assert.notEqual(listingId(L, '0x00000000000000000000000000000000000000Ab'), listingId(L, SHOP), 'another shop, another id');
+});
+
+const now = 1700000000;
+const good = () => ({ listing: { ...L }, sig: SIG, order: { ...O, listing: listingId(L, SHOP), deadline: String(now + 3600) } });
+
+test('what a posted entry must be', () => {
+  const chk = (x) => checkShopEntry(x, { shop: SHOP, now });
+  assert.equal(chk(good()), null);
+  const bad = (f, re) => { const x = good(); f(x); assert.match(chk(x) || '', re); };
+  bad((x) => { x.order.listing = '0x' + '12'.repeat(32); }, /not for this listing/);
+  bad((x) => { x.order.pay = '1'; }, /price/);
+  bad((x) => { x.order.eth = false; x.order.pay = L.priceEth; }, /price/);
+  bad((x) => { x.order.deadline = String(now + 10); }, /deadline/);
+  bad((x) => { x.order.deadline = String(now + 30 * 86400); }, /deadline/);
+  bad((x) => { x.order.recipient = SHOP; }, /cannot pay the shop/);
+  bad((x) => { x.order.refundTo = '0x' + '0'.repeat(40); }, /no address/);
+  bad((x) => { x.sig = '0x1234'; }, /signature/);
+  bad((x) => { x.listing.priceEth = '-1'; }, /not a number/);
+  bad((x) => { x.order.eth = 'yes'; }, /true or false/);
+  bad((x) => { x.listing.expiry = String(now - 1); x.order.listing = listingId(x.listing, SHOP); }, /ended/);
+  assert.match(chk(null), /no entry/);
+});
+
+const memKv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } }; };
+
+test('the board keeps an entry\'s own fields, serves them in turns, and keeps them a week past the deadline for a refund', async () => {
+  let t = now;
+  const kv = memKv(), board = makeShopBoard({ kv, shop: SHOP, now: () => t });
+  const x = good(); x.extra = 'dropped';
+  const r = await board.post(x, { client: 'n:a' });
+  assert.equal(r.ok, true); assert.equal(r.id, orderKey(x.order));
+  assert.deepEqual(await board.post(x, { client: 'n:a' }), { ok: true, id: r.id, existing: true });
+  const [e] = await board.list();
+  assert.equal(e.id, r.id); assert.equal(e.extra, undefined); assert.equal(e.order.recipient, O.recipient.toLowerCase()); assert.equal(e.listing.priceEth, L.priceEth);
+  for (let i = 0; i < SHOP_BOARD.livePerClient - 1; i++) { const y = good(); y.order.deadline = String(now + 3600 + i + 1); assert.equal((await board.post(y, { client: 'n:a' })).ok, true); }
+  const over = good(); over.order.deadline = String(now + 9999);
+  assert.match((await board.post(over, { client: 'n:a' })).error, /as many orders waiting/);
+  assert.equal((await board.post(over, { client: 'n:b' })).ok, true, 'another client still may');
+  t = now + 7200;                     // past every deadline: still served (the relay refunds them), and a client's live count is free again
+  assert.equal((await board.list(50)).length, SHOP_BOARD.livePerClient + 1);
+  await board.post(good(), { client: 'n:c' }).catch(() => {});   // any write after the deadlines
+  { const y = good(); y.order.deadline = String(t + 3600); await board.post(y, { client: 'n:d' }); }
+  const idx = JSON.parse(kv.m.get('shop:index'));
+  assert.ok(idx.filter((e) => e.until <= t).every((e) => e.c === null) && idx.some((e) => e.until > t && e.c === 'n:d'), 'a client tag is dropped once its order is past its deadline, kept while live');
+  t = now + 3600 + SHOP_BOARD.keepSecs + 99999;
+  assert.equal((await board.list(50)).length, 0, 'a week past its deadline an order is not served');
+  t = now;
+  await board.remove(r.id);
+  assert.equal(await board.get(r.id), null);
+});
+
+test('the relay fills a paid order, refunds a dead one, leaves an unpaid one, and clears what is finished', async () => {
+  const sent = [], cleared = [];
+  const orders = [{ id: '0x01', ...good() }, { id: '0x02', ...good() }, { id: '0x03', ...good() }, { id: '0x04', ...good() }];
+  const state = { '0x01': 'paid', '0x02': 'dead', '0x03': 'unpaid', '0x04': 'paid' };
+  const mk = (over = {}) => makeShopSolver({
+    listOrders: async () => orders,
+    simulateFill: async (x) => { if (state[x.id] !== 'paid') throw new Error('Underpaid'); return 250000n; },
+    simulateRefund: async (x) => { if (state[x.id] !== 'dead') throw new Error('NotYet'); return 90000n; },
+    gasPrice: async () => 10n ** 9n,
+    send: async (x, kind) => { sent.push(`${kind} ${x.id}`); state[x.id] = 'done'; return '0xtx'; },
+    clear: async (x) => { cleared.push(x.id); },
+    ...over,
+  });
+  const s = mk();
+  assert.equal(await s.pass(), true); assert.deepEqual(sent, ['fill 0x01']);
+  assert.equal(await s.pass(), true); assert.deepEqual(sent, ['fill 0x01', 'refund 0x02'], 'one call a pass; the dead order is paid back');
+  assert.equal(await s.pass(), true); assert.deepEqual(sent, ['fill 0x01', 'refund 0x02', 'fill 0x04'], 'the unpaid one is passed over, the next paid one filled');
+  assert.equal(await s.pass(), false, 'nothing left to send');
+  assert.ok(cleared.includes('0x03'), 'an order with nothing to do is offered to the board to clear (the board checks the chain)');
+  assert.ok(cleared.includes('0x01') && cleared.includes('0x02'), 'a sent order is cleared');
+
+  const capped = []; state['0x01'] = 'paid';
+  const c = mk({ gasPrice: async () => 10n ** 12n, send: async (x, k) => { capped.push(k); return '0x'; }, maxGasWei: 10n ** 15n, listOrders: async () => [orders[0]] });
+  assert.equal(await c.pass(), false); assert.deepEqual(capped, [], 'a call over the gas cap is not sent');
+});
+
+test('the calls the relay makes', () => {
+  const x = good();
+  const f = fillCall(x), r = refundCall(x);
+  assert.equal(f.functionName, 'fill'); assert.equal(f.args[0].priceEth, 20000000000000000n); assert.equal(f.args[1], SIG); assert.equal(f.args[2].eth, true); assert.equal(f.args[2].deadline, BigInt(x.order.deadline));
+  assert.equal(r.functionName, 'refund'); assert.equal(r.args[0].pay, 20000000000000000n);
+});

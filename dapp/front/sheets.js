@@ -1,7 +1,8 @@
 // The front page's sheets. index.html imports this when one first opens, or once the page is idle, and calls install() with
 // what this code reads from its module: let and var bindings are read as ctx.X, so their changes there are seen here.
 export default function install(ctx) {
-const { $, $$, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead } = ctx;
+const { $, $$, OWNNODE, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo } = ctx;
+const tsLink = (it) => (it.ts && it.hash ? html` · <a href="https://tacitscan.io/tx/${it.hash}" target="_blank" rel="noopener">tacitscan ↗</a>` : '');
 const flatAddr = (a, n = 4) => new Raw(addrFlat(a, n));
 const chainTab = (id, name) => html`${chainMark(id)}<span class="cn">${name}</span>`;
 const sayRetry = (el, e, name) => say(el, html`<span class="err">${errText(e)}</span> <button class="link" type="button" data-retry="${name}">Try again</button>`);
@@ -32,8 +33,13 @@ function actSteps(it) {
     return [...pre, st('Queued', parts.every((x) => okStatus(x.it?.status)) ? 'now' : ''), st('Proving'), st('Done')];
   }
   if (it.kind === 'chain') return [st('Sent', 'done'), st('Landed', s === 'settled' ? 'done' : s === 'failed' ? 'bad' : s === 'unknown' ? '' : 'now')];
+  if (it.kind === 'fast') {
+    const names = ['Lock on Bitcoin', 'Lock in the pool', 'Claim', 'Done'], at = Math.min(3, Math.max(0, it.fa | 0));
+    if (s === 'failed') return [st(names[0], 'done'), st('Returned to Bitcoin', 'bad')];
+    return names.map((l, i) => st(l, s === 'settled' || i < at ? 'done' : i === at ? 'now' : ''));
+  }
   const first = it.kind === 'btc' ? 'Broadcast' : it.via === 'keeper' ? 'Relayed' : 'Sent';
-  if (s === 'failed') return [st(first, 'done'), st('Reverted', 'bad')];
+  if (s === 'failed') return [st(first, 'done'), st(it.replaced ? 'Replaced' : 'Reverted', 'bad')];
   if (s === 'stale') return [st(first, 'done'), st('Not confirmed yet')];
   return [st(first, s === 'pending' ? 'now' : 'done'), st('Confirmed', s === 'confirmed' ? 'done' : '')];
 }
@@ -57,16 +63,31 @@ function opWhere(it) {
   if (!cur?.it) return 'Getting it ready…';
   if (cur.main) return jobWhere(cur.it);
   if (okStatus(cur.it.status)) return 'Done with that. Queuing the rest…';
-  if (cur.it.kind === 'tx') return html`${cur.doing || cur.step}: waiting for it to land · <a href="${txUrl(cur.it)}" target="_blank" rel="noopener">${txMark(cur.it)}${txSite(cur.it)} ↗</a>`;
+  if (cur.it.kind === 'tx') return html`${cur.doing || cur.step}: waiting for it to land · <a href="${txUrl(cur.it)}" target="_blank" rel="noopener">${txMark(cur.it)}${txSite(cur.it)} ↗</a>${tsLink(cur.it)}`;
   return `${cur.doing || cur.step}. ${jobWhere(cur.it)}`;
+}
+// A farm zap's item is done when its transaction lands, and the line under it follows the step that puts the share in the farm: read from that step's own
+// status, so a page that closed before it landed (and wrote nothing more) does not leave "Putting it in the farm…" under a share that is in.
+function bondNote(it) {
+  if (!it.mid) return it.note;
+  const b = opParts(it).map((x) => x.it).find((j) => j?.type === 'farmbond');
+  if (b) return okStatus(b.status) ? 'In the farm.' : badStatus(b.status) ? 'Not in the farm yet: farm it from Your Tacit.' : 'Putting it in the farm…';
+  return it.end && Date.now() - it.end > 120e3 ? 'Your share is a private note. If it is not in the farm yet, farm it from Your Tacit.' : it.note;
 }
 function actFoot(it) {
   if (it.kind === 'chain') {
-    return it.status === 'settled' ? html`<div class="actr-f">Landed on Ethereum${it.end ? html` in ${clock(it.end - it.at)}` : ''}${it.height ? html`, block <span class="num">${it.height}</span>` : ''}</div>`
+    return it.status === 'settled' ? html`<div class="actr-f">Landed on the Tacit chain${it.end ? html` in ${clock(it.end - it.at)}` : ''}${it.height ? html`, block <span class="num">${it.height}</span>` : ''}, posted to Ethereum</div>${/^Withdraw/.test(it.label || '') && chainOwed() > 0n ? html`<div class="actr-f"><b>${fmt(chainOwed(), 18, 4)} TAC is waiting for you on Ethereum.</b> <a href="/#card=shield:tac:wallet">Withdraw it</a> to send it to your wallet.</div>` : ''}`
       : it.status === 'pending' ? html`<div class="actr-f">The leader has it. It lands in the next block, usually within a minute.</div>`
       : html`<div class="actr-f${it.status === 'failed' && !actStale(it) ? ' err' : ''}">${it.err || 'This page was closed before it landed. If it did not, it is kept and goes on by itself.'}</div>`;
   }
-  const link = it.hash ? html`<a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>` : '';
+  if (it.kind === 'fast') {
+    // a fast bridge is followed by the fast route (the records it keeps in this browser), which says where it stands; this shows it beside the other work
+    const lock = it.lockTxid ? html` · <a href="${MEMPOOL}/tx/${it.lockTxid}" target="_blank" rel="noopener">Bitcoin lock ↗</a>` : '';
+    return it.status === 'settled' ? html`<div class="actr-f">Done. ${it.receive && it.receive !== '0' ? `${fmt(BigInt(it.receive), 8, 4)} TAC` : 'The TAC'} is in your private balance, not yet in an Ethereum wallet. <a href="/#card=shield:tac:wallet">Withdraw it to Ethereum</a>.${lock}</div>`
+      : it.status === 'pending' ? html`<div class="actr-f">${it.title ? html`<b>${it.title}.</b> ` : ''}${it.note || ''}${lock} · <a href="/fast/">Open the fast bridge</a></div>`
+      : html`<div class="actr-f">${it.err || 'The lock came back to your Bitcoin address.'}${lock}</div>`;
+  }
+  const link = it.hash ? html`<a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>${tsLink(it)}` : '';
   if (it.status === 'failed' || it.status === 'unknown') return html`<div class="actr-f${actStale(it) ? '' : ' err'}">${linked(failText(it))}</div>${selfDoLine(it)}${proofHelp(it)}${SELF.has(it.id) || actStale(it) ? '' : againLine(it)}`;
   const took = it.end ? clock(it.end - it.at) : '';
   if (it.kind === 'op' && !ended(it)) return html`<div class="actr-f">${opWhere(it)}</div>${selfLine(it)}${openLine(it)}`;
@@ -80,9 +101,10 @@ function actFoot(it) {
     proven: () => (ownJob(it.id) ? jobWhere(it) : JOBS.get(it.id.slice(4))?.run.live ? 'Proved. It lands with the transaction sent from this page.'
       : `Proved, but the page that asked for it stopped waiting, so it was never sent.${openOf(it) ? '' : ' Start it again.'}`),
     confirmed: () => html`${it.flip ? 'Confirmed' : `Confirmed in ${took}`} · ${link}`,
-    stale: () => html`${it.kind === 'btc' ? 'Not confirmed after three days.' : 'Not seen after half an hour; it may have been dropped or replaced.'} ${link}`,
+    stale: () => html`${it.kind === 'btc' ? 'Not confirmed after three days.' : it.why === 'dropped' ? 'Not seen after half an hour, and nothing has taken its place: it was dropped, so it did not go through.' : it.why === 'moved' ? 'Not seen after half an hour. Another transaction from the same account has taken its place, probably your wallet’s speed-up, too long ago to find: check your wallet’s history.' : 'Not seen after half an hour; it may have been dropped or replaced.'} ${link}`,
   }[it.status];
-  return html`<div class="actr-f">${say_ ? say_() : ''}</div>${it.note ? html`<div class="actr-f">${it.note}</div>` : ''}${it.warn ? html`<div class="actr-f err">${it.warn}</div>` : ''}${selfLine(it)}${openLine(it)}`;
+  const note = bondNote(it);
+  return html`<div class="actr-f">${say_ ? say_() : ''}</div>${note ? html`<div class="actr-f">${note}</div>` : ''}${it.warn ? html`<div class="actr-f err">${it.warn}</div>` : ''}${selfLine(it)}${openLine(it)}`;
 }
 function selfLine(it) {
   if (SELF.has(it.id)) return html`<div class="actr-f">${SELF.get(it.id)}</div>`;
@@ -120,20 +142,34 @@ function actBridgeBody(it, b) {
   const at = b.stage === 'minted' ? 4 : XO_AT[b.stage] ?? 1;
   const due = b.stage !== 'minted' && xoDue(b), locked = (b.stage === 'covered' || (b.stage === 'settled' && xoCovered(b))) && !xoKeyOpen(b);
   return html`<ol class="stp">${XO_STEPS.map((l, i) => stepLi(l, i < at ? 'done' : i === at ? (failing || rejected ? 'bad' : 'now') : ''))}</ol>
-    <div class="actr-f">${b.stage === 'minted' ? html`On your Bitcoin address.` : fund ? xoFundRow(b) : xoNoteText(b)}${it.hash ? html` · <a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>` : ''}</div>
+    <div class="actr-f">${b.stage === 'minted' ? html`On your Bitcoin address.` : fund ? xoFundRow(b) : xoNoteText(b)}${it.hash ? html` · <a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>${tsLink(it)}` : ''}</div>
     ${failing ? html`<div class="actr-f err">${xoErr(b.lastError.message)}</div>` : ''}
     ${locked ? html`<div class="brr-a"><button class="btn ghost" type="button" data-act-key>Open your Tacit wallet</button></div>`
       : due ? html`<div class="brr-a"><a class="btn ghost" href="#${xoLink(xaOf(b))}" data-link="${xoLink(xaOf(b))}">${due}</a></div>` : ''}`;
 }
 const paceView = (id, pc) => html`<div class="pace" data-pace="${id}"><div class="actr-bar" role="progressbar" aria-label="How far along" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pc.pct}"><i style="width:${pc.pct}%"></i></div><span>${leftWords(pc.left)}</span></div>`;
 const devBar = (row) => { const pc = paceOf(row); return pc ? paceView(row.id, pc) : html``; };
+// How to reach another wallet: one this browser knows opens from the sign-in sheet, any other (a pasted key is not kept) by its key or the way it was opened.
+const wayTo = (pub) => {
+  const w = [knownWallet(), otherWallet()].find((x) => x && pub && String(x.pubHex || '').toLowerCase() === pub);
+  return w ? html`Lock this one and sign in with ${viaText(w)}.` : html`Lock this one and sign in the way you did then, or paste its key.`;
+};
+// An entry another wallet made names that wallet by its Bitcoin address (the one an explorer shows), as the entry keeps only its public key.
+const otherNote = (it) => { const a = btcAddressOf(it.pub); return html`<div class="actr-f">Made in another Tacit wallet${a ? html` (<span class="num">${short(a, 8)}</span>)` : ''}, not the one open now. ${wayTo(pubHexOf(it.pub))}</div>`; };
+// The open wallet's sheet says so when Activity lists moves another wallet made, since their TAC is not in this one.
+const elseWallets = () => {
+  const o = elsewhere(ACT.items.filter((x) => !x.in), S.key.pubHex);
+  if (!o.length) return '';
+  const w = o[0], at = html`<span class="num">${short(w.addr, 8)}</span>`;
+  return html`<p class="note" id="w-else">${o.length === 1 ? html`Activity lists ${w.n === 1 ? 'a move' : `${w.n} moves`} made in another Tacit wallet (${at}).` : html`Activity lists moves made in ${o.length} other Tacit wallets, the latest ${at}.`} ${o.length === 1 ? 'Its TAC and balances are in that wallet' : 'Their TAC and balances are in those wallets'}, not in this one. ${wayTo(w.pub)}</p>`;
+};
 const actRow = (it) => {
   const b = actBridge(it), open = !!b && b.stage !== 'minted', done = ended(it) && !open;
   const good = done && (it.status === 'settled' || it.status === 'confirmed'), bad = done && !good && !actStale(it) && !['unknown', 'stale', 'proven'].includes(it.status);
   const mark = good ? html`<i class="actr-m ok" aria-label="Done">✓</i>` : bad ? html`<i class="actr-m err" aria-label="Did not go through">✕</i>` : '';
   return html`<li class="actr${done ? ' fin' : ''}" data-act="${it.id}">
   <div class="actr-h"><b>${mark}${it.label}</b>${done ? html`<span>${ago(b?.mintedAt || it.end || it.up || it.at)}</span>` : html`<span class="num"><i class="dot live" aria-hidden="true"></i><span data-since="${it.at}">${clock(Date.now() - it.at)}</span></span>`}</div>
-  ${b ? actBridgeBody(it, b) : html`${good ? '' : html`<ol class="stp">${actSteps(it)}</ol>`}${devBar(it)}${actFoot(it)}`}${otherKey(it) ? html`<div class="actr-f">Made in another Tacit wallet. Open it to act on it.</div>` : ''}</li>`;
+  ${b ? actBridgeBody(it, b) : html`${good ? '' : html`<ol class="stp">${actSteps(it)}</ol>`}${devBar(it)}${actFoot(it)}`}${otherKey(it) ? otherNote(it) : ''}</li>`;
 };
 let ACT_VIEW = '';
 const actStale = (it) => Date.now() - (it.end || it.up || it.at) > 86400e3;
@@ -144,7 +180,7 @@ function actGroups(items) {
   return html`${on.length ? html`${off.length ? head('In progress', on.length) : ''}<ol class="acts">${on.map(actRow)}</ol>` : ''}${off.length ? html`${on.length ? head('Earlier') : ''}<ol class="acts">${off.map(actRow)}</ol>` : ''}`;
 }
 function renderAct() {
-  const el = $('#act-body'), items = listed().filter((it, _, all) => !actRedone(it, all)), can = typeof Notification === 'function';
+  const el = $('#act-body'), items = listed().filter((it, _, all) => !it.retried && !actRedone(it, all)), can = typeof Notification === 'function';
   const on = can && !!store.get(NOTIFY_KEY) && Notification.permission === 'granted';
   const view = html`
     ${items.length ? actGroups(items) : html`<p class="gate-p">Nothing yet. What you send from this page, and what the relay proves for you, shows up here as it happens.</p>`}
@@ -169,14 +205,28 @@ function renderAct() {
   };
 }
 const LEGACY_SHEET = [[/^(Make .* TAC public|Withdraw [\d.,]+ TAC)$/, 'tac'], [/^Withdraw .* ETH to /, 'eth'], [/^Withdraw .* cUSD as tacUSD$/, 'borrow']];
+// What the last balance read says of the notes a failed action took (its row's `notes`, kept by the page): unspent and back in the balance, or gone from it.
+// Nothing is said without notes or without a read made after the action ended (an older read cannot tell).
+function keptLine(it) {
+  const keys = Array.isArray(it.notes) ? it.notes : [];
+  if (!keys.length || !P.scan || (it.end && P.scan.since < it.end)) return '';
+  const all = P.scan.notes || [], seen = all.filter((n) => keys.includes(kNote(n)));
+  if (!seen.length) return 'Its note no longer shows in your private balance: it may have gone through after all. Read your balance again in a minute.';
+  return freeNotes(seen).length ? 'Its note is unspent and back in your private balance: nothing was spent.' : 'Its note is unspent: it shows in your private balance again once the relay lets go of it.';
+}
 function againLine(it) {
   if (it.status !== 'failed' || (it.kind !== 'job' && it.kind !== 'op') || otherKey(it)) return '';
   const s = String(it.err || '');
+  // A wrap whose deposit is in the pool and only waits for its settle: Finish is the way on, never a second deposit.
+  if (/press Finish to make it private/i.test(s)) return html`<div class="brr-a"><button class="btn ghost" type="button" data-act-finish="${it.sheet || ''}">Finish</button></div>`;
   if (/possibly still pending|already spent|already (gone|went) through|b115d857|deposit is safe|first part went through|already settled/i.test(s)) return '';
   const own = it.sheet || LEGACY_SHEET.find(([re]) => re.test(String(it.label || '')))?.[1];
-  const sheet = own && $(`#sheet-${own}`) ? own : null;
-  return html`${/nothing was spent/i.test(failText(it)) ? '' : html`<div class="actr-f">Nothing was spent: it is still in your private balance.</div>`}
-    <div class="brr-a"><button class="btn ghost" type="button" data-act-again="${sheet || ''}">${sheet ? 'Try again' : 'Read my balance again'}</button></div>`;
+  const sheet = own && $(`#sheet-${own}`) ? own : null, link = sheet ? null : farmLinkOf(it);
+  // a farm entry made from the Earn card has no sheet of its own to go back to: it is tried again from its farm, which takes the same two private notes
+  const kept = keptLine(it);
+  return html`${kept ? html`<div class="actr-f">${kept}</div>` : /nothing was spent/i.test(failText(it)) ? '' : html`<div class="actr-f">Nothing was spent: it is still in your private balance.</div>`}
+    <div class="brr-a">${link ? html`<a class="btn ghost" href="#${link}" data-link="${link}">Try again</a>`
+      : html`<button class="btn ghost" type="button" data-act-again="${sheet || ''}">${sheet ? 'Try again' : 'Read my balance again'}</button>`}</div>`;
 }
 const ethLine = (named = false) => (S.wallet && S.provider ? html`<div class="kv eth-line"><span>${S.provider.isWalletConnect ? 'WalletConnect' : chainTag(1)}</span><b>${named ? '' : html`<span class="num">${viewAddr(S.wallet, 4)}</span>`}<button class="link" type="button" data-wc-change>Change account</button><button class="link" type="button" data-wc-off>Disconnect</button></b></div>` : '');
 const payName = () => (payer() === 'tacit' ? 'Key address' : 'Wallet');
@@ -195,6 +245,62 @@ function wbClick(e) {
   $('#sheet-wallet').close();
   dashGo(b);
 }
+// A secret on press, for the key and the keys made from it. Copy puts it on the clipboard; Show puts it on screen, so it need not pass through the
+// clipboard (other apps and clipboard managers can read that). A wallet or passkey sign-in takes a second press within six seconds, so it is never one
+// stray click. A shown secret hides on a second tap, when the sheet closes and after a minute, and is kept nowhere but its box. `value` may be a string
+// or a promise of one; a string keeps the clipboard write inside the press itself, which some browsers insist on.
+function secretControls({ copyBtn, showBtn, box, value, direct, label = 'Key', extra = async () => '' }) {
+  if (!copyBtn || !showBtn || !box) return () => {};
+  const copyName = copyBtn.textContent, showName = showBtn.textContent, hideName = showName.replace(/^Show/, 'Hide');
+  let shownFor = 0;
+  const twice = (btn, name, again) => { let t = 0; return (go) => {
+    if (direct || t) { clearTimeout(t); t = 0; btn.textContent = name; return go(); }
+    btn.textContent = again;
+    t = setTimeout(() => { t = 0; btn.textContent = name; }, 6000);
+  }; };
+  const hide = () => {
+    clearTimeout(shownFor); shownFor = 0;
+    box.hidden = true; box.textContent = '';
+    showBtn.textContent = showName; showBtn.setAttribute('aria-expanded', 'false');
+  };
+  // A copied secret is taken off the clipboard after a minute: where the page may read the clipboard, only while it still holds the secret; elsewhere only
+  // while this page has the focus and nothing else was copied in it since (a copy made in another app is not overwritten from a page that is not in front).
+  let wipe = 0;
+  const wipeLater = (text) => {
+    clearTimeout(wipe);
+    let copiedSince = false;
+    const mark = () => { copiedSince = true; };
+    document.addEventListener('copy', mark, { once: true }); document.addEventListener('cut', mark, { once: true });
+    wipe = setTimeout(async () => {
+      document.removeEventListener('copy', mark); document.removeEventListener('cut', mark);
+      try {
+        const p = await navigator.permissions?.query?.({ name: 'clipboard-read' }).catch(() => null);
+        if (p && p.state === 'granted') { if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText(''); return; }
+        if (!copiedSince && document.hasFocus()) await navigator.clipboard.writeText('');
+      } catch { /* the clipboard is the browser's to refuse */ }
+    }, 60000);
+  };
+  const copyNow = () => {
+    const done = (text) => navigator.clipboard.writeText(text).then(async () => { wipeLater(text); const more = await extra(); toast(`${label} copied. Keep it somewhere private: it is cleared from the clipboard in a minute.${more ? ' ' + more : ''}`); }, () => toast('Could not copy the key: the browser refused clipboard access.', true));
+    const fail = () => toast(`Could not make the ${label.toLowerCase()}.`, true);
+    let v;
+    try { v = value(); } catch { return fail(); }
+    return typeof v === 'string' ? done(v) : v.then(done, fail);
+  };
+  const showNow = async () => {
+    let text, more;
+    try { [text, more] = await Promise.all([value(), extra()]); } catch { return toast(`Could not make the ${label.toLowerCase()}.`, true); }
+    if (!showBtn.isConnected) return;
+    mount(box, html`<code>${text}</code><p class="note">Select it to copy by hand, or write it down. It hides again in a minute.${more ? ' ' + more : ''}</p>`);
+    box.hidden = false; showBtn.textContent = hideName; showBtn.setAttribute('aria-expanded', 'true');
+    clearTimeout(shownFor); shownFor = setTimeout(hide, 60000);
+  };
+  const pressCopy = twice(copyBtn, copyName, 'Press again to copy the key'), pressShow = twice(showBtn, showName, 'Press again to show the key');
+  copyBtn.addEventListener('click', () => pressCopy(copyNow));
+  showBtn.addEventListener('click', () => (box.hidden ? pressShow(showNow) : hide()));
+  $('#sheet-wallet').addEventListener('close', hide, { once: true });
+  return hide;
+}
 const walletKeys = (open = false) => html`<details class="w-acc"${open ? ' open' : ''}><summary>Addresses and public key</summary>
   ${keyRow('Bitcoin address', plainAddr(), 'Bitcoin address', 'Holds your TAC on Bitcoin, and pays Bitcoin fees in sats. Send sats to it from any wallet or exchange.', { qr: true })}
   ${keyRow('Ethereum address', S.acct.address, 'Ethereum address', 'This key’s own. It pays Ethereum gas only if you choose it below: ETH sent here can pay instead of a wallet. A bridge from Bitcoin needs none.')}
@@ -204,12 +310,18 @@ render.wallet = () => {
   if (!S.key) {
     const known = knownWallet(), other = otherWallet();
     mount(el, html`${known || other ? '' : html`<p class="lede-s">Your Tacit wallet holds your private balances. Signing in is free and sends nothing, and the same wallet or passkey opens it every time.</p>`}${signIn('ws')}
+      <p class="note">Looking for your key? Sign in first: Back up your key is the first thing under your address, with a Copy key button.</p>
       ${S.wallet && S.provider ? html`<div class="wl-foot"><div class="lbl"><span>Connected</span></div>${ethLine(openerOn(known) || openerOn(other))}</div>` : ''}`);
     return wireSignIn(el, 'ws', () => $('#sheet-wallet').close());
   }
   const k = S.key, kept = k.mode === 'ext' || k.mode === 'local', a = S.acct, pays = payer(), btcAddr = ctx.T?.extWallet?.state?.address || (k.mode === 'btc' || k.mode === 'ext' ? k.address : null);
   const btcOther = btcAddr && btcAddr !== k.address;
   const eth = html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>`;
+  // (a wallet or passkey makes the key again at every sign-in, so its own backup brings it back; the copy is for keeping the key apart from it)
+  const via = k.mode === 'passkey' ? 'passkey' : 'wallet';
+  const keyHow = kept ? 'Copy it and keep the copy somewhere private, like a password manager. It lives in this browser only, so clearing the browser’s data or switching device loses it. To use it again, sign in and choose Paste a key.'
+    : k.mode === 'key' ? 'You pasted this key in, so your own copy is the backup. This tab holds it until 30 minutes without use, through a reload or a reopened tab.'
+    : `Your ${via} makes this key each time you sign in, so ${via === 'passkey' ? 'a synced passkey (iCloud Keychain, Google Password Manager) or its security key' : 'the wallet’s recovery phrase'} already brings it back. To sign in on a device that does not have your ${via}, copy the key itself and keep it somewhere private: it opens these funds without the ${via}. There, choose Sign in, then Paste a key.`;
   mount(el, html`
     <div id="wbal-box">${walletBalances()}</div>
     <div class="who keyrow" id="w-tacit">
@@ -218,6 +330,20 @@ render.wallet = () => {
       <div class="u">Paid privately on ${chainMarks(['btc', 1])}</div>
       ${k.tacit ? html`<div class="u">ID <b class="num">${addressId(k.tacit)}</b> · a payer sees it too</div>` : ''}
       <div class="u by">Opened with ${viaText(k)} · <button class="link" type="button" id="w-lock">Lock</button></div></div>
+    ${elseWallets()}
+    <div class="lbl sep" id="w-key"><span>Back up your key</span></div>
+    <p class="note">${keyHow} Anyone who has the key holds these funds and the address that goes with it. Never send it to anyone, including Tacit support.</p>
+    ${k.mode === 'key' ? '' : html`<div class="row2"><button class="btn ghost" type="button" id="w-backup">Copy key</button><button class="btn ghost" type="button" id="w-reveal" aria-expanded="false" aria-controls="w-secret">Show key</button></div>
+    <div class="keyshow" id="w-secret" role="region" aria-label="Your key" hidden></div>`}
+    <details class="w-acc" id="w-other"><summary>Use this wallet’s Bitcoin and Ethereum elsewhere</summary>
+      <p class="note">The Bitcoin and Ethereum addresses below are ordinary ones, so another wallet can hold what they hold with the keys here. Your private balances stay in Tacit and move only with your Tacit key above. Never send these keys to anyone, including Tacit support.</p>
+      <div class="keyrow" id="w-xeth"><div class="kv"><span>Ethereum key</span><span class="keyacts"><button class="link" type="button" data-sec="copy">Copy</button><button class="link" type="button" data-sec="show" aria-expanded="false">Show</button></span></div>
+        <p class="note">Import it into MetaMask, Rabby or any Ethereum wallet as a private key. It is made from your Tacit key, so your Tacit key itself opens a different Ethereum address.</p>
+        <div class="keyshow" role="region" aria-label="Your Ethereum key" hidden></div></div>
+      <div class="keyrow" id="w-xbtc"><div class="kv"><span>Bitcoin key (WIF)</span><span class="keyacts"><button class="link" type="button" data-sec="copy">Copy</button><button class="link" type="button" data-sec="show" aria-expanded="false">Show</button></span></div>
+        <p class="note">In Sparrow, Electrum or another Bitcoin wallet, import it as a native segwit (bech32, bc1q) key. It opens your Bitcoin address. A wallet that does not know Tacit can spend an output that holds TAC as plain sats, so send any TAC out with Tacit first.</p>
+        <div class="keyshow" role="region" aria-label="Your Bitcoin key" hidden></div></div>
+    </details>
     <div id="w-keys">${walletKeys()}</div>
     <div class="lbl sep" id="pay-h"><span>Public ETH comes from</span></div>
     <div class="opts" role="radiogroup" aria-labelledby="pay-h">
@@ -226,20 +352,39 @@ render.wallet = () => {
     </div>
     <p class="note" id="ac-l2" hidden></p>
     <div class="kv pf"><span>Proofs</span><b>${devOn() ? 'This computer' : spOn() ? 'Your own prover credit' : 'Tacit’s relay'}</b><button class="link" type="button" data-prove-open>${ownOn() ? 'manage' : 'prove them yourself'}</button></div>
+    <div class="kv"><span>Ethereum node</span><b>${OWNNODE.ownNodeOn() ? 'Yours, then public ones' : 'Public nodes'}</b><button class="link" type="button" id="w-own" title="A node or light client on this computer, at 127.0.0.1:8545">${OWNNODE.ownNodeOn() ? 'stop using it' : 'use my own node'}</button></div>
+    <p class="note" id="w-own-say" role="status" hidden></p>
+    <div class="kv"><span>Payments sent to you</span><b>${claimingOff() ? 'Claimed when you press' : 'Claimed for you'}</b><button class="link" type="button" id="w-autoclaim" title="A payment sent to this key’s Tacit address has to be claimed. On, the page claims it when the key opens, the relay’s fee taken from it; off, the Claim button waits for your press.">${claimingOff() ? 'claim for me' : 'stop claiming for me'}</button></div>
     ${segSub('wal', WAL.mode, [['add', 'Add ETH'], ['out', 'Send out']])}
     <div id="ac-form"></div>
     <div class="status" role="status" id="ac-status"></div>
     ${btcOther || (S.wallet && S.provider) ? html`<div class="lbl sep"><span>Connected</span></div>` : ''}
     ${btcOther ? html`<div class="kv"><span>${chainTag('btc')}</span><b>${viewAddr(btcAddr, 8)}</b></div>` : ''}
-    ${ethLine()}
-    <div class="lbl sep"><span>Your key</span>${kept ? html`<button type="button" id="w-backup">Copy key to back up</button>` : ''}</div>
-    <p class="note">${kept ? 'Kept in this browser only: clearing its data loses it.' : k.mode === 'key' ? 'Pasted and not saved: closing the tab forgets it.' : 'Your wallet or passkey opens it again: keep that safe.'} Anyone who has the key holds these funds and the address that goes with it.</p>`);
+    ${ethLine()}`);
   $('#w-copy').onclick = () => k.tacit && copy(k.tacit, 'Tacit address copied');
+  $('#w-autoclaim').onclick = () => { setAutoClaim(!claimingOff()); keep($('#sheet-wallet'), render.wallet); };
+  const ownBtn = $('#w-own'), ownSay = $('#w-own-say');
+  const sayOwn = (t, err = false) => { ownSay.textContent = t; ownSay.classList.toggle('err', err); ownSay.hidden = !t; };
+  ownBtn.onclick = () => busy(ownBtn, async () => {
+    if (OWNNODE.ownNodeOn()) { OWNNODE.disableOwnNode(); return keep($('#sheet-wallet'), render.wallet); }
+    const r = await OWNNODE.enableOwnNode();
+    if (r.ok) keep($('#sheet-wallet'), render.wallet); else sayOwn(OWNNODE.ownNodeSay(r), true);
+  });
+  if (OWNNODE.ownNodeOn()) OWNNODE.checkOwnNode().then((r) => { if (ownSay.isConnected) sayOwn(OWNNODE.ownNodeSay(r) + (r.ok && !OWNNODE.ownNodeUsed() ? ' Public nodes are used until the next check.' : r.ok ? '' : ' Public nodes are used meanwhile.'), !r.ok); });
   if (!plainAddr()) loadPlain().then(() => { const w = $('#w-keys'); if (w?.isConnected && S.key?.pubHex === k.pubHex) mount(w, walletKeys(!!w.querySelector('details')?.open)); }).catch(() => {});
   loadBtc().then(paintWalletBal, paintWalletBal);
   $('#wbal-box').onclick = wbClick;
-  $('#w-backup')?.addEventListener('click', () => navigator.clipboard.writeText(k.priv).then(() => toast('Key copied. Keep it somewhere private.'), () => toast('Could not copy the key: the browser refused clipboard access.', true)));
-  $('#w-lock').onclick = () => { if (midAction()) return; evm.deselectProvider(); S.key = null; syncAccount(); resetPrivate(); paintWallet(); refreshAll(); rerender('wallet'); };
+  // (with a PQ ID the key alone does not open the TAC on the Tacit chain: its passkey does too, and the copy says so)
+  const pqKept = async () => { try { return !!(await import('/tacit-chain-root.js')).keptRoot(k.priv); } catch { return false; } };
+  const PQ_SAID = 'Your TAC on the Tacit chain also needs your PQ ID passkey.';
+  secretControls({ copyBtn: $('#w-backup'), showBtn: $('#w-reveal'), box: $('#w-secret'), value: () => k.priv, direct: kept, label: 'Key', extra: async () => ((await pqKept()) ? PQ_SAID : '') });
+  // (the keys made from it are the wallet's own, so a pasted key gets them too, and its own copy is no backup of them: it takes a single press)
+  const xdirect = kept || k.mode === 'key', xbox = (id) => ({ copyBtn: $(`${id} [data-sec="copy"]`), showBtn: $(`${id} [data-sec="show"]`), box: $(`${id} .keyshow`), direct: xdirect });
+  secretControls({ ...xbox('#w-xeth'), value: () => a.priv, label: 'Ethereum key' });
+  let KX = null;                       // (loaded as the sheet opens, so the press itself has the WIF in hand)
+  import('/key-export.js').then((m) => { KX = m; }, () => {});
+  secretControls({ ...xbox('#w-xbtc'), value: () => (KX ? KX.wifFromPriv(k.priv) : import('/key-export.js').then((m) => m.wifFromPriv(k.priv))), label: 'Bitcoin key' });
+  $('#w-lock').onclick = () => lockWallet();      // (the page's, which the account menu's Sign out also calls)
   const bal = (id, who) => { const e = $('#' + id); if (who && e) rpc('eth_getBalance', [who, 'latest']).then((b) => `${fmt(BigInt(b), 18, 4)} ETH`, () => '—').then((t) => { e.textContent = t; }); };
   bal('ac-abal', a.address); bal('ac-wbal', S.wallet);
   const l2 = $('#ac-l2');
@@ -255,11 +400,11 @@ render.wallet = () => {
   wireSub(el, 'wal', (m) => { WAL.mode = m; keep($('#sheet-wallet'), render.wallet); });
   const f = $('#ac-form'), status = $('#ac-status');
   const amountField = (extra = '') => html`<div class="lbl"><span>Amount</span>${extra}</div>
-    <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="ETH"><span class="u">${eth}ETH</span></div>`;
+    <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH"><span class="u">${eth}ETH</span></div>`;
   if (WAL.mode === 'add') {
     mount(f, html`
       <div class="kv"><span>Address</span><b class="mono">${viewAddr(a.address, 10)}</b><button class="link" type="button" data-copy="${a.address}">copy</button></div>
-      <p class="note">Send ETH to it from any wallet or exchange. On Ethereum it pays for everything here; on <span class="nw">${chainMarks([8453, 4663])},</span> for the private pool there.${S.wallet ? ' Or add some from your wallet here; that links the two on chain.' : html` Or <button class="link" type="button" id="ac-connect">connect a wallet</button> to add from it.`}</p>
+      <p class="note">Send ETH to it from any wallet or exchange. On Ethereum it pays for everything here.${S.wallet ? ' Or add some from your wallet here; that links the two on chain.' : html` Or <button class="link" type="button" id="ac-connect">connect a wallet</button> to add from it.`}</p>
       ${S.wallet ? html`${amountField()}<button class="btn" type="button" id="ac-go">Add from wallet</button>` : ''}`);
     const cn = $('#ac-connect');
     if (cn) cn.onclick = () => busy(cn, async () => { try { await connect(); setPayer('tacit'); } catch (e) { sayErr(status, e); } });
@@ -269,9 +414,9 @@ render.wallet = () => {
       ${segSub('wala', WAL.asset, [['eth', 'ETH'], ['tac', 'TAC']])}
       ${tac ? '' : segSub('walc', String(chain), DEVICE_CHAINS.map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]))}
       <div class="lbl"><span>To</span>${S.wallet ? html`<button type="button" id="ac-me">My wallet</button>` : ''}</div>
-      <div class="amt text"><input id="ac-to" placeholder="0x…" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
+      <div class="amt text"><input id="ac-to" placeholder="0x…" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
       ${tac ? html`<div class="lbl"><span>Amount</span><button type="button" id="ac-max">Max</button></div>
-        <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="TAC"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>`
+        <div class="amt"><input id="ac-mv" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="TAC"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>`
         : amountField(html`<button type="button" id="ac-max">Max</button>`)}
       <button class="btn" type="button" id="ac-go">Send from key address</button>`);
     wireSub(f, 'wala', (v) => { WAL.asset = v; WAL.all = false; keep($('#sheet-wallet'), render.wallet); });
@@ -362,7 +507,7 @@ function renderProve() {
       <li class="${credit == null || short_ ? 'step now' : 'step done'}"><span class="n">2</span><div><h3>Add PROVE</h3>
         ${segSub('sps', src, [['prove', 'PROVE from wallet'], ['eth', 'ETH from wallet'], ...(SP.held > 0n ? [['acct', 'PROVE in key address']] : [])])}
         <div class="lbl"><span>${src === 'eth' ? 'ETH to pay' : 'PROVE to add'}</span><button type="button" id="sp-max"><span id="sp-hold"></span></button></div>
-        <div class="amt"><input id="sp-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${unit} to ${src === 'eth' ? 'pay' : 'add'}"><span class="u">${unit}</span></div>
+        <div class="amt"><input id="sp-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${unit} to ${src === 'eth' ? 'pay' : 'add'}"><span class="u">${unit}</span></div>
         ${src === 'eth' ? sizeRow() : ''}
         <div class="rcpt" id="sp-rcpt" hidden></div>
         <button class="btn" type="button" id="sp-go" ${src !== 'acct' && !S.wallet ? '' : 'disabled'}>${src !== 'acct' && !S.wallet ? 'Connect wallet' : 'Add PROVE'}</button>
@@ -572,8 +717,24 @@ render.eth = () => {
   $('#eth-dev').hidden = TAB.eth !== 'dev';
   if (TAB.eth === 'v1') renderV1($('#eth-v1')); else renderDevice($('#eth-dev'));
 };
-async function settleLocks(run, kind, status) {
-  const t = await getUx(), priv = walletPriv(), tried = new Set(), mine = lockList(kind), sid = status.id;
+// A claimed note can be a moment behind in the read (the index follows the chain), and a scan, once made, is kept: nothing asks again for a long while. So after a claim the pool's
+// leaf count is looked at again 10 s, 30 s and 90 s later, and the key is read again while the pool has more leaves than the scan covered; each new read repaints the sheets that show it.
+const CLAIM_REREAD = [10e3, 30e3, 90e3], BALANCE_SHEETS = ['eth', 'tac', 'usdt', 'borrow', 'wallet'];
+let claimRead = 0;
+async function readAfterClaim(pub) {
+  const me = ++claimRead;                                                          // one loop at a time: a later claim restarts it
+  for (const wait of CLAIM_REREAD) {
+    await sleep(wait);
+    if (me !== claimRead || !S.key || S.key.pubHex !== pub) return;
+    const before = P.scan;
+    try { await scanIfNew(); } catch { continue; }
+    if (P.scan === before) return;                                                 // the scan covers every leaf the pool has: nothing was missing
+    for (const n of BALANCE_SHEETS) rerender(n);
+  }
+}
+// `onDone(lock, fee)` is told of each payment as it goes through, before the scan that ends the run.
+async function settleLocks(run, kind, status, only = null, onDone = null) {
+  const t = await getUx(), priv = walletPriv(), tried = new Set(), mine = lockList(kind).filter((l) => !only || only.has(String(l.leaf).toLowerCase())), sid = status.id;
   if (!mine.length) return { ok: 0, offered: false };
   run.take(...mine.map(kLock));
   const verb = kind === 'claim' ? 'Claim' : 'Take back';
@@ -603,12 +764,15 @@ async function settleLocks(run, kind, status) {
           catch (e0) { if (!lpP && /fee below the current floor/i.test(e0?.message || '') && fee * 2n < BigInt(due.amount)) await call(fee * 2n, { waitOpts: run.wait(what, 15 * 60e3) }); else throw e0; }
         } });
       ok++;
+      try { onDone?.(due, self || lpP ? 0n : fee); } catch { /* telling is not worth stopping a claim */ }
     } catch (e) {
       if (e?.offered) { offered = true; break; }
       if (run.away) run.fail(status, e); else err ||= e;
     }
   }
+  const pub = S.key?.pubHex;
   await scanPrivate(true).catch(() => {});
+  if (ok && pub) readAfterClaim(pub).catch(() => {});
   if (offered) return { ok, offered };
   if (err && run.away) toast(html`${run.to.label}: one did not start: ${errText(err)}`, true, 9000);
   else if (err) throw ok ? new Error(`${ok} went through; another did not: ${errText(err)}`) : err;
@@ -630,6 +794,8 @@ function renderV1(el) {
     ${depositCallout('eth', 'v1-finish')}
     ${LK.pub === S.key.pubHex && lockList('claim').length ? html`<div class="callout"><span>${lockLine(lockList('claim'), 'claim')}</span><button class="btn ghost" type="button" id="v1-claim">Claim</button></div>` : ''}
     ${LK.pub === S.key.pubHex && lockList('refund').length ? html`<div class="callout"><span>${lockLine(lockList('refund'), 'refund')}</span><button class="btn ghost" type="button" id="v1-back">Take back</button></div>` : ''}
+    ${LK.pub === S.key.pubHex && lockList('small').length ? html`<div class="callout"><span>${lockLine(lockList('small'), 'small')}</span></div>` : ''}
+    ${LK.pub === S.key.pubHex && lockList('smallback').length ? html`<div class="callout"><span>${lockLine(lockList('smallback'), 'smallback')}</span></div>` : ''}
     ${LK.failed?.pub === S.key.pubHex && LK.pub !== S.key.pubHex && !LK.scanning ? html`<div class="callout"><span>Could not check for payments sent to you.</span><button class="btn ghost" type="button" id="v1-locks">Try again</button></div>` : ''}
     ${segSub('v1', V1.mode, [['wrap', 'Shield'], ['send', 'Send'], ['swap', 'Swap'], ['out', 'Withdraw'], ...(xoShown(S.key.pubHex) ? [['btc', xoJournal(S.key.pubHex, XA.teth).length || brJournal(S.key.pubHex, 'tETH').some((r) => !BR_DONE.includes(r.stage) && r.stage !== 'recovered') ? html`Bitcoin<i class="dot live" aria-hidden="true"></i><span class="sr">, under way</span>` : 'Bitcoin']] : [])])}
     <div id="v1-form"></div>
@@ -660,7 +826,7 @@ function v1Wrap(el, status) {
   mount(el, html`
     <div id="w-fund"></div>
     <div class="lbl"><span>Amount</span><button type="button" id="w-max">${payName()} <span id="w-bal"><span class="sk" style="--w:5ch"></span></span> ETH</button></div>
-    <div class="amt"><input id="w-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="ETH to wrap"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
+    <div class="amt"><input id="w-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to wrap"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
     <div class="rcpt" id="w-rcpt" aria-live="polite" hidden></div>
     <button class="btn" type="button" id="w-go" disabled>Shield ETH</button>
     <p class="note">${ownNow(['wrap']) ? html`One transaction from ${your()} once it is proved ${devOn() ? 'on this computer' : 'with your own credit'}, so nothing waits in the pool meanwhile and there is no relay tip.` : html`One transaction from ${your()}. A small fee in it pays Tacit’s relay to do the privacy work.`}</p>
@@ -718,9 +884,9 @@ function v1Send(el, status) {
   const held = spendable('eth');
   mount(el, html`
     <div class="lbl"><span>To</span></div>
-    <div class="amt text"><input id="s-to" placeholder="tacit1… or name.wei" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
+    <div class="amt text"><input id="s-to" placeholder="tacit1… or name.wei" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
     <div class="lbl"><span>Amount</span><button type="button" id="s-max"${maxAria(`Private ${fmt(spendable('eth'), 8, 6)} tETH, use all`)}>${heldLabel('eth', 8, 6, 'tETH')}</button></div>
-    <div class="amt"><input id="s-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="tETH to send"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
+    <div class="amt"><input id="s-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="tETH to send"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
     <div class="rcpt" id="s-rcpt" aria-live="polite" hidden></div>
     <button class="btn" type="button" id="s-go" disabled>Send privately</button>
     <p class="note">The recipient claims it in their Tacit wallet; the claim’s relay fee comes out of the payment. If nobody claims it within 90 days, you can take it back.</p>`);
@@ -775,13 +941,23 @@ async function swapFee(t, from, to) {
   const f = BigInt(await t.quoteOpFee(POOL_TK[from], 'route'));
   return swapStops(from, to).length > 1 ? twoDigits((f * 14n) / 10n) : f;
 }
+// The least a swap through the pools takes: 1%, and more where the pool is thin for this swap (swap/slip.js). `impact` is the plan's, in percent, the pool's fee not in it.
+const slipMod = () => import('/swap/slip.js?cb=b2233769');
+const poolLeast = async (plan) => { const { poolSlipBps, floorOf } = await slipMod(); return floorOf(plan.amountOut, poolSlipBps((plan.impact || 0) / 100)); };
+// The fee tiers that have a pool, per pair, kept 10 minutes so each edit quotes only those.
+const TIERS = new Map();
 async function swapPlan(t, from, to, units, fee, id = (k) => P.scan[k].id) {
   let cur = id(from), amt = units - fee, mid = Number(amt);
   const path = [];
   for (const k of swapStops(from, to)) {
-    const next = id(k);
-    const tiers = await Promise.all([30, 5, 100, 1].map((feeBps) => t.quoteRoute({ asset0: cur, amountIn: amt, path: [{ assetNext: next, feeBps }] }).then((r) => r && r.amountOut > 0n ? { feeBps, out: r.amountOut, hop: r.hops[0] } : null, () => null)));
-    const best = tiers.filter(Boolean).sort((x, y) => (x.out < y.out ? 1 : x.out > y.out ? -1 : 0))[0];
+    const next = id(k), key = `${cur}:${next}`, kept = TIERS.get(key);
+    const ask = (list) => Promise.all(list.map((feeBps) => t.quoteRoute({ asset0: cur, amountIn: amt, path: [{ assetNext: next, feeBps }] }).then((r) => r && r.amountOut > 0n ? { feeBps, out: r.amountOut, hop: r.hops[0] } : null, () => null)));
+    let tiers = kept && Date.now() - kept.at < 600e3 ? (await ask(kept.list)).filter(Boolean) : [];
+    if (!tiers.length) {
+      tiers = (await ask([30, 5, 100, 1])).filter(Boolean);
+      if (tiers.length) TIERS.set(key, { at: Date.now(), list: tiers.map((x) => x.feeBps) });
+    }
+    const best = tiers.sort((x, y) => (x.out < y.out ? 1 : x.out > y.out ? -1 : 0))[0];
     if (!best) return null;
     const lo = BigInt(cur) <= BigInt(next);
     mid = (mid * Number(lo ? best.hop.reserveBPre : best.hop.reserveAPre)) / Number(lo ? best.hop.reserveAPre : best.hop.reserveBPre) * (1 - best.feeBps / 1e4);
@@ -799,7 +975,7 @@ function v1Swap(el, status) {
     <div class="swp">
       <div class="lbl"><span>You pay</span><button type="button" id="sw-max">${heldLabel(from, 8, dp, unit)}</button></div>
       ${segSub('swf', from, SWAP_ASSETS.map(chip))}
-      <div class="amt"><input id="sw-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${unit} to swap"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-${icon}"/></svg>${unit}</span></div>
+      <div class="amt"><input id="sw-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${unit} to swap"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-${icon}"/></svg>${unit}</span></div>
       ${P.scan && !held && from === 'eth' && tethComing() ? (comingPoll('eth'), html`<div class="callout" data-coming><span>${COMING_TETH} The swap is ready once it lands.</span></div>`) : P.scan && !held ? html`<p class="note">No private ${unit} yet. ${from === 'eth' ? html`<button type="button" class="link" id="sw-first">Shield ETH first</button>` : html`<button type="button" class="link" id="sw-first">Pay with tETH</button>`}</p>` : ''}
       <button type="button" class="flip" id="sw-flip" aria-label="Pay with ${unitTo} instead"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v17m0 0-4-4m4 4 4-4M16 21V4m0 0-4 4m4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <div class="lbl"><span>You get</span><span>${heldLabel(to, 8, dpTo, unitTo)}</span></div>
@@ -840,7 +1016,7 @@ function v1Swap(el, status) {
       const plan = await swapPlan(t, from, to, units, fee);
       if (my !== seq || !amt.isConnected) return;
       if (!plan) throw new Error('There is no pool to swap these in yet.');
-      const minOut = (plan.amountOut * 99n) / 100n;
+      const minOut = await poolLeast(plan);
       q = { from, to, units, fee, split, ...plan, minOut, at: Date.now() };
       setOut(plan.amountOut);
       mount(rc, html`
@@ -876,12 +1052,14 @@ function v1Swap(el, status) {
       await proveOr({ run, types: ['route'], label, sheet: 'eth', status: () => $('#v1-status'),
         go: (y) => y.t.route({ walletPriv: y.priv, ...args, fee: 0n, selfSettle: y.selfSettle, waitOpts: y.waitOpts }),
         relayed: async () => {
-          try { await t.route({ walletPriv: priv, ...args, fee: x.fee, waitOpts: run.wait(null, 15 * 60e3) }); }
+          // a swap the pool moves under is priced again by itself (confidential-pool-ux.js route); this says so while it waits
+          const moved = { onAgain: () => run.say(status, 'The pool moved while this was being proved. Pricing your swap again on its new price…') };
+          try { await t.route({ walletPriv: priv, ...args, fee: x.fee, waitOpts: { ...run.wait(null, 15 * 60e3), ...moved } }); }
           catch (e0) {
             if (!/fee below the current floor/i.test(e0?.message || '')) throw e0;
             const fee2 = await swapFee(t, x.from, x.to), again = fee2 < x.units ? await swapPlan(t, x.from, x.to, x.units, fee2) : null;
             if (!again || again.amountOut < x.minOut) throw e0;
-            await t.route({ walletPriv: priv, ...args, path: again.path, fee: fee2, waitOpts: run.wait(null, 15 * 60e3) });
+            await t.route({ walletPriv: priv, ...args, path: again.path, fee: fee2, waitOpts: { ...run.wait(null, 15 * 60e3), ...moved } });
           }
         } });
       await scanPrivate(true).catch(() => {});
@@ -893,9 +1071,9 @@ function v1Out(el, status) {
   const held = spendable('eth');
   mount(el, html`
     <div class="lbl"><span>To</span><span><button type="button" id="o-dev">On this device</button> · <button type="button" id="o-me">${mine()}</button></span></div>
-    <div class="amt text"><input id="o-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
+    <div class="amt text"><input id="o-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
     <div class="lbl"><span>Amount</span><button type="button" id="o-max"${maxAria(`Private ${fmt(spendable('eth'), 8, 6)} tETH, use all`)}>${heldLabel('eth', 8, 6, 'tETH')}</button></div>
-    <div class="amt"><input id="o-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="tETH to withdraw"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
+    <div class="amt"><input id="o-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="tETH to withdraw"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>
     <div class="rcpt" id="o-rcpt" aria-live="polite" hidden></div>
     <button class="btn" type="button" id="o-go" disabled>Withdraw ETH</button>`);
   const to = $('#o-to'), amt = $('#o-amt'), go = $('#o-go'), rc = $('#o-rcpt');
@@ -1044,7 +1222,7 @@ render.usdt = () => {
   const bal = US.bal, from = your();
   mount(f, html`
     <div class="lbl"><span>Shield USDT</span><button type="button" id="us-max">USDT in ${from} ${bal != null ? fmt(bal, 6, 2) : '…'}</button></div>
-    <div class="amt"><input id="us-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="USDT to make private"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-usdt"/></svg>USDT</span></div>
+    <div class="amt"><input id="us-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="USDT to make private"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-usdt"/></svg>USDT</span></div>
     <div class="rcpt" id="us-rcpt" hidden></div>
     <button class="btn" type="button" id="us-go" disabled>Shield</button>
     <p class="note">From ${from}, through Permit2: you approve exactly this amount and sign once. ${ownNow(['wrap']) ? `It is proved ${devOn() ? 'on this computer' : 'with your own credit'} first, so nothing waits in the pool.` : 'Tacit’s relay does the privacy work after.'} Private USDT can then be sent, swapped, bridged to Bitcoin or withdrawn.</p>`);
@@ -1072,7 +1250,8 @@ render.usdt = () => {
 };
 async function devWalletOn(chainId) {
   const m = await getDeviceMods(), c = DEVICE_CHAINS.find((x) => x.chainId === chainId);
-  return m.makeEvmPoolWallet({ zk: m.zk, keys: m.evmPoolKeys(m.zk, walletPriv()), keeper: c.keeper, prove: null,
+  const keys = await (await import('/pq-keys.js')).withPqKeys(m.evmPoolKeys(m.zk, walletPriv()), walletPriv());      // the key's post-quantum root, as every page puts it on
+  return m.makeEvmPoolWallet({ zk: m.zk, keys, keeper: c.keeper, prove: null,
     chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
 }
 async function holdingProveNow() {
@@ -1175,7 +1354,7 @@ function privacyView(c, amount, to, self) {
 }
 function renderDevice(el) {
   if (DEV.tok) return renderTokenPool(el);
-  if (!needKey(el, html`Keep ETH private on ${chainMarks([1, 8453, 4663])}, proved in your browser.`)) return;
+  if (!needKey(el, html`Keep ETH private on ${chainMarks([1])}, proved in your browser.`)) return;
   const c = DEV.chain, W = DEV.W && DEV.key === S.key.pubHex + c.chainId ? DEV.W : null;
   const last = DEV.bal == null ? devBal(c.chainId, S.key.pubHex) : null;
   mount(el, html`
@@ -1202,7 +1381,7 @@ function renderDevice(el) {
   const warm = () => prover(provingNote).then(() => { if (!running('eth') && /^Getting the proving key/.test(status.textContent)) say(status, ''); }).catch(() => {});
   const amountField = (id, label, extra = '') => html`
     <div class="lbl"><span>${label}</span>${extra}</div>
-    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${label}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>`;
+    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${label}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>`;
   const walletRoute = () => DEV.self && !(DEV.mode === 'out' && c.chainId === 1 && DEV.dest !== 'addr' && DEV.dest !== 'v1');
   const destGas = () => (DEV.mode === 'out' && c.chainId === 1 && DEV.dest !== 'addr' ? (DEV.dest === 'v1' ? 700_000 : DEV.dest === '8453' ? 1_300_000 : 700_000) : null);
   const quoteNow = () => (walletRoute() ? null : destGas() ? DEV.gq[destGas()] : DEV.quote);
@@ -1218,7 +1397,7 @@ function renderDevice(el) {
     }
     return true;
   };
-  const capOf = (fee) => (fee ? (fee * 5n) / 4n : null);
+  const capOf = (fee) => (fee == null ? null : (fee * 5n) / 4n);
   const upEth = (v) => fmt(((v + 10n ** 12n - 1n) / 10n ** 12n) * 10n ** 12n, 18, 6);
   const feeMoved = async (e) => {
     const g = destGas(), q = (await DEV.W?.quote(g || undefined).catch(() => null)) || { ...quoteNow(), fee: String(e.feeMoved) };
@@ -1251,7 +1430,7 @@ function renderDevice(el) {
   if (DEV.mode === 'deposit') {
     mount(f, html`<div id="d-fund"></div>${amountField('d-amt', 'Amount', html`<button type="button" id="d-max">${payName()} <span id="d-wb"><span class="sk" style="--w:5ch"></span></span> ETH</button>`)}
       <div class="lbl"><span>To</span><span>yourself, unless you name someone</span></div>
-      <div class="amt text"><input id="d-dto" placeholder="Yourself · or bp1…, tacit1… or name.wei" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Deposit to"></div>
+      <div class="amt text"><input id="d-dto" placeholder="Yourself · or bp1…, tacit1… or name.wei" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Deposit to"></div>
       <div class="rcpt" id="d-rcpt" hidden></div>
       <button class="btn" type="button" id="d-go" disabled>Deposit privately</button>
       <p class="note">Proved on this device, then sent from ${your()}: you pay the network fee and no relay fee. The deposit shows on chain; whose private balance it lands in does not.</p>
@@ -1294,14 +1473,14 @@ function renderDevice(el) {
         const amount = parseUnits(amt.value);
         if (!amount) throw new Error('Enter an amount.');
         const raw = toEl.value.trim();
-        let to = null;
+        let to = null, toR = null;
         if (raw) {
           const r = /^bp1/i.test(raw) ? { bp: raw } : await devResolve(raw);
           if (r.error) throw new Error(r.error);
           if (r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and deposit again.');
-          to = r.bp;
+          to = r.bp; toR = r;
         }
-        const h = await devDepositSend({ c, amount, to, step });
+        const h = await devDepositSend({ c, amount, to, toR, step });
         rewardPop(go, { pts: hxPts('dev', Number(amount) / 1e18)?.pts });
         await waitTx(h, { timeoutMs: 20e3, chainId: c.chainId });
         clearField(amt); rc.hidden = true;
@@ -1323,7 +1502,7 @@ function renderDevice(el) {
     const dest = c.chainId === 1 ? DEV.dest : 'addr', l2 = DEVICE_CHAINS.find((x) => String(x.chainId) === dest);
     mount(f, html`${c.chainId === 1 ? segSub('dest', dest, [['addr', 'Address'], ['v1', 'Tacit pool'], ...DEVICE_CHAINS.filter((x) => x.chainId !== 1).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)])]) : ''}
       ${dest === 'addr' ? html`<div class="lbl"><span>To</span><button type="button" id="d-me">${mine()}</button></div>
-        <div class="amt text"><input id="d-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>` : ''}
+        <div class="amt text"><input id="d-to" placeholder="0x… (a fresh address keeps it unlinked)" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>` : ''}
       ${amountField('d-amt', 'Amount', maxPriv)}
       <div class="rcpt" id="d-rcpt" hidden></div>
       <button class="btn" type="button" id="d-go" disabled>${dest === 'addr' ? 'Withdraw' : dest === 'v1' ? 'Move to the Tacit pool' : `Move to ${chainFull(l2.chainId)}`}</button>
@@ -1385,7 +1564,7 @@ function renderDevice(el) {
         }
         if (dest !== 'v1') await waitTx(h, { timeoutMs: 20e3, chainId: dest === 'addr' ? c.chainId : 1 });
         clearField(amt); rc.hidden = true;
-        afterAction(html`<span class="ok">${done}</span> ${explorer(h)}`);
+        afterAction(html`<span class="ok">${done}</span> ${h ? explorer(h) : ''}`);
       } catch (e) {
         if (e?.pending) { clearField(amt); rc.hidden = true; txFail(run, status, e); }
         else if (e?.said || waitRanOut(e)) { clearField(amt); rc.hidden = true; afterAction(html`<span class="err">${errText(e)}</span>`); }
@@ -1407,7 +1586,7 @@ function renderDevice(el) {
         <p class="note">For private sends within this pool, from another Tacit user’s device. Nothing on chain links a payment to it.</p></div>
       <div class="blk"><div class="kv"><span>Deposit address</span><b class="mono">${viewAddr(W.receiveBox, 8)}</b><button class="link" type="button" data-copy="${W.receiveBox}">copy</button></div>
         <p class="note">Send ETH here from any wallet or exchange, choosing ${chainTag(c.chainId)} as the network. It moves into your private balance within minutes, less at most 0.25%.${min ? html` The relay takes it in from ${fmt(min, 18, 4)} ETH, a floor that moves with network fees${c.chainId === 1 ? '; for less, pick Base' : ''}. Less waits there for more, or you sweep it in yourself.` : ''}</p>
-        <p class="note">Send only ETH, and only on ${chainMarks([1, 8453, 4663])}: anything else can’t be collected.</p>
+        <p class="note">Send only ETH, and only on ${chainMarks([1])}: anything else can’t be collected.</p>
         <p class="note">No ETH yet? Buy it with a card or bank transfer at ${RAMPS.map(([n, u], i) => html`${i ? (i < RAMPS.length - 1 ? ', ' : ' or ') : ''}<a href="${u}" target="_blank" rel="noopener noreferrer">${n}</a>`)} and give them this address. They may ask for ID.</p></div>
       <div id="d-wait"></div>
       <p class="note">To ask for an amount, <a href="/pay/eth/#receive&chain=${c.chainId}">get paid by link or QR</a> in tacit pay: each link has a deposit address of its own.</p>` : html`<p class="note">Reading your addresses…</p>`);
@@ -1428,7 +1607,7 @@ function renderDevice(el) {
     }).catch(() => {});
   }
 }
-const devPools = () => [...DEVICE_CHAINS.map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]), ...TOKEN_POOLS.map((p) => [p.slug, p.name])];
+const devPools = () => [...DEVICE_CHAINS.filter((x) => x.chainId === 1 || x.chainId === DEV.chain.chainId || (S.key && (devBal(x.chainId, S.key.pubHex) ?? 0n) > 0n)).map((x) => [String(x.chainId), chainTab(x.chainId, x.name)]), ...TOKEN_POOLS.map((p) => [p.slug, p.name])];
 function pickPool(id) {
   const p = TOKEN_POOLS.find((x) => x.slug === id), was = DEV.tok;
   if (p) DEV.tok = p; else setDeviceChain(DEVICE_CHAINS.find((x) => String(x.chainId) === id));
@@ -1466,7 +1645,7 @@ function renderTokenPool(el) {
   const warm = () => prover(provingNote).then(() => { if (!running('eth') && /^Getting the proving key/.test(status.textContent)) say(status, ''); }).catch(() => {});
   const amountField = (id, label, extra = '') => html`
     <div class="lbl"><span>${label}</span>${extra}</div>
-    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${label}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#${t.icon}"/></svg>${t.sym}</span></div>`;
+    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${label}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#${t.icon}"/></svg>${t.sym}</span></div>`;
   const viaRelay = () => !!t.keeper && !TK.self;
   const quoteNow = () => (viaRelay() ? TK.quote : null);
   const relayFee = () => BigInt(quoteNow()?.fee || 0);
@@ -1480,7 +1659,7 @@ function renderTokenPool(el) {
     }
     return !TK.quote;
   };
-  const capOf = (fee) => (fee ? (fee * 5n) / 4n : null);
+  const capOf = (fee) => (fee == null ? null : (fee * 5n) / 4n);
   const selfNote = (out) => (viaRelay()
     ? html`<p class="note">Sent by the relay: ${out ? 'the withdrawal shows its amount and the address it goes to, not who sent it' : 'nothing of yours shows'}. Its fee is paid in ${t.sym} out of your private balance.</p>`
     : html`<p class="note">From ${your()}: no relay fee, the network fee instead. ${out ? `The withdrawal shows its amount, the address it goes to and ${your()} as the sender; which deposit it spends is not shown.` : `${your()} shows as the sender; how much and to whom stay hidden.`}${t.keeper ? html` <button class="link" type="button" id="d-relay">Use the relay</button>` : ''}</p>`);
@@ -1519,7 +1698,7 @@ function renderTokenPool(el) {
   if (DEV.mode === 'deposit') {
     mount(f, html`<div id="d-fund"></div>${amountField('d-amt', 'Amount', html`<button type="button" id="d-max">${payName()} <span id="d-wb"><span class="sk" style="--w:5ch"></span></span> ${t.sym}</button>`)}
       <div class="lbl"><span>To</span><span>yourself, unless you name someone</span></div>
-      <div class="amt text"><input id="d-dto" placeholder="Yourself · or tacit1…, name.wei or bp1…" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Deposit to"></div>
+      <div class="amt text"><input id="d-dto" placeholder="Yourself · or tacit1…, name.wei or bp1…" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Deposit to"></div>
       <div class="rcpt" id="d-rcpt" hidden></div>
       <button class="btn" type="button" id="d-go" disabled>Deposit privately</button>
       <p class="note">Proved on this device and sent from ${your()}, which pays the network fee. A signature approves the ${t.sym} where it can, so no separate approval is sent. The deposit shows on chain; whose private balance it lands in does not.</p>`);
@@ -1564,14 +1743,14 @@ function renderTokenPool(el) {
         const amount = parseUnits(amt.value, D);
         if (!amount) throw new Error('Enter an amount.');
         const raw = toEl.value.trim();
-        let to = null;
+        let to = null, toR = null;
         if (raw) {
           const r = await lookUp(raw);
           if (r.error) throw new Error(r.error);
           if (!r.self && r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and deposit again.');
-          to = r.self ? null : r.bp;
+          to = r.self ? null : r.bp; toR = r.self ? null : r;
         }
-        const h = await tokDepositSend({ t, amount, to, rplan, step, status });
+        const h = await tokDepositSend({ t, amount, to, toR, rplan, step, status });
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); rc.hidden = true;
         afterAction(html`<span class="ok">${to ? 'Deposited into their private balance.' : 'Deposited.'}</span> ${explorer(h)}`);
@@ -1579,7 +1758,7 @@ function renderTokenPool(el) {
     });
   } else if (DEV.mode === 'send') {
     mount(f, html`<div class="lbl"><span>To</span></div>
-      <div class="amt text"><input id="d-to" placeholder="tacit1…, name.wei or bp1…" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
+      <div class="amt text"><input id="d-to" placeholder="tacit1…, name.wei or bp1…" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
       ${amountField('d-amt', 'Amount', maxPriv)}
       <div class="rcpt" id="d-rcpt" hidden></div>
       <button class="btn" type="button" id="d-go" disabled>Send privately</button>
@@ -1611,7 +1790,7 @@ function renderTokenPool(el) {
         if (r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and send again.');
         const W2 = await tokenWallet(t);
         await payingAccount(); W2.connect(payFromTok(`Send ${fmt(amount, D, 6)} ${t.sym} privately from this device`));
-        const relay = viaRelay(), h = await W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step });
+        const relay = viaRelay(), h = await sealedTo(r, (pq, plain) => W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step, pq, plain }));
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); clearField(toEl); rc.hidden = true;
         afterAction(html`<span class="ok">Sent.</span> ${explorer(h)}`);
@@ -1619,7 +1798,7 @@ function renderTokenPool(el) {
     });
   } else if (DEV.mode === 'out') {
     mount(f, html`<div class="lbl"><span>To</span><button type="button" id="d-me">${mine()}</button></div>
-      <div class="amt text"><input id="d-to" placeholder="0x…" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
+      <div class="amt text"><input id="d-to" placeholder="0x…" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient address"></div>
       ${amountField('d-amt', 'Amount', maxPriv)}
       <div class="rcpt" id="d-rcpt" hidden></div>
       <button class="btn" type="button" id="d-go" disabled>Withdraw</button>
@@ -1687,17 +1866,17 @@ async function lookForShielded(status) {
 render.btc = () => {
   const el = $('#btc-body');
   if (!needKey(el, 'Your key’s own Bitcoin wallet: hold BTC and TAC, send them to anyone, and get paid privately at your tacit1 address.', 'btc')) return;
-  const b = BTC.pub === S.key.pubHex ? BTC : null, last = b || BTC.err ? null : lastSeen('btc');
+  const b = BTC.pub === S.key.pubHex ? BTC : null, last = b ? null : lastSeen('btc');
   if (!b && !BTC.loading && !BTC.err) loadBtc().then(() => rerender('btc')).catch(() => {});
   mount(el, html`
     <div class="bal">
       <svg class="tk md" aria-hidden="true"><use href="#tk-btc"/></svg>
-      <div><div class="v num">${b ? fmt(b.sats + b.silent, 8, 8) : BTC.err ? html`<span class="err">—</span>` : last != null ? html`<span class="stale">${fmt(last, 8, 8)}</span>` : html`<span class="sk" style="--w:10ch"></span>`}</div>
+      <div><div class="v num">${b ? fmt(b.sats + b.silent, 8, 8) : last != null ? html`<span class="stale">${fmt(last, 8, 8)}</span>` : BTC.err ? html`<span class="err">—</span>` : html`<span class="sk" style="--w:10ch"></span>`}</div>
         <div class="u">BTC${b?.pending ? ` · ${fmt(b.pending, 8, 8)} arriving` : ''}${!b || b.got === 3 ? '' : b.part ? ' · checking silent payments…' : ' · could not check silent payments'}</div></div>
       <div class="side">${b || BTC.err ? html`<button class="link" type="button" id="btc-re">${BTC.err || !b ? 'retry' : 'refresh'}</button>` : 'updating…'}</div>
     </div>
     ${(b?.held || []).map((a) => html`<div class="kv"><span>${a.ticker} on Bitcoin${a.id === TAC_BTC_ID ? html` · <a href="#bridge" data-link="bridge">Bridge to Ethereum</a>` : ''}</span><b class="num">${fmt(a.balance, a.decimals, assetById(a.id)?.dp ?? 4)}</b></div>`)}
-    ${shLookingNote(S.key.pubHex)}
+    ${shLookingNote(S.key.pubHex, true)}
     ${segSub('btcm', BTC.mode, [['send', 'Send'], ['receive', 'Receive'], ['notes', 'Notes']])}
     <div id="btc-form"></div>
     <div class="status" role="status" id="btc-status"></div>`);
@@ -1720,9 +1899,9 @@ function btcSendForm(f, status, b) {
   mount(f, html`
     ${held.length ? segSub('btca', BTC.asset, [['btc', 'BTC'], ...held.map((a) => [a.id, a.ticker])]) : ''}
     <div class="lbl"><span>To</span></div>
-    <div class="amt text"><input id="bt-to" placeholder="${token ? 'tacit1…, tcs1… or a name' : 'tacit1…, sp1…, bc1… or a name'}" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
+    <div class="amt text"><input id="bt-to" placeholder="${token ? 'tacit1…, tcs1… or a name' : 'tacit1…, sp1…, bc1… or a name'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
     <div class="lbl"><span>Amount</span>${token ? html`<button type="button" id="bt-max">${fmt(token.balance, dec, 8)} ${unit}</button>` : b ? html`<span>${fmt(b.sats + b.silent, 8, 8)} BTC</span>` : ''}</div>
-    <div class="amt"><input id="bt-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount"><span class="u">${token ? unit : html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>BTC`}</span></div>
+    <div class="amt"><input id="bt-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u">${token ? unit : html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>BTC`}</span></div>
     <div class="rcpt" id="bt-rcpt" hidden></div>
     <button class="btn" type="button" id="bt-go" disabled>Send ${unit}</button>
     ${BTC.share ? html`<div class="callout"><span>${BTC.share.kind === 'st' ? 'A shielded payment hides who received it.' : 'A silent payment leaves no reusable address on chain.'} Send them this link so their wallet finds it.</span><button class="btn ghost" type="button" data-copy="${BTC.share.url}">Copy link</button></div>` : ''}`);
@@ -1772,7 +1951,7 @@ function loadBridgedHere(force = false) {
   return (BNOTES.loading = withKey(async (t) => {
     // cBTC stays at its Taproot address: a redeem burns the notes the bridge minted there
     const read = await Promise.all(BTC_NOTE_ASSETS.filter((a) => a !== CHAIN_ASSETS.cbtc).map((a) => t.bridgedNotes(a.id).then((r) => r.notes.map((n) => ({ ...n, aid: a.id })))));
-    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=3a43da09')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
+    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=7b5337d9')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
     return read.flat();
   }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v, err: null }); },
     (e) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), err: e }); }).finally(() => { BNOTES.loading = null; }));
@@ -1785,28 +1964,30 @@ function btcNotes(f, status, b) {
   const toks = (b?.held || []).filter((a) => BTC_TOKENS[a.id] && a.notes?.length);
   const bridged = mine ? BNOTES.bridged || [] : [];
   const satsFor = (need) => !b || b.got < 1 || b.sats >= need;
+  const bnMark = (id) => { const x = assetById(id); return x?.runtime ? x.icon : ({ TAC: 'tk-tac', tETH: 'tk-teth', cBTC: 'tk-cbtc', cUSD: 'tk-cusd', cUSDT: 'tk-usdt' })[x?.ticker] || null; };
+  const bnIco = (id) => { const m = bnMark(id); return m ? html`<svg class="tk" aria-hidden="true"><use href="#${m}"/></svg>` : ''; };
   const noteLi = (a, n) => html`<label class="pick"><input type="radio" name="bn-${a.id.slice(0, 8)}" value="${noteKey(n)}" data-bnpick="${a.id}" ${BNOTES.pick[a.id] === noteKey(n) ? 'checked' : ''}><span><b class="num">${fmt(n.amount, a.decimals, 8)} ${a.ticker}</b> · <a href="${MEMPOOL}/tx/${n.txid}" target="_blank" rel="noopener">${short(n.txid, 6)} ↗</a>${n.confirmed ? '' : ' · waiting for its confirmation'}</span></label>`;
   mount(f, html`
     ${toks.length ? toks.map((a) => {
       const ready = a.notes.filter((n) => n.confirmed), pick = a.notes.find((n) => noteKey(n) === BNOTES.pick[a.id]);
       return html`<div class="blk" data-bnasset="${a.id}">
-        <div class="lbl"><span>${a.ticker}</span><span>${fmt(a.balance, a.decimals, 8)} in ${a.notes.length} note${a.notes.length === 1 ? '' : 's'}</span></div>
+        <div class="lbl"><span class="bn-t">${bnIco(a.id)}${a.ticker}</span><span>${fmt(a.balance, a.decimals, 8)} in ${a.notes.length} note${a.notes.length === 1 ? '' : 's'}</span></div>
         ${a.notes.map((n) => noteLi(a, n))}
-        <div class="amt"><input id="bn-amt-${a.id}" data-bnamt="${a.id}" inputmode="decimal" placeholder="Amount to split off" autocomplete="off" aria-label="Amount to split off from the picked ${a.ticker} note"><span class="u">${a.ticker}</span></div>
-        <div class="brr-a"><button class="btn ghost" type="button" data-bnsplit="${a.id}" ${pick ? '' : 'disabled'}>Split</button>${ready.length > 1 ? html`<button class="btn ghost" type="button" data-bncombine="${a.id}">Combine ${Math.min(ready.length, NOTES_MAX)} notes</button>` : ''}</div>
+        <div class="amt"><input id="bn-amt-${a.id}" data-bnamt="${a.id}" inputmode="decimal" placeholder="Amount to split off" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to split off from the picked ${a.ticker} note"><span class="u">${a.ticker}</span></div>
+        <div class="brr-a"><button class="btn ghost" type="button" data-bnsplit="${a.id}" ${pick ? '' : 'disabled'}>Split</button>${ready.length > 1 ? html`<button class="btn ghost" type="button" data-bncombine="${a.id}">Combine ${Math.min(ready.length, NOTES_MAX)} notes</button>` : ''}${BTC_NOTE_ASSETS.some((x) => x.id === a.id && x.runtime) ? html`<button class="btn ghost" type="button" data-btcmarket-id="${a.id}">Buy or sell for sats</button>` : ''}</div>
       </div>`;
-    }) : html`<p class="note">${b?.got >= 2 ? 'No TAC or tETH notes at this key’s Bitcoin address yet.' : 'Reading your notes…'}</p>`}
+    }) : html`<p class="note">${b?.got >= 2 ? 'No notes at this key’s Bitcoin address yet.' : 'Reading your notes…'}</p>`}
     ${bridged.length ? html`<div class="blk"><div class="lbl sep"><span>Bridged to Bitcoin</span></div>
-      <p class="note">These sit at your Taproot address. Move one to your Bitcoin address to send, split, combine or swap it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
-      ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv"><span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null ? '' : 'disabled'}>Move</button></div>`; })}</div>`
+      <p class="note">These sit at your Taproot address. Move one to your Bitcoin address to send, split, combine or trade it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
+      ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv bn-row">${bnIco(n.aid)}<span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null ? '' : 'disabled'}>Move</button></div>`; })}</div>`
       : mine && BNOTES.err ? html`<p class="note">Could not read the notes bridged to Bitcoin. <button class="link" type="button" id="bn-re">Try again</button></p>` : ''}
-    ${toks.length && !satsFor(ASSET_SEND_SATS) ? html`<p class="note warn">Splitting or combining needs about ${Number(ASSET_SEND_SATS).toLocaleString('en-US')} sats at your Bitcoin address for its fees. Add some from Receive.</p>` : ''}`);
+    ${toks.length && !satsFor(ASSET_SEND_SATS) ? html`<p class="note warn">Sending, splitting or combining these needs about ${Number(ASSET_SEND_SATS).toLocaleString('en-US')} sats at your Bitcoin address for its fee. Add some from Receive.</p>` : ''}`);
   $$('[data-bnpick]', f).forEach((x) => x.onchange = () => { BNOTES.pick[x.dataset.bnpick] = x.value; rerender('btc'); });
   const re = $('#bn-re', f);
   if (re) re.onclick = () => busy(re, () => loadBridgedHere(true).then(() => rerender('btc')));
   const self = (a, ns, amount, label) => { say(status, `${label}…`); return toSelf(pub, a.id, ns, amount).then((r) => r.txid); };
   const done = async (txid, label) => {
-    actBtc(txid, label); BNOTES.pick = {};
+    actBtc(txid, label, undefined, true); BNOTES.pick = {};
     say(status, html`<span class="ok">✓ ${label}.</span> ${txid ? html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a> ` : ''}It shows here once Bitcoin confirms it.`);
     await loadBtc(true).catch(() => {}); rerender('btc');
   };
@@ -1840,11 +2021,13 @@ function btcReceive(f, status, b) {
   if (!plain) loadPlain().then(() => { if (f.isConnected) rerender('btc'); }).catch(() => {});
   mount(f, html`
     ${keyRow('Bitcoin address', plain, 'Bitcoin address', 'From any wallet or exchange. What arrives here is public. This is the address that pays the fees of a bridge to Bitcoin.', { id: true, qr: true })}
+    ${plain ? html`<p class="note" style="margin-bottom:18px">Find yourself: <a href="https://tacitscan.io/address/${plain}" target="_blank" rel="noopener noreferrer">your TAC and Tacit assets on tacitscan ↗</a></p>` : ''}
+    ${keyRow('Ethereum address', S.acct?.address || '', 'Ethereum address', 'From any wallet or exchange, on Ethereum. What arrives here is public. This key’s own address; it can also pay Ethereum gas if you choose it.')}
     ${keyRow('Tacit address', S.key.tacit, 'Tacit address', 'From other Tacit wallets only: BTC arrives as a silent payment, and TAC with its amount hidden. An ordinary wallet or an exchange cannot send to it.', { fold: 90, id: true })}
-    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key both addresses are made from, for a Send box that asks for a key.')}
+    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key the Bitcoin and Tacit addresses are made from, for a Send box that asks for a key.')}
     ${keyRow('Silent payments', BTC.sp, 'Silent payment address', 'From any wallet that sends silent payments (BIP‑352).', { fold: 90, id: true })}
     <div class="lbl sep"><span>Got a payment link?</span></div>
-    <div class="amt text"><input id="bt-chk" placeholder="Payment link or transaction id" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Payment link"><button class="link" type="button" id="bt-chk-go">Check</button></div>
+    <div class="amt text"><input id="bt-chk" placeholder="Payment link or transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Payment link"><button class="link" type="button" id="bt-chk-go">Check</button></div>
     <p class="note">Silent and shielded payments are found from the link their sender shares. Shielded TAC is also found by a scan. <button class="link" type="button" id="bt-scan">Scan now</button></p>`);
   const pub = S.key.pubHex;
   if (!BTC.sp) withKey((t) => t.walletSilentPaymentAddress()).then((sp) => { if (S.key?.pubHex !== pub) return; BTC.sp = sp; if (f.isConnected) rerender('btc'); }).catch(() => {});
@@ -1944,7 +2127,7 @@ function leaderboard(connected) {
     ${PTS.day ? segSub('plv', day ? 'day' : 'all', [['all', 'All time'], ['day', 'Today']]) : ''}
     ${lb.length ? html`<ol class="ptl lb">${idx.map((i, k) => html`${k && i - idx[k - 1] > 1 ? html`<li class="gap" aria-hidden="true">⋯</li>` : ''}${line(lb[i], i)}`)}</ol>
     ${lb.length > idx.length ? html`<details class="lockmore ptlog"><summary>The whole board</summary>
-      <div class="amt text"><input id="pl-q" placeholder="Find an address" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Find an address in the board"></div>
+      <div class="amt text"><input id="pl-q" placeholder="Find an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Find an address in the board"></div>
       <ol class="ptl lb" id="pl-all">${lb.map(line)}</ol><p class="note" id="pl-none" hidden>No address on the board matches.</p></details>` : ''}`
       : html`<p class="note">Nobody has points ${day ? 'yet today' : 'yet'}.</p>`}
     <p class="note">${day ? 'Each address’s share of today’s pot, as it stands. ' : ''}Read ${ago(PTS.at)}. <button class="link" type="button" data-retry="points">Refresh</button></p>`;
@@ -2063,7 +2246,7 @@ render.pts = () => {
   const look = () => {
     const L = PTS.look;
     return html`<div class="lbl"><span>Look up an address</span></div>
-      <form class="amt text" id="pl-look-f"><input id="pl-look" placeholder="0x…" value="${PTS.draft ?? L?.addr ?? ''}" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="An address to look up" aria-invalid="${L?.err ? 'true' : 'false'}"><span class="u"><button class="link" type="submit" ${L?.busy ? 'disabled' : ''}>${L?.busy ? 'Reading…' : 'Look up'}</button></span></form>
+      <form class="amt text" id="pl-look-f"><input id="pl-look" placeholder="0x…" value="${PTS.draft ?? L?.addr ?? ''}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="An address to look up" aria-invalid="${L?.err ? 'true' : 'false'}"><span class="u"><button class="link" type="submit" ${L?.busy ? 'disabled' : ''}>${L?.busy ? 'Reading…' : 'Look up'}</button></span></form>
       ${L?.err ? html`<p class="note err" role="alert">${L.err}</p>` : L?.busy ? html`<div class="pt"><div class="bal"><div><div class="v"><span class="sk" style="--w:5ch"></span></div><div class="u">points · ${viewAddr(L.addr)}</div></div></div></div>` : L?.row ? card(L.row, -1, true) : ''}`;
   };
   mount(el, html`
@@ -2152,7 +2335,7 @@ async function weiPrice(label) {
 function weiForm(f, status) {
   if (!S.key) { mount(f, html`<p class="note">Open your Tacit wallet to register a name people can pay privately.</p>`); return; }
   mount(f, html`
-    <div class="amt text"><input id="wei-name" placeholder="yourname" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Name" value="${WEI.label}"><span class="u">.wei</span></div>
+    <div class="amt text"><input id="wei-name" placeholder="yourname" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Name" value="${WEI.label}"><span class="u">.wei</span></div>
     <div class="rcpt" id="wei-rcpt" hidden></div>
     <button class="btn" type="button" id="wei-go" disabled>Register</button>
     <p class="note">The name, the account that registers it and the Tacit address it publishes are all public, and linked to each other.</p>`);
@@ -2325,7 +2508,7 @@ function lpSendForm(box, x) {
   if (LPS.pid !== p.pid) Object.assign(LPS, { pid: p.pid, to: '', part: 'all' });
   let who = null, part = LPS.part, seq = 0;
   mount(box, html`
-    <div class="amt text"><input class="lps-to" placeholder="tacit1… or name.wei" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
+    <div class="amt text"><input class="lps-to" placeholder="tacit1… or name.wei" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Recipient"></div>
     <div class="seg sub lps-part" role="radiogroup" aria-label="How much">${[['q', 'A quarter'], ['h', 'Half'], ['all', 'All']].map(([k, t]) => html`<button type="button" role="radio" data-lpp="${k}" aria-checked="${String(k === part)}">${t}</button>`)}</div>
     <div class="rcpt lps-rc" hidden></div>
     <button class="btn" type="button" disabled>Send privately</button>`);
@@ -2386,7 +2569,7 @@ function renderFarmNotes(el) {
       ${inNotes || inAccount || owed ? html`<button class="btn ghost" type="button" id="fn-redeem">${owed ? 'Claim rewards' : 'Turn into TAC'}</button>
         ${owed && (inNotes || inAccount) ? html`<button class="btn ghost" type="button" id="fn-turn">Turn harvested into TAC</button>` : ''}
         ${inNotes ? html`<button class="btn ghost" type="button" id="fn-rsend" aria-expanded="${String(RSEND.open)}">Send wTAC</button><div class="lps" id="rsend" hidden></div>` : ''}
-        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges at least 2 TAC to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
+        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges a fee to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
       ${FARM.left && Date.now() - FARM.left.at < 10 * 60e3 ? html`<p class="note" id="fn-left">${FARM.left.n} earned reward${FARM.left.n === 1 ? ' is' : 's are'} not yet worth turning into TAC (the unwrap costs more than ${FARM.left.n === 1 ? 'it returns' : 'they return'}): ${FARM.left.n === 1 ? 'it keeps' : 'they keep'} growing, and Claim rewards takes ${FARM.left.n === 1 ? 'it' : 'them'} once worth it.</p>` : ''}
       ${lps.map(({ p, notes: ns }) => { const n = ns.reduce((a, x) => a + BigInt(x.value), 0n); return html`<div class="kv"><span>${pairName(p.pair)} liquidity, not bonded</span><b>${lpWorth(p, n) || `${n.toLocaleString('en-US')} shares`}</b></div>
         <button class="btn ghost" type="button" data-lpbond="${p.pid}">Farm it</button>
@@ -2506,7 +2689,7 @@ function renderPrecision(el) {
       <div class="lbl"><span>Withdraw</span></div>
       ${segSub('pfp', FARM.outPct, [['25', '25%'], ['50', '50%'], ['100', 'All'], ['custom', 'Custom']])}
       ${FARM.outPct === 'custom' ? html`
-        <div class="amt"><input id="pf-wamt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="Amount to withdraw, in ETH"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
+        <div class="amt"><input id="pf-wamt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to withdraw, in ETH"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
         <p class="note">Counted in ETH at the pool’s price. Your stake is worth about ${fmt(stakeWorth, 18, 5)} ETH.</p>` : ''}
       ${segSub('pfr', FARM.outAs, [['both', 'ETH + TAC'], ['eth', 'As ETH'], ['tac', 'As TAC']])}
       <div class="rcpt" id="pf-out-rcpt" hidden></div>
@@ -2519,10 +2702,10 @@ function renderPrecision(el) {
     <div id="pf-fund"></div>
     ${withEth ? html`
       <div class="lbl"><span>ETH</span><button type="button" id="pf-max">${payName()} ${x.bal == null ? '—' : fmt(x.bal, 18, 4)} ETH</button></div>
-      <div class="amt"><input id="pf-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="ETH to deposit"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>` : ''}
+      <div class="amt"><input id="pf-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to deposit"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>` : ''}
     ${withTac ? html`
       <div class="lbl"><span>TAC</span><button type="button" id="pf-tmax">${payName()} ${fmt(x.tac, 18, 2)} TAC</button></div>
-      <div class="amt"><input id="pf-tac" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="TAC to deposit"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>` : ''}
+      <div class="amt"><input id="pf-tac" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="TAC to deposit"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>` : ''}
     <div class="rcpt" id="pf-rcpt" hidden></div>
     <div id="pf-ack"></div>
     <button class="btn" type="button" id="pf-go" disabled>${{ eth: 'Farm with ETH', tac: 'Farm with TAC', pair: 'Farm with ETH + TAC' }[mode]}</button>
@@ -2740,10 +2923,10 @@ function renderShielded(el, p) {
   if (!p) return;
   const r = p.reserves || {};
   const mine = (FARM.positions || []).filter((x) => Number(x.pid) === Number(p.pid));
-  const pm = poolVsMarket(p), off = pm && Math.abs(pm.ratio - 1) >= 0.05;
+  const pm = poolVsMarket(p), off = pm && Math.abs(pm.ratio - 1) >= 0.05, far = offMarket(pm?.ratio);
   const facts = html`
     <div class="kv"><span>In the pool</span><b>${lpWorth(p, r.lpTotalShares) || ''}${lpWorth(p, r.lpTotalShares) ? ' · ' : ''}${pctFmt(Number(p.totalShares) * 100 / Math.max(1, Number(r.lpTotalShares || 1)))} bonded</b></div>
-    ${off ? html`<div class="kv"><span>Price in the pool</span><b>1 ETH = ${priceFmt(1 / pm.pool)} ${pm.unit} · market ${priceFmt(1 / pm.market)}</b></div>` : ''}
+    ${off ? html`<div class="kv"><span>Price in the pool</span><b class="${far ? 'err' : ''}">1 ETH = ${priceFmt(1 / pm.pool)} ${pm.unit} · market ${priceFmt(1 / pm.market)}${far ? ' · off the market' : ''}</b></div>` : ''}
     <div class="kv"><span>${epochOf(p)?.active ? 'Stream ends' : 'Stream'}</span><b>${epochOf(p)?.active ? dayFmt(epochOf(p).periodFinish) : p.standalone ? 'not started yet' : 'between reward periods'}</b></div>
     ${epochOf(p)?.active ? aprRow(shieldedApr(p)) : ''}`;
   mount(el, html`
@@ -2767,7 +2950,7 @@ function renderShielded(el, p) {
         <div class="row2"><button class="btn ghost" type="button" data-unbond="${i}" ${locked || unharvested(pos) ? 'disabled' : ''}>${locked ? `Unbond from ${dayFmt(Number(pos.unlockAt))}` : 'Unbond'}</button></div>
         ${unharvested(pos) && !locked ? html`<p class="note">Harvest first: unbonding now would give up the ${pos.pendingTac} TAC this position has earned. A farm pays out every second, so a position soon holds a little more after a harvest; Exit gives that up knowingly.</p>` : ''}
       </details>`; })}
-    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note (at least 2 TAC today), or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
+    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note, or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
       <div class="status" role="status" id="sf-act-${p.pid}"></div>` : ''}
     <div id="sj-${p.pid}"></div>`);
   farmJoin($(`#sj-${p.pid}`, box), p, status, mine.length > 0);
@@ -2829,7 +3012,7 @@ function farmZap(el, p, status, has, top) {
     <p class="note how">One transaction from ${your()}: about half is swapped to ${other}, both go in, and your share is farmed privately. <button class="link" type="button" data-join-get="private">Shield ETH first instead</button></p>
     <div id="sz-fund-${pid}"></div>
     <div class="lbl"><span>ETH</span><span id="sz-bal-${pid}"></span></div>
-    <div class="amt"><input id="sz-a-${pid}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="ETH to zap into the farm"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
+    <div class="amt"><input id="sz-a-${pid}" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="ETH to zap into the farm"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
     ${S.key ? html`<div class="seg" id="sz-sizes-${pid}" role="group" aria-label="Sizes kept ready"></div>` : ''}
     <div class="rcpt" id="sz-rcpt-${pid}" hidden></div>
     <div id="sz-ack-${pid}"></div>
@@ -2848,8 +3031,8 @@ function farmZap(el, p, status, has, top) {
     })}`);
     sizesEl.querySelectorAll('[data-size]').forEach((b) => { b.onclick = () => { aIn.value = plain(BigInt(b.dataset.size) / zapUnit * zapUnit, 18); aIn.dispatchEvent(new Event('input')); }; });
   };
-  if (sizesEl) { paintSizes().catch(() => {}); const tick = setInterval(() => { if (!sizesEl.isConnected) clearInterval(tick); else paintSizes().catch(() => {}); }, 30e3); }
-  const gateOk = () => { go.disabled = !q || q.over || !lossOk(ackBox, q.impact || 0); };
+  if (sizesEl) { paintSizes().catch(() => {}); const tick = setInterval(() => { if (!sizesEl.isConnected || !$('#sheet-farm')?.open || !S.key) clearInterval(tick); else if (!document.hidden) paintSizes().catch(() => {}); }, 30e3); }
+  const gateOk = () => { go.disabled = !q || q.over || !lossOk(ackBox, q.impact || 0, q.off); };
   ethBalance().then((b) => { bal = b; if (balEl.isConnected) balEl.textContent = b == null ? '' : `${payName()} ${fmt(b, 18, 4)}`; noEthYet($(`#sz-fund-${pid}`), b, '', 'zap it into the farm'); });
   const requote = debounce(async () => {
     const my = ++seq, wei = (parseUnits(aIn.value, 18) || 0n) / zapUnit * zapUnit;
@@ -2860,23 +3043,27 @@ function farmZap(el, p, status, has, top) {
       const z = await zapQuote(p, wei, { splitting: () => { if (my === seq && go.isConnected) mount(rc, html`<p class="note">Pricing the swap in this pool and the Precision pool…</p>`); } });
       if (my !== seq || !go.isConnected) return;
       if (!z.plan) { mount(rc, html``); warn(rc, 'Enter a larger amount: this one is too small to make a share of the pool.'); return; }
-      const { plan, sp, gas, gp, loss: impact, mkt, paid, back, ready, have } = z;
+      const { plan, sp, gas, gp, loss: impact, mkt, paid, back, ready, have, off, pm } = z;
       q = z;
+      const ep = epochOf(p), pb = ep?.active ? payback({ cost: z.impact, eth: Number(plan.value) / 1e18, day: Number(p.tacPerDayForPool) * Number(plan.shares) / Number(BigInt(p.totalShares || 0) + BigInt(plan.shares)), tacEth: FARM.precision?.tacEth || 0, off, left: streamDays({ end: ep.periodFinish, run: ep.fundedRunwaySeconds }) }) : null;
       mount(rc, html`
         <div class="kv"><span>Swaps</span><b>${fmt(plan.swapIn, 18, 6)} ETH for about ${fmt(paid, 18, dpB)} ${other}</b></div>
         ${sp ? html`<div class="kv"><span>Where</span><b>${Math.round(Number(plan.ammIn) * 100 / Number(plan.swapIn))}% in this pool, the rest in the Precision pool</b></div>` : ''}
         <div class="kv"><span>Then adds</span><b>${fmt(plan.ethLeg, 18, 6)} ETH + ${fmt(plan.bLeg, 18, dpB)} ${other}</b></div>
+        ${off ? html`<div class="kv"><span>${offRow(pm)[0]}</span><b class="err">${offRow(pm)[1]}</b></div>` : ''}
         ${lossLine(impact)}
         ${mkt >= 1 ? html`<div class="kv"><span>Against the market</span><b class="${mkt >= 5 ? 'err' : ''}">${pctFmt(mkt)} of this deposit</b></div>` : ''}
         ${joinYield(p, plan.shares, plan.ethLeg / zapUnit)}
+        ${pb ? html`<div class="kv"><span>Rewards make it up</span><b class="${pb.past ? 'err' : ''}" title="${pb.note}">${pb.text}</b></div>` : ''}
         ${back >= 10n ** BigInt(18 - dpB) ? html`<div class="kv"><span>Back to ${your()}</span><b>about ${fmt(back, 18, dpB)} ${other}</b></div>` : ''}
         <div class="kv"><span>Network fee, from ${your()}</span><b>about ${fmt(ready ? ZAP_SETTLE_GAS * gp * 3n / 2n : gas, 18, 5)} ETH</b></div>
         <div class="kv"><span>Then</span><b>${ownNow(['farmbond']) && devOn() ? 'the relay makes your share private, then this computer puts it in the farm' : 'the relay makes your share private and farms it, a few minutes'}</b></div>`);
-      mount(ackBox, lossGate(`sz-ackv-${pid}`, q.impact, 'deposit'));
+      mount(ackBox, lossGate(`sz-ackv-${pid}`, q.impact, 'deposit', q.off));
       wireAck(ackBox, `sz-ackv-${pid}`, q.impact, gateOk);
       if (ready) rc.insertAdjacentHTML('beforeend', html`<div class="kv"><span>Proof</span><b>ready now: one transaction, ${fmt(ready.plan.value, 18, 6)} ETH and about ${fmt(ZAP_SETTLE_GAS * gp * 3n / 2n, 18, 5)} ETH in network fees</b></div>`.s);
       zapAhead(p, z, () => q?.wei === wei && aIn.isConnected);
       if (q.over) warn(rc, have != null && (have === 0n || plan.value <= have) ? lowEth() : 'More ETH than you hold, with the network fee. Try Max.');
+      else if (off) warn(rc, `${offSay(pm, off)} ${offBetter(pm, off, q.impact, false)}`);
     } catch (e) { if (my === seq) quoteErr(rc, e); }
     gateOk();
   }, 250);
@@ -2889,7 +3076,7 @@ function farmZap(el, p, status, has, top) {
   takeDraft('zap', aIn, (x) => x.pid === pid);
   go.onclick = () => busy(go, async (run) => {
     const z = q;
-    if (!z || z.over || !lossOk(ackBox, z.impact || 0)) return;
+    if (!z || z.over || !lossOk(ackBox, z.impact || 0, z.off)) return;
     await zapNow({ run, p, z, status, clear: () => clearField(aIn), moved: requote, again: async () => {
       const now = () => $(`#sz-go-${pid}`);
       for (let i = 0; i < 120 && (!now() || now().disabled || now().getAttribute('aria-busy') === 'true'); i++) await sleep(1000);
@@ -2927,7 +3114,7 @@ function farmJoin(el, p, status, has) {
     : `About half is swapped to ${unit[kO]} inside the pool, then both go into the farm: two steps when one note covers it, about a minute.`;
   const field = (k, id) => html`
     <div class="lbl"><span>${unit[k]}</span><span>Private ${fmt(spendable(k), 8, dp[k])} ${unit[k]}${inUse(k, 8, dp[k], unit[k])}</span></div>
-    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${unit[k]} to add"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#${icon[k]}"/></svg>${unit[k]}</span></div>`;
+    <div class="amt"><input id="${id}" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${unit[k]} to add"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#${icon[k]}"/></svg>${unit[k]}</span></div>`;
   mount(el, html`${comingNote}
     <div class="lbl"><span>${has ? 'Add more' : 'Add and farm'}</span>${single || both ? html`<button type="button" id="sj-max-${pid}">Max</button>` : ''}</div>
     ${seg}
@@ -2945,7 +3132,7 @@ function farmJoin(el, p, status, has) {
   const aIn = $(`#sj-a-${pid}`), bIn = $(`#sj-b-${pid}`), sIn = mode === 'b' ? bIn : aIn, go = $(`#sj-go-${pid}`), rc = $(`#sj-rcpt-${pid}`), ackBox = $(`#sj-ack-${pid}`);
   let q = null, seq = 0;
   const reading = () => { mount(rc, html`<p class="note">Reading the pool and the relay’s fees…</p>`); rc.hidden = false; };
-  const gateOk = () => { go.disabled = !q || q.over || q.gasShort || !lossOk(ackBox, q.impact || 0); };
+  const gateOk = () => { go.disabled = !q || q.over || q.gasShort || !lossOk(ackBox, q.impact || 0, q.off); };
   const yieldRows = (shares, a) => joinYield(p, shares, a);
   const gasRow = (j) => html`<div class="kv"><span>Network fee, from ${your()}</span><b>about ${fmt(j.gas, 18, 5)} ETH</b></div>`;
   const quotePair = async (e, my, t, j) => {
@@ -2992,10 +3179,11 @@ function farmJoin(el, p, status, has) {
       ${s1 + s2 ? html`<div class="kv"><span>Relay fee to split your notes</span><b>${fmt(s1 + s2, 8, dp[kS])} ${unit[kS]}</b></div>` : ''}
       ${reuse ? html`<p class="note">Uses the two notes already made for this: nothing is split again.</p>` : ''}
       ${gasRow(j)}`);
-    mount(ackBox, lossGate(`sj-ackv-${pid}`, worst, 'deposit'));
+    mount(ackBox, lossGate(`sj-ackv-${pid}`, worst, 'deposit', q.off));
     wireAck(ackBox, `sj-ackv-${pid}`, worst, gateOk);
     if (q.gasShort) warn(rc, lowEth());
     else if (fr * 20n >= z.x) warn(rc, `The relay fee is ${pctFmt(Number((fr * 1000n) / z.x) / 10)} of the swap: a larger deposit spreads it.`);
+    else if (q.off) warn(rc, html`${offSay(pm, q.off)} ${offBetter(pm, q.off, worst, false)}${spendable(kO) > 0n ? html` <button class="link" type="button" data-join-one="pair">Add your ${unit[kO]} too</button>: no swap.` : ''}`);
     else if (mkt >= 5) warn(rc, html`This pool’s price for ${pm.unit} is ${pctFmt(Math.abs(pm.ratio - 1) * 100)} ${pm.ratio > 1 ? 'above' : 'below'} the market’s, and the swap is made at it${spendable(kO) > 0n ? html`. <button class="link" type="button" data-join-one="pair">Adding ${unit[kO]} too</button> needs no swap` : ''}.`);
     else if (z.impact >= 5) warn(rc, html`The swap inside the pool costs a lot at this size. A smaller deposit costs less${spendable(kO) > 0n ? html`, and so does <button class="link" type="button" data-join-one="pair">adding ${unit[kO]} too</button>` : ''}.`);
     rc.querySelector('[data-join-one]')?.addEventListener('click', () => { if (running('farm')) return; FARM.jm[pid] = 'pair'; keep($('#sheet-farm'), render.farm); });
@@ -3028,7 +3216,7 @@ function farmJoin(el, p, status, has) {
   else if (!has && !FARM.auto[autoKey]) { FARM.auto[autoKey] = true; fillMax(true); }
   go.onclick = () => busy(go, async (run) => {
     const z = q;
-    if (!z || z.over || z.gasShort || !lossOk(ackBox, z.impact || 0)) return;
+    if (!z || z.over || z.gasShort || !lossOk(ackBox, z.impact || 0, z.off)) return;
     await joinNow({ run, p, z, sd, btn: 'Add and farm', line: () => $(`#sf-status-${pid}`) || status, moved: () => requote({}), swapped: () => { FARM.jm[pid] = 'pair'; },
       clear: () => { [aIn, bIn].filter(Boolean).forEach(clearField); delete acked[`sj-ackv-${pid}`]; }, after: () => rerender('farm') });
   });
@@ -3135,7 +3323,7 @@ render.borrow = () => {
             <div class="kv"><span>Address</span><b class="mono">${viewAddr(st.addr, 8)}</b><button class="link" type="button" data-copy="${st.addr}">copy</button><button class="link" type="button" id="bw-qr-t" aria-expanded="${String(LOCK.qr === st.addr)}">${LOCK.qr === st.addr ? 'hide QR' : 'QR'}</button></div>
             ${LOCK.qr === st.addr ? html`<div class="keyqr" id="bw-qr"></div>` : ''}
             <div class="kv"><span>Balance</span><b>${st.sats == null ? '—' : html`${fmt(st.sats, 8, 8)} BTC${st.pendingSats ? html` <span class="mute">(${fmt(st.pendingSats, 8, 8)} unconfirmed)</span>` : ''}`}</b></div>
-            <div class="amt act"><input id="bw-amt" inputmode="decimal" placeholder="0.001" autocomplete="off" aria-label="BTC to lock"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>BTC</span></div>
+            <div class="amt act"><input id="bw-amt" inputmode="decimal" placeholder="0.001" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="BTC to lock"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>BTC</span></div>
             <div class="row2"><button class="btn ghost" type="button" id="bw-fund">Send from Bitcoin wallet</button><button class="btn" type="button" id="bw-lock">Lock BTC</button></div>
             <div class="status" role="status" id="bw-s1"></div>
             ${st.lockWaiting ? html`<p class="note err">A lock of yours is not all on Bitcoin yet. It is sent again on its own, every half minute while this is open.</p>` : ''}
@@ -3155,7 +3343,8 @@ render.borrow = () => {
     const ratio = usd && debt ? Number(usd * 10000n / debt) / 100 : null, liqAt = debt && sats ? Number(debt) * Number(st.liq) / (1e4 * Number(sats)) : null;
     return html`<div class="kv"><span>${fmt(debt, 8, 2)} cUSD against ${fmt(sats, 8, 8)} cBTC</span><b class="${ratio == null ? '' : ratio < Number(st.ratio) / 100 ? 'err' : ratio < 175 ? 'warn' : ''}">${ratio == null ? '' : `${Math.round(ratio)}%`}</b></div>
       ${liqAt ? html`<div class="kv"><span>Liquidated below</span><b>$${Math.round(liqAt).toLocaleString('en-US')} a bitcoin</b></div>` : ''}
-      <button class="btn ghost" type="button" ${i === 0 ? new Raw('id="bw-repay" ') : ''}data-repay="${i}">${LOCK.repayOver ? 'Repay anyway' : 'Repay'}</button>`;
+      <button class="btn ghost" type="button" ${i === 0 ? new Raw('id="bw-repay" ') : ''}data-repay="${i}">${LOCK.repayOver ? 'Repay anyway' : 'Repay in full'}</button>
+      ${top ? html`<button class="btn ghost" type="button" data-addcoll="${i}">Add ${fmt(BigInt(top.value), 8, 8)} cBTC to this loan</button>` : ''}`;
   };
   const cusdHeld = P.scan?.cusd, cusdNote = cusdHeld ? freeNotes(cusdHeld.notes).sort(byValue).at(-1) : null;
   const holdBlock = !holdOn ? '' : html`<div class="blk" id="bw-hold">
@@ -3163,15 +3352,16 @@ render.borrow = () => {
       <div class="lbl"><span>Borrow cUSD</span>${heldSats > 0n && pubSats > 0n
         ? html`<span><button type="button" data-bh-src="priv" aria-pressed="${src === 'priv'}">Private ${fmt(heldSats, 8, 8)} cBTC</button> · <button type="button" data-bh-src="pub" aria-pressed="${src === 'pub'}">${fmt(pubSats, 8, 8)} tacBTC</button></span>`
         : html`<span>${src === 'pub' ? html`${fmt(pubSats, 8, 8)} tacBTC in ${your()}` : html`Private ${fmt(heldSats, 8, 8)} cBTC`}</span>`}</div>
-      <div class="amt act"><input id="bw-debt" inputmode="decimal" placeholder="${st.px ? plain(usdOf(dflt) / 2n / 10n ** 6n * 10n ** 6n, 8) : '0'}" autocomplete="off" aria-label="cUSD to borrow"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</span></div>
+      <div class="amt act"><input id="bw-debt" inputmode="decimal" placeholder="${st.px ? plain(usdOf(dflt) / 2n / 10n ** 6n * 10n ** 6n, 8) : '0'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="cUSD to borrow"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</span></div>
       <div class="seg sub" role="group" aria-label="Collateral ratio">${[250, 200, 175].map((r) => html`<button type="button" data-bh-ratio="${r}">${r}%</button>`)}</div>
       <div class="rcpt" id="bw-rcpt" hidden></div>
-      <details class="lockmore"><summary>Put up a different amount</summary><div class="amt"><input id="bh-coll" inputmode="decimal" placeholder="${plain(dflt, 8)}" autocomplete="off" aria-label="${src === 'pub' ? 'tacBTC' : 'cBTC'} to put up"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-${src === 'pub' ? 'tacbtc' : 'cbtc'}"/></svg>${src === 'pub' ? 'tacBTC' : 'cBTC'}</span></div></details>
+      <details class="lockmore"><summary>Put up a different amount</summary><div class="amt"><input id="bh-coll" inputmode="decimal" placeholder="${plain(dflt, 8)}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${src === 'pub' ? 'tacBTC' : 'cBTC'} to put up"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-${src === 'pub' ? 'tacbtc' : 'cbtc'}"/></svg>${src === 'pub' ? 'tacBTC' : 'cBTC'}</span></div></details>
       ${src === 'priv' ? html`<label class="pick"><input type="checkbox" id="bw-pts"><span>Send the loan from ${your()} to earn points. It pays the network fee and is linked to the loan.</span></label>` : ''}
       <button class="btn" type="button" id="bw-borrow">Borrow cUSD</button>` : ''}
     ${st.loans === null ? html`<p class="note err">Your loans could not be read. <button class="link" type="button" data-retry="loan">Try again</button></p>` : ''}
     ${loans.length ? html`<div class="lbl"><span>Your loans</span></div>${loans.map(loanRow)}
-      <p class="note">Repaying burns the cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
+      ${top ? html`<p class="note">Adding cBTC puts more behind the same debt, so bitcoin can fall further before the loan is liquidated. It uses your largest private cBTC note whole.</p>` : ''}
+      <p class="note">A loan is repaid whole, not in parts: repaying burns the cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
     ${cusdNote ? html`<div class="kv"><span>Private cUSD</span><b>${fmt(cusdHeld.value, 8, 2)}</b></div><button class="btn ghost" type="button" id="bw-out">Withdraw ${fmt(BigInt(cusdNote.value), 8, 2)} as tacUSD</button>
       <button class="link" type="button" data-farm-with="cusd">Or farm it for TAC →</button>` : ''}
     <div class="status" role="status" id="bw-s4"></div>
@@ -3203,7 +3393,7 @@ render.borrow = () => {
               : shortEth && payer() === 'tacit' ? html`<button class="btn" type="button" id="bw-topup">Top up from wallet and post bond</button>` : html`<button class="btn" type="button" id="bw-bond" data-bw-bond="eth" ${shortEth ? 'disabled' : ''}>${bondNoWallet() ? 'Connect wallet and post bond' : st.have ? 'Top up bond' : 'Post bond'}</button>`}
             <div class="status" role="status" id="bw-s2"></div>` : html`<div class="d err">The BTC price feed is updating; the bond can be sized again in a few minutes.</div>`) : ''}
           ${s1 && !s3 && !bondFlight ? (st.have ? html`<p class="note">To take the BTC back instead, take its bond back first, under Your bonds.</p>`
-            : html`<p class="note"><button class="link" type="button" id="bw-unlock">${LOCK.unlockAsk === lockId(rec) ? 'Take it back' : 'Changed your mind? Take the BTC back'}</button></p><div class="status" role="status" id="bw-s2u"></div>`) : ''}
+            : html`<p class="note"><button class="link" type="button" id="bw-unlock">${LOCK.unlockAsk === lockId(rec) ? 'Send the BTC back to your address' : 'Changed your mind? Take the BTC back'}</button></p><div class="status" role="status" id="bw-s2u"></div>`) : ''}
         </div>
       </li>
       <li class="${stepCls(s3, s2 && !s3)}">
@@ -3222,7 +3412,7 @@ render.borrow = () => {
           ${s3 && !s4 && st.loanErr ? html`<p class="note err">Your loans could not be read. <button class="link" type="button" data-retry="loan">Try again</button></p>` : ''}
           ${holdOn && s3 ? html`<p class="note">Borrow and repay under Borrow cUSD, above.</p>` : ''}
           ${s3 && !s4 && !st.loanErr && !holdOn ? html`
-            <div class="amt act"><input id="bw-debt" inputmode="decimal" placeholder="${st.usd ? plain(st.usd / 2n / 10n ** 6n * 10n ** 6n, 8) : '0'}" autocomplete="off" aria-label="cUSD to borrow"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</span></div>
+            <div class="amt act"><input id="bw-debt" inputmode="decimal" placeholder="${st.usd ? plain(st.usd / 2n / 10n ** 6n * 10n ** 6n, 8) : '0'}" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="cUSD to borrow"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</span></div>
             <div class="rcpt" id="bw-rcpt" hidden></div>
             <label class="pick"><input type="checkbox" id="bw-pts"><span>Send the loan from ${your()} to earn points. It pays the network fee and is linked to the loan.</span></label>
             <button class="btn" type="button" id="bw-borrow">Borrow cUSD</button>` : ''}
@@ -3230,7 +3420,7 @@ render.borrow = () => {
             <button class="link" type="button" data-farm-with="cusd">Or farm it for TAC →</button>` : ''; })()}` : ''}
           ${s4 && !holdOn ? html`<button class="btn" type="button" id="bw-repay">${LOCK.repayOver ? 'Repay anyway' : 'Repay and close'}</button>
             <div class="status" role="status" id="bw-s4"></div>
-            <p class="note">Repaying burns ${fmt(st.borrowed, 8, 2)} cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
+            <p class="note">A loan is repaid whole, not in parts: repaying burns ${fmt(st.borrowed, 8, 2)} cUSD you hold privately and returns the cBTC as a private note. tacUSD withdrawn to an account is made private again under Send, below.</p>` : ''}
         </div>
       </li>`}
     </ol>${holdOn ? new Raw('</details>') : ''}
@@ -3323,7 +3513,7 @@ render.borrow = () => {
     const v = parseUnits(debt.value || debt.placeholder, 8);
     if (!v || !st.usd) { rcb.hidden = true; return; }
     const ratio = Number(st.usd * 10000n / v) / 100;
-    mount(rcb, html`<div class="kv"><span>You borrow</span><b>${fmt(v, 8, 2)} cUSD</b></div><div class="kv"><span>Collateral ratio</span><b class="${ratio < Number(st.ratio) / 100 ? 'err' : ratio < 175 ? 'warn' : ''}">${Math.round(ratio)}%</b></div>`);
+    mount(rcb, html`<div class="kv"><span>You borrow</span><b>${fmt(v, 8, 2)} cUSD</b></div><div class="kv"><span>Collateral ratio</span><b class="${ratio < Number(st.ratio) / 100 ? 'err' : ratio < 175 ? 'warn' : ''}">${Math.round(ratio)}%</b></div>${riskNote(ratio, Number(st.liq) / 100) ? html`<p class="note err">${riskNote(ratio, Number(st.liq) / 100)}</p>` : ''}`);
     rcb.hidden = false;
   })();
   const borrow = $('#bw-borrow');
@@ -3332,6 +3522,7 @@ render.borrow = () => {
   if (repay && !holdOn) repay.onclick = () => busy(repay, (run) => { only(at(4)); return BWX.repay(run, () => at(4), repay); });
   if (holdOn) {
     for (const b of $$('[data-repay]', el)) b.onclick = () => busy(b, (run) => { only(at(4)); return BWX.repay(run, () => at(4), b, loans[Number(b.dataset.repay)]); });
+    for (const b of $$('[data-addcoll]', el)) b.onclick = () => busy(b, (run) => { only(at(4)); return BWX.topupLoan(run, () => at(4), b, loans[Number(b.dataset.addcoll)]); });
     for (const b of $$('[data-bh-src]', el)) b.onclick = () => { BSRC.src = b.dataset.bhSrc; rerender('borrow'); };
     if (src && debt && borrow) {
       const coll = $('#bh-coll'), pub = src === 'pub';
@@ -3349,6 +3540,7 @@ render.borrow = () => {
         mount(rcb, html`<div class="kv"><span>You borrow</span><b>${fmt(v, 8, 2)} cUSD</b></div>
           <div class="kv"><span>Collateral ratio</span><b class="${ratio < Number(st.ratio) / 100 ? 'err' : ratio < 175 ? 'warn' : ''}">${Math.round(ratio)}%</b></div>
           <div class="kv"><span>Liquidated below</span><b>$${Math.round(liqAt).toLocaleString('en-US')} a bitcoin</b></div>
+          ${riskNote(ratio, Number(st.liq) / 100) ? html`<p class="note err">${riskNote(ratio, Number(st.liq) / 100)}</p>` : ''}
           ${sats > avail ? html`<p class="note err">You hold ${fmt(avail, 8, 8)} ${pub ? 'tacBTC' : 'cBTC privately'}.</p>`
             : pub ? html`<p class="note">One transaction from ${your()}: you sign an approval for the tacBTC, and the loan lands with the deposit.</p>`
             : notes.some((n) => BigInt(n.value) === sats) ? '' : html`<p class="note">A note of exactly ${fmt(sats, 8, 8)} cBTC is cut first, which takes a few minutes and a small relay fee in cBTC.</p>`}`);
@@ -3397,5 +3589,50 @@ function cSend(el, status) {
   ].filter((x) => x.held > 0n);
   assetSendForm(el, status, { prefix: 'cs', sheet: 'borrow', statusId: 'bw-status', sources, pick: CSEND });
 }
-return { renderProve, renderAct };
+// Claims the payments sent to the open key that the claim costs little of, unasked (auto-claim.js picks them). Each lock is tried once a sitting: one that fails is left to the Claim button.
+const ACLAIM = { busy: false, tried: new Set(), off: null };       // `off`: this sitting's own say, for a browser that keeps no setting (null: ask the browser's storage)
+const acStore = () => { try { return localStorage; } catch { return null; } };
+const claimingOff = () => ACLAIM.off ?? autoClaimOff((k) => localStorage.getItem(k));
+// The wallet sheet's switch for claiming the payments sent to the open key without a press. The browser keeps it (autoClaimSet); where it will not, this sitting follows it anyway.
+// Turning it back on claims what is waiting.
+function setAutoClaim(off) {
+  ACLAIM.off = off;
+  autoClaimSet(acStore(), off);
+  if (!off) autoClaim().catch(() => {});
+}
+function autoStatus() {
+  let el = document.getElementById('ac-status');
+  if (!el) { el = document.createElement('div'); el.id = 'ac-status'; el.className = 'status'; el.hidden = true; el.setAttribute('role', 'status'); document.body.append(el); }
+  return el;
+}
+async function autoClaim() {
+  if (ACLAIM.busy || !S.key || claimingOff()) return;
+  ACLAIM.busy = true;
+  try {
+    const pub = S.key.pubHex;
+    await loadLocks().catch(() => null);
+    if (!S.key || S.key.pubHex !== pub || LK.pub !== pub) return;
+    const open = lockList('claim');
+    if (!open.length) return;
+    const t = await getUx(), self = await proveOwn(['stealthclaim']), fees = {}, fee = new Map();
+    for (const l of open) {
+      const tk = tickerOf(t, l.asset);
+      if (self) fee.set(l.leaf, 0n);
+      else if (!tk) fee.set(l.leaf, (await lpPoolFor(l.asset)) ? 0n : null);                    // liquidity shares carry no relay fee
+      else { fees[tk] ??= await Promise.resolve().then(() => t.quoteOpFee(tk, 'stealthclaim')).then(BigInt).catch(() => null); fee.set(l.leaf, fees[tk]); }
+    }
+    const { claim } = autoClaimPick({ locks: open, fee: (l) => fee.get(l.leaf), tried: ACLAIM.tried });
+    if (!claim.length) return;
+    for (const l of claim) ACLAIM.tried.add(String(l.leaf).toLowerCase());
+    const status = autoStatus(), run = newRun('eth');
+    run.away = true; run.release = () => {};                                                    // nobody is watching a sheet: progress is in Activity, a failure is a note
+    let hint = null;                                                                             // the first note in a browser also says where to stop it
+    const told = (l, f) => { hint ??= autoClaimHint(acStore()); toast(html`Claimed ${lockWhat([l])} sent to you${f > 0n ? ', less the relay fee' : ''}.${hint ? ' Claiming is automatic: you can stop it in your wallet.' : ''}`); hint = false; };
+    try { await settleLocks(run, 'claim', status, new Set(claim.map((l) => String(l.leaf).toLowerCase())), told); }
+    catch (e) { run.fail(status, e); }
+    finally { endRun(run); }
+    rerender('eth');
+  } finally { ACLAIM.busy = false; }
+}
+return { renderProve, renderAct, autoClaim };
 }

@@ -262,7 +262,8 @@ try {
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:eth' && await page.$eval('#bt', (b) => b.dataset.dir) === 'out', 'the link #teth/out opens on tETH to Bitcoin');
     await page.waitForTimeout(800);
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone');
-    ok(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(21, 19, 14)', 'dark paper');
+    const [bg, skin] = await page.evaluate(() => [(() => { const b = getComputedStyle(document.body).backgroundColor; return b === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).backgroundColor : b; })(), document.documentElement.dataset.skin || 'graphite']);
+    ok(bg === { classic: 'rgb(21, 19, 14)', graphite: 'rgb(19, 20, 23)' }[skin], `dark paper, its skin's (${skin}: ${bg})`);
     await shot(page, 'phone-dark');
     await shot(page, 'phone-dark-full', true);
     for (const [id, name] of [['#rf', 'phone-reflection'], ['#mv-h', 'phone-moves']]) {
@@ -353,11 +354,11 @@ try {
     await page.waitForSelector('.sm summary', { state: 'attached' });
     await page.waitForTimeout(500);
     const read = () => page.evaluate(() => {
-      const s = document.querySelector('.sm summary'), t = document.querySelector('.sm-p a[href="/bridge/"]'), d = s.querySelector(':scope > .bd');
-      return { dot: !!d && !d.hidden, label: s.getAttribute('aria-label'), tag: t?.lastElementChild && !t.lastElementChild.hidden ? t.lastElementChild.textContent : '' };
+      const s = document.querySelector('.sn > a[href="/#/chains"]'), d = s.querySelector(':scope > .bd'), l = s.getAttribute('aria-label') || '';
+      return { dot: !!d && !d.hidden, label: l, tag: /(\d+) needs you$/.test(l) ? `${/(\d+) needs you$/.exec(l)[1]} needs you` : /(\d+) bridges? under way$/.test(l) ? `${/(\d+) bridges? under way$/.exec(l)[1]} under way` : '' };
     });
     let m = await read();
-    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the menu button carries a dot, and the menu's Bridges entry says what waits on the holder (${JSON.stringify(m)})`);
+    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the header's Bridge entry carries a dot and says what waits on the holder (${JSON.stringify(m)})`);
     await page.evaluate(([pub, a, b]) => {
       localStorage.setItem('tacit-burndep-bridge-v1:mainnet:' + pub, a); localStorage.setItem('tacit-crossout-bridge-v1:mainnet:' + pub, b);
       window.dispatchEvent(new StorageEvent('storage', { key: 'tacit-crossout-bridge-v1:mainnet:' + pub }));
@@ -371,8 +372,26 @@ try {
     }, [PUB, JSON.stringify(OUT.map((r) => ({ ...r, stage: 'minted' })))]);
     await page.waitForTimeout(300);
     m = await read();
-    ok(!m.dot && !m.tag && m.label === 'More pages', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
+    ok(!m.dot && !m.tag && m.label === 'Bridge', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
     await browser.close();
+  }
+
+  // ── a move back Bitcoin will not take: the row says what Bitcoin said, and what to press ──
+  {
+    const rec = (extra) => ({ id: 'mb1', network: 'mainnet', walletPub: PUB, path: 'deposit', stage: 'reclaim-sent', reclaimFrom: 'traced', createdAt: NOW - 5 * 86400e3,
+      source: { txid: 'aa'.repeat(32), vout: 0, assetId: TAC_ID, ticker: 'TAC', amount: { __big: '24018000000' } }, reclaim: { txid: 'd1'.repeat(32), commitTxid: 'd2'.repeat(32), commitHex: '00', revealHex: '00' }, ...extra });
+    const text = async (extra) => {
+      const { browser, page, errors } = await openPage({ width: 1024, height: 800 }, { rows: { in: [rec(extra)], out: [] } });
+      await page.waitForSelector('#mine li', { timeout: 20000 });
+      const t = (await page.textContent('#mine')).replace(/\s+/g, ' ');
+      await browser.close();
+      return { t, errors };
+    };
+    const waiting = await text({});
+    ok(/Moving back to your Bitcoin address/.test(waiting.t) && !/Move it back again/.test(waiting.t) && waiting.errors.length === 0, 'a move back that is only waiting says it is moving back, and offers nothing');
+    const refused = await text({ lastError: { message: 'burndep-ux: Bitcoin has not taken the move back: mempool min fee not met, 120 < 250', at: NOW }, errorCount: 4 });
+    ok(/Moving back to your Bitcoin address/.test(refused.t) && /mempool min fee not met/.test(refused.t) && /4 tries/.test(refused.t) && /Your TAC has not moved\. Move it back again signs a fresh move/.test(refused.t) && refused.errors.length === 0,
+      `a move back Bitcoin keeps refusing shows Bitcoin's words and says Move it back again is the way on (${refused.t.slice(0, 160)})`);
   }
 
   // ── a token the front page kept: its crossings read as it, not as TAC ──

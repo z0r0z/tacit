@@ -2,8 +2,8 @@
 // rows; a browser that has opened a Tacit wallet sees each one by its address and what opens it, and the other ways in as tiles. Every page that opens a
 // Tacit key opens it from here (trade/key.js for the pages with a key session, trade/btc.js for the Bitcoin market), so the sheet is the same on each.
 // What the sheet looks like is trade/sheet.js's; this file is what it says and does.
-import { overlay, esc, mark } from '/trade/sheet.js?cb=d857446c';
-import { short } from '/trade/util.js?cb=1d2cd8d3';
+import { overlay, esc, mark } from '/trade/sheet.js?cb=dc9667e1';
+import { short } from '/trade/util.js?cb=9c8b4133';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
 
 export class Cancelled extends Error { constructor(m = 'Cancelled.') { super(m); this.unlockCancelled = true; } }
@@ -71,7 +71,7 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
         <div class="ways">${tiles.join('')}${pk ? way('passkey', 'key', 'Passkey', 'Touch ID, Windows Hello or a security key') : ''}</div>`;
     } else {
       const eth = opt('eth', `${mark('eth')}Ethereum wallet`, here ? `${esc(short(here.address))} is connected here. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? esc(sole.name) : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.', here || (sole && first !== 'btc') ? 'main' : '');
-      const btc = canBtc ? opt('btc', `${mark('btc')}Bitcoin wallet`, `Xverse, Leather or UniSat.${session.btcSeen && !session.btcSeen() ? ' None found in this browser.' : ''}`, first === 'btc' ? 'main' : '') : '';
+      const btc = canBtc ? opt('btc', `${mark('btc')}Bitcoin wallet`, `Xverse, Leather or UniSat${session.btcSeen && !session.btcSeen() ? ', once one is added to this browser' : ''}.`, first === 'btc' ? 'main' : '') : '';
       rows = `${first === 'btc' ? btc + eth : eth + btc}
         ${pk ? opt('passkey', `${mark('key')}Passkey`, 'Already made one? Touch ID, Windows Hello or a security key.') : ''}
         ${pk ? opt('new', `${mark('key')}No wallet yet? Create one`, 'Touch ID, Face ID or Windows Hello. Nothing to install.') : ''}`;
@@ -83,7 +83,7 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
       <p class="note err" role="alert" hidden></p>
       <p class="note wait" role="status" hidden></p>
       ${links ? `<p class="more">${links}</p>` : ''}
-      ${canPaste ? '<form class="amt" hidden><input type="password" placeholder="64-character Tacit key" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="submit" data-in="key">Open</button></form>' : ''}
+      ${canPaste ? '<form class="amt" hidden><input type="password" placeholder="64-character Tacit key" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="submit" data-in="key">Open</button></form>' : ''}
     </div>`;
     const paste = o.body.querySelector('form.amt'), err = o.body.querySelector('.note.err'), wait = o.body.querySelector('.note.wait'), more = o.body.querySelector('.more');
     let line = null;

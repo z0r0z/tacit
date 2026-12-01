@@ -3,7 +3,7 @@
 // The pool module is a stand-in that records what it is asked: its own maths is tested elsewhere.
 //   node tests/btc-borrow.test.mjs
 import assert from 'node:assert/strict';
-import { makeLoans, exactNotes, bondGap, bondCall, ESCROW, lockPad, lockRate, loanHealth, borrowAt, SAFE_RATIOS, NEAR_FALL, NEAR_CLEAR, fallToLiq, fallText, liqPhrase, healthLine, approaching, loanId, loanTag } from '../dapp/btc-borrow.js';
+import { makeLoans, riskNote, exactNotes, bondGap, bondCall, ESCROW, lockPad, lockRate, loanHealth, borrowAt, SAFE_RATIOS, NEAR_FALL, NEAR_CLEAR, fallToLiq, fallText, liqPhrase, healthLine, approaching, loanId, loanTag } from '../dapp/btc-borrow.js';
 import * as secp from '@noble/secp256k1';
 import { sha256 } from '@noble/hashes/sha256';
 import { hmac } from '@noble/hashes/hmac';
@@ -109,6 +109,11 @@ for (const [f, j] of [[null, null], [{ fastestFee: 3 }, null], [{ fastestFee: 40
 }
 assert.equal(lockPad(null, null), 2983n, 'at the 5 sat/vB fallback: (546 dust + 1,060 + 1,105 in fees) and a tenth more');
 assert.deepEqual([lockRate(null, null), lockRate({ fastestFee: 3 }, null), lockRate(null, { 1: 12.4 }), lockRate(null, { 2: 7 })], [5, 3, 13, 7], 'the rate the pad is sized at, which the lock is sent at');
+// The network's own reading (tacit.js getFeeRate, which may be under 1 sat/vB where the recommended fee stops at 1) is the rate when the page has one; with none, nothing is different.
+assert.equal(lockRate({ fastestFee: 1 }, null, 0.257), 0.257, 'the reading wins over the recommended fee'); assert.equal(lockRate({ fastestFee: 3 }, null, null), 3); assert.equal(lockRate({ fastestFee: 3 }, null, 0), 3, 'a reading of nothing is no reading');
+assert.equal(lockPad({ fastestFee: 1 }, null, 2, 0.257), 931n, 'at 0.257 sat/vB: (546 dust + two 150-sat floors) and a tenth more, not the 1,701 the 1 sat/vB rate and its 500-sat floors gave');
+assert.equal(lockPad({ fastestFee: 1 }, null, 2), 1701n, 'with no reading, the recommended 1 sat/vB: (546 + 500 + 500) and a tenth more');
+assert.equal(lockPad({ fastestFee: 2 }, null, 2), lockPad(null, null, 2, 2), 'an explicit rate of 2 is the same pad as a recommended 2');
 const order = [];
 const lockTL = { pool: { CBTC_ZK_ASSET_ID: '0xcbtc' }, syncCbtcLockReservations: async (priv) => { order.push(['sync', priv]); } };
 const lockRes = { lockTxid: 'aa'.repeat(32), lockVout: 1, vBtc: 50000n, anchor: { txid: 'bb'.repeat(32), vout: 0 }, extra: 1 };
@@ -179,5 +184,27 @@ assert.deepEqual({ ...got.record, at: 0 }, { lockTxid: 'aa'.repeat(32), lockVout
   assert.equal(borrowAt({ sats: 1_000_000n, usdBtc: 100000, pct: 150 }), 666.66);
   for (const pct of [250, 200, 175, 150]) assert.ok(h(borrowAt({ sats: 1_000_000n, usdBtc: 100000, pct })).ratio >= pct, `at ${pct}% the amount filled keeps at least ${pct}%`);
   assert.equal(borrowAt({ sats: 0n, usdBtc: 100000, pct: 200 }), 0); assert.equal(borrowAt({ sats: 5n, usdBtc: NaN, pct: 200 }), 0);
+}
+
+// ── thin ratios are warned about ──
+assert.equal(riskNote(200, 130), null, 'a ratio of 175% or more has nothing to add');
+assert.equal(riskNote(175, 130), null);
+assert.equal(riskNote(130, 130), null, 'already at the line: the loan row says so');
+assert.equal(riskNote(NaN, 130), null); assert.equal(riskNote(150, 0), null);
+assert.match(riskNote(150, 130), /At 150%, bitcoin falling 13% makes this loan liquidatable\. A liquidation takes all of the cBTC behind it.*about 30% of the loan's value/, 'the fall to the line and what a liquidation takes');
+assert.match(riskNote(160, 130), /falling 18% /);
+
+// ── topping up ──
+{
+  const base = { controller: '0xC', debtValue: '900', rateSnapshot: '0xrate', positionOwner: '0xOWNER' };
+  const tree = { root: '0xtroot', pathFor: (i) => ({ path: [`path${i}`] }) };
+  const topNote = { asset: '0x01', cx: '3', cy: '4', value: '250', blinding: 'bl2', leafIndex: 9, path: ['np'], owner: 'own2', secret: 'sec2', root: '0xnroot' };
+  const a = L.topupArgs(t, 'PRIV', { p: base, ownerPriv: 'OPRIV', basket: [{ asset: '0x01', value: '7' }], tree, index: 4, note: topNote });
+  assert.deepEqual(a, { controller: '0xC', debtValue: 900n, rateSnapshot: '0xrate', oldBasket: [{ asset: '0x01', value: 7n }],
+    addedCollateral: [{ asset: '0x01', cx: '3', cy: '4', value: '250', blinding: 'bl2', leafIndex: 9, path: ['np'], owner: 'own2', nk: 'sec2' }],
+    positionIndex: 4, positionPath: ['path4'], spendRoot: '0xnroot', cdpPositionRoot: '0xtroot', positionOwner: '0xOWNER', positionOwnerPriv: 'OPRIV' }, 'the same debt, the position as it stands, and the note as the added leg under the note\'s own root');
+  assert.deepEqual(L.toppedBasket([{ asset: '0x01', value: '7' }], topNote), [{ asset: '0x01', value: '257' }], 'the note joins its asset\'s leg');
+  assert.deepEqual(L.toppedBasket([{ asset: '0x02', value: '5' }], topNote), [{ asset: '0x02', value: '5' }, { asset: '0x01', value: '250' }], 'or becomes a leg of its own');
+  assert.deepEqual(L.toppedBasket([{ asset: '0xAB', value: 1n }], { asset: '0xab', value: 2n }), [{ asset: '0xAB', value: '3' }], 'assets match without regard to case, and bigint values are kept exact');
 }
 console.log('btc-borrow: all checks passed');

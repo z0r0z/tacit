@@ -1,0 +1,49 @@
+name: tacit-bot PR state
+
+# When a pull request the code agent opened (its branch is bot/<run id>) is merged or closed, the report tacit-bot posted for it in the review channel is edited to say so: its first
+# line reads "Merged" or "Closed without merging" and no longer "Draft PR for review" (the labels people gave it and its buttons stay). Nothing is decided here: it only tells Discord what
+# GitHub says. Run it by hand ("Run workflow", the PR's number) for a bot PR that was closed before this existed or whose message was not updated.
+#
+# Secret: NUDGER_SECRET (the same one tools/pr-agent's report uses). Variable: PR_AGENT_REPORT_API (default https://api.tacit.finance).
+
+permissions:
+  contents: read
+  pull-requests: read
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Number of the bot/ pull request to tell Discord about'
+        required: true
+
+jobs:
+  state:
+    name: Tell the review channel
+    # a bot/ branch of this repository only (a fork's branch of the same name has no secrets and is not the agent's)
+    if: >-
+      github.repository == 'z0r0z/tacit' && (github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.pull_request.head.ref, 'bot/') && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say what became of the pull request
+        env:
+          NUDGER_SECRET: ${{ secrets.NUDGER_SECRET }}
+          API: ${{ vars.PR_AGENT_REPORT_API || 'https://api.tacit.finance' }}
+          GH_TOKEN: ${{ github.token }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          INPUT_PR: ${{ inputs.pr }}
+        run: |
+          n="${EVENT_PR:-$INPUT_PR}"
+          case "$n" in ''|*[!0-9]*) echo "need a pull request number"; exit 1 ;; esac
+          [ -n "$NUDGER_SECRET" ] || { echo "NUDGER_SECRET is not set"; exit 1; }
+          # what GitHub says now (not what the event carried); the branch and the address go into the JSON by jq, never into a command line
+          info=$(gh pr view "$n" --repo "$GITHUB_REPOSITORY" --json state,headRefName,url)
+          body=$(printf '%s' "$info" | jq -c '{branch: .headRefName, url: .url, state: (if .state == "MERGED" then "merged" elif .state == "CLOSED" then "closed" else "open" end)}')
+          echo "$body" | jq -r '"PR \(.url) (\(.branch)): \(.state)"'
+          case "$body" in *'"state":"open"'*) echo "still open: nothing to say"; exit 0 ;; esac
+          printf '%s' "$body" | curl -sS --fail-with-body -X POST "${API%/}/pr-agent/pr-state" -H "authorization: Bearer $NUDGER_SECRET" -H 'content-type: application/json' --data-binary @-
+          echo

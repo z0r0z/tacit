@@ -64,7 +64,7 @@ function mount(over = {}) {
   const p = page(), key = over.key || keyStub(), st = over.session || sessionStub();
   const state = { signIns: 0, opens: 0, says: [], discovers: 0 };
   const ui = mountFast({
-    root: p.root, keyS: key, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
+    root: p.root, keyS: key, sellEstimate: over.sellEstimate, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
     discover: over.discover || (async () => { state.discovers++; return over.providers ?? [provider('Tacit')]; }),
     signIn: over.signIn || (async () => { state.signIns++; key.open(); }),
     open: over.open || (async () => { state.opens++; return st.session; }), say: (t) => state.says.push(t),
@@ -99,7 +99,7 @@ test('no provider listed, or none answering: the page says none is online and th
     await until(() => /No provider is online/.test(text(m.$('fx-lp'))), 'the offline line');
     assert.match(text(m.$('fx-lp')), /Open your wallet to wait for one, or to provide/);
     assert.equal(m.$('fx-go').hidden, false, 'with nobody providing, the wallet still opens: it is how the first provider starts');
-    assert.equal(m.$('fx-go').textContent, 'Open wallet');
+    assert.equal(m.$('fx-go').textContent, 'Sign in');
     assert.equal(m.$('fx-form').hidden, true);
     m.ui.destroy();
   }
@@ -163,7 +163,7 @@ test('a provider\'s terms are shown, and its name is text, not markup', async ()
   assert.match(text(m.$('fx-lp')), /<img src=x/);
   assert.match(text(m.$('fx-lp')), /0\.30% \+ 1 TAC fee/);
   assert.match(text(m.$('fx-lp')), /10 to 1,000 TAC/);
-  assert.equal(m.$('fx-go').textContent, 'Open wallet');
+  assert.equal(m.$('fx-go').textContent, 'Sign in');
   assert.equal(m.$('fx-form').hidden, true, 'no form before a key');
 });
 
@@ -171,7 +171,7 @@ test('several providers: how many, the lowest fee, the widest range, and what th
   const m = mount({ providers: [provider('Slow', { feeBps: 50 }), provider('Cheap', { feeBps: 20, minAmount: String(50n * TAC), maxAmount: String(5000n * TAC), available: String(800n * TAC) }), provider('Small', { feeBps: 40, maxAmount: String(200n * TAC) })] });
   await until(() => /online/.test(text(m.$('fx-lp'))), 'the summary');
   const t = text(m.$('fx-lp'));
-  assert.match(t, /3 providers online/); assert.match(t, /from 0\.20% \+ 1 TAC fee/);
+  assert.match(t, /3 providers online/); assert.match(t, /cheapest 0\.20% \+ 1 TAC fee/);
   assert.match(t, /10 to 1,000 TAC now/, 'the most any one of them can take now, when it is under the most they take');
 });
 
@@ -211,7 +211,7 @@ test('a full provider\'s least is not the summary\'s: the range is what the prov
   const m = mount({ providers: [provider('Full', { feeBps: 5, minAmount: String(5n * TAC), available: String(2n * TAC) }), provider('Room', { feeBps: 40, minAmount: String(50n * TAC), available: String(500n * TAC) })] });
   await until(() => /online/.test(text(m.$('fx-lp'))), 'the summary');
   const t = text(m.$('fx-lp'));
-  assert.match(t, /2 providers online/); assert.match(t, /from 0\.40%/, 'the fee of the one that can take a bridge'); assert.match(t, /50 to 500 TAC now/);
+  assert.match(t, /2 providers online/); assert.match(t, /1 with room.*0\.40%/, 'the fee of the one that can take a bridge'); assert.doesNotMatch(t, /cheapest/, 'one with room is not the cheapest of any'); assert.match(t, /50 to 500 TAC now/);
   assert.doesNotMatch(t, /5 to 2 TAC|5 to 500/);
 });
 
@@ -248,7 +248,7 @@ test('the key\'s own provider is not one to bridge with: it is left out of the s
   assert.deepEqual(m.st.calls.asked[0].names, ['Other']);
 });
 
-test('Open wallet: the key sheet, then the TAC on Bitcoin and an amount field', async () => {
+test('Sign in: the key sheet, then the TAC on Bitcoin and an amount field', async () => {
   const m = mount();
   await signIn(m);
   await until(() => /12,345 TAC on Bitcoin/.test(text(m.$('fx-bal'))), 'the balance');
@@ -260,6 +260,28 @@ test('Open wallet: the key sheet, then the TAC on Bitcoin and an amount field', 
   await until(() => !n.$('fx-go').hidden, 'the button');
   n.$('fx-go').click(); await tick(30);
   assert.equal(n.$('fx-st').textContent, ''); assert.equal(n.$('fx-form').hidden, true);
+});
+
+test('before a key: the amount can be typed, the cheapest provider with room is the estimate, and the amount is quoted once signed in', async () => {
+  const m = mount({ providers: [provider('Full', { feeBps: 10, flatFee: '0', available: '0' }), provider('Dear', { feeBps: 300, flatFee: String(10n * TAC) }), provider('Mid', { feeBps: 150, flatFee: String(2n * TAC) })] });
+  await until(() => /providers online/.test(text(m.$('fx-lp'))), 'the summary');
+  const t = text(m.$('fx-lp'));
+  assert.match(t, /3 providers online/); assert.match(t, /2 with room/); assert.match(t, /cheapest 1\.50% \+ 2 TAC fee/, 'the cheapest of the ones with room, not the full one');
+  assert.equal(m.$('fx-pre').hidden, false, 'the amount comes first'); assert.equal(m.$('fx-form').hidden, true); assert.equal(m.$('fx-go').textContent, 'Sign in');
+  m.$('fx-pre-amt').value = '100'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input'));
+  await until(() => !m.$('fx-pre-out').hidden, 'the estimate');
+  assert.equal(m.$('fx-pre-big').textContent, '96.5', '100 less 1.5 and 2 TAC');
+  assert.match(text(m.$('fx-pre-recv')), /Fee 3\.5 TAC/); assert.match(text(m.$('fx-pre-recv')), /Mid/); assert.doesNotMatch(text(m.$('fx-pre-recv')), /Full/);
+  assert.equal(m.$('fx-go').textContent, 'Sign in to bridge');
+  assert.deepEqual(m.st.calls.asked, [], 'nothing is asked of a provider before a key');
+  m.$('fx-pre-amt').value = '5'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input')); await tick(2);
+  assert.equal(m.$('fx-pre-out').hidden, true); assert.match(m.$('fx-pre-st').textContent, /least is 10 TAC/);
+  m.$('fx-pre-amt').value = '100'; m.$('fx-pre-amt').dispatchEvent(new m.dom.window.Event('input')); await tick(2);
+  await signIn(m);
+  assert.equal(m.$('fx-pre').hidden, true);
+  await until(() => m.st.calls.asked.length > 0, 'the quote');
+  assert.equal(m.$('fx-amt').value, '100', 'the amount typed before the key is the form\'s');
+  assert.equal(m.st.calls.asked[0].units, 100n * TAC);
 });
 
 test('the amount: checked against the providers\' limits and the balance, quoted when it is fine, the fee shown', async () => {
@@ -286,7 +308,7 @@ test('the amount: checked against the providers\' limits and the balance, quoted
   assert.equal(m.$('fx-amt').value, '500');
 });
 
-test('the best of several quotes is shown with its provider, every provider that can take the amount is asked, and all the quotes go to the press', async () => {
+test('the best of several quotes is shown with its provider, every provider that can take the amount is asked, and only quotes no worse than the one confirmed go to the press', async () => {
   const ps = [provider('Slow', { feeBps: 50 }), provider('Cheap', { feeBps: 20 }), provider('Small', { feeBps: 10, maxAmount: String(80n * TAC) }), provider('Down', { feeBps: 5 })];
   const m = mount({ providers: ps, session: sessionStub({ failFor: new Set(['Down']) }) });
   await signIn(m);
@@ -295,7 +317,22 @@ test('the best of several quotes is shown with its provider, every provider that
   assert.match(text(m.$('fx-recv')), /Provider Cheap/); assert.equal(m.$('fx-big').textContent, '98.8');
   await press(m);
   await until(() => m.st.calls.starts.length === 1, 'the start');
-  assert.deepEqual(m.st.calls.starts[0].quotes.map((x) => x.provider.name), ['Cheap', 'Slow'], 'the best first, then the next to try');
+  assert.deepEqual(m.st.calls.starts[0].quotes.map((x) => x.provider.name), ['Cheap'], 'the confirmed quote; one that pays less is not tried without another press');
+});
+
+test('the confirmed provider cannot hold the payout: one that pays less is shown with its terms and needs another press, and is not started', async () => {
+  const st = sessionStub(), start = st.session.start;
+  st.session.start = async (a) => { if (a.quotes[0].provider.name === 'Cheap') throw new Error('the provider cannot hold that amount'); return start(a); };
+  const m = mount({ providers: [provider('Slow', { feeBps: 500 }), provider('Cheap', { feeBps: 20 })], session: st });
+  await signIn(m);
+  typeIn(m, '100'); await until(() => !m.$('fx-recv').hidden, 'the quote');
+  await press(m);
+  await until(() => /The quote changed/.test(m.$('fx-st').textContent), 'the new terms said');
+  assert.equal(st.calls.starts.length, 0, 'nothing locked on the dearer quote');
+  assert.match(text(m.$('fx-recv')), /Provider Slow/);
+  m.$('fx-go').click();
+  await until(() => st.calls.starts.length === 1, 'the start once pressed again');
+  assert.equal(st.calls.starts[0].quotes[0].provider.name, 'Slow');
 });
 
 test('a quote asked again at the press that pays less than the one confirmed is shown, not locked: the next press locks on it', async () => {
@@ -322,8 +359,13 @@ test('a quote asked again at the press that pays less than the one confirmed is 
   assert.equal(st.calls.starts[0].quotes[0].quote.evmAmount, 97n * TAC);
 });
 
-test('a bridger who came by a provider\'s link is paired with it when it quotes, even when another is cheaper, and with the best when it does not', async () => {
-  const ps = [provider('Linked', { feeBps: 50 }), provider('Cheap', { feeBps: 20 })];
+test('a bridger who came by a provider\'s link is paired with it when its quote is about as good as the best, and with the best when it is not or does not quote', async () => {
+  const dear = mount({ providers: [provider('Linked', { feeBps: 50 }), provider('Cheap', { feeBps: 20 })], pinned: () => pairId('Linked') });
+  await signIn(dear);
+  typeIn(dear, '100'); await until(() => !dear.$('fx-recv').hidden, 'the quote');
+  assert.match(text(dear.$('fx-recv')), /Provider Cheap/, 'a paired provider that asks more is not put first');
+  assert.match(text(dear.$('fx-recv')), /The provider you paired with asks more than the best quote now/);
+  const ps = [provider('Linked', { feeBps: 25 }), provider('Cheap', { feeBps: 20 })];
   const m = mount({ providers: ps, pinned: () => pairId('Linked') });
   await signIn(m);
   typeIn(m, '100'); await until(() => !m.$('fx-recv').hidden, 'the quote');
@@ -422,7 +464,7 @@ test('a key that locks or changes drops the session: the form closes, the timer 
   await signIn(m);
   typeIn(m, '50'); await until(() => !m.$('fx-recv').hidden, 'a quote');
   m.key.lock(); await tick(5);
-  assert.equal(m.$('fx-form').hidden, true); assert.equal(m.$('fx-go').textContent, 'Open wallet'); assert.match(m.$('fx-st').textContent, /locked/);
+  assert.equal(m.$('fx-form').hidden, true); assert.equal(m.$('fx-go').textContent, 'Sign in'); assert.match(m.$('fx-st').textContent, /locked/);
   assert.equal(m.st.calls.stops, 1); assert.equal(m.$('fx-amt').value, '');
   assert.equal(m.$('fx-go').hidden, false); m.$('fx-go').click(); await until(() => !m.$('fx-form').hidden, 'the form after a new key');
   assert.equal(m.state.opens, 2, 'one read for the key opened by the press');
@@ -437,11 +479,11 @@ test('a key that locks or changes drops the session: the form closes, the timer 
 
 test('a key opened elsewhere on the page (the provider panel) is read here too: the card never asks to open a wallet that is open', async () => {
   const m = mount();
-  await until(() => m.$('fx-go').textContent === 'Open wallet', 'the button');
+  await until(() => m.$('fx-go').textContent === 'Sign in', 'the button');
   m.key.open();
   await until(() => !m.$('fx-form').hidden, 'the form');
   assert.equal(m.state.signIns, 0); assert.equal(m.state.opens, 1);
-  assert.notEqual(m.$('fx-go').textContent, 'Open wallet');
+  assert.notEqual(m.$('fx-go').textContent, 'Sign in');
   m.ui.destroy();
 });
 
@@ -500,6 +542,12 @@ test('what the lock costs on Bitcoin is read before the press: the fee shown, an
   await signIn(m);
   typeIn(m, '100'); await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))), 'the fee row');
   assert.match(text(m.$('fx-recv')), /Bitcoin fee ≈ 11,146 sats/); assert.match(text(m.$('fx-recv')), /8,046 of it is the provider's take/); assert.deepEqual(st.calls.costs, [100n * TAC], 'priced for the amount quoted');
+  assert.match(text(m.$('fx-recv')), /the provider keeps it if the bridge does not go through/, 'a take that is not locked with the lock is said to be kept on a failure');
+  assert.doesNotMatch(text(m.$('fx-recv')), /comes back to you/);
+  cost = { fee: 3100, take: 8046, total: 11146, have: 50000, short: false, takeInLock: true };
+  typeIn(m, '102'); await until(() => /comes back to you/.test(text(m.$('fx-recv'))), 'a take locked with the lock');
+  assert.doesNotMatch(text(m.$('fx-recv')), /keeps it if the bridge does not go through/);
+  cost = { fee: 3100, take: 8046, total: 11146, have: 50000, short: false };
   assert.equal(m.$('fx-go').disabled, false);
   cost = { fee: 3100, take: 8046, total: 11146, have: 1200, need: 11146, short: true };
   typeIn(m, '101'); await until(() => /holds 1,200 sats for fees/.test(m.$('fx-st').textContent), 'the shortfall said');
@@ -520,24 +568,63 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
     if (mode === 'unread') throw lineage('lineage_unread', { unread: ['x:0'] });
     return { fee: 3100, take: 8046, total: 11146, have: 50000, short: false };
   };
-  const m = mount({ session: st, discover: async () => [provider('Tacit')] });
+  const asked = [];
+  const m = mount({ session: st, discover: async () => [provider('Tacit')], sellEstimate: async (units) => { asked.push(units); return { sats: 2_874_000, filledUnits: units, whole: true, usd: 1742.1 }; } });
   await signIn(m);
   typeIn(m, '100'); await until(() => release, 'the check under way');
   assert.match(m.$('fx-st').textContent, /Checking your TAC/, 'the wait is said');
   release(); release = null;
   await until(() => /Nothing was locked/.test(m.$('fx-st').textContent), 'the refusal said');
-  assert.match(m.$('fx-st').textContent, /5,000 TAC of yours has a history that includes a move through Bitcoin’s shielded pool, which the bridge’s proof does not follow, and no provider online takes it right now/);
+  assert.match(m.$('fx-st').textContent, /5,000 TAC of yours has a history that includes a move through Bitcoin’s shielded pool, which no provider takes right now, so the fast bridge cannot carry it/);
   assert.match(m.$('fx-st').textContent, /Your other TAC on Bitcoin, 800, can still go: try a smaller amount/);
-  assert.equal(m.$('fx-st').className, 'status err');
+  assert.equal(m.$('fx-st').className, 'status soft', 'a refused history is said calmly, not as an error');
+  assert.equal(m.$('fx-go').hidden, true, 'no dead press while the way on is to sell'); assert.equal(m.$('fx-sell').querySelector('a').className, 'btn');
   assert.equal(m.$('fx-recv').hidden, true, 'no quote is shown for a lock that would be refused');
   assert.equal(m.$('fx-go').disabled, true);
+  assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
+  assert.equal(m.$('fx-sell').querySelector('a').getAttribute('href'), '/trade/tac/?lane=btc');
+  assert.match(m.$('fx-via-in').textContent, /Sell 5,000 TAC for sats.*Swap the sats to ETH.*Buy TAC on Ethereum/, 'and the way round, by sats, is said in order');
+  await until(() => /Right now buyers on the Bitcoin market would take all of it for about 2,874,000 sats \(about \$1742\.10\)/.test(m.$('fx-via-est').textContent), 'the live estimate');
+  assert.match(m.$('fx-via-est').textContent, /List it at a price of your own/, 'with the way to ask for more');
+  assert.ok(!/%|loss|only|warning|less than|discount/i.test(m.$('fx-via-est').textContent), 'and nothing alarming in it');
+  assert.deepEqual(asked, [5000n * TAC], 'asked once, for the amount the refusal names, however often the card is drawn');
+  assert.equal(m.$('fx-via-dest').querySelectorAll('button').length, 2); assert.equal(m.$('fx-via-dest').querySelector('[aria-checked="true"]').dataset.dest, 'private', 'private is the default place');
+  assert.match(m.$('fx-via-in').querySelectorAll('a')[2].getAttribute('href'), /private=to/);
+  m.$('fx-via-dest').querySelector('[data-dest="wallet"]').click();
+  assert.match(m.$('fx-via-in').querySelectorAll('a')[2].getAttribute('href'), /private=from/, 'choosing public TAC changes the last step'); assert.equal(m.$('fx-via-dest').querySelector('[aria-checked="true"]').dataset.dest, 'wallet');
+  m.$('fx-via-dest').querySelector('[data-dest="private"]').click(); assert.equal(m.$('fx-via-in').querySelectorAll('a').length, 3);
   // a history that could not be read is said, and the quote stays: the press looks again
   mode = 'unread'; typeIn(m, '101'); await until(() => release, 'the second check'); release(); release = null;
   await until(() => /Could not read this TAC’s history/.test(m.$('fx-st').textContent), 'the read said');
   assert.equal(m.$('fx-recv').hidden, false, 'the quote stands'); assert.equal(m.$('fx-go').disabled, false);
+  assert.equal(m.$('fx-sell').hidden, true, 'a history that could not be read is not a refusal: no sale is suggested');
   // and a lock that passes is offered as before
   mode = 'fine'; typeIn(m, '102'); await until(() => release, 'the third check'); release(); release = null;
   await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))), 'the fee row'); assert.doesNotMatch(m.$('fx-st').textContent, /Checking|Nothing was locked/);
+});
+
+test('PROTOTYPE: every provider turns the history away, but one names a price for it: that quote is asked for and offered, with a note of why it costs more', async () => {
+  const st = sessionStub();
+  const asked = [], realAsk = st.session.quoteAll;
+  st.session.quoteAll = async (ps, units, o = {}) => {
+    asked.push({ names: ps.map((p) => p.name), lineage: !!o.lineage });
+    const r = await realAsk(ps, units);
+    if (o.lineage) for (const x of r.quotes) { x.quote.lineage = true; x.quote.fee += units / 50n; x.quote.evmAmount -= units / 50n; }
+    return r;
+  };
+  st.session.cost = async ({ quote }) => {
+    if (quote.lineage) return { fee: 3100, take: 8046, total: 11146, have: 50000, short: false };
+    throw Object.assign(new Error('fastbridge: lineage'), { code: 'lineage', refused: [{ amount: 100n * TAC, through: 'shielded' }], left: 0n });
+  };
+  const m = mount({ session: st, discover: async () => [provider('Shinobi', { lineageBps: 200 }), provider('Plain')] });
+  await signIn(m);
+  typeIn(m, '100'); await until(() => /Bitcoin fee/.test(text(m.$('fx-recv'))) || /Nothing was locked/.test(m.$('fx-st').textContent), 'an answer');
+  assert.deepEqual(asked.map((a) => a.lineage), [false, true]);
+  assert.deepEqual(asked[1].names, ['Shinobi'], 'only a provider that names a price is asked for it');
+  assert.equal(m.$('fx-sell').hidden, true, 'no refusal: the way on is the bridge');
+  assert.match(m.$('fx-st').textContent, /Shinobi takes it for a higher fee/);
+  assert.equal(m.$('fx-go').disabled, false);
+  m.ui.destroy();
 });
 
 test('the page shows the best quote whose provider takes the TAC to be locked, and says nothing of kinds of TAC while one does', async () => {
@@ -594,7 +681,7 @@ test('a holder whose lock must spend TAC the bridge\'s proof does not follow wai
   await signIn(m);
   typeIn(m, '100');
   await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait is offered, the provider that screens is no taker');
-  assert.match(m.$('fx-st').textContent, /no provider online takes it right now/);
+  assert.match(m.$('fx-st').textContent, /no provider takes right now/);
   m.$('fx-go').click(); await until(() => kept.has(m.key.key.pubHex), 'the want kept');
   await tick(120);
   assert.equal(told.length, 0, 'a provider that screens is online and takes the amount, but not this TAC: nothing is told');
@@ -611,7 +698,7 @@ test('a lock refused at the press (the check passed before, and not now) is said
   typeIn(m, '100'); await until(() => !m.$('fx-go').disabled, 'the quote');
   m.$('fx-go').click(); await until(() => /Press again/.test(m.$('fx-st').textContent), 'the first press');
   m.$('fx-go').click(); await until(() => /Nothing was locked/.test(m.$('fx-st').textContent), 'the refusal');
-  assert.match(m.$('fx-st').textContent, /3 TAC of yours has a history that includes a pool or farm trade on Bitcoin.*no provider online takes it/);
+  assert.match(m.$('fx-st').textContent, /3 TAC of yours has a history that includes a pool or farm trade on Bitcoin.*no provider takes right now/);
   assert.equal(st.calls.starts.length, 0);
 });
 
@@ -674,6 +761,439 @@ test('the wallet failing to open is said and the page can be pressed again', asy
   assert.equal(m.$('fx-form').hidden, true);
   m.$('fx-go').click();
   await until(() => !m.$('fx-form').hidden, 'the form on the second press');
+});
+
+// ── a bridge no one provider can take, split across several ──
+
+// three providers that take any TAC: A 500 at 1%, B 400 at 2%, C 300 at 4% (and 1 TAC flat each)
+const splitProviders = () => [provider('A', { available: String(500n * TAC), feeBps: 100, anyTac: true }), provider('B', { available: String(400n * TAC), feeBps: 200, anyTac: true }), provider('C', { available: String(300n * TAC), feeBps: 400, anyTac: true })];
+// a session that can split: the offer it gives is the one the test says, its start does what the test says
+function splitSession({ names = ['A', 'B', 'C'], amounts = [500n, 400n, 100n], stale = false, sweepError = null, notes = null, failed = [], unsent = 0, why = null, short = null, dearer = false } = {}) {
+  const base = sessionStub(), calls = { ...base.calls, offers: [], sweeps: [] };
+  const offerFor = (providers, units, over = {}) => {
+    const legs = (over.names || names).map((n, i) => {
+      const p = providers.find((x) => x.name === n), amount = (over.amounts || amounts)[i] * TAC, fee = (amount * BigInt(p.terms.feeBps)) / 10000n + p.terms.flatFee;
+      return { provider: p, amount, notes: [], quote: { id: 'q' + n, btcValue: amount, evmAmount: amount - fee - (dearer && over.fresh ? TAC : 0n), fee: fee + (dearer && over.fresh ? TAC : 0n), validUntil: Math.floor(Date.now() / 1000) + (stale && !over.fresh ? 20 : 600), minConfs: 1 } };
+    });
+    const fee = legs.reduce((s, l) => s + l.quote.fee, 0n);
+    return { ok: true, amount: units, legs, fee, receive: units - fee, minConfs: 1, cost: { total: 1200 * legs.length, take: 546 * legs.length, short: !!short, at: short ? short.at : null, need: short ? 1500 : null, have: short ? 700 : null }, high: { fee: false, take: false } };
+  };
+  const session = {
+    ...base.session,
+    sweepOffer: async (providers, units, o = {}) => {
+      calls.offers.push({ units, exclude: o.exclude ? [...o.exclude] : [] });
+      if (why) return { ok: false, ...why };
+      if (o.exclude && o.exclude.size) return offerFor(providers, units, { names: names.filter((n) => !providers.some((p) => p.name === n && o.exclude.has(p.id))), amounts: [600n, 400n], fresh: true });
+      return offerFor(providers, units, { fresh: calls.offers.length > 1 });
+    },
+    startSweep: async (offer) => {
+      calls.sweeps.push(offer);
+      if (sweepError) throw sweepError;
+      const started = offer.legs.slice(0, offer.legs.length - failed.length).map((l, i) => ({ rec: { id: 'swap' + i }, provider: l.provider, leg: i, ...(i < unsent ? { unsent: true } : {}) }));
+      base.setRecs(started.map((s, i) => rec({ id: String(i + 1).repeat(72).slice(0, 72), phase: 'built', title: 'Locking on Bitcoin', amount: String(offer.legs[i].amount), receive: String(offer.legs[i].quote.evmAmount), sweep: { id: 's1', part: i + 1, of: offer.legs.length } })));
+      return { id: 's1', started, failed: failed.map((error, k) => ({ leg: offer.legs.length - failed.length + k, provider: offer.legs[offer.legs.length - failed.length + k].provider, amount: offer.legs[offer.legs.length - failed.length + k].amount, error })) };
+    },
+  };
+  return { calls, session, setRecs: base.setRecs };
+}
+const waitsStub = () => ({ ask: async () => {}, kept: () => null, start: async () => null, stop: async () => {} });
+
+test('no one provider takes the amount but the providers do between them: the page offers a split, with each part, the fee, the Bitcoin fee and the time, and does not offer to wait', async () => {
+  const st = splitSession(), m = mount({ session: st, providers: splitProviders(), wants: waitsStub() });
+  await signIn(m);
+  assert.match(text(m.$('fx-lp')), /3 providers online.*cheapest 1\.00% \+ 1 TAC fee.*10 to 1,200 TAC$/, 'the line says what can be had by splitting');
+  typeIn(m, '1000');
+  await until(() => !m.$('fx-go').disabled && /parts/.test(m.$('fx-go').textContent), 'the offer');
+  assert.equal(m.$('fx-go').textContent, 'Bridge in 3 parts');
+  assert.deepEqual(st.calls.asked, [], 'no single quote was asked: no provider takes it whole');
+  assert.deepEqual(st.calls.offers, [{ units: 1000n * TAC, exclude: [] }]);
+  const r = text(m.$('fx-recv'));
+  assert.match(r, /Split 3 parts no one provider takes it whole/);
+  for (const [n, a] of [['A', '500'], ['B', '400'], ['C', '100']]) assert.match(r, new RegExp(`${n} ${a} TAC fee \\d+ \\(\\d+\\.\\d\\d%\\) · \\S+`), `${n}'s part, its fee and its key`);
+  assert.ok(!m.$('fx-recv').querySelector('.kv > span small'), 'the key sits on the detail line, where the page styles it, not run into the name');
+  assert.match(r, /Fee 20 TAC/, '5 + 1, 8 + 1 and 4 + 1 TAC'); assert.match(r, /Bitcoin fee ≈ 3,600 sats 3 locks, each with its own fee; 1,638 sats of it is the providers' take/);
+  assert.match(r, /Time about 15 minutes/); assert.match(r, /Each part is a bridge of its own/);
+  assert.equal(m.$('fx-big').textContent, '980', 'what is received is the amount less every part\'s fee');
+  assert.notEqual(m.$('fx-go').textContent, 'Wait for a provider', 'a bridge that can be split is not one to wait for');
+  assert.equal(m.$('fx-recv').hidden, false);
+  m.ui.destroy();
+});
+
+test('pressing a split bridge: the first press says what it locks and what happens if a part stops, the second starts every part, and each is listed as a part of the whole', async () => {
+  const st = splitSession(), m = mount({ session: st, providers: splitProviders() });
+  await signIn(m);
+  typeIn(m, '1000');
+  await until(() => !m.$('fx-go').disabled, 'the offer');
+  m.$('fx-go').click();
+  await until(() => m.$('fx-go').textContent === 'Press again to bridge', 'the confirmation');
+  assert.match(m.$('fx-st').textContent, /locks 1,000 TAC on Bitcoin in 3 separate locks, one for each of A, B, C/);
+  assert.match(m.$('fx-st').textContent, /A part that does not go through returns its lock to your address after about a day, and the others carry on/);
+  assert.equal(st.calls.sweeps.length, 0, 'nothing started on the first press');
+  m.$('fx-go').click();
+  await until(() => st.calls.sweeps.length === 1, 'the start');
+  assert.deepEqual(st.calls.sweeps[0].legs.map((l) => [l.provider.name, l.amount / TAC]), [['A', 500n], ['B', 400n], ['C', 100n]]);
+  await until(() => /Started in 3 parts/.test(m.$('fx-st').textContent), 'the note');
+  assert.equal(m.$('fx-amt').value, '', 'the amount is cleared');
+  await until(() => /Part 1 of 3/.test(text(m.$('fx-list'))), 'the list');
+  const list = text(m.$('fx-list'));
+  assert.match(list, /Part 1 of 3 · Locking on Bitcoin 500 TAC/); assert.match(list, /Part 3 of 3 · Locking on Bitcoin 100 TAC/);
+  m.ui.destroy();
+});
+
+test('a split bridge that could only be started in part says how much was not, and why; one signed but not sent says so', async () => {
+  const st = splitSession({ failed: [new Error('not started: the part before it could not be'), new Error('not started: the part before it could not be')] }), m = mount({ session: st, providers: splitProviders() });
+  // (the first of the two failed parts is the one that errored; the one after it was not tried)
+  await signIn(m); typeIn(m, '1000');
+  await press(m);
+  await until(() => /parts started/.test(m.$('fx-st').textContent), 'the partial note');
+  assert.match(m.$('fx-st').textContent, /^1 of 3 parts started\. The other 500 TAC was not: /);
+  assert.match(m.$('fx-st').textContent, /Bridge it again once the first locks have confirmed/);
+  assert.equal(m.$('fx-st').className, 'status err');
+  m.ui.destroy();
+  const u = splitSession({ unsent: 2 }), n = mount({ session: u, providers: splitProviders() });
+  await signIn(n); typeIn(n, '1000');
+  await press(n);
+  await until(() => /Signed, but Bitcoin has not taken 2 of the 3 locks yet/.test(n.$('fx-st').textContent), 'the unsent note');
+  n.ui.destroy();
+});
+
+test('a provider that cannot hold its part stops the bridge before anything is locked, and the split is planned again without it', async () => {
+  const B = splitProviders()[1];
+  const st = splitSession({ sweepError: Object.assign(new Error('B cannot hold its part of the bridge: the provider cannot take that amount right now'), { code: 'sweep-hold', provider: B }) });
+  const m = mount({ session: st, providers: splitProviders() });
+  await signIn(m); typeIn(m, '1000');
+  await press(m);
+  await until(() => /could not hold its part, so the split was planned again without it/.test(m.$('fx-st').textContent), 'the replan');
+  assert.deepEqual(st.calls.offers.map((o) => o.exclude), [[], [B.id]], 'planned again, with B left out');
+  assert.match(m.$('fx-st').textContent, /^B could not hold its part/);
+  assert.match(m.$('fx-st').textContent, /Press again to bridge/, 'the new split is confirmed before it goes');
+  assert.match(m.$('fx-go').textContent, /Press again to bridge/);
+  assert.doesNotMatch(text(m.$('fx-recv')), /\bB\b.*TAC fee/, 'B is not among the parts now');
+  assert.equal(st.calls.sweeps.length, 1, 'only the first attempt started anything, and it started nothing');
+  m.ui.destroy();
+});
+
+test('quotes that are about to run out are asked for again at the second press; a dearer split is shown first and needs another press', async () => {
+  const st = splitSession({ stale: true }), m = mount({ session: st, providers: splitProviders() });
+  await signIn(m); typeIn(m, '1000');
+  await until(() => !m.$('fx-go').disabled, 'the offer');
+  m.$('fx-go').click(); await until(() => m.$('fx-go').textContent === 'Press again to bridge', 'the confirmation');
+  m.$('fx-go').click();
+  await until(() => st.calls.sweeps.length === 1, 'the start');
+  assert.equal(st.calls.offers.length, 2, 'the split was planned again for fresh quotes');
+  assert.ok(st.calls.sweeps[0].legs.every((l) => l.quote.validUntil > Math.floor(Date.now() / 1000) + 300), 'and it is the fresh one that was started');
+  m.ui.destroy();
+  const d = splitSession({ stale: true, dearer: true }), n = mount({ session: d, providers: splitProviders() });
+  await signIn(n); typeIn(n, '1000');
+  await until(() => !n.$('fx-go').disabled, 'the offer');
+  n.$('fx-go').click(); await until(() => n.$('fx-go').textContent === 'Press again to bridge', 'the confirmation');
+  n.$('fx-go').click();
+  await until(() => /The quote changed\./.test(n.$('fx-st').textContent), 'the changed quote');
+  assert.equal(d.calls.sweeps.length, 0, 'a dearer split is not started on the press that found it');
+  assert.match(n.$('fx-go').textContent, /Press again to bridge/);
+  n.ui.destroy();
+});
+
+test('a split that cannot be had says why in words: the notes cannot be shared out, a provider did not answer, the providers cannot take it, the address cannot pay the fees', async () => {
+  const run = async (opts, re, amount = '1000') => {
+    const m = mount({ session: splitSession(opts), providers: splitProviders(), wants: waitsStub() });
+    await signIn(m); typeIn(m, amount);
+    await until(() => re.test(m.$('fx-st').textContent), String(re));
+    assert.equal(m.$('fx-go').disabled, true, 'it cannot be pressed');
+    assert.notEqual(m.$('fx-go').textContent, 'Wait for a provider', 'waiting would not help: the providers have the room');
+    m.ui.destroy();
+  };
+  await run({ why: { why: 'notes', parts: 3, notes: 1 } }, /Your TAC on Bitcoin is in 1 note, and a lock spends a note whole, so 3 parts need 3 notes\. Split a note first, below, or bridge less\./);
+  await run({ why: { why: 'notes', parts: 2, notes: 1 } }, /in 1 note, .* so 2 parts need 2 notes/);
+  await run({ why: { why: 'busy' } }, /A provider did not answer with its part/);
+  await run({ why: { why: 'size' } }, /The providers cannot take 1,000 TAC between them right now/);
+  await run({ short: { at: 1 } }, /can pay the Bitcoin fee for 1 of the 3 parts, one coin for each lock\. Add some sats from Receive in the Bitcoin tab on the front page \(about 1,500 for a part\), or bridge less\./);
+  // over what the providers hold together: said as it always was, with the sum
+  const m = mount({ session: splitSession(), providers: splitProviders() });
+  await signIn(m); typeIn(m, '1500');
+  await until(() => /The most is 1,200 TAC\./.test(m.$('fx-st').textContent), 'the sum');
+  assert.equal(m.$('fx-go').disabled, true);
+  m.ui.destroy();
+});
+
+test('a split the notes cannot fund says what they can carry and bridges it in one press, or points to the page that splits a note', async () => {
+  const m = mount({ session: splitSession({ why: { why: 'notes', parts: 3, notes: 1, fit: 500n * TAC } }), providers: splitProviders(), wants: waitsStub() });
+  await signIn(m); typeIn(m, '1000');
+  await until(() => /so 3 parts need 3 notes/.test(m.$('fx-st').textContent), 'the notes message');
+  assert.match(m.$('fx-st').textContent, /500 TAC fits in what you hold now: bridge that, and the rest once its change has confirmed \(about ten minutes\)\. Or split a note first, below\./);
+  assert.equal(m.$('fx-fix').hidden, false, 'the way out is shown');
+  assert.equal(m.$('fx-fit').hidden, false); assert.equal(m.$('fx-fit').textContent, 'Bridge 500 TAC now'); assert.equal(m.$('fx-fit-or').hidden, false);
+  assert.equal(m.$('fx-fix').querySelector('a').getAttribute('href'), '/tac/?v=notes#bridge', 'and the page that splits a note is a link, not a place to look for');
+  // one press puts the amount in and asks for the quote of what fits (a single provider takes 500 whole)
+  m.$('fx-fit').click();
+  assert.equal(m.$('fx-amt').value, '500');
+  await until(() => !m.$('fx-go').disabled && m.$('fx-go').textContent === 'Bridge', 'the quote for 500');
+  assert.equal(m.$('fx-fix').hidden, true, 'the way out goes once the amount is typed again');
+  m.ui.destroy();
+  // nothing fits (the notes carry less than any provider's least): no button, only the page that splits a note
+  const none = mount({ session: splitSession({ why: { why: 'notes', parts: 2, notes: 1, fit: 0n } }), providers: splitProviders(), wants: waitsStub() });
+  await signIn(none); typeIn(none, '1000');
+  await until(() => /so 2 parts need 2 notes/.test(none.$('fx-st').textContent), 'the message');
+  assert.equal(none.$('fx-fix').hidden, false); assert.equal(none.$('fx-fit').hidden, true, 'no amount to offer'); assert.equal(none.$('fx-fit-or').hidden, true, 'and no separator before the one link');
+  assert.ok(!/fits in what you hold/.test(none.$('fx-st').textContent));
+  none.ui.destroy();
+  // a fit that is not less than what was asked is not offered as a way out
+  const same = mount({ session: splitSession({ why: { why: 'notes', parts: 2, notes: 1, fit: 1000n * TAC } }), providers: splitProviders(), wants: waitsStub() });
+  await signIn(same); typeIn(same, '1000');
+  await until(() => /so 2 parts need 2 notes/.test(same.$('fx-st').textContent), 'the message');
+  assert.equal(same.$('fx-fit').hidden, true); assert.ok(!/fits in what you hold/.test(same.$('fx-st').textContent), 'and the message does not say it fits');
+  assert.match(same.$('fx-st').textContent, /Split a note first, below, or bridge less\./); same.ui.destroy();
+});
+
+test('Max is what the key can bridge now: the providers\' room together, cut to what its notes can carry', async () => {
+  const st = splitSession();
+  st.session.maxNow = async (providers) => { st.calls.maxNowFor = providers.map((p) => p.name); return 700n * TAC; };
+  const m = mount({ session: st, providers: splitProviders(), wants: waitsStub() });
+  await signIn(m);
+  m.$('fx-max').click(); await until(() => m.$('fx-amt').value === '700', 'Max at what the notes carry');
+  assert.deepEqual(st.calls.maxNowFor, ['A', 'B', 'C'], 'asked over the providers that can be bridged with');
+  m.ui.destroy();
+  // when the notes carry all the providers hold, Max is that
+  const all = splitSession(); all.session.maxNow = async () => 5000n * TAC;
+  const a = mount({ session: all, providers: splitProviders(), wants: waitsStub() });
+  await signIn(a); a.$('fx-max').click(); await until(() => a.$('fx-amt').value !== '', 'Max'); assert.equal(a.$('fx-amt').value, '1200');
+  a.ui.destroy();
+  // a failure of the reading leaves Max where it was
+  const bad = splitSession(); bad.session.maxNow = async () => { throw new Error('down'); };
+  const b = mount({ session: bad, providers: splitProviders(), wants: waitsStub() });
+  await signIn(b); b.$('fx-max').click(); await until(() => b.$('fx-amt').value !== '', 'Max'); assert.equal(b.$('fx-amt').value, '1200');
+  b.ui.destroy();
+});
+
+test('a session that cannot split, or providers that screen, leave the page as it was: the single provider\'s room is the most, and waiting is offered', async () => {
+  // no sweepOffer: after the key opens the page is the one it always was
+  const m = mount({ providers: splitProviders(), wants: waitsStub() });
+  await signIn(m);
+  assert.match(text(m.$('fx-lp')), /10 to 500 TAC now/);
+  typeIn(m, '1000');
+  await until(() => /take up to 500 TAC right now/.test(m.$('fx-st').textContent), 'the old answer');
+  m.ui.destroy();
+  // providers that screen are not asked to take a part
+  const screening = [provider('A', { available: String(500n * TAC) }), provider('B', { available: String(400n * TAC) })];
+  const st = splitSession(), n = mount({ session: st, providers: screening, wants: waitsStub() });
+  await signIn(n);
+  assert.match(text(n.$('fx-lp')), /10 to 500 TAC now/, 'two that screen cannot be split across');
+  typeIn(n, '800');
+  await until(() => /take up to 500 TAC right now/.test(n.$('fx-st').textContent), 'the single room');
+  assert.deepEqual(st.calls.offers, [], 'no split was planned');
+  n.ui.destroy();
+});
+
+// ── a want that names the most its holder will pay ──
+
+// every provider is full, so an amount of 100 TAC is waited for; the wants stub keeps what it is given, price included
+function pricedWants() {
+  const kept = new Map(), starts = [], told = [];
+  return { kept, starts, told, wants: {
+    ask: async () => {}, kept: (pub) => kept.get(pub) || null,
+    start: async (pub, amount, o) => { starts.push(o); kept.set(pub, { amount, maxFeeBps: o && o.maxFeeBps != null ? o.maxFeeBps : null, at: 1, until: 2 }); return kept.get(pub); },
+    stop: async (pub) => { kept.delete(pub); },
+  } };
+}
+const full = (name, over = {}) => provider(name, { available: '0', ...over });
+
+test('waiting with a price: the field is there only while waiting is what is offered, says what the providers keep of this amount, and sends the price with the want', async () => {
+  const w = pricedWants();
+  const m = mount({ wants: w.wants, discover: async () => [full('Tacit'), full('Cheap', { feeBps: 10, flatFee: '0' })] });
+  await signIn(m);
+  assert.equal(m.$('fx-price').hidden, true, 'nothing to wait for yet');
+  typeIn(m, '100');
+  await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
+  assert.equal(m.$('fx-price').hidden, false);
+  assert.equal(m.$('fx-maxfee').placeholder, 'any', 'blank is any fee');
+  assert.match(text(m.$('fx-price')), /Optional\. Providers see the most you would pay, and you are told when one can take it for no more\. The providers online keep 0\.10% to 1\.30% of this amount\./, 'a full provider still says what it keeps');
+  m.$('fx-maxfee').value = '1.5';
+  m.$('fx-go').click();
+  const pub = m.key.key.pubHex;
+  await until(() => w.kept.has(pub), 'the want kept');
+  assert.deepEqual(w.starts, [{ maxFeeBps: 150 }], 'the price goes with the want, in hundredths of a percent');
+  await until(() => /Waiting for a provider for 100 TAC, at up to 1\.50%/.test(text(m.$('fx-wait'))), 'the waiting line says the price');
+  assert.equal(m.$('fx-price').hidden, true, 'the field goes once it is waiting');
+  assert.match(m.$('fx-st').textContent, /You are told here, and on the front page, when one can take it for no more than 1\.50%\./);
+  // stopping brings the field back, to wait again with another price
+  m.$('fx-unwait').click();
+  await until(() => !w.kept.has(pub) && !m.$('fx-price').hidden, 'the field again');
+  m.ui.destroy();
+});
+
+test('a blank price is any fee, as it always was; a price that is not a percentage the page can quote is refused in words and nothing is kept', async () => {
+  const w = pricedWants();
+  const m = mount({ wants: w.wants, discover: async () => [full('Tacit')] });
+  await signIn(m);
+  typeIn(m, '100');
+  await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
+  for (const bad of ['abc', '95', '-1', '1.234', '5%%']) {
+    m.$('fx-maxfee').value = bad;
+    m.$('fx-go').click();
+    await until(() => /The most fee is a percentage from 0 to 90, or leave it blank for any\./.test(m.$('fx-st').textContent), `refused: ${bad}`);
+    assert.equal(m.$('fx-st').className, 'status err');
+    assert.equal(w.kept.size, 0, 'nothing kept');
+    assert.equal(m.$('fx-go').disabled, false, 'and it can be pressed again');
+  }
+  assert.deepEqual(w.starts, []);
+  // 0 is a price (no fee at all), 90 is the most, a percent sign is allowed, blank is none
+  for (const [typed, want] of [['0', 0], ['90', 9000], ['2%', 200], ['', null]]) {
+    m.$('fx-maxfee').value = typed;
+    m.$('fx-go').click();
+    await until(() => w.kept.size === 1, `kept: ${typed}`);
+    assert.deepEqual(w.starts.at(-1), { maxFeeBps: want }, typed || 'blank');
+    assert.equal(w.kept.get(m.key.key.pubHex).maxFeeBps, want);
+    if (typed === '') assert.doesNotMatch(text(m.$('fx-wait')), /at up to/, 'a want with no price says none');
+    m.$('fx-unwait').click();
+    await until(() => w.kept.size === 0, 'stopped');
+  }
+  m.ui.destroy();
+});
+
+test('a priced want is told of the providers that keep no more than its price, and says so when the ones that could take it all keep more', async () => {
+  const w = pricedWants();
+  let online = [full('Tacit')];
+  const m = mount({ wants: w.wants, notify: (t) => w.told.push(t), refreshMs: 20, discover: async () => online });
+  await signIn(m);
+  typeIn(m, '100');
+  await until(() => m.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
+  m.$('fx-maxfee').value = '1.5';
+  m.$('fx-go').click();
+  await until(() => w.kept.size === 1, 'the want kept');
+  // a provider with room keeps 5.00% of 100 TAC (4% and 1 TAC): it takes the size, and not at this price
+  online = [full('Tacit'), provider('Dear', { feeBps: 400 })];
+  await until(() => /Providers that can take it keep at least 5\.00% of it, above the 1\.50% you set\./.test(text(m.$('fx-wait-note'))), 'the page says why it is not told');
+  assert.match(text(m.$('fx-wait-note')), /Stop waiting and wait again with a higher limit, or bridge at their fee\./);
+  assert.equal(m.$('fx-wait-note').hidden, false);
+  await tick(100);
+  assert.equal(w.told.length, 0, 'told of nothing: the one that could take it asks more than the price');
+  // one that keeps 1.00% of 100 TAC (flat 0, 100 bps) is within it
+  online = [full('Tacit'), provider('Dear', { feeBps: 400 }), provider('Fair', { feeBps: 100, flatFee: '0' })];
+  await until(() => w.told.length === 1, 'told once a provider within the price can take it');
+  assert.match(w.told[0], /^A provider can take your 100 TAC now, for no more than the 1\.50% you set\.$/);
+  assert.equal(m.$('fx-wait-note').hidden, true, 'the page stops saying why not');
+  m.ui.destroy();
+  // a want with no price is told of any provider that takes the size, in the old words
+  const v = pricedWants(); let there = [full('Tacit')];
+  const n = mount({ wants: v.wants, notify: (t) => v.told.push(t), refreshMs: 20, discover: async () => there });
+  await signIn(n); typeIn(n, '100');
+  await until(() => n.$('fx-go').textContent === 'Wait for a provider', 'the wait button');
+  n.$('fx-go').click(); await until(() => v.kept.size === 1, 'kept');
+  there = [full('Tacit'), provider('Dear', { feeBps: 400 })];
+  await until(() => v.told.length === 1, 'told of the dear one: no price was named');
+  assert.equal(v.told[0], 'A provider can take your 100 TAC now.');
+  assert.equal(n.$('fx-wait-note').hidden, true);
+  n.ui.destroy();
+});
+
+// ── the depth ladder: what each size costs, and who is waiting ──
+
+const openDepth = (m) => { m.$('fx-depth').open = true; m.$('fx-depth').dispatchEvent(new m.dom.window.Event('toggle')); };
+const closeDepth = (m) => { m.$('fx-depth').open = false; m.$('fx-depth').dispatchEvent(new m.dom.window.Event('toggle')); };
+
+test('the depth ladder: there when providers are, with no key, closed until it is opened; drawn then with what each size costs and the most that can be had', async () => {
+  const m = mount({ providers: [provider('Tacit')] });
+  assert.equal(m.$('fx-depth').hidden, true, 'not before the providers are read');
+  await until(() => !m.$('fx-depth').hidden, 'the ladder');
+  assert.equal(m.key.unlocked, false, 'no key was needed');
+  assert.equal(m.$('fx-depth').open, false);
+  assert.equal(m.$('fx-depth-in').innerHTML, '', 'nothing is drawn while it is closed');
+  assert.match(text(m.$('fx-depth')), /Cost by size, and who is waiting/);
+  openDepth(m);
+  const t = text(m.$('fx-depth-in'));
+  assert.match(t, /What it costs, by size/);
+  assert.match(t, /Each is the way it would be bridged now\./);
+  // 0.30% and 1 TAC: 1.03 of 10, 1.3 of 100, 4 of 1,000; one provider, so nothing is split
+  assert.match(t, /10 TAC 1\.03 TAC 10\.30% · Tacit/);
+  assert.match(t, /100 TAC 1\.3 TAC 1\.30% · Tacit/);
+  assert.match(t, /1,000 TAC 4 TAC 0\.40% · Tacit/);
+  assert.match(t, /The most that can be bridged now is 1,000 TAC\./);
+  assert.doesNotMatch(t, /split/);
+  assert.doesNotMatch(t, /Waiting for a provider/, 'a page with no way to read the wants says nothing of them');
+  m.ui.destroy();
+});
+
+test('a size no one provider takes is shown split, across whom; providers that are full leave a line saying so; none listed, no ladder', async () => {
+  const split = [provider('A', { available: String(500n * TAC), anyTac: true }), provider('B', { available: String(400n * TAC), anyTac: true })];
+  const m = mount({ providers: split });
+  await until(() => !m.$('fx-depth').hidden, 'the ladder');
+  openDepth(m);
+  const t = text(m.$('fx-depth-in'));
+  assert.match(t, /900 TAC .* split in 2: A 500, B 400/);
+  assert.match(t, /The most that can be bridged now is 900 TAC\. A size no one provider takes is split across several, each part a bridge of its own\./);
+  m.ui.destroy();
+  const f = mount({ providers: [provider('Tacit', { available: '0' })] });
+  await until(() => !f.$('fx-depth').hidden, 'the ladder, with the providers full');
+  openDepth(f);
+  assert.match(text(f.$('fx-depth-in')), /Every provider is full right now\./);
+  f.ui.destroy();
+  const none = mount({ providers: [] });
+  await until(() => /No provider is online/.test(text(none.$('fx-lp'))), 'the offline line');
+  assert.equal(none.$('fx-depth').hidden, true, 'no ladder with no providers');
+  none.ui.destroy();
+});
+
+test('the ladder lists who is waiting by the price they will pay, reads the wants when it opens and each minute while it stays open, and stops when it closes or the page ends', async () => {
+  const item = (tac, maxFeeBps) => ({ pub: 'p' + tac, amount: BigInt(tac) * TAC, maxFeeBps });
+  let waits = { count: 3, total: 0n, items: [item(7999, null), item(3873, 150), item(100, 150)] };
+  let reads = 0;
+  const wants = { ask: async () => {}, kept: () => null, start: async () => null, stop: async () => {}, waiting: async () => { reads++; return waits; } };
+  const sets = [], clears = [], realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+  globalThis.setInterval = (fn, ms, ...a) => { const id = realSet(fn, ms, ...a); if (ms === 60000) sets.push({ id, fn }); return id; };
+  globalThis.clearInterval = (id) => { clears.push(id); return realClear(id); };
+  try {
+    const m = mount({ providers: [provider('Tacit')], wants });
+    await until(() => !m.$('fx-depth').hidden, 'the ladder');
+    assert.equal(reads, 0, 'nothing is read while it is closed');
+    openDepth(m);
+    await until(() => /Waiting for a provider/.test(text(m.$('fx-depth-in'))), 'the waiting bridges');
+    assert.equal(reads, 1);
+    const t = text(m.$('fx-depth-in'));
+    assert.match(t, /Waiting for a provider 3/);
+    assert.match(t, /any fee 1 bridge 7,999 TAC/);
+    assert.match(t, /up to 1\.50% 2 bridges 3,973 TAC/);
+    assert.ok(t.indexOf('any fee') < t.indexOf('up to 1.50%'), 'the ones that name no price first');
+    assert.equal(sets.length, 1, 'read again each minute while it is open');
+    waits = { count: 0, total: 0n, items: [] };
+    await sets[0].fn();
+    assert.equal(reads, 2);
+    assert.match(text(m.$('fx-depth-in')), /No one is waiting\./);
+    closeDepth(m);
+    assert.ok(clears.includes(sets[0].id), 'closing it stops the reads');
+    m.ui.destroy();
+    // a board that does not answer leaves the ladder as it was, with no waiting section
+    const down = mount({ providers: [provider('Tacit')], wants: { ...wants, waiting: async () => { throw new Error('down'); } } });
+    await until(() => !down.$('fx-depth').hidden, 'the ladder');
+    openDepth(down);
+    await tick(30);
+    assert.match(text(down.$('fx-depth-in')), /What it costs, by size/);
+    assert.doesNotMatch(text(down.$('fx-depth-in')), /Waiting for a provider/);
+    down.ui.destroy();
+    // the page ending while it is open stops the reads too
+    const last = mount({ providers: [provider('Tacit')], wants });
+    await until(() => !last.$('fx-depth').hidden, 'the ladder');
+    openDepth(last);
+    const id = sets.at(-1).id;
+    last.ui.destroy();
+    assert.ok(clears.includes(id), 'destroy stops the reads');
+  } finally { globalThis.setInterval = realSet; globalThis.clearInterval = realClear; }
+});
+
+test('the ladder follows the providers: a refresh redraws it while it is open, with the new cost and the new most', async () => {
+  let online = [provider('Tacit')];
+  const m = mount({ refreshMs: 20, discover: async () => online });
+  await until(() => !m.$('fx-depth').hidden, 'the ladder');
+  openDepth(m);
+  assert.match(text(m.$('fx-depth-in')), /The most that can be bridged now is 1,000 TAC\./);
+  online = [provider('Tacit', { feeBps: 10, flatFee: '0', available: String(200n * TAC) }), provider('Other', { available: String(300n * TAC) })];
+  await tick(40);                                  // past the page's refresh interval, so the next look reads the providers again
+  m.$('fx-amt').dispatchEvent(new m.dom.window.Event('input'));
+  await until(() => /The most that can be bridged now is 300 TAC\./.test(text(m.$('fx-depth-in'))), 'the new most');
+  assert.match(text(m.$('fx-depth-in')), /100 TAC 0\.1 TAC 0\.10% · Tacit/, 'the cheaper provider is the one for 100');
+  // (that a toggle which changes nothing reads the boards and starts a timer only once is held by the reads and timers counted in the test above:
+  // JSDOM sends a toggle of its own as well as the one sent here)
+  assert.equal(m.$('fx-depth').open, true, 'it stayed open through the refreshes');
+  m.ui.destroy();
 });
 
 let passed = 0, ran = 0;

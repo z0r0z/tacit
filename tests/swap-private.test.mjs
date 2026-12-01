@@ -63,10 +63,10 @@ function setup({ notes = [], deposit = null, quote = 900n, quotes = null, routeE
     quoteUnwrapFee: (value, tk, { minFee }) => { const v = BigInt(value), pct = v / 100n, f = pct > minFee ? pct : minFee; return { fee: f, net: v - f }; },
     buildUnwrap: ({ note: n, recipient, feeOpts }) => { const v = BigInt(n.value), pct = v / 100n, f = pct > feeOpts.minFee ? pct : feeOpts.minFee; M.unwraps.push({ n, recipient, fee: f }); return { op: { asset: n.asset, recipient, fee: f.toString(), value: v.toString() } }; },
     cfg: { router: '0xrouter' },
-    router: { escrowAddressForCalldata: (r) => 'esc:' + r.finalRecipient + ':' + r.calls[0].value + ':' + r.nonce, activateExitCalldata: () => '0xact', reclaimExitCalldata: () => '0xback' },
+    router: { escrowAddressForCalldata: (r) => 'esc:' + r.finalRecipient + ':' + r.calls[0].value + ':' + r.nonce, activateExitCalldata: () => '0xact', reclaimExitCalldata: () => '0xback', exitRecipeEscrow: () => '0x' + 'e5c0' + '0'.repeat(36) },
     ethCall: async (to, data) => '0x' + '00'.repeat(12) + 'e5c0' + '0'.repeat(36),
     relay: {
-      submitOp: async (spec) => { M.submits.push(spec); const e = submitErr.shift(); if (e) throw new Error(e); return { jobId: 'job' + M.submits.length }; },
+      submitOp: async (spec, w) => { M.submits.push(spec); (M.submitWaits ||= []).push(w); const e = submitErr.shift(); if (e) throw new Error(e); return { jobId: 'job' + M.submits.length }; },
       waitForSettle: async () => ({ status: 'settled', txHash: '0xexit' }),
       status: async () => ({ activation, activateTx: activation === 'done' ? '0xactivated' : null, activateError: activation === 'failed' ? 'the fee is below the cost' : null }),
     },
@@ -225,6 +225,42 @@ test('on this computer: a proof the pool traded past is made again at the new pr
   assert.strictEqual(b.M.routes.length, 3, 'three tries, then it says so');
 });
 
+// A proof the relay made ahead, while the amount was on screen, is for the reserves it was made on. Posted at the press, it is refused for good when a trade landed in between,
+// with the note unspent: the swap is built again on the reserves now (the price checked against the least first) instead of ending as "settle failed".
+async function aheadSetup(refusal, { moved }) {
+  const { M, ux } = setup({ notes: [note('0xexact', 1000)], fee: 10n });
+  M.relay = { state: 'ok', proving: true, settling: true };
+  ux.assetByTicker = { cETH: { assetId: ETH } };
+  ux.relay.ownProving = () => false;
+  ux.rpc = async () => '0x1';
+  const hops = [{ assetNext: TAC, feeBps: 30, reserveAPre: 1n, reserveBPre: 1n }];
+  M.asked = [];
+  ux.quoteRoute = async () => ({ amountOut: 900n, hops });
+  ux.routeAhead = async () => ({ out: 900n, hops, proven: {} });
+  ux.routeAheadSend = async () => { throw new Error(refusal); };
+  ux.routeMoved = async (e, a) => { M.asked.push({ e, a }); return moved; };
+  const pv = await load(ux);
+  await pv.open();
+  await pv.routeAhead(plan());
+  assert.strictEqual(pv.routeAheadOf(plan()) ? 'ready' : null, 'ready', 'the proof made ahead is ready');
+  return { M, pv };
+}
+
+test('a proof made ahead that the pool traded past: refused for good, it is built again at the new price', async () => {
+  const { M, pv } = await aheadSetup('settle failed: Execution reverted for an unknown reason.', { moved: true });
+  const r = await run(pv, plan());
+  assert.strictEqual(M.asked.length, 1, 'asked whether the pool moved');
+  assert.deepStrictEqual(M.asked[0].a.hops.map((h) => String(h.reserveBPre)), ['1'], 'against the reserves the proof was made on');
+  assert.strictEqual(M.routes.length, 1, 'built and sent again');
+  assert.deepStrictEqual({ tx: r.txHash, out: r.out }, { tx: '0xswap', out: 900n });
+});
+
+test('a proof made ahead that was refused while the pool has not moved is the error it was', async () => {
+  const { M, pv } = await aheadSetup('settle failed: Execution reverted for an unknown reason.', { moved: false });
+  await assert.rejects(run(pv, plan()), /settle failed: Execution reverted/);
+  assert.strictEqual(M.routes.length, 0, 'nothing was sent again');
+});
+
 test('on this computer with no prover answering: nothing is sent, and it says so', async () => {
   const { M, ux } = setup({ notes: [note('0xold', 1000)] });
   M.relay = { state: 'down' };
@@ -255,6 +291,19 @@ test('the relay’s floor moved: sent once more at its new fee, priced again', a
   const r = await run(await load(ux), plan());
   assert.deepStrictEqual(M.routes.map((x) => x.fee), [10n, 25n]);
   assert.strictEqual(r.txHash, '0xswap');
+});
+
+test('a relay that turns the fee back twice (gas climbing past each quote) takes the third: the fresh quote, then twice that', async () => {
+  const { M, ux } = setup({ notes: [note('0xn', 1000)], routeErr: ['relay 400: fee below the current floor', 'relay 400: fee below the current floor'], fee: 25n });
+  const r = await run(await load(ux), plan());
+  assert.deepStrictEqual(M.routes.map((x) => x.fee), [10n, 25n, 50n]);
+  assert.strictEqual(r.txHash, '0xswap');
+});
+
+test('a fee turned back three times stops there: three sends, and the floor error is the one the holder is shown', async () => {
+  const { M, ux } = setup({ notes: [note('0xn', 1000)], routeErr: Array(3).fill('relay 400: fee below the current floor'), fee: 25n });
+  await assert.rejects(run(await load(ux), plan()), (e) => /fee below the current floor/.test(e.message));
+  assert.strictEqual(M.routes.length, 3);
 });
 
 test('over two pools the new floor is the one-pool fee and 40% more, in two figures', async () => {
@@ -344,6 +393,78 @@ test('a swap that fails after the deposit settles it as a plain wrap and says th
   assert.strictEqual(M.settled[0].hash, '0xdep');
 });
 
+// The deposit waits in the pool for its swap, so a swap the pool moved under is built again (confidential-pool-ux.js submitWrapSwap): the page hands it the way to build
+// the same swap again: the same deposit's index, the same least, fee and pool.
+test('from the wallet: the swap is handed a way to build again that spends the same deposit under the same limit', async () => {
+  const { M, ux } = setup({ notes: [note('0xold', 1000)] });
+  await run(await load(ux), plan({ wallet: true }));
+  const sent = M.wrapSwapSubmits[0];
+  assert.strictEqual(typeof sent.rebuild, 'function');
+  assert.strictEqual(M.wrapSwaps.length, 2, 'built before the deposit and again once it landed');
+  await sent.rebuild();
+  assert.strictEqual(M.wrapSwaps.length, 3, 'the rebuild builds a swap');
+  const [a, b, c] = M.wrapSwaps;
+  const same = (x) => ({ index: x.index, minOut: x.minOut, fee: x.fee, toAsset: x.toAsset, feeBps: x.feeBps, amountWei: x.amountWei });
+  assert.deepStrictEqual(same(b), same(a)); assert.deepStrictEqual(same(c), same(a));
+});
+
+// The wallet's confirmation and the block take time the pool does not wait through, and a swap built before them was the one most often refused: once the deposit has landed it is priced again, on the
+// pool as it is, and that is the one the relay is handed.
+const tagged = (M, ux, fail = {}) => { let n = 0; ux.buildWrapSwap = async (a) => { n++; M.wrapSwaps.push(a); if (fail[n]) throw fail[n]; return { commit: '0xc0', amountOut: 900n, index: a.index, sentAtBuild: M.sent.length, n }; }; };
+test('from the wallet: the swap the relay is handed was priced after the deposit landed, not before the wallet was asked', async () => {
+  const { M, ux } = setup({ notes: [note('0xold', 1000)] });
+  tagged(M, ux);
+  await run(await load(ux), plan({ wallet: true }));
+  assert.strictEqual(M.wrapSwaps.length, 2);
+  assert.strictEqual(M.wrapSwapSubmits[0].built.sentAtBuild, 1, 'built once the deposit had been sent');
+  assert.strictEqual(M.wrapSwapSubmits[0].built.n, 2);
+});
+
+test('from the wallet: a price that fell past the least while the deposit landed sends nothing: the deposit is kept as tETH and the page says the price moved', async () => {
+  const { M, ux } = setup({ notes: [note('0xold', 1000)] });
+  tagged(M, ux, { 2: new Error('wrap-swap: quote below minOut') });
+  await assert.rejects(run(await load(ux), plan({ wallet: true })), (e) => e.kept && /private now as tETH/.test(e.message) && /price moved past what was quoted/.test(e.message));
+  assert.strictEqual(M.wrapSwapSubmits.length, 0, 'the swap was never sent');
+  assert.strictEqual(M.settled.length, 1, 'the deposit settles as a plain wrap');
+});
+
+test('from the wallet: pricing it again that cannot be read keeps the first price and goes on', async () => {
+  const { M, ux } = setup({ notes: [note('0xold', 1000)] });
+  tagged(M, ux, { 2: new Error('rpc down') });
+  const r = await run(await load(ux), plan({ wallet: true }));
+  assert.strictEqual(M.wrapSwapSubmits.length, 1);
+  assert.strictEqual(M.wrapSwapSubmits[0].built.n, 1, 'the first build is the one sent');
+  assert.strictEqual(r.txHash, '0xswap');
+});
+
+// A wait the pool makes longer has words: both swaps hand their retry a way to tell the page, which shows its "pricing it again" line.
+test('a swap the pool moved under tells the page each time it is tried again, from the wallet and from the private balance', async () => {
+  const w = setup({ notes: [note('0xold', 1000)] }), stepsW = [];
+  await (await load(w.ux)).swap(plan({ wallet: true }), { wallet, from: '0xme', say: (k) => stepsW.push(k) });
+  w.M.wrapSwapSubmits[0].waitOpts.onAgain({ cheap: true, attempt: 1 });
+  assert.ok(stepsW.includes('again'), `the wallet swap says it (${stepsW})`);
+  const p = setup({ notes: [note('0xold', 1000)] }), stepsP = [];
+  await (await load(p.ux)).swap(plan(), { wallet, from: '0xme', say: (k) => stepsP.push(k) });
+  p.M.routes[0].waitOpts.onAgain({ cheap: true, attempt: 1 });
+  assert.ok(stepsP.includes('again'), `the private swap says it (${stepsP})`);
+});
+
+test('from the wallet: what the swap that was sent paid is what the page says', async () => {
+  const { ux } = setup({ notes: [note('0xold', 1000)] });
+  ux.submitWrapSwap = async () => ({ txHash: '0xswap', amountOut: 777n });
+  const r = await run(await load(ux), plan({ wallet: true }));
+  assert.deepStrictEqual({ tx: r.txHash, out: r.out }, { tx: '0xswap', out: 777n }, 'not the quote the first build made (900)');
+});
+
+test('from the wallet: a pool that kept moving, or a price past the least, is said as that once the deposit is kept as tETH', async () => {
+  for (const [flags, words] of [[{ poolMoving: true }, /pool kept moving while it was proved/], [{}, /price moved past what was quoted/]]) {
+    const { M, ux } = setup({ notes: [note('0xold', 1000)] });
+    ux.submitWrapSwap = async (a) => { M.wrapSwapSubmits.push(a); throw Object.assign(new Error('x'), { moved: true, said: true, ...flags }); };
+    await assert.rejects(run(await load(ux), plan({ wallet: true })), (e) => e.kept && words.test(e.message) && /private now as tETH/.test(e.message));
+    assert.strictEqual(M.settled.length, 1, 'the deposit still settles as a plain wrap');
+  }
+});
+
 test('a closed key sheet stops before anything is read or sent', async () => {
   const { M, ux } = setup({ notes: [note('0xn', 1000)] });
   M.cancel = true;
@@ -410,6 +531,13 @@ test('a sale under the floor the quote promised (scaled to what the note pays) d
   await assert.rejects((await load(b.ux)).swapOut(outPlan({ asset: ETH, path: [] }, { quote: async (wei) => sale(wei, 1n) })), (e) => e.moved && !e.kept);
 });
 
+test('an escrow the router names that is not the one its recipe gives: nothing leaves the pool', async () => {
+  const { M, ux } = setup({ notes: [note('0xt', 1000)] });
+  ux.router.exitRecipeEscrow = () => '0x' + 'ba'.repeat(20);
+  await assert.rejects((await load(ux)).swapOut(outPlan({ asset: ETH, path: [] }, { wei: 990n * 10n ** 10n })), /does not match its recipe/);
+  assert.strictEqual(M.submits.length, 0, 'no exit was sent');
+});
+
 test('the relay refuses to run the swap: the exit is stuck at its escrow and says so, with its recipe', async () => {
   const { ux } = setup({ notes: [note('0xt', 1000)], activation: 'failed' });
   await assert.rejects((await load(ux)).swapOut(outPlan({ asset: ETH, path: [] }, { wei: 990n * 10n ** 10n })), (e) => e.stuck && e.stuck.recipe.finalRecipient === ADDR && e.stuck.escrow && /below the cost/.test(e.stuck.why));
@@ -426,6 +554,81 @@ test('the relay’s floor moved before it took the exit: priced again, a new rec
 test('an exit the relay refuses after the route: the tETH stays private and the card can send it on', async () => {
   const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeOut: 500, submitErr: ['relay 400: no'] });
   await assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && /did not leave the pool/.test(e.message));
+});
+
+// The swap and the payout are two relay jobs, two rows in Activity. The swap's row said "Swap X for ETH to 0x…" and read Done once its job settled, though the payout it named had
+// not run (22 Nov 2026: the tETH it made sat in the sender's own private balance and the row looked like the whole payout).
+test('a swap to an address names its two jobs: the swap makes tETH, the payout sends it on, each under its own name', async () => {
+  const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeOut: 500 });
+  await (await load(ux)).swapOut(outPlan({ routeLabel: 'Swap 10 cBTC for tETH privately', exitLabel: (wei) => `Send ${wei / 10n ** 10n} ETH to 0xa11c…` }, { token: null, minFee: 9n }));
+  assert.strictEqual(M.routes[0].waitOpts.label, 'Swap 10 cBTC for tETH privately', 'the swap job is named for the swap, with no address');
+  assert.deepStrictEqual(M.submitWaits.map((w) => w.label), ['Send 491 ETH to 0xa11c…'], 'the payout job is named for what it pays, from the fee taken (500 less 9)');
+});
+
+test('a plan with no names for its jobs keeps its one label for both', async () => {
+  const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeOut: 500 });
+  await (await load(ux)).swapOut(outPlan({}, { token: null, minFee: 9n }));
+  assert.strictEqual(M.routes[0].waitOpts.label, 'Out'); assert.strictEqual(M.submitWaits[0].label, 'Out');
+});
+
+test('tETH to ETH at an address has the one job, named for the payout', async () => {
+  const { M, ux } = setup({ notes: [note('0xt', 1000)] });
+  await (await load(ux)).swapOut(outPlan({ asset: ETH, path: [], routeLabel: 'never used', exitLabel: () => 'Send it' }, { token: null, minFee: 9n }));
+  assert.strictEqual(M.routes.length, 0); assert.deepStrictEqual(M.submitWaits.map((w) => w.label), ['Send it']);
+});
+
+test('a payout the relay refuses after the swap: the error says the tETH is kept, and carries its note and amount for the card', async () => {
+  const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')], routeOut: 500, submitErr: ['relay 400: no'] });
+  await assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && /private balance, not lost/.test(e.message)
+    && e.left.asset === ETH && e.left.value === '500' && e.left.leaf === '0xrouted' && e.left.min === '400' && e.left.routeTx === '0xswap');
+});
+
+// the new note can take longer than the wait to show (a node that has not seen the swap yet): the swap is done, the tETH is there, and the card is told so
+const quick = async (f) => { const st = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => st(fn, ms >= 1000 ? 0 : ms, ...a); try { return await f(); } finally { globalThis.setTimeout = st; } };
+test('a swap whose new note does not show: kept, with no note to name yet, and no payout sent', async () => {
+  const { M, ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc')] });
+  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && /not lost/.test(e.message) && e.left.value === null && e.left.leaf === null && e.left.min === '400'));
+  assert.strictEqual(M.routes.length, 1); assert.strictEqual(M.submits.length, 0, 'no payout was sent');
+});
+
+// What the page asks of the balance when it finishes a payout by itself: is the note still there and free to spend, held back by a job that may go through, or gone (spent)?
+test('where a note stands: free, held back by a job that may still go through, or gone', async () => {
+  const { ux } = setup({ notes: [note('0xtA', 900), note('0xtB', 500)] });
+  const pv = await load(ux);
+  await pv.open(); await pv.read(true);
+  assert.strictEqual(pv.noteStand(ETH, '0xtA'), 'free'); assert.strictEqual(pv.noteStand(ETH, '0xTA'), 'free', 'a leaf in any case');
+  assert.strictEqual(pv.noteStand(ETH, '0xnone'), 'gone', 'a note that is not in the balance was spent');
+  assert.strictEqual(pv.noteStand('0xother', '0xtA'), 'gone', 'under its own asset');
+  // a swap that may still go through holds its note back (the stub's balance still lists it, as a node that has not seen the spend does)
+  const b = setup({ notes: [note('0xin', 1000)], routeErr: [] });
+  const pb = await load(b.ux);
+  await pb.swap(plan({ path: [{ assetNext: TAC, feeBps: 30 }], minOut: 800n }), { wallet: {}, from: '0xme' });
+  await pb.read(true);
+  assert.strictEqual(pb.noteStand(ETH, '0xin'), 'busy', 'the note the route spent is held back for a while, even where a node still lists it');
+});
+
+test('the note a swap made, found again: not one that was there before, and holding at least the least', async () => {
+  const { ux } = setup({ notes: [note('0xold', 900), note('0xnew', 500)] });
+  const pv = await load(ux);
+  await pv.open(); await pv.read(true);
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 400n).leaf, '0xnew');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), '500').leaf, '0xnew', 'the least may be a string, as a kept record holds it');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold']), 600n), null, 'a note under the least is not it');
+  assert.strictEqual(pv.newer(ETH, new Set(['0xold', '0xnew']), 1n), null, 'nor one that was there before');
+  assert.strictEqual(pv.newer(ETH, new Set(), 1n).leaf, '0xold', 'with nothing before, the first that holds enough');
+});
+
+test('the key that is open is told: its public key, or none when locked', async () => {
+  const { ux } = setup();
+  const pv = await load(ux);
+  assert.strictEqual(pv.pub, null, 'locked');
+  await pv.read(); await pv.open();
+  assert.strictEqual(pv.pub, '02aa');
+});
+
+test('a swap whose payout does not start keeps the notes there were before it, so the page can find its note again', async () => {
+  const { ux } = setup({ notes: [note('0xbtcnote', 1000, '0xbtc'), note('0xold', 77, ETH)] });
+  await quick(async () => assert.rejects((await load(ux)).swapOut(outPlan()), (e) => e.kept && e.left.value === null && JSON.stringify(e.left.before) === JSON.stringify(['0xold'])));
 });
 
 test('the calls a wallet can send for a stuck exit: the swap, or the ETH on to the address', async () => {
@@ -472,6 +675,18 @@ test('a send that stops after the swap says the swap is done and the note is in 
   assert.strictEqual(M.stored.length, 0, 'no lock is kept for a payment that was not made');
 });
 
+test('a send on whose note does not show says the swap is done and not to swap again', async () => {
+  const { M, ux } = setup({ notes: [note('0xin', 1000)] });
+  await quick(async () => assert.rejects((await load(ux)).swap(plan({ sendTo: BOB, path: [{ assetNext: TAC, feeBps: 30 }], minOut: 800n }), { wallet: {}, from: '0xme' }),
+    (e) => e.stayed && /in your private balance, but it was not sent on/.test(e.message) && /Do not swap again/.test(e.message) && !/Press again/.test(e.message)));
+  assert.strictEqual(M.routes.length, 1, 'the swap ran once');
+});
+
+test('a send on the relay refuses says not to swap again', async () => {
+  const { ux } = setup({ notes: [note('0xin', 1000)], routeOut: 880, stealthErr: 'relay 400: fee below the current floor' });
+  await assert.rejects((await load(ux)).swap(plan({ sendTo: BOB, path: [{ assetNext: TAC, feeBps: 30 }], minOut: 800n }), { wallet: {}, from: '0xme' }), (e) => e.stayed && /Do not swap again/.test(e.message));
+});
+
 test('a swap with no recipient sends nothing on', async () => {
   const { M, ux } = setup({ notes: [note('0xin', 1000)], routeOut: 880 });
   const r = await (await load(ux)).swap(plan({ path: [{ assetNext: TAC, feeBps: 30 }], minOut: 800n }), { wallet: {}, from: '0xme' });
@@ -509,4 +724,51 @@ test('what a note must hold for a size is read once and then answered at once', 
   assert.strictEqual(reads, 1, 'asked once');
   pv.stageNeed(10000000n); await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(pv.stageNeed(10000000n), null, 'a size that cannot be priced is null, not undefined');
+});
+
+// ── sent from the person's own account (swapSelf): a swap too small for the relay's fee ──
+const selfPv = async (ux, o = {}) => (await import('../dapp/swap/private.js')).makePrivate({ getUx: async () => ux, pick: () => null, selfSettle: () => async () => ({ txHash: '0xself' }), ...o });
+const runSelf = (pv, p, steps = []) => pv.swapSelf(p, { wallet, from: '0xme', say: (k) => steps.push(k) });
+
+test('sent from your own account: the relay proves it, no relay fee, the page settles it', async () => {
+  const { M, ux } = setup({ notes: [note('0xfit', 1200)] });
+  const pv = await selfPv(ux);
+  assert.ok(pv.canSelf);
+  await runSelf(pv, plan({ fee: 10n }));
+  assert.strictEqual(M.routes.length, 1);
+  assert.strictEqual(M.routes[0].fee, 0n, 'no relay fee, whatever the plan carried');
+  assert.strictEqual(typeof M.routes[0].selfSettle, 'function', 'the page sends the settle');
+  assert.strictEqual(M.routes[0].waitOpts.viaRelay, true, 'the relay still makes the proof');
+});
+
+test('sent from your own account: notes combined first are cut at no fee, and the cut is settled by the page too', async () => {
+  const { M, ux } = setup({ notes: [note('0xa', 600), note('0xb', 600)] }), steps = [];
+  await runSelf(await selfPv(ux), plan({ fee: 10n }), steps);
+  assert.strictEqual(M.cuts.length, 1);
+  assert.strictEqual(M.cuts[0].fee, 0n, 'the cut carries no relay fee');
+  assert.strictEqual(typeof M.cuts[0].selfSettle, 'function', 'and is settled by the page');
+  assert.strictEqual(M.routes[0].fee, 0n);
+  assert.strictEqual(M.routes[0].inNote.leaf, '0xcut');
+  assert.ok(steps.includes('combine'));
+});
+
+test('sent from your own account, once: the next swap is the relay’s again, with its fee', async () => {
+  const { M, ux } = setup({ notes: [note('0xfit', 1200), note('0xfit2', 1300)] });
+  const pv = await selfPv(ux);
+  await runSelf(pv, plan({ fee: 10n }));
+  await run(pv, plan({ fee: 10n }));
+  assert.strictEqual(M.routes.length, 2);
+  assert.strictEqual(M.routes[1].fee, 10n, 'the relay’s fee again');
+  assert.ok(!M.routes[1].selfSettle, 'and the relay sends it');
+});
+
+test('sent from your own account needs a settle sender, and is for a swap that stays in the private balance', async () => {
+  const a = setup({ notes: [note('0xfit', 1200)] });
+  const none = (await import('../dapp/swap/private.js')).makePrivate({ getUx: async () => a.ux, pick: () => null });
+  assert.ok(!none.canSelf);
+  await assert.rejects(runSelf(none, plan()), (e) => e.notNow === true);
+  const b = setup({ notes: [note('0xfit', 1200)] }), pv = await selfPv(b.ux);
+  await assert.rejects(runSelf(pv, plan({ wallet: true })), /private balance/);
+  await assert.rejects(runSelf(pv, plan({ sendTo: { pubHex: '02ab' } })), /private balance/);
+  assert.strictEqual(b.M.routes.length + b.M.wraps.length + b.M.sent.length, 0, 'nothing was sent');
 });

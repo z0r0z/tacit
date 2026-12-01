@@ -13,11 +13,11 @@ export async function resolve(spec, ctx, next) {
 import assert from 'node:assert/strict';
 import { tacit as T, fetched } from './lib/btc-sim.mjs';
 import { secp, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
-import { makeBoard } from '../dapp/fastbridge-board.js';
-import { termsOf } from '../dapp/fastbridge-client.js';
+import { makeBoard, adLabel } from '../dapp/fastbridge-board.js';
+import { termsOf, makeLocalStore } from '../dapp/fastbridge-client.js';
 import { makeBoardHandler } from '../fastbridge-lp/lib/board-http.mjs';
 
-const { openFast, openProvider, discoverProviders, counterFor, notesOf, untrackedFirst, followed, lineageScreen, TAC_ASSET, EXPLORERS } = await import('../dapp/fast/wire.js');
+const { openFast, openReverse, openProvider, discoverProviders, counterFor, notesOf, untrackedFirst, followed, lineageScreen, TAC_ASSET, EXPLORERS } = await import('../dapp/fast/wire.js');
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -293,6 +293,27 @@ test('the provider\'s screen: a note the bridge\'s proof cannot follow refuses t
   assert.ok(!(await screen({ 1: { state: 'unprovable' }, 2: { state: 'unread' } })([n('1'), n('2')])).retry, 'a note that cannot be followed ends it whatever else is unread');
 });
 
+test('a provider that refuses TAC out of the shielded pool but names a price says so in its signed ad, and the user\'s side reads it; one that takes any TAC, or names none, says nothing of a price', async () => {
+  for (const [settings, want] of [[{ anyTac: false, lineageBps: 200 }, 200], [{ anyTac: false }, null], [{ anyTac: true, lineageBps: 200 }, null]]) {
+    const pPriv = key(11), pPub = bytesToHex(secp.getPublicKey(pPriv, true));
+    let providerAddress = null;
+    const { fetchImpl, posts } = world({ coinsFor: (addr) => (addr === providerAddress ? [{ txid: 'c'.repeat(64), vout: 0, value: 200000, status: { confirmed: true, block_height: 1 } }] : []) });
+    const uxP = { cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc: async () => '0x0', balance: async () => ({ byAsset: { ['0x' + TAC_ASSET]: { notes: [{ value: 5000n * TAC, leaf: '0x' + 'ab'.repeat(32) }] } } }) };
+    openWallet(pPriv);
+    const provider = await openProvider({ T, ux: uxP, priv: pPriv, pubHex: pPub, boards: ['https://board.example'], fetchImpl, hrp: 'tb', pollMs: 15, tickSecs: 1 });
+    providerAddress = provider.address;
+    await provider.start({ settings: { feeBps: 30, flatFee: TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC, ...settings }, accept: true });
+    try {
+      await new Promise((r) => setTimeout(r, 80));
+      const ad = posts.at(-1);
+      assert.equal(ad && ad.lineageBps !== undefined ? ad.lineageBps : null, want, JSON.stringify(settings));
+      const found = await discoverProviders({ providers: [], boards: ['https://board.example'], fetchImpl });
+      assert.equal(found.length, 1); assert.equal(found[0].terms.lineageBps, want);
+    } finally { provider.stop(); }
+    T._testSetScanHoldingsOverride(null);
+  }
+});
+
 test('a provider that says nothing of it screens: only an ad or info that says `anyTac: true` is read as taking any TAC', () => {
   const base = { claimPub: '02' + 'ab'.repeat(32), minAmount: '1', maxAmount: '2', feeBps: 1, flatFee: '0' };
   assert.equal(termsOf(base).anyTac, false);
@@ -354,7 +375,7 @@ test('a provider and a user, each from its own key, find and reach each other th
   providerAddress = provider.address;
   const inv = await provider.inventory();
   assert.deepEqual([inv.pool, inv.address === provider.address], [5000n * TAC, true]);
-  assert.deepEqual(await provider.status(), { running: false, accepting: false, open: 0, done: 0, earned: 0n, lastError: null, lastTake: null, held: null });
+  assert.deepEqual(await provider.status(), { running: false, accepting: false, open: 0, done: 0, earned: 0n, lastError: null, lastTake: null, held: null, taking: false, listed: null, adError: null });
   await provider.start({ settings: { feeBps: 30, flatFee: TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC }, accept: true });
   try {
     await new Promise((r) => setTimeout(r, 80));
@@ -421,6 +442,72 @@ test('a provider away from its page takes on nothing new: no ad is posted and a 
   } finally { provider.stop(); }
 });
 
+test('a provider can tell whether bridgers see it: `listed` while its ad stands, `adError` when the board turns it away, `taking` false while the tab is away; a tab that comes back posts at once', async () => {
+  const pPriv = key(13), pPub = bytesToHex(secp.getPublicKey(pPriv, true));
+  const w = world({ coinsFor: () => [] });
+  let refuse = false;
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(String(url));
+    return refuse && u.host === 'board.example' && init.method === 'PUT' && u.pathname === '/ad' ? json({ error: 'the board has all the ads it takes' }, 503) : w.fetchImpl(url, init);
+  };
+  const uxP = {
+    cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc: async () => '0x0',
+    balance: async () => ({ byAsset: { ['0x' + TAC_ASSET]: { notes: [{ value: 5000n * TAC, leaf: '0x' + 'ab'.repeat(32) }] } } }),
+  };
+  // a page with a tab that can be hidden and shown: the provider listens for it only while it runs
+  const listeners = new Set();
+  const doc = { hidden: false, addEventListener: (t, f) => { if (t === 'visibilitychange') listeners.add(f); }, removeEventListener: (t, f) => { if (t === 'visibilitychange') listeners.delete(f); } };
+  let here = true;
+  const settings = { feeBps: 30, flatFee: TAC, minAmount: 10n * TAC, maxAmount: 1000n * TAC };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  openWallet(pPriv);
+  const provider = await openProvider({ T, ux: uxP, priv: pPriv, pubHex: pPub, boards: ['https://board.example'], fetchImpl, hrp: 'tb', pollMs: 15, tickSecs: 1, present: () => here });
+  globalThis.document = doc;
+  try {
+    // nothing to say before it runs
+    let st = await provider.status();
+    assert.deepEqual([st.taking, st.listed, st.adError], [false, null, null]);
+    await provider.start({ settings, accept: true });
+    await wait(80);
+    st = await provider.status();
+    assert.equal(st.taking, true);
+    assert.equal(st.adError, null);
+    assert.equal(st.listed.name, adLabel({ claimPub: provider.claimPub, name: `Provider ${provider.claimPub.slice(2, 8)}` }), 'it is listed under the label its ad gives');
+    assert.ok(st.listed.until > Math.floor(Date.now() / 1000), 'for as long as the ad stands');
+    assert.equal(listeners.size, 1, 'it listens for the tab coming back while it runs');
+
+    // away: no new bridges, and the ad that still stands is no longer one bridgers can use (the panel says paused)
+    here = false; doc.hidden = true; listeners.forEach((f) => f());
+    st = await provider.status();
+    assert.equal(st.taking, false);
+    // back: it posts at once, not at the next minute's post
+    const before = w.posts.length;
+    here = true; doc.hidden = false; listeners.forEach((f) => f());
+    await wait(60);
+    assert.equal(w.posts.length, before + 1, 'the ad is posted when the tab is back');
+    assert.equal((await provider.status()).taking, true);
+
+    // stopped: the ad left on the board is not claimed, and the listener is gone
+    provider.stop();
+    st = await provider.status();
+    assert.deepEqual([st.running, st.taking, st.listed, st.adError], [false, false, null, null]);
+    assert.equal(listeners.size, 0, 'nothing is listened for once it has stopped');
+
+    // the board turns the ad away: the reason is kept for the panel, and nothing is listed
+    refuse = true;
+    await provider.start({ settings, accept: true });
+    await wait(80);
+    st = await provider.status();
+    assert.equal(st.listed, null);
+    assert.match(st.adError, /the board has all the ads it takes/);
+    // it recovers on its own when a post is taken again (here, a tab coming back)
+    refuse = false; listeners.forEach((f) => f());
+    await wait(60);
+    st = await provider.status();
+    assert.equal(st.adError, null); assert.ok(st.listed);
+  } finally { provider.stop(); delete globalThis.document; }
+});
+
 test('discovering providers: the ones that serve HTTP are checked against their pinned key, one entry for each key, an unreachable one left out', async () => {
   const claimA = '02' + 'aa'.repeat(32), claimB = '03' + 'bb'.repeat(32);
   const info = (claimPub) => ({ claimPub, btcAsset: TAC_ASSET, evmAsset: TAC_ASSET, minAmount: '1000000000', maxAmount: '5000000000', available: null, feeBps: 20, flatFee: '0', csvBlocks: 144, evmWindowSecs: 14400 });
@@ -439,9 +526,192 @@ test('discovering providers: the ones that serve HTTP are checked against their 
   assert.deepEqual(found.map((p) => p.id).sort(), [claimA, claimB].sort());
 });
 
-test('the explorers the page reads are the two it lists for the bridge page', () => {
-  assert.deepEqual(EXPLORERS, ['https://mempool.space/api', 'https://blockstream.info/api']);
+test('openReverse: the providers a key has asked are remembered and every one is tended, a swap asked for and not yet locked is listed, and a provider that fails costs the others nothing', async () => {
+  const priv = key(21), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  const mem = new Map();
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { mem.set(k, String(v)); }, removeItem: (k) => { mem.delete(k); }, key: (i) => [...mem.keys()][i] ?? null, get length() { return mem.size; } };
+  const uxR = { cfg: { pool: POOL }, chainBindingHex: () => '0x' + '11'.repeat(32), rpc: async () => '0x0', pool: {}, balance: async () => ({ byAsset: {} }) };
+  const A = { id: '02' + 'aa'.repeat(32), name: 'Alpha', ref: { kind: 'mailbox', boardBase: 'https://b.example', gateway: '02' + 'a1'.repeat(32) } };
+  const B = { id: '03' + 'bb'.repeat(32), name: 'Beta', ref: { kind: 'http', base: 'https://beta.example' } };
+  const log = [];
+  let betaDown = false;
+  const recOf = (id, created, over = {}) => ({ id, phase: 'done', title: 'Done', ended: true, amount: '1000', receive: '990', created, ...over });
+  const clients = {
+    [A.id]: { quote: async (u) => { log.push(['quote', 'A', u]); return { id: 'qa', evmAmount: u }; }, start: async ({ quote }) => { log.push(['start', 'A', quote.id]); return { swapId: '11'.repeat(36) }; }, pump: async () => { log.push(['pump', 'A']); return [recOf('a1', 30)]; }, records: async () => [recOf('a1', 30)] },
+    [B.id]: { quote: async () => ({}), start: async () => ({ swapId: '22'.repeat(36) }), pump: async () => { log.push(['pump', 'B']); if (betaDown) throw new Error('beta is down'); return [recOf('b1', 50)]; }, records: async () => [recOf('b1', 50)] },
+  };
+  const open = () => openReverse({ T, withKey: (fn) => fn(T), ux: uxR, priv, pubHex, hrp: 'tb', storage, now: () => 1000, clientOf: (p) => clients[p.id] });
+  // The user's Bitcoin side must read the notes the provider locks (the chain adapter's note reader, which only `forNotes` builds): the Ethereum-locker machine
+  // asks it whether the lock's notes cross lanes. The fakes here cannot show its absence, so the source is what is held to it.
+  const wireSrc = (await import('node:fs')).readFileSync(new URL('../dapp/fast/wire.js', import.meta.url), 'utf8');
+  assert.match(wireSrc.slice(wireSrc.indexOf('export async function openReverse')), /seedTag: 'tacit-fastbridge-user-reverse-seed', forNotes: true/, 'the key\'s Bitcoin side reads notes, as a provider\'s does');
+  const r = await open();
+  assert.equal(r.address, T.wallet.address());
+  assert.deepEqual(await r.records(), [], 'a key that has asked no provider has nothing to show, and tends nothing');
+  assert.deepEqual(await r.pump(), []); assert.equal(log.length, 0);
+  const q = await r.quote({ provider: A, units: 500n });
+  assert.deepEqual(log.at(-1), ['quote', 'A', 500n]);
+  await r.start({ provider: A, quote: q });
+  await r.start({ provider: A, quote: q });
+  await r.start({ provider: B, quote: { id: 'qb' } });
+  const kept = JSON.parse(mem.get(`tacit-fastbridge-reverse-v1:mainnet:${pubHex}:providers`));
+  assert.deepEqual(kept.map((p) => [p.id, p.name, p.ref.kind]), [[A.id, 'Alpha', 'mailbox'], [B.id, 'Beta', 'http']], 'each provider asked is kept once, with how to reach it');
+  // a page that opens again, from the same storage, tends both without being told of them
+  const again = await open();
+  log.length = 0;
+  const recs = await again.pump();
+  assert.deepEqual(log.map((l) => l.join(':')).sort(), ['pump:A', 'pump:B']);
+  assert.deepEqual(recs.map((x) => [x.id, x.provider]), [['b1', 'Beta'], ['a1', 'Alpha']], 'newest first, each with the provider it is with');
+  // one that fails shows what is kept for it, and the other still answers (a pass that throws, an explorer that refuses, must not empty the list while a swap goes on)
+  betaDown = true;
+  const during = await again.pump();
+  assert.deepEqual(during.map((x) => x.id).sort(), ['a1', 'b1'], 'the failed provider\'s kept swaps are still listed, the other provider answers');
+  assert.equal(during.find((x) => x.id === 'b1').provider, 'Beta');
+  betaDown = false;
+
+  // asked for, not yet locked: it is in the quote store only
+  const quotesOfA = makeLocalStore(`tacit-fastbridge-reverse-v1:mainnet:${pubHex}:${A.id}:quotes:`, storage);
+  const swapsOfA = makeLocalStore(`tacit-fastbridge-reverse-v1:mainnet:${pubHex}:${A.id}:swaps:`, storage);
+  const waiting = { id: 'q1', swapId: 'cc'.repeat(36), evmAmount: '2000', btcValue: '1990', startedAt: 900 };
+  await quotesOfA.put(waiting);
+  await quotesOfA.put({ id: 'q2', evmAmount: '300', btcValue: '290' });                                              // quoted, never started: not listed
+  await quotesOfA.put({ id: 'q3', swapId: 'dd'.repeat(36), evmAmount: '400', btcValue: '390', startedAt: 880, settled: true });   // its offer was taken: the swap's own record shows
+  await quotesOfA.put({ id: 'q4', swapId: 'ee'.repeat(36), evmAmount: '500', btcValue: '490', startedAt: 850, settled: true, gaveUp: 'the provider never locked' });
+  await quotesOfA.put({ id: 'q5', swapId: 'ff'.repeat(36), evmAmount: '600', btcValue: '590', startedAt: 1000 - 8 * 86400, settled: true, gaveUp: 'the lock is not by the provider\'s key' });   // long ago: not listed
+  const shown = await again.records();
+  const asks = shown.filter((x) => x.id.length === 72);
+  assert.deepEqual(asks.map((x) => [x.id.slice(0, 2), x.phase, x.ended, x.amount, x.receive, x.provider]), [['cc', 'asked', false, '2000', '1990', 'Alpha'], ['ee', 'aborted', true, '500', '490', 'Alpha']], 'the one waiting, and the one the provider never locked for; not the unstarted, the taken, or the old');
+  assert.match(asks.find((x) => x.phase === 'asked').detail, /Your TAC is not locked until it has/);
+  assert.match(asks.find((x) => x.phase === 'aborted').detail, /^the provider never locked\. Nothing of yours was locked\.$/);
+  // the provider locks and its offer is taken: the swap has a record, and the waiting line goes
+  await swapsOfA.put({ id: waiting.swapId, phase: 'accepted' });
+  assert.equal((await again.records()).filter((x) => x.id === waiting.swapId).length, 0, 'the waiting line is gone once the swap has a record of its own (the real client lists that one; this fake client has none)');
+
+  // tended by one pass at a time, and stopped
+  const seen = [];
+  const stop = again.run({ everyMs: 15, onChange: (x) => seen.push(x.map((y) => y.id).join()) });
+  await new Promise((res) => setTimeout(res, 120));
+  stop();
+  const n = log.filter((l) => l[0] === 'pump').length;
+  await new Promise((res) => setTimeout(res, 80));
+  assert.ok(seen.length >= 1 && seen.some((s) => /a1/.test(s)), 'the passes reported the swaps');
+  assert.equal(log.filter((l) => l[0] === 'pump').length, n, 'and none ran after it was stopped');
+});
+
+test('discovering providers on a board: one that sells the other way too is listed with the terms of that direction, one that does not is listed as it always was', async () => {
+  const { signAd } = await import('../dapp/fastbridge-board.js');
+  const { gatewayOf } = await import('../dapp/fastbridge-mailbox.js');
+  const T0 = Math.floor(Date.now() / 1000);
+  const ad = (n, over = {}) => {
+    const p = new Uint8Array(32).fill(n), gw = gatewayOf(p);
+    return signAd({ claimPub: bytesToHex(secp.getPublicKey(p, true)), gateway: bytesToHex(gw.pub), btcAsset: TAC_ASSET, evmAsset: TAC_ASSET, minAmount: '1000000000', maxAmount: '5000000000', available: '2000000000', feeBps: 30, flatFee: '10000000', csvBlocks: 144, evmWindowSecs: 14400, name: 'p' + n, at: T0, until: T0 + 300, ...over }, p);
+  };
+  const reverse = { minAmount: '2000000000', maxAmount: '9000000000', available: null, feeBps: 45, flatFee: '20000000', csvBlocks: 72, evmWindowSecs: 14400 };
+  const ads = [ad(3, { reverse }), ad(4)];
+  const fetchImpl = async (url) => (String(url) === 'https://board.example/ads' ? json({ ads }) : json({ error: 'no' }, 404));
+  const found = await discoverProviders({ providers: [], boards: ['https://board.example'], fetchImpl });
+  const both = found.find((p) => p.id === ads[0].claimPub), one = found.find((p) => p.id === ads[1].claimPub);
+  assert.deepEqual(both.reverse, { feeBps: 45, flatFee: 20000000n, minAmount: 2000000000n, maxAmount: 9000000000n, available: null, csvBlocks: 72, evmWindowSecs: 14400 }, 'its own terms, as numbers the page can compare (null: it could not say what it can take)');
+  assert.equal(both.terms.feeBps, 30, 'the forward terms are the ad\'s own');
+  assert.equal('reverse' in one, false, 'a provider that sells one way has no reverse entry');
+  assert.equal(both.terms.available, 2000000000n);
+});
+
+test('the explorers the page reads: mempool.space first, then our own node, then blockstream and the mirrors, all allowed by the pages that read them', async () => {
+  assert.deepEqual(EXPLORERS, ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api', 'https://mempool.ninja/api', 'https://btcscan.org/api', 'https://mempool.emzy.de/api']);   // emzy last: it refuses connections from some networks
+  const { readFileSync } = await import('node:fs');
+  for (const page of ['dapp/index.html', 'dapp/fast/index.html', 'dapp/btc/index.html']) {
+    const csp = (readFileSync(new URL(`../${page}`, import.meta.url), 'utf8').match(/connect-src[^;"]*/g) || []).join(' ');
+    for (const e of EXPLORERS) assert.ok(csp.includes(new URL(e).origin), `${page} allows ${new URL(e).origin}`);
+  }
   assert.equal(TAC_ASSET, 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b');
+});
+
+// ── a bridge no one provider can take, split across several ──
+
+// three providers that take any TAC, with the room and rate each has; each is asked for a quote of its own part and the amounts asked are logged
+function splitSession(heldTac, { down = new Set() } = {}) {
+  const priv = key(14), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: heldTac.map((a, i) => ({ utxo: utxo(i + 1), amount: BigInt(a) * TAC, blinding: BigInt(7 + i) })) }]]));
+  const claim = { a: '02' + 'aa'.repeat(32), b: '03' + 'bb'.repeat(32), c: '03' + 'cc'.repeat(32) };
+  const asked = [];
+  const quoteOf = (id, bps) => async (amount) => {
+    asked.push([id, BigInt(amount) / TAC]);
+    if (down.has(id)) throw new Error('the provider did not answer');
+    const fee = (BigInt(amount) * BigInt(bps)) / 10000n;
+    return { id: `q${id}${amount}`.slice(0, 32).padEnd(32, '0'), btcAsset: TAC_ASSET, btcValue: String(amount), evmAsset: '0x' + TAC_ASSET, evmAmount: String(BigInt(amount) - fee), claimPub: claim[id], csvBlocks: 144, evmWindowSecs: 14400, minConfs: id === 'c' ? 2 : 1, created: Math.floor(Date.now() / 1000), validUntil: Math.floor(Date.now() / 1000) + 600 };
+  };
+  const counters = { [claim.a]: { quote: quoteOf('a', 100) }, [claim.b]: { quote: quoteOf('b', 200) }, [claim.c]: { quote: quoteOf('c', 400) } };
+  const terms = (cap, bps, any = true) => ({ feeBps: bps, flatFee: 0n, minAmount: 10n * TAC, maxAmount: 1000n * TAC, available: BigInt(cap) * TAC, anyTac: any });
+  const providers = [{ id: claim.a, name: 'A', ref: { kind: 'http', claimPub: claim.a }, terms: terms(500, 100) }, { id: claim.b, name: 'B', ref: { kind: 'http', claimPub: claim.b }, terms: terms(400, 200) }, { id: claim.c, name: 'C', ref: { kind: 'http', claimPub: claim.c }, terms: terms(300, 400) }];
+  const open = () => openFast({ T, withKey: (fn) => fn(T), ux: { cfg: { pool: POOL } }, priv, pubHex, hrp: 'tb', counterFor: (ref) => (ref ? counters[ref.claimPub] : {}) });
+  return { open, providers, asked, claim };
+}
+
+test('a split bridge: the parts are planned across the providers, each is quoted by its own provider for its own amount, with notes of its own, and what the lot costs is added up', async () => {
+  const w = splitSession([900, 300, 250, 100]);
+  const s = await w.open();
+  s.market.sweepCost = async ({ legs }) => ({ ok: true, legs: legs.map(() => ({ total: 1200, take: 546, fee: 654 })) });
+  const o = await s.sweepOffer(w.providers, 1000n * TAC);
+  assert.equal(o.ok, true);
+  assert.deepEqual(o.legs.map((l) => [l.provider.name, l.amount / TAC]), [['A', 500n], ['B', 400n], ['C', 100n]], 'the cheapest rate is filled first, the dearest takes the rest');
+  assert.deepEqual(w.asked.map(([id, a]) => `${id}${a}`).sort(), ['a500', 'b400', 'c100'], 'each provider was asked about its own part only');
+  assert.equal(o.legs.reduce((sum, l) => sum + l.quote.btcValue, 0n), 1000n * TAC);
+  const used = o.legs.flatMap((l) => l.notes.map((n) => n.txid));
+  assert.equal(new Set(used).size, used.length, 'no note is in two parts');
+  o.legs.forEach((l) => assert.ok(l.notes.reduce((sum, n) => sum + n.amount, 0n) >= l.amount, 'a part\'s notes cover it'));
+  assert.equal(o.fee, 17n * TAC, '1% of 500, 2% of 400 and 4% of 100');
+  assert.equal(o.receive, 983n * TAC);
+  assert.equal(o.minConfs, 2, 'the slowest part sets the time');
+  assert.deepEqual([o.cost.total, o.cost.take, o.cost.short], [3600, 1638, false]);
+  assert.deepEqual(o.high, { fee: false, take: false });
+  T._testSetScanHoldingsOverride(null);
+});
+
+test('a split bridge that cannot be had says why: the providers hold too little together, the notes cannot be shared out, or a provider did not quote and no other split is left', async () => {
+  const w = splitSession([900, 300, 250, 100]);
+  const s = await w.open();
+  s.market.sweepCost = async ({ legs }) => ({ ok: true, legs: legs.map(() => ({ total: 1 })) });
+  assert.deepEqual(await s.sweepOffer(w.providers, 1300n * TAC), { ok: false, why: 'size' }, 'A, B and C hold 1,200 together');
+  // one note of 1,000 funds one lock: two parts cannot both draw on it
+  const one = splitSession([1000]);
+  const t = await one.open();
+  const n = await t.sweepOffer(one.providers, 800n * TAC);
+  assert.deepEqual([n.ok, n.why, n.parts, n.notes, n.held / TAC], [false, 'notes', 2, 1, 1000n]);
+  assert.equal(n.fit, 500n * TAC, 'what the one note can carry: the most any one provider takes whole (A, 500)');
+  assert.equal(await t.maxNow(one.providers), 500n * TAC, 'and Max says the same');
+  // a provider that does not answer is left out and the split planned again over the rest; with none left it says so
+  const down = splitSession([900, 300, 250, 100], { down: new Set(['c']) });
+  const d = await down.open();
+  d.market.sweepCost = async ({ legs }) => ({ ok: true, legs: legs.map(() => ({ total: 1 })) });
+  const again = await d.sweepOffer(down.providers, 800n * TAC);
+  assert.equal(again.ok, true, 'A and B can take 800 without C');
+  assert.deepEqual(again.legs.map((l) => l.provider.name).sort(), ['A', 'B']);
+  const stuck = await d.sweepOffer(down.providers, 1000n * TAC);
+  assert.deepEqual([stuck.ok, stuck.why], [false, 'busy'], 'without C the two hold 900');
+  assert.match(stuck.error.message, /did not answer/);
+  // a provider the page was told to leave out is not asked
+  down.asked.length = 0;
+  const left = await d.sweepOffer(down.providers, 800n * TAC, { exclude: new Set([down.claim.b]) });
+  assert.equal(left.ok, false);
+  assert.ok(!down.asked.some(([id]) => id === 'b'));
+  T._testSetScanHoldingsOverride(null);
+});
+
+test('starting a split bridge hands the market the parts as quoted, each with its own notes, and every note of the key', async () => {
+  const w = splitSession([900, 300, 250, 100]);
+  const s = await w.open();
+  s.market.sweepCost = async ({ legs }) => ({ ok: true, legs: legs.map(() => ({ total: 1 })) });
+  const o = await s.sweepOffer(w.providers, 1000n * TAC);
+  let got = null;
+  s.market.sweep = async (a) => { got = a; return { id: 'x', started: [], failed: [] }; };
+  await s.startSweep(o);
+  assert.deepEqual(got.legs.map((l) => [l.provider.name, l.quote.btcValue / TAC]), o.legs.map((l) => [l.provider.name, l.amount / TAC]));
+  assert.deepEqual(got.legs.map((l) => l.notes), o.legs.map((l) => l.notes));
+  assert.equal(got.notes.length, 4, 'every note of the key, so no lock funds itself from one');
+  T._testSetScanHoldingsOverride(null);
 });
 
 let passed = 0, ran = 0;

@@ -21,19 +21,27 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { CFG, ADDR, OP_GAS, DEFAULT_OP_GAS, OP_PROVE } from './lib/config.js';
-import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
+import { confidentialJob, confidentialWake, confidentialBatch, confidentialAck, confidentialStage, confidentialRefresh, confidentialActivateAck, confidentialOpenList, confidentialOpenJob, gasOrders, gasClear, shopOrders, shopClear, confidentialQueue, heartbeat, heartbeatIdle, setHeartbeatLedger, relayBooks, quoteAsset } from './lib/worker-client.js';
 import { makeBatchWindow } from './lib/batch-window.js';
-import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive } from './lib/prover.js';
+import { memoSafeOrder } from './lib/memo-order.js';
+import { makeJobPicker } from './lib/job-picker.js';
+import { proveSettle, proveMixed, proveSealed, proveStdin, boardAlive, withStageReport } from './lib/prover.js';
+import { makeSerial } from './lib/serial.js';
+import { runLoops } from './lib/worker-loops.js';
 import { quoteTacForEth, deepest } from './lib/tac-quote.js';
 import { makeGasSolver } from './lib/gas-solver.js';
+import { makeShopSolver, SHOP_ABI, fillCall, refundCall } from './lib/shop-solver.js';
 import { abi as GAS_ABI, executeCall } from './lib/gas-calls.js';
 import { notExecuted } from './lib/stdin-prover.js';
 import { assertMemosMatchProof } from './lib/memo-root.js';
-import { consumedInput, consumedAck, unlandedDeposits, spentInputsOf, noteNullifier } from './lib/spent-precheck.js';
-import { findCarrier, isRevert } from './lib/landed-elsewhere.js';
+import { assertMemoPairing, memoClassOrderProblem } from './lib/memo-pairing.js';
+import { consumedInput, consumedAck, unlandedDeposits, spentNullifiersOf } from './lib/spent-precheck.js';
+import { findCarrier, isRevert, isPendingRevert, isRateLimited, isTransportFailure, errDetail, holdPendingRevert, splitRoutes, looseAllowed } from './lib/landed-elsewhere.js';
 import { cbtcMintBlocker } from './lib/cbtc-mint-precheck.js';
 import { cdpBlocker } from './lib/cdp-precheck.js';
 import { bridgeMintBlocker } from './lib/bridge-mint-precheck.js';
+import { poolMovedAck, splitByPool } from './lib/reserves-precheck.js';
+import { bondBlocker } from './lib/farm-bond-precheck.js';
 import { renewStaleMint } from './lib/bridge-mint-renew.js';
 import { settleWallet, settleWallets, relayWallet, publicClient, ethUsdPrice, POOL, POOL_ABI, ROUTER } from './lib/chain.js';
 import { ledger } from './lib/income-ledger.js';
@@ -90,10 +98,31 @@ const TIP_MIN_TOTAL_WEI = SETTLE_TIP_MIN_TOTAL_WEI;   // 0.00002 ETH, lib/settle
 // settle sent to every private endpoint at once, 25 of 26 land in the first round at the full floor (2026-10-17), so most of the floor
 // is paid for nothing; the funds the wallet must hold are still reckoned at the full figure.
 const tipFloor = makeTipFloor({ startWei: TIP_MIN_TOTAL_WEI, minWei: BigInt(process.env.SETTLE_TIP_MIN_TOTAL_LOW_WEI || '4000000000000'), maxWei: TIP_MIN_TOTAL_WEI });
+// What the board lane says of a proof it is waiting on, passed on to the API for each job the proof is for (worker/src/confidential-settle.js stageJob), so the holder's page
+// can say "waiting for a prover" and "a prover is getting ready" in place of one bar. Never waited on: a word that fails to arrive costs the page its detail, not the job.
+const stageReport = (ids) => (stage) => { for (const jobId of ids) confidentialStage({ jobId, stage }).catch(() => {}); };
 const TIP_CAP_WEI = SETTLE_TIP_CAP_WEI;               // 2 gwei
 const SUBMIT_ROUNDS = Math.max(1, parseInt(process.env.SETTLE_SUBMIT_ROUNDS || '3', 10));
-const RECEIPT_WAIT_MS = Math.max(30_000, parseInt(process.env.SETTLE_RECEIPT_WAIT_MS || '90000', 10));
+const RECEIPT_WAIT_MS = Math.max(12_000, parseInt(process.env.SETTLE_RECEIPT_WAIT_MS || '90000', 10));   // a block is 12 s; each round is a few blocks
+// A rate-limited endpoint is asked once more after this pause (plus up to as much again), and only while no endpoint has taken the transaction.
+const RATE_LIMIT_BACKOFF_MS = Math.max(0, parseInt(process.env.SETTLE_RATE_LIMIT_BACKOFF_MS || '2500', 10));
+// From this round on (1-based; the last by default) the public mempool is offered the transaction too, even when a private endpoint took it, if SETTLE_ALLOW_PUBLIC=1:
+// the private routes have each had their rounds. A copy landing first costs the relay its fee and nothing else: the op is done (landed by another sender, below).
+const PUBLIC_FROM_ROUND = Math.max(1, parseInt(process.env.SETTLE_PUBLIC_FROM_ROUND || String(Math.max(1, parseInt(process.env.SETTLE_SUBMIT_ROUNDS || '3', 10))), 10));
+// One more wait, after the rounds, for a settle some endpoint accepted that has not been included yet: three settles were acked failed and
+// landed 1, 51 and 89 seconds later. 0 skips it.
+const LATE_WAIT_MS = Math.max(0, parseInt(process.env.SETTLE_LATE_WAIT_MS || '120000', 10));
 const INCLUSION_POLL_MS = 4_000;
+// The routes that simulate a transaction and drop it when it would revert, so it cannot cost the relay gas (lib/landed-elsewhere.js splitRoutes): asked first, and the only
+// ones used for a settle that is on the open board. The builders reached directly are not on this list.
+const PROTECTED_HOSTS = new Set(String(process.env.SETTLE_PROTECTED_HOSTS || 'rpc.flashbots.net,rpc.mevblocker.io').split(',').map((s) => s.trim()).filter(Boolean));
+const isProtected = (url) => { try { return PROTECTED_HOSTS.has(new URL(url).hostname); } catch { return false; } };
+// How long a settle that would revert in the pending block (another sender's copy ahead of it) is held back, not sent, to see that copy land.
+const PRESEND_HOLD_MS = Math.max(0, parseInt(process.env.SETTLE_PRESEND_HOLD_MS || '30000', 10));
+// How long a settle that an endpoint refuses because it reverts in the PENDING block is offered again, every PENDING_POLL_MS, before the
+// rounds below take over (lib/landed-elsewhere.js holdPendingRevert). 0 turns it off.
+const PENDING_HOLD_MS = Math.max(0, parseInt(process.env.SETTLE_PENDING_HOLD_MS || '90000', 10));
+const PENDING_POLL_MS = 4_000;
 // How far before a settle's first broadcast to look for another landing of the same proof: covers a second relay
 // that claimed the same job and proved it in parallel.
 const LANDED_MARGIN_BLOCKS = 32n;
@@ -107,6 +136,8 @@ const NONCE_REFRESHES = 3;
 // Count of jobs relayed for free this process — surfaced in the log so an unpaid relay is observable
 // rather than something you infer later from an empty wallet.
 let unpricedJobs = 0;
+// Jobs taken with a fee under their cost (the share the relay carries, config gateSubsidyBps) and what that came to.
+let carriedJobs = 0, carriedUsd = 0;
 
 // Reject a job whose proof-bound fee doesn't cover its all-in cost + margin.
 // The fee is carved from the op input and enforced by the guest, so the worker
@@ -140,11 +171,19 @@ export async function feeGate(job, liveGasGwei, provePriceUsd, ethPriceUsd) {
   // carried by the margin, not charged to each op.
   const need = CFG.gateIncludesMaintenance ? q.costUsd : q.marginalCostUsd;
   const label = CFG.gateIncludesMaintenance ? 'cost' : 'marginal cost';
-  if (feeUsd + 1e-9 < need) {
+  // The relay carries up to gateSubsidyBps of that cost itself (see config), so a fee quoted a little earlier, at a
+  // lower gas price, is still taken.
+  const least = need * (1 - CFG.gateSubsidyBps / 10_000);
+  if (feeUsd + 1e-9 < least) {
     // `reason` is logged AND acked to the job, where the submitter can read it. It must not carry the dollar value
     // of their fee: for an asset priced from private config (cTAC) that value is units x the private reference
     // price, which stays private. Our own cost is not sensitive.
     return { ok: false, reason: `bound fee $${feeUsd.toFixed(4)} < ${label} $${need.toFixed(4)}`, publicReason: `bound fee is below the ${label} of $${need.toFixed(4)} at current gas and PROVE prices` };
+  }
+  if (feeUsd + 1e-9 < need) {
+    carriedJobs++; carriedUsd += need - feeUsd;
+    log(`CARRIED: job ${job.jobId ?? '?'} type=${job.type} fee $${feeUsd.toFixed(4)} under the ${label} $${need.toFixed(4)}, relayed — the relay carries $${(need - feeUsd).toFixed(4)} (${carriedJobs} so far this process, $${carriedUsd.toFixed(4)})`);
+    return { ok: true, reason: `fee $${feeUsd.toFixed(4)} is under the ${label} $${need.toFixed(4)}: relayed, the relay carries the rest`, quote: q, carried: need - feeUsd };
   }
   return { ok: true, reason: `fee $${feeUsd.toFixed(4)} ≥ ${label} $${need.toFixed(4)}`, quote: q };
 }
@@ -161,15 +200,17 @@ async function liveGasGwei() {
 // handled work. Anything that isn't batchable falls through to the single-job path untouched.
 // Build, price and submit a settle. Shared by the single and batched paths so both get identical fee
 // pricing and the same endpoint fall-through. Returns the tx hash; throws if every endpoint refused.
-async function submitSettle(proof, memos, label) {
+async function submitSettle(proof, memos, label, { competitive = false, jobs = [] } = {}) {
   // The memos shipped with the settle must be the ones the proof commits to; the pool rejects any other set, so
   // a divergence is caught here before a settle is paid for.
   assertMemosMatchProof(proof.publicValues, memos);
+  // And they must land on the leaves they were sealed for: the pool pairs the list by place and takes any order that hashes right (lib/memo-pairing.js).
+  assertMemoPairing(proof.publicValues, memos, jobs);
   // Whoever lands this proof settles the op (see lib/landed-elsewhere.js), so a transaction carrying these public
   // values is this job's result even when another sender landed it first.
   const fromBlock = (await publicClient.getBlockNumber()) - LANDED_MARGIN_BLOCKS;
   const landed = () => findCarrier({ client: publicClient, pool: POOL, needles: [proof.publicValues], fromBlock });
-  return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed });
+  return submitCall({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [proof.publicValues, proof.proof, memos] }, label, { landed, competitive });
 }
 
 // Wait for a broadcast to land — or for it to become impossible to land.
@@ -213,7 +254,12 @@ export async function awaitInclusion({
 // already fixed and simulated at. `landed` (optional) names a transaction by another sender that already did this
 // call's work; it is asked whenever the call turns out to have nothing left to do, and its answer is returned as
 // the result.
-async function submitCall(base, label, { gasLimit = null, landed = null } = {}) {
+// Every send from the settle wallet takes its turn here. The settle loop can run more than once at a time (CFG.settleConcurrency), and a send reads the
+// account's pending nonce as it goes out: two at once would share one, and the second would replace the first. The turn is held through the wait for
+// inclusion, so the next send sees the nonce this one used. Proving is not inside it and overlaps freely.
+const walletTurn = makeSerial();
+function submitCall(base, label, opts = {}) { return walletTurn.run(() => sendCall(base, label, opts)); }
+async function sendCall(base, label, { gasLimit = null, landed = null, competitive = false } = {}) {
   // Price + estimate on the PUBLIC client, never the private endpoint. Left to itself viem derives the fee
   // cap (and nonce/gas) through the settle transport, and a cap taken from a lagging view of the base fee
   // gets the tx rejected outright as unincludable. Base fee can also climb between pricing and inclusion, so
@@ -276,6 +322,12 @@ async function submitCall(base, label, { gasLimit = null, landed = null } = {}) 
       return e;
     }
   };
+  // The same simulation against the PENDING block: true when something ahead of this settle there (usually another sender's copy of it) makes it revert. A node that cannot
+  // answer for the pending block says nothing, which is no.
+  const wouldRevertPending = async () => {
+    try { await publicClient.call({ account: settleWallet.account, to: base.address, data, blockTag: 'pending', ...(base.value ? { value: base.value } : {}) }); return false; }
+    catch (e) { return isRevert(e); }
+  };
   // One of our own broadcasts that landed: its hash, or a thrown revert. Null while none has a receipt.
   const ownReceipt = async () => {
     for (const h of seen) {
@@ -329,6 +381,16 @@ async function submitCall(base, label, { gasLimit = null, landed = null } = {}) 
     }
     const dead = await wouldRevert();
     if (dead) return settledOrDead(dead);
+    // Not sent while something ahead of it in the pending block makes it revert: wait to see that copy land (the op is then done, landed by another sender, at no cost to us),
+    // and if it never does, go on through the revert-protected routes alone.
+    let forceProtected = false;
+    if (PRESEND_HOLD_MS > 0 && await wouldRevertPending()) {
+      log(`${label} would revert in the pending block (something ahead of it, usually another sender's copy): not sent yet, watching for it to land for up to ${PRESEND_HOLD_MS / 1000}s`);
+      const w = await holdPendingRevert({ stuck: [1], holdMs: PRESEND_HOLD_MS, pollMs: 3_000, dead: wouldRevert, resend: async () => ((await wouldRevertPending()) ? [1] : []) });
+      if (w.state === 'dead') return settledOrDead(w.value);
+      forceProtected = w.state !== 'accepted';
+      log(forceProtected ? `${label} still reverts in the pending block after ${PRESEND_HOLD_MS / 1000}s: sending through the revert-protected routes only` : `${label} the pending block lets it through now: sending`);
+    }
     const tx = { ...call, nonce, maxFeePerGas: capNow(), maxPriorityFeePerGas: tip };
     // Marked only now: a call refused by the simulation above was never put on the wire, so it must not hold the
     // prover top-up behind a nonce that nothing will ever consume.
@@ -338,27 +400,60 @@ async function submitCall(base, label, { gasLimit = null, landed = null } = {}) 
     const sendVia = async ({ url, wallet }) => {
       try {
         const h = await wallet.writeContract(tx);
-        if (!seen.includes(h)) seen.push(h);
-        txHash ||= h;
-        log(`${label} submitted via ${url} (round ${round + 1}, tip ${tip} wei) ${h}`);
+        // A builder's RPC may answer an accepted transaction with something that is not its hash (Titan: null, Lightspeed: an object, seen 2026-11-19). It took it, and
+        // the hash is the same one the other routes return: only a real one is kept to look for the receipt, and only a real one is ever reported.
+        const real = typeof h === 'string' && /^0x[0-9a-fA-F]{64}$/.test(h);
+        if (real) { if (!seen.includes(h)) seen.push(h); txHash ||= h; }
+        log(`${label} submitted via ${url} (round ${round + 1}, tip ${tip} wei) ${real ? h : '(accepted; it did not answer with a transaction hash)'}`);
         if (/PUBLIC/.test(url)) log(`${label} WARNING: settling over the PUBLIC mempool — the bound fee is exposed to a searcher`);
         return 'ok';
       } catch (e) {
         if (/already known|known transaction|already imported/i.test(String(e && e.message))) return 'ok';   // the same transaction, already there
         lastErr = e;
-        log(`${label} submit via ${url} failed: ${String(e.message).slice(0, 160)}`);
+        log(`${label} submit via ${url} failed: ${errDetail(e)}`);
         if (NONCE_TAKEN.test(String(e && e.message))) return 'taken';
         if (isRevert(e)) return 'revert';
+        if (isPendingRevert(e)) return 'pending';
+        if (isRateLimited(e)) return 'limited';
         return 'err';
       }
     };
     const order = endpointsFor(round);
-    const priv = order.filter((x) => !/PUBLIC/.test(x.url)), pub = order.filter((x) => /PUBLIC/.test(x.url));
-    const outs = await Promise.all(priv.map(sendVia));
+    const allPriv = order.filter((x) => !/PUBLIC/.test(x.url)), pub = order.filter((x) => /PUBLIC/.test(x.url));
+    // The revert-protected routes first; the others (builders reached directly, which include a reverting transaction and take its fee) only if none of those objected, nothing
+    // ahead of it in the pending block reverts it, and it is not on the open board.
+    const { prot, loose } = splitRoutes(allPriv, isProtected);
+    const outsP = await Promise.all(prot.map(sendVia));
+    const gate = looseAllowed({ competitive, forceProtected, protectedAnswers: outsP, hasLoose: loose.length > 0, pendingReverts: loose.length > 0 && !competitive && !forceProtected && await wouldRevertPending() });
+    if (loose.length && !gate.ok) log(`${label} not offered to the ${loose.length} route(s) that include a reverting transaction: ${gate.why}`);
+    const priv = [...prot, ...(gate.ok ? loose : [])];
+    const outsL = gate.ok ? await Promise.all(loose.map(sendVia)) : [];
+    const outs = [...outsP, ...outsL];
     if (outs.includes('taken')) taken = true;
+    // An endpoint that rate-limited us is asked once more after a short pause, but only while nothing has taken the transaction: with another endpoint carrying it, the
+    // next round does the asking and a burst of requests does not help.
+    if (!txHash && !taken && RATE_LIMIT_BACKOFF_MS > 0 && outs.includes('limited')) {
+      log(`${label} rate limited by ${priv.filter((_, i) => outs[i] === 'limited').length} endpoint(s) and not taken by another: asking again in ${Math.round(RATE_LIMIT_BACKOFF_MS / 1000)}s`);
+      await sleep((RATE_LIMIT_BACKOFF_MS + Math.floor(Math.random() * RATE_LIMIT_BACKOFF_MS)) / 1000);   // this file's sleep takes seconds
+      const again = priv.filter((_, i) => outs[i] === 'limited');
+      const r2 = await Promise.all(again.map(sendVia));
+      if (r2.includes('taken')) taken = true;
+    }
+    // An endpoint that simulates against the pending block says this settle reverts there. Another endpoint taking it changes nothing
+    // (Flashbots Protect accepts it and does not include it while it would revert), and a higher tip or the next round's wait does not either:
+    // offer it again every few seconds, to the endpoints that refused, until the pending block lets it through.
+    if (outs.includes('pending') && !taken && PENDING_HOLD_MS > 0) {
+      log(`${label} reverts in the pending block (an endpoint says so): offering it again every ${PENDING_POLL_MS / 1000}s for up to ${PENDING_HOLD_MS / 1000}s`);
+      const held = await holdPendingRevert({
+        stuck: priv.filter((_, i) => outs[i] === 'pending'), holdMs: PENDING_HOLD_MS, pollMs: PENDING_POLL_MS, dead: wouldRevert,
+        resend: async (eps) => { const r = await Promise.all(eps.map(sendVia)); if (r.includes('taken')) taken = true; return eps.filter((_, i) => r[i] === 'pending'); },
+      });
+      if (held.state === 'dead') return settledOrDead(held.value);
+      log(held.state === 'accepted' ? `${label} accepted once the pending block let it through` : `${label} still reverts in the pending block after ${PENDING_HOLD_MS / 1000}s: going on with the rounds`);
+    }
     // An endpoint's revert is only a verdict once the public node agrees; one lagging a block says nothing.
     if (!txHash && outs.includes('revert')) { const dead = await wouldRevert(); if (dead) return settledOrDead(dead); }
-    if (!txHash && !taken) {
+    if (!taken && pub.length && !competitive && !forceProtected && (!txHash || round + 1 >= PUBLIC_FROM_ROUND)) {
       for (const ep of pub) {
         const o = await sendVia(ep);
         if (o === 'ok') break;
@@ -417,9 +512,23 @@ async function submitCall(base, label, { gasLimit = null, landed = null } = {}) 
   // their op failed while it is settling, with no way to reach the tx hash.
   const late = await ownReceipt();
   if (late) { log(`${label} landed as ${late} after the wait window closed`); return late; }
+  // Something was accepted and may still be on its way: wait it out once more before the verdict, the same way the rounds did
+  // (a landing, a revert, or the nonce taken ends the wait early).
+  if (seen.length && LATE_WAIT_MS > 0) {
+    log(`${label} accepted but not yet included — waiting up to ${LATE_WAIT_MS}ms more before calling it failed`);
+    const more = await awaitInclusion({
+      hashes: seen, nonce, waitMs: LATE_WAIT_MS,
+      getReceipt: (h) => publicClient.getTransactionReceipt({ hash: h }),
+      getConfirmedNonce: () => publicClient.getTransactionCount({ address: settleWallet.account.address, blockTag: 'latest' }),
+    });
+    if (more.state === 'landed') { log(`${label} landed as ${more.hash} in the extra wait`); return more.hash; }
+    if (more.state === 'reverted') return finishReverted(more.hash);
+  }
   const other = await elsewhere();
   if (other) return other;
-  const e = lastErr || new Error(`${base.functionName} accepted but never included after ${SUBMIT_ROUNDS} rounds (last tip ${tip} wei)`);
+  // An endpoint's refusal is only the answer when none took the transaction: with one that did, the settle was accepted and never
+  // included, whatever another endpoint said on the way.
+  const e = (seen.length ? null : lastErr) || new Error(`${base.functionName} accepted but never included after ${SUBMIT_ROUNDS} rounds (last tip ${tip} wei)`);
   // Carry the broadcast hashes so the caller can name them rather than reporting a bare failure: a
   // still-pending bundle may yet land, and these are the only handles on it.
   e.broadcastHashes = seen.slice();
@@ -515,24 +624,25 @@ async function skipConsumed(job) {
 // A relayed wrap whose deposit the pool has not recorded can only revert. The dapp sends the job once the deposit
 // has a receipt, so a node a block behind is the usual cause: look again for a few blocks before failing it, and
 // fail it without proving.
-async function skipUnlanded(job) {
+export async function skipUnlanded(job, { client = publicClient, wait = sleep, ack = confidentialAck } = {}) {
   for (let i = 0; ; i++) {
-    const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
+    const missing = await unlandedDeposits(job, { client, pool: POOL });
     if (!missing.length) return false;
-    if (i >= 3) {
+    if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken; send it again once the deposit transaction confirms' });
+      await ack({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
-    await sleep(8);
+    await wait(8);
   }
 }
 
 // A cBTC mint the pool's lock gate would refuse, or a cUSD loan or top-up the engine would, or a bridge mint built on a burn root
-// the pool has moved past, can only revert, so it is acked failed without paying for a proof, with the reason.
+// the pool has moved past, or a farm entry bonded into a farm that does not hold the pool's shares, can only revert, so it is acked failed without paying for a proof, with the reason.
 const GATED = {
   cbtcmint: ['cBTC mint', cbtcMintBlocker], cdpmint: ['cUSD loan', cdpBlocker], cdptopup: ['collateral top-up', cdpBlocker],
   bridgemint: ['bridge mint', bridgeMintBlocker], bridgestealthmint: ['bridge mint', bridgeMintBlocker],
+  lpbond: ['farm entry', bondBlocker],
 };
 async function skipBlockedMint(job) {
   // A bridge mint on a burn root the pool has moved past is made current by the API first (the holder's half is kept), so it is proved on
@@ -546,6 +656,17 @@ async function skipBlockedMint(job) {
   return true;
 }
 
+// A swap or a liquidity add is proved on the pool's reserves as they stood when its holder built it, and the pool takes it only against those exact
+// reserves. One a trade has already moved can only revert, so it is failed without a proof, with the revert's selector in the ack for the pages
+// to turn into words (lib/reserves-precheck.js). It follows skipConsumed everywhere: a job that already landed has moved the pool itself.
+async function skipMovedPool(job) {
+  const error = await poolMovedAck(job, { client: publicClient, pool: POOL });
+  if (!error) return false;
+  log(`job ${job.jobId} type=${job.type} ${error}`);
+  await confidentialAck({ jobId: job.jobId, error });
+  return true;
+}
+
 // Prove and settle one claimed job on the ordinary single-op path, carrying it to a terminal ack either way. A job already
 // claimed when proving paused (a batch member) is failed without being proved, in the words the pages read as "send it
 // another way".
@@ -554,11 +675,14 @@ async function settleOne(j) {
     await confidentialAck({ jobId: j.jobId, error: 'prove failed: the relay isn’t proving right now; nothing was spent. Prove it with your own prover account, or send it again later' });
     return;
   }
-  if (await skipConsumed(j)) return;
+  if (await skipConsumed(j) || await skipMovedPool(j)) return;   // a same-pool member of a refused batch is checked after the one before it settled
+  // Beat before the proof, as the ordinary single path does: `beating` only starts beating after four minutes, so a job that
+  // fails faster than that (every member of a batch the chain refuses comes through here) would pass without one.
+  await beat(`proving ${j.jobId} ${j.type}`);
   try {
-    const proof = await beating(`proving ${j.jobId} ${j.type}`, () => proveSettle({ type: j.type, op: j.op, memos: j.memos || [], timeoutMs: CFG.settleJobTimeoutSecs * 1000 }))
+    const proof = await beating(`proving ${j.jobId} ${j.type}`, () => withStageReport(stageReport([j.jobId]), () => proveSettle({ type: j.type, op: j.op, memos: j.memos || [], timeoutMs: CFG.settleJobTimeoutSecs * 1000 })))
       .catch(async (e) => { await pauseOn(e); throw e; });
-    const txHash = await submitSettle(proof, j.memos || [], `job ${j.jobId}`);
+    const txHash = await submitSettle(proof, j.memos || [], `job ${j.jobId}`, { jobs: [j] });
     await confidentialAck({ jobId: j.jobId, txHash, lane: proof.lane });
     log(`settled: job=${j.jobId} tx=${txHash}`);
     bookSettled([j], txHash);
@@ -570,7 +694,9 @@ async function settleOne(j) {
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length
       ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}`
       : '';
-    await confidentialAck({ jobId: j.jobId, error: pending ? `${safeErr(e, 200 - pending.length)}${pending}` : safeErr(e), broadcastHashes: e.broadcastHashes });
+    // The revert's selector, in the "(0x…)" form the pages turn into words, as the other two settle paths carry it (a refusal here said only "for an unknown reason").
+    const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
+    await confidentialAck({ jobId: j.jobId, error: `${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
     abandoned.remember(j, e.broadcastHashes);
   }
 }
@@ -587,9 +713,8 @@ const mixedOn = () => CFG.settleBatchMixed && !!CFG.networkPrivateKey && Date.no
 // SETTLE_BATCH_WAIT_MAX_SECS; prove-only jobs are never held (they are not batched).
 const batchWindow = makeBatchWindow({ maxWaitMs: CFG.settleBatchWaitMaxSecs * 1000 });
 let gatherNotedAt = 0;
-async function gatherWait() {
+async function gatherWait(q) {
   if (CFG.settleBatchMax <= 1 || CFG.settleBatchWaitMaxSecs <= 0) return 0;
-  const q = await confidentialQueue().catch(() => null);
   if (!q) return 0;
   // Only relayed settles can join one another: a queue of prove-only jobs holds nobody, and an older API that does not say how many
   // of the pending are settles gets the old reading.
@@ -624,7 +749,7 @@ async function batchCycle() {
   jobs = [];
   for (const j of admitted) {
     if (await skipExpired(j) || await skipConsumed(j)) continue;
-    if (j.type !== 'transfer' && (await skipUnlanded(j) || await skipBlockedMint(j))) continue;
+    if (j.type !== 'transfer' && (await skipUnlanded(j) || await skipBlockedMint(j) || await skipMovedPool(j))) continue;
     jobs.push(j);
   }
   // Two members spending the same note can never prove together (the second is a double spend); in practice it is a
@@ -632,11 +757,15 @@ async function batchCycle() {
   // batch is done, where they resolve against what the first one did.
   const spent = new Set(), later = [];
   jobs = jobs.filter((j) => {
-    const nus = spentInputsOf(j.op || {}).map((n) => String(noteNullifier(n)).toLowerCase());
+    const nus = spentNullifiersOf(j.op || {}).map((n) => String(n).toLowerCase());
     if (nus.some((n) => spent.has(n))) { later.push(j); return false; }
     for (const n of nus) spent.add(n);
     return true;
   });
+  // Two members pinned to the same pool's reserves can never settle together either (lib/reserves-precheck.js splitByPool): the first stays, the rest follow on their own.
+  const byPool = splitByPool(jobs);
+  jobs = byPool.keep;
+  later.push(...byPool.later);
   try {
     if (!jobs.length) return true;
     const ids = jobs.map((j) => j.jobId);
@@ -674,7 +803,7 @@ async function batchCycle() {
     const memos = jobs.flatMap((j) => (Array.isArray(j.memos) ? j.memos : []));
     let proof;
     try {
-      proof = await beating(`proving a batch of ${jobs.length}`, () => proveSettle({ type: 'batchtransfer', op, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 }));
+      proof = await beating(`proving a batch of ${jobs.length}`, () => withStageReport(stageReport(jobs.map((x) => x.jobId)), () => proveSettle({ type: 'batchtransfer', op, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 })));
     } catch (e) {
       // A batch proof covers every member, so one member that cannot prove fails it; settle each member alone
       // instead, so only that member fails. A batch the prover account could not pay for pauses proving, and its members
@@ -685,7 +814,7 @@ async function batchCycle() {
       return true;
     }
     try {
-      const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`);
+      const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
       for (const id of ids) await confidentialAck({ jobId: id, txHash, lane: proof.lane });
       log(`batch settled: n=${jobs.length} tx=${txHash}`);
       bookSettled(jobs, txHash);
@@ -699,17 +828,35 @@ async function batchCycle() {
   }
 }
 
-// Several claimed ops of different types in one proof and one settle. Their memos go with the settle in op order, as the
-// proof commits to them. A proof that fails leaves each member to settle on its own (settleOne, with its own credit check:
-// a request over several ops needs more credit on hand than one over a single op, so a batch the account could not cover
-// is not a reason to pause); a settle that fails does the same.
-async function settleMixed(jobs) {
+// Several claimed ops of different types in one proof and one settle. The ops go in the order whose memo list the pool pairs right with the leaves
+// (lib/memo-order.js: notes only, then at most one op that makes notes and locks, then locks only); an op that cannot share the batch in that order
+// settles on its own once the batch is done.
+async function settleMixed(claimed) {
+  const { batch, alone } = memoSafeOrder(claimed);
+  if (alone.length) log(`${alone.length} op(s) that make lock leaves settle on their own: a batch takes one, and the memos of the locks come after those of every note`);
+  if (batch.length === 1) await settleOne(batch[0]);
+  else await settleMixedBatch(batch);
+  for (const j of alone) await settleOne(j);
+  return true;
+}
+
+// Their memos go with the settle in op order, as the proof commits to them. A proof that fails leaves each member to settle on its own
+// (settleOne, with its own credit check: a request over several ops needs more credit on hand than one over a single op, so a batch the
+// account could not cover is not a reason to pause); a settle that fails does the same.
+async function settleMixedBatch(jobs) {
   const ids = jobs.map((j) => j.jobId);
   const memos = jobs.flatMap((j) => (Array.isArray(j.memos) ? j.memos : []));
+  // The order is the rule's (lib/memo-order.js); this reads the memos themselves, so a batch the rule got wrong is not paid to prove.
+  const misordered = memoClassOrderProblem(memos);
+  if (misordered) {
+    log(`NOT batching ${jobs.length} ops (${jobs.map((j) => j.type).join(', ')}): ${misordered}; settling them one by one`);
+    for (const j of jobs) await settleOne(j);
+    return true;
+  }
   log(`batching ${jobs.length} ops (${jobs.map((j) => j.type).join(', ')}) into one settle: ${ids.map((i) => i.slice(0, 10)).join(' ')}`);
   let proof;
   try {
-    proof = await beating(`proving a batch of ${jobs.length}`, () => proveMixed({ items: jobs.map((j) => ({ type: j.type, op: j.op, memos: j.memos || [] })), timeoutMs: CFG.settleJobTimeoutSecs * 1000 }));
+    proof = await beating(`proving a batch of ${jobs.length}`, () => withStageReport(stageReport(jobs.map((x) => x.jobId)), () => proveMixed({ items: jobs.map((j) => ({ type: j.type, op: j.op, memos: j.memos || [] })), timeoutMs: CFG.settleJobTimeoutSecs * 1000 })));
   } catch (e) {
     if (notExecuted(e)) {
       mixedRestUntil = Date.now() + MIXED_REST_MS;
@@ -721,7 +868,7 @@ async function settleMixed(jobs) {
     return true;
   }
   try {
-    const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`);
+    const txHash = await submitSettle(proof, memos, `batch(${jobs.length})`, { jobs });
     for (const id of ids) await confidentialAck({ jobId: id, txHash, lane: proof.lane });
     log(`mixed batch settled: n=${jobs.length} tx=${txHash}${proof.private === false ? ' (public input)' : ''}`);
     bookSettled(jobs, txHash);
@@ -761,7 +908,7 @@ async function settleSealed(job, memos) {
   await beat(`proving ${jobId} ${type} (sealed)`);
   let proof;
   try {
-    proof = await beating(`proving ${jobId} ${type} (sealed)`, () => proveSealed({ type, sealed: job.sealed, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 }));
+    proof = await beating(`proving ${jobId} ${type} (sealed)`, () => withStageReport(stageReport([jobId]), () => proveSealed({ type, sealed: job.sealed, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 })));
   } catch (e) {
     log(`job ${jobId} sealed prove failed: ${e.message}`);
     noteProveFailure();
@@ -787,6 +934,12 @@ async function settleSealed(job, memos) {
     txHash = await submitSettle(proof, memos, `job ${jobId}`);
   } catch (e) {
     log(`job ${jobId} (sealed) settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // not acked: the API still holds the job as being settled and serves it again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})
+      log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+      return true;
+    }
     const pending = Array.isArray(e.broadcastHashes) && e.broadcastHashes.length ? ` — broadcast and possibly still pending: ${e.broadcastHashes.join(', ')}` : '';
     const sel = e.revertSelector ? ` (${e.revertSelector})` : '';
     await confidentialAck({ jobId, error: `settle reverted: ${safeErr(e, 200 - pending.length - sel.length)}${sel}${pending}`, broadcastHashes: e.broadcastHashes });
@@ -794,6 +947,7 @@ async function settleSealed(job, memos) {
     return true;
   }
   log(`settled: job=${jobId} tx=${txHash} (board, sealed)`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: 'board' });
   bookSettled([job], txHash);
   await beat(`settled ${jobId}`);
@@ -856,10 +1010,10 @@ let standing = null, standingAt = 0;
 async function standWith(note) {
   const was = standing;
   standing = note;
-  if (!note) { if (was) await heartbeat('settle', 'taking jobs again'); return; }
+  if (!note) { if (was) await sendBeat('taking jobs again'); return; }
   if (note === was && Date.now() - standingAt < 60_000) return;
   standingAt = Date.now();
-  await heartbeat('settle', note);
+  await sendBeat(note);
 }
 // Proofs that failed in the last hour (the board and the network both refusing, say) ride on every heartbeat note, so the monitor
 // (balance-monitor.js checkProverKinds) can say so: a relay that is up and failing every job otherwise reads as healthy.
@@ -867,13 +1021,21 @@ const proveFailAt = [];
 function noteProveFailure() { proveFailAt.push(Date.now()); }
 function recentProveFailures(now = Date.now()) { while (proveFailAt.length && now - proveFailAt[0] > 3_600_000) proveFailAt.shift(); return proveFailAt.length; }
 const withFailures = (detail) => { const n = recentProveFailures(); return n ? `${detail || ''} · ${n} prove failure${n === 1 ? '' : 's'} in the last hour` : detail; };
-const beat = (detail) => heartbeat('settle', withFailures(standing || detail));
+// Every beat of this loop's goes through here, so the loop below can tell a cycle that beat from one that has gone quiet
+// while still working (see the floor there).
+let lastBeatAt = 0;
+// Well inside the ten quiet minutes after which /prover-health calls a kind down, so a working loop is never read as a dead one.
+const BEAT_FLOOR_MS = 3 * 60_000;
+// Every heartbeat this file sends goes through sendBeat, so `lastBeatAt` means what it says whichever path sent it.
+const sendBeat = (detail) => { lastBeatAt = Date.now(); return heartbeat('settle', detail); };
+const sendBeatIdle = (detail) => { lastBeatAt = Date.now(); return heartbeatIdle('settle', detail); };
+const beat = (detail) => sendBeat(withFailures(standing || detail));
 // What a failed proof tells the job (and so the holder's page): a reason in the op is kept in the relay's words (it is theirs to act
 // on); a reason on the relay's side (its prover did not run, the board was away, a timeout) is said plainly, with nothing of the
 // relay's insides in it. The full error is in the log either way.
 function proveFailureForJob(e) {
   const m = String(e && e.message || e);
-  if (/unexecutable|execution failed|failed to execute|exceeded cycle limit|VKEY|stale|refused|did not pass/i.test(m)) return e;
+  if (/unexecutable|execution failed|failed to execute|exceeded cycle limit|VKEY|stale|refused|did not pass|not an op the prover can read/i.test(m)) return e;
   const out = new Error('the relay’s prover could not make this proof just now; nothing was spent — try again in a few minutes, or prove it yourself');
   out.creditShort = e && e.creditShort === true;
   return out;
@@ -924,6 +1086,35 @@ async function gasCycle() {
   return worked;
 }
 
+// TacitShop (lib/shop-solver.js): a private buyer's paid order is filled, a dead one refunded, both simulated first; the relay pays the gas as the
+// shop's service to its buyers. Off until SHOP_ADDR is set.
+let shopReadAt = 0;
+const shopSolver = CFG.shopAddr ? makeShopSolver({
+  listOrders: () => shopOrders(),
+  simulateFill: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...fillCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  simulateRefund: async (x) => {
+    const base = { address: CFG.shopAddr, abi: SHOP_ABI, ...refundCall(x), account: settleWallet.account };
+    await publicClient.simulateContract(base);
+    return (await publicClient.estimateContractGas(base)) * 12n / 10n;
+  },
+  gasPrice: () => publicClient.getGasPrice(),
+  send: (x, kind, gas) => submitCall({ address: CFG.shopAddr, abi: SHOP_ABI, ...(kind === 'fill' ? fillCall(x) : refundCall(x)) }, `shop ${kind} ${x.id.slice(0, 10)}`, { gasLimit: gas }),
+  clear: (x) => shopClear(x),
+  maxGasWei: CFG.shopMaxGasWei,
+  log,
+}) : null;
+async function shopCycle() {
+  if (!shopSolver || Date.now() - shopReadAt < CFG.shopPollSecs * 1000) return false;
+  shopReadAt = Date.now();
+  const worked = await shopSolver.pass();
+  if (worked) shopReadAt = 0;
+  return worked;
+}
+
 async function openCycle() {
   if (!CFG.openBoard || Date.now() - openReadAt < CFG.openBoardPollSecs * 1000) return false;
   openReadAt = Date.now();
@@ -938,13 +1129,22 @@ async function openCycle() {
   if (!job?.jobId) return false;
   openReadAt = 0;
   const { jobId, type } = job;
-  log(`job ${jobId} type=${type} — sending its proof from the open board${job.posted ? ' (posted by its holder)' : ''}`);
+  // how long it sat on the board before this loop took it (what a send waits on: the loop's board poll and whatever else it was doing), so a slow pickup shows in the log
+  const onBoard = pick.openSince ? Math.max(0, Math.round((Date.now() - Number(pick.openSince)) / 1000)) : null;
+  log(`job ${jobId} type=${type} — sending its proof from the open board${job.posted ? ' (posted by its holder)' : ''}${onBoard != null ? `, ${onBoard} s on the board` : ''}`);
   await beat(`sending ${jobId} ${type}`);
   let txHash;
   try {
-    txHash = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`);
+    txHash = await submitSettle({ publicValues: job.publicValues, proof: job.proof }, job.memos || [], `job ${jobId}`, { competitive: true });   // on the open board: another sender may land it first
   } catch (e) {
     log(`job ${jobId} open settle failed: ${e.message}`);
+    const tries = transientHold(jobId, e);
+    if (tries) {
+      // the node could not be reached and nothing was sent: the job goes back on the board for the next look (the API keeps it open), not to failed
+      log(`job ${jobId} put back on the open board: no node answered, nothing was sent (try ${tries} of ${TRANSIENT_MAX})`);
+      await confidentialAck({ jobId, release: true });
+      return true;
+    }
     // A proof pinned to a root that moved is proved again from the witness the API holds; one that cannot be sent at all
     // fails. Nothing that was broadcast and might still land is dropped: its hashes stay on the record.
     const requeue = !job.posted && !!job.op && STALE_PROOF_SELECTORS.includes(e.revertSelector || '');
@@ -954,6 +1154,7 @@ async function openCycle() {
     return true;
   }
   log(`settled from the open board: job=${jobId} tx=${txHash}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash });
   // an exit proved on its holder's machine and posted with its recipe: run the recipe as a relayed exit's is
   if (job.exit) await activateRelayedExit(job, txHash);
@@ -988,6 +1189,20 @@ async function freeProveAllowed(type) {
   return !c || c.wei == null || BigInt(c.wei) >= proveFloorWei(type, { reserveWei: CFG.freeProveMinCreditWei, exitWei: CFG.freeProveExitMinCreditWei });
 }
 
+// Relayed settles are claimed before prove-only jobs (which can cost minutes of this one loop before they fail), and a prove-only job still has its turn
+// after every PROVE_TURN_EVERY settles or batches, and once PROVE_TURN_SECS have passed since the last one had it (lib/job-picker.js).
+const pickJob = makeJobPicker({ confidentialJob, proveTurnEvery: CFG.proveTurnEvery, proveTurnSecs: CFG.proveTurnSecs, proveHoldSecs: CFG.proveHoldSecs });
+let pinnedNotedAt = 0;
+
+// The open-board sender loop's pass: the board is read at its poll, a job found is sent (openCycle takes the wallet's turn for the send), and an empty look waits out the poll.
+async function openSenderStep() {
+  try {
+    if (!(await fundsShort()) && await openCycle()) return;
+  } catch (e) {
+    log('open-board sender error (continuing):', e.message);
+  }
+  await sleep(Math.max(1, CFG.openBoardPollSecs));
+}
 async function cycle() {
   const short = await fundsShort();
   const paused = await pause.check();
@@ -998,9 +1213,21 @@ async function cycle() {
   // Paused: nothing is claimed, so every job keeps its place in the queue until the credit covers a request.
   if (paused) return false;
   // Gathering: the queued settle jobs are left a moment for company; only prove-only jobs are taken meanwhile.
-  const gather = short ? 0 : await gatherWait();
-  if (!short && !gather && await batchCycle()) return true;
-  let job = await confidentialJob(short || gather ? { mode: 'prove' } : {});
+  // A swap or liquidity add that waits is not held for company, and no prove-only job goes before it for a while: its reserves are outdated by the next settle on its pool,
+  // so every minute it waits is a refusal and a build again (the queue says how many wait: worker/src/confidential-settle.js queueStats).
+  const q = short ? null : await confidentialQueue().catch(() => null);
+  const pinned = Number(q?.pendingPinned) > 0;
+  const gather = short || pinned ? 0 : await gatherWait(q);
+  if (pinned && pickJob.proveDue() && !pickJob.proveDue({ pinned }) && Date.now() - pinnedNotedAt > 60_000) {
+    pinnedNotedAt = Date.now();
+    log(`${q.pendingPinned} swap${q.pendingPinned === 1 ? '' : 's'} waiting: a prove-only job's turn is held back for them (up to ${CFG.proveHoldSecs} s since the last)`);
+  }
+  // A prove-only job whose turn has come goes before a batch too: batches alone would hold it for as long as settles keep arriving.
+  let job = !short && !gather && pickJob.proveDue({ pinned }) ? await pickJob.proveTurn() : null;
+  if (!job?.jobId) {
+    if (!short && !gather && await batchCycle()) { pickJob.settled(); return true; }
+    job = await pickJob({ short, gather, pinned });
+  }
   if (gather && !job?.jobId) { await sleep(Math.min(gather / 1000, CFG.settlePollSecs)); return true; }
   // While the wallet cannot pay for a settle, a relayed job any account could send is still proved and put on the open
   // board: its holder's page offers to send it at once, any relayer may send it for its fee, and this relay sends it
@@ -1046,7 +1273,7 @@ async function cycle() {
   }
 
   if (await skipExpired(job)) return true;
-  if (mode !== 'preproven' && (await skipConsumed(job) || (mode === 'settle' && await skipUnlanded(job)) || await skipBlockedMint(job))) return true;
+  if (mode !== 'preproven' && (await skipConsumed(job) || (mode === 'settle' && await skipUnlanded(job)) || await skipBlockedMint(job) || await skipMovedPool(job))) return true;
 
   log(`job ${jobId} type=${type} mode=${mode} — proving (network groth16). ${gate.reason} [gas ${gasGwei.toFixed(4)} gwei, ETH $${Number(ethPx).toFixed(2)}, PROVE $${Number(provePx).toFixed(4)}]`);
   await beat(`proving ${jobId} ${type}`);
@@ -1059,10 +1286,11 @@ async function cycle() {
     log(`job ${jobId} type=${type} preproven — settling supplied proof (no relay prove)`);
   } else {
     try {
-      proof = await beating(`proving ${jobId} ${type}`, () => proveSettle({ type, op: job.op, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 }));
+      proof = await beating(`proving ${jobId} ${type}`, () => withStageReport(stageReport([jobId]), () => proveSettle({ type, op: job.op, memos, timeoutMs: CFG.settleJobTimeoutSecs * 1000 })));
     } catch (e) {
       log(`job ${jobId} prove failed/timeout: ${e.message}`);
-      noteProveFailure();
+      // A pool that refuses the op as it stands says nothing of the prover (the proof was made and is fine): it is not one of the failures the monitor reads.
+      if (e.code !== 'op_refused') noteProveFailure();
       e = proveFailureForJob(e);
       // A request the prover account could not pay for pauses proving first; the job is failed as any other, so the page
       // waiting on it offers to prove it another way.
@@ -1088,6 +1316,13 @@ async function cycle() {
   } catch (e) {
     // A revert is typically a lost-ack re-serve of an already-applied op (nullifier spent).
     log(`job ${jobId} settle failed: ${e.message}`);
+    {
+      const tries = transientHold(jobId, e);
+      if (tries) {
+        log(`job ${jobId} not failed: no node answered, nothing was sent; it is served again when its claim lapses (try ${tries} of ${TRANSIENT_MAX})`);
+        return true;
+      }
+    }
     // Acking an error is TERMINAL for the job — the worker marks it failed and drops it from the queue, and
     // nothing retries. So distinguish "the chain rejected this" from "we stopped waiting": a private
     // endpoint keeps re-submitting an accepted bundle well past our inclusion window, so a broadcast that
@@ -1104,12 +1339,27 @@ async function cycle() {
   }
 
   log(`settled: job=${jobId} tx=${txHash}${proof.lane ? ` (${proof.lane})` : ''}`);
+  transientDone(jobId);
   await confidentialAck({ jobId, txHash, lane: proof.lane });
   bookSettled([job], txHash);
   await activateRelayedExit(job, txHash);
   await beat(`settled ${jobId}`);
   return true;
 }
+
+// A settle that failed on the way to a node (lib/landed-elsewhere.js isTransportFailure) is not a verdict on the op, so the job is not failed for it. How many times a
+// job may meet one is bounded here, so an op that can never be sent still ends as failed once the tries are used.
+const TRANSIENT_MAX = 5;
+const transientTries = new Map();
+function transientHold(jobId, e) {
+  if (!isTransportFailure(e)) return 0;
+  const n = (transientTries.get(jobId) || 0) + 1;
+  transientTries.set(jobId, n);
+  if (transientTries.size > 500) transientTries.delete(transientTries.keys().next().value);
+  return n <= TRANSIENT_MAX ? n : 0;
+}
+// A job that settled or ended leaves no count behind.
+const transientDone = (jobId) => { transientTries.delete(jobId); };
 
 // Settles acked failed whose broadcast may still land (lib/abandoned-settles.js): checked from the loop's idle time, and a
 // relayed exit that lands late is activated as one that settled in time.
@@ -1144,6 +1394,10 @@ async function maybeReplenish() {
   await probeCredit();
   if (!replenishDue({ enabled: CFG.replenishInSettle, now: Date.now(), lastAt: lastReplenishAt, intervalMin: CFG.replenishIntervalMin, pendingDrain: !!CFG.replenishDrainToSink && !drained,
     credit: eagerCredit, urgentBelow: CFG.proveUrgentBelowWei, urgentEveryMin: CFG.proveEagerEveryMin })) return;
+  // Due: take the wallet's turn (another loop may be settling), then re-check inside it, since the wait can be long.
+  await walletTurn.run(replenishNow);
+}
+async function replenishNow() {
   // Serialisation with settles holds only while a settle is being awaited. Once its rounds are exhausted the
   // job is acked failed and the loop goes idle — but the transaction is still live at the private endpoint
   // and can still be included. A swap signed here would reuse that nonce, get mined first because it is
@@ -1184,7 +1438,7 @@ async function maybeDepositArrived() {
   if (Date.now() - lastProveWatchAt < CFG.proveWatchSecs * 1000) return;
   lastProveWatchAt = Date.now();
   if (lastBroadcastNonce >= 0 && relayWallet.account.address === settleWallet.account.address) return;
-  try { await depositArrivedProve({ minWei: CFG.proveWatchMinWei }); }
+  try { await walletTurn.run(() => depositArrivedProve({ minWei: CFG.proveWatchMinWei })); }
   catch (e) { log(`deposit of arrived PROVE failed (settling continues): ${e?.message || e}`); }
 }
 
@@ -1213,7 +1467,7 @@ async function main() {
       if ((Date.now() - t0) / 1000 > CFG.cronBudgetSecs) { log('cron budget reached — exiting'); break; }
       let worked;
       try { worked = await cycle(); }
-      catch (e) { log('cycle error — exiting cron run:', e.message); await heartbeat('settle', `error ${safeErr(e)}`); break; }
+      catch (e) { log('cycle error — exiting cron run:', e.message); await sendBeat(`error ${safeErr(e)}`); break; }
       if (!worked) { log('queue drained — cron run done'); await beat('queue drained'); break; }
     }
     return;
@@ -1223,27 +1477,49 @@ async function main() {
   // outlast a prove and settle for this to help.)
   let stopping = false;
   process.on('SIGTERM', () => { if (!stopping) log('SIGTERM — finishing the job in hand, taking no new ones'); stopping = true; });
-  for (;;) {
-    if (stopping) { log('stopped cleanly'); process.exit(0); }
-    try {
-      let worked = await cycle();
-      if (!worked) worked = await gasCycle();
-      // An empty queue is the common case, not an error — but it must still beat, or /prover-health
-      // goes stale (and "down") after 10 quiet minutes on a perfectly healthy relay. heartbeat() itself
-      // only fires on real activity (proving/settled/error), so idle time needs its own signal. While the relay is short or
-      // paused, its standing note is the signal (standWith), and an idle beat would hide it.
-      if (!worked) { if (!standing) await heartbeatIdle('settle', 'idle — queue empty'); await abandoned.sweep(); }
-      // Between jobs as well as when idle: a steady stream of jobs is when the prover credit drains fastest, and the top-up
-      // has to be able to run then (it is awaited here, so it still never overlaps a settle on the same nonce).
-      await maybeReplenish();
-      await maybeDepositArrived();
-      if (!worked) await idleWait();
-    } catch (e) {
-      log('cycle error (continuing):', e.message);
-      await heartbeat('settle', `error ${safeErr(e)}`);
-      await sleep(CFG.settlePollSecs);
-    }
-  }
+  // The loop runs CFG.settleConcurrency times side by side (1 = as it always did). Each loop claims and proves its own job; their settles take turns on the wallet
+  // (walletTurn). The upkeep that must happen once (the idle beat, the abandoned sweep, the credit top-up and the deposit of PROVE that arrived, the gas relay) is loop 0's,
+  // and the top-up runs inside the wallet's turn so it never shares a nonce with another loop's settle.
+  const count = Math.max(1, Math.min(4, Math.floor(CFG.settleConcurrency) || 1));
+  if (count > 1) log(`running ${count} settle loops side by side; settles take turns on the wallet`);
+  // One more loop that only SENDS proofs from the open board and never proves: the loops above each sit in a prove for 25-43 s, and a holder's posted proof waited behind them
+  // (2026-12-01: 17 s on the board while all three were proving), then a send. Its sends take the wallet's turn like every other; the board's claim keeps two loops from sending one job.
+  const sender = CFG.openBoard && CFG.openSenderLoop;
+  if (sender) log('running a loop that only sends from the open board (OPEN_SENDER_LOOP=0 turns it off)');
+  await runLoops({
+    count: count + (sender ? 1 : 0),
+    stopping: () => stopping,
+    stopped: async () => { log('stopped cleanly'); process.exit(0); },
+    step: async (i) => {
+      if (sender && i === count) return openSenderStep();
+      try {
+        let worked = await cycle();
+        if (i > 0) { if (!worked) await idleWait(); return; }
+        if (!worked) worked = await gasCycle();
+        if (!worked) worked = await shopCycle();
+        // An empty queue is the common case, not an error — but it must still beat, or /prover-health
+        // goes stale (and "down") after 10 quiet minutes on a perfectly healthy relay. heartbeat() itself
+        // only fires on real activity (proving/settled/error), so idle time needs its own signal. While the relay is short or
+        // paused, its standing note is the signal (standWith), and an idle beat would hide it.
+        if (!worked) { if (!standing) await sendBeatIdle('idle — queue empty'); await abandoned.sweep(); }
+        // A cycle that worked beats from the paths above — but one that fails FAST does not have to: a job the chain refuses is
+        // acked failed and dropped in well under `beating`'s four minutes, so a steady stream of them can hold the loop for
+        // ten minutes without a beat, and /prover-health then calls the relay "down" while it is up and failing every job
+        // (which is the moment the reading matters most). This floor makes that case beat; withFailures() puts the count of
+        // recent prove failures in the note, so "up and failing" is not mistaken for "up and well".
+        else if (Date.now() - lastBeatAt > BEAT_FLOOR_MS) await beat('working');
+        // Between jobs as well as when idle: a steady stream of jobs is when the prover credit drains fastest, and the top-up
+        // has to be able to run then (it is awaited here and takes the wallet's turn once it is due, so it never overlaps a settle on the same nonce).
+        await maybeReplenish();
+        await maybeDepositArrived();
+        if (!worked) await idleWait();
+      } catch (e) {
+        log('cycle error (continuing):', e.message);
+        await sendBeat(`error ${safeErr(e)}`);
+        await sleep(CFG.settlePollSecs);
+      }
+    },
+  });
 }
 
 // Only run the loop when invoked directly (settle-relay is also imported for feeGate reuse).

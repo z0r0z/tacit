@@ -1,7 +1,7 @@
 
-const SECRET_URL = '/sats/secret.js?cb=5eb8a697';
-const SATS_URL = '/tac/sats.js?cb=2d64741d';
-const CLAIM_URL = '/tac/claim.js?cb=dc513e91';
+const SECRET_URL = '/sats/secret.js?cb=5633485c';
+const SATS_URL = '/tac/sats.js?cb=cfed8c5c';
+const CLAIM_URL = '/tac/claim.js?cb=3191f575';
 const WORKER = 'https://api.tacit.finance';
 const ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const DECIMALS = 8;
@@ -45,7 +45,12 @@ const txLink = (txid) => {
   const a = document.createElement('a');
   a.href = `https://mempool.space/tx/${txid}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
   a.textContent = `${txid.slice(0, 10)}…`;
-  return a;
+  const x = document.createElement('a');   // the same transaction on tacitscan, an independent reader of Tacit assets
+  x.href = `https://tacitscan.io/tx/${txid}`; x.target = '_blank'; x.rel = 'noopener noreferrer';
+  x.className = 'xs'; x.textContent = 'tacitscan ↗';
+  const f = document.createDocumentFragment();
+  f.append(a, x);
+  return f;
 };
 const lc = (s) => String(s || '').toLowerCase();
 const escMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -59,7 +64,7 @@ const fromHex = (h) => Uint8Array.from(String(h).match(/../g) || [], (x) => pars
 
 export function errText(e) {
   if (e?.said) return e.message;
-  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong');
+  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
   if (e?.code === 4001 || /user (rejected|denied)|rejected the request|denied transaction|no wallet selected/i.test(m)) return 'Cancelled in your wallet.';
   if (e?.unlockCancelled || e?.name === 'NotAllowedError') return 'Cancelled.';
   if (/insufficient sats|no plain-sats|not enough (?:signet )?sats/i.test(m)) return 'Not enough BTC at your Bitcoin address for this and its network fee.';
@@ -68,7 +73,7 @@ export function errText(e) {
   if (/\bHTTP 5\d\d\b/.test(m)) return 'The service is busy. Try again in a moment.';
   if (e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || /^the quota has been exceeded\.?$|^failed to execute 'setItem' on 'storage'/i.test(m)) return 'Could not save this in your browser. Its storage for this site is full. Free up space on this device or clear old site data, then try again.';
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
-  if (/rate.?limit|too many requests|\b429\b|exceeded.*(?:request|quota)|upgrade.*(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
+  if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
   if (/timed? ?out|timeout/i.test(m)) return 'The network did not answer. Try again in a moment.';
   const t = m.replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay');
   if (t.length <= 240) return t;
@@ -182,6 +187,12 @@ export function makeTacPool(ctx) {
   const publicTotal = () => pub.notes.reduce((t, u) => t + noteVal(u), 0n);
   const liveAll = () => (S && wallet() ? S.pendingView(shielded.notes || [], S.TAC_ASSET_MAINNET, wallet()).live : (shielded.notes || []).filter((n) => !n.spent));
   const shieldedTotal = () => liveAll().reduce((t, n) => t + BigInt(n.value), 0n);
+  // a shield waiting for its block: its note is out of the public list and not yet in the pool's, so the pool says so until that note shows
+  const pend = () => (S && wallet() && shielded.read ? S.pendingView(shielded.notes || [], S.TAC_ASSET_MAINNET, wallet()) : null);
+  const joiningTotal = () => pend()?.settling ?? 0n;
+  // where the shields waiting for their block are, said in a clause (secret.js shieldLine), and the ones the pool read the block of and did not take
+  const joiningLine = () => (S?.shieldLine ? S.shieldLine(pend()?.shields) : '') || 'counts after 3 Bitcoin confirmations';
+  const refusedShields = () => pend()?.refused ?? [];
   const liveNotes = () => liveAll().filter((n) => BigInt(n.value) > 0n);
   const liveValues = () => liveNotes().map((n) => BigInt(n.value)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
 
@@ -205,8 +216,12 @@ export function makeTacPool(ctx) {
     if (!w) return;
     shielded = { ...shielded, loading: true }; paintBalances();
     try {
+      // (what the Bitcoin address has waiting in the mempool is looked at while the pool's list is read: a shield made elsewhere, or one let go)
+      // (waited for a moment, not longer: an explorer that is slow changes the balance on the next read)
+      const waiting = S.syncPendingShields ? Promise.race([ctx.withKey((t) => S.syncPendingShields(t, w)).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]) : null;
       const kept = feedFresh();
       const notes = kept ? (await S.poolClientFor('mainnet').walletNotes(S.pool, w, { notes: await kept })).filter((n) => lc(n.asset).replace(/^0x/, '') === S.TAC_ASSET_MAINNET) : await S.poolNotes(w, S.TAC_ASSET_MAINNET);
+      await waiting;
       if (wallet() !== w) return;
       shielded = { loading: false, notes, read: true };
       hist = null;
@@ -267,6 +282,8 @@ export function makeTacPool(ctx) {
     el.textContent = !unlocked() ? 'Open your Tacit wallet to see what you hold here.'
       : !shielded.read ? 'Reading your shielded notes…'
       : `${fmt(shieldedTotal())} TAC shielded, in ${n} note${n === 1 ? '' : 's'}`;
+    const joining = joiningTotal();
+    if (joining > 0n) el.append(` · +${fmt(joining)} TAC joining, ${joiningLine()}`);
     if (unlocked() && shielded.read && !shielded.loading && n > 2) {
       const b = Object.assign(document.createElement('button'), { className: 'link', type: 'button', textContent: 'Combine' });
       b.onclick = offerCombine;
@@ -281,8 +298,23 @@ export function makeTacPool(ctx) {
     q('tp-refresh').hidden = !unlocked();
     el.closest('.tp-bal').hidden = !unlocked();
     paintHeld();
+    paintWait();
     paintHist();
     paintSendComb();
+  }
+  // A shield whose block the pool has read and which it did not take: said here until the pool lists a note of it (secret.js keeps it 30 days), with the transaction to ask about.
+  function paintWait() {
+    const box = q('tp-wait');
+    if (!box) return;
+    const bad = unlocked() ? refusedShields() : [];
+    box.hidden = !bad.length;
+    box.replaceChildren(...bad.flatMap((x) => {
+      const p = document.createElement('p'), e = document.createElement('span'), a = document.createElement('a');
+      e.className = 'err'; e.textContent = `A shield of ${fmt(x.v)} TAC did not join the pool.`;
+      a.href = 'https://discord.gg/VxYx9XSBrM'; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Tacit Discord';
+      p.append(e, x.why ? ` ${x.why} It confirmed in Bitcoin${x.h ? ` in block ${x.h}` : ''}. Transaction ` : ` It confirmed in Bitcoin${x.h ? ` in block ${x.h}` : ''}, and the pool has read that block and holds no note from it. Transaction `, txLink(x.txid), ' · ask in the ', a, ' with it.');
+      return [p];
+    }));
   }
   // The wallet's own history in the pool, read when asked for: each transaction behind its notes and what it did to the balance.
   async function readHist() {
@@ -395,6 +427,10 @@ export function makeTacPool(ctx) {
     if (!t) return;
     t.value = a || ''; p.value = w ? w.addressString : '';
     t.placeholder = p.placeholder = w ? 'Reading…' : 'Open your Tacit wallet to see it';
+    let btc = null;
+    try { btc = w ? T.wallet.address() : null; } catch {}
+    const fm = q('tp-find-me');
+    if (fm) { fm.hidden = !btc; if (btc) q('tp-find-link').href = `https://tacitscan.io/address/${btc}`; }
   }
 
   async function doShield() {
@@ -412,7 +448,7 @@ export function makeTacPool(ctx) {
       if (e?.spent) { try { T.invalidateHoldingsCache?.(); } catch {} loadPublic(true).catch(() => {}); }
       throw e;
     }
-    say('tp-st-shield', `${fmt(r.poolNote.value)} TAC shielded in `, txLink(r.revealTxid), '. It joins the pool after one confirmation.');
+    say('tp-st-shield', `${fmt(r.poolNote.value)} TAC shielded in `, txLink(r.revealTxid), '. It joins the pool after three Bitcoin confirmations (about 30 minutes), and shows here as joining until then.');
     try { T.invalidateHoldingsCache?.(); } catch {}
     pub = { ...pub, notes: pub.notes.filter((x) => `${x.utxo.txid}:${x.utxo.vout}` !== picked) };
     paintBalances(); paintShieldPicker();
@@ -455,6 +491,7 @@ export function makeTacPool(ctx) {
     try { T.invalidateHoldingsCache?.(); } catch {}
     await loadPublic(); await loadShielded();
     ctx.changed?.('bitcoin');
+    return r.revealTxid;
   }
   const maxInto = (field, statusId) => async () => {
     await ready();
@@ -550,14 +587,15 @@ export function makeTacPool(ctx) {
     if (rec.pinned && !pin) throw new Error('Enter the PIN you set for this link.');
     const secret32 = fromHex(rec.secret);
     say('tp-st-links', 'Looking for its payment…');
-    const notes = await S.poolNotes(C.claimPoolWallet(S.pool, secret32, { pin, network: rec.network }), S.TAC_ASSET_MAINNET);
+    const version = rec.v === 2 ? 2 : 1;   // a link listed before p2 links were made has no v
+    const notes = await S.poolNotes(await C.claimPoolWallet(S.pool, secret32, { pin, network: rec.network, version }), S.TAC_ASSET_MAINNET);
     const n = notes.find((x) => x.txid && BigInt(x.value) > 0n);
     if (!n) {
       return say('tp-st-links', rec.pinned
         ? 'Nothing under this link yet. Check the PIN, or try again in a few blocks.'
         : 'Nothing under this link yet. Try again in a few blocks. A payment that never went out left the TAC in your shielded balance.');
     }
-    patchClaimLink(rec.secret, { txid: n.txid, link: C.claimUrl(location.origin, C.encodeClaim({ secret32, txid: n.txid, network: rec.network, pinned: rec.pinned })) });
+    patchClaimLink(rec.secret, { txid: n.txid, link: C.claimUrl(location.origin, C.encodeClaim({ secret32, txid: n.txid, network: rec.network, pinned: rec.pinned, version })) });
     say('tp-st-links', 'Found. Copy the link above.');
   }
   async function makeClaimLink() {
@@ -572,9 +610,9 @@ export function makeTacPool(ctx) {
     const r = await C.createClaim(T, {
       S, pool: S.pool, poolWallet: wallet(), amount, asset: S.TAC_ASSET_MAINNET, pin, network: 'mainnet', maxFee: feeCap(),
       say: (m) => say('tp-st-claim-make', m), askSelf: askSelfPost('tp-st-claim-make'),
-      keep: ({ secret32, pinned, network }) => {
+      keep: ({ secret32, pinned, network, version }) => {
         secret = toHex(secret32);
-        putClaimLink({ secret, pinned, network, amount: amount.toString(), at: Date.now() });
+        putClaimLink({ secret, pinned, network, ...(version ? { v: version } : {}), amount: amount.toString(), at: Date.now() });
         if (!claimLinks().some((x) => x.secret === secret)) throw new Error('This browser could not save the link’s key, so nothing was sent. Free some space or allow this site’s data, then try again.');
       },
     }).catch((e) => { if (e?.feeMoved != null && secret) dropClaimLink(secret); feeMoved(e); });
@@ -625,7 +663,7 @@ export function makeTacPool(ctx) {
       let has = false, gone = false, failed = false;
       try {
         const feed = await poolFeed();
-        const r = await C.readClaim(S, S.pool, { secret32: parsed.secret32, pin: pinField.value.trim(), network: 'mainnet', asset: S.TAC_ASSET_MAINNET, feed, txid: parsed.txid });
+        const r = await C.readClaim(S, S.pool, { secret32: parsed.secret32, pin: pinField.value.trim(), network: 'mainnet', version: parsed.version, asset: S.TAC_ASSET_MAINNET, feed, txid: parsed.txid });
         if (mine !== looked || gen !== claimGen) return;
         has = r.total > 0n && !claimed; gone = claimed || (!has && r.seen > 0);
         const why = has ? `${fmt(r.total)} TAC${satsText(r.total) ? ' · ' + satsText(r.total) : ''}` : gone ? 'Already claimed' : r.indexed === false ? 'Not arrived yet' : parsed.pinned ? 'Check the PIN' : r.indexed ? 'Copy the whole link again' : 'Not arrived yet';
@@ -641,7 +679,7 @@ export function makeTacPool(ctx) {
     btn.onclick = () => busy(btn, 'tp-st-claim', async () => {
       try { await ready(); } catch (e) { if (e?.quiet) { st.textContent = 'Open your Tacit wallet, then press Claim it again.'; return; } throw e; }
       const r = await C.sweepClaim(T, {
-        S, pool: S.pool, secret32: parsed.secret32, pin: pinField.value.trim(), network: 'mainnet',
+        S, pool: S.pool, secret32: parsed.secret32, pin: pinField.value.trim(), network: 'mainnet', version: parsed.version,
         asset: S.TAC_ASSET_MAINNET, toAddress: wallet().addressString, fmt, say: (m) => { st.textContent = m; }, askSelf: askSelfPost('tp-st-claim'),
       });
       if (r.wait) { st.textContent = `The note needs ${blocksText(r.wait)} before it can move. Try again after that.`; return; }
@@ -712,12 +750,13 @@ export function makeTacPool(ctx) {
   };
 
   const amtRow = (id, label, maxId) => html`<div class="lbl"><label for="${id}">${label}</label><button type="button" id="${maxId}">Max</button></div>
-    <div class="amt"><input id="${id}" inputmode="decimal" autocomplete="off" placeholder="0.00"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
+    <div class="amt"><input id="${id}" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" placeholder="0.00"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
     <div class="tp-sats" id="${id.replace('-amt', '-sats')}"></div>`;
   function view() {
     return html`<div class="seg sub" role="tablist" aria-label="TAC in the Bitcoin pool">${TABS.map(([k, t]) => html`<button type="button" role="tab" id="tp-t-${k}" aria-controls="tp-p-${k}" aria-selected="false" tabindex="-1" data-tp="${k}">${t}</button>`)}</div>
     <div class="kv tp-bal"><span id="tp-bal"></span><button class="link" type="button" id="tp-refresh" hidden>Refresh</button></div>
     <div class="kv tp-bal" id="tp-held-row" hidden><span id="tp-held"></span><button class="link" type="button" id="tp-held-go">To sats</button></div>
+    <div class="note" id="tp-wait" role="status" hidden></div>
     <div id="tp-hist" class="tp-hist" hidden></div>
     <div class="status" id="tp-st-comb" role="status"></div>
 
@@ -732,7 +771,7 @@ export function makeTacPool(ctx) {
 
     <div id="tp-p-send" role="tabpanel" aria-labelledby="tp-t-send" hidden>
       <div class="lbl"><label for="tp-send-to">To</label></div>
-      <div class="amt text"><input id="tp-send-to" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="tacit1… or bp1…"></div>
+      <div class="amt text"><input id="tp-send-to" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" placeholder="tacit1… or bp1…"></div>
       ${amtRow('tp-send-amt', 'Amount', 'tp-send-max')}
       <div id="tp-send-comb" hidden></div>
       <button class="btn" type="button" id="tp-send-go">Send privately</button>
@@ -740,8 +779,8 @@ export function makeTacPool(ctx) {
       <div class="lbl tp-sep"><span>Or as a claim link</span></div>
       <p class="note">Anyone with the link can take it. Add a PIN if you share it in the open.</p>
       ${amtRow('tp-claim-amt', 'Amount', 'tp-claim-max')}
-      <div class="lbl"><label for="tp-claim-pin">PIN, shared separately</label></div>
-      <div class="amt text"><input id="tp-claim-pin" autocomplete="off" inputmode="numeric" placeholder="none"></div>
+      <div class="lbl"><label for="tp-claim-pin">PIN of 6 or more digits, shared separately</label></div>
+      <div class="amt text"><input id="tp-claim-pin" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" inputmode="numeric" placeholder="optional"></div>
       <button class="btn ghost" type="button" id="tp-claim-go">Create a claim link</button>
       <div class="status" id="tp-st-claim-make" role="status"></div>
       <div id="tp-links" hidden>
@@ -770,6 +809,7 @@ export function makeTacPool(ctx) {
       <div class="amt text"><input id="tp-recv-tacit" readonly><button class="link" type="button" id="tp-copy-tacit">Copy</button></div>
       <div class="lbl"><label for="tp-recv-pool">Pool address, for an app that asks for bp1…</label></div>
       <div class="amt text"><input id="tp-recv-pool" readonly><button class="link" type="button" id="tp-copy-pool">Copy</button></div>
+      <p class="tp-find" id="tp-find-me" hidden>Find yourself: <a id="tp-find-link" target="_blank" rel="noopener noreferrer">your holdings on tacitscan</a></p>
       <button class="btn ghost" type="button" id="tp-scan">Scan for payments</button>
       <div class="status" id="tp-st-recv" role="status"></div>
     </div>`;
@@ -845,12 +885,23 @@ export function makeTacPool(ctx) {
     keyChanged,
     refresh: () => (unlocked() ? refreshAll() : Promise.resolve()),
     busy: () => busyId != null,
-    totals: () => ({ shielded: shielded.read ? shieldedTotal() : null, public: pub.read ? publicTotal() : null, forSale: satsHeld ? satsHeld.units : null }),
+    totals: () => ({ shielded: shielded.read ? shieldedTotal() : null, joining: joiningTotal(), joiningLine: joiningTotal() > 0n ? joiningLine() : '', refused: refusedShields(), public: pub.read ? publicTotal() : null, forSale: satsHeld ? satsHeld.units : null }),
     pay: (to, amount) => {
       pick('send');
       q('tp-send-to').value = String(to || ''); q('tp-send-amt').value = String(amount || '');
       paintHints(); paintSendComb();
       return busy(q('tp-send-go'), 'tp-st-send', () => doSend());
+    },
+    // Everything shielded out to the key's own Bitcoin address, the Withdraw tab's To my wallet for the whole balance. The withdrawal's transaction
+    // id, or null when it did not go (the tab says why: a block to wait for, nothing shielded, an error).
+    exitAll: async () => {
+      pick('withdraw', 'self');
+      let sent = null;
+      await busy(q('tp-exit-go'), 'tp-st-exit', async () => {
+        await maxInto('tp-exit-amt', 'tp-st-exit')();
+        if (parseUnits(q('tp-exit-amt').value) > 0n) sent = (await doExit()) || null;
+      });
+      return sent;
     },
     fees: () => loadRelay().then(() => ({ relay: relayLive && relayFee != null ? relayFee : null })),
     poolAddress: () => loadSecret().then(() => (unlocked() ? wallet()?.addressString || null : null)),

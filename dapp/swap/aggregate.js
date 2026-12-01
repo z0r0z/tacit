@@ -1,5 +1,5 @@
 import { decodeZRouterCall, ZROUTER } from '/zrouter-guard.js';
-import { ZQUOTER, ZERO, SOURCES, checkRoute } from '/swap/route.js?cb=44449874';
+import { ZQUOTER, ZERO, SOURCES, checkRoute } from '/swap/route.js?cb=5238ddec';
 
 const SEL = { viaEth: 'e453166e', split: '892af013', hybrid: '85f86a90', quotes: 'e1fd10bc' };
 const HEAVY = '0x11E1A300';
@@ -15,7 +15,8 @@ const nameOf = (q) => `${SOURCES[q.source] || 'a pool'}${q.feeBps ? ` ${Number(q
 export function legsOf(callData) {
   const h = strip(callData);
   if (h.slice(0, 8) !== 'ac9650d8') return ['0x' + h];
-  const b = h.slice(8), o = Number(at(b, 0)) / 32, n = Number(at(b, o)), out = [];
+  // the count is read from calldata a node returned: no more legs than the bytes have words for
+  const b = h.slice(8), o = Number(at(b, 0)) / 32, n = Math.min(Number(at(b, o)), Math.floor(b.length / 64)), out = [];
   for (let i = 0; i < n; i++) {
     const rel = Number(at(b, o + 1 + i)) / 32, lenAt = o + 1 + rel, len = Number(at(b, lenAt));
     out.push('0x' + b.slice((lenAt + 1) * 64, (lenAt + 1) * 64 + len * 2));

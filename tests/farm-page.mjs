@@ -20,9 +20,11 @@ import http from 'node:http';
 import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
 
-const { privateFarms, aprText } = await import('../dapp/trade/farm-read.js');
+const { privateFarms, aprText, poolWorthEth } = await import('../dapp/trade/farm-read.js');
+const { usd } = await import('../dapp/trade/util.js');
 const { campaignRate, campaignApr } = await import('../dapp/trade/lp-campaign.js');
 const { zapMath, marketOf } = await import('../dapp/farm/zap.js');
+const { zapPlanFor, payback, streamDays } = await import('../dapp/lp-zap.js');
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, SHOTS = process.env.SHOTS || null, WEB = 24000 + Math.floor(Math.random() * 1000);
 const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null, runs = (k) => !ONLY || ONLY.has(k);
@@ -63,6 +65,21 @@ const R0 = 3n * E18, RATE_PER_SEC = 1157407407407407n, PER_DAY = Number(RATE_PER
 const CETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', A_TAC = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const A_CUSD = '0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d', A_CBTC = '0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8';
 const PID = ['0x' + '01'.repeat(32), '0x' + '02'.repeat(32), '0x' + '03'.repeat(32)], LPA = ['0x' + 'a1'.repeat(32), '0x' + 'a2'.repeat(32), '0x' + 'a3'.repeat(32)];
+// SPX, as the program lists its two standalone pools (real reserves): SPX / TAC, with no ETH side, and tETH / SPX, which prices a coin of SPX a sixth over its
+// public market. The pool holds SPX in 8 decimals with a unit of 1 (TAC and tETH: 18 decimals, a unit of 1e10), and its token is in no deployment list.
+const A_SPX = '0x45addc633189749428e8fc36ea4ca067fcb4b0c7abc186a095360db10dbe0b48', SPX = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c', ZQUOTER = '0x000000bd2db80567c23e353ca95a251c573cbf9b';
+const SPX_ETH = 0.000168;                                                              // the public market's price: ETH a coin
+const SPX_POOLS = [
+  { pid: 1000, standalone: true, pair: 'SPX/TAC', poolId: '0x' + '04'.repeat(32), lpAsset: '0x' + 'a4'.repeat(32), feeBps: 30, lockSeconds: 0, tacPerDayForPool: '66', totalShares: '111444012189', reserves: { assetA: A_SPX, assetB: A_TAC, reserveA: '94049805307', reserveB: '132059268180', lpTotalShares: '111444013189' } },
+  { pid: 1001, standalone: true, pair: 'SPX/cETH', poolId: '0x' + '05'.repeat(32), lpAsset: '0x' + 'a5'.repeat(32), feeBps: 30, lockSeconds: 0, tacPerDayForPool: '33', totalShares: '858622147', reserves: { assetA: CETH, assetB: A_SPX, reserveA: '12108999', reserveB: '61218265385', lpTotalShares: '860869819' } },
+];
+const ROWS = {                                                                         // assets(bytes32): how the pool holds each coin
+  [CETH]: { token: ZERO, unit: 10n ** 10n, minted: false, dec: 18 }, [A_TAC]: { token: TAC, unit: 10n ** 10n, minted: true, dec: 18 },
+  [A_CUSD]: { token: '0x23cacffac2674514a6d4f6cd420b4cc2ac921564', unit: 10n ** 10n, minted: true, dec: 18 }, [A_CBTC]: { token: '0xdf1d99148beb7a9aff1d95c49b3d22b7ed90d696', unit: 10n ** 10n, minted: true, dec: 18 },
+  [A_SPX]: { token: SPX, unit: 1n, minted: false, dec: 8 },
+};
+const spxOut = (wei) => BigInt(Math.floor(Number(wei) / SPX_ETH / 1e10));              // SPX (8 decimals) the public market gives for `wei`
+const spxRate = (probe = 10n ** 16n) => Number(probe) / 1e18 / (Number(spxOut(probe)) / 1e8);       // the price the page reads from that answer: ETH a coin
 const FINISH = Math.floor(Date.now() / 1000) + 30 * 86400;
 const program = ({ active = true, extra = [] } = {}) => ({
   network: 'mainnet', manager: '0x000031C47Cb61faB1CE2790a69625FABB71EDE24', rewardAsset: '0x' + '10'.repeat(32), epoch: { active, periodFinish: FINISH, ratePerDayTac: '1000' },
@@ -85,7 +102,7 @@ const campaign = (over = {}) => ({
   ...over,
 });
 
-const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
+const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'mainnet.rpc.buidlguidl.com', 'tacit-node-gw.onrender.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io'];
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
 
 // What the chain answers. `st` is a scenario's own state: the program (the pools' reserves are read from it, so a scenario can move a
@@ -118,8 +135,18 @@ function chain(st) {
       if (!p) return '0x' + W(0).repeat(7);
       return '0x' + W(1) + p.reserves.assetA.slice(2) + p.reserves.assetB.slice(2) + W(p.reserves.reserveA) + W(p.reserves.reserveB) + W(p.feeBps) + W(p.reserves.lpTotalShares);
     }
-    if (to === POOL && sel === '0x7da9874f') return '0x' + W(0);                       // depositStatus: none made
-    if (to === ROUTER && sel === '0xc4294fac') return '0x' + W(arg(4));                // the zap run as a call: it mints the share count it names
+    if (to === POOL && sel === '0x7da9874f') return '0x' + W(st.consumed ? 2 : 0);     // depositStatus: none made (2: an earlier press made it)
+    if (to === POOL && sel === '0x9fda5b66') {                                         // assets(bytes32): how the pool holds a coin
+      const row = ROWS['0x' + data.slice(10, 74)];
+      return row ? '0x' + W(1) + W(BigInt(row.token)) + W(row.unit) + W(1) + W(row.minted ? 1 : 0) + W(row.dec) : '0x' + W(0).repeat(6);
+    }
+    if (to === ZQUOTER && sel === '0xe7798987') {                                      // buildBestSwap: the best public route for ETH into SPX (a hundredth of an ETH is read for its price)
+      if (st.noSpxMarket) throw Object.assign(new Error('execution reverted'), { code: 3 });
+      st.spxReads = (st.spxReads || 0) + 1;
+      const out = spxOut(arg(4));
+      return '0x' + W(3) + W(30) + W(arg(4)) + W(out) + W(7 * 32) + W(out * 99n / 100n) + W(arg(4)) + W(0);
+    }
+    if (to === ROUTER && sel === '0xc4294fac') { if (st.routerRevert) throw Object.assign(new Error('execution reverted'), { code: 3 }); return '0x' + W(arg(4)); }      // the zap run as a call: it mints the share count it names
     if (to === LENS && sel === '0xe7cddab0') return '0x' + W(1) + W(0) + W(arg(2) * 1000n * E18 / (6n * E18) * 99n / 100n);       // previewZap: the shares of a deposit, 1% under the pool's price
     if (to === PRECISION_FARM && sel === '0x8703a0d8') return '0x' + W(1);             // zapETH run as a call
     if (to === PRECISION_FARM && (sel === '0x98807d84' || sel === '0x008cc262')) return '0x' + W(sel === '0x98807d84' ? st.staked || 0n : st.earned || 0n);
@@ -171,7 +198,10 @@ const t = {
     const made = window.__zapSent && !T().bonded ? [{ leaf: LEAF, asset: T().lpAsset || '${LPA[0]}', value: '1', owner: '0x02' }] : [];
     return { notes: [...loose.filter(() => !T().bonded), ...made, ...(T().joined ? [] : T().privNotes || [])], spentNotes: [] };
   },
-  async lpBond({ aNote, bNote, controller }) { note('lpbond', aNote.value + '+' + bNote.value + '@' + controller.slice(0, 8)); await sleep(150); if (T().joinFail) throw Object.assign(new Error('relay 503: temporarily unavailable'), { code: 'relay_held' }); T().joined = true; T().bonded = true; return { jobId: 'job-lpbond', txHash: '0x' + '33'.repeat(32) }; },
+  async lpBond({ aNote, bNote, controller, waitOpts }) { note('lpbond', aNote.value + '+' + bNote.value + '@' + controller.slice(0, 8)); await sleep(150);
+    // a trade lands while it is proved: the relay holds the proof open and the pool refuses it as moved (rpc below), for the first bondMoved presses
+    if (T().bondMoved > 0) { T().bondMoved--; T().deadProof = true; waitOpts?.onJob?.('job-dead', 'lpbond'); throw Object.assign(new Error('settle held: proved and waiting for a sender (job job-dead); it can be sent from any account now'), { code: 'open', open: { jobId: 'job-dead', publicValues: '0x01', proof: '0x02', memos: [] } }); }
+    T().deadProof = false; if (T().joinFail) throw Object.assign(new Error('relay 503: temporarily unavailable'), { code: 'relay_held' }); T().joined = true; T().bonded = true; return { jobId: 'job-lpbond', txHash: '0x' + '33'.repeat(32) }; },
   async transfer() { note('transfer'); throw new Error('this stand-in does not cut notes'); },
   async farmBond({ lpNote, waitOpts, selfSettle }) { note(selfSettle ? 'bond-own' : 'bond', lpNote.leaf.slice(0, 6)); waitOpts?.onJob?.('job-bond', 'farmbond'); await sleep(T().bondMs ?? 200);
     // proved for the wallet to send (the relay's free sends for the day used up): the page's sender sends it
@@ -180,7 +210,7 @@ const t = {
     if (T().bondOpen) throw Object.assign(new Error('settle held: proved and waiting for a sender (job job-bond); it can be sent from any account now'), { code: 'open', open: { jobId: 'job-bond', publicValues: '0x01', proof: '0x02', memos: [] } });
     if (T().bondFail) throw Object.assign(new Error('relay 503: temporarily unavailable'), { code: 'relay_paused' }); T().bonded = true; return { jobId: 'job-bond', txHash: '0x' + '22'.repeat(32) }; },
   settleCalldata: ({ publicValues, proof }) => '0x8b8c6b4b' + String(publicValues).slice(2) + String(proof).slice(2),
-  rpc: async (m) => { note('rpc', m); if (m === 'eth_estimateGas') return '0x7a120'; throw new Error('the stand-in has no ' + m); },
+  rpc: async (m) => { note('rpc', m); if (m === 'eth_estimateGas') return '0x7a120'; if (m === 'eth_call' && T().deadProof) throw Object.assign(new Error('execution reverted'), { revert: true, data: '0x29b3c833' }); throw new Error('the stand-in has no ' + m); },
   farmPositions: async () => (T().bonded ? [{ pid: 0, receiptLeaf: '0x' + '77'.repeat(32), pendingUnits: '0', pendingTac: '0', shares: '1' }] : (T().positions || [])),
   ethCall: async () => '0x' + '0'.repeat(64), identity: () => ({ pubHex: '02' + 'ab'.repeat(32) }), poolTickerOf: (id) => ({ '${A_TAC}': 'TAC', '${A_CUSD}': 'cUSD', '${A_CBTC}': 'cBTC' })[String(id).toLowerCase()] || 'cETH', quoteOpFee: async () => { if (T().opFeeFail) throw new Error('relay fee unavailable'); return BigInt(T().opFee || 0); }, quoteUnwrapFee: () => ({ net: 1n, fee: 0n }),
 };
@@ -288,15 +318,16 @@ try {
     const [pub, p0, p1, p2, te, td] = await Promise.all(['tac-eth', 'teth-tac', 'teth-cusd', 'teth-cbtc', 'tace-eth', 'tacd-usdc'].map((i) => tile(page, i)));
     ok(campaignRate(c).perUsd === 0.05, 'the campaign pays its cap at these depths');
     ok(pub.kind === 'Public pool' && pub.day === `${Math.round(PER_DAY)} TAC a day` && pub.href === '#tac-eth' && pub.sel === 'Select', `the public farm: ${pub.name}, ${pub.kind}, ${pub.apr}, ${pub.day}`);
-    ok([p0, p1, p2].every((x, i) => x.apr === aprText(priv[i].apr) && x.kind === 'Private pool' && x.day === `${Math.round(priv[i].perDay)} TAC a day`), `the private farms: ${[p0, p1, p2].map((x) => `${x.name} ${x.apr}, ${x.day}`).join('; ')}`);
-    ok(costs[1] >= 14 && costs[1] < 16 && p1.cost === `0.1 ETH entry −${pctTxt(costs[1])}` && !p0.cost && !pub.cost, `a pool priced away from the market says what the way in costs (${p1.cost}; the arithmetic ${costs[1].toFixed(2)}%), and a pool at the market's price does not`);
+    ok([p0, p1, p2].every((x, i) => x.apr === aprText(priv[i].apr) && x.kind === `Private pool · ${usd(poolWorthEth(prog.pools.find((q) => q.pid === priv[i].pid), TAC_ETH, PX) * ETH_USD)}` && x.day === `${Math.round(priv[i].perDay)} TAC a day`), `the private farms (each tile says what its pool holds, in dollars): ${[p0, p1, p2].map((x) => `${x.name} ${x.apr}, ${x.day}`).join('; ')}`);
+    ok(costs[1] >= 14 && costs[1] < 16 && p1.cost === `Putting in 0.1 ETH costs about ${pctTxt(costs[1])} on the way in` && !p0.cost && !pub.cost, `a pool priced away from the market says what the way in costs (${p1.cost}; the arithmetic ${costs[1].toFixed(2)}%), and a pool at the market's price does not`);
     ok(costs[2] < 5 && !p2.cost, `a small pool under 5% says nothing (tETH / cBTC ${costs[2].toFixed(2)}%)`);
     const tags = { 'tac-eth': pub.tag, 'teth-tac': p0.tag, 'teth-cusd': p1.tag, 'teth-cbtc': p2.tag };
-    ok(Object.entries(tags).every(([id, tag]) => (id === pick ? tag === 'Chef’s pick' : !tag)), `the chef's pick is the best week for 0.1 ETH after the way in: ${pick} (${nets.map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')})`);
+    ok(Object.entries(tags).every(([id, tag]) => (id === pick ? tag === 'Chef’s pick · most TAC for 0.1 ETH' : !tag)), `the chef's pick is the best week for 0.1 ETH after the way in: ${pick} (${nets.map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ')})`);
     ok(te.kind === 'Borrow market' && te.href === '/vault/#v=eth&pools' && te.sel === 'Supply' && !te.hidden, `the TACE / ETH market's tile leads to the vault's pools (${te.apr})`);
     ok(td.hidden, 'TACD’s pools trade outside their range, so its tile is not offered');
     ok(pub.top === p0.top && p0.top === p1.top && p2.top > pub.top && pub.left < p0.left && p0.left < p1.left, 'three tiles to a row on a desktop');
-    ok(await page.evaluate(() => document.querySelector('header .sn a[href="/farm/"]')?.getAttribute('aria-current') === 'page'), 'the header’s Farm link is this page');
+    // the header's Farm link, or, in a header of sections, DeFi with its Farm tab (the section's head, #sec-head)
+    ok(await page.evaluate(() => { const on = (s) => document.querySelector(s)?.getAttribute('aria-current') === 'page'; return on('header .sn a[href="/farm/"]') || (on('header .sn a[href="/#/defi"]') && on('#sec-head .sh-t a[href="/farm/"]')); }), 'the header’s Farm link (or DeFi and its Farm tab) is this page');
     ok(await wide(page) <= 0, 'nothing is wider than the screen');
     await shot(page, 'menu-1280');
     clean(r, 'menu');
@@ -349,6 +380,22 @@ try {
     clean(r, 'routes');
     await r.browser.close();
 
+    {
+      // a farm opened and closed again while the page's own transition is still running: the transition the next one skips is not a page error
+      const q = await openPage(), { page } = q;
+      await settled(page, 'teth-tac', aprText(priv[0].apr));
+      // the way back is pressed in the very frame the farm is shown, which starts a second transition before the first has begun to animate: that one is skipped
+      await page.evaluate(() => new Promise((resolve) => {
+        const st = document.querySelector('#station');
+        new MutationObserver((_, ob) => { if (!st.hidden) { ob.disconnect(); document.querySelector('#bk').click(); resolve(); } }).observe(st, { attributes: true, attributeFilter: ['hidden'] });
+        document.querySelector('#d-teth-tac').click();
+      }));
+      ok(await until(page, () => !document.querySelector('#menu').hidden && document.querySelector('#station').hidden && location.hash === ''), 'the menu is back');
+      await sleep(600);
+      clean(q, 'a farm opened and closed in the same frame');
+      await q.browser.close();
+    }
+
     const deep = await openPage({ hash: '#teth-cusd' });
     ok(await deep.page.evaluate(() => window.__view0) === 'farm', 'a link to a farm marks the page before its script runs, so the menu is never shown first');
     ok(await until(deep.page, () => !document.querySelector('#station').hidden && document.querySelector('#k-name').textContent === 'tETH / cUSD'), 'and opens on that farm');
@@ -376,6 +423,23 @@ try {
     clean(r, 'the public farm');
     await r.browser.close();
 
+    {
+      // with no TAC in the wallet, ETH + TAC offers to buy some on the front page, and that link says which farm to come back to
+      const b = await openPage({ hash: '#tac-eth', wallet: true }), q = b.page;
+      await until(q, () => !!document.querySelector('#fm-mode [data-fm="pair"]'));
+      await q.click('#fm-mode [data-fm="pair"]');
+      ok(await until(q, () => document.querySelector('#fm-how a')?.getAttribute('href') === '/#card=swap:ether:tac&back=tac-eth'), `buying TAC leads to the front page's swap and says the way back (${await q.evaluate(() => document.querySelector('#fm-how a')?.getAttribute('href'))})`);
+      await b.browser.close();
+    }
+    {
+      // the farm page is where a way back goes: opening it spends the one the front page kept
+      const b = await openPage({ hash: '#teth-cbtc' }), q = b.page;
+      await q.evaluate(() => sessionStorage.setItem('tacit-farm-back-v1', JSON.stringify({ id: 'teth-cbtc', at: Date.now() })));
+      await q.reload({ waitUntil: 'load' });
+      ok(await q.evaluate(() => sessionStorage.getItem('tacit-farm-back-v1')) === null, 'opening the farm page clears the way back the front page kept');
+      await b.browser.close();
+    }
+
     const mine = await openPage({ wallet: true, st: { staked: 100n * E18, earned: 3n * E18 } });
     ok(await until(mine.page, () => document.querySelector('#d-tac-eth .sel')?.textContent === 'Manage' && document.querySelector('#d-tac-eth .yours')?.textContent === 'Yours'), 'a wallet with a stake sees its tile marked, with Manage');
     await mine.page.mouse.move(0, 0);                                                  // no tile under the pointer (a hovered one lifts)
@@ -400,7 +464,7 @@ try {
       ok(await quoted(page), 'with no wallet a deposit is still priced');
       const rc = await text(page, '#pz-rcpt');
       ok(new RegExp(`Earns about${day0.toFixed(2)} TAC a day`).test(rc) && /You holda private tETH \/ TAC position/.test(rc) && /Exitany time, as private tETH and TAC/.test(rc) && /Chain seesETH in, private after/.test(rc) && /Network fee≈ \$/.test(rc), `the receipt: ${rc}`);
-      ok(!/Price impact|Against the market/.test(rc), `a deposit that moves the pool ${m0.impact.toFixed(2)}% says nothing of it`);
+      ok(!/Price impact|Against the market|Rewards make it up/.test(rc), `a deposit that moves the pool ${m0.impact.toFixed(2)}% says nothing of it`);
       ok(await text(page, '#pz-go') === 'Connect wallet', 'and the button connects');
       const rcptSays = (re) => until(page, (s) => new RegExp(s).test(document.querySelector('#pz-rcpt').textContent), re.source, 8000);
       await page.fill('#pz-amt', '0.123456789');
@@ -419,11 +483,13 @@ try {
       await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
       await page.click('#pz .quick [data-q="0.1"]'); await quoted(page);
       const rc = await text(page, '#pz-rcpt');
-      ok(new RegExp(`Against the market${pctTxt(m1.against)} of this deposit`).test(rc) && /price for cUSD is \d+% above the market’s/.test(rc), `what the pool’s price costs is said (${m1.against.toFixed(2)}%): ${rc.slice(0, 220)}`);
-      ok(m1.cost >= 15 && await page.evaluate(() => !!document.querySelector('#pz-ack') && document.querySelector('#pz-go').disabled && document.querySelector('#pz-go').textContent === 'Farm privately'), 'at 15% or more the button waits for the loss to be accepted');
-      await page.check('#pz-ack');
+      const back = payback({ cost: m1.cost, eth: Number(m1.plan.value) / 1e18, day: 300 * Number(m1.plan.shares) / (8000000000 + Number(m1.plan.shares)), tacEth: TAC_ETH, left: streamDays({ end: FINISH }) });
+      ok(back && rc.includes(`Rewards make it up${back.text}`), `the receipt says how long the farm's TAC takes to make up the way in (${back?.text}): ${rc.slice(0, 400)}`);
+      ok(new RegExp(`Against the market${pctTxt(m1.against)} of this deposit`).test(rc) && /price for cUSD is \d+% above the market’s/.test(await text(page, '#pz-off')), `what the pool’s price costs is said (${m1.against.toFixed(2)}%): ${rc.slice(0, 220)}`);      // a pool off the market says so above the form, before any amount
+      ok(m1.cost >= 15 && await page.evaluate(() => document.querySelector('#pz-ack')?.type === 'text' && document.querySelector('#pz-go').disabled && document.querySelector('#pz-go').textContent === 'Farm privately'), 'in a pool off the market the button waits from 15% for the number of the loss to be typed');
+      await page.fill('#pz-ack', String(Math.round(m1.cost)));
       ok(await until(page, () => !document.querySelector('#pz-go').disabled), 'and is ready once it is');
-      ok(await page.evaluate(() => !!document.querySelector('#pz-rcpt [data-alt="both"]') && [...document.querySelectorAll('#pz-rcpt .getrow a')].map((a) => a.getAttribute('href')).join() === '/#card=borrow:cusd'), 'a costly pool offers the way in that swaps nothing, and where to borrow the cUSD for it');
+      ok(await page.evaluate(() => !!document.querySelector('#pz-rcpt [data-alt="both"]') && [...document.querySelectorAll('#pz-rcpt .getrow a')].map((a) => a.getAttribute('href')).join() === '/#card=borrow:cusd&back=teth-cusd'), 'a costly pool offers the way in that swaps nothing, and where to borrow the cUSD for it, with the way back to this farm');
       await shot(page, 'private-dear');
       await page.click('#pz-rcpt [data-alt="both"]');
       ok(await page.evaluate(() => !document.querySelector('#pz-join').hidden && document.querySelector('#pz-eth').hidden && document.querySelector('#pz-mode [data-pm="both"]').getAttribute('aria-pressed') === 'true'), 'and one press moves to tETH + cUSD');
@@ -585,6 +651,43 @@ try {
       await r.browser.close();
     }
     {
+      // a share an earlier press already made, which the balance does not show yet: it is said to be the key's, with Farm it, and the balance is read again by itself, so the
+      // share shows over the positions once it appears, with no reload
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, st: { consumed: true, routerRevert: true } }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
+      await page.click('#pz .quick [data-q="0.1"]'); await quoted(page);
+      await until(page, () => !document.querySelector('#pz-go').disabled);
+      await page.click('#pz-go');
+      ok(await sayIs(page, /already made private/), `a share an earlier press made: ${await text(page, '#pz-say')}`);
+      ok(st.sent.length === 0 && await page.evaluate(() => !!document.querySelector('#pz-acts [data-act="farmit"]') && /Your share is private and safe/.test(document.querySelector('#pz-say').textContent) && document.querySelector('#pz-steps li[data-s="farm"]').dataset.at === 'bad'),
+        'nothing was sent, the share is said to be the key’s, the last step is marked and Farm it is offered');
+      ok(await page.evaluate(() => document.querySelector('#pz-loose').textContent === ''), 'the balance does not show it yet');
+      await page.evaluate((a) => { window.__t.loose = a; }, LPA[0]);                     // the balance shows it now
+      ok(await until(page, () => /share of yours is private and not in the farm/.test(document.querySelector('#pz-loose')?.textContent || ''), null, 45000), 'read again, the share shows over the positions without a reload');
+      await r.browser.close();
+    }
+    {
+      // a small deposit, and the pool moves a few basis points while its share is proved: the exact legs for those shares no longer exist at the new
+      // reserves, but the proof is not wasted: the one transaction is sent with legs that mint exactly the shares it names
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, t: { proveMs: 3000 } }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
+      await page.fill('#pz-amt', '0.001'); await quoted(page);
+      await until(page, () => !document.querySelector('#pz-go').disabled);
+      await page.click('#pz-go');
+      ok(await until(page, () => (window.__ux || []).some((x) => x.startsWith('prove')), null, 20000), 'the proof is being made');
+      const shares = BigInt((await page.evaluate(() => window.__ux)).find((x) => x.startsWith('build:')).slice(6)), pl = st.prog.pools[0];
+      const was = { ra: BigInt(pl.reserves.reserveA), rb: BigInt(pl.reserves.reserveB), t: BigInt(pl.reserves.lpTotalShares) };
+      pl.reserves.reserveA = String(was.ra * 9996n / 10000n); pl.reserves.reserveB = String(was.rb * 10004n / 10000n);          // a trade lands: 4 bp
+      const args = { shares, ra: BigInt(pl.reserves.reserveA), rb: BigInt(pl.reserves.reserveB), total: was.t, maxEth: 10n ** 15n + 10n ** 15n / 50n };
+      ok(zapPlanFor(args) === null && zapPlanFor({ ...args, settles: true }) !== null, 'at the new reserves there are no exact legs for the proved shares, and there are legs that mint exactly them');
+      ok(await sayIs(r.page, /In the farm/), `the deposit is sent and ends in the farm (${await text(page, '#pz-say')})`);
+      const tx = st.sent[0];
+      ok(st.sent.length === 1 && lc(tx.to) === ROUTER && tx.data.startsWith('0xc4294fac') && BigInt('0x' + tx.data.slice(10 + 4 * 64, 10 + 5 * 64)) === shares, `one transaction, the router’s zap for exactly the ${shares} shares proved`);
+      ok(BigInt(tx.value) <= 10n ** 15n + 10n ** 15n / 50n, `for no more than 2% over the ETH entered (${Number(BigInt(tx.value)) / 1e18} ETH)`);
+      clean(r, 'a small deposit, pool moved');
+      await r.browser.close();
+    }
+    {
       // the price feeds stop answering after the page has them: the last prices stand, and the pool is still held to the market's price
       const r = await openPage({ hash: '#teth-cusd', fake: true, wallet: true }), { page, st } = r;
       await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
@@ -653,6 +756,23 @@ try {
       clean(r, 'both coins');
       await r.browser.close();
     }
+    for (const moves of [1, 3]) {
+      // a trade lands while the entry is proved: the relay holds the proof open and the pool refuses it as moved. It is proved again (twice at most) and ends in the
+      // farm; a pool that keeps moving says so after the third, and the proof that cannot be sent is never waited for
+      const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, t: { keyOpen: true, privNotes, bondMoved: moves } }), { page } = r;
+      await until(page, () => document.querySelector('#pz-both')?.textContent === 'tETH + TAC');
+      await page.click('#pz-both');
+      await until(page, () => !!document.querySelector('#pz-join #pf-a'));
+      await page.click('#pz-join [data-pf="max"]');
+      await until(page, () => !document.querySelector('#pz-join [data-pf="join"]').disabled);
+      await page.click('#pz-join [data-pf="join"]');
+      ok(await until(page, (want) => new RegExp(want).test(document.querySelector('#pj-said')?.textContent || ''), moves === 1 ? 'In the farm' : 'three times running', 30000), `a pool that moved ${moves}x while it was proved: ${await text(page, '#pz-join')}`);
+      const ux = await page.evaluate(() => window.__ux);
+      ok(ux.filter((x) => x.startsWith('lpbond')).length === (moves === 1 ? 2 : 3) && !ux.some((x) => x.startsWith('follow')), `proved ${moves === 1 ? 'again once' : 'three times in all'}, and the dead proof was not waited for (${ux.filter((x) => /^(lpbond|follow)/.test(x)).length} calls)`);
+      ok(moves === 1 ? await page.evaluate(() => window.__t.bonded === true) : await page.evaluate(() => !window.__t.bonded), moves === 1 ? 'and the share is in the farm' : 'and nothing was added');
+      clean(r, `a pool that moved ${moves}x`);
+      await r.browser.close();
+    }
     {
       // the key not open: the card's way in opens it with the wallet connected here, then the join is drawn
       const r = await openPage({ hash: '#teth-tac', fake: true, wallet: true, t: { privNotes } }), { page } = r;
@@ -672,7 +792,7 @@ try {
       await page.click('#pz-both');
       ok(await until(page, () => /No private cBTC right now/.test(document.querySelector('#pz-join')?.textContent || '')), `with no cBTC the card says so (${(await text(page, '#pz-join')).slice(0, 160)})`);
       const hrefs = () => page.evaluate(() => [...document.querySelectorAll('#pz-join .getrow a')].map((a) => a.getAttribute('href')));
-      ok((await hrefs()).join() === `/#card=borrow:cbtc,/#card=bridge:kb,/#card=earn:eth:p${prog.pools[2].pid}`, `and links the lock, the bridge, and farming the tETH alone (${(await hrefs()).join(' ')})`);
+      ok((await hrefs()).join() === `/#card=borrow:cbtc&back=teth-cbtc,/#card=bridge:kb&back=teth-cbtc,/#card=earn:eth:p${prog.pools[2].pid}`, `and links the lock and the bridge, each with the way back to this farm, and farming the tETH alone, which is the farm itself (${(await hrefs()).join(' ')})`);
       ok(await page.evaluate(() => !document.querySelector('#pz-join [data-pf="max"]')), 'with nothing to pair, there is no Max');
       await page.fill('#pz-join #pf-a', '0.05');
       ok(await until(page, () => /does not cover it/.test(document.querySelector('#pz-join #pf-info')?.textContent || '')) && (await hrefs()).length === 3 && await page.evaluate(() => document.querySelector('#pz-join [data-pf="join"]').disabled), 'an amount the notes cannot pair says so, keeps the links, and the press waits');
@@ -766,7 +886,7 @@ try {
     {
       // the rewards page mounts the same panel without a card: its join stays in the panel
       const r = await openPage({ fake: true, t: { keyOpen: true, privNotes } });
-      await r.page.goto(`http://127.0.0.1:${WEB}/rewards/`, { waitUntil: 'load' });
+      await r.page.goto(`http://127.0.0.1:${WEB}/rewards/#farms`, { waitUntil: 'load' });      // the farms' part of the page, as tETH's, cBTC's and the vault's links name it (the Rewards section's view of /rewards/ leaves the farms to DeFi)
       await until(r.page, () => !!document.querySelector('#pf-mine [data-pf="open"]'));
       await r.page.click('#pf-row > summary').catch(() => {});
       await r.page.click('#pf-mine [data-pf="open"]');
@@ -775,6 +895,76 @@ try {
       await r.page.fill('#pf-mine #pf-a', '0.1');
       ok(await until(r.page, () => /1,000/.test(document.querySelector('#pf-mine #pf-info')?.textContent || '') && !document.querySelector('#pf-mine [data-pf="join"]').disabled), 'and quotes the second side there');
       ok(!r.errors.length, `no page errors on the rewards page (${r.errors.slice(0, 2).join(' | ')})`);
+      await r.browser.close();
+    }
+  }
+
+  // 6. SPX's pools. SPX / TAC has no ETH side, so its card offers the two-coin deposit only (no ETH form, no ETH quote it cannot make). tETH / SPX is
+  // priced against SPX's public market (read from the public pools through zQuoter) and sized in SPX's own units, with its token from the pool's own row.
+  if (runs('spx')) {
+    const sp = program({ extra: SPX_POOLS }), res = { reserveA: 12108999n, reserveB: 61218265385n, totalShares: 860869819n, feeBps: 30 }, rate = spxRate();
+    {
+      const r = await openPage({ hash: '#spx-tac', prog: sp, fake: true }), { page } = r;
+      ok(await until(page, () => !document.querySelector('#k-priv')?.hidden && /no ETH side/.test(document.querySelector('#pz-how')?.textContent || '')), 'the SPX / TAC card says it has no ETH side');
+      const v = await page.evaluate(() => ({ tabs: document.querySelector('#pz-mode').hidden, eth: document.querySelector('#pz-eth').hidden, join: document.querySelector('#pz-join').hidden, text: document.querySelector('#pz').textContent }));
+      ok(v.tabs && v.eth && !v.join, 'with no ETH tab and no ETH form: the two-coin deposit is what it offers');
+      ok(!/reads differently|Try again in a minute/.test(v.text), 'and none of the error an ETH deposit into it gave');
+      const t = await tile(page, 'spx-tac');
+      ok(t && t.cost === '' && t.tag === '', `its tile says no entry cost for ETH and is not the chef’s pick (${t?.cost || 'no cost'}, ${t?.tag || 'no tag'})`);
+      clean(r, 'the SPX / TAC card');
+      await r.browser.close();
+    }
+    {
+      const r = await openPage({ hash: '#teth-spx', prog: sp, fake: true }), { page, st } = r;
+      await until(page, () => document.querySelector('#pz-go').textContent === 'Connect wallet');
+      ok(await page.evaluate(() => !document.querySelector('#pz-mode').hidden && !document.querySelector('#pz-eth').hidden), 'the tETH / SPX card keeps its ETH tab');
+      await page.fill('#pz-amt', '0.002');
+      ok(await quoted(page), 'a deposit is priced');
+      const m = zapMath({ res, wei: 2n * 10n ** 15n, market: rate, unitB: 1n, decimals: 8 }), rc = await text(page, '#pz-rcpt');
+      ok(m.checked && m.against > 5 && new RegExp(`Against the market${pctTxt(m.against)} of this deposit`).test(rc) && /price for SPX is \d+% above the market’s/.test(rc), `checked against SPX’s public market: the pool’s price is over it, and that is said (${m.against.toFixed(2)}%): ${rc.slice(0, 200)}`);
+      ok(!/could not be read/.test(rc) && await page.evaluate(() => !document.querySelector('#pz-ack')), 'with the market read there is no “could not be read” tick');
+      ok(/Your share\d+(\.\d+)?% of the pool/.test(rc), `the quote says what share of the pool the deposit would be: ${rc.match(/Your share[^A-Z]*/)?.[0]}`);
+      ok(st.spxReads >= 1, `the price came from the public pools (${st.spxReads} read)`);
+      const mm = zapMath({ res, wei: 10n ** 17n, market: rate, unitB: 1n, decimals: 8 });
+      ok(mm && await until(page, (s) => document.querySelector('#d-teth-spx .cost')?.textContent === s, `Putting in 0.1 ETH costs about ${pctTxt(mm.cost)} on the way in`), `its tile says what a tenth of an ETH gives up, against the market (${mm?.cost.toFixed(1)}%: ${(await tile(page, 'teth-spx'))?.cost})`);
+      clean(r, 'a tETH / SPX quote');
+      await r.browser.close();
+    }
+    {
+      // a standalone farm's stream is its own: its end date, and where what funds it runs out first, not the launch farms'
+      const own = FINISH - 10 * 86400, funded = 4 * 86400;
+      const sp2 = program({ extra: SPX_POOLS.map((q) => (q.pid === 1001 ? { ...q, epoch: { active: true, periodFinish: own, fundedRunwaySeconds: funded } } : q)) });
+      const r = await openPage({ hash: '#teth-spx', prog: sp2, fake: true }), { page } = r;
+      await until(page, () => /Stream ends/.test(document.querySelector('#pz-stats')?.textContent || ''));
+      const day = (t) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(t * 1000)), st = await text(page, '#pz-stats');
+      ok(st.includes(`Stream ends${day(own)}`) && !st.includes(day(FINISH)), `the SPX farm ends on its own date, not the launch farms’ (${st})`);
+      ok(st.includes(`funded until ${day(Math.floor(Date.now() / 1000) + funded)}`), 'and says where what funds it runs out first');
+      const t = await tile(page, 'teth-spx');
+      ok(/^Private pool · \$\d/.test(t?.kind || ''), `its tile says what the pool holds (${t?.kind})`);
+      clean(r, 'the SPX stream');
+      await r.browser.close();
+    }
+    {
+      // no price from the public pools: the pool’s price is not checked, and the deposit asks for a tick, as before
+      const r = await openPage({ hash: '#teth-spx', prog: sp, fake: true, st: { noSpxMarket: true } }), { page } = r;
+      await until(page, () => document.querySelector('#pz-go').textContent === 'Connect wallet');
+      await page.fill('#pz-amt', '0.002'); await quoted(page);
+      ok(/market’s price for SPX could not be read/.test(await text(page, '#pz-rcpt')) && await page.evaluate(() => document.querySelector('#pz-ack')?.type === 'checkbox'), 'with the public price unreadable it says so and asks for a tick');
+      await r.browser.close();
+    }
+    {
+      // the deposit: SPX's token from the pool's own row, and its leg in SPX's own units
+      const r = await openPage({ hash: '#teth-spx', prog: sp, fake: true, wallet: true }), { page, st } = r;
+      await until(page, () => /Enter an amount/.test(document.querySelector('#pz-go').textContent));
+      await page.fill('#pz-amt', '0.002'); await quoted(page);
+      ok(await until(page, () => !document.querySelector('#pz-go').disabled && document.querySelector('#pz-go').textContent === 'Farm privately'), 'priced against the market, it needs no tick: the button is ready');
+      await page.click('#pz-go');
+      ok(await sayIs(page, /In the farm/), `the deposit ends in the farm (${await text(page, '#pz-say')})`);
+      const tx = st.sent[0], word = (i) => BigInt('0x' + tx.data.slice(10 + i * 64, 74 + i * 64)), m = zapMath({ res, wei: 2n * 10n ** 15n, market: rate, unitB: 1n, decimals: 8 });
+      const plan = zapPlanFor({ shares: m.plan.shares, ra: res.reserveA, rb: res.reserveB, total: res.totalShares, feeBps: 30n, unitB: 1n, maxEth: 2n * 10n ** 15n + 2n * 10n ** 15n / 50n, settles: true });
+      ok(st.sent.length === 1 && lc(tx.to) === ROUTER && tx.data.startsWith('0xc4294fac') && BigInt(tx.value) === plan.value, 'one transaction to the router, for the legs sized at the pool as it stands');
+      ok(word(0) === BigInt(SPX) && word(3) === plan.bLeg && plan.bLeg < 10n ** 12n && word(4) === m.plan.shares, `it names SPX from the pool’s own row, with SPX’s leg in its own units (${plan.bLeg} of 1e-8 SPX) and exactly the shares proved`);
+      clean(r, 'a tETH / SPX deposit');
       await r.browser.close();
     }
   }

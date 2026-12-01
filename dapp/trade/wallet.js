@@ -114,8 +114,14 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     same(from);
     if (chain && hexChain(chain.id) !== MAINNET) await ensureChain(chain); else await ensureMainnet();
     same(from);
-    return req('eth_sendTransaction', [{ from: from || W.account, to, data, ...(value ? { value: '0x' + BigInt(value).toString(16) } : {}), ...(gas ? { gas: '0x' + BigInt(gas).toString(16) } : {}) }]);
+    const sender = from || W.account, n0 = Promise.resolve(read0('eth_getTransactionCount', [sender, 'pending'])).then(BigInt, () => null);   // (read while the wallet is being asked)
+    const h = await req('eth_sendTransaction', [{ from: sender, to, data, ...(value ? { value: '0x' + BigInt(value).toString(16) } : {}), ...(gas ? { gas: '0x' + BigInt(gas).toString(16) } : {}) }]);
+    Promise.all([n0, actOf()]).then(([n, m]) => { if (n != null && m?.guessSeen) GUESS.set(lcs(h), m.guessSeen({ from: sender, to, value, data, nonce: n })); }).catch(() => {});
+    return h;
   }
+  // What the wallet was asked to send and the nonce it most likely used, by hash: where no node holds the transaction (a private mempool) the wait and the trace still have something to go on.
+  const GUESS = new Map();
+  const read0 = (m, p) => rpc(m, p);
   const BATCH_NO = [4200, -32601, -32602, 5700, 5710, 5740, 5750, 5760], noBatch = new Set();
   async function canBatch() {
     if (!W.prov || !W.account || noBatch.has(lcs(W.account))) return false;
@@ -168,6 +174,20 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     let v = parseInt(h.slice(128, 130), 16); if (v < 27) v += 27;
     return { v, r: '0x' + h.slice(0, 64), s: '0x' + h.slice(64, 128) };
   }
+  // Any EIP-712 message the caller has built (a listing for the shop). -> the signature: 65 bytes with v as 27 or 28 from an account with a key, or what a
+  // smart-contract account returns as it is (the contract asking checks it with ERC-1271).
+  async function signTyped(typed, owner = null) {
+    same(owner);
+    await ensureMainnet();
+    same(owner);
+    const sig = await req('eth_signTypedData_v4', [owner || W.account, JSON.stringify(typed)]);
+    same(owner);
+    const h = String(sig).replace(/^0x/, '');
+    if (!/^[0-9a-fA-F]+$/.test(h) || h.length < 130 || h.length % 2) throw new Error('The wallet returned a signature that cannot be used.');
+    if (h.length !== 130) return '0x' + h;
+    let v = parseInt(h.slice(128, 130), 16); if (v < 27) v += 27;
+    return '0x' + h.slice(0, 128) + v.toString(16).padStart(2, '0');
+  }
   async function signMessage(message, from = null) {
     same(from);
     const hex = [...new TextEncoder().encode(message)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -180,14 +200,33 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
     if (!W.prov) return false;
     try { return !!(await req('wallet_watchAsset', { type: 'ERC20', options })); } catch { return false; }
   }
-  async function receipt(hash, { timeoutMs = 5 * 60e3, every = null, read = rpc, where = 'Etherscan' } = {}) {
-    const t0 = Date.now();
+  // A wallet's "speed up" and "cancel" send another transaction at the same nonce, and the first hash never confirms. While it waits, now and then
+  // the chain is asked whether a mined transaction has taken that nonce (activity.js lookReplaced, loaded the first time it is wanted): the same call
+  // at a higher fee gives its receipt, under its own hash (`transactionHash`), and anything else means the first never ran, which is thrown.
+  let acts = null;
+  const actOf = () => (acts ||= import('../activity.js').catch(() => null));
+  async function receipt(hash, { timeoutMs = 5 * 60e3, every = null, read = rpc, where = 'Etherscan', look = null, probeMs = 15e3 } = {}) {
+    const t0 = Date.now(), st = { last: t0, seen: GUESS.get(lcs(hash)) || null, found: null };
     for (;;) {
-      const r = await read('eth_getTransactionReceipt', [hash]).catch(() => null);
+      if (st.found && !st.found.same) throw Object.assign(new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined.'), { replaced: true, hash: st.found.hash });
+      const r = await read('eth_getTransactionReceipt', [st.found ? st.found.hash : hash]).catch(() => null);
       if (r) return r;
-      if (Date.now() - t0 > timeoutMs) throw new Error(`Sent, not confirmed yet. Check it on ${where} before sending anything again.`);
+      if (Date.now() - t0 > timeoutMs) throw Object.assign(new Error(`Sent, not confirmed yet. Check it on ${where} before sending anything again.`), { seen: st.seen });   // (what was learned of it goes with the error: see trace)
+      if (!st.found && Date.now() - st.last >= probeMs) {
+        st.last = Date.now();
+        const f = look || (await actOf())?.lookReplaced, v = f ? await f({ read, hash, seen: st.seen }).catch(() => ({})) : {};
+        if (v.seen) st.seen = v.seen;
+        if (v.found) st.found = v.found;
+      }
       await new Promise((res) => setTimeout(res, every ?? (Date.now() - t0 < 90e3 ? 1000 : 3000)));
     }
   }
-  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signMessage, receipt, watchAsset, onChange: (f) => W.listeners.add(f) };
+  // What became of a transaction whose wait ran out, asked again when a page next needs to know (activity.js traceTx). `seen` is the `seen` on the error the wait threw.
+  // { landed: receipt } (its own, or a speed-up's: `transactionHash` says which), { pending }, { replaced: hash } (a cancel took its place: it never ran), { dropped }, { unknown }.
+  // Throws when the chain could not be read; where activity.js could not be loaded there is no telling, which is { unknown } (a page then does what it does with no `seen`).
+  async function trace(hash, seen = null, { read = rpc } = {}) {
+    const m = await actOf();
+    return m?.traceTx ? m.traceTx({ read, hash, seen }) : { unknown: true };
+  }
+  return { state: W, available, connect, restore, disconnect, chooseAccount, ensureMainnet, ensureChain, sendTx, canBatch, sendCalls, signPermit, signTyped, signMessage, receipt, trace, watchAsset, onChange: (f) => W.listeners.add(f) };
 }

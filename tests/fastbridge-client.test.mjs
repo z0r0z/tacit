@@ -9,7 +9,7 @@ import { bigintToBytes32 } from '../dapp/bulletproofs.js';
 import { bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
 import * as X from '../dapp/adaptor-xswap.js';
 import { makeHttpCounter } from '../dapp/fastbridge-http.js';
-import { makeFastBridgeClient, makeFastBridgeMarket, makeLocalStore, describe, termsOf, QUOTE_WAIT_MS, fairTakeAt, TAKE_FLAG } from '../dapp/fastbridge-client.js';
+import { makeFastBridgeClient, makeFastBridgeMarket, makeLocalStore, describe, termsOf, QUOTE_WAIT_MS, fairTakeAt, TAKE_FLAG, TAKE_FAIR, noWorse } from '../dapp/fastbridge-client.js';
 import { takeSatsAt } from '../dapp/fastbridge-provider.js';
 import { fetched } from './lib/btc-sim.mjs';
 import { pool, ASSET } from './lib/chain-sim.mjs';
@@ -54,7 +54,7 @@ test('terms and quote: the provider\'s numbers, the fee in base units, and a ref
 test('a quote the page will not show: unreadable, for another amount, a payout above the amount, a fee over the limit, a timelock out of range, too little time', async () => {
   const { w } = httpWorld();
   const cases = [
-    [{ id: 7 }, /not readable/], [{ claimPub: 'zz' }, /not readable/], [{ btcValue: String(VALUE + 1n) }, /different amount/],
+    [{ id: 7 }, /not readable/], [{ id: 'q'.repeat(200) }, /not readable/], [{ claimPub: 'zz' }, /not readable/], [{ btcValue: String(VALUE + 1n) }, /different amount/],
     [{ evmAmount: String(VALUE + 1n) }, /payout is out of range/], [{ evmAmount: '0' }, /payout is out of range/], [{ evmAmount: '12' }, /fee is above the limit/],
     [{ csvBlocks: 10 }, /timelock is out of range/], [{ csvBlocks: 5000 }, /timelock is out of range/], [{ validUntil: w.clock.now() + 30 }, /expires too soon/],
     [{ btcValue: 'ten' }, /not a number/],
@@ -96,6 +96,73 @@ test('a take far above its cost at the page\'s own fee rate is flagged and sorts
   const providers = Object.keys(fakes).map((id) => ({ id, name: id, ref: { kind: 'http', id, claimPub: id } }));
   const got = await market.quoteAll(providers, 1000n, { timeoutMs: 30 });
   assert.deepEqual(got.quotes.map((x) => x.provider.id), ['fairer', 'fair', 'greedy'], 'none is dropped, and the flagged one is last although it pays most');
+});
+
+test('a take above fair is ranked after every fair one, a fee above the provider\'s own terms or the want\'s price likewise, and a rate read before stands in for one that cannot be read', async () => {
+  const { w } = httpWorld();
+  const rate = await w.uBtc.feeRate(), fair = fairTakeAt(rate);
+  const q = async (take, btc = w.uBtc) => clientFor(w, fakeLp(w, { takeSats: take }), { btc, policy: { maxTakeSats: 10_000_000 } }).quote(VALUE);
+  assert.equal((await q(fair)).takeAbove, false);
+  assert.equal((await q(Math.floor(fair * TAKE_FAIR))).takeAbove, false, 'up to the tolerance is fair');
+  assert.equal((await q(Math.floor(fair * TAKE_FAIR) + 1)).takeAbove, true, 'above it is not');
+  // the same reader, its rate gone for a moment: the last rate read is used
+  let up = true; const flaky = { ...w.uBtc, feeRate: async () => { if (up) return w.uBtc.feeRate(); throw new Error('no rate'); } };
+  await q(fair, flaky); up = false;
+  const later = await q(Math.floor(fair * TAKE_FAIR) + 1, flaky);
+  assert.deepEqual([later.takeAbove, later.takeUnjudged], [true, false], 'judged at the rate read before');
+  const never = await q(30_000, { ...w.uBtc, feeRate: async () => { throw new Error('no rate'); } });
+  assert.deepEqual([never.highTake, never.takeAbove, never.takeUnjudged], [false, false, true], 'never read: not judged, only ranked after');
+  // ranking: fair takes first, then terms kept, then the payout
+  const fakes = {
+    bait: { quote: async (a) => ({ id: 'q-bait', btcValue: BigInt(a), evmAmount: BigInt(a) - 1n, fee: 1n, btcAsset: 'aa', evmAsset: 'aa', takeAbove: true }) },
+    over: { quote: async (a) => ({ id: 'q-over', btcValue: BigInt(a), evmAmount: BigInt(a) - 40n, fee: 40n, btcAsset: 'aa', evmAsset: 'aa' }) },
+    fair: { quote: async (a) => ({ id: 'q-fair', btcValue: BigInt(a), evmAmount: BigInt(a) - 50n, fee: 50n, btcAsset: 'aa', evmAsset: 'aa' }) },
+  };
+  const market = makeFastBridgeMarket({ btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), counterFor: () => null, makeClient: ({ provider }) => fakes[provider.id] });
+  const terms = { over: { feeBps: 0, flatFee: 10n }, fair: { feeBps: 500, flatFee: 0n }, bait: { feeBps: 10, flatFee: 0n } };
+  const providers = Object.keys(fakes).map((id) => ({ id, name: id, ref: { kind: 'http', id, claimPub: id }, terms: terms[id] }));
+  const got = await market.quoteAll(providers, 1000n, { timeoutMs: 30 });
+  assert.deepEqual(got.quotes.map((x) => x.provider.id), ['fair', 'over', 'bait']);
+  assert.deepEqual(got.quotes.map((x) => x.quote.aboveTerms), [false, true, false], 'a fee above the listed terms is marked');
+  const noTerms = await market.quoteAll(providers.map(({ terms: _, ...p }) => p), 1000n, { timeoutMs: 30 });
+  assert.ok(noTerms.quotes.every((x) => !x.quote.aboveTerms), 'a provider that lists no terms is judged as before');
+  const priced = await market.quoteAll(providers, 1000n, { timeoutMs: 30, maxFeeBps: 450 });
+  assert.deepEqual(priced.quotes.map((x) => [x.provider.id, x.quote.aboveWant]), [['over', false], ['fair', true], ['bait', false]], 'a want\'s price ranks the quote above it after');
+});
+
+test('a press starts only what was confirmed: a fallback that pays less, keeps more on Bitcoin, has a longer timelock or a new warning is not started', async () => {
+  const base = { evmAmount: 990n, takeSats: 3000, csvBlocks: 144 };
+  assert.ok(noWorse({ ...base }, base));
+  assert.ok(noWorse({ ...base, evmAmount: 995n, takeSats: 2000 }, base), 'better on both is fine');
+  assert.ok(!noWorse({ ...base, evmAmount: 989n }, base));
+  assert.ok(!noWorse({ ...base, takeSats: 3001 }, base));
+  assert.ok(!noWorse({ ...base, csvBlocks: 288 }, base));
+  assert.ok(!noWorse({ ...base, highFee: true }, base));
+  assert.ok(noWorse({ ...base, highFee: true }, { ...base, highFee: true }), 'a warning the holder already saw');
+  // a take that came back on a refund does not become one the provider keeps; the wait for confirmations does not grow
+  assert.ok(!noWorse({ ...base }, { ...base, takeInLock: true }), 'the take the holder was told comes back is now kept');
+  assert.ok(noWorse({ ...base, takeInLock: true }, base), 'one that comes back is better');
+  assert.ok(noWorse({ ...base, takeInLock: true }, { ...base, takeInLock: true }));
+  assert.ok(!noWorse({ ...base, minConfs: 3 }, { ...base, minConfs: 1 }), 'more confirmations is a longer wait');
+  assert.ok(noWorse({ ...base, minConfs: 1 }, { ...base, minConfs: 3 }));
+  assert.ok(noWorse({ ...base }, base), 'a quote that names neither is judged as before');
+  const log = [];
+  const fakes = {
+    bait: { start: async () => { log.push('bait'); throw new Error('the provider cannot hold that amount'); } },
+    dear: { start: async () => { log.push('dear'); return { id: 'swap-dear' }; } },
+    same: { start: async () => { log.push('same'); return { id: 'swap-same' }; } },
+  };
+  const market = makeFastBridgeMarket({ btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), counterFor: () => null, makeClient: ({ provider }) => fakes[provider.id] });
+  const P = (id) => ({ id, name: id, ref: { kind: 'http', id, claimPub: id } });
+  const confirmed = { id: 'q-bait', ...base };
+  const dear = { provider: P('dear'), quote: { id: 'q-dear', ...base, evmAmount: 950n } };
+  await assert.rejects(() => market.start({ quotes: [{ provider: P('bait'), quote: confirmed }, dear], notes: [], confirmed }), /cannot hold that amount/);
+  assert.deepEqual(log, ['bait'], 'the dearer fallback is not started');
+  await assert.rejects(() => market.start({ quotes: [dear], notes: [], confirmed }), (e) => e.code === 'quote-changed');
+  log.length = 0;
+  const same = { provider: P('same'), quote: { id: 'q-same', ...base } };
+  const r = await market.start({ quotes: [{ provider: P('bait'), quote: confirmed }, dear, same], notes: [], confirmed });
+  assert.deepEqual([log, r.provider.id], [['bait', 'same'], 'same'], 'one that is no worse is started');
 });
 
 test('a provider has 12 seconds to quote when the page does not say otherwise: room over the slowest quotes seen through a board, and one that never answers is given up on then', async () => {
@@ -149,6 +216,40 @@ test('a whole swap through the client: quote, start, the steps in words, the poo
   await assert.rejects(() => fb.start({ quote: q, notes: [w.note] }), /already part of a swap/);
 });
 
+test('a swap that ended aborted holds nothing: its note is free, a new swap may start from it, and a lock that did reach Bitcoin is found again from the key', async () => {
+  const { w, ref } = httpWorld();
+  w.lEvm.fund(NET, 'net');
+  const s = await serve(w, { config: feeConfig(w) });
+  ref.base = s.base;
+  const fb = clientFor(w, counterAt(s.base));
+  const q = await fb.quote(VALUE);
+  // the lock is stored and never goes out (the explorers fail, the tab closes): after the quote and ten minutes it is 'aborted'
+  const send = w.uBtc.broadcast;
+  w.uBtc.broadcast = async () => { throw new Error('no explorer took it'); };
+  await fb.start({ quote: q, notes: [w.note] }).catch(() => {});          // (a send that fails leaves the lock stored, not started)
+  w.uBtc.broadcast = send;
+  const [kept] = await w.userStore.list();
+  assert.equal(kept.phase, 'built');
+  assert.equal((await fb.freeNotes([w.note])).length, 0, 'while it may still go out, the note is held');
+  await w.userStore.put({ ...kept, phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
+  assert.equal((await fb.freeNotes([w.note])).length, 1, 'aborted, the note is free');
+  const said = (await fb.records())[0];
+  assert.deepEqual([said.title, said.ended, said.returned, said.receive, said.at], ['Not sent', true, true, '0', 0]);
+  assert.match(said.detail, /nothing left your Bitcoin address/);
+  assert.deepEqual((await fb.tick()).map((r) => r.phase), ['aborted'], 'an aborted swap is left alone by the tick');
+  // a new swap from the same note takes its place (the provider still holds the payout for the quote)
+  const again = await fb.start({ quote: q, notes: [w.note] });
+  assert.equal(again.id, kept.id, 'the same swap id (it names the note)');
+  assert.equal((await w.userStore.get(kept.id)).phase, 'broadcast', 'the record is the new swap, not the aborted one');
+  // a lock that did reach Bitcoin although its record says aborted: the key finds it, and its refund is tended
+  await w.userStore.put({ ...(await w.userStore.get(kept.id)), phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
+  w.btc.mine(1);
+  const found = await fb.recover();
+  assert.equal(found.length, 1, 'an aborted record is not a reason to skip the lock on Bitcoin');
+  assert.deepEqual([found[0].id, found[0].recovered], [kept.id, true]);
+  assert.notEqual((await w.userStore.get(kept.id)).phase, 'aborted', 'and the record now tends it');
+});
+
 test('the cost of a lock is read before anything is sent: its fee in sats, nothing stored, nothing broadcast, and a shortfall said with the figures', async () => {
   const { w, ref } = httpWorld();
   w.lEvm.fund(NET, 'net');
@@ -180,6 +281,28 @@ test('a note held by a swap that is not over is not offered to another: the seco
   await fb.start({ quote: q, notes: [w.note] });
   await assert.rejects(() => fb.start({ quote: q, notes: [w.note] }), /already part of a swap/);
   assert.deepEqual(await fb.cost({ quote: q, notes: [w.note] }), { short: false, noNotes: true }, 'nothing to price while the note is held');
+});
+
+test('two tabs pressing the same note at once: one starts it, the other waits and finds the first one\'s swap', async () => {
+  const { w, ref } = httpWorld();
+  w.lEvm.fund(NET, 'net');
+  const s = await serve(w, { config: feeConfig(w) });
+  ref.base = s.base;
+  const tails = new Map();
+  const locks = { request: (name, fn) => { const run = (tails.get(name) || Promise.resolve()).then(fn); tails.set(name, run.catch(() => {})); return run; } };
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { locks }, configurable: true, writable: true });
+  try {
+    // both starts have the provider's answer to their reserve before either goes on (a start waiting for the lock is not there to meet, so that one is let through after a moment)
+    let arrived = 0, meet; const both = new Promise((r) => { meet = r; });
+    const slow = (c) => ({ ...c, reserve: async (a) => { const r = await c.reserve(a); if (++arrived === 2) meet(); await Promise.race([both, new Promise((x) => setTimeout(x, 80))]); return r; } });
+    const one = clientFor(w, slow(counterAt(s.base))), two = clientFor(w, slow(counterAt(s.base)));
+    const q = await one.quote(VALUE);
+    const [a, b] = await Promise.allSettled([one.start({ quote: q, notes: [w.note] }), two.start({ quote: q, notes: [w.note] })]);
+    assert.equal([a, b].filter((x) => x.status === 'fulfilled').length, 1, 'one of the two started it');
+    assert.match(String([a, b].find((x) => x.status === 'rejected').reason.message), /already part of a swap/);
+    assert.equal((await w.userStore.list()).length, 1, 'and there is one record of it');
+  } finally { if (had) Object.defineProperty(globalThis, 'navigator', had); else delete globalThis.navigator; }
 });
 
 test('a new instance on the same store carries a swap on: the page closed and opened again mid-swap', async () => {
@@ -351,7 +474,7 @@ test('a bridge that did not go through says what went wrong, that the Bitcoin is
   assert.equal(d.receive, '0', 'what it would have paid is not shown for a bridge that did not happen');
   assert.deepEqual([d.returned, d.ended], [true, false]);
   assert.match(at(23 * HOUR - 1800).detail, /within the hour|in about an hour/);
-  assert.match(at(143 * 600 + 5).detail, /due back now, and is sent to your address from here while the app is open/, 'once the timelock has run it says so');
+  assert.match(at(143 * 600 + 5).detail, /due back now\. Open Tacit signed in with the same wallet and it is sent back to your address/, 'once the timelock has run it says so');
   assert.match(describe({ ...rec, confirmedAt: undefined }, () => T0).detail, /when its timelock ends, about a day after it confirmed/, 'with no confirmation time it still says it is safe and roughly when');
   for (const [why, re] of [
     ['the counterparty could not be reached', /^The provider did not answer\./], ['the provider did not answer', /^The provider did not answer\./],
@@ -367,6 +490,7 @@ test('a bridge that did not go through says what went wrong, that the Bitcoin is
   // a lock this page lost and found again from the key did not fail: it is on its way back
   const found = at(HOUR, { why: 'found from the key', recovered: true });
   assert.equal(found.title, 'Returning to Bitcoin'); assert.ok(!/provider/.test(found.detail.split('Your TAC is safe')[0]));
+  assert.match(found.detail, /found again from your key, not from a record in this browser, so it can only return your BTC/, 'a swap found only from the key says it cannot be finished');
   // the last failed read of the provider is not shown while the lock waits for its timelock, and is once it is due, when the app is sending it
   assert.equal(at(HOUR, { lastError: 'the provider did not answer' }).error, null);
   assert.equal(at(24 * HOUR, { lastError: 'broadcast refused' }).error, 'broadcast refused');
@@ -403,6 +527,139 @@ test('run(): a pass now and one every interval, handed to onChange, until stoppe
   assert.deepEqual(seen[0], ['Done']);
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(seen.length, n, 'no pass after stop');
+});
+
+test('a part of a split bridge on the real lock: it leaves the coins it is told to alone, keeps its place in the split, and records the coins that paid for it', async () => {
+  const { w } = httpWorld();
+  w.lEvm.fund(NET, 'net');
+  const s = await serve(w, { config: feeConfig(w) });
+  const fb = clientFor(w, counterAt(s.base));
+  const q = await fb.quote(VALUE);
+  // two plain-sat coins at the key's address, the larger first as the explorer lists them
+  const c1 = { txid: 'c1'.repeat(32), vout: 0, value: 200_000 }, c2 = { txid: 'c2'.repeat(32), vout: 1, value: 150_000 };
+  w.uBtc.satsUtxos = async () => [c1, c2];
+  const mine = new Set([`${w.note.txid}:${w.note.vout}`]);
+  const key = (c) => `${c.txid}:${c.vout}`;
+  assert.deepEqual((await fb.cost({ quote: q, notes: [w.note] })).coins, [{ txid: c1.txid, vout: 0 }], 'the largest coin pays when nothing is to be left alone');
+  assert.deepEqual((await fb.cost({ quote: q, notes: [w.note], avoid: new Set([...mine, key(c1)]) })).coins, [{ txid: c2.txid, vout: 1 }], 'a coin an earlier part spent is not spent again');
+  const short = await fb.cost({ quote: q, notes: [w.note], avoid: new Set([...mine, key(c1), key(c2)]) });
+  assert.equal(short.short, true, 'with both coins spoken for, the address cannot pay');
+  // started with its payout already held, and its place in the split
+  await fb.reserve(q);
+  const rec = await fb.start({ quote: q, notes: [w.note], avoid: new Set([...mine, key(c1)]), reserved: true, meta: { sweep: { id: 'sw9', part: 2, of: 3 } } });
+  assert.deepEqual(rec.sweep, { id: 'sw9', part: 2, of: 3 });
+  assert.deepEqual(rec.feeInputs, [{ txid: c2.txid, vout: 1 }], 'the record names the coin that paid for the lock');
+  const kept = await w.userStore.get(rec.id);
+  assert.deepEqual([kept.sweep, kept.feeInputs], [rec.sweep, rec.feeInputs], 'kept with the swap');
+  assert.deepEqual((await fb.records())[0].sweep, { id: 'sw9', part: 2, of: 3 }, 'and said by the page\'s list');
+  // a lock that is not part of a split carries no place
+  assert.equal(describe({ phase: 'done' }).sweep, null);
+  // the notes it spent are held: a second part cannot start on them
+  await assert.rejects(() => fb.start({ quote: q, notes: [w.note], reserved: true }), /already part of a swap/);
+});
+
+// ── a note another kind of bridge holds is not one a fast bridge takes ──
+test('notes the regular bridge holds are left out of a fast bridge, and what is left says so when it cannot cover', async () => {
+  const note = (n) => ({ txid: String(n).repeat(64), vout: 0, amount: 100n });
+  const all = [note(1), note(2)], held = new Set([`${'1'.repeat(64)}:0`]);
+  const fb = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: (t, v) => held.has(`${t}:${v}`) });
+  assert.deepEqual((await fb.freeNotes(all)).map((n) => n.txid[0]), ['2'], 'the held note is not offered');
+  const plain = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000 });
+  assert.equal((await plain.freeNotes(all)).length, 2, 'with no such bridge both are offered');
+  const broken = makeFastBridgeClient({ lp: {}, btc: {}, evm: {}, store: memStore(), seed: new Uint8Array(32), now: () => 1000, taken: () => { throw new Error('unreadable'); } });
+  assert.equal((await broken.freeNotes(all)).length, 2, 'a reservation that cannot be read does not stop a bridge');
+  const q = { id: 'q', btcValue: 150n, evmAmount: 149n, validUntil: 5000, csvBlocks: 144, claimPub: '02' + '11'.repeat(32), btcAsset: '11'.repeat(32), evmAsset: '22'.repeat(32) };
+  await assert.rejects(() => fb.start({ quote: q, notes: all }), /already part of a swap/, 'a bridge that only the held note would have covered is told the note is in a bridge');
+});
+
+// ── a bridge split across providers: the parts are held, then locked one at a time ──
+
+// providers that log what they are asked, in order; `legs` are the parts [{ provider, quote, notes }]
+function splitWorld({ holdFails = new Set(), startFails = new Set(), stored = false, short = null, valid = 5000 } = {}) {
+  const log = [], seen = {}, store = memStore();
+  const note = (n) => ({ txid: String(n).repeat(64), vout: 0, amount: 100n });
+  const all = [note(1), note(2), note(3), note(4)];
+  const fakes = {};
+  for (const id of ['a', 'b', 'c']) {
+    fakes[id] = {
+      reserve: async (q) => { log.push('reserve:' + id); if (holdFails.has(id)) throw new Error('the provider cannot hold that amount: the provider cannot take that amount right now'); return q; },
+      cost: async ({ quote, avoid }) => { log.push('cost:' + id); seen['cost:' + id] = [...avoid]; return short === id ? { short: true, need: 9000, have: 100 } : { short: false, total: 1200, coins: [{ txid: id.repeat(64), vout: 7 }] }; },
+      start: async (a) => {
+        log.push('start:' + id); seen[id] = a;
+        const rec = { id: 'swap-' + id, feeInputs: [{ txid: id.repeat(64), vout: 7 }], sweep: a.meta.sweep };
+        if (startFails.has(id)) { if (stored) await store.put(rec); throw new Error('the lock could not be built'); }
+        await store.put(rec);
+        return rec;
+      },
+    };
+  }
+  const market = makeFastBridgeMarket({ btc: {}, evm: {}, store, seed: new Uint8Array(32), now: () => 1000, counterFor: () => null, makeClient: ({ provider }) => fakes[provider.id] });
+  const leg = (id, i) => ({ provider: { id, name: id.toUpperCase(), ref: { kind: 'http', id, claimPub: id } }, quote: { id: 'q' + id, btcValue: 100n, evmAmount: 99n, validUntil: valid }, notes: [all[i]] });
+  return { market, log, seen, all, store, legs: ['a', 'b', 'c'].map(leg), leg };
+}
+
+test('a split bridge holds every part\'s payout before it locks anything, then locks the parts one at a time, each with notes of its own', async () => {
+  const w = splitWorld();
+  const r = await w.market.sweep({ legs: w.legs, notes: w.all, id: 'sw1' });
+  assert.deepEqual(w.log, ['reserve:a', 'reserve:b', 'reserve:c', 'start:a', 'start:b', 'start:c'], 'all held first, then locked in turn');
+  assert.deepEqual(r.started.map((s) => [s.provider.id, s.rec.id, s.leg]), [['a', 'swap-a', 0], ['b', 'swap-b', 1], ['c', 'swap-c', 2]]);
+  assert.equal(r.failed.length, 0); assert.equal(r.id, 'sw1');
+  for (const [i, id] of ['a', 'b', 'c'].entries()) {
+    assert.equal(w.seen[id].reserved, true, 'a part does not ask the provider to hold again');
+    assert.deepEqual(w.seen[id].meta, { sweep: { id: 'sw1', part: i + 1, of: 3 } }, 'kept with the swap, so the page can say which part it is');
+    assert.deepEqual(w.seen[id].notes.map((n) => n.txid), [w.all[i].txid], 'only the part\'s own notes');
+  }
+  // a part's lock must not fund itself from a note of the key, nor from the coins an earlier part paid its fee with
+  const key = (n) => `${n.txid}:${n.vout}`, notesAll = w.all.map(key);
+  assert.deepEqual([...w.seen.a.avoid].sort(), notesAll.slice().sort());
+  assert.deepEqual([...w.seen.b.avoid].sort(), [...notesAll, 'a'.repeat(64) + ':7'].sort());
+  assert.deepEqual([...w.seen.c.avoid].sort(), [...notesAll, 'a'.repeat(64) + ':7', 'b'.repeat(64) + ':7'].sort());
+});
+
+test('a provider that cannot hold its part stops the bridge before any lock is built: nothing is sent, and the answer names the provider', async () => {
+  const w = splitWorld({ holdFails: new Set(['b']) });
+  const e = await w.market.sweep({ legs: w.legs, notes: w.all }).catch((x) => x);
+  assert.equal(e.code, 'sweep-hold'); assert.equal(e.leg, 1); assert.equal(e.provider.id, 'b');
+  assert.match(e.message, /^B cannot hold its part of the bridge: the provider cannot take that amount right now$/);
+  assert.ok(!w.log.some((l) => l.startsWith('start:')), 'no lock was built');
+  assert.deepEqual((await w.store.list()), [], 'and nothing was kept');
+  // a quote that is about to run out is refused before anything is held
+  const late = splitWorld({ valid: 1050 });
+  await assert.rejects(() => late.market.sweep({ legs: late.legs, notes: late.all }), /the quote expired/);
+  assert.deepEqual(late.log, [], 'not even a hold was asked');
+  await assert.rejects(() => w.market.sweep({ legs: [], notes: w.all }), /no part to start/);
+});
+
+test('a part that cannot be started after another has been leaves that one under way, and says which parts were not started; if the first cannot, it is an error and nothing started', async () => {
+  const w = splitWorld({ startFails: new Set(['b']) });
+  const r = await w.market.sweep({ legs: w.legs, notes: w.all, id: 'sw2' });
+  assert.deepEqual(r.started.map((s) => s.provider.id), ['a'], 'the first part is under way');
+  assert.deepEqual(r.failed.map((f) => [f.provider.id, f.leg, f.amount]), [['b', 1, 100n], ['c', 2, 100n]], 'the second, and the third that went after it, were not started');
+  assert.match(r.failed[0].error.message, /the lock could not be built/);
+  assert.match(r.failed[1].error.message, /not started: the part before it could not be/);
+  assert.ok(!w.log.includes('start:c'), 'the third was not tried');
+  const first = splitWorld({ startFails: new Set(['a']) });
+  await assert.rejects(() => first.market.sweep({ legs: first.legs, notes: first.all }), /the lock could not be built/);
+  assert.deepEqual(first.log.filter((l) => l.startsWith('start:')), ['start:a'], 'and the others were never started');
+});
+
+test('a part whose lock was stored but could not be sent is kept as started, and the parts after it still go, without its fee coins', async () => {
+  const w = splitWorld({ startFails: new Set(['b']), stored: true });
+  const r = await w.market.sweep({ legs: w.legs, notes: w.all, id: 'sw3' });
+  assert.deepEqual(r.started.map((s) => [s.provider.id, !!s.unsent]), [['a', false], ['b', true], ['c', false]]);
+  assert.equal(r.failed.length, 0);
+  assert.ok(w.seen.c.avoid.has('b'.repeat(64) + ':7'), 'the third leaves the coins the second paid with alone, though its send failed');
+});
+
+test('what a split bridge costs on Bitcoin is priced as the parts are locked, each without the coins the one before it spent; the first part the address cannot pay for is named', async () => {
+  const w = splitWorld();
+  const c = await w.market.sweepCost({ legs: w.legs, notes: w.all });
+  assert.equal(c.ok, true); assert.equal(c.legs.length, 3);
+  assert.deepEqual(w.seen['cost:a'].length, 4); assert.deepEqual(w.seen['cost:b'].length, 5); assert.deepEqual(w.seen['cost:c'].length, 6);
+  const s = splitWorld({ short: 'b' });
+  const d = await s.market.sweepCost({ legs: s.legs, notes: s.all });
+  assert.deepEqual([d.ok, d.at, d.legs.length], [false, 1, 2], 'the second part is the first that cannot be paid for, and the third is not priced');
+  assert.equal(d.legs[1].short, true);
 });
 
 let passed = 0, ran = 0;

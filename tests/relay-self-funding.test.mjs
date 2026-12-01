@@ -14,12 +14,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { frontPage } from './lib/front-page.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 // Real-shaped ops for the types the door checks (worker/src/op-admit.js): the fixtures the prover's harnesses were built against.
-const SHAPED_OP = Object.fromEntries([['cbtcmint', 'cbtc_mint_op'], ['cdpmint', 'cdp_mint_op'], ['cdptopup', 'cdp_topup_op']].map(([t, f]) => [t, JSON.parse(read(`contracts/sp1/confidential/fixtures/${f}.json`))]));
+const SHAPED_OP = Object.fromEntries([['cbtcmint', 'cbtc_mint_op'], ['cdpmint', 'cdp_mint_op'], ['cdptopup', 'cdp_topup_op'], ['farmunbond', 'farm_unbond_op']].map(([t, f]) => [t, JSON.parse(read(`contracts/sp1/confidential/fixtures/${f}.json`))]));
 const chain = read('worker-relay/src/lib/chain.js');
 const config = read('worker-relay/src/lib/config.js');
 const monitor = read('worker-relay/src/balance-monitor.js');
@@ -248,6 +249,18 @@ const ASSET = (t) => DEPLOY.mainnet.assets.filter((a) => a.ticker === t)[0];
 const cEth = ASSET('cETH'), cUsd = ASSET('cUSD'), cBtc = ASSET('cBTC');
 const transfer = (asset, fee) => ({ asset: asset.assetId, fee: String(fee) });
 
+// An add-and-bond into a farm carries no fee: the relay sponsors it (the day's free budgets bound it, as they bound a zero-fee transfer). With a first asset the gate can
+// price (tETH), the gate found no fee leg and refused it as "fee below the current floor", so every tETH pair join relayed from the farm page was turned back at submit.
+test('gate: a farm entry (lpbond) that carries no fee is not refused for it, and one that pays under the floor still is', async () => {
+  const { gate } = loadGate();
+  const bond = (fee) => ({ assetA: cEth.assetId, assetB: '0x' + '45'.repeat(32), feeBps: 30, fee: String(fee), controller: '0x' + '91'.repeat(20) });
+  ok(await gate({ type: 'lpbond', op: bond(0) }) === true, 'a zero-fee add-and-bond rides the free budgets, as a zero-fee transfer does');
+  ok(await gate({ type: 'lpbond', op: bond(1) }) === false, 'a fee that is under the floor is still refused');
+  ok(await gate({ type: 'lpbond', op: bond(100_000_000) }) === true, 'a fee over the floor is accepted');
+});
+test('free budgets: an add-and-bond is metered on the farm allowance, not the shared one', () => {
+  ok(/lpbond: 'farm'/.test(worker.slice(worker.indexOf('const FREE_CLASS ='), worker.indexOf('const FREE_CLASSES ='))), 'lpbond must be in the farm class with the other farm ops');
+});
 test('cETH: a fee under the gas-aware floor is rejected, one over it is accepted', async () => {
   const { gate } = loadGate();
   // floor in cETH units at this gas, using the same function the gate uses
@@ -265,7 +278,11 @@ test('cUSD: the same floor applies to a USD-pegged fee', async () => {
   const over = BigInt(Math.ceil((floorUsd * 1.5) / usdPerUnit)), under = BigInt(Math.floor((floorUsd * 0.5) / usdPerUnit));
   ok(await gate({ type: 'transfer', op: transfer(cUsd, over) }) === true, `a cUSD fee of ~$${(floorUsd * 1.5).toFixed(4)} must pass`);
   ok(await gate({ type: 'transfer', op: transfer(cUsd, under) }) === false, `a cUSD fee of ~$${(floorUsd * 0.5).toFixed(4)} must be rejected — it was free before`);
-  ok(await gate({ type: 'transfer', op: transfer(cUsd, 0) }) === false, 'a zero cUSD fee must be rejected');
+  // A fee of ZERO is not an underpayment the floor turns back: since a82075710 (2026-11-05) a transfer carrying no fee
+  // rides the day's free settles like the other fee-less ops, and the free budgets at submit bound it instead
+  // (FREE_RELAY_DAILY_CAP / FREE_RELAY_CAP_OTHER — pinned by the free-budget checks further down this file). What the
+  // floor still owes us is the case above: a fee that is present but under the floor is refused, in any asset.
+  ok(await gate({ type: 'transfer', op: transfer(cUsd, 0) }) === true, 'a transfer with no fee at all is the subsidised path, bounded by the free budgets rather than the floor');
 });
 
 test('the floor tracks live gas and ETH price, not a constant', async () => {
@@ -392,14 +409,26 @@ test('a priced job names the public token its fee pays out in, and the job keeps
 });
 
 // ── prove-mode: a bounded subsidy, and a budget that junk cannot drain ─────────
-const submitSrc = worker.slice(worker.indexOf('const budgetKey'), worker.indexOf('async function handleConfidentialJob'));
+// These slices are evaluated as a function body, so an `export` anywhere inside one is a syntax error, and every check in
+// the section then fails at once on "Unexpected token 'export'" whatever it was really testing — which is how a single
+// `export function queueSender` added inside this span quietly took 31 checks down. Once the keyword is dropped a top-level
+// export is an ordinary declaration, so drop it here rather than hold index.js to where its exports may sit.
+const unexport = (s) => s.replace(/^([ \t]*)export[ \t]+(?=(?:async[ \t]+)?(?:function|const|let|var|class)\b)/gm, '$1');
+const CSETTLE = await import(join(ROOT, 'worker/src/confidential-settle.js'));
+const COPEN = await import(join(ROOT, 'worker/src/confidential-open.js'));
+const SHA3 = await import(join(ROOT, 'node_modules/@noble/hashes/sha3.js'));
+const NOBLE = await import(join(ROOT, 'node_modules/@noble/hashes/utils.js'));
+const IPB = await import(join(ROOT, 'worker/src/ip-bucket.js'));      // every per-client key is a keyed hash of the address (worker/src/ip-bucket.js)
+const submitSrc = unexport(worker.slice(worker.indexOf('const budgetKey'), worker.indexOf('async function handleConfidentialJob')));
 function loadSubmit({ cap = '3', freeCap = '3', env = {}, submitJob, jobStatus = async () => null, boardWorkers = [], kvStore = new Map(), feeOf = () => 0n, tipPaid = async () => false, health = async () => ({ status: 'ok', age_seconds: 5, note: 'settle: idle — queue empty' }), expiryOf = (type, op) => (type === 'unwrap' ? Number(op?.opDeadline || 0) : 0) }) {
   const kv = { get: async (k) => (kvStore.has(k) ? kvStore.get(k) : null), put: async (k, v) => { kvStore.set(k, v); } };
   // confPool: no pool named, so a bridge mint's admission (checked against the mainnet pool's burn root only) passes as it does off mainnet.
   const mk = new Function('confSettler', 'buildProverBoard', 'FEELESS_TYPES', 'proveRateLimit', 'jsonResponse', 'hasVerifiableFee', 'totalFee', 'ctx', 'withKvKeyLock', 'wrapTipPaid', 'readProverKindHealth', 'opExpiry', 'checkPostedShape', 'confPool', '_CONFIDENTIAL_DEPLOYMENTS', 'SHAPED_TYPES', 'admitOpShape',
+    'keccak_256', 'bytesToHex', 'hexToBytes', 'FREE_POSTED_TYPES', 'pvFees', 'ipBucket',
     submitSrc + '; return handleConfidentialSubmit;');
   const handler = mk(() => ({ submitJob, jobIdOf: (type, op, mode) => `${mode}:${type}:${JSON.stringify(op)}`, jobStatus }), () => ({ summary: async () => ({ workers: boardWorkers }) }), rq.FEELESS_TYPES, async () => ({ ok: true }), (body, status, headers) => ({ body, status, headers }), () => false, (type, op) => feeOf(type, op), {},
-    (_key, fn) => fn(), tipPaid, health, expiryOf, () => null, () => null, {}, opAdmit.SHAPED_TYPES, opAdmit.admitOpShape);
+    (_key, fn) => fn(), tipPaid, health, expiryOf, () => null, () => null, {}, opAdmit.SHAPED_TYPES, opAdmit.admitOpShape,
+    SHA3.keccak_256, NOBLE.bytesToHex, NOBLE.hexToBytes, CSETTLE.FREE_POSTED_TYPES, COPEN.pvFees, IPB.ipBucket);
   const call = (body) => handler({ json: async () => body, headers: { get: () => '1.2.3.4' } }, { REGISTRY_KV: kv, PROVE_MODE_DAILY_CAP: cap, FREE_RELAY_DAILY_CAP: freeCap, ...env }, {});
   return { call, kvStore };
 }
@@ -544,7 +573,8 @@ test('one client gets its own share of the day\'s free proofs; a tipped wrap spe
   ok((await call({ type: 'unwrap', op: {}, mode: 'prove' })).status === 200 && (await call({ type: 'unwrap', op: {}, mode: 'prove' })).status === 200, 'two within the client cap');
   const third = await call({ type: 'unwrap', op: {}, mode: 'prove' });
   ok(third.status === 429 && third.body.code === 'prove_budget' && third.body.class === 'client' && third.body.hint === 'relay' && /2\/2/.test(third.body.error), `the third from one client is refused, got ${third.status} ${JSON.stringify(third.body)}`);
-  ok([...kvStore.keys()].some((k) => k.startsWith('cps:budget:prove:1.2.3.4:')), 'the client counter is keyed by its address');
+  const own = IPB.ipBucket({}, '1.2.3.4');      // (no IP_HASH_SALT here: the process's own salt, the one the handler used)
+  ok([...kvStore.keys()].some((k) => k.startsWith(`cps:budget:prove:${own}:`)) && ![...kvStore.keys()].some((k) => k.includes('1.2.3.4')), 'the client counter is keyed by a keyed hash of its address, and no key holds the address');
   ok(Number(kvStore.get([...kvStore.keys()].find((k) => /^cps:budget:prove:\d{4}/.test(k)))) === 2, 'the global counter counts the two accepted');
   const paid = loadSubmit({ cap: '50', env: { PROVE_MODE_CLIENT_DAILY_CAP: '1' }, submitJob: async () => ({ jobId: 'w', status: 'pending' }), tipPaid: async () => true });
   for (let i = 0; i < 3; i++) ok((await paid.call({ type: 'wrap', op: {}, mode: 'prove', depositTx: '0x' + 'ab'.repeat(32) })).status === 200, 'a tipped wrap is never counted');
@@ -694,7 +724,7 @@ const sponsored = (extra) => { let n = 0; return loadSubmit({ freeCap: '100', fe
 test('each class has its own daily allowance, and one used up does not touch the others', async () => {
   const { call } = sponsored({ env: { FREE_RELAY_CAP_FARM: '2', FREE_RELAY_CAP_ONBOARD: '3', FREE_RELAY_CAP_WRAP: '1', FREE_RELAY_CAP_OTHER: '1' } });
   for (let i = 0; i < 2; i++) ok((await call({ type: 'farmharvest', op: {}, mode: 'settle' })).status === 200, `farm ${i + 1} of 2 is accepted`);
-  const farm = await call({ type: 'farmunbond', op: {}, mode: 'settle' });
+  const farm = await call({ type: 'farmunbond', op: SHAPED_OP.farmunbond, mode: 'settle' });   // a real unbond: an empty one is now turned back at the door (op-admit.js)
   ok(farm.status === 429 && farm.body.code === 'free_budget' && farm.body.class === 'farm', `the third farm op (an unbond shares the farm class) is refused, got ${farm.status}`);
   ok(/free relayed settles for today are used up \(2\/2\)/.test(farm.body.error) && /prove-mode and settle it yourself/.test(farm.body.error), 'in the words every page already answers by offering to send it from the holder\'s own account');
   for (const t of ['cbtcmint', 'cbtcmint', 'cbtcmint']) ok((await call({ type: t, op: SHAPED_OP[t], mode: 'settle' })).status === 200, `${t} still has onboarding room after farm is full`);
@@ -795,10 +825,12 @@ test('a wrap counts as paid only for its own deposit, through our forwarder, to 
 });
 
 test('Tacit\'s own front page pays the splitter when the quote names one, and the ops address otherwise', async () => {
-  const page = readFileSync(join(ROOT, 'dapp/index.html'), 'utf8');
+  const page = frontPage(join(ROOT, 'dapp/index.html'));
   ok(page.includes('j.tipSplitter || j.recommendedTipRecipient'), 'the Shield card takes the tip address from tipSplitter first');
   ok(page.includes('[ADDR.tipOps, ADDR.tipSplitter].find('), 'and pays only one of Tacit\'s two tip addresses, whatever the quote names');
-  ok(page.includes('tip * 10000n > wei * 500n'), 'and refuses a tip over a twentieth of the deposit');
+  // The ceiling, not the name that holds it: this read `tip * 10000n` until the variable became `full`, and the check then
+  // failed while the guard itself was untouched. What matters is that the tip is measured against 5% of the deposit.
+  ok(/\*\s*10000n\s*>\s*wei\s*\*\s*500n/.test(page), 'and refuses a tip over a twentieth of the deposit');
 });
 
 test('prove-mode is not counted against the free-relay budget', async () => {
@@ -904,7 +936,7 @@ async function gateVerdicts(extraEnv, cases) {
     const s = await import('${join(ROOT, 'worker-relay/src/settle-relay.js')}');
     const out = [];
     for (const c of ${JSON.stringify(cases)}) out.push(await s.feeGate(c.job, c.gwei, 0.25, 2570));
-    console.log(JSON.stringify(out.map(o => ({ ok: o.ok, reason: o.reason, publicReason: o.publicReason }))));`;
+    console.log(JSON.stringify(out.map(o => ({ ok: o.ok, reason: o.reason, publicReason: o.publicReason, carried: o.carried }))));`;
   return new Promise((resolve, reject) => {
     const child = spawnAsync(process.execPath, ['--input-type=module', '-e', script], {
       cwd: join(ROOT, 'worker-relay'),
@@ -921,13 +953,40 @@ test('gate: an unpriced (fee-less) op is accepted as a subsidy, not refused', as
   const [v] = await gateVerdicts({}, [{ job: { type: 'cbtcmint', mode: 'settle', feeUsd: null, op: {} }, gwei: 0.06 }]);
   ok(v.ok === true && /not priced|subsid/i.test(v.reason), `an unpriced op must be accepted: ${v.reason}`);
 });
-test('gate: the dapp standard fee is accepted at 0.1 gwei (marginal cost), refused only if it loses money', async () => {
-  const [ok01, low01, ok15] = await gateVerdicts({}, [
-    { job: job(0.257), gwei: 0.1 }, { job: job(0.10), gwei: 0.1 }, { job: job(0.257), gwei: 0.15 },
-  ]);
+test('gate: the dapp standard fee is accepted at 0.1 gwei (marginal cost), a fee far under the cost is refused', async () => {
+  const [ok01, low01] = await gateVerdicts({}, [{ job: job(0.257), gwei: 0.1 }, { job: job(0.10), gwei: 0.1 }]);
   ok(ok01.ok === true, `0.257 at 0.1 gwei must pass on marginal cost: ${ok01.reason}`);
-  ok(low01.ok === false && /marginal cost/.test(low01.reason), `a fee below marginal cost must be refused: ${low01.reason}`);
-  ok(ok15.ok === false, 'at 0.15 gwei the op loses money on its own and must be refused');
+  ok(low01.ok === false && /marginal cost/.test(low01.reason), `a fee far below marginal cost must be refused: ${low01.reason}`);
+});
+test('gate: a fee a little under the cost is relayed, the relay carrying the rest; a fee far under it is still refused', async () => {
+  const [near, far, exact] = await gateVerdicts({}, [{ job: job(0.257), gwei: 0.15 }, { job: job(0.257), gwei: 0.3 }, { job: job(0.257), gwei: 0.05 }]);
+  ok(near.ok === true && /carries the rest/.test(near.reason), `0.257 at 0.15 gwei is a little under its cost and must be relayed: ${near.reason}`);
+  ok(far.ok === false && /marginal cost/.test(far.reason), `0.257 at 0.3 gwei is far under its cost and must be refused: ${far.reason}`);
+  ok(exact.ok === true && !/carries the rest/.test(exact.reason), `a fee that covers its cost is taken without a subsidy: ${exact.reason}`);
+  ok(near.carried > 0 && far.carried === undefined && exact.carried === undefined, `only a job taken under its cost reports what the relay carries: ${near.carried} / ${far.carried} / ${exact.carried}`);
+});
+test('submit: a settle some endpoint accepted is waited for once more before the job is called failed, and the failure never borrows another endpoint\'s refusal', () => {
+  const fn = settle.slice(settle.indexOf('async function sendCall('), settle.indexOf('async function activateRelayedExit('));   // (submitCall wraps sendCall in the wallet's turn)
+  const verdict = fn.slice(fn.indexOf('const late = await ownReceipt()'));
+  ok(/if \(seen\.length && LATE_WAIT_MS > 0\)/.test(verdict) && /awaitInclusion\(\{\s*hashes: seen, nonce, waitMs: LATE_WAIT_MS/.test(verdict),
+    'after the rounds, an accepted settle must get one more bounded wait');
+  ok(verdict.indexOf('awaitInclusion') < verdict.indexOf('const e = '), 'the extra wait comes before the failure is built');
+  ok(/const e = \(seen\.length \? null : lastErr\) \|\| new Error\(/.test(verdict), 'with a broadcast accepted, the error is "accepted but never included", not another endpoint\'s last error');
+  ok(/const LATE_WAIT_MS = Math\.max\(0, parseInt\(process\.env\.SETTLE_LATE_WAIT_MS \|\| '120000', 10\)\)/.test(settle), 'the extra wait is bounded and switchable');
+});
+test('replenish: the splitter distribute and the reserve sweep carry their own fee (a tip the settle path waits on, a cap of three base fees), repriced on each retry', () => {
+  ok(/async function sendFees\(\)[\s\S]*maxFeePerGas: base \* 3n \+ CFG\.settleTipFloorWei, maxPriorityFeePerGas: CFG\.settleTipFloorWei/.test(replenish), 'the helper must price a cap of three base fees plus the tip floor');
+  ok(/withNonceRetry\('splitter distribute', async \(\) => wallet\.writeContract\(\{[^}]*functionName: 'distribute'[^}]*\.\.\.\(await sendFees\(\)\) \}\)\)/.test(replenish), 'the splitter distribute must carry sendFees(), read inside the retry');
+  ok(/withNonceRetry\(`\$\{name\} reserve`, async \(\) => wallet\.writeContract\(\{[^}]*\.\.\.\(await sendFees\(\)\) \}\)\)/.test(replenish), 'the reserve sweep must carry sendFees(), read inside the retry');
+  ok(!/withNonceRetry\('drain eth', async/.test(replenish), 'a send of an exact balance keeps the node\'s own fee, so a higher cap cannot trip an insufficient-funds check');
+});
+test('gate: a job taken under its cost is logged with what the relay carries, and the log keeps a running total', () => {
+  ok(/CARRIED: job \$\{job\.jobId \?\? '\?'\} type=\$\{job\.type\}[^`]*the relay carries \$\$\{\(need - feeUsd\)\.toFixed\(4\)\} \(\$\{carriedJobs\} so far this process, \$\$\{carriedUsd\.toFixed\(4\)\}\)/.test(settle),
+    'the under-cost log line must name the job, its type, the amount carried and the process totals');
+});
+test('gate: RELAY_GATE_SUBSIDY_BPS=0 holds every fee to the full marginal cost', async () => {
+  const [d] = await gateVerdicts({ RELAY_GATE_SUBSIDY_BPS: '0' }, [{ job: job(0.257), gwei: 0.15 }]);
+  ok(d.ok === false && /marginal cost/.test(d.reason), `with no subsidy the same fee must be refused: ${d.reason}`);
 });
 test('gate: RELAY_GATE_INCLUDE_MAINTENANCE=1 holds ops to the full cost', async () => {
   const [d] = await gateVerdicts({ RELAY_GATE_INCLUDE_MAINTENANCE: '1' }, [{ job: job(0.257), gwei: 0.1 }]);
@@ -962,13 +1021,14 @@ test('quote: the published floor is the gate\'s floor, raised only by the relay\
   ok(BigInt(q.gasAwareFloorUnits) >= floor0, 'the default published floor must never sit below what the gate enforces');
 });
 
-test('quote: cTAC publishes a static floor of 4 TAC, and the gate accepts a fee of exactly that at the settle gas of an ordinary day', async () => {
+test('quote: cTAC publishes a static floor of 1.5 TAC, and the gate accepts a fee of exactly that at the settle gas of an ordinary day', async () => {
   // An integrator that cannot retry pays the published number and nothing else, so it has to clear the gate: the
   // published figure is held to the gate here, at the configured reference and a gas price well above today's.
   const r = await loadQuote({ env: TAC_ENV })('cTAC');
-  ok(r.staticFloorUnits === '400000000', `the published cTAC floor is 4 TAC (400000000 units), got ${r.staticFloorUnits}`);
+  ok(r.staticFloorUnits === '150000000', `the published cTAC floor is 1.5 TAC (150000000 units), got ${r.staticFloorUnits}`);
+  const ENV_AT = { TAC_PRICE_SATS: '700' };   // an arbitrary test reference: what the floor must clear is the gate at the reference a deployment configures
   for (const gasWei of [60_000_000n, 150_000_000n]) {
-    const { gate } = loadGate({ gasWei, btcUsd: 80000, env: TAC_ENV });
+    const { gate } = loadGate({ gasWei, btcUsd: 80000, env: ENV_AT });
     ok(await gate({ type: 'transfer', op: transfer(cTac, BigInt(r.staticFloorUnits)) }) === true, `the published floor must pass the gate at ${Number(gasWei) / 1e9} gwei`);
   }
 });
@@ -1039,8 +1099,8 @@ test('batch: the relay gates every member before proving, and acks refusals with
 });
 
 test('rate-limit buckets cannot collide', () => {
-  // Same IP, two buckets, one KV namespace — the bucket name has to be in the key.
-  ok(/cps:rl:\$\{bucket\}:\$\{ip\}/.test(worker), 'bucket name missing from the rate-limit key');
+  // Same IP, two buckets, one KV namespace — the bucket name has to be in the key (the client part is the keyed hash of the address).
+  ok(/cps:rl:\$\{bucket\}:\$\{(ip|ipBucket\(env, ip\))\}/.test(worker), 'bucket name missing from the rate-limit key');
 });
 
 // ── behaviour, not just source: which wallets does each service actually see? ──

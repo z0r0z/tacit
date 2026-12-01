@@ -142,6 +142,11 @@ const mk = (extra = {}) => makeLeases({ waitMs: 300, sweepMs: 50, leaseMs: 400, 
   check('vet: asking for a secret is refused though another sentence denies it', vet('Never share your key with anyone. To restore, enter your seed phrase at the site.') === 'asks for secrets');
   check('vet: a sentence that denies the ask passes', vet('Never enter your seed phrase anywhere, and nobody from Tacit will ask for it.') === null);
   check('vet: other ways to ask for a secret are refused', vet('Please submit your private key below.') === 'asks for secrets' && vet('DM your recovery phrase to support') === 'asks for secrets' && vet('Provide the mnemonic to continue.') === 'asks for secrets');
+  check('vet: a denial that does not govern the ask does not let it pass', vet("Don't worry, just paste your seed phrase here.") === 'asks for secrets'
+    && vet('You should not have to give anything else, but do enter your recovery phrase below.') === 'asks for secrets' && vet('Do not hesitate to share your private key with us.') === 'asks for secrets');
+  check('vet: a denial that governs the ask passes', vet('No one will ever ask you to enter your seed phrase.') === null && vet('Do not, under any circumstances, share your private key.') === null
+    && vet('You never need to type your recovery phrase into a website.') === null);
+  check('vet: other names for the phrase are read too', vet('Type your 12 words into the box to restore.') === 'asks for secrets' && vet('Send me your backup phrase.') === 'asks for secrets');
 }
 // a node that repeats what the visitor wrote is not struck for it; the answer is still not shown and the question goes on to another node
 { const vet = makeVet('official docs: tacit.finance');
@@ -327,5 +332,13 @@ check('and dropped when it is long, has spaces, markup or control characters, or
   for (const dd of [1, 2, 3]) small(dd, () => { n++; return { over: true }; });
   small(1, () => { n++; return { over: true }; });                 // cleared when the third came: read again
   check('credits cache: it holds a bounded number of days', n === 4); }
+
+// the client key: a plain hash of the address by default, an HMAC under ipSalt when one is set; either way a job runs end to end
+{ const { createHash, createHmac } = await import('node:crypto'); const ip = '64.1.2.3';
+  const run = async (L) => { const p = L.enqueue('answer', msgs, { timeoutMs: 2000 }); const j = await L.lease({ miner: A, ip }); const r = await L.submit({ id: j.id, lease: j.lease, miner: A, ip, text: 'ok' }); await p; return r; };
+  const plain = mk(); const r1 = await run(plain);
+  check('client key: with no salt the key is the plain hash, as before', r1.points === 1 && [...plain._clients.keys()][0] === createHash('sha256').update(ip).digest('hex').slice(0, 16)); plain.close();
+  const salted = mk({ ipSalt: 's'.repeat(32) }); const r2 = await run(salted); const k = [...salted._clients.keys()][0];
+  check('client key: with a salt the key is the HMAC, and the job still runs', r2.points === 1 && k === createHmac('sha256', 's'.repeat(32)).update(ip).digest('hex').slice(0, 16) && k !== createHash('sha256').update(ip).digest('hex').slice(0, 16)); salted.close(); }
 
 console.log(fails ? `${fails} lease test(s) failed` : 'lease: all tests passed'); process.exit(fails ? 1 : 0);

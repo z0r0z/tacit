@@ -240,6 +240,20 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     );
     CREATE INDEX IF NOT EXISTS idx_pp_recipients_address ON pp_recipients(address);
 
+    -- ETH the EVM pool paid out, by who it paid: a pool withdrawal names its recipient in its own event. One row per
+    -- withdrawal (tx and log), kept so that an address's deposits can be counted net of what it was paid back that day.
+    CREATE TABLE IF NOT EXISTS evm_pool_payouts (
+      tx_hash    TEXT NOT NULL,
+      log_index  INTEGER NOT NULL,
+      chain_id   INTEGER NOT NULL,
+      recipient  TEXT NOT NULL,
+      block_time INTEGER NOT NULL,
+      wei        TEXT NOT NULL,
+      late       INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (tx_hash, log_index)
+    );
+    CREATE INDEX IF NOT EXISTS idx_evm_pool_payouts_time ON evm_pool_payouts(block_time);
+
     -- Separate cursor from the wrap-event scan above: a different contract, a different starting block
     -- (Privacy Pools' Entrypoint deploy block, not pointsStartBlock), scanned on its own schedule.
     CREATE TABLE IF NOT EXISTS pp_cursor (
@@ -318,14 +332,16 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     // 1 when the row was recorded after its UTC day had already settled (a scanner that was behind past the settle
     // gate's maximum wait). Such a row earned nothing at settlement; lib/points-late-credit.js makes it whole.
     'late INTEGER NOT NULL DEFAULT 0',
+    // The share of the swap's ETH that counted by the fee its pool charged, already folded into `points` (1 when none applied).
+    'fee_weight REAL NOT NULL DEFAULT 1',
   ]) {
     try { db.exec(`ALTER TABLE deposits ADD COLUMN ${col}`); } catch {}
   }
 
   const insertDeposit = db.prepare(`
     INSERT OR IGNORE INTO deposits
-      (tx_hash, block_number, block_time, depositor, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, late)
-    VALUES (@txHash, @blockNumber, @blockTime, @depositor, @amountWei, @priorDepositCount, @points, @tipWei, @tipRecipient, @ppBoosted, @activity, @tacBoost, @zShareBoost, @chainId, @late)
+      (tx_hash, block_number, block_time, depositor, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, late, fee_weight)
+    VALUES (@txHash, @blockNumber, @blockTime, @depositor, @amountWei, @priorDepositCount, @points, @tipWei, @tipRecipient, @ppBoosted, @activity, @tacBoost, @zShareBoost, @chainId, @late, @feeWeight)
   `);
   // `amountWei` here is the address's NEW cumulative total, summed as a BigInt by the caller: SQLite's INTEGER
   // is 64-bit (about 9.2 ETH in wei), which one busy address's running total can pass.
@@ -352,7 +368,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   const totalForStmt = db.prepare(`SELECT address, points, deposit_count, amount_wei FROM totals WHERE address = ?`);
   const countByActivityStmt = db.prepare(`SELECT COUNT(*) AS n FROM deposits WHERE activity = ?`);
   const depositsForStmt = db.prepare(`
-    SELECT tx_hash, block_number, block_time, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id
+    SELECT tx_hash, block_number, block_time, amount_wei, prior_deposit_count, points, tip_wei, tip_recipient, pp_boosted, activity, tac_boost, z_share_boost, chain_id, fee_weight
     FROM deposits WHERE depositor = ? ORDER BY block_time DESC, block_number DESC LIMIT ?
   `);
   const dayPointsStmt = db.prepare(`
@@ -433,6 +449,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   const insertPublishedClaimStmt = db.prepare(`
     INSERT INTO published_claims (address, cumulative_amount, proof_json) VALUES (@address, @cumulativeAmount, @proofJson)
   `);
+  const allPublishedStmt = db.prepare(`SELECT address, cumulative_amount AS cumulativeAmount FROM published_claims`);
   const claimForStmt = db.prepare(`SELECT cumulative_amount AS cumulativeAmount, proof_json AS proofJson FROM published_claims WHERE address = ?`);
 
   const insertPpRecipientStmt = db.prepare(`
@@ -488,7 +505,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     // A row for a day that has already settled is marked late: the settlement never saw it.
     const settled = loadSettleStateStmt.get()?.last_settled_day;
     const late = settled != null && Math.floor(Number(dep.blockTime) / 86400) <= settled ? 1 : 0;
-    const wrote = insertDeposit.run({ tipWei: null, tipRecipient: null, ppBoosted: 0, activity: 'wrap', tacBoost: 1, zShareBoost: 1, chainId: 1, ...dep, late });
+    const wrote = insertDeposit.run({ tipWei: null, tipRecipient: null, ppBoosted: 0, activity: 'wrap', tacBoost: 1, zShareBoost: 1, chainId: 1, feeWeight: 1, ...dep, late });
     if (wrote.changes === 0) return false; // already recorded (safe to re-scan a chunk after a crash)
     const prior = BigInt(totalAmountStmt.get(dep.depositor)?.amount_wei ?? '0');
     bumpTotals.run({ address: dep.depositor, points: dep.points, amountWei: (prior + BigInt(dep.amountWei)).toString() });
@@ -591,6 +608,29 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   });
   const depositorOfStmt = db.prepare(`SELECT depositor FROM deposits WHERE tx_hash = ?`);
   const depositorOfTx = (txHash) => depositorOfStmt.get(txHash)?.depositor ?? null;
+  // Takes back rows that were credited in error (an exploit found after the fact): each row goes and its address's totals
+  // come down by it. Only rows of a day that has not settled: a settled day's rewards are already in the ledger and a root's
+  // amounts never go down, so those are reported and left as they are. Returns what was taken back and what was left.
+  const getDepositStmt = db.prepare(`SELECT tx_hash AS txHash, depositor, amount_wei AS amountWei, points, block_time AS blockTime FROM deposits WHERE tx_hash = ?`);
+  const deleteDepositStmt = db.prepare(`DELETE FROM deposits WHERE tx_hash = ?`);
+  const lowerTotalsStmt = db.prepare(`UPDATE totals SET points = MAX(points - @points, 0), deposit_count = deposit_count - 1, amount_wei = @amountWei WHERE address = @address`);
+  const dropEmptyTotalsStmt = db.prepare(`DELETE FROM totals WHERE address = ? AND deposit_count <= 0`);
+  const voidDeposits = db.transaction((txHashes) => {
+    const settled = loadSettleStateStmt.get()?.last_settled_day;
+    const voided = [], settledDay = [];
+    for (const hash of txHashes) {
+      const row = getDepositStmt.get(String(hash).toLowerCase());
+      if (!row) continue;
+      if (settled != null && Math.floor(row.blockTime / 86400) <= settled) { settledDay.push(row); continue; }
+      const prior = BigInt(totalAmountStmt.get(row.depositor)?.amount_wei ?? '0');
+      const left = prior > BigInt(row.amountWei) ? prior - BigInt(row.amountWei) : 0n;
+      deleteDepositStmt.run(row.txHash);
+      lowerTotalsStmt.run({ address: row.depositor, points: row.points, amountWei: left.toString() });
+      dropEmptyTotalsStmt.run(row.depositor);
+      voided.push(row);
+    }
+    return { voided, settledDay };
+  });
   const insertHoldingEventStmt = db.prepare(`INSERT OR IGNORE INTO holding_events (chain_id, block, log_index, first_index, out_leaf0, out_leaf1, nf0, nf1, new_root) VALUES (@chainId, @block, @logIndex, @firstIndex, @outLeaf0, @outLeaf1, @nf0, @nf1, @newRoot)`);
   const saveHoldingEvents = db.transaction((chainId, events) => {
     let n = 0;
@@ -641,6 +681,22 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   function dayAmountsByAddress(activity, dayStartSec, dayEndSec, { onTime = false } = {}) {
     const out = new Map();
     for (const r of (onTime ? onTimeDayAmountsStmt : dayAmountsStmt).all(activity, dayStartSec, dayEndSec)) out.set(r.address, (out.get(r.address) ?? 0n) + BigInt(r.wei || 0));
+    return out;
+  }
+  // A pool withdrawal, by who it paid. Idempotent per withdrawal (tx and log), and marked late the way a deposit row is when its
+  // day had already settled, so a settled day's split can be reproduced from the on-time rows alone.
+  const insertPayoutStmt = db.prepare(`INSERT OR IGNORE INTO evm_pool_payouts (tx_hash, log_index, chain_id, recipient, block_time, wei, late) VALUES (@txHash, @logIndex, @chainId, @recipient, @blockTime, @wei, @late)`);
+  function recordPoolPayout(p) {
+    const settled = loadSettleStateStmt.get()?.last_settled_day;
+    const late = settled != null && Math.floor(Number(p.blockTime) / 86400) <= settled ? 1 : 0;
+    return insertPayoutStmt.run({ ...p, recipient: String(p.recipient).toLowerCase(), wei: String(p.wei), late }).changes > 0;
+  }
+  const dayPayoutsStmt = db.prepare(`SELECT recipient AS address, wei FROM evm_pool_payouts WHERE block_time >= ? AND block_time < ?`);
+  const onTimeDayPayoutsStmt = db.prepare(`SELECT recipient AS address, wei FROM evm_pool_payouts WHERE block_time >= ? AND block_time < ? AND late = 0`);
+  // The ETH (wei) the pool paid each address over a day, summed as BigInts.
+  function dayPayoutsByAddress(dayStartSec, dayEndSec, { onTime = false } = {}) {
+    const out = new Map();
+    for (const r of (onTime ? onTimeDayPayoutsStmt : dayPayoutsStmt).all(dayStartSec, dayEndSec)) out.set(r.address, (out.get(r.address) ?? 0n) + BigInt(r.wei || 0));
     return out;
   }
   function weekActivityPoints(fromSec, toSec, { onTime = false } = {}) {
@@ -759,6 +815,11 @@ export function openStore(dbPath, { excluded = [] } = {}) {
     }
   });
 
+  // [[address, cumulativeAmount]] of the tree whose root is on the distributor.
+  function publishedAmounts() {
+    return allPublishedStmt.all().map((r) => [r.address, r.cumulativeAmount]);
+  }
+
   function claimFor(address) {
     const row = claimForStmt.get(address.toLowerCase());
     if (!row) return null;
@@ -839,10 +900,10 @@ export function openStore(dbPath, { excluded = [] } = {}) {
   }
 
   return {
-    db, recordDeposit, loadCursor, saveCursor, leaderboard, totalFor, depositsFor, countByActivity,
-    dayPointsByAddress, dayActivityPoints, dayAmountsByAddress, weekActivityPoints, lateDays, creditedWithPrefix, saveTaskQuote, taskQuotes, latestTaskQuote, saveTaskClaim, taskClaim, taskClaims, pendingTaskClaims, creditTaskClaim, commitDay, saveHoldingEvents, holdingEvents, holdingEventsIter, loadHoldingCursor, saveHoldingCursor, saveHoldingSnapshot, holdingSnapshots, recordHoldingClaim, holdingClaimFor, loadHoldingVerified, saveHoldingVerified, rewindHolding, depositorOfTx, getMeta, setMeta, saveBondRef, bondPairsBefore, bondsToCheck, saveBondCheck, applyDayRewards, applyAdjustment, listAdjustments: () => listAdjustmentsStmt.all(), allRewards, rewardFor,
+    db, recordDeposit, voidDeposits, loadCursor, saveCursor, leaderboard, totalFor, depositsFor, countByActivity,
+    dayPointsByAddress, dayActivityPoints, dayAmountsByAddress, recordPoolPayout, dayPayoutsByAddress, weekActivityPoints, lateDays, creditedWithPrefix, saveTaskQuote, taskQuotes, latestTaskQuote, saveTaskClaim, taskClaim, taskClaims, pendingTaskClaims, creditTaskClaim, commitDay, saveHoldingEvents, holdingEvents, holdingEventsIter, loadHoldingCursor, saveHoldingCursor, saveHoldingSnapshot, holdingSnapshots, recordHoldingClaim, holdingClaimFor, loadHoldingVerified, saveHoldingVerified, rewindHolding, depositorOfTx, getMeta, setMeta, saveBondRef, bondPairsBefore, bondsToCheck, saveBondCheck, applyDayRewards, applyAdjustment, listAdjustments: () => listAdjustmentsStmt.all(), allRewards, rewardFor,
     savePoolSnapshot, poolSnapshots: (fromDay) => poolSnapshotsStmt.all(fromDay), poolDepositWeiByDay, recent,
-    loadSettleState, saveSettleState, savePublishedClaims, claimFor,
+    loadSettleState, saveSettleState, savePublishedClaims, publishedAmounts, claimFor,
     recordPpWithdrawal, hasEarlierPpWithdrawal, loadPpCursor, savePpCursor,
     loadCeCursor, saveCeCursor, loadZrouterCursor, saveZrouterCursor,
     loadPmCursor, savePmCursor, recordPmMarket, getPmMarket, markPmCreatorAwarded,

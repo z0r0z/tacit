@@ -163,6 +163,12 @@ export async function createPgDriver(databaseUrl, { max = 10 } = {}) {
       };
     },
 
+    // the size of the database on disk as Postgres counts it, in bytes (what server/disk-guard.mjs watches)
+    async databaseSize() {
+      const { rows } = await pool.query('SELECT pg_database_size(current_database())::bigint AS n');
+      return Number(rows[0].n);
+    },
+
     async sweepExpired() {
       const { rowCount } = await pool.query(
         'DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at <= now()',

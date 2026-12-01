@@ -48,7 +48,11 @@ const srv = createServer((req, res) => {
   if (!f.startsWith(DAPP) || !existsSync(f) || statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': types[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(readFileSync(f));
-}).listen(0);
+});
+await new Promise((resolve, reject) => {
+  srv.once('error', reject);
+  srv.listen(0, '127.0.0.1', resolve);
+});
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 
 // Installed into the page: a fake ctx whose book and executors each test scripts.
@@ -112,6 +116,7 @@ const SETUP = () => {
     bridged: W.bridgedNotes ? { list: async () => ({ notes: W.bridgedNotes, unread: 0 }), move: async (n, cb) => { rec('move', n.txid); cb?.('commit-start'); cb?.('reveal-start'); if (W.moveFail) throw new Error(W.moveFail); return { reveal_txid: 'cd'.repeat(32) }; } } : undefined,
     prepare: (raws) => rec('prepare', raws.map((r) => r.sale_id || r.intent_id)),
     onLotCheck: (fn) => { W.lotCheck = fn; return () => { if (W.lotCheck === fn) W.lotCheck = null; }; },
+    afterBuyNote: (o) => (W.buyNote ? `<p class="bm-q">Shield it: ${o.got} for ${o.spent} sats</p>` : ''),   // (the page that hosts the sheet may say what to do with what was bought)
     after: {
       bought: async (o) => rec('bought', { amount: String(o.amount), ids: o.ids }),
       sold: async (o) => rec('sold', { amount: String(o.amount), ids: o.ids }),
@@ -127,7 +132,10 @@ const SETUP = () => {
 };
 
 let passed = 0;
-const b = await chromium.launch();
+const systemChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  || (existsSync(systemChrome) ? systemChrome : undefined);
+const b = await chromium.launch(executablePath ? { executablePath } : {});
 async function fresh() {
   const page = await b.newPage({ viewport: { width: 1100, height: 900 } });
   const errs = [];
@@ -158,7 +166,7 @@ const test = async (name, fn) => {
 };
 
 await test('market buy: two listings in one batch, then the seller-confirmed offer; review numbers = what runs', async (page) => {
-  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 50, 10100), W.intent('i1', 10, 2050)]; });
+  await page.evaluate(() => { const W = window.__w; W.buyNote = true; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 50, 10100), W.intent('i1', 10, 2050)]; });
   await mount(page); await settle(page, 300);
   await page.fill('[data-k=amount]', '40000'); await settle(page);
   const q = await page.textContent('[data-k=quote]');
@@ -171,6 +179,7 @@ await test('market buy: two listings in one batch, then the seller-confirmed off
   const done = await waitModal(page, /Bought/);
   await shot(page, 'done-buy');
   assert.match(done, /Bought 160 TAC/);
+  assert.match(done, /Shield it: 16000000000 for 32150 sats/, 'a page that hosts the sheet can say what to do with what was bought, under the receipt');
   const batch = await calls(page, 'takePreauthBatch');
   assert.deepEqual(batch[0].args, ['p1', 'p2']);
   const takes = await calls(page, 'takeAsk');
@@ -180,7 +189,7 @@ await test('market buy: two listings in one batch, then the seller-confirmed off
 });
 
 await test('a taken listing re-routes to the next one inside the confirmed price and budget', async (page) => {
-  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'preauth sale not found — refresh listings' : null); });
+  await page.evaluate(() => { const W = window.__w; W.buyNote = false; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'preauth sale not found — refresh listings' : null); });
   await mount(page); await settle(page, 300);
   await page.fill('[data-k=amount]', '20500'); await settle(page);
   await clickGo(page);
@@ -189,13 +198,14 @@ await test('a taken listing re-routes to the next one inside the confirmed price
   await modalPrimary(page);
   const done = await waitModal(page, /Bought|Nothing/);
   assert.match(done, /Bought 100 TAC/);
+  assert.doesNotMatch(done, /Shield it/, 'a host that says nothing adds nothing');
   assert.match(done, /re-routed/);
   const takes = (await calls(page, 'takeAsk')).map((c) => c.args.id);
   assert.deepEqual(takes, ['p1', 'p2']);
 });
 
 await test('an offer found spent stays out of later quotes while the feed still lists it', async (page) => {
-  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'asset outpoint already spent' : null); });
+  await page.evaluate(() => { const W = window.__w; W.buyNote = false; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'asset outpoint already spent' : null); });
   await mount(page); await settle(page, 300);
   await page.fill('[data-k=amount]', '20500'); await settle(page);
   await clickGo(page); await modalPrimary(page);
@@ -276,13 +286,13 @@ await test('limit sell lists in walk-away pieces', async (page) => {
   await page.click('[data-act=side][data-v=sell]');
   await page.click('[data-act=type][data-v=limit]'); await settle(page);
   await page.fill('[data-k=limit-price]', '250');
-  await page.fill('[data-k=amount]', '70'); await settle(page);
+  await page.fill('[data-k=amount]', '750'); await settle(page);
   await clickGo(page); await modalPrimary(page);
   await waitModal(page, /Listed/);
   const l = (await calls(page, 'listForSale'))[0].args;
-  assert.equal(l.k, 7);
-  assert.equal(l.amountBase, '7000000000');
-  assert.equal(l.perLotSats, 2500);
+  assert.equal(l.k, 3);
+  assert.equal(l.amountBase, '75000000000');
+  assert.equal(l.perLotSats, 62500);
 });
 
 await test('the lots of a plan are checked ahead while its review is open, and the buy says how far the check has got', async (page) => {

@@ -155,6 +155,16 @@ the wallets' business. The wallets' memo (`tacit-chain-memo.js`) is hybrid: an M
 later breaks elliptic curves cannot read a recorded memo, compute a note's keys or nullifiers, or link a note to its owner without also
 breaking ML-KEM. A wallet recovers its notes from its seed and the published memos alone.
 
+That holds for as long as the seed itself does not follow from a published key. The app's wallets make it in one of two ways
+(`tacit-chain-lane.js`): from the Tacit key (`chainSeed`), whose public key is in every Tacit address, or from a **PQ ID** (`rootSeed`): a
+passkey's output for its own salt (`prf-wallet.js`, `prfChainRoot`), which no published key leads to. Only a PQ ID keeps memos closed to
+whoever later solves the Tacit key. A PQ ID changes the wallet's chain address but not its Tacit address: the key signs a record naming it
+(the leader's directory, `GET /address/key/<key>`), which payers read before the address's chain lane. Records are dated under the key's
+signature and the leader keeps only a key's newest, so a record it signed before cannot be posted again over its latest. The wallet keeps reading the keys
+from before, and spends their notes first, one in each input slot a spend leaves free, so they move over with its next spends. Since nothing
+the Tacit key makes opens a PQ ID's notes, the app turns one on only once its backup phrase is written down: the 32-byte root as 24 BIP39 words
+(`tacit-chain-phrase.js`), which restores it on any device with no passkey. Its notes then open with the passkey or the phrase.
+
 ## Wallets and leaders
 
 A wallet (`dapp/tacit-chain-wallet.js`) builds a spend from a seed: the body, the notes with their hybrid memos, each input's EdDSA signature
@@ -192,14 +202,39 @@ What waits is written to a file (`TACIT_NODE_MEMPOOL`) and admitted again after 
 also hand their kept spends over again the next time they open. A deposit or a paid inbox waits on Ethereum, so nothing is lost. A leader
 rebuilds the chain when it starts, from its archive of landed blocks or from the contract's events.
 
+## Voting with chain TAC
+
+TAC held in the chain's notes votes in TAC governance ([`docs/TAC.md`](./TAC.md#governance), the page at tacit.finance/govern/). A note's value
+is inside a Poseidon leaf, so the Bitcoin lane's range proof has nothing to add up; the chain's own spend proof is used instead, made on the
+holder's device and **never landed**:
+
+* **The proof.** One or two of the holder's notes, under the root the chain had at the proposal's Ethereum snapshot block, and an exit that
+  opens to the shares worth at least the tier (1, 10, 100, 1,000, 10,000 or 100,000 TAC) at that block's rate. The circuit's balance rule
+  is what makes the notes hold that much. The proof's body hash names the proposal, the choice and the time, so it counts for that one
+  vote. A landing spend's body is rebuilt by the block program from its own data and refused when it differs, so a vote proof can
+  never be landed. A vote carries up to four proofs.
+* **What the API checks** (`worker/src/gov-chain.js`), beyond the proof, because the circuit does not: the root is the snapshot's, the asset
+  is TAC, there is no deposit, the nullifiers differ, and none was spent by the snapshot. The snapshot (root, note and nullifier counts, pool
+  and shares at the block) is read from the contract's `Landed` logs and the `land` calldata, each block's lists checked against the
+  proof-committed public values, then compared with archive reads of `noteRoot()`, `height()`, `pool()` and `shares()`. The leader is not
+  asked. A block that landed in blob mode, whose lists are not in calldata, makes later snapshots unavailable rather than guessed.
+* **What a vote shows.** The tier, the choice and the real nullifiers of the notes it used, so that a note votes once and a note spent after the
+  snapshot still counts as it stood then. Not the amount, the owner or the other notes. When one of those notes is later spent, its
+  nullifier appears in a block, so a vote can be tied to that spend (never to who received the value). The ballot is public; the amount is not.
+* **Changing a vote** signs a newer time; an earlier proof posted again cannot undo it. A note counts once, in the newest ballot that holds it.
+* **Not covered.** Delegation (a delegate cannot make a proof for notes it does not own), notes made after the snapshot, and TAC that is not yet a
+  note (a deposit waiting, credits owed, an inbox not yet swept, a seat's TAC).
+
 ## What each party sees
 
 * **Everyone**: deposits, exits and hops (amounts and addresses, on Ethereum), each block's total to a successor chain, the count of notes
-  and nullifiers per block, the time.
+  and nullifiers per block, the time, and for a note that voted in governance, its nullifier beside the vote's tier and choice.
 * **Not the public**: which spend made which note, any amount inside the chain, who paid whom.
 * **A block's prover**: each spend's nullifiers beside its output leaves, within one block. A nullifier cannot be tied to the leaf it spends
   without its owner's key, so the prover cannot tie a spend's new notes to the notes it spent. It never sees keys, values or owners.
-* **Quantum**: hidden amounts and note linkage hold (above). Proof forgery does not: Halo2-KZG and the Groth16 wrap are pairing-based, as is
+* **Quantum**: hidden amounts and note linkage hold (above) for notes sealed to a PQ ID. Proofs hide by randomness, not by a hardness
+  assumption: Groth16 is perfectly zero-knowledge, the block proof holds nothing secret, and a spend proof's blinding leaves a margin for the
+  one evaluation a known setup secret would add. Proof forgery does not hold: Halo2-KZG and the Groth16 wrap are pairing-based, as is
   Ethereum's verifier, so the chain's soundness waits on post-quantum proofs, as every Ethereum rollup's does.
 
 ## Tests

@@ -4,6 +4,7 @@ import { createPublicClient, createWalletClient, defineChain, fallback, getAddre
 import { withNonceRetry } from './nonce-retry.js';
 import { safeErr } from './safe-err.js';
 import { ETH } from './evm-pool-keeper-config.js';
+import { L1_ORACLE_ABI, makeL1Fee } from './evm-pool-keeper-l1.js';
 
 const DEPOSIT_INTENT = {
   name: 'intent', type: 'tuple', components: [
@@ -86,7 +87,7 @@ export const HUB_ABI = parseAbi([
   'function post(address pool, uint256 size, uint256 blockNumber, bytes32[32] filled)',
   'error NotEven()', 'error BadBlock()', 'error Known()', 'error NotHeld()',
 ]);
-const POOL_ABI = [
+export const POOL_ABI = [
   fn('transact', [
     { type: 'uint256[2]' }, { type: 'uint256[2][2]' }, { type: 'uint256[2]' }, { type: 'uint256[11]' }, { type: 'address' },
     { type: 'int256' }, { type: 'address' }, { type: 'uint256' }, { type: 'bytes' }, { type: 'bytes' },
@@ -184,6 +185,15 @@ export async function makeKeeperChain({ cfg, account, log = () => {} }) {
       : functionName === 'hub.post'
         ? { address: cfg.pointsHub, abi: HUB_ABI, functionName: 'post' }
         : { address: cfg.router, abi: ROUTER_ABI, functionName });
+  // The L1 data fee a send of `functionName` (with `args`, or a typical call when none) is charged on a chain that has one
+  // (EVM_POOL_KEEPER_L1_FEE, evm-pool-keeper-l1.js); null elsewhere. A fee the oracle cannot give is an error, never zero.
+  const l1Fee = cfg.l1FeeOracle
+    ? makeL1Fee({ target, readFee: (raw) => pub.readContract({ address: cfg.l1FeeOracle, abi: L1_ORACLE_ABI, functionName: 'getL1Fee', args: [raw] }) })
+    : null;
+  if (l1Fee) {
+    try { log(`L1 data fee priced from ${cfg.l1FeeOracle}: a relayed transfer ${await l1Fee('pool.transact')} wei, a receive sweep ${await l1Fee('sweepReceive')} wei`); }
+    catch (e) { log(`warning: the L1 data fee oracle ${cfg.l1FeeOracle} did not answer (${safeErr(e)}); quotes and sends here are refused until it does`); }
+  }
   // One signer, one nonce: the loop and relay requests (and any other pool's keeper on this chain with the same key) send through this
   // queue one at a time.
   const signer = signerOf(chainId, account.address);
@@ -200,15 +210,150 @@ export async function makeKeeperChain({ cfg, account, log = () => {} }) {
   };
   // Fees that survive several blocks of base-fee rises, with at least the configured tip (a private builder skips a
   // transaction that pays it nothing), within what the keeper can front for `gas` (see frontFees).
+  // The tip is at most the one the node's gas price implies over the base fee (gasPrice() below, what the fee checks price a send at), so a
+  // send never pays more per gas than its fee was checked against.
   const prices = async () => {
-    const [block, tip, balance] = await Promise.all([pub.getBlock(), pub.estimateMaxPriorityFeePerGas().catch(() => 0n), pub.getBalance({ address: account.address })]);
-    return { base: block.baseFeePerGas ?? 0n, prio: tip > cfg.minPriorityFee ? tip : cfg.minPriorityFee, balance };
+    const [block, tip, balance, gp] = await Promise.all([pub.getBlock(), pub.estimateMaxPriorityFeePerGas().catch(() => 0n), pub.getBalance({ address: account.address }), pub.getGasPrice().catch(() => null)]);
+    const base = block.baseFeePerGas ?? 0n;
+    let prio = tip > cfg.minPriorityFee ? tip : cfg.minPriorityFee;
+    if (gp != null) { const implied = gp - base > cfg.minPriorityFee ? gp - base : cfg.minPriorityFee; if (prio > implied) prio = implied; }
+    return { base, prio, balance };
   };
   const fees = async (gas) => {
     const f = frontFees({ ...(await prices()), gas });
     if (!f.ok) throw Object.assign(new Error(`keeper ${account.address} holds ${f.balance} wei, under the ${f.need} wei a ${gas}-gas send needs at the current base fee`), { shortOfGas: true });
     return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas };
   };
+  // One signed call to a list of endpoints: `nonce` and `fee` are part of the call, so the same call signs to the same hash each time it
+  // is made. `fail(e)` hears each endpoint's error. → the hash, or null when no endpoint took it; a revert is thrown.
+  const sendMs = cfg.sendTimeoutMs ?? 8000;
+  const via = async ({ functionName, args, gas, nonce, fee }, urls, firstWins, fail) => {
+    const send1 = (url) => createWalletClient({ account, chain: viemChain, transport: http(url, { timeout: sendMs, retryCount: 1 }) })
+      .writeContract({ ...target(functionName), args, gas, nonce, ...fee });
+    if (firstWins) {
+      // the public nodes, one after another: the first that takes it
+      let hash = null;
+      for (const url of urls) {
+        try { hash = (await send1(url)) || hash; if (hash) break; }
+        catch (e) { fail(e); log(`  submit via ${new URL(url).host} failed: ${safeErr(e)}`); if (revertName(e)) throw e; }
+      }
+      return hash;
+    }
+    // The private endpoints, all at once. The hash is the same at each, so whichever takes it first is the answer and the others go on
+    // in the background: one that hangs no longer holds the relay up for the sum of the timeouts, one that refuses does not stop the
+    // others, and a revert fails the send only when no endpoint took it.
+    return new Promise((resolve, reject) => {
+      let left = urls.length, done = false, reverted = null;
+      for (const url of urls) {
+        send1(url).then(
+          (h) => { if (h && !done) { done = true; resolve(h); } },
+          (e) => { fail(e); log(`  submit via ${new URL(url).host} failed: ${safeErr(e)}`); if (revertName(e) && !reverted) reverted = e; },
+        ).finally(() => { if (--left === 0 && !done) { done = true; if (reverted) reject(reverted); else resolve(null); } });
+      }
+    });
+  };
+  async function receiptOf(hash) {
+    try { return await pub.getTransactionReceipt({ hash }); }
+    catch (e) { if (/could not be found|not found/i.test(String(e?.shortMessage || e?.message))) return null; throw e; }
+  }
+  // A private endpoint can take a transaction and never mine it (the builder drops it, or holds it past its window), and then the
+  // transaction is nowhere the read nodes can see it. Each send is kept as it was signed (the last few), and one with no receipt after
+  // `resendSecs` is sent again unchanged (same nonce and fees: the same hash, never a second transaction), to every private endpoint and,
+  // when public sends are allowed, to the read nodes too, up to `resendTries` times. A mined one is left alone, and an endpoint that
+  // already has it, or a nonce used since, is no failure.
+  const sentCalls = new Map();
+  const remember = (hash, call) => { sentCalls.set(hash, call); if (sentCalls.size > 64) sentCalls.delete(sentCalls.keys().next().value); };
+  // Each time, the call is simulated again first: one that would now revert is not sent again, and one that cannot be simulated just now
+  // (a node error, or a call sent unsimulated behind the keeper's own) goes to the private endpoints only.
+  // (a revert is told by the node's own execution-reverted answer: viem reports a node's internal error as a revert too)
+  const reverts = (e) => revertName(e) || e?.walk?.((x) => x?.name === 'ExecutionRevertedError') || /execution reverted/i.test(String(e?.shortMessage || e?.message || ''));
+  async function resend(hash) {
+    const call = sentCalls.get(hash);
+    if (!call || await receiptOf(hash).catch(() => null)) return false;
+    let publicOk = call.simulate !== false;
+    if (publicOk) {
+      try { await pub.estimateContractGas({ ...target(call.functionName), args: call.args, account }); }
+      catch (e) {
+        if (reverts(e)) { log(`  ${hash} would not go through now (${safeErr(e)}); not sent again`); sentCalls.delete(hash); return false; }
+        publicOk = false;
+      }
+    }
+    for (const urls of [privateUrls, publicUrls]) {
+      if (urls === publicUrls && !publicOk) continue;
+      if (urls.length) await via(call, urls, urls === publicUrls, () => {}).catch(() => {});
+    }
+    return true;
+  }
+  // A send whose nonce another transaction has taken can never mine, and sending it again changes nothing. A second service signing with
+  // this key (the older per-chain keeper posts catch-up points from it) picks nonces from a read node that cannot see a private send of the
+  // other's, so the two can pick the same one: the chain's count is past the send's nonce and its hash has no receipt. Seen twice, a
+  // block apart (`nonceGraceSecs`), so a node that is behind on receipts is not taken for the chain. A receipt lookup that fails is no answer.
+  async function nonceLost(hash) {
+    const call = sentCalls.get(hash);
+    if (!call) return false;
+    const gone = async () => {
+      if (await receiptOf(hash).then((x) => x, () => true)) return false;
+      return (await pub.getTransactionCount({ address: account.address, blockTag: 'latest' }).catch(() => 0)) > call.nonce;
+    };
+    if (!(await gone())) return false;
+    await new Promise((r) => { setTimeout(r, Math.round((cfg.nonceGraceSecs ?? 13) * 1000)).unref?.(); });
+    return gone();
+  }
+  // The same call signed again with a nonce of its own (the next the signer has not used), in the queue with every other send; the new
+  // hash is watched in its turn, and a call is signed again at most twice. Simulated first, as a send again is: one that would now revert
+  // is dropped (the spend it carried has landed another way, or its notes are spent), and one that cannot be simulated just now, or was sent
+  // behind the keeper's own unmined ones, goes to the private endpoints only. The callers hold the first hash, which never mines: what they
+  // follow is the pool (the root a slot ends at, a note's nullifier), not the hash. → the new hash, or null.
+  async function recover(hash) {
+    const call = sentCalls.get(hash);
+    if (!call || (call.recovered ?? 0) >= 2) return null;
+    return serial(async () => {
+      if (!sentCalls.has(hash)) return null;
+      let publicOk = call.simulate !== false;
+      if (publicOk) {
+        try { await pub.estimateContractGas({ ...target(call.functionName), args: call.args, account }); }
+        catch (e) {
+          if (reverts(e)) { log(`  ${hash} lost its nonce ${call.nonce} and would not go through now (${safeErr(e)}); not signed again`); sentCalls.delete(hash); return null; }
+          publicOk = false;
+        }
+      }
+      let lastErr;
+      const fail = (e) => { lastErr = e; };
+      for (const urls of [privateUrls, publicUrls]) {
+        if (!urls.length || (urls === publicUrls && !publicOk)) continue;
+        const next = await withNonceRetry(call.functionName, async () => {
+          const [nonce, fee] = await Promise.all([nextNonce(), fees(call.gas)]);
+          const again = { ...call, nonce, fee, recovered: (call.recovered ?? 0) + 1 };
+          const h = await via(again, urls, urls === publicUrls, fail);
+          if (!h) throw lastErr || new Error('no submission endpoint took it');
+          signer.sentNonce = nonce;
+          signer.sentAt = Date.now();
+          sentCalls.delete(hash);
+          remember(h, again);
+          watch(h);
+          return h;
+        }, { log }).catch((e) => { lastErr = e; return null; });
+        if (next) { log(`  ${hash} lost its nonce ${call.nonce} to another transaction from this key; signed again as ${next}`); return next; }
+      }
+      log(`  ${hash} lost its nonce ${call.nonce} and could not be signed again: ${safeErr(lastErr)}`);
+      return null;
+    });
+  }
+  function watch(hash) {
+    const ms = Math.round((cfg.resendSecs ?? 40) * 1000), tries = cfg.resendTries ?? 3;
+    if (!(ms > 0)) return;
+    (async () => {
+      for (let i = 1; i <= tries; i++) {
+        await new Promise((r) => { setTimeout(r, ms).unref?.(); });
+        if (await receiptOf(hash).catch(() => null)) return;
+        // its nonce taken: sending it again cannot help, a new one is signed (and tried again at the next look if that fails)
+        if (await nonceLost(hash).catch(() => false)) { if (await recover(hash).catch(() => null)) return; continue; }
+        log(`  ${hash} not mined after ${Math.round(ms * i / 1000)} s; sending it again`);
+        await resend(hash).catch(() => {});
+      }
+    })();
+  }
+
   const b32 = (x) => `0x${BigInt(x).toString(16).padStart(64, '0')}`;
   const transactOf = (logs) => logs.map((l) => ({
     firstIndex: l.args.firstIndex, outLeaf0: BigInt(l.args.outLeaf0), outLeaf1: BigInt(l.args.outLeaf1), blockNumber: l.blockNumber,
@@ -217,6 +362,8 @@ export async function makeKeeperChain({ cfg, account, log = () => {} }) {
   }));
 
   return {
+    // A raw JSON-RPC read through the read nodes: what the private route's /rpc carries for a wallet (evm-pool-keeper-rpc.js).
+    rpcRequest: (method, params) => pub.request({ method, params }),
     address: account.address,
     chainId,
     pool: cfg.pool,
@@ -285,6 +432,8 @@ export async function makeKeeperChain({ cfg, account, log = () => {} }) {
       const floor = (block.baseFeePerGas ?? 0n) + cfg.minPriorityFee;
       return gp > floor ? gp : floor;
     },
+    // What a send of `functionName` costs on top of gas × price: the L1 data fee, 0 on a chain that has none.
+    l1Fee: l1Fee || (async () => 0n),
     receiveBoxOf: async (npk, feeBps) => getAddress(await read(cfg.router, ROUTER_ABI, 'receiveBoxOf', [npk, feeBps])),
     receiveCount: async (box) => BigInt(await read(cfg.router, ROUTER_ABI, 'receiveCount', [box])),
     estimate: (functionName, args) => pub.estimateContractGas({ ...target(functionName), args, account }),
@@ -299,53 +448,29 @@ export async function makeKeeperChain({ cfg, account, log = () => {} }) {
     send: (functionName, args, { gas, simulate = true }) => serial(async () => {
       if (simulate) await pub.estimateContractGas({ ...target(functionName), args, account });
       let lastErr;
-      const sendMs = cfg.sendTimeoutMs ?? 8000;
-      const via = async (urls, nonce, fee, firstWins = false) => {
-        const send1 = (url) => createWalletClient({ account, chain: viemChain, transport: http(url, { timeout: sendMs, retryCount: 1 }) })
-          .writeContract({ ...target(functionName), args, gas, nonce, ...fee });
-        if (firstWins) {
-          // the public nodes, one after another: the first that takes it
-          let hash = null;
-          for (const url of urls) {
-            try { hash = (await send1(url)) || hash; if (hash) break; }
-            catch (e) { lastErr = e; log(`  submit via ${new URL(url).host} failed: ${safeErr(e)}`); if (revertName(e)) throw e; }
-          }
-          return hash;
-        }
-        // The private endpoints, all at once. The hash is the same at each, so whichever takes it first is the answer and the others go on
-        // in the background: one that hangs no longer holds the relay up for the sum of the timeouts, one that refuses does not stop the
-        // others, and a revert fails the send only when no endpoint took it.
-        return new Promise((resolve, reject) => {
-          let left = urls.length, done = false, reverted = null;
-          for (const url of urls) {
-            send1(url).then(
-              (h) => { if (h && !done) { done = true; resolve(h); } },
-              (e) => { lastErr = e; log(`  submit via ${new URL(url).host} failed: ${safeErr(e)}`); if (revertName(e) && !reverted) reverted = e; },
-            ).finally(() => { if (--left === 0 && !done) { done = true; if (reverted) reject(reverted); else resolve(null); } });
-          }
-        });
-      };
+      const fail = (e) => { lastErr = e; };
       for (const urls of [privateUrls, publicUrls]) {
         if (!urls.length) continue;
         const hash = await withNonceRetry(functionName, async () => {
           const [nonce, fee] = await Promise.all([nextNonce(), fees(gas)]);
-          const h = await via(urls, nonce, fee, urls === publicUrls);
+          const call = { functionName, args, gas, nonce, fee, simulate };
+          const h = await via(call, urls, urls === publicUrls, fail);
           if (!h) throw lastErr || new Error('no submission endpoint took it');
           signer.sentNonce = nonce;
           signer.sentAt = Date.now();
+          remember(h, call);
+          watch(h);
           return h;
         }, { log }).catch((e) => { if (revertName(e)) throw e; lastErr = e; return null; });
         if (hash) return hash;
       }
       throw lastErr || new Error('no submission endpoint');
     }),
+    resend,
     async waitReceipt(hash, timeoutMs) {
       try { return await pub.waitForTransactionReceipt({ hash, timeout: timeoutMs }); }
       catch (e) { if (/timed out|could not be found/i.test(String(e?.shortMessage || e?.message))) return null; throw e; }
     },
-    async receipt(hash) {
-      try { return await pub.getTransactionReceipt({ hash }); }
-      catch (e) { if (/could not be found|not found/i.test(String(e?.shortMessage || e?.message))) return null; throw e; }
-    },
+    receipt: receiptOf,
   };
 }

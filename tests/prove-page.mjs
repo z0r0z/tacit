@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join, normalize } from 'node:path';
-import { saltAddress as poolSaltAddress } from '../worker/src/salt-pool.js';
+import { saltAddress as poolSaltAddress, marketAddress as poolMarketAddress } from '../worker/src/salt-pool.js';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -39,7 +39,8 @@ const check = (ok, what, got = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${w
 const SALT_ADDR = '0x00000000009f12cd34ef56ab78cd90ef12ab34cd', HOUSE = '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7';
 const SALT_FINDS = () => { const at = Date.now() - 90_000; return [{ address: SALT_ADDR, bits: 44, miner: OTHER, at }, { address: SALT_ADDR, bits: 33, miner: OTHER, at },
   { address: SALT_ADDR, bits: 41, miner: HOUSE, at: Date.now() - 150_000, house: true }, { address: SALT_ADDR, bits: 32, miner: '0x' + 'ef'.repeat(20), at: Date.now() - 200_000 }, { address: SALT_ADDR, bits: 56, miner: OTHER, at: Date.now() - 2 * 86400000 }]; };
-// Every banked address (GET /prover/salt/bank), the best of them a contract by now (what an eth_getCode batch to the public RPC answers).
+// Every banked address (GET /prover/salt/bank), the best of them a contract by now which the bank marks `spent` itself
+// (the pool reads the chain, so the page asks no RPC of its own).
 const BANK_AT = Date.now() - 3 * 86400000, DEPLOYED = '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
 const SALT_BANK = () => [{ address: DEPLOYED, bits: 44, miner: OTHER, at: BANK_AT }, { address: '0x0000000000ab12cd34ef56ab78cd90ef12ab34cd', bits: 41, miner: OTHER, at: BANK_AT },
   { address: '0x0000000000cd12cd34ef56ab78cd90ef12ab34cd', bits: 40, miner: HOUSE, at: BANK_AT, house: true },
@@ -50,7 +51,7 @@ const CHARGER = () => { const b = new EventTarget(); b.charging = true; window._
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // `more`: the node's other numbers and the checkpoint sit behind summaries, so the scenarios that read them open those first.
 // `busy`: a day whose proofs earned more points (50,000 in the pool, 10,000 on the board) than the day's 300 TAC covers at 0.01 TAC a point.
-async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true } = {}) {
+async function open(browser, local, { phone = false, idle = false, busy = false, ua = null, hash = '', init = null, noBank = false, more = true, minBits = 26, apiDown = false, crowd = 0, reviewPaid = true, market = false } = {}) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 800 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' } : { viewport: { width: 1100, height: 900 }, ...(ua ? { userAgent: ua } : {}) });
   const page = await ctx.newPage();
   // The public Nostr relays are the outside world: a page under test must never post its stand-in jobs to them or read other people's, so
@@ -61,7 +62,7 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     else if (d[0] === 'EVENT') ws.send(JSON.stringify(['OK', d[1]?.id, true, '']));
   }));
   if (init) await page.addInitScript(init);
-  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [];
+  const errors = [], posts = [], codeReads = [], deskPosts = [], shares = [], deskReads = [], registryReads = [];
   page.on('pageerror', (e) => errors.push(e.message));
   // a public Nostr relay that is down (the Relay tab reads several) is the outside world, not the page
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_|WebSocket connection to 'wss:\/\//.test(m.text())) errors.push(m.text()); });
@@ -96,15 +97,26 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
     if (u.pathname === '/pool/snapshot') return json(route, { v: 1, cid: 'bafkreia4g6iad4ec3634pd5lsfcqsmenqcc5oyn3mm2kwezybpwv6iltom', to: 26352486, checkpoint: { eth: { block: 26352486, hash: '0x' + 'e9'.repeat(32) }, tacit: { height: 9441, hash: '0xec803dcef9a1a4c0f64a919b491a226ce22e9d30be225c76a148b0a22b62eb41' }, bitcoin: { relayTip: 974739, reflection: { height: 974721 } }, ethereum: { finalizedSlot: 13450016 } } });
     // the salt pool takes the tab miner's shares: each send is kept, and answered as the pool answers (every salt counted)
     if (u.pathname === '/prover/salt/share' && route.request().method() === 'POST') { const b = JSON.parse(route.request().postData() || '{}'); shares.push(b); const n = (b.salts || []).length, total = shares.reduce((a, x) => a + x.salts.length, 0); return json(route, { ok: true, accepted: n, weight: n, rejected: [], today: { shares: total, weight: total * 4000, best: null } }); }
-    if (u.pathname === '/prover/salt') return json(route, { recent: SALT_FINDS(), pointsPerDay: busy ? 0 : 1500, minBits, today: { miners: 2, shares: 30, weight: 400000 }, top: [{ miner: ADDR, shares: 20, weight: 2200 }], live: [{ miner: OTHER, at: Date.now() - 60_000 }, { miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', at: Date.now() - 30_000, house: true }, ...Array.from({ length: crowd }, (_, k) => ({ miner: '0x' + (k + 1).toString(16).padStart(40, '0'), at: Date.now() - 45_000 }))], rate: 2_400_000, bank: [{ address: '0x0000000000ab12cd34ef56ab78cd90ef12ab34cd', bits: 41, miner: OTHER }, { address: '0x0000000000cd12cd34ef56ab78cd90ef12ab34cd', bits: 40, miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', house: true }] });
-    if (u.pathname === '/prover/salt/bank') return noBank ? json(route, {}, 500) : json(route, { bank: SALT_BANK().map((b) => ({ ...b, salt: '0x' + '00'.repeat(32) })) });
+    if (u.pathname === '/prover/salt') return json(route, { recent: SALT_FINDS(), pointsPerDay: busy ? 0 : 1500, minBits, ...(market ? { schemes: ['market', 'createx'], shop: '0x' + 'aa'.repeat(20), market: '0x000000000000b361194cfe6312ee3210d53c15aa', nonceMax: 254 } : {}), today: { miners: 2, shares: 30, weight: 400000 }, top: [{ miner: ADDR, shares: 20, weight: 2200 }], live: [{ miner: OTHER, at: Date.now() - 60_000 }, { miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', at: Date.now() - 30_000, house: true }, ...Array.from({ length: crowd }, (_, k) => ({ miner: '0x' + (k + 1).toString(16).padStart(40, '0'), at: Date.now() - 45_000 }))], rate: 2_400_000, bank: [{ address: '0x0000000000ab12cd34ef56ab78cd90ef12ab34cd', bits: 41, miner: OTHER }, { address: '0x0000000000cd12cd34ef56ab78cd90ef12ab34cd', bits: 40, miner: '0x68575b073de49a94e3e3acf6f3a0d6e3b66267c7', house: true }] });
+    if (u.pathname === '/prover/salt/bank') {
+      const bank = SALT_BANK().map((b) => ({ ...b, salt: '0x' + '00'.repeat(32), ...(b.address === DEPLOYED ? { spent: true } : {}) }));
+      return noBank ? json(route, {}, 500) : json(route, { bank, free: bank.filter((b) => !b.spent).length });
+    }
     return json(route, {}, 404);
   });
-  // the public RPC: eth_getCode of the banked addresses is batched (the first is a contract); anything else goes to the network as before
+  // the public RPC: the page no longer asks it which banked addresses hold code (the bank marks them), so an eth_getCode batch arriving
+  // here is a regression and `codeReads` catches it; anything else goes to the network as before
   await page.route('https://ethereum-rpc.publicnode.com/**', (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST', 'access-control-allow-headers': 'content-type' } });
     let b = null; try { b = JSON.parse(req.postData() || 'null'); } catch {}
+    // the relay registry's own answers (read from Ethereum: tests/fixtures/relay-registry-ui.json), for the Pay relays card
+    if (b && !Array.isArray(b) && b.method === 'eth_call' && String(b.params?.[0]?.to).toLowerCase() === '0x00000000000299f48fb844626ab96c6a20059a01') {
+      const d = String(b.params[0].data), R = JSON.parse(readFileSync(new URL('./fixtures/relay-registry-ui.json', import.meta.url), 'utf8')).real;
+      const result = d.startsWith('0x06661abd') ? R.count : d.startsWith('0xe1137f19') ? R.relays1 : d.startsWith('0xcf5ad6e6') ? R.urlOf1 : d.startsWith('0x375b3c0a') ? R.minStake : d.startsWith('0x3222012f') ? R.unstakeDelay : '0x';
+      registryReads.push(d.slice(0, 10));
+      return json(route, { jsonrpc: '2.0', id: b.id, result });
+    }
     if (!Array.isArray(b) || !b.length || !b.every((x) => x.method === 'eth_getCode')) return route.fallback();
     codeReads.push(b.length);
     return json(route, b.map((x) => ({ jsonrpc: '2.0', id: x.id, result: String(x.params[0]).toLowerCase() === DEPLOYED ? '0x60806040' : '0x' })));
@@ -121,7 +133,7 @@ async function open(browser, local, { phone = false, idle = false, busy = false,
   await page.route('https://tacit-points.onrender.com/**', (route) => json(route, { enabled: true, endSec: Math.floor(Date.now() / 1000) + 86400 * 10, terms: { dailyWei: '300000000000000000000', capWeiPerPoint: '10000000000000000' }, account: { creditedWei: '6000000000000000000' }, pocket: { totalWei: '7500000000000000000000', creditedWei: '291270000000000000000', remainingWei: '7208730000000000000000' } }));
   await page.goto(`${ORIGIN}/prove/${hash}`);
   if (more) await page.evaluate(() => document.querySelectorAll('#desk .more, .more.cp').forEach((d) => { d.open = true; }));
-  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads };
+  return { page, ctx, errors, posts, codeReads, deskPosts, shares, deskReads, registryReads };
 }
 const text = (page, s) => page.locator(s).innerText();
 // the page's grinding threads, once their number is what is expected (the browser reports a thread started or ended a moment after the page asks)
@@ -172,7 +184,7 @@ try {
     await page.click('#copy');
     await page.waitForFunction(() => document.querySelector('#title').textContent === 'Waiting for tacit-prover…', null, { timeout: 5000 }).catch(() => {});
     check((await text(page, '#title')) === 'Waiting for tacit-prover…', 'once copied, the page waits for the prover', await text(page, '#title'));
-    await page.waitForFunction(() => document.querySelector('#today').textContent.includes('4 proofs'));
+    await page.waitForFunction(() => document.querySelector('#today').textContent.includes('4 pool proofs'));
     check((await text(page, '#pays')).includes('0.2 TAC a proof'), 'what a proof pays is read from the services', await text(page, '#pays'));
     check((await text(page, '#paid')) === '6 TAC · Rewards' && (await page.getAttribute('#paid a', 'href')) === '/rewards/', 'what was paid, with the way to Rewards', await text(page, '#paid'));
     await page.waitForFunction(() => document.querySelectorAll('#chain .blk:not(.next):not(.xc)').length === 4);
@@ -186,8 +198,8 @@ try {
     check((await page.locator('#pool').count()) === 0, 'and not on a row of their own');
     check((await text(page, '#feed')).includes('+0.2 TAC') && (await text(page, '#feed')).includes('a deposit, proved in 9 min'), 'the feed says who proved what, how fast and what it won', await text(page, '#feed'));
     const mineRank = (await page.locator('#board li.me').innerText()).replace(/\s+/g, ' ');
-    check(mineRank.includes('4 proofs 0.8 TAC 9 min each'), 'today\'s provers with their TAC and their speed', mineRank);
-    check((await text(page, '#board-rate')) === '300 TAC a day, shared by points: 0.01 TAC a point so far', 'under them, how the day\'s TAC is shared and today\'s rate (the cap, the day being covered)', await text(page, '#board-rate'));
+    check(mineRank.includes('4 pool · 80 pts ≈ 0.8 TAC 9 min each'), 'today\'s contributors separate pool work from GPU work and show the points behind estimated TAC', mineRank);
+    check((await text(page, '#board-rate')) === 'Up to 300 TAC a day · 0.01 TAC a point so far · paid after the UTC day ends', 'under them, the daily maximum, provisional point rate and settlement time are explicit', await text(page, '#board-rate'));
     const cols = await page.evaluate(() => [...document.querySelectorAll('#feed li:not(.empty)')].map((li) => Math.round(li.children[1].getBoundingClientRect().right)));
     check(cols.length > 1 && new Set(cols).size === 1, 'the feed\'s TAC column lines up', JSON.stringify(cols));
     check(await page.evaluate(() => [...document.querySelectorAll('.who.gpu')].every((e) => getComputedStyle(e).marginTop === '0px')), 'the Tacit GPU name sits in line (no card style on it)');
@@ -217,8 +229,8 @@ try {
     check((await text(page, '#n-done')) === '433' && (await text(page, '#n-provers')) === '11', 'the headline counts are the last 24 hours, not since midnight UTC', `${await text(page, '#n-done')} ${await text(page, '#n-provers')}`);
     const kinds = await page.locator('#chain .blk:not(.next):not(.xc) .k').allInnerTexts();
     check(JSON.stringify(kinds) === JSON.stringify(['Private transfer', 'Deposit', 'Private transfer', 'Private transfer']), 'each block says what it did', JSON.stringify(kinds));
-    check((await text(page, '#today')) === '4 proofs · 0.8 TAC', 'the rig says what today earned', await text(page, '#today'));
-    check((await text(page, '#payout')).startsWith('after the day ends, in '), 'and when it is paid', await text(page, '#payout'));
+    check((await text(page, '#today')) === '4 pool proofs · 80 points · ≈ 0.8 TAC', 'the rig says which work earned today\'s points and estimated TAC', await text(page, '#today'));
+    check((await text(page, '#payout')).startsWith('estimate, settled after the UTC day ends (in '), 'and says the figure is provisional and when it settles', await text(page, '#payout'));
     if (Date.now() % 86400000 >= 7200000) check((await text(page, '#pace')).includes('TAC a day ('), 'and the pace at today\'s rate', await text(page, '#pace'));
     else check(await page.locator('#pace-row').isHidden(), 'no pace in the day\'s first two hours');
     check((await page.locator('#chain .blk.gpu').count()) === 1 && (await page.locator('#chain .blk.gpu').innerText()).includes('Tacit GPU'), 'a block Tacit\'s GPU proved says so');
@@ -235,6 +247,15 @@ try {
       const rv = await page.evaluate(() => { const e = document.querySelector('#review').getBoundingClientRect(); return { l: Math.round(e.left), t: Math.round(e.top) }; });
       check(rv.l === r.gpu.l && rv.t - r.gpu.b === 18, 'and the code-review card right under the GPU card', JSON.stringify([rv, r.gpu]));
       check(Math.max(...r.rows) < 40, 'a feed row is one line', JSON.stringify(r.rows));
+    }
+    {
+      // the shop's deployment is noted in the salts card: the shop named plainly and linked to its page, and the contract linked to its verified source
+      const n = await page.evaluate(() => { const p = document.querySelector('[data-card="salts"] #salt-shop'), as = [...(p?.querySelectorAll('a') || [])]; return p ? { text: p.textContent, links: as.map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent })), shown: p.getBoundingClientRect().height > 0 } : null; });
+      const [shop, code] = n?.links || [];
+      check(n && n.shown && n.links.length === 2 && shop.href === '/shop/' && shop.text === 'the shop' && !shop.target && code.href === 'https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code' && code.target === '_blank' && /noopener/.test(code.rel) && code.text === '0x00000000000785882df83d4C…176C' && !/vanity/i.test(n.text), 'the salts card names the shop plainly and links to its page, and to its verified contract', JSON.stringify(n));
+      // and says up near the top that the latest version finds addresses for it, in the same card as the mining
+      const s = await page.evaluate(() => { const p = document.querySelector('[data-card="salts"] #salt-sell'), a = p?.querySelector('a'), day = document.querySelector('[data-card="salts"] #salt-day'); return p ? { text: p.textContent, href: a?.getAttribute('href'), target: a?.target, shown: p.getBoundingClientRect().height > 0, belowIntro: !!day && !!(day.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING), above: p.getBoundingClientRect().top < (document.querySelector('[data-card="salts"] #salt-bank')?.getBoundingClientRect().top ?? Infinity) } : null; });
+      check(s && s.shown && s.belowIntro && s.above && s.href === '/shop/' && !s.target && /latest version/.test(s.text) && /buy one with TAC/.test(s.text) && !/vanity/i.test(s.text), 'the mining section says the latest version finds addresses for the shop, where anyone can buy one with TAC, and links to it', JSON.stringify(s));
     }
     const saltRows = await page.locator('#feed li.salt').allInnerTexts();
     check(saltRows.filter((x) => x.includes('≈ +9.83 TAC')).length === 1 && saltRows.filter((x) => x.includes('< 0.01 TAC')).length === 1, 'a salt shows its part of the day\'s salt pot so far: a 44-bit find 9.83 TAC, a 32-bit one under a cent', saltRows.join(' / '));
@@ -293,12 +314,12 @@ try {
     const { page, ctx, errors } = await open(browser, { v: null }, { busy: true });
     await page.fill('#addr', ADDR);
     await page.waitForFunction(() => document.querySelector('#board-rate').textContent.includes('a point'), null, { timeout: 8000 }).catch(() => {});
-    check((await text(page, '#board-rate')) === '300 TAC a day, shared by points: 0.005 TAC a point so far', 'a busy day: under the leaderboard, today\'s rate below the cap', await text(page, '#board-rate'));
+    check((await text(page, '#board-rate')) === 'Up to 300 TAC a day · 0.005 TAC a point so far · paid after the UTC day ends', 'a busy day: under the leaderboard, today\'s provisional rate is below the cap', await text(page, '#board-rate'));
     const busyRank = (await page.locator('#board li.me').innerText()).replace(/\s+/g, ' ');
-    check(busyRank.includes('5 proofs 0.9 TAC'), 'the leaderboard at today\'s rate, not the cap, with the board\'s work (a GPU\'s batches and blocks) counted beside the pool\'s', busyRank);
+    check(busyRank.includes('4 pool · 1 GPU · 180 pts ≈ 0.9 TAC'), 'the leaderboard at today\'s rate, with unlike pool and GPU work counted separately', busyRank);
     const firstRow = (await page.locator('#board li').first().innerText()).replace(/\s+/g, ' ');
-    check(firstRow.includes('2506 proofs') && firstRow.includes('299.1 TAC'), 'and ranked by what the day pays: the pool\'s 2,496 proofs and the board\'s 10 make one row', firstRow);
-    check((await text(page, '#today')) === '5 proofs · 0.9 TAC', 'and the address\'s own day counts its board work too', await text(page, '#today'));
+    check(firstRow.includes('2,496 pool · 10 GPU · 59,820 pts') && firstRow.includes('≈ 299.1 TAC'), 'and ranked by what the day pays while keeping the pool and board counts distinct', firstRow);
+    check((await text(page, '#today')) === '4 pool proofs · 1 GPU job · 180 points · ≈ 0.9 TAC', 'and the address\'s own day explains its pool work, GPU work, points and estimate', await text(page, '#today'));
     await page.waitForFunction(() => document.querySelector('#salt-day').textContent.includes('nothing more today'), null, { timeout: 8000 }).catch(() => {});
     check((await text(page, '#salt-day')) === 'Proofs have used today\'s TAC, so salts pay nothing more today. They pay again from 00:00 UTC. Proofs come first.', 'a day whose proofs used all its TAC says salts pay nothing more today', await text(page, '#salt-day'));
     await page.waitForFunction(() => !document.querySelector('#typ-row').hidden, null, { timeout: 8000 }).catch(() => {});
@@ -433,7 +454,7 @@ try {
     await page.locator('#salt-bank').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction(() => !document.querySelector('#salt-bank').classList.contains('more') && document.querySelector('#salt-bank').lastElementChild.getBoundingClientRect().bottom <= document.querySelector('#salt-bank').getBoundingClientRect().bottom + 1);
     check(true, 'scrolled to the end, the last address is in view and the fade is gone');
-    check(codeReads.length === 1 && codeReads[0] === 9, 'the chain is asked once, in one batch, for all the banked addresses', JSON.stringify(codeReads));
+    check(codeReads.length === 0, 'the page asks no RPC which addresses are spent: the bank says so itself', JSON.stringify(codeReads));
     local.v.mine = { ...local.v.mine, job: { id: 'j1', secs: 120, stage: 'shrink', eta: 360 }, proved: 2 };
     await page.waitForFunction(() => document.querySelector('#title').textContent === 'Proving');
     check((await text(page, '#net-join span')) === 'Your node is proving', 'proving: the stage\'s button says so', await text(page, '#net-join span'));
@@ -481,6 +502,34 @@ try {
     check(new URL(page.url()).hash === '' && await page.locator('#t-prove').isVisible(), 'back on Prove the address has no tab');
     check(await page.locator('#wallet').isVisible(), 'the wallet chip is in the header');
     check(errors.length === 0, 'no page errors', errors.join(' | '));
+    await ctx.close();
+  }
+  // the Pay relays card: the registry's relays read from the chain, with what it takes to list one, and a way to connect a wallet to manage one
+  {
+    const { page, ctx, errors, registryReads } = await open(browser, { v: null });
+    await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
+    await page.click('#tb-relay');
+    await page.waitForFunction(() => /1,000 TAC · listed/.test(document.querySelector('#pay-box')?.textContent || ''), null, { timeout: 20000 });
+    const box = await page.locator('#pay-box').innerText();
+    check(/1,000 TAC · listed/.test(box) && /0x7c9f…43d0/i.test(box), 'the Pay relays card lists the relay the registry holds, with its stake and that it is listed', box.slice(0, 200));
+    check(/1,000 TAC, 7-day wait to leave/.test(box), 'and says what it takes to list one');
+    check(!/onrender|https?:|\.com/.test(box) && (await page.locator('#pay-box img.inv').count()) >= 1, 'each relay is drawn by its mark and short address, with no host shown');
+    check(/Connect your wallet to manage a relay you listed/.test(await page.locator('#pay-mine').innerText()), 'with no wallet connected it offers to connect one');
+    check(registryReads.includes('0x06661abd') && registryReads.includes('0xe1137f19') && registryReads.includes('0xcf5ad6e6'), 'it read the count, the entry and its address from the registry', registryReads.join());
+    check(await page.locator('#g-pay [data-card], #g-pay').first().isVisible() && (await page.locator('#g-pay a[href*="RUN-A-PAY-RELAY"]').count()) === 1, 'the card links the guide to run and list a relay');
+    const cmd = await page.locator('#pay-cmd').innerText();
+    check(cmd === 'git clone https://github.com/src-company/tacit\ncd tacit/worker-relay && npm ci\nnode scripts/pay-relay.mjs --tunnel', 'the card shows the command, one step to a line, with no owner in it (the command makes a fresh address to hold the stake)', cmd);
+    check((await page.locator('#pay-copy').innerText()) === 'Copy' && /cloudflared/.test(await page.locator('#g-pay').innerText()), 'it has a Copy button and says what the command needs (cloudflared for the tunnel)');
+    for (const w of [1100, 390]) {
+      await page.setViewportSize({ width: w, height: 900 });
+      check(await page.locator('#pay-cmd').evaluate((el) => { const p = el.parentElement; return p.scrollWidth <= p.clientWidth + 1; }), `the command is whole on screen at ${w}px wide: it wraps, nothing is cut off`);
+    }
+    check(errors.length === 0, 'no page errors or policy refusals on the card', errors.join(' | '));
+    await ctx.close();
+  }
+  {
+    const { page, ctx, errors } = await open(browser, { v: null });
+    await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
     for (const [from, tab, extra] of [['#need=970200&why=lock', 'bitcoin', 'need=970200&why=lock'], ['#g-board', 'relay', ''], ['', 'bitcoin', '']]) {
       await page.goto(`${ORIGIN}/weld/keeper/${from}`);
       await page.waitForURL(/\/prove\//, { timeout: 8000 });
@@ -771,6 +820,26 @@ try {
     await shot(page, 'prove-review');
     await ctx.close();
   }
+  // the pool asks for the vanity market's salts (its summary names them first): the tab grinds those, and sends each as `0x<id>:<nonce>` for the pool's own check to count
+  {
+    const { page, ctx, errors, shares } = await open(browser, { v: null }, { more: false, minBits: 16, init: CHARGER, market: true });
+    await page.waitForFunction(() => document.querySelector('#title').textContent === 'Set up this computer');
+    await page.fill('#addr', ADDR);
+    await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Mine in this tab');
+    await page.click('#tab-go');
+    await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Stop mining in this tab');
+    const t0 = Date.now(); while (!shares.length && Date.now() - t0 < 120000) await page.waitForTimeout(500);
+    const sent = shares[0] || { salts: [] };
+    const parts = sent.salts.map((x) => x.split(':')), bits = parts.map(([id, n]) => poolMarketAddress(id, Number(n)).bits), today = Math.floor(Date.now() / 86400000) % 65536;
+    check(shares.length >= 1 && sent.miner === ADDR && sent.salts.length >= 1 && sent.salts.length <= 64, 'told the pool wants market salts, the tab sends its shares for the address', JSON.stringify({ n: shares.length, miner: sent.miner, salts: sent.salts.length }));
+    check(sent.salts.every((x) => /^0x[0-9a-f]{64}:[0-7]$/.test(x)) && parts.every(([id]) => id.slice(2, 42) === 'aa'.repeat(20) && id.slice(42, 44) === '00' && [today, (today + 65535) % 65536].includes(parseInt(id.slice(44, 48), 16))), 'each one is `0x<id>:<nonce>`, an id of the shop for today', JSON.stringify(sent.salts.slice(0, 2)));
+    check(bits.every((b) => b >= 16) && bits.every((b, i) => i === 0 || b <= bits[i - 1]), 'with the zero bits the pool\'s own derivation gives at that nonce, the best first', JSON.stringify(bits.slice(0, 8)));
+    check(!sent.salts.some((x) => x.startsWith('0x68575b07')), 'and none of the deployer\'s CreateX salts');
+    await page.click('#tab-go');
+    await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Mine in this tab');
+    check(!errors.length, 'market mining: no page errors (the threads and the WebAssembly are allowed by the page\'s policy)', errors.join(' | '));
+    await ctx.close();
+  }
   // the GPU, in a browser started with WebGPU on (skipped on a machine that has none for it): the shader against the WebAssembly grinder, then the page
   {
     const gpuBrowser = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=WebGPU', '--use-angle=metal'] });
@@ -796,8 +865,14 @@ try {
           const p2 = crypto.getRandomValues(new Uint8Array(5)), g2 = await G.makeGpuGrinder({ day, prefix: p2 }), g3 = await G.makeGpuGrinder({ day, prefix: p2 });
           const wide = (await g2.grind(1 << 25, 16)).filter((f) => f.bits >= 24), narrow = await g3.grind(1 << 25, 24), narrowNoted = g3.stats().noted, wideNoted = g2.stats().noted;
           let low = false; try { await g.grind(1 << 14, 8); } catch { low = true; }
+          // the market's salts: the proxy hash and then one per nonce in the shader, against the same in the module
+          const mt = C.termsFrom({ schemes: ['market'], shop: '0x' + 'aa'.repeat(20), market: '0x000000000000b361194cfe6312ee3210d53c15aa' });
+          const gm = await G.makeGpuGrinder({ day, prefix, terms: mt }), wm = C.makeWasmGrinder({ day, prefix, terms: mt });
+          const ma = await gm.grind(1 << 20, 16), wma = wm.grind(1 << 20, 16), mb = await gm.grind(1 << 19, 16), wmb = wm.grind(1 << 19, 16), mc = await gm.grind(1 << 20, 20), wmc = wm.grind(1 << 20, 20);
+          const mk = { first: same(ma, wma), n: ma.length, nonces: ma.filter((f) => f.nonce > 0).length, second: same(mb, wmb), third: same(mc, wmc), n3: mc.length, at: gm.at() === wm.at(), kind: gm.terms?.kind, leads: gm.saltOf(5)[0] === 0xaa };
+          gm.close();
           g.close(); g2.close(); g3.close();
-          return { first: same(a, wa), n1: a.length, second: same(b, wb), third: same(c, wc), n3: c.length, narrowNoted, wideNoted, at, big: big.length, bigHead: same(bigHead, head), sorted, allBits: big.every((f) => f.bits >= 16), mps: +(((1 << 25) / ms) / 1000).toFixed(1), masks: same(wide, narrow), n24: narrow.length, low };
+          return { market: mk, first: same(a, wa), n1: a.length, second: same(b, wb), third: same(c, wc), n3: c.length, narrowNoted, wideNoted, at, big: big.length, bigHead: same(bigHead, head), sorted, allBits: big.every((f) => f.bits >= 16), mps: +(((1 << 25) / ms) / 1000).toFixed(1), masks: same(wide, narrow), n24: narrow.length, low };
         });
         check(r.first && r.n1 > 4, 'the GPU finds exactly the shares the WebAssembly grinder finds over the same million salts', JSON.stringify(r));
         check(r.second && r.at, 'and goes on from where it stopped, as far as the other', JSON.stringify(r));
@@ -806,6 +881,8 @@ try {
         check(r.masks, `the pool's own share size (three zero bytes and more) finds what the wider search finds (${r.n24} of 24 bits)`, JSON.stringify(r));
         check(r.narrowNoted < 40 && r.wideNoted > 300, `and the shader passes on only what has those zero bytes (${r.narrowNoted} notes, against ${r.wideNoted} at two bytes)`, JSON.stringify(r));
         check(r.low, 'a share size under 16 bits is left to the cores');
+        check(r.market.first && r.market.n > 4 && r.market.nonces > 0 && r.market.kind === 'market' && r.market.leads, 'the GPU finds exactly the market shares the WebAssembly grinder finds over the same million ids, each at its best nonce', JSON.stringify(r.market));
+        check(r.market.second && r.market.at && r.market.third && r.market.n3 < r.market.n, 'and goes on from where it stopped, and at 20 bits reports exactly the shares of that size', JSON.stringify(r.market));
         // the page: the GPU is offered and used, its shares are sent, and it can be turned off and up
         await page.fill('#addr', ADDR);
         await page.waitForFunction(() => document.querySelector('#tab-go').textContent === 'Mine in this tab');

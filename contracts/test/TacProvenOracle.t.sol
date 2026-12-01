@@ -8,6 +8,8 @@ import {TacVault} from "../src/TacVault.sol";
 import {TacSynth} from "../src/TacSynth.sol";
 import {TacVaultRouter} from "../src/TacVaultRouter.sol";
 import {LiveFeed} from "./TacVaultMocks.sol";
+import {MockPrecision} from "./MockPrecision.sol";
+import {TacMockV1} from "./TacMockV1.sol";
 
 /// The oracle with its proof check skipped, to test what it does with what a proof commits.
 contract ProvenNoVerify is TacProvenOracle {
@@ -29,23 +31,24 @@ contract ProvenProbe is TacProvenOracle {
     }
 }
 
-/// EIP-2935's history contract: a 32-byte block number in, its hash out.
-contract MockHistory {
-    mapping(uint256 => bytes32) internal _h;
-
-    function set(uint256 n, bytes32 h) external {
-        _h[n] = h;
-    }
-
-    fallback(bytes calldata d) external returns (bytes memory) {
-        return abi.encode(_h[abi.decode(d, (uint256))]);
-    }
-}
-
-/// A venue oracle that keeps a hash of the record it decoded and answers (7, 8), or refuses it as already recorded.
+/// A venue oracle that keeps a hash of the record it decoded and answers (7, 8), or refuses it as already recorded. It
+/// reads what the real venues report about themselves (pool, pool id, slots, coverage share).
 contract RecordingVenue {
     bytes32 public got;
     bool public refuse;
+    address public immutable POOL;
+    bytes32 public immutable POOL_ID;
+    bytes32 internal immutable S0;
+    bytes32 internal immutable S1;
+    uint256 public constant MIN_COVERAGE_BPS = 6_600;
+
+    constructor(address pool, bytes32 poolId, bytes32 s0, bytes32 s1) {
+        (POOL, POOL_ID, S0, S1) = (pool, poolId, s0, s1);
+    }
+
+    function slots() external view returns (bytes32, bytes32) {
+        return (S0, S1);
+    }
 
     function setRefuse(bool r) external {
         refuse = r;
@@ -93,7 +96,6 @@ contract RecordingPair {
 contract TacProvenOracleTest is TacLaunchFixture {
     uint256 internal constant G = 30;
     uint256 internal constant OLD_GRACE = 10;
-    address internal constant HISTORY = 0x0000F90827F1C53a10cb7A02335B175320002935;
 
     ProvenNoVerify internal po;
     bytes32 internal cfg;
@@ -239,7 +241,7 @@ contract TacProvenOracleTest is TacLaunchFixture {
     /// forge-config: default.fuzz.runs = 48
     function testFuzz_answersAsThePairDoesForEveryIntervalItCovers(uint256 seed, uint8 c) public {
         uint256 x = 519_950 + seed % 100;
-        uint256 count = 2 + c % 7;
+        uint256 count = 3 + c % 4; // the counts the constructor accepts for these windows: 3 to 6
         po = new ProvenNoVerify(_configN(bytes32(uint256(1)), G, address(pair), count));
         _history(seed, x, 1e18);
         Proof memory p = _expect(x, count);
@@ -476,8 +478,9 @@ contract TacProvenOracleTest is TacLaunchFixture {
     /// A record with storage proofs goes to the venue its last proofB element names, without that element; the
     /// venue's answer comes back, and its AlreadyRecorded too, which the live router lets through.
     function test_aVenueRecordGoesToTheVenueItNames() public {
-        RecordingVenue va = new RecordingVenue();
-        RecordingVenue vb = new RecordingVenue();
+        (bytes32 sa, bytes32 sb) = b.slots();
+        RecordingVenue va = new RecordingVenue(address(prec), bytes32(0), bytes32(0), bytes32(uint256(0x05345cdf77eb68f44c)));
+        RecordingVenue vb = new RecordingVenue(address(v1), POOL_ID, sa, sb);
         ProvenNoVerify o =
             new ProvenNoVerify(_config(bytes32(uint256(1)), G, address(new RecordingPair(address(va), address(vb)))));
         (bytes memory h, bytes memory nx, bytes[] memory acc, bytes[] memory pa, bytes[] memory pb, bytes[] memory t0) =
@@ -544,15 +547,175 @@ contract TacProvenOracleTest is TacLaunchFixture {
         vm.roll(p.anchor);
         vm.expectRevert(TacProvenOracle.BadBlock.selector);
         po.record(_pv(p), new bytes(288), none, none, none);
-        // more than 256 blocks old: EIP-2935, absent then present
+        // far past it: refused as stale, and its anchor is beyond BLOCKHASH's reach anyway
         vm.roll(p.anchor + 300);
-        vm.expectRevert(TacProvenOracle.BadBlock.selector);
+        vm.expectRevert(TacProvenOracle.StaleProof.selector);
         po.record(_pv(p), new bytes(288), none, none, none);
-        vm.etch(HISTORY, address(new MockHistory()).code);
-        MockHistory(HISTORY).set(p.anchor, p.anchorHash);
+        vm.roll(p.anchor + 5);
         po.record(_pv(p), new bytes(288), none, none, none);
         (uint256 cx,,) = po.coverage();
         assertEq(cx, x);
+    }
+
+    /// A proof is taken while X is one of the two newest intervals whose following block exists: the last block of
+    /// that span is (X + 3) · STEP, where its anchor is at most 2 · STEP blocks old.
+    function test_recordTakesAProofOnlyWhileItIsOneIntervalFromTheNewest() public {
+        uint256 x = 519_990;
+        _history(9, x, 1e18);
+        Proof memory p = _expect(x, 5);
+        bytes[] memory none;
+        vm.roll(p.anchor + 5);
+        vm.setBlockhash(p.anchor, p.anchorHash);
+        vm.roll((x + 3) * STEP + 1);
+        vm.expectRevert(TacProvenOracle.StaleProof.selector);
+        po.record(_pv(p), new bytes(288), none, none, none);
+        vm.roll((x + 3) * STEP);
+        assertLe(block.number - p.anchor, 2 * STEP);
+        po.record(_pv(p), new bytes(288), none, none, none);
+        (uint256 cx,,) = po.coverage();
+        assertEq(cx, x);
+    }
+
+    /// While a proof covers the newest interval that counts, `latest` is its price and nothing the venues hold moves
+    /// it: an old sample recorded high on both venues floors the pair's `latest`, not this one, and it makes no call
+    /// to them.
+    function test_latestIsTheProofsWhileCoveredWhateverTheVenuesHold() public {
+        uint256 x = 519_990;
+        _history(8, x, 1e18);
+        Proof memory p = _expect(x, 5);
+        _record(p);
+        _at(x);
+        uint256 proven = TacProvenPack.unpack(p.head >> 72 & 0xffffffff, 24);
+        assertEq(po.latest(), proven);
+        for (uint256 i; i < 128; ++i) {
+            vm.store(address(a), bytes32(i), 0);
+            vm.store(address(b), bytes32(i), 0);
+        }
+        _put(address(a), x - 5, proven * 3, 1_000e18);
+        _put(address(b), x - 5, proven * 3, 1_000e18);
+        assertEq(pair.latest(), proven * 3, "the pair's latest is the old sample");
+        assertEq(po.latest(), proven, "the proof's is not");
+        uint256 g = gasleft();
+        po.latest();
+        assertLt(g - gasleft(), 30_000, "no scan of the venues");
+    }
+
+    /// The constructor requires FALLBACK's venues to read what the program reads: the Precision pool as venue A and
+    /// the confidential pool as venue B, with the same slots, pool id and coverage share; and STEP no more than 128.
+    function test_constructorChecksThatFallbackReadsWhatTheProgramReads() public {
+        TacProvenOracle.Config memory c = _config(bytes32(uint256(1)), G, address(pair));
+        new ProvenNoVerify(c);
+
+        c = _config(bytes32(uint256(1)), G, address(pair));
+        c.minCoverageBps = 5_000;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        c = _config(bytes32(uint256(1)), G, address(pair));
+        c.mappingSlot = 75;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        c = _config(bytes32(uint256(1)), G, address(pair));
+        c.precision = address(new MockPrecision(address(tac), 3.78e18, 3.78e21, 3e20, 3e18, 3e22));
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        TacMockV1 other = new TacMockV1();
+        other.setAsset(ETH_ASSET, address(0), 1e10);
+        other.setAsset(TAC_ASSET, address(tac), 1e10);
+        other.setPool(POOL_ID, ETH_ASSET, TAC_ASSET, 3e8, 3.2e12);
+        c = _config(bytes32(uint256(1)), G, address(pair));
+        c.pool = address(other);
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        bytes32 id2 = bytes32(uint256(POOL_ID) ^ 1);
+        v1.setPool(id2, ETH_ASSET, TAC_ASSET, 3e8, 3.2e12);
+        c = _config(bytes32(uint256(1)), G, address(pair));
+        c.poolId = id2;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+    }
+
+    // A config with no FALLBACK, STEP 128 and windows of 12, 18 and 36 intervals: the limits of what is accepted.
+    function _cfg128() internal view returns (TacProvenOracle.Config memory c) {
+        c = _config(bytes32(uint256(1)), 30, address(0));
+        c.step = 128;
+        c.shortWindow = 128 * 12 * 12;
+        c.window = 128 * 12 * 18;
+        c.maxWindow = 128 * 12 * 36;
+    }
+
+    /// Whatever FALLBACK is: STEP above the venues' GRACE of 10 and at most 128 (so an accepted proof's anchor is
+    /// within BLOCKHASH's 256), windows of whole intervals and fewer than 128 of them, COUNT of 3 or more and not
+    /// more than the shortest window can still answer.
+    function test_constructorLimits() public {
+        new ProvenNoVerify(_cfg128());
+
+        TacProvenOracle.Config memory c = _cfg128();
+        c.step = 129;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        c = _cfg128();
+        c.step = 10;
+        c.shortWindow = 120 * 12;
+        c.window = 120 * 18;
+        c.maxWindow = 120 * 36;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        c = _cfg128();
+        c.window += 1;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        c = _cfg128();
+        c.maxWindow = 128 * 12 * 128;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+
+        // COUNT: 3 is the least; 6 is the most these windows (12 intervals at two thirds) can answer
+        c = _cfg128();
+        c.count = 2;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+        c = _cfg128();
+        c.count = 3;
+        new ProvenNoVerify(c);
+        c.count = 6;
+        new ProvenNoVerify(c);
+        c.count = 7;
+        vm.expectRevert(TacProvenOracle.BadConfig.selector);
+        new ProvenNoVerify(c);
+    }
+
+    /// The layout of CONFIG, pinned by a vector the program's tests assert too (contracts/sp1/tac-oracle/core,
+    /// `config_digest_vector`): a change on either side fails a test instead of silently refusing every proof.
+    function test_configLayoutMatchesTheProgramsVector() public pure {
+        bytes32 vector = 0xb05fa1639026eefb26ba5141f3f91d974989fe0b461717976d779424085d5b2d;
+        bytes32 got = keccak256(
+            abi.encode(
+                uint256(50),
+                uint256(12),
+                uint256(18),
+                uint256(36),
+                uint256(6_600),
+                address(0x1111111111111111111111111111111111111111),
+                bytes32(0),
+                bytes32(uint256(0x05345cdf77eb68f44c)),
+                uint256(3.78e18),
+                uint256(3.78e21),
+                address(0x2222222222222222222222222222222222222222),
+                bytes32(0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa),
+                bytes32(0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb),
+                uint256(1e10),
+                uint256(1e10)
+            )
+        );
+        assertEq(got, vector);
     }
 
     // ─────────────── the proof check, on real SP1 v6.1.0 proofs ───────────────

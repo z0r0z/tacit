@@ -1,6 +1,6 @@
 import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
-import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=c02d8bf6';
-import { strip, word, rpc, ethCall, api, E10 } from '/trade/util.js?cb=1d2cd8d3';
+import { WRAP_TIP, WRAP_WITH_TIP, CETH_ID, POOL } from '/teth/read.js?cb=3784b81d';
+import { strip, word, rpc, ethCall, api, E10 } from '/trade/util.js?cb=9c8b4133';
 
 export { getUx, forgetUx };
 
@@ -99,8 +99,9 @@ export async function wrapFirst({ priv, wei, tip = 0n, to = null, from, wallet, 
   let rc;
   try { rc = await wallet.receipt(hash); } catch (e) { throw Object.assign(e, { sent: hash }); }
   if (rc.status !== '0x1') throw Object.assign(new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`), { reverted: true, ready: r });
-  if (!prover && r.proven.jobId) t.relay.landed(r.proven.jobId, hash).catch(() => {});
-  return { hash, built: r.built };
+  const mined = rc.transactionHash || hash;                                       // a sped-up deposit went in under another hash
+  if (!prover && r.proven.jobId) t.relay.landed(r.proven.jobId, mined).catch(() => {});
+  return { hash: mined, built: r.built };
 }
 
 export async function proveRelay({ t = null, built, hash = null, wallet, from, say = () => {} }) {
@@ -131,6 +132,8 @@ export async function settle({ t = null, built, hash = null, say = () => {} }) {
 export function relayWords(e) {
   const m = String(e?.message || e || ''), code = e?.code;
   if (code === 'open' || e?.open || /settle held|waiting for a sender/i.test(m)) return 'Your note is proved and waiting to be sent. Anyone can send it, and it goes through on its own once a relay does.';
+  if (/29b3c833|PoolReserveMismatch/i.test(m)) return 'The pool moved while this was being proved. Nothing was spent; press again for a fresh quote.';
+  if (/fee below the current floor/i.test(m) || code === 'FEE_MOVED') return 'Ethereum gas is high right now and the network fee rose past the one offered. Press again for a fresh quote, or wait for gas to ease.';
   if (code === 'prove_budget') return 'Today’s relay proofs are taken. Try again after midnight UTC. Your deposit is safe and waits to be finished.';
   if (code === 'relay_paused') return `${e.proving ? 'The relay can’t send this one right now.' : 'The relay isn’t proving right now.'} ${e.queued ? 'Your deposit is safe and keeps its place in line: it goes through once the relay is back.' : 'Your deposit is safe and waits to be finished.'}`;
   if (code === 'relay_held' && e.queued) return 'The relay can’t send this one right now. It still proves it, so your wallet can send the settle.';
@@ -212,9 +215,10 @@ export async function selfFinish({ t = null, built, hash = null, jobId = null, o
       if (await consumed(built)) return { txHash: null, already: true };
       throw new Error('The settle failed. Nothing was lost but its network fee, and the deposit still waits to be finished.');
     }
-    mine = txHash;
-    if (id) await ux.relay.landed(id, txHash);
-    return { txHash };
+    const mined = rc.transactionHash || txHash;                                   // a sped-up settle went in under another hash
+    mine = mined;
+    if (id) await ux.relay.landed(id, mined);
+    return { txHash: mined };
   }
   const done = (txHash = mine) => ({ hash, built, txHash, already: !mine });
   try {
@@ -246,7 +250,7 @@ export async function selfFinish({ t = null, built, hash = null, jobId = null, o
 }
 
 const stages = new WeakMap();
-const stageOf = async (t) => stages.get(t) || (await import('/confidential-stage.js?cb=8dfd1b9f').then(({ makeConfidentialStage }) => { const st = makeConfidentialStage({ ux: t }); stages.set(t, st); return st; }));
+const stageOf = async (t) => stages.get(t) || (await import('/confidential-stage.js?cb=92962e8b').then(({ makeConfidentialStage }) => { const st = makeConfidentialStage({ ux: t }); stages.set(t, st); return st; }));
 export async function readHeld({ priv, ux = null }) {
   const t = ux || await getUx();
   const r = await t.balance(priv(), { cbtc: false, bridge: false, positions: true });
