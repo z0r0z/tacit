@@ -206,7 +206,13 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // above the shelf, when one collection is chosen: the best offer for any card of it
   const FLOOR_OF = { zombi: 'zombi', zorgified: 'zombi' };
   function floorLine() {
-    if (!C.bids || C.kind === 'all') return '';
+    if (C.bids && C.kind === 'all') {
+      // all collections together: no cards here, but a person should still find that offers exist: one line per collection that has one, and a button to its offers
+      const best = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere });
+      const rows = COLLECTIONS.concat(WIDE).map((col) => { const f = best[lcAddr(col.address)]; const o = f && (f.tac || f.eth); return o ? { col, o } : null; }).filter(Boolean).filter((r, i, a) => a.findIndex((x) => x.col.address === r.col.address) === i).slice(0, 3);
+      return rows.length ? `<div class="offerhint" role="status">${rows.map(({ col, o }) => `<span>${o.climbs ? '▲ Rising offer' : 'Offer'}: ${nowAmt(o)} for any ${esc(col.name)} card <button class="linkbtn" type="button" data-kind="${esc(col.key)}">See the offer</button></span>`).join('')}</div>` : '';
+    }
+    if (!C.bids) return '';
     const key = FLOOR_OF[C.kind] || C.kind, col = COLLECTIONS.find((c) => c.key === key) || WIDE.find((c) => c.key === key);
     if (!col) return '';
     const f = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere })[lcAddr(col.address)] || { tac: null, eth: null };

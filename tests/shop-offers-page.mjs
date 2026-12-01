@@ -81,7 +81,7 @@ try {
   ok(order[0] < order[1] && order[1] < order[2], `the collection buttons come first, then the offer, then the cards (${order.map(Math.round).join(' < ')})`);
   if (process.env.SHOTS) await page.locator('.offershelf').screenshot({ path: `${process.env.SHOTS}/offers-shelf.png` });
   await page.click('[data-kind="all"]');
-  ok(await page.locator('.offershelf').count() === 0, 'and says nothing of it for all collections together');
+  ok(await page.locator('.offershelf').count() === 0 && await page.locator('.offerhint [data-kind="zombi"]').count() === 1, 'for all collections together: no offer cards, but one line saying a Zombi offer is open, with a button to it');
 
   await tile.locator('[data-view]').first().click();
   await page.waitForSelector('.cm-offers .ofcard', { timeout: 15000 });
