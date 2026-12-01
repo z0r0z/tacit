@@ -15,6 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
 import { makeGuard, isMicro, snapshot, replay } from './guard.mjs';
+import { ipBucket } from '../worker/src/ip-bucket.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_TOML = path.join(__dirname, '..', 'worker', 'wrangler.toml');
@@ -81,6 +82,15 @@ export function ipKey(addr) {
 }
 
 export function clientIpFrom(nodeReq, env) { return ipKey(rawClientIp(nodeReq, env)); }
+// How the client address of a request was found, without the address: whether the proxy is trusted, whether the edge's True-Client-IP and how many X-Forwarded-For hops
+// came with it, what kind of address the connection itself is from, and a keyed hash of the address the limiters will use (it differs from one process to the next, so it
+// compares two requests and names no one). /healthz carries it, so the answer to "are clients told apart?" can be read from outside.
+export function describeClient(nodeReq, env) {
+  const h = nodeReq.headers, peer = String(nodeReq.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  const kind = !peer ? 'none' : /^(127\.|::1$)/.test(peer) ? 'loopback' : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80:)/i.test(peer) ? 'private' : 'public';
+  const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').filter((x) => x.trim()).length : 0;
+  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8) };
+}
 function rawClientIp(nodeReq, env) {
   const h = nodeReq.headers;
   const trustKey = env.PROXY_TRUST_KEY || process.env.PROXY_TRUST_KEY;
@@ -325,6 +335,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           uptimeSec: Math.round(process.uptime()),
           mem: srv.memGuard?.snapshot?.() ?? null,
           guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
+          client: describeClient(nodeReq, env),
         }));
         return;
       }
