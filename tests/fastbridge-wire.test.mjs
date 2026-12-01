@@ -155,7 +155,7 @@ test('followed: a note the bridge\'s proof cannot follow is left out and the pic
 
   const same = [small, big, n('d', 1n)];
   const long = { state: 'long', hops: 300, max: 255 };
-  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: long, d: { state: 'tracked' } })), same);
+  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: long, d: { state: 'tracked' } })), [same[0], same[2]]);
   await assert.rejects(followed([[big]], picker(10n), verdicts({ c: long })), { code: 'lineage' });
 });
 

@@ -380,7 +380,7 @@ test('what the panel tells a provider as it goes: how it earns, that earnings ar
   m.stub.session.status = async () => ({ ...m.stub.st });
   await until(() => /bring home what the bridge can carry/.test(text(m.$('pv-run'))), 'the poll');
   assert.match(text(m.$('pv-run')), /arrives as TAC on Bitcoin/);
-  assert.match(text(m.$('pv-run')), /cannot be bridged home, only traded/, 'not all of it can come home, and the panel says which');
+  assert.match(text(m.$('pv-run')), /Long histories and shielded-pool exits can prevent TAC from being bridged home/, 'not all of it can come home, and the panel says which');
   assert.equal(m.$('pv-run').querySelector('a[href="/#card=bridge"]')?.textContent.startsWith('bring home what the bridge can carry'), true);
   assert.match(text(m.$('pv-inv')), /You have under 10 private TAC free, so new bridges go to other providers/);
   assert.doesNotMatch(text(m.$('pv-inv')), /earnings home/, 'the line about what is lent says nothing of what can come home');
