@@ -9,6 +9,7 @@
 //   4  the move off the Taproot address (a note the bridge minted, unbound, signed by key path) is a 0x39 too, and folds the same way
 //   5  TAC is unchanged (a plain 0x22/0x23 transfer); a stealth recipient for a bridged token is refused before anything is sent
 //   6  the wallet names a bridged token it has no etch for (cUSDT at 6 decimals, a runtime token at its own)
+//   7  TAC held at the Taproot address is sent from there directly (sendBridgedTac): key-path inputs, recipient and change, a plain transfer the reflection folds
 //
 //   node tests/bridged-bound-send.test.mjs
 
@@ -94,13 +95,17 @@ async function send(args) {
 }
 
 // ---- the reflection's JS mirror: one live note (its auth key and bound tag as given), then the block [commit, reveal] ----
-async function reflect(sent, { input, auth, bound }) {
+async function reflect(sent, { input, inputs = null, auth, bound, asset = CUSDT }) {
   const ix = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256 });
   const cp = ix.pool, norm = (x) => cp._internal.hx(cp._internal.b32(x));
-  const C = dapp.pedersenCommit(AMOUNT, BLINDING).toAffine(), cx = word(C.x), cy = word(C.y);
-  const key = cp.outpointKey('0x' + rev(input.utxo.txid), input.utxo.vout);
-  ix.state()._acc.live.insert(key, cp.commitmentHash(cx, cy), '0x' + CUSDT, auth, bound);
-  ix.coords().set(norm(key), { cx, cy });
+  let key = null;
+  for (const n of (inputs || [input])) {      // every note the transfer spends is live before its block
+    const C = dapp.pedersenCommit(n.amount ?? AMOUNT, n.blinding ?? BLINDING).toAffine(), cx = word(C.x), cy = word(C.y);
+    const k0 = cp.outpointKey('0x' + rev(n.utxo.txid), n.utxo.vout);
+    key ||= k0;
+    ix.state()._acc.live.insert(k0, cp.commitmentHash(cx, cy), '0x' + asset, auth, bound);
+    ix.coords().set(norm(k0), { cx, cy });
+  }
   const rows = [sent.commitHex, sent.revealHex].map((h) => { const t = bs.parseTx(h); return { txidDisplay: t.txid, rawHex: strip(h), decode: classifyConfidentialTx('0x' + strip(h)), vins: t.inputs.map((i) => ({ prevTxidDisplay: i.txid, vout: i.vout })) }; });
   const before = ix.state().counts();
   const out = await ix.assembleBlocks([{ txs: rows }], { headers: [], anchorHeight: 100, chainBinding: BINDING });
@@ -172,6 +177,50 @@ await section('5. TAC is unchanged; a stealth recipient for a bridged token is r
   let err = null;
   try { await dapp.buildAndBroadcastCXferMulti({ assetIdHex: CUSDT, recipients: [{ stealthAddress: 'tcs1example', amount: SEND }], forceUtxos: [noteAt()], useBpp: true }); } catch (e) { err = e; }
   ok(err && /stealth/.test(err.message) && broadcasts.length === 0, `refused with nothing sent (${err ? err.message.slice(0, 70) : 'no error'})`);
+});
+
+await section('7. TAC sent straight from the Taproot address: no move first, and the reflection folds it', async () => {
+  const mk = (txid, amount, blinding) => ({ txid, vout: 0, sats: NOTE_SATS, amount, blinding, confirmed: true, credited: true });
+  const A = mk('71'.repeat(32), 500n, BLINDING), B = mk('72'.repeat(32), 300n, BLINDING + 1n), PENDING = { ...mk('73'.repeat(32), 900n, BLINDING + 2n), confirmed: false };
+  const toInput = (n) => ({ utxo: { txid: n.txid, vout: 0, value: n.sats }, amount: n.amount, blinding: n.blinding });
+  dapp.rememberValidated([`${A.txid}:0`, `${B.txid}:0`]);      // the note check is not what is under test (crossout-note-move.test.mjs and the Taproot move above cover the spend)
+  dapp._testSetBridgedOpenOverride(async () => [A, B, PENDING]);
+  const run = async (amount) => { broadcasts = []; const r = await dapp.sendBridgedTac({ recipientPubHex: bytesToHex(RECIP_PUB), amount }); const [commitHex, revealHex] = broadcasts; const reveal = bs.parseTx(revealHex); return { r, commitHex, revealHex, reveal, env: dapp.decodeEnvelopeScript(reveal.inputs[0].witness[1]) }; };
+
+  // the picker: the larger note first, only what covers it, an unconfirmed arrival never
+  const pick = (amt, tp, hd = []) => dapp._pickBridgedTacInputs(amt, tp.map((n) => ({ ...toInput(n), taprootKeyPath: true })), hd).map((x) => x.amount);
+  ok(JSON.stringify(pick(400n, [A, B]).map(String)) === '["500"]', 'one note covers 400: the 500 note alone');
+  ok(JSON.stringify(pick(700n, [A, B]).map(String)) === '["500","300"]', 'two notes cover 700');
+  ok(JSON.stringify(pick(600n, [A], [{ ...toInput(B) }]).map(String)) === '["500","300"]', 'a short Taproot balance is topped up from notes held at the Bitcoin address');
+  let e1 = null; try { pick(900n, [A, B]); } catch (e) { e1 = e; }
+  ok(e1 && /spendable/.test(e1.message), `more than is held is refused (${e1?.message})`);
+  let e2 = null; try { dapp._pickBridgedTacInputs(11n, Array.from({ length: 11 }, (_, i) => ({ ...toInput(mk(String(i + 10).repeat(32).slice(0, 64), 1n, 1n)), taprootKeyPath: true })), []); } catch (e) { e2 = e; }
+  ok(e2 && e2.tooManyNotes, 'a send that would need more than ten notes says so');
+
+  // a 200 send out of the 500 note: recipient + change, signed by key path, a plain 0x22/0x23 transfer
+  const s = await run(200n);
+  ok(broadcasts.length === 2, 'commit then reveal are broadcast');
+  ok(s.env && (s.env.opcode === 0x22 || s.env.opcode === 0x23), `a plain TAC transfer (0x${s.env.opcode.toString(16)}), not a bound one`);
+  ok(s.reveal.inputs.length === 2 && s.reveal.inputs[1].txid === A.txid && s.reveal.inputs[1].witness.length === 1 && s.reveal.inputs[1].witness[0].length === 64, 'it spends the 500 note, by a 64-byte key-path signature');
+  ok(bytesToHex(s.reveal.outputs[0].script) === bytesToHex(p2wpkh(RECIP_PUB)) && bytesToHex(s.reveal.outputs[1].script) === bytesToHex(p2wpkh(PUB)), 'vout 0 pays the recipient, vout 1 is change back to the sender\'s Bitcoin address');
+  const m = await reflect(s, { input: toInput(A), auth: '0x' + bytesToHex(XONLY), bound: 0, asset: TAC });
+  const t0 = m.triple(s.reveal.txid, 0), t1 = m.triple(s.reveal.txid, 1);
+  ok(m.folded[1] === 2 && m.skipped.length === 0 && t0 && t1 && !m.inputLive, `the reflection folds both outputs and nullifies the Taproot note (skipped: ${m.skipped.map((x) => x.reason).join(',') || 'none'})`);
+  ok(t0 && t1 && Number(t0[4]) === 0 && Number(t1[4]) === 0, 'both outputs are ordinary unbound notes: the recipient can resell or bridge them like any TAC');
+
+  // 700 needs both of two Taproot notes (fresh ones: the 500 note above is spent): one reveal, two key-path inputs, both folded
+  const C = mk('74'.repeat(32), 500n, BLINDING + 3n), D = mk('75'.repeat(32), 300n, BLINDING + 4n);
+  dapp.rememberValidated([`${C.txid}:0`, `${D.txid}:0`]);
+  dapp._testSetBridgedOpenOverride(async () => [C, D, PENDING]);
+  const s2 = await run(700n);
+  ok(s2.reveal.inputs.length === 3 && s2.reveal.inputs.slice(1).every((i) => i.witness.length === 1 && i.witness[0].length === 64), 'a 700 send spends both notes, each signed by key path');
+  const m2 = await reflect(s2, { inputs: [toInput(C), toInput(D)], auth: '0x' + bytesToHex(XONLY), bound: 0, asset: TAC });
+  ok(m2.folded[1] === 2 && m2.skipped.length === 0 && !m2.inputLive && m2.after.spent === m2.before.spent + 2, 'the reflection folds it: payment and change live, both Taproot notes nullified');
+
+  // nothing unconfirmed is spent
+  let e3 = null; try { await run(1_000n); } catch (e) { e3 = e; }
+  ok(e3 && /spendable/.test(e3.message), 'the 900 note still waiting for its confirmation is not counted');
+  dapp._testSetBridgedOpenOverride(null);
 });
 
 await section('6. the wallet names bridged tokens it has no etch for', async () => {

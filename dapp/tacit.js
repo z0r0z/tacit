@@ -16283,6 +16283,47 @@ async function moveBridgedNote({ txid, vout = 0, assetIdHex = CANONICAL_TAC_ASSE
     onProgress,
   });
 }
+// TAC bridged from Ethereum is delivered to the key's own Taproot address. A send spends those notes right there, signed by the key (the key-path signature a move
+// uses), so there is no move to make, and wait a block for, before the first payment. The notes it spends are the Taproot ones the bridge minted (confirmed, unspent, not
+// in a bridge in progress, each checked the way a move checks its note), and, when they fall short of the amount, notes held at the key's Bitcoin address. What is left of
+// the last note comes back to the Bitcoin address as change. TAC only: the other bridged tokens move by the bound transfer.
+const BRIDGED_SEND_MAX_INPUTS = 10;
+function _pickBridgedTacInputs(amount, taproot, held, maxInputs = BRIDGED_SEND_MAX_INPUTS) {
+  amount = BigInt(amount);
+  const big = (a, b) => (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0);
+  const take = (xs, need) => { const out = []; let got = 0n; for (const x of [...xs].sort(big)) { if (got >= need) break; out.push(x); got += x.amount; } return { out, got }; };
+  const tp = take(taproot, amount);
+  let picked = tp.out;
+  if (tp.got < amount) {
+    const hd = take(held, amount - tp.got);
+    if (tp.got + hd.got < amount) throw new Error(`you hold ${tp.got + hd.got} of the ${amount} units asked, spendable now`);
+    picked = [...tp.out, ...hd.out];
+  }
+  if (picked.length > maxInputs) throw Object.assign(new Error(`That amount takes ${picked.length} notes, and one send spends at most ${maxInputs}. Send less, or combine your notes first in the Bitcoin wallet's Notes.`), { tooManyNotes: true });
+  return picked;
+}
+let _bridgedOpenOverride = null;
+function _testSetBridgedOpenOverride(fn) { _bridgedOpenOverride = fn; }
+async function sendBridgedTac({ recipientPubHex, amount, onProgress = null } = {}) {
+  await ensurePrivkey();
+  if (NET.name !== 'mainnet') throw new Error('sending bridged TAC is for mainnet');
+  amount = BigInt(amount);
+  if (amount <= 0n) throw new Error('amount must be > 0');
+  const id = CANONICAL_TAC_ASSET_ID_HEX, spk = bytesToHex(p2trScript(wallet.pub.slice(1)));
+  const open = (_bridgedOpenOverride ? await _bridgedOpenOverride(id) : await _bridgedOpen(id))
+    .filter((n) => n.credited !== false && n.confirmed && n.amount != null && n.blinding != null && !_burndepReserved(n.txid, n.vout) && !_assetNoteJustSpent(n.txid, n.vout))
+    .map((n) => ({ utxo: { txid: n.txid, vout: Number(n.vout), value: Number(n.sats) }, amount: BigInt(n.amount), blinding: BigInt(n.blinding), scriptpubkey: spk, taprootKeyPath: true }));
+  const h = (await scanHoldings()).get(id);
+  const held = (h?.utxos || []).filter((x) => x && x.utxo && !x.stealthTweakedSk && !_assetNoteJustSpent(x.utxo.txid, x.utxo.vout));
+  const picked = _pickBridgedTacInputs(amount, open, held);
+  for (const x of picked) {
+    if (x.taprootKeyPath !== true) continue;
+    const os = await getOutspend(x.utxo.txid, x.utxo.vout);
+    if (os && os.spent === true) throw new Error('that note is already spent');
+    await requireValidatedLot(x.utxo.txid, x.utxo.vout, 'this note');
+  }
+  return buildAndBroadcastCXferMulti({ assetIdHex: id, recipients: [{ pubHex: String(recipientPubHex || ''), amount }], forceUtxos: picked, onProgress });
+}
 let _crossoutNotes = null, _crossoutNotesNet = null;
 let _spentValuesRead = null;
 function _spentValuesOf(walletPriv) {
@@ -62698,7 +62739,7 @@ export {
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
-  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, swapReceiptNotes, moveBridgedNote, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
+  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, swapReceiptNotes, moveBridgedNote, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,
