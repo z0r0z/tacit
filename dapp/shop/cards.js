@@ -34,6 +34,10 @@ export const COLLECTIONS = [
   { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
   { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
 ];
+// Collections whose ids are 256-bit salts, not a numbered run: the vanity-address market (VanityMarket, philogy's CREATE3 address tokens: a token is the right to deploy any
+// contract to one address). They are never scanned by id (a holder's tokens come from Blockscout) and their picture is drawn from the address itself.
+export const VANITY_MARKET = '0x000000000000b361194cfe6312EE3210d53C15AA';
+export const WIDE = [{ address: VANITY_MARKET, key: 'vanity', name: 'Vanity addresses' }];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
   sold: '0x355a0781c6b4df8ad26af209e2e9b083bc0f17116f577b338b2157ceb7305cc6',      // Sold(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, bytes32 order, address recipient, bool eth, uint256 price, uint256 fee, bool shielded)
@@ -66,7 +70,7 @@ export function checksumOk(a, keccak) {
 }
 export const isId = (h) => /^0x[0-9a-f]{64}$/.test(String(h));
 export const sameAddress = (a, b) => isAddress(a) && isAddress(b) && a.toLowerCase() === b.toLowerCase();
-export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || null;
+export const collectionOf = (address) => COLLECTIONS.find((c) => sameAddress(c.address, address)) || WIDE.find((c) => sameAddress(c.address, address)) || null;
 
 // ── a listing ──
 // The struct the seller signs, in the shop's order. Prices are TAC wei and ETH wei (0: not sold for that); the two commitments are the pool notes the proceeds go to (zero: paid to
@@ -106,6 +110,29 @@ export const ownerOfData = (id) => SEL.ownerOf + word(id);
 export const isApprovedForAllData = (owner, op) => SEL.isApprovedForAll + addrWord(owner) + addrWord(op);
 export const setApprovalForAllData = (op, yes = true) => SEL.setApprovalForAll + addrWord(op) + word(yes ? 1 : 0);
 export const tokenURIData = (id) => SEL.tokenURI + word(id);
+// The vanity market's own reads: a token's nonce (which of its addresses it stands for) and the address a salt and nonce give.
+export const getTokenDataData = (id) => '0xb09afec1' + word(id);
+export const computeAddressData = (id, nonce) => '0xe7139a09' + word(id) + word(nonce);
+// Leading zero bits of an address: what a vanity address is priced and ranked by.
+export function leadingZeroBits(address) {
+  let bits = 0;
+  for (const ch of String(address).replace(/^0x/, '').toLowerCase()) { const n = parseInt(ch, 16); if (!(n >= 0)) return 0; if (n === 0) bits += 4; else return bits + Math.clz32(n) - 28; }
+  return bits;
+}
+// The card's picture, drawn from the address alone (no network): the address in four rows, its leading zeros in gold, and what they are worth. '' for anything that is not an address.
+export function vanitySvg(address) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(address))) return '';
+  const h = address.slice(2).toLowerCase(), zeros = h.match(/^0*/)[0].length, bits = leadingZeroBits(address);
+  const rows = [0, 1, 2, 3].map((r) => {
+    const part = h.slice(r * 10, r * 10 + 10), z = Math.max(0, Math.min(10, zeros - r * 10));
+    return `<text x="22" y="${112 + r * 30}" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="21" letter-spacing="1.5">${z ? `<tspan fill="#ffc533">${part.slice(0, z)}</tspan>` : ''}${z < 10 ? `<tspan fill="#f1eadb">${part.slice(z)}</tspan>` : ''}</text>`;
+  }).join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b160c"/><stop offset="1" stop-color="#0c0a06"/></linearGradient></defs>`
+    + `<rect width="256" height="256" fill="url(#g)"/><rect x="8" y="8" width="240" height="240" rx="14" fill="none" stroke="#ffc533" stroke-opacity=".35"/>`
+    + `<text x="22" y="48" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="11" letter-spacing="3" fill="#ffc533" fill-opacity=".8">VANITY ADDRESS</text>`
+    + `<text x="22" y="86" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="21" fill="#f1eadb" fill-opacity=".45">0x</text>${rows}`
+    + `<text x="22" y="236" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#f1eadb" fill-opacity=".7">${zeros} zeros · ${bits} bits</text></svg>`;
+}
 export const nftBalanceData = (who) => SEL.balanceOf + addrWord(who);
 
 // ── reading answers ──
@@ -191,12 +218,13 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE'], ['vanity', 'Addresses']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, AEON)) return 'aeon';
   if (sameAddress(collection, FACE)) return 'face';
+  if (sameAddress(collection, VANITY_MARKET)) return 'vanity';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -211,6 +239,7 @@ export function cardName(collection, tokenId) {
   if (k === 'milady') return `Milady #${id}`;
   if (k === 'aeon') return `AEON #${id}`;
   if (k === 'face') return `FACE #${id}`;
+  if (k === 'vanity') return 'Vanity address';
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;

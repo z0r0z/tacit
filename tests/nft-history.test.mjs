@@ -47,3 +47,10 @@ test('an upstream failure or a bad answer is a 502 and is not kept', async () =>
   assert.equal((await h2(C, '1')).status, 502);
   bad = false; assert.equal((await h(C, '1')).ok, true); assert.equal(n, 2);
 });
+
+test('a vanity-market id (77 digits) is asked about whole', async () => {
+  const M = '0x000000000000b361194cfe6312ee3210d53c15aa', BIG = '3094210548207974195227936584753094210548207974195227936584751234'; let asked = '';
+  const h = makeNftHistory({ collections: [M], fetchJson: async (u) => { asked = u; return { items: [] }; } });
+  assert.equal((await h(M, BIG)).ok, true); assert.match(asked, new RegExp(`/instances/${BIG}/transfers$`));
+  assert.equal((await h(M, '1'.repeat(79))).status, 400);
+});

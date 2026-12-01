@@ -3,11 +3,11 @@
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
 // asking each collection who holds every id, and a listing is a signature and the transaction that posts it, sent together with the collection's one approval when
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
-import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
+import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName as cardNameBase, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=60f5a3dc';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, DEFAULT_DAYS, staleListings, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, FACE, VANITY_MARKET, WIDE, vanitySvg, leadingZeroBits, getTokenDataData, computeAddressData, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=d9d993d6';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=79e52b44';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=2fbc280a';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -26,6 +26,11 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const SUB = { addresses: null, cards: 'NFTs, sold by their holders for TAC or ETH, or bought privately through your shielded tETH or the Tacit chain — nobody can tie the purchase to your balance.' };
   const art = new Map();          // `${collection}:${id}` -> { image, name } | 'wait' | null
   const keyOf = (collection, id) => `${String(collection).toLowerCase()}:${BigInt(id)}`;
+  // a vanity-address card is named by its address (read from the market once the picture is drawn): the shortened address, not the 77-digit token id
+  const cardName = (collection, id) => {
+    const m = kindOf(collection, id) === 'vanity' ? art.get(keyOf(collection, id)) : null;
+    return m && m !== 'wait' && m.name ? m.name : cardNameBase(collection, id);
+  };
   const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
 
   // ── the tabs ──
@@ -86,7 +91,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const j = await (await fetch(`${SALES_API}?limit=12`, { signal: AbortSignal.timeout(8000) })).json();
       if (!j?.ok || !Array.isArray(j.sales)) return;
-      C.sales = { sales: j.sales.filter((x) => collectionOf(x.c) && /^\d{1,9}$/.test(String(x.id)) && /^\d+$/.test(String(x.price))), stats: j.stats };
+      C.sales = { sales: j.sales.filter((x) => collectionOf(x.c) && /^\d{1,78}$/.test(String(x.id)) && /^\d+$/.test(String(x.price))), stats: j.stats };
       for (const x of C.sales.sales) { wantArt(x.c, x.id); const k = keyOf(x.c, x.id); if (!(k in C.last)) C.last[k] = x; }
       render(); renderMine();
     } catch { /* the shelf is as it was */ }
@@ -141,7 +146,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   async function readOpen() {
     if (!SHOP || Date.now() - C.openAt < 10 * 60e3) return;
     C.openAt = Date.now();
-    await Promise.all(COLLECTIONS.map((c) => call(SHOP, allowedData(c.address)).then((r) => { const v = decodeBool(r); if (v !== null) C.open[lcAddr(c.address)] = v; }, () => {})));
+    await Promise.all([...COLLECTIONS, ...WIDE].map((c) => call(SHOP, allowedData(c.address)).then((r) => { const v = decodeBool(r); if (v !== null) C.open[lcAddr(c.address)] = v; }, () => {})));
     render(); renderMine();
   }
 
@@ -221,10 +226,30 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   function wantArt(collection, id) {
     const k = keyOf(collection, id);
     if (art.has(k)) return;
+    if (sameAddress(collection, VANITY_MARKET)) { art.set(k, 'wait'); vanityArt(collection, id, k); paintArt(k); return; }
     // a zOrg's picture is a function of its id: drawn here at once, with no network; its traits and story come from the server for the card's page
     if (sameAddress(collection, COLLECTIONS[1].address)) { try { art.set(k, { image: `data:image/svg+xml;base64,${btoa(zorgzSvg(Number(id), 256))}`, name: null, description: null, attributes: [], partial: true }); } catch { art.set(k, 'wait'); } }
     else art.set(k, 'wait');
     artQueue.push({ collection, id, k }); pumpArt(); paintArt(k);
+  }
+  // A vanity token's card: its nonce and address are read from the market (two eth_calls), the picture is drawn from the address here, no server. A token the market does not know
+  // (burned, or never minted) is a card with no art.
+  async function vanityArt(collection, id, k) {
+    try {
+      const td = String(await call(collection, getTokenDataData(id))).replace(/^0x/, '');
+      if (td.length < 128 || BigInt('0x' + td.slice(0, 64)) !== 1n) throw new Error('not a token');
+      const nonce = BigInt('0x' + td.slice(64, 128));
+      const addr = decodeAddress(await call(collection, computeAddressData(id, nonce)));
+      const svg = addr ? vanitySvg(addr) : '';
+      if (!svg) throw new Error('no address');
+      const bits = leadingZeroBits(addr), zeros = addr.slice(2).match(/^0*/)[0].length;
+      art.set(k, { image: `data:image/svg+xml;base64,${btoa(svg)}`, name: `${addr.slice(0, 8)}…${addr.slice(-6)}`, address: addr,
+        description: `The right to deploy any contract to ${addr}, on Ethereum, through the vanity market. Burn this token with its init code and the contract lands at exactly this address.`,
+        attributes: [{ trait_type: 'Zero bits', value: bits }, { trait_type: 'Leading zeros', value: zeros }, { trait_type: 'Nonce', value: Number(nonce) }] });
+    } catch { art.set(k, null); }
+    paintArt(k);
+    render(true); renderMine();
+    if (C.view) renderModal();
   }
   // a card's metadata from the server (read once from the contract, cached for a day, the same for everyone): undefined when it did not answer, and the card's own contract is asked
   async function metaFromApi(collection, id) {
@@ -275,7 +300,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // a fixed, known-good card from each collection, shown small on its chip so a kind can be told apart by eye: always the same one, never scanned from the
   // shelf (which may have none of a kind for sale right now) and never fetched more than once
   const CHIP_CARD = { zombi: [ZOMBI, 1n], zorgified: [ZOMBI, HYBRID_OFFSET + 1410n], zorgz: [COLLECTIONS[1].address, 42n], milady: [MILADY, 1n], aeon: [AEON, 1n], face: [FACE, 1n] };
-  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE };
+  const CHIP_GATE = { milady: MILADY, aeon: AEON, face: FACE, vanity: VANITY_MARKET };
   const chipThumb = (kind) => {
     const c = CHIP_CARD[kind];
     if (!c) return '';
@@ -926,6 +951,24 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       return cards.filter((c, i) => sameAddress(decodeAddress(out[i]), who));
     } catch { return null; }
   }
+  // A wallet's vanity tokens: Blockscout lists them by holder (public, no key), then each is checked against the market's own ownerOf. Only when the shop sells the collection.
+  async function vanityMine(who) {
+    if (C.open[lcAddr(VANITY_MARKET)] === false) return [];
+    try {
+      const out = [];
+      let next = '';
+      for (let page = 0; page < 5; page++) {
+        const j = await (await fetch(`https://eth.blockscout.com/api/v2/tokens/${VANITY_MARKET}/instances?holder_address_hash=${who}${next}`, { signal: AbortSignal.timeout(10000) })).json();
+        for (const x of Array.isArray(j?.items) ? j.items : []) if (/^\d{1,78}$/.test(String(x.id))) out.push({ collection: VANITY_MARKET, tokenId: BigInt(x.id) });
+        const np = j?.next_page_params;
+        if (!np) break;
+        next = '&' + new URLSearchParams(Object.entries(np).map(([k, v]) => [k, String(v)])).toString();
+      }
+      if (!out.length) return [];
+      const owners = decodeBatch(await call(MULTICALL3, encodeBatch(out.map((c) => ({ to: c.collection, data: ownerOfData(c.tokenId) })))), out.length);
+      return out.filter((c, i) => sameAddress(decodeAddress(owners[i]), who));
+    } catch { return []; }
+  }
   async function scanMine() {
     const who = W.account;
     if (!who) return;
@@ -936,7 +979,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     try {
       const indexed = await fromIndex(who);
       if (stale()) return;
-      if (indexed) { C.mine = indexed; for (const m of indexed) wantArt(m.collection, m.tokenId); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
+      if (indexed) { const v = await vanityMine(who); if (stale()) return; C.mine = [...indexed, ...v]; for (const m of C.mine) wantArt(m.collection, m.tokenId); readHybrids(indexed.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId)); return; }
       const want = await Promise.all(COLLECTIONS.map((c) => call(c.address, nftBalanceData(who)).then(decodeWord)));
       if (want.some((n) => n === null)) throw new Error('unread');
       const head = want[COLLECTIONS.findIndex((c) => c.address === ZOMBI)] > 0n ? Number(BigInt(await rpc('eth_blockNumber', []))) : 0;
@@ -956,7 +999,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
           C.scanDone += part.length; renderMine();
         }
       }
+      const vm = await vanityMine(who);
       if (stale()) return;
+      found.push(...vm);
       C.mine = found;
       for (const m of found) wantArt(m.collection, m.tokenId);
       readHybrids(found.filter((m) => kindOf(m.collection, m.tokenId) === 'zorgz').map((m) => m.tokenId));
