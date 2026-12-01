@@ -343,6 +343,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           // looks the same as a large collection and misses anything that comes
           // and goes between them entirely.
           uptimeSec: Math.round(process.uptime()),
+          // which commit this process was built from (Render sets it), so a deploy can be checked from outside
+          commit: String(process.env.RENDER_GIT_COMMIT || '').slice(0, 9) || null,
           mem: srv.memGuard?.snapshot?.() ?? null,
           guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
           client: describeClient(nodeReq, env),
