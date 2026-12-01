@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=0babc619')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=2c6741cc')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -1041,6 +1041,7 @@ function useLinks() {
     ['/#private/bitcoin/out', 'Bridge it to Bitcoin', 'To your own Bitcoin address, and back when you like. 0.001 to 0.5 tETH a bridge, usually a few hours.', '', 'btc'],
     [`/#card=shield:eth:wallet${amt}`, 'Back to ETH', `One for one, to your wallet or any address. Relay fee: ${fee}.`, '', 'eth'],
     ['/#private/bitcoin/back', 'Bring tETH back from Bitcoin', 'Return what you bridged as private tETH.', '', 'teth'],
+    ['/swap/#pool', 'tETH / TAC pool on Bitcoin', 'Swap in it, or put tETH and TAC in and earn its fee. For tETH you hold on Bitcoin.', '', 'btc'],
   ];
 }
 // What the key last held on its Bitcoin address, as the front page kept it: public figures only (a total, a count), local to this browser.
