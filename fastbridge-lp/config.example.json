@@ -35,5 +35,12 @@
     "refundMarginSecs": 600,
     "maxOfferAgeSecs": 3600,
     "confs": [["0", 1], ["50000000000", 2], ["100000000000", 3]]
+  },
+  "stuck": {
+    "enabled": false,
+    "swapHops": 3,
+    "cap": 255,
+    "refuse": ["pool-exit"],
+    "nearLimitAction": "account"
   }
 }

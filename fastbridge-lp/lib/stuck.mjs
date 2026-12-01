@@ -75,6 +75,24 @@ export function classifyInputs(verdicts, cfg) {
   return { class: clean ? 'clean-traced' : 'near-limit', hops, reason: clean ? `${hops} combined hop(s)` : `${hops} combined hop(s): the swap's ${cfg.swapHops} steps would pass ${cfg.cap}` };
 }
 
+// Map the burndep trace's answer (POST /reflection/burndep/trace) to a lineage-style verdict, mirroring the classes
+// dapp/burndep-ux.js `lineage()`/`unprovableThrough` and tools/fastbridge-lp-inventory.mjs produce. `res` is the parsed
+// answer: { ok, hops } on success, else { ok:false, error }. A note still being read, or any unrecognised answer, is
+// `unread` so the screen fails closed. (A `tracked` note traces as ok with few hops, which classifies clean-traced.)
+export function verdictFromTrace(res = {}) {
+  if (res.ok) return { state: 'traced', hops: Number(res.hops) || 0 };
+  const m = String(res.error || res.status || '');
+  const kind = /classified as '([a-z_]+)'/.exec(m), op = /resolvable leaf \(opcode 0x([0-9a-f]{2})\)/i.exec(m);
+  let through = null;
+  if (kind) through = kind[1] === 'crossout_mint' ? 'arrived' : /^(swap|lp_|harvest|protocol_fee|farm)/.test(kind[1]) ? 'pool' : 'other';
+  else if (/does not recogni/i.test(m) || (op && /^6[cd]$/i.test(op[1]))) through = 'shielded';
+  else if (op) through = 'other';
+  else if (/not produced by a known cxfer and not a supply leaf|non-confidential input at index|atomic settlement whose asset input/i.test(m)) through = 'other';
+  if (through) return { state: 'unprovable', through };
+  if (/exceed|too long|more than \d+ transfers|max.?depth|provenance exceeded/i.test(m)) return { state: 'long' };
+  return { state: 'unread' };
+}
+
 // The policy.screen the Ethereum locker calls (dapp/fastbridge-el.js:154) at lock-accept. `vet(inputs)` returns a
 // Map<`${txid}:${vout}`, verdict>. Returns { why } to refuse the lock, { why, retry:true } to ask again, or null to go on.
 export function makeStuckScreen({ vet, cfg }) {
