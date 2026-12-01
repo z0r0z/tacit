@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=8c839970">
+<link rel="modulepreload" href="/shop/app.js?cb=4c5cf86b">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -42,7 +42,7 @@
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=bd9e64f2">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=7e69b216">
 <link rel="modulepreload" href="/shop/cards.js?cb=4589a99c">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=fd0139f5">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -241,6 +241,10 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .cname { display: grid; gap: 1px; min-width: 0; }
 .cname b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cname small { font-size: 11.5px; color: var(--mute); }
+.card > .cprices .cprice { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cname .cmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 18px; }
+.cname .cmeta .rank.top { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--orange, #ffc533) 22%, transparent); color: var(--ink); }
+.cname .cmeta .soon { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
 .cname .rank { color: var(--ink); font-variant-numeric: tabular-nums; }
 .cname .transmuted { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .filters .kcs + .kcs { margin-top: 2px; }
@@ -255,6 +259,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .bought p { margin: 0; overflow-wrap: anywhere; }
 .bought a { color: var(--ink); }
 .sellform { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 18px 0 0; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; }
+.payrow { display: grid; grid-template-columns: minmax(0, 1fr); }
 .sellform h3 { margin: 0; font: 400 22px/1.15 var(--serif); }
 .sellform .linkbtn { justify-self: start; margin-top: 12px; }
 .sellform .cnote { margin-top: 12px; }
@@ -394,6 +399,10 @@ html.cm-open { overflow: hidden; }
   .cm { grid-template-columns: minmax(0, 1fr); gap: 16px; margin: auto 0 0; padding: 16px; border-radius: 20px 20px 0 0; animation-name: cmup; }
   .cm-art { position: static; justify-self: center; width: min(100%, 340px); }
   #cm-title { font-size: 30px; }
+  /* the Pay button stays in reach while the options and the address field scroll; the chat bubble steps aside while a card's page is open */
+  .buyform .payrow { position: sticky; bottom: 0; z-index: 3; margin: 0 -16px -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--card); box-shadow: 0 -12px 14px -12px rgba(0, 0, 0, .28); }
+  .buyform .payrow .btn { margin: 0; }
+  html.cm-open #hw { display: none; }
 }
 @keyframes cmup { from { transform: translateY(24px); opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { .cm, .card .artlink .art { animation: none; transition: none; } .cm-art .art.wait, .cm-traits.wait .tr { animation: none; } }
@@ -757,6 +766,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=8c839970"></script>
+<script type="module" src="/shop/app.js?cb=4c5cf86b"></script>
 </body>
 </html>

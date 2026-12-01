@@ -382,13 +382,21 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   // a price as a line: the amount, its mark and its dollars
   const full = (wei) => amountText(wei, 8);              // a price is shown whole: a seller can name eight decimals
   const priceLine = (wei, eth) => `<span class="cprice">${eth ? ETH_MARK : TAC_MARK}${esc(full(wei))} ${eth ? 'ETH' : 'TAC'}${usdOf(wei, eth ? ethUsd() : tacUsd()) ? `<em class="usd">${esc(usdOf(wei, eth ? ethUsd() : tacUsd()))}</em>` : ''}</span>`;
+  // a tile's rank: a gold "Top 5%" chip when it is in the rarest tenth of its group, a quiet "Rank 6,721" otherwise (nothing before the ranks are read)
+  const tileRank = (collection, id) => {
+    const k = rankOf(collection, id);
+    if (!k) return '';
+    return (100 * k.r) / k.n <= 10 ? `<small class="rank top" title="Rarity rank ${k.r.toLocaleString('en-US')} of ${k.n.toLocaleString('en-US')}">Top ${esc(topShare(k.r, k.n))}</small>` : `<small class="rank" title="Rarity rank, as OpenSea ranks cards (OpenRarity): 1 is the rarest">Rank ${k.r.toLocaleString('en-US')}</small>`;
+  };
   function tile(x) {
     const L = x.listing, busy = C.busy === x.id, mine = sameAddress(L.seller, W.account), off = !!C.busy;
     const prices = `${L.priceTac > 0n ? priceLine(L.priceTac, false) : ''}${L.priceEth > 0n ? priceLine(L.priceEth, true) : ''}`;
+    // the time left is worth saying only when it is close (a day or less); the card's page has it always
+    const soon = Number(L.expiry) - Math.floor(Date.now() / 1000) < 86400;
     return `<li class="card${busy || C.pick === x.id ? ' busy' : ''}" data-id="${esc(x.id)}">
       <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${esc(cardName(L.collection, L.tokenId))}: details">${artTag(L.collection, L.tokenId)}</button>
-      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b>${rankLine(L.collection, L.tokenId)}${transmutedBadge(L.collection, L.tokenId)}<small>${esc(untilText(L.expiry))}${mine ? ' · yours' : ''}</small></div>
       <div class="cprices">${prices}</div>
+      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}${transmutedBadge(L.collection, L.tokenId)}${mine ? '<small>yours</small>' : ''}${soon ? `<small class="soon">${esc(untilText(L.expiry))}</small>` : ''}</span></div>
       <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-expanded="${C.pick === x.id}" ${off ? 'disabled' : ''}>Buy</button>`}</div>
       ${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
     </li>`;
@@ -437,8 +445,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <h3 tabindex="-1">Pay for ${esc(cardName(L.collection, L.tokenId))}</h3>
       <div class="payways" role="radiogroup" aria-label="Pay with">${ways.map(([k, t, sub, a, badge]) => `<label class="way"><input type="radio" name="way" value="${k}" ${k === way ? 'checked' : ''}><span class="wico">${k === 'private' ? LOCK : k === 'chain' ? CHAIN_MARK : k === 'tac' ? TAC_MARK : ETH_MARK}</span><span class="wtx"><b>${esc(t)}</b>${badge ? `<em class="best">${esc(badge)}</em>` : ''}<small>${esc(sub)}</small></span>${a ? `<span class="wamt">${a}</span>` : ''}</label>`).join('')}</div>
       <label class="to"><span>Send it to <small id="ctohint">(${esc(toHint)})</small></span><input id="cto" inputmode="text" autocomplete="off" spellcheck="false" placeholder="${esc(ph)}" value="${esc(C.to)}"></label>
-      <button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
-      <button class="linkbtn" type="button" id="buycancel">Not now</button>
+      <div class="payrow"><button class="btn" type="submit" id="paygo" ${C.busy ? 'disabled' : ''}>${esc(go)}</button>
+      <button class="linkbtn" type="button" id="buycancel">Not now</button></div>
       ${C.noteAt === x.id ? NOTE : ''}
     </form>`;
   }
