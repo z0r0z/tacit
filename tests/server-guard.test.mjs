@@ -88,5 +88,24 @@ await test('through the real server: a crowd asking for the board is one read of
   await new Promise((r) => server.close(r));
 });
 
+await test('an answer the harness writes itself (shed 503, 413, 500) carries CORS headers, so the browser sees the status and Retry-After, not a CORS failure', async () => {
+  const { buildEnv, createCtxFactory, createTacitServer } = await import('../server/harness.mjs');
+  const driver = createMemDriver(), env = buildEnv(driver);
+  let release; const gate = new Promise((r) => { release = r; });
+  const worker = { fetch: async (req) => { if (new URL(req.url).pathname === '/boom') throw new Error('boom'); await gate; return new Response('{}', { status: 200 }); } };
+  const server = createTacitServer({ workerModule: worker, env: { ...env, SHED_MAX_POLLS: '1' }, driver, ctxFactory: createCtxFactory() });
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const h = { origin: 'https://tacit.finance' };
+  const held = fetch(`${base}/prover/pool/lease`, { method: 'POST', headers: h, body: '{}' }); // one poll in flight fills the cap
+  await new Promise((r) => setTimeout(r, 50));
+  const shed = await fetch(`${base}/prover/community/beat`, { method: 'POST', headers: h, body: '{}' });
+  assert.equal(shed.status, 503); assert.ok(Number(shed.headers.get('retry-after')) >= 10);
+  assert.equal(shed.headers.get('access-control-allow-origin'), '*'); assert.match(shed.headers.get('access-control-expose-headers'), /Retry-After/i);
+  const boom = await fetch(`${base}/boom`, { headers: h }); assert.equal(boom.status, 500); assert.equal(boom.headers.get('access-control-allow-origin'), '*');
+  release(); await held;
+  await new Promise((r) => server.close(r));
+});
+
 console.log(`\n${passed}/${ran} server guard checks passed`);
 process.exit(process.exitCode || 0);

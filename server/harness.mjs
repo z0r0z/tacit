@@ -312,6 +312,10 @@ const memTraceBytes = (() => {
 
 // `sealed(nodeReq, nodeRes, handle)`: a gateway in front of the handler (server/sealed-api.mjs). It takes the requests meant for it and returns true, and it runs
 // the requests it carries through `handle`, the handler below, as if they had come in on their own.
+// Every answer the harness itself writes (shed, busy, too large, storage down, internal error) carries the same CORS headers the worker's answers do,
+// so a browser reads the status and Retry-After instead of reporting a CORS failure for what is really a 503.
+const CORS_HEAD = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, GET, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Expose-Headers': 'Retry-After' };
+
 export function createTacitServer({ workerModule, env, driver, ctxFactory, sealed = null }) {
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
@@ -329,8 +333,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
     try {
       if (nodeReq.url === '/healthz') {
         if (Date.now() - dbAt > 5000) await Promise.race([probeDb(), new Promise((r) => setTimeout(r, 2500))]); // cheap PK probe; fails if storage is down
-        if (!dbOk) { nodeRes.writeHead(503, { 'Content-Type': 'application/json' }); nodeRes.end(JSON.stringify({ ok: false, error: 'storage is down' })); return; }
-        nodeRes.writeHead(200, { 'Content-Type': 'application/json' });
+        if (!dbOk) { nodeRes.writeHead(503, { ...CORS_HEAD, 'Content-Type': 'application/json' }); nodeRes.end(JSON.stringify({ ok: false, error: 'storage is down' })); return; }
+        nodeRes.writeHead(200, { ...CORS_HEAD, 'Content-Type': 'application/json' });
         nodeRes.end(JSON.stringify({
           ok: true,
           pending: ctxFactory.pending.size,
@@ -351,14 +355,14 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const full = disk.check(nodeReq.method, nodeReq.url, { authed: !!nodeReq.headers.authorization });
       if (full) {
         nodeReq.resume();
-        nodeRes.writeHead(full.status, { 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.writeHead(full.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
         nodeRes.end(JSON.stringify({ error: 'the service is not taking new writes of this kind just now: try again later', retryAfter: full.retryAfter }));
         return;
       }
       adm = guard.admit(nodeReq.method, nodeReq.url);
       if (!adm.ok) {
         nodeReq.resume();
-        nodeRes.writeHead(adm.status, { 'Content-Type': 'application/json', 'Retry-After': String(adm.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.writeHead(adm.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(adm.retryAfter), 'Cache-Control': 'no-store' });
         nodeRes.end(JSON.stringify({ error: 'busy: try again later', retryAfter: adm.retryAfter }));
         return;
       }
@@ -369,7 +373,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const declared = declaredBodyBytes(nodeReq);
       if (declared !== null && declared > bodyLimit) {
         nodeReq.resume(); // drain so the socket closes cleanly instead of stalling the client
-        nodeRes.writeHead(413, { 'Content-Type': 'application/json' });
+        nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json' });
         nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
         return;
       }
@@ -395,7 +399,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       // the flag wins and the client is told plainly.
       if (overBody()) {
         if (!nodeRes.headersSent) {
-          nodeRes.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' });
+          nodeRes.writeHead(413, { ...CORS_HEAD, 'Content-Type': 'application/json', Connection: 'close' });
         }
         if (!nodeRes.writableEnded) {
           nodeRes.end(JSON.stringify({ error: `request body exceeds ${bodyLimit} bytes` }));
@@ -415,9 +419,9 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       // the socket. Routine under any concurrent load, not a handler bug; nothing to write back to either.
       if (e?.code === 'ERR_STREAM_UNABLE_TO_PIPE') { console.log('[harness] client disconnected mid-response', nodeReq.method, logPath(nodeReq.url)); return; }
       console.error('[harness]', nodeReq.method, logPath(nodeReq.url), e?.stack || e);
-      if (!nodeRes.headersSent) nodeRes.writeHead(500, { 'Content-Type': 'application/json' });
+      if (!nodeRes.headersSent) nodeRes.writeHead(500, { ...CORS_HEAD, 'Content-Type': 'application/json' });
       if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: 'internal error' }));
-    } finally { if (adm) adm.done(); }
+    } finally { if (adm?.ok) adm.done(); }
   };
   const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes)));
   srv.diskGuard = disk;   // for a test, and for shutdown
