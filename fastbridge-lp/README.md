@@ -432,35 +432,44 @@ hop margin**, and stops advertising `anyTac`. Default off: with no `stuck` block
 everything).
 
 ```json
-"stuck": { "enabled": true, "swapHops": 3, "cap": 255, "refuse": ["pool-exit"], "nearLimitAction": "account" }
+"stuck": { "enabled": true, "swapHops": 2, "cap": 255, "refuse": ["pool-exit"], "nearLimitAction": "account" }
 ```
 
-- **Classes** (`lib/stuck.mjs`, from the bridge's own trace, as `dapp/burndep-ux.js` `lineage()` classes them):
-  `tracked` and `clean-traced` bring home; `pool-exit` (a shielded-pool exit, a pool/farm trade, TAC that arrived from Ethereum) never does;
-  `long` is over the proof's bound; `near-limit` is the subtle one.
-- **The hop margin.** The burn proof is bounded at `cap` (255) hops to the etch. The provider's **own lock and take are each a Tacit transfer**
-  (`dapp/adaptor-btc-tx.js`), and bringing a note home adds a pre-burn move (`docs/BRIDGE.md`), so a swap-and-bring-home spends `swapHops` (3) of
-  the budget. A `traced` note the holder can bridge at 254 hops is therefore **stuck once this provider takes it**. `near-limit` is a `traced` note
-  whose `hops + swapHops` would pass `cap`. A screen that calls every `traced` note bridgeable is wrong at this margin.
+- **Classes** (`lib/stuck.mjs`, from the reflection's live set and the bridge's own trace, as `dapp/burndep-ux.js` `lineage()` classes them):
+  `tracked` and `clean-traced` bring home; `pool-exit` (a shielded-pool exit, a pool/farm trade, an untraceable arrived-from-Ethereum note) never
+  does; `long` is over the proof's bound; `near-limit` is the subtle one.
+- **Tracked first.** A note the reflection already tracks bridges home in one transaction, so it is accepted without a trace — the screen checks the
+  live set first (`makeReflectionTracking`, `dapp/btcswap-notes.js`), exactly as the page's `lineage()` does. Only an untracked note is traced.
+- **The hop margin.** The burn proof is bounded at `cap` (255) hops to the etch; the pre-burn move home is already reserved inside that 255
+  (`docs/BRIDGE.md`, `MAX_HOPS_SOURCE = MAX_HOPS_BURN_HOME - 1`). The provider's **own lock and take are each a Tacit transfer**
+  (`dapp/adaptor-btc-tx.js`), so a swap adds `swapHops` (**2**) to the holder's note before it must come home. A `traced` note the holder can bridge
+  at 254 hops is therefore **stuck once this provider takes it** (254 + 2 > 255). `near-limit` is a `traced` note whose `hops + swapHops` would pass
+  `cap`. A screen that calls every `traced` note bridgeable is wrong at this margin — this is the one correctness point this entry adds over a plain
+  class screen.
 - **What enabling does.** It installs a `policy.screen` (the Ethereum locker already calls one if the policy supplies it, `dapp/fastbridge-el.js`),
   and drops `anyTac`. Dropping `anyTac` is what matters most: the page then routes notes the proof cannot follow to a provider that still takes them
   (`dapp/fast/wire.js` `begin`), so this provider stops *receiving* the never-bridgeable classes. The screen is the backstop for a lock that reaches
-  it anyway, and it **fails closed**: a trace it cannot read declines the lock (nothing is taken) and asks again.
-- **`refuse` / `nearLimitAction`.** A class in `refuse` is declined at the screen. `nearLimitAction` is `account` (take near-limit notes but the
-  operator watches them — see the inventory tool) or `refuse`. **A screening refusal lands after the holder's lock is on Bitcoin**
-  (`docs/FAST-BRIDGE.md`), so it costs the holder its timelock (~a day) — the same as the existing screening behaviour for pool exits. The page
-  route-protects providers from pool exits but **not** from long histories, so refusing `long`/`near-limit` can strand a holder; `account` is the
-  default for that reason. Refuse them only if you would rather not hold them at all.
+  it anyway, and it **fails closed**: a trace it cannot read declines the lock (nothing is taken) and asks again. Settled verdicts are cached per
+  outpoint, so a re-screened lock does not re-POST the rate-limited trace.
+- **`refuse` / `nearLimitAction`.** A class in `refuse` is declined at the screen; enabled with no `refuse` named, `pool-exit` is refused by default.
+  `nearLimitAction` is `account` (take the note anyway, but **alert** so capacity leaving is not silent) or `refuse`. The protective action against
+  the margin is `refuse`; `account` only surfaces it. **A screening refusal lands after the holder's lock is on Bitcoin** (`docs/FAST-BRIDGE.md`), so
+  it costs the holder its timelock (~a day) — the same as the existing screening behaviour for pool exits. The page route-protects providers from pool
+  exits but **not** from long histories, so refusing `long`/`near-limit` can strand a holder; `account` is the default for that reason. Refuse them
+  only if you would rather not hold them at all.
 - **Trade-offs.** Dropping `anyTac` also forgoes split-flow intake (the page splits large bridges only across `anyTac` providers) and the pool-exit
   volume. A lock co-spending several notes has their histories unioned by the proof, so the screen bounds the **combined** history, not each note.
 
 ### Seeing what is stuck, and the numbers
 
-`tools/fastbridge-lp-inventory.mjs` (read-only) now splits the bridgeable TAC into `clean` and `near-limit` — the capital one swap away from
-stranding, to bridge home promptly and alone. `node tests/stuck-capacity-sim.mjs` prints the provider's free pool-TAC after N bridges, with the
-policy and without it (today's `anyTac` daemon), on a seeded class mix: without it, capacity drains as stuck TAC piles up; with it, the stuck classes
-are never taken out of circulation. The sim also reports the `near-limit` capital a model that calls every `traced` note clean would count as
-recoverable but which strands once taken.
+`node tests/stuck-capacity-sim.mjs` prints the provider's free pool-TAC after N bridges, with the policy and without it (today's `anyTac` daemon), on
+an **assumed** class mix. Only the `long` share is anchored (the bounty's own count: 230 of 4,546 unspent notes, ~5%, over the history limit); the
+`near-limit` share is a narrow 2-3-hop band whose real value is likely well under 1%, so the sim **sweeps** it (0%, 0.5%, 5%) rather than headline one
+number. Without the policy, capacity drains as every stuck-class note the daemon takes becomes TAC it can never lend again; the `strict` config
+(refuse pool-exit + long + near-limit) preserves it fully — but that is a floor, not a free win: it costs each holder its lock and forgoes all `anyTac`
+flow. The last column is the `near-limit` capital a model that calls every `traced` note clean (what the other entries do) would count as recoverable
+but which strands once taken.
 
-**Not tested:** live sends, real trace latency and the page's live routing. The policy is exercised against an injected trace and the simulation
-only; the chain-touching parts are not run here.
+**Not tested:** live sends, real trace latency, and the page's live routing. The policy is exercised against an injected trace and the simulation
+only; the chain-touching parts are not run here. The `swapHops = 2` constant is derived from the code (lock + take, move reserved in the 255 cap),
+not measured on a live swap.

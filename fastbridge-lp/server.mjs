@@ -167,8 +167,11 @@ const config = {
 // `anyTac` so the page routes notes the proof cannot follow to a provider that still takes them. Default off = unchanged.
 {
   const { buildStuckScreen, makeBurndepTrace } = await import('./lib/stuck-wire.mjs');
-  const trace = makeBurndepTrace({ base: C.apiBase || 'https://api.tacit.finance', assetId: C.btcAsset });
-  const stuck = buildStuckScreen({ C, env: process.env, trace });
+  const { makeReflectionTracking } = await import('../dapp/btcswap-notes.js');
+  const base = C.apiBase || 'https://api.tacit.finance';
+  const trace = makeBurndepTrace({ base, assetId: C.btcAsset });
+  const track = makeReflectionTracking({ base, pool: ux.pool, network });   // a tracked note bridges home in one step: no trace, no refusal
+  const stuck = buildStuckScreen({ C, env: process.env, trace, track, alert });
   if (stuck.screen) {
     config.policy.screen = stuck.screen;
     config.anyTac = false;

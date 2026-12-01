@@ -19,7 +19,10 @@
 //   { state:'tracked' } | { state:'traced', hops } | { state:'long', hops? } | { state:'unprovable', through } | { state:'unread' }
 
 export const CLASSES = Object.freeze(['tracked', 'clean-traced', 'near-limit', 'long', 'pool-exit', 'unknown']);
-export const DEFAULT_SWAP_HOPS = 3;   // lock + take + pre-burn move, from the user's input note (spec §8)
+// The provider's own lock and take each add one provenance step to the user's input note (dapp/adaptor-btc-tx.js: each is a
+// Tacit transfer). The pre-burn move home is NOT counted here: the 255-hop bound already reserves it (docs/BRIDGE.md:51-52,179;
+// MAX_HOPS_SOURCE = MAX_HOPS_BURN_HOME - 1, and preflightHeld checks the source note is <= 255). So a swap adds 2.
+export const DEFAULT_SWAP_HOPS = 2;
 export const DEFAULT_CAP = 255;       // MAX_HOPS_SOURCE
 
 const REASON = {
@@ -38,7 +41,9 @@ export function stuckConfig(C = {}, env = process.env) {
   if (!Number.isInteger(swapHops) || swapHops < 0 || swapHops > 255) throw new Error(`stuck.swapHops must be a whole number from 0 to 255 (got "${s.swapHops}")`);
   const cap = s.cap ?? DEFAULT_CAP;
   if (!Number.isInteger(cap) || cap < 1 || cap > 256) throw new Error(`stuck.cap must be a whole number from 1 to 256 (got "${s.cap}")`);
-  const refuse = new Set(Array.isArray(s.refuse) ? s.refuse : []);
+  // When enabled with no `refuse` named, refuse pool-exit by default: dropping anyTac alone would route pool exits away but
+  // still take one that reached the lock anyway. An explicit [] lets the operator drop anyTac and refuse nothing.
+  const refuse = new Set(Array.isArray(s.refuse) ? s.refuse : enabled ? ['pool-exit'] : []);
   for (const r of refuse) if (!CLASSES.includes(r)) throw new Error(`stuck.refuse has an unknown class "${r}" (one of ${CLASSES.join(', ')})`);
   const nearLimitAction = s.nearLimitAction ?? 'account';
   if (nearLimitAction !== 'account' && nearLimitAction !== 'refuse') throw new Error(`stuck.nearLimitAction must be "account" or "refuse" (got "${s.nearLimitAction}")`);
@@ -78,7 +83,8 @@ export function classifyInputs(verdicts, cfg) {
 // Map the burndep trace's answer (POST /reflection/burndep/trace) to a lineage-style verdict, mirroring the classes
 // dapp/burndep-ux.js `lineage()`/`unprovableThrough` and tools/fastbridge-lp-inventory.mjs produce. `res` is the parsed
 // answer: { ok, hops } on success, else { ok:false, error }. A note still being read, or any unrecognised answer, is
-// `unread` so the screen fails closed. (A `tracked` note traces as ok with few hops, which classifies clean-traced.)
+// `unread` so the screen fails closed. (A `tracked` note is caught by the live-set check in buildStuckScreen before the
+// trace is ever called, so a note reaching here is untracked: the burndep two-step is its only way home.)
 export function verdictFromTrace(res = {}) {
   if (res.ok) return { state: 'traced', hops: Number(res.hops) || 0 };
   const m = String(res.error || res.status || '');
@@ -119,32 +125,17 @@ export function simulateCapacity({ bridges, cfg, startCapacity = 0n }) {
   };
 }
 
-// Split a read-only inventory (tools/fastbridge-lp-inventory.mjs results: { amount, cls, hops? }) by class, folding the
-// margin rule into `bridgeable` so a note one swap from the limit shows as near-limit rather than clean. Returns five
-// buckets, each { n, amount:bigint }. `clean` is capital the provider can bring home; `nearLimit` strands once taken.
-export function splitInventory(results, cfg) {
-  const b = { clean: { n: 0, amount: 0n }, nearLimit: { n: 0, amount: 0n }, long: { n: 0, amount: 0n }, poolExit: { n: 0, amount: 0n }, unknown: { n: 0, amount: 0n } };
-  for (const r of results || []) {
-    const amount = BigInt(r.amount || 0);
-    let key;
-    if (r.cls === 'bridgeable') key = classify({ state: 'traced', hops: Number(r.hops) || 0 }, cfg).class === 'near-limit' ? 'nearLimit' : 'clean';
-    else if (r.cls === 'too long' || r.cls === 'long') key = 'long';
-    else if (r.cls === 'unknown' || r.cls == null) key = 'unknown';
-    else key = 'poolExit';   // shielded-pool exit, pool/farm trade, arrived from Ethereum, other — none bridges home
-    b[key].n++; b[key].amount += amount;
-  }
-  return b;
-}
-
 // The policy.screen the Ethereum locker calls (dapp/fastbridge-el.js:154) at lock-accept. `vet(inputs)` returns a
 // Map<`${txid}:${vout}`, verdict>. Returns { why } to refuse the lock, { why, retry:true } to ask again, or null to go on.
-export function makeStuckScreen({ vet, cfg }) {
+// `alert` surfaces a note the screen accepts but cannot bring home, so `account` is not silent.
+export function makeStuckScreen({ vet, cfg, alert = () => {} }) {
   return async (inputs, { lineage = false } = {}) => {
     const verdicts = await vet(inputs);
     const r = classifyInputs(verdicts instanceof Map ? verdicts.values() : verdicts, cfg);
     if (r.class === 'unknown') return { why: REASON.unknown, retry: true };
     if (cfg.refuse.has(r.class)) return { why: r.reason || REASON[r.class] || 'this provider does not take a note like this' };
     if (r.class === 'near-limit' && cfg.nearLimitAction === 'refuse') return { why: r.reason || REASON['near-limit'] };
+    if (STUCK_CLASSES.has(r.class)) alert({ level: 'alert', msg: `stuck-TAC: taking a ${r.class} note it cannot bring home`, class: r.class, hops: r.hops });
     return null;
   };
 }

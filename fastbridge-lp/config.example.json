@@ -38,7 +38,7 @@
   },
   "stuck": {
     "enabled": false,
-    "swapHops": 3,
+    "swapHops": 2,
     "cap": 255,
     "refuse": ["pool-exit"],
     "nearLimitAction": "account"

@@ -1,43 +1,50 @@
 // Numbers for the stuck-TAC entry: a provider's free pool-TAC capacity after N fast bridges, WITH the hop-margin policy and
-// WITHOUT it (today's anyTac daemon). Offline and deterministic — no chain, a seeded class mix. It also reports the capital a
-// "traced = clean" model (the other entries) counts as recoverable but which strands once the provider takes it.
+// WITHOUT it (today's anyTac daemon). Offline and deterministic. The class mix is ASSUMED except the `long` share, which is
+// anchored to the bounty's own count (230 of 4,546 unspent notes, ~5%, over the history limit). The `near-limit` share — a
+// `traced` note within swapHops of the 255-hop cap — is a narrow 2-3-hop band, so its real share is likely well under 1%; we
+// sweep it (0%, 0.5%, 5%) to show the effect is bounded and does not rest on an invented headline number.
 //   node tests/stuck-capacity-sim.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
 import { stuckConfig, simulateCapacity } from '../fastbridge-lp/lib/stuck.mjs';
 
 const TAC = 10n ** 8n;
-const fmt = (v) => `${(v / TAC).toLocaleString('en-US')}.${String((v % TAC) * 100n / TAC).padStart(2, '0')}`;
-
-// a small deterministic PRNG so the table is the same every run
+const fmt = (v) => `${(v / TAC).toLocaleString('en-US')}`;
 function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-// the class mix: the bounty counted ~5% of unspent notes over the history limit, pool exits uncounted. We model 5% long,
-// 5% pool-exit, and a 5% near-limit slice (traced but within swapHops of the cap — the class the other entries miss).
-const MIX = [['tracked', 0.50], ['clean-traced', 0.35], ['near-limit', 0.05], ['long', 0.05], ['pool-exit', 0.05]];
-const pick = (r) => { let x = r; for (const [cls, p] of MIX) { if ((x -= p) <= 0) return cls; } return 'clean-traced'; };
-
 const N = 1000, START = 100000n * TAC;
-const rng = mulberry32(42);
-const bridges = Array.from({ length: N }, () => ({ trueClass: pick(rng()), amount: BigInt(10 + Math.floor(rng() * 990)) * TAC }));
+const LONG = 0.05, POOL_EXIT = 0.03;   // long: bounty-anchored; pool-exit: assumed (the bounty did not count exits)
+
+// build N bridges for a given near-limit share; the rest is clean (tracked / clean-traced), which always comes home
+function bridgesFor(nearShare, seed = 42) {
+  const rng = mulberry32(seed);
+  const mix = [['near-limit', nearShare], ['long', LONG], ['pool-exit', POOL_EXIT]];
+  return Array.from({ length: N }, () => {
+    const x = rng(); let acc = 0, cls = 'clean-traced';
+    for (const [c, p] of mix) { if (x < (acc += p)) { cls = c; break; } }
+    return { trueClass: cls, amount: BigInt(10 + Math.floor(rng() * 990)) * TAC };
+  });
+}
 
 const strict = stuckConfig({ stuck: { enabled: true, refuse: ['pool-exit', 'long'], nearLimitAction: 'refuse' } }, {});
 const example = stuckConfig({ stuck: { enabled: true, refuse: ['pool-exit'], nearLimitAction: 'account' } }, {});
 
-const run = (cfg, k) => simulateCapacity({ bridges: bridges.slice(0, k), cfg, startCapacity: START });
-
-console.log(`\nProvider free pool-TAC capacity after N bridges (start ${fmt(START)} TAC, seeded mix: ${MIX.map(([c, p]) => `${c} ${p * 100}%`).join(', ')})\n`);
-console.log('  N      without policy        with policy (strict)   drained (without)   near-limit a "traced=clean" model mis-counts');
-for (const k of [250, 500, 1000]) {
-  const r = run(strict, k);
-  console.log(`  ${String(k).padStart(4)}   ${fmt(r.without.endCapacity).padStart(16)} TAC  ${fmt(r.withPolicy.endCapacity).padStart(16)} TAC  ${fmt(r.without.stuck).padStart(14)} TAC  ${fmt(r.wronglyRecoverable).padStart(14)} TAC`);
-  assert.ok(r.withPolicy.endCapacity >= r.without.endCapacity, 'policy must preserve at least as much capacity');
+console.log(`\nProvider free pool-TAC after ${N} bridges (start ${fmt(START)} TAC). Mix ASSUMED except long (~${LONG * 100}%, bounty-anchored);`);
+console.log(`pool-exit assumed ${POOL_EXIT * 100}%. near-limit swept — its true share is a 2-3-hop band, likely < 1%.\n`);
+console.log('  near-limit  without policy   example cfg      strict cfg       near-limit TAC a "traced=clean" model mis-counts');
+for (const nearShare of [0, 0.005, 0.05]) {
+  const bridges = bridgesFor(nearShare);
+  const w = simulateCapacity({ bridges, cfg: strict, startCapacity: START });   // without is the same for any cfg
+  const ex = simulateCapacity({ bridges, cfg: example, startCapacity: START });
+  assert.ok(w.withPolicy.endCapacity >= w.without.endCapacity && ex.withPolicy.endCapacity >= ex.without.endCapacity);
+  console.log(`  ${String(nearShare * 100).padStart(5)}%   ${fmt(w.without.endCapacity).padStart(12)} TAC  ${fmt(ex.withPolicy.endCapacity).padStart(12)} TAC  ${fmt(w.withPolicy.endCapacity).padStart(12)} TAC  ${fmt(w.wronglyRecoverable).padStart(12)} TAC`);
 }
-const ex = run(example, N), st = run(strict, N);
-console.log(`\n  At N=${N}:`);
-console.log(`    without policy (today's anyTac daemon):            ${fmt(ex.without.endCapacity)} TAC free  (drained ${fmt(ex.without.stuck)} TAC)`);
-console.log(`    example config (refuse pool-exit, account others): ${fmt(ex.withPolicy.endCapacity)} TAC free  (drained ${fmt(ex.withPolicy.stuck)} TAC)`);
-console.log(`    strict config (refuse pool-exit + long + near):    ${fmt(st.withPolicy.endCapacity)} TAC free  (drained ${fmt(st.withPolicy.stuck)} TAC)`);
-console.log(`    near-limit TAC a "traced = clean" model counts recoverable but strands: ${fmt(st.wronglyRecoverable)} TAC`);
-assert.ok(ex.withPolicy.endCapacity >= ex.without.endCapacity && st.withPolicy.endCapacity >= ex.withPolicy.endCapacity);
-console.log('\nOK: with-policy capacity >= example-config >= without-policy, every milestone.');
+
+console.log('\nReading it:');
+console.log('  - without policy, capacity drains as every stuck-class note the daemon takes becomes TAC it can never lend again.');
+console.log('  - the example config (refuse pool-exit, account the rest) recovers the pool-exit drain but still takes long/near-limit.');
+console.log('  - the strict config refuses all three, so nothing stuck is taken — but that COSTS the holder its lock (~a day) and');
+console.log('    forgoes all anyTac flow (pool-exit volume and split-flow intake). It is a floor, not a free win.');
+console.log('  - the last column is the near-limit capital a model that calls every `traced` note clean (the other entries) would');
+console.log('    count as recoverable, but which strands once the provider takes it. It scales with the (small, uncertain) share.');
+console.log('\nOK: with-policy capacity >= without, every share.');
