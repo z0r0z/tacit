@@ -108,6 +108,15 @@ export function checkRepay({ amount, debt, balance, minDebt }) {
   return { ok: true, paid, left, all };
 }
 
+// The hint under a repay that would leave less than the smallest debt. Someone who holds enough is told what can be repaid (part, or all); someone who holds less than the debt is told how much
+// MORE it takes to close it (rounded up: the debt includes the borrow fee, so closing takes a little more than was borrowed), because "repay all" is no help to them.
+export function minDebtHint({ debt, balance, minDebt, dp, sym }) {
+  const f = (v) => fmtAmount(v, dp), head = `Debt left must be zero or at least ${f(minDebt)} ${sym}.`;
+  if (balance >= debt) return `${head} Repay ${debt > minDebt ? `up to ${f(floorTo(debt - minDebt, dp))}, or ` : ''}all ${f(debt)}.`;
+  const upTo = debt > minDebt ? min(floorTo(debt - minDebt, dp), floorTo(balance, dp)) : 0n;
+  return `${head} You hold ${f(balance)} of the ${f(debt)} ${sym} you owe, so closing it takes ${f(ceilTo(debt - balance, dp))} more.${upTo > 0n ? ` Or repay up to ${f(upTo)} now.` : ''}`;
+}
+
 // ── the health bar ──
 // A line from 100% to 500%: liquidation under `liq`, redemption up to twice it, safe beyond. Positions are fractions of the width.
 export const BAR = { lo: 10000, hi: 50000 };

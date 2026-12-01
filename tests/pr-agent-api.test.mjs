@@ -316,13 +316,13 @@ ok('a report for another PR address is left alone', await (async () => { const o
   ok('when the run opens a draft PR the report is answered with its address and nothing else of the model\'s (a fixed sentence and a GitHub link), and the review channel gets the usual report', f1.ok && sent.length === n2 + 2 && reply3.body.content === BUG_REPLIES.pr('https://github.com/z0r0z/tacit/pull/4400') && !/evil|everyone/.test(reply3.body.content)
     && reply3.body.message_reference.message_id === mid(1) && reply3.body.allowed_mentions.replied_user === true && reply3.body.allowed_mentions.parse.length === 0 && /Draft PR for review/.test(review3.body.content), reply3?.body.content);
   ok('the report is then done: a ✅ again starts nothing', (await j(await approve(mid(1)))).ignored === 'done');
-  ok('a run that came back with a suggestion is answered with the suggestion sentence (an address in its report does not make it a PR link), a run that could not run is answered with its own sentence and leaves the report free for another ✅', await (async () => {
+  ok('a run that came back with a suggestion is not answered in the channel at all (what it found went to the review channel), a run that could not run is answered with its own sentence and leaves the report free for another ✅', await (async () => {
     const A = await j(await approve(mid(3)).then(() => report(mid(50), `${BUG} (fifty)`, '333333333333333333'))); void A;
     const runOf = async (m) => JSON.parse(await env.REGISTRY_KV.get(`bug:${m}`)).run;
-    const r3 = await runOf(mid(3)); await post('/pr-agent/report', base({ id: r3, status: 'suggestion', prUrl: 'https://github.com/z0r0z/tacit/pull/4401', source: `${BUGS}:${mid(3)}` })); const none = inBugs().at(-1);   // (even with an address, only a status of pr is told as a PR)
+    const r3 = await runOf(mid(3)), nb3 = inBugs().length; await post('/pr-agent/report', base({ id: r3, status: 'suggestion', prUrl: 'https://github.com/z0r0z/tacit/pull/4401', source: `${BUGS}:${mid(3)}` })); const quiet = inBugs().length === nb3;   // (even with an address, only a status of pr is told as a PR)
     const r20 = await runOf(mid(20)); await post('/pr-agent/report', base({ id: r20, status: 'error', prUrl: '', source: `${BUGS}:${mid(20)}` })); const failed = inBugs().at(-1);
     const g = gh.length, again = await j(await approve(mid(20)));
-    return none.body.content === BUG_REPLIES.suggestion && failed.body.content === BUG_REPLIES.failed && again.started === true && gh.length === g + 1; })());
+    return quiet && failed.body.content === BUG_REPLIES.failed && again.started === true && gh.length === g + 1; })());
   // ---- a ✅ read together with what is around it: the messages before and after, the one it replies to, and the pictures (the watcher reads them; nothing here asks Discord for them)
   { const T0 = 1_700_000_000_000, shot = (n, o = {}) => ({ url: `https://cdn.discordapp.com/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, proxy: `https://media.discordapp.net/attachments/1/2/shot${n}.png?ex=1&is=2&hm=3`, name: `shot${n}.png`, type: 'image/png', size: 15317, ...o });
     let nid = 0; const around = (message = {}, nearby = []) => ({ message: { author: U1, bot: false, type: 0, replyTo: null, at: T0, text: BUG, images: [], ...message }, nearby });
@@ -393,13 +393,13 @@ ok('a report for another PR address is left alone', await (async () => { const o
   ok('no fixed reply that is not about security uses a word that sounds like a threat (safe, risk, danger, attack, vulnerability, exploit, hack), and none says "by myself"', Object.entries(BUG_REPLIES).filter(([k]) => !/^security/.test(k)).every(([k, v]) => {
     const text = typeof v === 'function' ? v(k === 'pr' ? 'https://github.com/z0r0z/tacit/pull/1' : 'b-abc123') : v; return !/\b(safe|unsafe|safely|risk\w*|danger\w*|attack\w*|vulnerab\w*|exploit\w*|hack\w*)\b/i.test(text) && !/by myself/i.test(text); }));
   ok('the two sentences that ARE about security still point to the security email', /security@tacit\.finance/.test(BUG_REPLIES.security) && /security@tacit\.finance/.test(BUG_REPLIES.securityNoRun));
-  ok('a run that had something to suggest but no change that passed the checks is answered with its own sentence (what it found went to the maintainers), and a run that found nothing with another', await (async () => {
+  ok('a run that had something to suggest but no change that passed the checks is not answered in the channel (what it found went to the maintainers), and a run that found nothing is answered with its own sentence', await (async () => {
     await report(mid(120), `${BUG} (suggest)`, '999999999999999991'); await report(mid(121), `${BUG} (nothing)`, '999999999999999992'); const g = gh.length;
     await approve(mid(120)); await approve(mid(121));
     const run = async (m) => JSON.parse(await env.REGISTRY_KV.get(`bug:${m}`)).run, r120 = await run(mid(120)), r121 = await run(mid(121));
-    await post('/pr-agent/report', base({ id: r120, status: 'suggestion', prUrl: '', source: `${BUGS}:${mid(120)}` })); const sug = inBugs().at(-1);
+    const nb120 = inBugs().length; await post('/pr-agent/report', base({ id: r120, status: 'suggestion', prUrl: '', source: `${BUGS}:${mid(120)}` })); const quiet = inBugs().length === nb120;
     await post('/pr-agent/report', base({ id: r121, status: 'nothing', prUrl: '', source: `${BUGS}:${mid(121)}` })); const non = inBugs().at(-1);
-    return sug.body.content === BUG_REPLIES.suggestion && non.body.content === BUG_REPLIES.none && BUG_REPLIES.suggestion !== BUG_REPLIES.none && gh.length === g + 2; })());
+    return quiet && non.body.content === BUG_REPLIES.none && gh.length === g + 2; })());
   ok('the report of a run that found nothing lists no check as "held back" (nothing was edited, so nothing was held back) and says how it ended; a suggestion still lists what held its change back', await (async () => {
     await post('/pr-agent/report', base({ id: 'b-held01', status: 'nothing', prUrl: '', failedGates: ['has a change: nothing was edited'], text: 'Still reading the code at the 40-turn limit, with no change settled yet: a hint at where to look would help.', source: '' })); const none = inReview().at(-1).body.content;
     await post('/pr-agent/report', base({ id: 'b-held02', status: 'suggestion', prUrl: '', failedGates: ['small: 400 lines'], text: 'a change', source: '' })); const sug = inReview().at(-1).body.content;

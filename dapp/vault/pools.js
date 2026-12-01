@@ -1,5 +1,5 @@
 import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=d6944a3e';
-import * as M from '/vault/math.js?cb=ac1ed53e';
+import * as M from '/vault/math.js?cb=bddd4127';
 import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=4beda57b';
 import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
 

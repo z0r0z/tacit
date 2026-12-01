@@ -381,6 +381,7 @@ export function chainPayLink(origin, box, price) {
 export const allowedData = (collection) => '0xd63a8e11' + String(collection).replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
 // ── sales ──
+export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {

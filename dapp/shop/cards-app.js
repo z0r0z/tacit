@@ -5,9 +5,9 @@
 // the wallet can send calls together. Until the shop is deployed the tab says when it opens and lets a holder see their cards.
 import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRANSMUTED, HYBRID_OFFSET, COLLECTIONS, KINDS, foldCards, sortCards, filterCards, cardName, cardUrl, kindOf, listingTyped, postData,
   buyData, buyWithTacData, cancelData, doneData, minNonceData, ownerOfData, isApprovedForAllData, setApprovalForAllData, tokenURIData, decodeWord, decodeAddress, decodeBool, decodeString,
-  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, allowedData, SALES_API, agoText } from '/shop/cards.js?cb=bbec5a7a';
+  parseTokenUri, feeOn, sellerGets, parsePrice, swapSaving, amountText, LASTS, expiryIn, untilText, scanIds, hybridIds, cardRefusal, isAddress, sameAddress, collectionOf, nftBalanceData, checksumOk, isId, listingIdData, CARD_ZAP, HOLDINGS_API, ART_API, zapBuyData, RARITY_API, RARITY_GROUPS, rarityShare, MILADY, AEON, allowedData, SALES_API, HISTORY_API, agoText } from '/shop/cards.js?cb=3331c609';
 
-import { makePrivateBuy } from '/shop/cards-private.js?cb=58810495';
+import { makePrivateBuy } from '/shop/cards-private.js?cb=1cf4b7c5';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
@@ -20,7 +20,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: 7, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
   const SUB = { addresses: null, cards: 'NFTs, sold by their holders for TAC or ETH, or bought privately through your shielded tETH or the Tacit chain — nobody can tie the purchase to your balance.' };
@@ -101,6 +101,27 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       const x = j?.ok ? j.sales?.[0] : null;
       if (x && /^\d+$/.test(String(x.price))) { C.last[k] = x; if (C.view) renderModal(); }
     } catch { delete C.last[k]; }
+  }
+  // one card's ownership history (kept in C.hist: undefined = not asked, null = could not be read, else the transfers newest first)
+  async function readHistory(collection, id) {
+    const k = keyOf(collection, id);
+    if (k in C.hist) return;
+    C.hist[k] = 'wait';
+    try {
+      const j = await (await fetch(`${HISTORY_API}?c=${String(collection).toLowerCase()}&id=${BigInt(id)}`, { signal: AbortSignal.timeout(12000) })).json();
+      C.hist[k] = j?.ok && Array.isArray(j.transfers) ? { rows: j.transfers.slice().reverse(), more: !!j.more } : null;
+    } catch { C.hist[k] = null; }
+    if (C.view) renderModal();
+  }
+  function historyHtml(collection, id) {
+    const h = C.hist[keyOf(collection, id)];
+    if (h === 'wait') return '<div class="cm-hist"><h4>History</h4><p class="cm-meta">Reading the history…</p></div>';
+    if (h === undefined) return '';
+    if (h === null) return `<div class="cm-hist"><h4>History</h4><p class="cm-meta">The history could not be read just now. <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan has it.</a></p></div>`;
+    if (!h.rows.length) return '';
+    const who = (a) => `${addrLink(a)}${sameAddress(a, W.account) ? ' (you)' : ''}`;
+    const row = (x) => `<li><span class="h-when" title="${esc(new Date(x.at * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC">${esc(agoText(x.at))}</span><span class="h-what">${x.kind === 'mint' ? `Minted to ${who(x.to)}` : x.kind === 'burn' ? `Burned by ${who(x.from)}` : `${who(x.from)} → ${who(x.to)}`}</span><a class="h-tx" href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction on Etherscan">tx</a></li>`;
+    return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${h.more ? `<p class="cm-meta">Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.</p>` : ''}</div>`;
   }
   const lastLine = (collection, id) => { const x = C.last[keyOf(collection, id)]; return x ? `<p class="cm-meta cm-last">Last sold for ${amt(BigInt(x.price), !!x.eth)} · ${esc(agoText(x.at))}</p>` : ''; };
   const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p cprice">${amt(BigInt(x.price), !!x.eth)}</span></li>`;
@@ -388,7 +409,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (buying && view.id) compare(view.id);
     // the card's own last sale, for its page
     const lx = view.id ? C.list.find((y) => y.id === view.id)?.listing : view.k && Array.isArray(C.mine) ? C.mine.find((y) => keyOf(y.collection, y.tokenId) === view.k) : null;
-    if (lx) readLast(lx.collection, lx.tokenId);
+    if (lx) { readLast(lx.collection, lx.tokenId); readHistory(lx.collection, lx.tokenId); }
   }
   // For a card priced in both: what its TAC price costs in ETH through the zap, against its ETH price (kept a minute). The panel shows the swap path first only when
   // it saves enough, and only if nobody has chosen a way yet; a quote that fails or does not beat the ETH price changes nothing.
@@ -453,6 +474,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
           ${act}</div>
         ${aboutHtml(L.collection, L.tokenId)}
+        ${historyHtml(L.collection, L.tokenId)}
         ${linksHtml(L.collection, L.tokenId)}
       </div></div>`;
   }
@@ -464,6 +486,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
           <button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p></div>
         ${aboutHtml(m.collection, m.tokenId)}
+        ${historyHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}
       </div></div>`;
   }
@@ -941,14 +964,16 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     finally { if (gen === C.scanGen) { C.scanning = false; renderMine(); } }
   }
   function myListing(m) { return C.list.find((x) => sameAddress(x.listing.seller, W.account) && sameAddress(x.listing.collection, m.collection) && x.listing.tokenId === BigInt(m.tokenId)) || null; }
+  // How to sell, under Your cards in every state: the steps as the page does them (a signature, then one transaction that posts the listing, with the collection's approval the first time)
+  const HOWTO = '<p class="hint howto"><b>How to sell:</b> connect the wallet that holds the card, press <b>Sell</b> on it, and set a price in TAC, ETH or both. You sign the listing and send one transaction to post it (the first time for a collection it also approves the shop). The card stays in your wallet until someone buys it, and you can take it off sale at any time.</p>';
   function renderMine(force = false) {
     if (C.tab !== 'cards') return;
     // a refresh never redraws the sell form under someone typing in it (the field would lose its focus and caret)
     if (!force && C.sell && !C.busy && $('#sellform')?.contains(document.activeElement)) return;
-    if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>`; return; }
-    if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}`; paintNote(); return; }
+    if (!W.account) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Connect a wallet to see the cards it holds and sell them here.</p><button class="btn ghost" type="button" id="mconnect">Connect a wallet</button>${HOWTO}`; return; }
+    if (C.scanning || !C.mine) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Finding your cards… ${C.scanAll ? `${Math.floor((100 * C.scanDone) / C.scanAll)}%` : ''}</p>${C.noteAt === 'sell' ? NOTE : ''}${HOWTO}`; paintNote(); return; }
     if (C.mine === 'failed') { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">Your cards could not be read. <button class="linkbtn" type="button" id="mscan">Try again</button></p>`; return; }
-    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds no Zombi or zOrg.${C.list.length ? ' The shelf above has some.' : ''}</p>`; return; }
+    if (!C.mine.length) { mineEl.innerHTML = `<h2>Your cards</h2><p class="empty">This wallet holds none of the cards sold here.${C.list.length ? ' The shelf above has some.' : ''}</p>${HOWTO}`; return; }
     const tiles = C.mine.map((m) => {
       const k = keyOf(m.collection, m.tokenId), l = myListing(m), shut = !isOpen(m.collection), off = !!C.busy || !SHOP || shut;
       const status = shut ? 'Selling opens soon' : l ? `${l.listing.priceTac > 0n ? `${esc(full(l.listing.priceTac))} TAC` : ''}${l.listing.priceTac > 0n && l.listing.priceEth > 0n ? ' or ' : ''}${l.listing.priceEth > 0n ? `${esc(full(l.listing.priceEth))} ETH` : ''} · ${esc(untilText(l.listing.expiry))}` : 'Not listed';
@@ -960,7 +985,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     }).join('');
     // what a listing ended with stays said under the cards once its form has closed
     const after = C.noteAt === 'sell' && !sellForm() ? NOTE : '';
-    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}`;
+    mineEl.innerHTML = `<h2>Your cards</h2><ul class="cards">${tiles}</ul>${sellForm()}${after}${!SHOP ? '<p class="note">Selling opens with the shop.</p>' : ''}${HOWTO}`;
     paintNote();
     if (C.view?.k) renderModal();
   }

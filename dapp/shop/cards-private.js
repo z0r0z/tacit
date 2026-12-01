@@ -16,7 +16,7 @@
 //
 // The key, the pool module, the route and the API are loaded or reached through what is passed in, so a test can stand in for them.
 import { owedData, nftBalanceData, chainPayLink, CARDS_CHAIN, ownerOfData, boxOfData, decodeAddress, pinFee, privateOrder, boardEntry, TETH_ID, UNIT, amountText, sameAddress, cardName, boxAddress, probeOrder, recipientProblem,
-  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=bbec5a7a';
+  pickPrivateNote, coarseDeadline } from '/shop/cards.js?cb=3331c609';
 
 const API = 'https://api.tacit.finance';
 const NODE = 'https://ethereum-rpc.publicnode.com';      // where a chain read goes when the route cannot carry it (public data only: nothing of the order)

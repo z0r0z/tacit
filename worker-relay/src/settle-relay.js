@@ -624,16 +624,16 @@ async function skipConsumed(job) {
 // A relayed wrap whose deposit the pool has not recorded can only revert. The dapp sends the job once the deposit
 // has a receipt, so a node a block behind is the usual cause: look again for a few blocks before failing it, and
 // fail it without proving.
-async function skipUnlanded(job) {
+export async function skipUnlanded(job, { client = publicClient, wait = sleep, ack = confidentialAck } = {}) {
   for (let i = 0; ; i++) {
-    const missing = await unlandedDeposits(job, { client: publicClient, pool: POOL });
+    const missing = await unlandedDeposits(job, { client, pool: POOL });
     if (!missing.length) return false;
     if (i >= 8) {
       log(`job ${job.jobId} type=${job.type} not proved: deposit ${missing[0]} is not on chain`);
-      await confidentialAck({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
+      await ack({ jobId: job.jobId, error: 'the deposit for this wrap is not on chain, so nothing was taken. If the deposit transaction has confirmed, the relay has not seen it yet: try Finish again in a minute, and do not send the deposit twice' });
       return true;
     }
-    await sleep(8);
+    await wait(8);
   }
 }
 

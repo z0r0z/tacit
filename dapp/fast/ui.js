@@ -2,8 +2,9 @@
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, keyTag, lineageText, timelockText } from './fmt.js';
 import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
+import { viaSats } from './via-sats.js';
 import { costBySize, waitLevels } from './ladder.js';
-import { feeOf, meetsPrice, noWorse } from '../fastbridge-price.js';
+import { feeOf, meetsPrice, noWorse, offersLineage } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
 const pct = (fee, of) => (of > 0n ? `${(Number((fee * 1000000n) / of) / 10000).toFixed(2)}%` : '');
 // a price in hundredths of a percent, as the page says it
@@ -59,7 +60,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
     <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
+    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via"><summary>Or end up with TAC on Ethereum, by way of sats</summary><ol id="fx-via-in"></ol></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -83,6 +84,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     const lin = lineaged();
     e.className = `status${lin ? ' soft' : S.bad && S.note ? ' err' : ''}`;
     const sell = $('fx-sell');
+    if (sell && lin) { const m = /^([\d,.]+) TAC of yours/.exec(S.note); $('fx-via-in').innerHTML = viaSats({ tac: m ? m[1] : '' }).map((x) => `<li><a href="${esc(x.href)}">${esc(x.title)}</a>: ${esc(x.text)}</li>`).join(''); }
     if (sell) { sell.hidden = !lin; $('fx-lin-wait').hidden = !(lin && waitable(parseTac(S.amt))); }
     // a split the key's notes cannot fund: the way out is one press, bridging what they can carry now, or the page that splits a note
     const fix = $('fx-fix');
@@ -423,7 +425,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
   const wantPrice = (units) => (S.want && S.want.maxFeeBps != null && units === S.want.amount ? { maxFeeBps: S.want.maxFeeBps } : {});
   function typed() {
     readProviders();
-    S.amt = $('fx-amt').value; S.quotes = []; S.quote = null; S.best = null; S.note = ''; S.cost = null; S.sure = null; S.checking = false; S.anyOnly = null; S.split = null; S.fit = null; S.pinNote = '';
+    S.amt = $('fx-amt').value; S.quotes = []; S.quote = null; S.best = null; S.note = ''; S.cost = null; S.sure = null; S.checking = false; S.anyOnly = null; S.split = null; S.fit = null; S.pinNote = ''; S.lineagePriced = false;
     clearTimeout(S.timer); const seq = ++S.seq;
     const units = parseTac(S.amt);
     paintForm();
@@ -445,13 +447,24 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
           S.checking = true; note(checking); paintForm();
           const onProgress = (read) => { if (seq === S.seq && S.checking) { S.note = `${checking} ${Number(read).toLocaleString('en-US')} transfers read so far.`; paintNote(); } };
           let c = null, at = -1, refused = null, unread = null;
-          for (let i = 0; i < S.quotes.length && at < 0; i++) {
-            const x = S.quotes[i];
-            try { c = await sess.cost({ quote: x.quote, provider: x.provider, onProgress }); at = i; }
-            catch (e) {
-              if (e && e.code === 'lineage') { refused ||= e; continue; }
-              if (e && e.code === 'lineage_unread') unread = e;
-              c = null; at = i;
+          const costFrom = async () => {
+            for (let i = 0; i < S.quotes.length && at < 0; i++) {
+              const x = S.quotes[i];
+              try { c = await sess.cost({ quote: x.quote, provider: x.provider, onProgress }); at = i; }
+              catch (e) {
+                if (e && e.code === 'lineage') { refused ||= e; continue; }
+                if (e && e.code === 'lineage_unread') unread = e;
+                c = null; at = i;
+              }
+            }
+          };
+          await costFrom();
+          // every provider turned this history away: those that name a price for it (`lineageBps`) are asked for that, and the lock goes to one of them
+          if (at < 0 && refused && seq === S.seq) {
+            const priced = others().filter((p) => offersLineage(p.terms) && units >= p.terms.minAmount && units <= capOf(p));
+            if (priced.length) {
+              const r2 = await sess.quoteAll(priced, units, { ...wantPrice(units), lineage: true });
+              if (seq === S.seq && r2.quotes.length) { S.quotes = pinFirst(r2.quotes); S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; S.lineagePriced = true; refused = null; await costFrom(); }
             }
           }
           if (seq !== S.seq || S.sess !== sess) return;
@@ -461,6 +474,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
           if (at > 0) { S.quotes = [S.quotes[at], ...S.quotes.filter((_, k) => k !== at)]; S.quote = S.quotes[0].quote; S.best = S.quotes[0].provider; }
           if (unread) note(wording(unread), true);
           if (c) { S.cost = c; if (c.short) note(shortText(c), true); }
+          if (S.lineagePriced && !unread && !(c && c.short)) note(`This TAC’s history is one the bridge’s proof does not follow, so ${S.best && S.best.name ? S.best.name : 'the provider'} takes it for a higher fee, shown below.`);
           paintForm();
         }
       } catch (e) { if (seq === S.seq) { S.checking = false; note(wording(e), true); paintForm(); } }
@@ -581,7 +595,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     try {
       const soon = Math.floor(Date.now() / 1000) + 150;
       if (quotes.some((x) => Number(x.quote.validUntil) <= soon)) {
-        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, wantPrice(S.quote.btcValue));
+        const r = await S.sess.quoteAll(quotes.map((x) => x.provider), S.quote.btcValue, { ...wantPrice(S.quote.btcValue), ...(S.quote.lineage ? { lineage: true } : {}) });
         if (!r.quotes.length) throw new Error('the quote expired');
         quotes = pinFirst(r.quotes);
       }
