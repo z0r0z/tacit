@@ -67,10 +67,13 @@ export function buildEnv(driver, { tomlPath = WRANGLER_TOML, extra = {} } = {}) 
 //   2. True-Client-IP when TRUST_PROXY=1 (Render). Render sits behind its own
 //      Cloudflare, which sets that header to the address it accepted the
 //      connection from. Render forwards X-Forwarded-For as
-//      `<client-sent…>, <client>, <edge>, <internal>`, so without True-Client-IP
-//      the third hop from the right is Render's own record of the client.
+//      `<client-sent…>, <client>, <edge>` (it used to add an internal hop as well; read from the live service on 2026-12-01 with /healthz's
+//      `client.seen`), so without True-Client-IP the second hop from the right is Render's own record of the client, and everything left of it is
+//      the client's to write. TRUST_PROXY_HOPS (1 to 6, default 2) says how far from the right that is if the platform changes again; a count that is too
+//      small gives the edge's address (every client one bucket, safe), one that is too big gives an address the client wrote.
 //   3. Socket peer address (direct/local).
 const trustProxy = (env) => (env.TRUST_PROXY ?? process.env.TRUST_PROXY) === '1';
+const proxyHops = (env) => { const n = Number(env.TRUST_PROXY_HOPS ?? process.env.TRUST_PROXY_HOPS); return Number.isInteger(n) && n >= 1 && n <= 6 ? n : 2; };
 
 // An IPv6 client is counted by its /64, the block a single subscriber is given (worker-relay/src/lib/token-bucket.js does the same for the points service).
 export function ipKey(addr) {
@@ -89,10 +92,7 @@ export function describeClient(nodeReq, env) {
   const h = nodeReq.headers, peer = String(nodeReq.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   const kind = !peer ? 'none' : /^(127\.|::1$)/.test(peer) ? 'loopback' : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|fc|fd|fe80:)/i.test(peer) ? 'private' : 'public';
   const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').filter((x) => x.trim()).length : 0;
-  // each address a request carries, as the same keyed hash (which hop is the client's shows as the one that changes from one client to another)
-  const hk = (v) => ipBucket(env, ipKey(String(v).trim())).slice(0, 6);
-  const chain = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').map((x) => x.trim()).filter(Boolean).slice(-6).map(hk) : [];
-  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8), seen: { trueClientIp: h['true-client-ip'] ? hk(h['true-client-ip']) : null, peer: nodeReq.socket?.remoteAddress ? hk(nodeReq.socket.remoteAddress) : null, forwardedFor: chain } };
+  return { trusted: trustProxy(env), trueClientIp: !!h['true-client-ip'], forwardedHops: hops, peer: kind, key: ipBucket(env, clientIpFrom(nodeReq, env)).slice(0, 8) };
 }
 function rawClientIp(nodeReq, env) {
   const h = nodeReq.headers;
@@ -105,7 +105,7 @@ function rawClientIp(nodeReq, env) {
     const tc = String(h['true-client-ip'] || '').trim();
     if (tc && tc.length <= 45 && /^[0-9a-f:.]+$/i.test(tc)) return tc;
     const hops = h['x-forwarded-for'] ? String(h['x-forwarded-for']).split(',').map((x) => x.trim()).filter(Boolean) : [];
-    if (hops.length >= 3) return hops[hops.length - 3];
+    if (hops.length >= proxyHops(env)) return hops[hops.length - proxyHops(env)];
   }
   return nodeReq.socket?.remoteAddress || 'anon';
 }
