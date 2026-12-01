@@ -5086,12 +5086,15 @@ async function xtWrapNow({ run, r, wei, src, status, line, sheet = '', clear, af
 const outRow = (k) => (k === 'tac' ? { sym: 'TAC', tdec: 8, ticker: 'cTAC' } : xtOf(k));
 async function xtOutQuote(units) {
   const k = HX.sf, r = outRow(k), t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = spendable(k), notes = freeNotes(P.scan?.[k]?.notes), dp = Math.min(6, r.tdec), show = (v) => `${fmt(v, r.tdec, dp)} ${r.sym}`;
-  const fee = own ? 0n : t.quoteUnwrapFee(units, r.ticker, { minFee: await t.quoteOpFee(r.ticker, exitKind(k, units)) }).fee;
+  const minFee = own ? 0n : await t.quoteOpFee(r.ticker, exitKind(k, units));
+  const fee = own ? 0n : t.quoteUnwrapFee(units, r.ticker, { minFee }).fee;
+  // a fee is never more than the amount, so for a tiny amount it reads as that amount: the least the relay takes is quoted on a very large one
+  const least = own ? 0n : t.quoteUnwrapFee(10n ** 30n, r.ticker, { minFee, feeBps: 0 }).fee;
   const size = own || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee(r.ticker, 'transfer'));
   const over = units + size > held, small = units <= fee;
   return { out: over || small ? '—' : fmt(units - fee, r.tdec, dp), go: `Withdraw ${r.sym}`, warn: over || small, fee,
-    line: over ? feeRoom(units, size, held, P.scan?.[k]?.notes, show) || `You hold ${show(held)} privately.` : small ? `Take out more than ${show(fee)}: the relay fee comes out of it.` : '',
-    rc: over || small ? [] : [['Arrives', `${r.sym} in your wallet`], own ? ['Relay fee', 'none: your own proof'] : ['Relay fee', `${show(fee)}, out of it`, '', `Paid in ${r.sym}`], size ? ['Combines notes', `${show(size)} first`] : null] };
+    line: over ? feeRoom(units, size, held, P.scan?.[k]?.notes, show) || `You hold ${show(held)} privately.` : small ? `The relay fee is ${show(least)} and comes out of what you take. Take out more than that.` : '',
+    rc: over || small ? [] : [['Arrives', `${r.sym} in your wallet`], own ? ['Relay fee', 'none: your own proof'] : ['Relay fee', `${show(fee)}, out of it${fee * 2n > units ? `. Most of this amount: a larger withdrawal costs less of it.` : ''}`, '', `Paid in ${r.sym}`], size ? ['Combines notes', `${show(size)} first`] : null] };
 }
 // A tETH pool for a token that has none. One transaction from the wallet buys the token with half the ETH on the open market, founds the pool
 // with both legs at the rate it bought at (so the pool opens at the market's price), makes the share a private note and settles that note's
@@ -14440,7 +14443,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=134cfba6').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=d24bb787').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
