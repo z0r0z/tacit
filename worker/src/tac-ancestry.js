@@ -221,10 +221,61 @@ export function makeTacAncestry({
 
   // `env` carries the runtime bindings (KV etc.) — passed through to apiJson exactly like every other
   // call site in index.js, never captured at factory time.
+  //
+  // opts.deadline (a Date.now() value): past it the walk starts no new hop, neither a read nor a hop's own proof (but for the
+  // first of each, see _late), and answers OUT_OF_TIME instead. A history can be hundreds of hops deep and wide as well (one mainnet transfer merges 35 notes, each with
+  // a lineage of its own; the history under it is over a thousand transactions), and each hop is an explorer read and a range
+  // proof, so one cold walk can run for minutes: without a deadline the request never answers and holds the process meanwhile.
+  // A caller that gives none gets DEFAULT_WALK_MS from now, so no route can be held by one walk; `deadline: null` (or Infinity)
+  // walks to the end (tools, tests).
+  //
+  // A walk that stops must leave the next ask further on, or a long history never finishes. Hops are proved on the way back up
+  // (a hop needs its inputs' commitments), so a walk cut off on its way down has proved nothing; were that all, every ask of a
+  // deep lineage would read the same transactions from the top and stop at the same place. So the walk keeps where it stopped:
+  // the path from the outpoint asked for down to the hop it did not finish (RESUME below). The next ask of that outpoint starts
+  // at the bottom of that path and works up it, so it goes on reading down from where the last one stopped, or proves the hop
+  // the last one had no time for, and never reads its way down again. Each ask therefore either gets further down or keeps at
+  // least one more proved hop, and any history finishes.
+  const DEFAULT_WALK_MS = 20_000;
   async function verifyTacAncestry(env, txidHex, vout, network, opts = {}) {
     const memo = opts.memo || new Map();
-    return _walk(env, txidHex, vout, network, memo, 0, opts.maxDepth ?? DEFAULT_MAX_DEPTH);
+    const maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
+    const deadline = opts.deadline === null || opts.deadline === Infinity ? null : Number.isFinite(opts.deadline) ? opts.deadline : Date.now() + DEFAULT_WALK_MS;
+    const key = `${txidHex}:${vout}`;
+    const ctx = { deadline, base: [], stack: [], stopped: null, reads: 0, proofs: 0 };
+    let path = null;
+    if (deadline !== null && !memo.has(key) && !(await _loadCached(env, network, txidHex, vout))) {
+      path = await _loadResume(env, network, key, maxDepth);
+      // from the hop the last ask did not finish, up to (not including) the outpoint asked for, which the walk below does
+      for (let i = (path || []).length - 1; i >= 1; i--) {
+        const [t, v] = path[i].split(':');
+        ctx.base = path.slice(0, i);
+        const r = await _walk(env, t, Number(v), network, memo, i, maxDepth, ctx);
+        if (!r.ok) break;      // out of time again, or a verdict the walk from the top reaches and says in its own words
+      }
+      ctx.base = [];
+    }
+    const result = await _walk(env, txidHex, vout, network, memo, 0, maxDepth, ctx);
+    if (ctx.stopped) await _saveResume(env, network, key, ctx.stopped);
+    else if (path) await _dropResume(env, network, key);
+    return result;
   }
+  // Past the deadline nothing new is started, except that a walk always does its first read and its first proof: an ask that
+  // came late (a budget shared with the notes before it), or whose one read outlasted the budget, still leaves the next ask
+  // further on. That is what makes "each ask gets further" hold whatever the timings, at the cost of one hop past the deadline.
+  const _late = (ctx) => ctx.deadline !== null && Date.now() > ctx.deadline;
+  const _lateToRead = (ctx) => (ctx.reads > 0 && _late(ctx)) || (ctx.reads++, false);
+  const _lateToProve = (ctx) => (ctx.proofs > 0 && _late(ctx)) || (ctx.proofs++, false);
+  // The walk stops here: `key` is the hop not done (not read, or read and its own proof not made). The path to it is kept for the
+  // next ask, once per walk (the first stop is the deepest; the hops above it only pass the word up).
+  function _stop(ctx, key) {
+    if (!ctx.stopped) ctx.stopped = [...ctx.base, ...ctx.stack, ...(ctx.stack[ctx.stack.length - 1] === key ? [] : [key])];
+    return { ok: false, reason: `${OUT_OF_TIME} — the hops verified so far are kept, ask again` };
+  }
+  // Whether a verdict is "the walk stopped at its deadline" (at this hop or at one above it): not a verdict on the
+  // transaction, and the caller should ask again.
+  const OUT_OF_TIME = 'ancestry walk ran out of time';
+  const ancestryOutOfTime = (result) => !!result && !result.ok && innermost(result.reason).startsWith(OUT_OF_TIME);
 
   // ---- persistent cache (env.REGISTRY_KV) ----
   // A verified verdict for a specific (txid, vout) is an eternal fact about immutable Bitcoin history — once
@@ -250,13 +301,13 @@ export function makeTacAncestry({
   // A "not covered yet" verdict is a fact about this code, not about the transaction: the next release that covers the opcode
   // must not meet it again from the cache. And a failure above a failed hop reads "input <outpoint>: <the hop's reason>", so it is
   // the INNERMOST reason that says whether the verdict is a fact, or a lookup that failed and a depth cutoff that were only true
-  // of that call.
+  // of that call. The same goes for a walk that stopped at its deadline.
   const COVERAGE_GAP = 'is not covered by ancestry verification yet';
-  const innermost = (reason) => String(reason || '').replace(/^(?:input [0-9a-f]{64}:\d+: )+/, '');
+  const innermost = (reason) => String(reason || '').replace(/^(?:(?:input [0-9a-fA-F]{64}:\d+|T_MINT etch ancestor): )+/, '');
   function _isPermanent(result) {
     if (result.ok) return true;
     const why = innermost(result.reason);
-    return !why.startsWith('fetch ') && !why.startsWith('ancestry deeper than') && !why.includes(COVERAGE_GAP);
+    return !why.startsWith('fetch ') && !why.startsWith('ancestry deeper than') && !why.startsWith(OUT_OF_TIME) && !why.includes(COVERAGE_GAP);
   }
   async function _saveIfPermanent(env, network, txidHex, vout, result) {
     if (!env?.REGISTRY_KV || !_isPermanent(result)) return;
@@ -266,18 +317,56 @@ export function makeTacAncestry({
     } catch { /* best-effort — a failed write just means the next caller re-verifies */ }
   }
 
-  async function _walk(env, txidHex, vout, network, memo, depth, maxDepth) {
+  // RESUME: where the last walk of an outpoint stopped, as the path of outpoints from it down to the hop not done. It only says
+  // where to start; every hop on it is verified as any other is, so a wrong or stale record costs time and can grant nothing.
+  // Kept a week (a history asked about once and never again should not stay), and dropped when the walk finishes.
+  const RESUME_TTL_S = 7 * 86400, OUTPOINT = /^[0-9a-f]{64}:\d{1,9}$/;
+  const _resumeKey = (network, key) => `tacres:${network}:${key}`;
+  async function _loadResume(env, network, key, maxDepth) {
+    if (!env?.REGISTRY_KV) return null;
+    try {
+      const v = await env.REGISTRY_KV.get(_resumeKey(network, key), 'json');
+      return Array.isArray(v) && v.length >= 2 && v.length <= maxDepth + 2 && v[0] === key && v.every((x) => typeof x === 'string' && OUTPOINT.test(x)) ? v : null;
+    } catch { return null; }
+  }
+  async function _saveResume(env, network, key, path) {
+    if (!env?.REGISTRY_KV || path.length < 2 || path[0] !== key) return;
+    try { await env.REGISTRY_KV.put(_resumeKey(network, key), JSON.stringify(path), { expirationTtl: RESUME_TTL_S }); } catch { /* the next ask starts from the top */ }
+  }
+  async function _dropResume(env, network, key) {
+    try { await env.REGISTRY_KV.delete?.(_resumeKey(network, key)); } catch { /* it expires */ }
+  }
+  // A proved transfer is proved for all its outputs (memoAll): each is kept, not only the one asked for, so a sibling a later
+  // ask reaches is a lookup and not the same read and range proof again. Failures are kept for the output asked about alone.
+  async function _saveVerdicts(env, network, txidHex, vout, result, memo) {
+    if (!result.ok) return _saveIfPermanent(env, network, txidHex, vout, result);
+    const saves = [_saveIfPermanent(env, network, txidHex, vout, result)];
+    for (let j = 0; j < 16; j++) {
+      const r = j === vout ? null : memo.get(`${txidHex}:${j}`);
+      if (r && r.ok && r.commitment) saves.push(_saveIfPermanent(env, network, txidHex, j, r));
+    }
+    await Promise.all(saves);
+  }
+
+  async function _walk(env, txidHex, vout, network, memo, depth, maxDepth, ctx = NO_LIMIT()) {
     const key = `${txidHex}:${vout}`;
     if (memo.has(key)) return memo.get(key);
     if (depth > maxDepth) return { ok: false, reason: `ancestry deeper than ${maxDepth} hops — not verified` };
 
     const cached = await _loadCached(env, network, txidHex, vout);
     if (cached) { memo.set(key, cached); return cached; }
+    // Only a hop that has to be read and verified counts against the deadline: one already kept costs a lookup, and
+    // serving it is what lets the next ask get further than this one did.
+    if (_lateToRead(ctx)) return _stop(ctx, key);
 
-    const result = await _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth);
-    await _saveIfPermanent(env, network, txidHex, vout, result);
+    ctx.stack.push(key);
+    let result;
+    try { result = await _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth, ctx); }
+    finally { ctx.stack.pop(); }
+    await _saveVerdicts(env, network, txidHex, vout, result, memo);
     return result;
   }
+  const NO_LIMIT = () => ({ deadline: null, base: [], stack: [], stopped: null, reads: 0, proofs: 0 });
 
   function _inputEnvelope(v) {
     const w = v?.witness;
@@ -326,7 +415,7 @@ export function makeTacAncestry({
     return r;
   }
 
-  async function _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth) {
+  async function _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth, ctx = NO_LIMIT()) {
     const key = `${txidHex}:${vout}`;
 
     let tx;
@@ -373,7 +462,7 @@ export function makeTacAncestry({
       // The CETCH ancestor must itself verify (real rangeproof, real root) before its mint_authority is trusted.
       // Its own successful result already carries mintAuthority/mintable, so there's no need to fetch and
       // re-decode the same etch tx a second time just to read those two fields.
-      const etchR = await _walk(env, etchTxidHex, 0, network, memo, depth + 1, maxDepth);
+      const etchR = await _walk(env, etchTxidHex, 0, network, memo, depth + 1, maxDepth, ctx);
       if (!etchR.ok) { const r = { ok: false, reason: `T_MINT etch ancestor: ${etchR.reason}` }; memo.set(key, r); return r; }
       if (!etchR.mintable) {
         const r = { ok: false, reason: 'T_MINT etch ancestor is not mintable' }; memo.set(key, r); return r;
@@ -431,13 +520,16 @@ export function makeTacAncestry({
       const inputCommitments = [];
       for (let i = 1; i < assetInputEnd; i++) {
         const inp = tx.vin[i];
-        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, ctx);
         if (!r.ok) return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
         if (r.assetIdHex !== ourAssetIdHex) {
           return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
         }
         inputCommitments.push(r.commitment);
       }
+      // (the inputs are proved and kept. This hop's own proof is the next thing started, and past the deadline it is not: the
+      // next ask begins here, with the inputs a lookup each)
+      if (_lateToProve(ctx)) return memoAll(memo, txidHex, N, _stop(ctx, key));
 
       if (N > 0) {
         let Cpts;
@@ -478,13 +570,14 @@ export function makeTacAncestry({
       const inputCommitments = [];
       for (let i = 1; i < tx.vin.length; i++) {
         const inp = tx.vin[i];
-        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, ctx);
         if (!r.ok) return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
         if (r.assetIdHex !== ourAssetIdHex) {
           return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
         }
         inputCommitments.push(r.commitment);
       }
+      if (_lateToProve(ctx)) return memoAll(memo, txidHex, N, _stop(ctx, key));
       let Cpts;
       try { Cpts = dec.outputs.map((o) => toPoint(o.commitment)); }
       catch { return memoAll(memo, txidHex, N, { ok: false, reason: 'bad output commitment' }); }
@@ -529,11 +622,12 @@ export function makeTacAncestry({
       if (tx.vin.length < 2) return markBothTacitVouts({ ok: false, reason: 'too few inputs for T_AXFER_VAR' });
       const ourAssetIdHex = bytesToHex(dec.assetId);
       const inp = tx.vin[1];
-      const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+      const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, ctx);
       if (!r.ok) return markBothTacitVouts({ ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
       if (r.assetIdHex !== ourAssetIdHex) {
         return markBothTacitVouts({ ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
       }
+      if (_lateToProve(ctx)) return markBothTacitVouts(_stop(ctx, key));
       let Cpts;
       try { Cpts = dec.outputs.map((o) => toPoint(o.commitment)); }
       catch { return markBothTacitVouts({ ok: false, reason: 'bad output commitment' }); }
@@ -560,5 +654,5 @@ export function makeTacAncestry({
     return r;
   }
 
-  return { verifyTacAncestry };
+  return { verifyTacAncestry, ancestryOutOfTime };
 }

@@ -12191,10 +12191,13 @@ async function verifyCeremonyEligibilityProof(env, envelopeBytes, expectedContri
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'eligibility_proof: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `eligibility_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -12290,10 +12293,13 @@ async function verifyDiscordGateProof(env, envelopeBytes) {
   const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
   // Shared across every outpoint in this proof — see the same note in governance.js's verifyThresholdAttestation.
   const ancestryMemo = new Map();
+  const walkUntil = Date.now() + 20_000;      // one budget for the histories of all the cited notes (see verifyThresholdAttestation in governance.js)
   for (const op of dec.outpoints) {
     // Full chain-of-custody proof, not just a decode of this one envelope — see tac-ancestry.js.
-    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo });
+    const resolved = await verifyTacAncestry(env, op.txid, op.vout, CER_ELIGIBILITY_NETWORK, { memo: ancestryMemo, deadline: walkUntil });
     if (!resolved.ok) {
+      // a history too long for one request is not a refusal: what was verified is kept, and asking again goes on from there
+      if (ancestryOutOfTime(resolved)) return { ok: false, status: 503, reason: 'discord_gate: still reading the history of your notes, try again shortly' };
       return { ok: false, status: 403, reason: `discord_gate: ${op.txid}:${op.vout} ${resolved.reason}` };
     }
     if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
@@ -19611,7 +19617,7 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
 // Real chain-of-custody check for a UTXO's declared TAC balance (kernel signatures + rangeproofs walked
 // back to a CETCH root) — used anywhere a UTXO's balance GRANTS something rather than just being
 // displayed. See worker/src/tac-ancestry.js for why this differs from commitmentForUtxo above.
-const { verifyTacAncestry } = makeTacAncestry({
+const { verifyTacAncestry, ancestryOutOfTime } = makeTacAncestry({
   apiJson, secp, sha256, hexToBytes, bytesToHex, concatBytes,
   decodeEnvelopeScript, bpRangeAggVerify,
   // The BP+ verifier runs on the dapp's vendored secp256k1, a different copy from this file's @noble/secp256k1,
@@ -19624,7 +19630,7 @@ const { verifyTacAncestry } = makeTacAncestry({
 
 // POST /outpoints/classify — which coins are Tacit notes, for wallets with no owner key (multisig vaults).
 const { handleClassify: handleOutpointsClassify } = makeOutpointClassifier({
-  apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry,
+  apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry, ancestryOutOfTime,
 });
 
 // T_DEPOSIT kernel sig: BIP-340 over kernel_msg under
@@ -29023,7 +29029,7 @@ async function scanForEtches(env, network) {
 // scheduled handlers are invoked at runtime — so this has no production effect.
 export {
   // The chain-of-custody walk (worker/src/tac-ancestry.js), so tests/tac-ancestry-pool-exit can run it through the real wiring.
-  verifyTacAncestry,
+  verifyTacAncestry, ancestryOutOfTime,
   _ethGasPrice, _forgetGasPrice, fetchIpfsJson, _deriveTradeFromChain, _settleFillRecords, _hintMaySettle, magicMatches,
   assembleReflectionJobBody,
   openingMsg, buyerOpeningMsg, disclosureMsg, listingMsg, cancelMsg, claimMsg,
@@ -29631,7 +29637,7 @@ function _getGovernance() {
     sha256, concatBytes, bytesToHex, hexToBytes,
     secp, PEDERSEN_H, PEDERSEN_ZERO,
     verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
-    commitmentForUtxo, verifyTacAncestry, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
+    commitmentForUtxo, verifyTacAncestry, ancestryOutOfTime, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
     ethCall: _ethCall, ethGetStorageAt: _ethGetStorageAt, keccak256: keccak_256,
     ethCallAt: _ethCallAt, ethBlockNumber: _ethBlockNumber, ethRpc: _ethRpc,
     pinFileToIpfs: _pinFileToIpfs, filebaseConfigured: _filebaseConfigured,

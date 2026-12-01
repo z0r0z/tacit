@@ -44,6 +44,7 @@ import { prfRegister, prfLogin, loadPrfMap, savePrfMap, clearPrfMap, isPasskeyAv
 import { bppRangeProve, bppRangeVerify } from './bulletproofs-plus.js';
 import { makeConfidentialPool } from './confidential-pool.js';
 import { loadTrackedNotes } from './tracked-notes.js';
+import { makeLotHistory, traceAsk, withHistory } from './lot-history.js';
 import { sharedTreeWorkers } from './confidential-tree-workers-shared.js';
 import { makeConfidentialPoolUx, setExternalTacHolders, forgetKeys as forgetPoolKeys } from './confidential-pool-ux.js';
 import { makeBurnDepositUx } from './burndep-ux.js';
@@ -34660,6 +34661,50 @@ function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
   });
   return bytesToHex(bytes);
 }
+// Post a weight proof (a Bitcoin vote, or opening a proposal). The API verifies the history of each note the proof cites, hop
+// by hop, and a long history takes it more than one request: it answers 503 { preparing, retry_after } and keeps what it
+// verified, so the same proof asked again gets further. Ask until it answers, for at most GOV_HISTORY_WAIT_MS, telling the
+// caller each time (onWait(asks)).
+// An ask whose outcome is not known is asked again too, a few times in a row (GOV_UNSURE_TRIES): no answer within
+// GOV_POST_TIMEOUT_MS, a connection that dropped, an answer that could not be read, a 429, 502 or 504. Asking again is safe:
+// the body is the same, a vote sent twice is the same vote, and a proposal sent twice is refused as "already exists" with its
+// id, which is this proposal, opened. When that runs out the holder is told what is known: that no answer came, and that it
+// may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
+const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3, GOV_SNAPSHOT_REMAKES = 6;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
+async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
+  const secs = (j, r) => Math.min(30, Math.max(1, Number(j?.retry_after) || Number(j?.retryAfter) || Number(r?.headers?.get?.('retry-after')) || 2));
+  const tell = (asks) => { if (onWait) { try { onWait(asks); } catch { } } };
+  let unsure = 0;      // asks in a row whose outcome is not known (no answer counts double: it has already cost a minute)
+  for (let asks = 1; ; asks++) {
+    let r = null, j = null, lost = '';
+    try {
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+      j = await r.json();
+    } catch (e) {
+      const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      if (r && !timedOut && !r.ok) j = {};      // an error page that is not JSON: the status says what it is
+      else { lost = timedOut ? `got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds` : r ? 'got an answer that could not be read' : 'could not reach the server'; unsure += timedOut ? 2 : 1; }
+    }
+    if (!lost) {
+      if (r.status === 503 && j.preparing) {
+        unsure = 0;
+        if (now() >= until) throw new Error(j.error || `${what} failed (503)`);
+        tell(asks); await sleep(secs(j, r) * 1000);
+        continue;
+      }
+      // the same proposal, already open: an earlier ask of this one got through and its answer was lost
+      if (r.status === 409 && asks > 1 && typeof j.id === 'string') return { ...j, ok: true, id: j.id };
+      if (r.status === 429 || r.status === 502 || r.status === 504) { lost = j.error || `the server answered ${r.status}`; unsure += 1; }
+      else if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
+      else return j;
+    }
+    if (unsure > GOV_UNSURE_TRIES || now() >= until) {
+      throw Object.assign(new Error(`${what}: ${lost}. It may still have gone through: look before you try again.`), { unsure: true });
+    }
+    tell(asks); await sleep(secs(j, r) * 1000 + 1000);
+  }
+}
 const _GOV_EVM_DOMAIN = new TextEncoder().encode('tacit-governance-evm-weight-v1');
 function _govBuildEvmWeightEnvelope({ notes, tier, scopeId }) {
   if (!Array.isArray(notes) || !notes.length) throw new Error('no cTAC notes to vote with');
@@ -34740,41 +34785,35 @@ function governanceApi() {
       return (await r.json()).proposal;
     },
 
-    async createProposal(content) {
+    async createProposal(content, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to propose');
       const proposer = bytesToHex(wallet.pub);
-      const tip = await getTip().catch(() => 0);
-      if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
-      const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
-      const { contentHash } = _govDeriveProposalId(c);
-      const envHex = _govBuildWeightEnvelope({
-        scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
-        tier: GOV_TIERS[2],
-        expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
-      });
-      const r = await fetch(q('/governance/proposals'), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...c, propose_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `create failed (${r.status})`);
-      return j;
+      // The API takes a proposal whose snapshot is the Bitcoin tip, give or take a block. Reading a long history can outlast that
+      // (the wallet asks again for many minutes): the proof is then made again at the new tip and asked again. Nothing was opened by
+      // the ask that was refused for its snapshot, and the history read so far is kept, so the next ask goes on from it.
+      for (let made = 1; ; made++) {
+        const tip = await getTip().catch(() => 0);
+        if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
+        const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
+        const { contentHash } = _govDeriveProposalId(c);
+        const envHex = _govBuildWeightEnvelope({
+          scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
+          tier: GOV_TIERS[2],
+          expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
+        });
+        try { return await _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait }); }
+        catch (e) { if (made >= GOV_SNAPSHOT_REMAKES || !/snapshot_height must be the current/.test(String(e?.message))) throw e; }
+      }
     },
 
-    async votePrivate(id, choice, tier) {
+    async votePrivate(id, choice, tier, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to vote');
       const tip = await getTip().catch(() => 0);
       const envHex = _govBuildWeightEnvelope({
         scopeId: _govVoteScopeId(id, choice), sigDomain: _GOV_VOTE_DOMAIN,
         tier, expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q(`/governance/proposal/${id}/vote`), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'private', choice, weight_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `vote failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait });
     },
 
     async votePublic(id, choice, choiceLabel) {
@@ -56777,6 +56816,47 @@ function _btcMarketPrewarmLots(raws) {
   for (const [t, v] of todo) _lotPrewarmed.set(`${t}:${v}`, Date.now());
   (async () => { for (const [t, v] of todo) { try { await requireValidatedLot(t, v); } catch { } } })();
 }
+// Which of the book's lots the bridge to Ethereum can carry, by outpoint ("txid:vout"): 'tracked' when the reflection holds the note (the
+// checked set the wallet keeps, _trackedNotesLoad), 'untracked' when it does not and the note's block is one the reflection has passed (its
+// proof did not follow the note's history: the note trades on Bitcoin and may never cross), 'new' when the note was made since. A lot whose
+// block has not been read has no entry. A confirmed transaction's block does not change, so each is read once and kept, a few in a call:
+// the book asks again on its next refresh, nearest the market first.
+const _lotBlocks = new Map();
+// (a lot made since the reflection last looked is asked about with the bridge's own trace, one a minute at most: lot-history.js)
+let _lotHist = null;
+const _lotHistory = () => (_lotHist ||= makeLotHistory({ ask: WORKER_BASE ? traceAsk(WORKER_BASE, { network: currentNetworkName() }) : null, storage: (() => { try { return localStorage; } catch { return null; } })() }));
+const _lotFresh = new Map();      // a transaction not in a block when last asked, and when that was: not asked again for ten minutes
+async function _lotTracking(listings, { reads = 6 } = {}) {
+  const out = new Map(), hist = _lotHistory(), young = [];
+  // (the set that is being loaded again, every few minutes, may not be ready in time: the one last read stands meanwhile. With none at all the
+  // answer is null, nothing known, which the market does not take for an answer.)
+  const set = (await _trackedNotesReady(4000)) || _trackedNow();
+  if (!set || !Number.isInteger(set.height)) return null;
+  let left = reads;
+  for (const l of listings || []) {
+    const o = l?.asset_outpoint, txid = String(o?.txid || '').toLowerCase(), vout = Number(o?.vout);
+    if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isInteger(vout) || vout < 0) continue;
+    const id = `${txid}:${vout}`;
+    if (out.has(id)) continue;
+    if (set.get(txid, vout)) { out.set(id, 'tracked'); continue; }
+    let h = _lotBlocks.get(txid);
+    if (h === undefined && Date.now() - _lotFresh.get(txid) < 600e3) h = null;      // (each piece of one unconfirmed split would else spend a read of its own, on every pass)
+    if (h === undefined && left > 0) {
+      left--;
+      try {
+        const st = await apiJson(`/tx/${txid}/status`);
+        h = st?.confirmed && Number.isInteger(st.block_height) ? st.block_height : null;
+        if (h != null) { _lotBlocks.set(txid, h); _lotFresh.delete(txid); } else _lotFresh.set(txid, Date.now());
+      } catch { h = undefined; }
+    }
+    if (h === undefined) continue;
+    const state = withHistory(h != null && h <= set.height ? 'untracked' : 'new', txid, hist);
+    if (state === 'new' && h != null) young.push({ txid, vout });
+    out.set(id, state);
+  }
+  if (young.length) hist.step(young).catch(() => {});      // not waited for: the next read of the book has its answer
+  return out;
+}
 function _btcMarketCtx(aid) {
   const meta = _btcMarketAssetMeta(aid);
   const decimals = Number(meta?.a?.decimals) | 0;
@@ -56837,6 +56917,7 @@ function _btcMarketCtx(aid) {
     onLane: (lane) => { if (!isTac) return; _marketTacLane = lane; _saveMarketTacLane(lane); _writeMarketHash(aid); },
     bridged: isTac || _bridgedNonLegacy(aid) ? { list: () => bridgedNotes(aid), move: (n, onProgress) => moveBridgedNote({ txid: n.txid, assetIdHex: aid, onProgress }) } : null,
     onLotCheck: (fn) => { _lotCheckListener = fn; return () => { if (_lotCheckListener === fn) _lotCheckListener = null; }; },
+    tracking: isTac ? (raws, o) => _lotTracking(raws, o) : null,
     prepare: (raws) => _btcMarketPrewarmLots(raws),
     exec: {
       takePreauthBatch: async (raws) => {
@@ -62730,6 +62811,7 @@ export {
   deriveWatchtowerBidWalletKey, watchtowerBidWalletIndexOf, nextWatchtowerBidWalletIndex, sweepWatchtowerBidWallet, recoverWatchtowerBidWallets,
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
+  _govPostWeightProof as _testGovPostWeightProof,
   _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,

@@ -30,7 +30,7 @@ export function fastItem(r, { fmt = (v) => String(v), now = Date.now() / 1000, p
     id: `fast:${r.id}`,
     patch: {
       kind: 'fast', label: `Fast bridge: ${fmt(BigInt(r.amount))} TAC`, status, pub, at: r.created * 1000, fa: r.at, title: r.title, note: r.detail, receive: r.receive,
-      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? 'The lock came back to your Bitcoin address.' : undefined,
+      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? (r.phase === 'aborted' ? 'Your TAC is still at your Bitcoin address.' : 'The lock came back to your Bitcoin address.') : undefined,
     },
   };
 }
@@ -109,6 +109,9 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
     if (it.status !== prev) {
       it.up = Date.now();
+      // (for a day a Tacit transaction's entry was written with its tacitscan mark under `ts`, the name of this map: such an entry is kept, with
+      // the mark where it is read now, or its next change of status would throw here)
+      if (it.ts != null && typeof it.ts !== 'object') { it.tscan ??= 1; it.ts = {}; }
       (it.ts ||= {})[it.status] ??= it.up;
       if (ended(it) && ['failed', 'stale', 'unknown'].includes(prev) && !it.sent) it.flip = true;
       it.end = ended(it) ? it.end || Date.now() : null;

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 // page → which link is the page it is ('' for none); a page not listed here does not wear the chrome
 export const CHROME_PAGES = {
-  'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'assets', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
+  'index.html': '', 'assets/index.html': 'assets', 'rewards/index.html': 'rewards', 'trade/index.html': 'tac', 'teth/index.html': 'assets', 'cbtc/index.html': 'assets',
   'vault/index.html': 'borrow', 'pay/index.html': 'pay', 'pay/eth/index.html': 'pay', 'tasks/index.html': 'tasks',
   'build/index.html': '', 'etch/index.html': 'etch', 'weld/stats/index.html': '', 'relay/index.html': '',
   'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
@@ -24,15 +24,16 @@ export const CHROME_PAGES = {
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': 'praxis',
 };
 
-// 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The assets glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right). The llama is DefiLlama's mark in one colour
+// 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The tac glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right); assets is a stack of coins. The llama is DefiLlama's mark in one colour
 // (its badge, the llama paler, as the logo has it), the GitHub, X and Discord glyphs are theirs
 const G = {
-  assets: '<circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/>',
+  tac: '<circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/>',
+  assets: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/>',
   pay: '<path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/>',
   borrow: '<path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/>',
   more: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/>',
   btc: '<circle cx="7.6" cy="8" r="4.4"/><circle cx="16.4" cy="8" r="4.4"/><path d="M6.4 6h1.9a1 1 0 0 1 0 2H6.4m0 0h2.1a1 1 0 0 1 0 2H6.4M6.4 5.2V10.8"/><path d="M16.4 5.4l-1.5 2.5 1.5 2.7 1.5-2.7zM14.9 7.9h3"/><path d="M5 17.5h14m-2.2-2l2.2 2-2.2 2"/><path d="M19 21.5H5m2.2-2l-2.2 2 2.2 2"/>',
-  tac: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+  chain: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
   bridge: '<path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/>',
   farm: '<path d="M6.5 14.2A4.2 4.2 0 0 1 7.8 6.1a4.6 4.6 0 0 1 8.4 0 4.2 4.2 0 0 1 1.3 8.1"/><path d="M6.5 14.2V19a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-4.8"/><path d="M6.5 16.8h11"/>',
   rewards: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/>',
@@ -64,17 +65,19 @@ const G = {
 const FILLED = new Set(['github', 'x', 'llama', 'discord', 'ethbeat']);
 const svg = (k) => `<svg viewBox="0 0 24 24"${FILLED.has(k) ? ' class="fill"' : ''} aria-hidden="true">${G[k]}</svg>`;
 
-// The sections of the app, always in the header: what you hold, paying, DeFi, moving between chains, borrowing, and what there is to claim. A wide
+// The sections of the app, always in the header: what you hold, TAC, DeFi, paying, moving between chains, borrowing, and what there is to claim. A wide
 // header names them, a narrower one shows their glyphs, and on a phone they are the bar at the foot of the window (its fifth entry is the More page).
-// Pay, DeFi and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); Borrow and Rewards are pages
-// of their own. The menu holds the pages no section is, in three named groups: the holder's own (Assets, TAC, Trade, Pay pool), what can be made
-// (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and the ways to help build it (Prove is mining, Tasks pay for small
-// jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. Trade is in the menu as well as linked from the pages that show TAC's price: that is where a visitor who wants to buy or sell
-// TAC looks first, and the link says (?src=menu) which door it was, which the page counts and nothing else.
-const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['payments', '/#/payments', 'Pay'], ['defi', '/#/defi', 'DeFi'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
+// DeFi, Pay and Bridge are views of the front page (its card, TAC's page and its sheets, each cut to the one thing); TAC is everything that is
+// TAC's alone, each a page or a view that was already there: its price and markets (the trade page), shielding it, staking it, its bridges and its
+// notes on Bitcoin; Borrow and Rewards are pages of their own. The menu holds the pages no section is, in three named groups: the holder's own
+// (Assets, the Tacit chain's page, Pay pool), what can be made (Etch makes a token, the Shop sells an address to deploy a contract to, FACE) and
+// the ways to help build it (Prove is mining, Tasks pay for small jobs, the Praxis ceremony, Govern is where TAC holders signal on proposals). Build and Stats are in every page's footer. TAC's
+// entry opens the trade page, where a visitor who wants to buy or sell TAC looks first, and says (?src=menu) which door it was, which the page
+// counts and nothing else.
+const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?src=menu', '$TAC'], ['defi', '/#/defi', 'DeFi'], ['payments', '/#/payments', 'Pay'], ['chains', '/#/chains', 'Bridge'], ['borrow', '/vault/', 'Borrow'], ['rewards', '/rewards/', 'Rewards']];
 // the menu in three short groups, each under its name; every way between the chains (the Bridge page, BTC ⇄ ETH) is the Bridge section's
 const MORE = [
-  ['Yours', [['assets', '/assets/', 'Assets'], ['tac', '/tac/', 'TAC'], ['trade', '/trade/tac/?src=menu', 'Trade'], ['pay', '/pay/', 'Pay pool']]],
+  ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool']]],
   ['Make', [['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE']]],
   ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern']]],
 ];
@@ -144,7 +147,11 @@ export const headHtml = (dapp, inline = false) => `${inline ? `<style>\n${readFi
 // drawn by chrome.js once it runs, the head pushed the whole page down under the reader (tools/layout-shift-check.mjs). The vault is two views,
 // told apart by the address's #btc, which chrome.js reads: it is stamped as its section alone, with the head of its first view.
 //   <!-- chrome:sec:begin -->…<!-- chrome:sec:end -->     the section's head, first in <main>
-export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
+export const SEC_PAGES = { 'farm/index.html': 'defi/farm', 'trade/index.html': 'tac/price', 'fast/index.html': 'chains/fast', 'btc/index.html': 'chains/btc', 'rewards/index.html': 'rewards/', 'vault/index.html': 'borrow' };
+// A page that is a section's view only when its address says so (Govern: the menu's page, and $TAC's Vote tab at /govern/?in=tac). The head is
+// stamped all the same, marked data-also and hidden by chrome.css until <html data-sec> is set, which /sec-early.js does from the address before
+// the first paint; the page's <html> is left without the mark, since opened plainly it is no view. chrome.js takes the head over or takes it out.
+export const SEC_ALSO = { 'govern/index.html': 'tac/vote' };
 // the sections' names, lines and views are chrome.js's (its SEC table), read from it so the two cannot differ
 const secTable = (dapp) => {
   const m = /\n  const SEC = (\{\n[\s\S]*?\n  \});\n/.exec(readFileSync(join(dapp, 'chrome.js'), 'utf8'));
@@ -177,6 +184,13 @@ export function chromePage(text, rel, dapp) {
     if (!BLOCK('sec').test(out) || !HTML.test(out)) throw new Error(`${rel} is a section's view: it should have chrome:sec markers first in <main>, and <html lang="en">`);
     out = out.replace(BLOCK('sec'), (m, ind, begin) => block('sec', ind, begin, secHtml(dapp, sec)));
     out = out.replace(HTML, `<html lang="en" data-sec="${sec}">`);
+  }
+  const also = SEC_ALSO[rel];
+  if (also) {
+    if (!BLOCK('sec').test(out) || !/<script src="\/sec-early\.js[^"]*"><\/script>/.test(out)) throw new Error(`${rel} is a section's view by its address: it should have chrome:sec markers first in <main>, and /sec-early.js in its <head>`);
+    out = out.replace(BLOCK('sec'), (m, ind, begin) => block('sec', ind, begin, secHtml(dapp, also).replace('<div class="sh" id="sec-head"', '<div class="sh" id="sec-head" data-also')));
+    // (it holds the first paint, so it is fetched once and kept: stamped as the header's own script is, and new when it changes)
+    out = out.replace(/<script src="\/sec-early\.js[^"]*"><\/script>/, `<script src="/sec-early.js?cb=${token(dapp, 'sec-early.js')}"></script>`);
   }
   return out;
 }

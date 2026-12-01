@@ -45,7 +45,7 @@ async function saveAsset(env, network, txid, vout, assetIds) {
   catch { /* the next call re-verifies */ }
 }
 
-export function makeOutpointClassifier({ apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry }) {
+export function makeOutpointClassifier({ apiJson, decodeEnvelopeScript, hexToBytes, verifyTacAncestry, ancestryOutOfTime = () => false }) {
   // A taproot script-path witness ends [..., script, control_block] with an optional annex after, so scan
   // every element rather than guess the position. decodeEnvelopeScript returns null for anything else.
   function envelopeOf(input) {
@@ -108,8 +108,10 @@ export function makeOutpointClassifier({ apiJson, decodeEnvelopeScript, hexToByt
         if (walks >= WALK_BUDGET || Date.now() - t0 > DEADLINE_MS) { mark(v, { status: 'unverified', reason: 'request over budget, retry' }); continue; }
         walks++;
         let r;
-        try { r = await verifyTacAncestry(env, txid, v, network, { memo }); }
+        // the deadline is the request's, so one long history cannot run past it (it used to: the check above is only made between walks)
+        try { r = await verifyTacAncestry(env, txid, v, network, { memo, deadline: t0 + DEADLINE_MS }); }
         catch (e) { r = { ok: false, reason: 'ancestry walk failed' }; }
+        if (ancestryOutOfTime(r)) { mark(v, { status: 'unverified', reason: 'request over budget, retry' }); continue; }
         if (r.ok) {
           mark(v, { status: 'asset', asset_ids: [r.assetIdHex] });
           if (tx.status?.confirmed === true) await saveAsset(env, network, txid, v, [r.assetIdHex]);

@@ -89,6 +89,8 @@ let ethBalanceAt = () => null;
 let rpcStub = () => null;
 let btcBlockTs = null; // timestamp the Bitcoin block API reports for a snapshot block (null: unreadable)
 let onTipRead = null;   // runs while a vote's weight is being checked
+let walkOutOfTime = false;   // the custody walk stops at its deadline (a history too long for one request)
+const walkOpts = [];         // what each walk was asked with
 
 const gov = buildGovernance({
   jsonResponse: (obj, status = 200) => ({ status, body: obj }),
@@ -100,10 +102,13 @@ const gov = buildGovernance({
     return { asset_id: CANONICAL_TAC_ASSET_ID_HEX, commitment: bytesToHex(pointToBytes(pedersenCommit(u.amount, u.blinding))) };
   },
   // The chain-of-custody walk the worker runs (tac-ancestry.js), answered from the fixture's own outputs.
-  async verifyTacAncestry(_e, txid, vout) {
+  async verifyTacAncestry(_e, txid, vout, _n, opts) {
+    walkOpts.push(opts);
+    if (walkOutOfTime) return { ok: false, reason: `input ${'ee'.repeat(32)}:0: ancestry walk ran out of time — the hops verified so far are kept, ask again` };
     const u = utxoDB.get(`${txid}:${vout}`); if (!u) return { ok: false, reason: 'unknown utxo' };
     return { ok: true, assetIdHex: CANONICAL_TAC_ASSET_ID_HEX, commitment: pointToBytes(pedersenCommit(u.amount, u.blinding)) };
   },
+  ancestryOutOfTime: (r) => !!r && !r.ok && /ancestry walk ran out of time/.test(r.reason),
   async apiJson(_e, path) {
     const bb = path.match(/^\/blocks\/(\d+)$/);
     if (bb) { if (btcBlockTs === null) throw new Error('no block time'); return [{ height: Number(bb[1]), timestamp: btcBlockTs }]; }
@@ -501,6 +506,37 @@ test('a vote that was being checked when the proposal closed does not reopen it'
   const rec = JSON.parse(env.REGISTRY_KV._m.get(key));
   assert.equal(rec.finalized, true, 'the close stands');
   assert.deepEqual(rec.tally, { closed: true }, 'the closed tally is left as it was');
+});
+
+test('a history too long for one request is "ask again", for a vote and for a proposal, and nothing is stored', async () => {
+  const { idHex } = await createAt('a long history');
+  walkOutOfTime = true; walkOpts.length = 0;
+  try {
+    const before = Date.now();
+    const waiting = await castPrivate(idHex, [bigUtxo]);
+    assert.equal(waiting.status, 503, JSON.stringify(waiting.body));
+    assert.equal(waiting.body.preparing, true, 'said the way the Tacit chain vote says "still reading"');
+    assert.ok(waiting.body.retry_after >= 1 && waiting.body.retry_after <= 30, `retry_after ${waiting.body.retry_after}`);
+    assert.match(waiting.body.error, /still reading the history of your notes/);
+    assert.equal([...env.REGISTRY_KV._m.keys()].some((k) => k.startsWith(`gov:v:${NET}:${idHex}:`)), false, 'no vote is stored');
+    const d = walkOpts[0]?.deadline;
+    assert.ok(Number.isFinite(d) && d > before && d <= Date.now() + 20_000, 'the walk is given a deadline of at most 20 s');
+    // a proposal's weight proof waits the same way, and no proposal is opened
+    const content = {
+      network: NET, title: 'opened on a long history', body: 'b', choices: ['Yes', 'No'], category: 'general',
+      snapshot_height: TIP, voting_ends_at: Math.floor(Date.now() / 1000) + 7 * 86400, quorum: '0',
+      proposer_pubkey: holderPubHex, exec_target: '', exec_note: '',
+    };
+    const { idHex: pid, contentHash } = govDeriveProposalId(content);
+    const envelope = buildEnvelope({ utxos: [bigUtxo], scopeId: govProposeScopeId(contentHash), tier: GOV_TIERS[2], sigDomain: GOV_PROPOSE_DOMAIN });
+    const opened = await gov.handle(mkReq('POST', { ...content, propose_envelope: envelope }), env, mkUrl('/governance/proposals'), NET, {});
+    assert.equal(opened.status, 503, JSON.stringify(opened.body));
+    assert.equal(opened.body.preparing, true);
+    assert.equal(env.REGISTRY_KV._m.has(`gov:p:${NET}:${pid}`), false, 'no proposal is opened');
+  } finally { walkOutOfTime = false; }
+  // the same vote asked again, once the walk gets through, counts
+  const voted = await castPrivate(idHex, [bigUtxo]);
+  assert.equal(voted.status, 200, JSON.stringify(voted.body));
 });
 
 test('a vote whose weight check runs past the deadline is not stored', async () => {
