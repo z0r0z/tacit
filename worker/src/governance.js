@@ -131,8 +131,10 @@ export function buildGovernance(deps) {
   const GOV_MAX_DURATION_S = 60 * 24 * 3600;    // 60 days
   const GOV_MIN_DURATION_S = 60 * 60;           // 1 hour (test/quorum-fast)
   const GOV_MAX_VOTES_SNAPSHOT = 10000;         // bound the finalize snapshot
-  // A proposal's Bitcoin snapshot must be the tip it was created at, give or take a few blocks of propagation.
-  const GOV_SNAPSHOT_MAX_AGE = 12;
+  // A proposal's Bitcoin snapshot must be the tip it was created at, give or take one block (the dapp reads
+  // the tip, then builds a proof before submitting). A looser bound lets a proposer pick a snapshot hours
+  // old, which opens a window to count the same TAC on Bitcoin and again on Ethereum after bridging it.
+  const GOV_SNAPSHOT_MAX_AGE = 1;
   const GOV_ERC20_TO_BASE = 10n ** 10n;          // TAC ERC-20 wei (18 dp) per base unit (8 dp)
   // The multisig that carries out passed proposals; an execution link must be a transaction to it.
   const GOV_EXEC_MULTISIG_DEFAULT = '0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2';
@@ -346,7 +348,11 @@ export function buildGovernance(deps) {
 
   // snapshotLeafCount: when set, only notes that existed at the snapshot (leafIndex below the pool's
   // nextLeafIndex then) count. A note moved to a new owner afterwards is a new, later leaf.
-  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null) {
+  // snapshotBlock: with a leaf count, a note spent AFTER that block still counts for the holder who owned it
+  // then (as on Bitcoin); one spent by it does not. A spend after the snapshot cannot double-count: the TAC
+  // it became is a later note, or a later ERC-20 balance, or a later Bitcoin output. Without a block
+  // (a proposal that recorded none) a note must be unspent now.
+  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null, snapshotBlock = null) {
     if (!evmPool || !confidentialPoolAddrFor) return { ok: false, status: 501, reason: 'evm shielded voting not wired' };
     const poolAddr = confidentialPoolAddrFor(network);
     if (!poolAddr) return { ok: false, status: 501, reason: 'evm shielded voting not enabled (no confidential pool on this network)' };
@@ -392,7 +398,16 @@ export function buildGovernance(deps) {
       const spentRes = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul));
       if (spentRes === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read failed for note ${n.leafIndex}` };
       let spent = false; try { spent = BigInt(spentRes) === 1n; } catch {}
-      if (spent) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+      if (spent) {
+        if (snapshotLeafCount === null || !Number.isInteger(snapshotBlock)) {
+          return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+        }
+        // Spent now: was it already spent at the snapshot block? Unspent-now notes never need this archive read.
+        const atSnap = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul), '0x' + snapshotBlock.toString(16), env);
+        if (atSnap === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read at the snapshot block failed for note ${n.leafIndex} (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)` };
+        let spentAtSnap = true; try { spentAtSnap = BigInt(atSnap) === 1n; } catch {}
+        if (spentAtSnap) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} was spent by the snapshot` };
+      }
       try { sumC = sumC.add(secp.ProjectivePoint.fromHex('04' + bytesToHex(n.cx) + bytesToHex(n.cy))); }
       catch (e) { return { ok: false, status: 400, reason: `evm_weight: bad commitment point at note ${n.leafIndex}` }; }
     }
@@ -574,19 +589,79 @@ export function buildGovernance(deps) {
     return v;
   }
 
-  async function ethSnapshot(network) {
-    const out = { eth_snapshot_block: null, snapshot_leaf_count: null };
+  // ---- the Ethereum snapshot, aligned to the Bitcoin one ---------------------
+  // TAC can be bridged between the chains, so the two snapshots should be one moment: the Ethereum block is
+  // the latest settled block (head minus the lag) whose timestamp is not after the Bitcoin snapshot block's.
+  // Any step that cannot be read falls back to head minus the lag, the plain rule.
+  const GOV_ETH_ALIGN_MAX_BLOCKS = 600;         // look back at most ~2 h of 12 s blocks
+  const GOV_ETH_BLOCK_S = 12;
+
+  async function btcBlockTime(env, network, height) {
     try {
-      const head = ethBlockNumber ? await ethBlockNumber(network) : null;
-      if (Number.isInteger(head) && head > GOV_ETH_SNAPSHOT_LAG) out.eth_snapshot_block = head - GOV_ETH_SNAPSHOT_LAG;
+      const a = await apiJson(env, `/blocks/${height}`, {}, network);   // Esplora: up to 10 blocks from `height` down
+      const b = Array.isArray(a) ? a[0] : null;
+      if (b && b.height === height && Number.isInteger(b.timestamp)) return b.timestamp;
     } catch {}
+    return null;
+  }
+  async function ethBlockTime(network, n) {
+    if (!ethRpc) return null;
+    try {
+      const b = await ethRpc(network, 'eth_getBlockByNumber', ['0x' + n.toString(16), false]);
+      const t = b && /^0x[0-9a-fA-F]+$/.test(b.timestamp || '') ? Number(BigInt(b.timestamp)) : null;
+      return Number.isSafeInteger(t) ? t : null;
+    } catch { return null; }
+  }
+  // Largest block n <= ceiling with timestamp(n) <= ts, or null when it cannot be found within bounds.
+  async function ethBlockAtOrBefore(network, ts, ceiling) {
+    const floor = ceiling - GOV_ETH_ALIGN_MAX_BLOCKS;
+    const tc = await ethBlockTime(network, ceiling);
+    if (tc === null) return null;
+    if (tc <= ts) return ceiling;                          // the settled head is not newer than the Bitcoin block
+    let hi = ceiling, tHi = tc, lo = null;                 // hi: after ts; lo: at or before ts
+    for (let i = 0; i < 16; i++) {
+      let probe;
+      if (lo === null) probe = Math.max(floor, hi - Math.max(1, Math.ceil((tHi - ts) / GOV_ETH_BLOCK_S)));
+      else probe = (lo + hi) >> 1;
+      const t = await ethBlockTime(network, probe);
+      if (t === null) return null;
+      if (t <= ts) lo = probe; else { hi = probe; tHi = t; }
+      if (lo !== null && hi - lo === 1) return lo;
+      if (lo === null && probe === floor) return null;     // even the oldest block we allow is after ts
+    }
+    return null;
+  }
+
+  // nextLeafIndex() of the confidential pool as it stood at an Ethereum block; null when unreadable.
+  async function leafCountAt(env, network, block) {
     try {
       const poolAddr = confidentialPoolAddrFor ? confidentialPoolAddrFor(network) : null;
-      if (poolAddr && _SEL_NEXT_LEAF_INDEX) {
-        const r = await ethCall(network, poolAddr, '0x' + _SEL_NEXT_LEAF_INDEX);
-        if (r && /^0x[0-9a-fA-F]+$/.test(r)) out.snapshot_leaf_count = Number(BigInt(r));
+      if (!poolAddr || !_SEL_NEXT_LEAF_INDEX || !ethCallAt || !Number.isInteger(block)) return null;
+      const r = await ethCallAt(env, network, poolAddr, '0x' + _SEL_NEXT_LEAF_INDEX, '0x' + block.toString(16));
+      return r && /^0x[0-9a-fA-F]+$/.test(r) ? Number(BigInt(r)) : null;
+    } catch { return null; }
+  }
+
+  // btcTs: the timestamp of the Bitcoin snapshot block, when known (see above).
+  async function ethSnapshot(env, network, btcTs = null) {
+    const out = { eth_snapshot_block: null, snapshot_leaf_count: null, snapshot_leaf_block: null };
+    try {
+      const head = ethBlockNumber ? await ethBlockNumber(network) : null;
+      if (Number.isInteger(head) && head > GOV_ETH_SNAPSHOT_LAG) {
+        const settled = head - GOV_ETH_SNAPSHOT_LAG;
+        let block = settled;
+        if (Number.isInteger(btcTs)) {
+          const aligned = await ethBlockAtOrBefore(network, btcTs, settled);
+          if (Number.isInteger(aligned) && aligned > 0) block = aligned;
+        }
+        out.eth_snapshot_block = block;
       }
     } catch {}
+    // The note count is read at the SAME block as the ERC-20 balances. Read at head instead, TAC shielded
+    // in the lag window would count twice: as an ERC-20 balance at the snapshot and as a note below the count.
+    // When that block is unreadable (no archive answer) the count stays null and shielded voting is refused.
+    const count = await leafCountAt(env, network, out.eth_snapshot_block);
+    if (count !== null) { out.snapshot_leaf_count = count; out.snapshot_leaf_block = out.eth_snapshot_block; }
     return out;
   }
 
@@ -656,7 +731,7 @@ export function buildGovernance(deps) {
 
     // An Ethereum holder opens a proposal with a wallet signature: the signer must have held the floor of
     // public TAC at the Ethereum snapshot. The Bitcoin snapshot is the server's own current tip.
-    let ethSnapEarly = null, ethProposer = null;
+    let ethSnapEarly = null, ethProposer = null, tipEarly = null;
     if (ethProposal) {
       const token = govTacErc20(env, network);
       if (!token) return jsonResponse({ error: 'public ETH proposals not enabled (TAC ERC20 not live on this network yet)' }, 501, cors);
@@ -664,7 +739,9 @@ export function buildGovernance(deps) {
       if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'eth_sig (65-byte hex) required' }, 400, cors);
       try { ethProposer = recoverEthAddr(govEthProposeMessage({ network, title, body: text, choices, category, voting_ends_at: endsAt, quorum, exec_target: execTarget, exec_note: execNote }), ethSig); }
       catch (e) { return jsonResponse({ error: 'eth sig recover failed: ' + (e.message || 'unknown') }, 400, cors); }
-      ethSnapEarly = await ethSnapshot(network);
+      // The Bitcoin snapshot is this tip, so the Ethereum one is aligned to its block time.
+      for (let i = 0; i < 2 && tipEarly === null; i++) { try { tipEarly = await fetchTipHeight(env, network); } catch { tipEarly = null; } }
+      ethSnapEarly = await ethSnapshot(env, network, tipEarly === null ? null : await btcBlockTime(env, network, tipEarly));
       if (!Number.isInteger(ethSnapEarly.eth_snapshot_block)) return jsonResponse({ error: 'Ethereum snapshot unavailable, retry shortly' }, 502, cors);
       const bal = await readErc20Balance(env, network, token, ethProposer, ethSnapEarly.eth_snapshot_block);
       if (bal === null) return jsonResponse({ error: 'balance read at the snapshot block failed (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)' }, 502, cors);
@@ -681,7 +758,7 @@ export function buildGovernance(deps) {
 
     // Weight is judged at the snapshot, so it must be now: a proposal cannot pick a past height where some
     // holder had more, or a future one nobody can prove against yet.
-    let tip = null;
+    let tip = tipEarly;
     for (let i = 0; i < 2 && tip === null; i++) { try { tip = await fetchTipHeight(env, network); } catch { tip = null; } }
     if (tip === null) return jsonResponse({ error: 'chain tip unavailable, retry shortly' }, 502, cors);
     const snapshotHeightUsed = ethProposal ? tip : snapshotHeight;
@@ -714,7 +791,7 @@ export function buildGovernance(deps) {
     // Ethereum-side snapshot, fixed at creation: the block public TAC balances are read at, and how many
     // pool notes existed (cTAC votes count only those). Best-effort: when unreadable, those vote kinds are
     // refused for this proposal rather than weighed without a snapshot.
-    const ethSnap = ethSnapEarly || await ethSnapshot(network);
+    const ethSnap = ethSnapEarly || await ethSnapshot(env, network, await btcBlockTime(env, network, snapshotHeightUsed));
 
     // pin the canonical proposal blob to IPFS
     const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null };
@@ -745,6 +822,7 @@ export function buildGovernance(deps) {
     if (choice < 0 || choice >= p.choices.length) return jsonResponse({ error: 'choice out of range' }, 400, cors);
     const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : (body.kind === 'private-chain' ? 'private-chain' : 'private'));
 
+    let leafFix = null;
     let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, ballot = null;
 
     if (kind === 'private-chain') {
@@ -764,8 +842,19 @@ export function buildGovernance(deps) {
       if (p.snapshot_height > 0 && !Number.isInteger(p.snapshot_leaf_count)) {
         return jsonResponse({ error: 'shielded-TAC voting is unavailable for this proposal (no note snapshot was recorded)' }, 409, cors);
       }
+      // A proposal opened before the count was read at the Ethereum snapshot block has one read at head
+      // (no `snapshot_leaf_block`): TAC shielded in that gap would count twice. Re-read it at the block once,
+      // keep the lower figure, and store it with the vote.
+      if (Number.isInteger(p.snapshot_leaf_count) && Number.isInteger(p.eth_snapshot_block) && p.snapshot_leaf_block !== p.eth_snapshot_block) {
+        const fixed = await leafCountAt(env, network, p.eth_snapshot_block);
+        if (fixed === null) return jsonResponse({ error: 'the note count at the snapshot block could not be read (needs an archive RPC: GOV_ETH_ARCHIVE_RPC); retry shortly' }, 502, cors);
+        p.snapshot_leaf_count = Math.min(p.snapshot_leaf_count, fixed);
+        p.snapshot_leaf_block = p.eth_snapshot_block;
+        leafFix = { count: p.snapshot_leaf_count, block: p.snapshot_leaf_block };
+      }
       const v = await verifyGovEvmAttestation(env, envBytes, voteScopeId(idHex, choice), GOV_TIERS[0], network,
-        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null);
+        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null,
+        Number.isInteger(p.eth_snapshot_block) ? p.eth_snapshot_block : null);
       if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
@@ -840,7 +929,15 @@ export function buildGovernance(deps) {
     const { tally, votes } = await tallyOf(env, network, idHex, p.choices.length);
     // The record is read again so a close or an execution link written while this vote was checked is not written over.
     const cur = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
-    if (cur && !cur.finalized) { cur.tally = tally; await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(cur)); }
+    if (cur && !cur.finalized) {
+      cur.tally = tally;
+      // the note count re-read at the snapshot block is kept on the record, so later votes do not read it again
+      if (leafFix && cur.snapshot_leaf_block !== leafFix.block) {
+        cur.snapshot_leaf_count = Number.isInteger(cur.snapshot_leaf_count) ? Math.min(cur.snapshot_leaf_count, leafFix.count) : leafFix.count;
+        cur.snapshot_leaf_block = leafFix.block;
+      }
+      await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(cur));
+    }
 
     // what this vote counts for now: its own TAC and the delegators it carries who have not voted themselves
     const mine = votes.find((v) => v.voter === voterId && v.kind === record.kind);

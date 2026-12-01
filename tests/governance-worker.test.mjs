@@ -87,6 +87,7 @@ let ethHead = 5000;
 const ethCalls = [];
 let ethBalanceAt = () => null;
 let rpcStub = () => null;
+let btcBlockTs = null; // timestamp the Bitcoin block API reports for a snapshot block (null: unreadable)
 let onTipRead = null;   // runs while a vote's weight is being checked
 
 const gov = buildGovernance({
@@ -104,6 +105,8 @@ const gov = buildGovernance({
     return { ok: true, assetIdHex: CANONICAL_TAC_ASSET_ID_HEX, commitment: pointToBytes(pedersenCommit(u.amount, u.blinding)) };
   },
   async apiJson(_e, path) {
+    const bb = path.match(/^\/blocks\/(\d+)$/);
+    if (bb) { if (btcBlockTs === null) throw new Error('no block time'); return [{ height: Number(bb[1]), timestamp: btcBlockTs }]; }
     const m = path.match(/\/tx\/([0-9a-f]{64})/); const vouts = [];
     const owner = ownerOf.get(m && m[1]) || holderPub;
     for (let i = 0; i < 4; i++) vouts.push({ scriptpubkey: '0014' + bytesToHex(hash160(owner)) });
@@ -225,14 +228,115 @@ const castPrivate = (idHex, utxos, extra = {}) => gov.handle(mkReq('POST', {
 }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
 
 test('snapshot: a proposal must snapshot the current tip', async () => {
-  for (const h of [TIP - 13, TIP + 1, 0]) {
+  for (const h of [TIP - 2, TIP - 12, TIP + 1, 0]) {
     const { res } = await createAt(`stale ${h}`, { snapshot_height: h });
     assert.equal(res.status, 400, JSON.stringify(res.body));
     assert.match(res.body.error, /current Bitcoin tip/);
   }
-  const { res } = await createAt('fresh', { snapshot_height: TIP - 12 });
+  const { res } = await createAt('fresh', { snapshot_height: TIP - 1 }); // one block of slack: tip read, proof built, a block lands
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.proposal.eth_snapshot_block, ethHead - 12);
+});
+
+test('snapshot: the Ethereum block is aligned to the Bitcoin snapshot block time, so a bridge cannot be counted on both sides', async () => {
+  // Ethereum block n has timestamp T0 + (n - head) * 12 s, with a little jitter; head = 5000, settled head = 4988.
+  const T0 = 1_800_000_000;
+  const blockTs = (n) => T0 + (n - 5000) * 12 + (n % 3);
+  rpcStub = (method, params) => {
+    if (method !== 'eth_getBlockByNumber') return null;
+    const n = parseInt(params[0], 16);
+    return n > 5000 || n < 1 ? null : { number: params[0], timestamp: '0x' + blockTs(n).toString(16) };
+  };
+  const snap = async (title) => { const { res } = await createAt(title); assert.equal(res.status, 200, JSON.stringify(res.body)); return res.body.proposal.eth_snapshot_block; };
+  try {
+    btcBlockTs = T0 - 600; // the Bitcoin block was found ~10 min before the Ethereum head
+    const b = await snap('aligned 10 min back');
+    assert.ok(blockTs(b) <= btcBlockTs && blockTs(b + 1) > btcBlockTs, `block ${b} is the last one at or before the Bitcoin block time`);
+    assert.ok(b < 4988 && b >= 4988 - 60, `about 50 blocks behind the settled head, got ${b}`);
+
+    btcBlockTs = T0 - 5; // newer than the settled head (head - 12 is ~2.4 min back): nothing to align, the plain rule
+    assert.equal(await snap('bitcoin block is fresh'), 4988);
+
+    btcBlockTs = T0 - 12 * 700; // older than the look-back bound: fall back rather than read ancient state
+    assert.equal(await snap('bitcoin block too old'), 4988);
+
+    btcBlockTs = null; // block time unreadable: the plain rule
+    assert.equal(await snap('bitcoin block time unreadable'), 4988);
+
+    btcBlockTs = T0 - 600; rpcStub = () => null; // no Ethereum block times: the plain rule
+    assert.equal(await snap('ethereum block times unreadable'), 4988);
+  } finally { btcBlockTs = null; rpcStub = () => null; }
+});
+
+test('snapshot: the shielded note count is read at the Ethereum snapshot block, not at head', async () => {
+  const POOL = '0x' + '11'.repeat(20);
+  const calls = [];
+  let answer = (tag) => '0x' + (7).toString(16).padStart(64, '0');
+  const gov2 = buildGovernance({
+    jsonResponse: (obj, status = 200) => ({ status, body: obj }),
+    safeInt: (v, fb) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : fb; },
+    secp, PEDERSEN_H, PEDERSEN_ZERO, verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
+    verifyTacAncestry: async (_e, txid, vout) => {
+      const u = utxoDB.get(`${txid}:${vout}`); if (!u) return { ok: false, reason: 'unknown utxo' };
+      return { ok: true, assetIdHex: CANONICAL_TAC_ASSET_ID_HEX, commitment: pointToBytes(pedersenCommit(u.amount, u.blinding)) };
+    },
+    async commitmentForUtxo(_e, txid, vout) {
+      const u = utxoDB.get(`${txid}:${vout}`);
+      return { asset_id: CANONICAL_TAC_ASSET_ID_HEX, commitment: bytesToHex(pointToBytes(pedersenCommit(u.amount, u.blinding))) };
+    },
+    async apiJson(_e, path) {
+      const m = path.match(/\/tx\/([0-9a-f]{64})/);
+      return { vout: [0, 1, 2, 3].map(() => ({ scriptpubkey: '0014' + bytesToHex(hash160(holderPub)) })), status: { confirmed: true, block_height: txHeight.get(m && m[1]) ?? 900 } };
+    },
+    async chainOutspendProbe() { return { spent: false }; },
+    async fetchTipHeight() { return TIP; },
+    hash160, keccak256: keccak_256,
+    // head-read would answer 99 here: a wrong answer this test must never see in the proposal
+    ethCall: async () => '0x' + (99).toString(16).padStart(64, '0'),
+    ethBlockNumber: async () => ethHead,
+    ethRpc: async () => null,
+    ethCallAt: async (_e, _n, to, data, blockTag) => { calls.push({ to, data, blockTag }); return answer(blockTag); },
+    confidentialPoolAddrFor: () => POOL,
+    pinFileToIpfs: async () => ({ cid: 'bafyfake' }), filebaseConfigured: () => true,
+    CANONICAL_TAC_ASSET_ID_HEX,
+  });
+  const create = async (title) => {
+    const content = {
+      network: NET, title, body: '', choices: ['Yes', 'No'], category: 'general',
+      snapshot_height: TIP, voting_ends_at: Math.floor(Date.now() / 1000) + 86400, quorum: '0',
+      proposer_pubkey: holderPubHex, exec_target: '', exec_note: '',
+    };
+    const { contentHash } = govDeriveProposalId(content);
+    const proposeEnv = buildEnvelope({ utxos: [bigUtxo], scopeId: govProposeScopeId(contentHash), tier: GOV_TIERS[2], sigDomain: GOV_PROPOSE_DOMAIN });
+    return gov2.handle(mkReq('POST', { ...content, propose_envelope: proposeEnv }), env, mkUrl('/governance/proposals'), NET, {});
+  };
+  const ok = await create('leaf count at snapshot block');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  const snapTag = '0x' + (ethHead - 12).toString(16);
+  assert.equal(ok.body.proposal.eth_snapshot_block, ethHead - 12);
+  assert.equal(ok.body.proposal.snapshot_leaf_count, 7);
+  assert.equal(calls.at(-1).blockTag, snapTag, 'nextLeafIndex() is read at the ERC-20 snapshot block');
+  assert.equal(calls.at(-1).to, POOL);
+
+  answer = () => null; // no answer at that block: no count, so shielded voting is refused rather than weighed at head
+  const noCount = await create('leaf count unreadable');
+  assert.equal(noCount.status, 200, JSON.stringify(noCount.body));
+  assert.equal(noCount.body.proposal.snapshot_leaf_count, null);
+});
+
+test('snapshot: an order maker whose TAC is filled after the snapshot still counts on Bitcoin', async () => {
+  // A listing leaves the seller's TAC in their own wallet output; a fill spends it. The maker held it at
+  // the snapshot, so a fill that confirms later (or is still in the mempool) must not cost them the vote.
+  const { idHex } = await createAt('order fill probe');
+  const fill = makeUtxo('cc'.repeat(32), 0, 500n * TAC);
+  const key = `${'cc'.repeat(32)}:0`;
+  outspends.set(key, { spent: true, depth: 0, spending_txid: 'dd'.repeat(32) });
+  assert.equal((await castPrivate(idHex, [fill])).status, 200, 'fill still in the mempool');
+  outspends.set(key, { spent: true, depth: 3, spending_txid: 'dd'.repeat(32), spent_at_height: TIP + 2 });
+  assert.equal((await castPrivate(idHex, [fill])).status, 200, 'fill confirmed after the snapshot');
+  outspends.set(key, { spent: true, depth: 3, spending_txid: 'dd'.repeat(32), spent_at_height: TIP - 1 });
+  assert.equal((await castPrivate(idHex, [fill])).status, 403, 'a fill confirmed before the snapshot moved the TAC to the buyer');
+  outspends.delete(key);
 });
 
 test('snapshot: coins confirmed after it do not vote, so moving TAC to a new key cannot vote twice', async () => {

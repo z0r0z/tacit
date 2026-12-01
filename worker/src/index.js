@@ -113,7 +113,7 @@ import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
 import { IMPROVE_COMMAND, IMPROVE_MESSAGE_COMMAND, REVIEW_COMMAND, FIX_PREFIX, improveCommand, reviewCommand, fixButton, parseReport, postReport, netspekText, parsePrState, markPrState, bugReport, bugApprove } from './pr-agent.js';
-import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag, handleStray, watchStats } from './moderation.js';
+import { isModCommand, isModComponent, modCommand, modComponent, handleWatchFlag, handleStray, bugwarnTick, watchStats } from './moderation.js';
 import { makeTacAncestry } from './tac-ancestry.js';
 import { parseSpend as parsePoolSpend } from './btc-shielded-pool.js';
 import { makeOutpointClassifier } from './outpoint-classify.js';
@@ -6192,9 +6192,13 @@ async function _provePriceUsd(network = 'mainnet') {
 }
 // eth_getStorageAt for reading internal (no-getter) pool mappings by slot — e.g.
 // ConfidentialPool.nullifierSpent[ν], whose auto-getter was internalized to fit EIP-170.
-async function _ethGetStorageAt(network, address, slot) {
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, 'latest'] });
-  for (const rpc of (_TETH_ETH_RPCS[network] || [])) {
+// blockTag: a past block (governance snapshots) needs a node that keeps old state, so with `env` the
+// archive-capable GOV_ETH_ARCHIVE_RPC list is tried first, as _ethCallAt does. Default 'latest', as before.
+async function _ethGetStorageAt(network, address, slot, blockTag = 'latest', env = null) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getStorageAt', params: [address, slot, blockTag] });
+  const archive = blockTag !== 'latest' && network === 'mainnet' && env && env.GOV_ETH_ARCHIVE_RPC
+    ? String(env.GOV_ETH_ARCHIVE_RPC).split(',').map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)) : [];
+  for (const rpc of [...archive, ...(_TETH_ETH_RPCS[network] || [])]) {
     try {
       const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(8000) });
       if (!r.ok) continue;
@@ -33084,6 +33088,7 @@ export default {
     ctx.waitUntil(nftHoldingsTick(env).catch((e) => _logCronError(env, 'nftHoldings', 'mainnet', e)));
     ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
     ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
+    ctx.waitUntil(bugwarnTick(env).catch((e) => _logCronError(env, 'bugwarn', 'mainnet', e)));
     ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));

@@ -72,6 +72,9 @@ function kv() {
 }
 
 let _spentNow = false;
+let _leafAt = 1; const leafReads = [];
+let _spentAtSnap = false; // null = the archive read fails
+const storageReads = [];
 const env = { REGISTRY_KV: kv(), UPLOAD_KV: kv(), PINATA_JWT: 'x', DAILY_LIMIT: '100' };
 const gov = buildGovernance({
   jsonResponse: (obj, status = 200) => ({ status, body: obj }),
@@ -88,7 +91,14 @@ const gov = buildGovernance({
     return null;
   },
   // nullifierSpent's getter was internalized → read by storage slot (keccak256(ν ‖ uint256(70))).
-  ethGetStorageAt: async (_net, _to, _slot) => (_spentNow ? '0x' + '0'.repeat(63) + '1' : '0x' + '0'.repeat(64)),
+  // A block tag asks for the state AT the snapshot (the archive read): `_spentAtSnap` there, `_spentNow` at latest.
+  ethGetStorageAt: async (_net, _to, _slot, tag) => {
+    storageReads.push(tag || 'latest');
+    const spent = tag && tag !== 'latest' ? _spentAtSnap : _spentNow;
+    return spent === null ? null : (spent ? '0x' + '0'.repeat(63) + '1' : '0x' + '0'.repeat(64));
+  },
+  // nextLeafIndex() at a block tag: `_leafAt` (null = no archive answer)
+  ethCallAt: async (_env, _net, _to, data, tag) => { leafReads.push(tag); return _leafAt === null ? null : '0x' + BigInt(_leafAt).toString(16).padStart(64, '0'); },
   keccak256: keccak_256,
   pinFileToIpfs: async () => ({ cid: 'bafyfake' }), filebaseConfigured: () => true,
   CANONICAL_TAC_ASSET_ID_HEX,
@@ -179,4 +189,80 @@ test('snapshot: only notes that existed at the snapshot count', async () => {
   seedProposal({ snapshot_height: 1000, snapshot_leaf_count: null }); // snapshot without a note count
   res = await vote();
   assert.equal(res.status, 409, JSON.stringify(res.body));
+});
+
+test('snapshot: a note spent AFTER the snapshot still votes, one spent by it does not', async () => {
+  const e = buildEvmEnv({ value: 500n * TAC, scopeId: govVoteScopeId(idHex, 0), tier: GOV_TIERS[1] }); // leaf 0
+  _curRoot = e.root.replace(/^0x/, '');
+  const vote = () => gov.handle(mkReq({ kind: 'private-eth', choice: 0, weight_envelope: e.hex }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+  const SNAP = 5000;
+  const tag = '0x' + SNAP.toString(16);
+
+  // Spent now, but unspent at the snapshot block: the owner then votes (an unshield or transfer after it).
+  seedProposal({ snapshot_height: 1000, snapshot_leaf_count: 1, eth_snapshot_block: SNAP, snapshot_leaf_block: SNAP });
+  _spentNow = true; _spentAtSnap = false; storageReads.length = 0;
+  let res = await vote();
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(storageReads, ['latest', tag], 'the second read is at the snapshot block');
+
+  // Already spent at the snapshot block: the TAC was not theirs then.
+  _spentAtSnap = true;
+  res = await vote();
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+  assert.match(res.body.error, /spent by the snapshot/);
+
+  // No archive answer for that block: fail closed.
+  _spentAtSnap = null;
+  res = await vote();
+  assert.equal(res.status, 502, JSON.stringify(res.body));
+  assert.match(res.body.error, /archive/);
+
+  // A note unspent now needs no archive read at all.
+  _spentNow = false; _spentAtSnap = null; storageReads.length = 0;
+  res = await vote();
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(storageReads, ['latest']);
+
+  // A proposal that recorded no snapshot block keeps the plain rule: spent now is spent.
+  seedProposal({ snapshot_height: 1000, snapshot_leaf_count: 1 });
+  _spentNow = true; _spentAtSnap = false;
+  res = await vote();
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+  assert.match(res.body.error, /is spent/);
+  _spentNow = false; _spentAtSnap = false;
+});
+
+test('snapshot: a proposal opened before the count was read at the snapshot block gets it corrected once, and kept', async () => {
+  const e = buildEvmEnv({ value: 500n * TAC, scopeId: govVoteScopeId(idHex, 0), tier: GOV_TIERS[1] }); // leaf 0
+  _curRoot = e.root.replace(/^0x/, ''); _spentNow = false; _spentAtSnap = false;
+  const vote = () => gov.handle(mkReq({ kind: 'private-eth', choice: 0, weight_envelope: e.hex }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+  const stored = () => JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${idHex}`));
+  const SNAP = 5000, tag = '0x' + SNAP.toString(16);
+
+  // legacy record: a count read at head (3) with no marker; at the snapshot block there was 1 note, the new one is leaf 2
+  seedProposal({ snapshot_height: 1000, snapshot_leaf_count: 3, eth_snapshot_block: SNAP });
+  _leafAt = 1; leafReads.length = 0;
+  let res = await vote();
+  assert.equal(res.status, 200, JSON.stringify(res.body)); // leaf 0 existed at the snapshot
+  assert.deepEqual(leafReads, [tag]);
+  assert.equal(stored().snapshot_leaf_count, 1, 'the lower, snapshot-block count is stored');
+  assert.equal(stored().snapshot_leaf_block, SNAP);
+  res = await vote(); // marked now: no second read
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(leafReads, [tag]);
+
+  // a note shielded in the gap (leaf 0 here, but the snapshot block held none) no longer counts
+  seedProposal({ snapshot_height: 1000, snapshot_leaf_count: 3, eth_snapshot_block: SNAP });
+  _leafAt = 0;
+  res = await vote();
+  assert.equal(res.status, 403, JSON.stringify(res.body));
+  assert.match(res.body.error, /did not exist at the snapshot/);
+
+  // no archive answer: refused (retry), never counted at the head figure
+  seedProposal({ snapshot_height: 1000, snapshot_leaf_count: 3, eth_snapshot_block: SNAP });
+  _leafAt = null;
+  res = await vote();
+  assert.equal(res.status, 502, JSON.stringify(res.body));
+  assert.match(res.body.error, /archive/);
+  _leafAt = 1;
 });

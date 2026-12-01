@@ -351,3 +351,14 @@ test('cards-app.js: nothing indented is declared before the component starts (a 
   assert.deepEqual(stray, [], 'only imports, comments and top-level declarations above mountCards');
   assert.ok(src.slice(at).some((l) => l.startsWith('  function salesStats')) && src.slice(at).some((l) => l.startsWith('  function justSoldHtml')), 'the sales summary and the just-sold line live inside it');
 });
+
+test('the NFTs tab does not pay for the Addresses tab or the swap code: they load on demand', () => {
+  const app = readFileSync(new URL('../dapp/shop/app.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../dapp/shop/index.html', import.meta.url), 'utf8'), cards = readFileSync(new URL('../dapp/shop/cards-app.js', import.meta.url), 'utf8');
+  assert.ok(!/^import .*evm-trade-venues/m.test(app) && !/from '\/evm-trade-venues/.test(app), 'the swap code is not a static import');
+  assert.match(app, /import\('\/evm-trade-venues\.js\?cb=[0-9a-f]{8}'\)/, 'it is imported when first asked for');
+  assert.match(html, /<template id="warm">[\s\S]*\/evm-trade-venues\.js[\s\S]*\/zrouter-guard\.js[\s\S]*<\/template>/, 'its links are in the lazy template, not the head');
+  assert.ok(!/<link rel="modulepreload" href="\/evm-trade-venues/.test(html.split('<template id="warm">')[0]), 'and not preloaded at startup');
+  assert.ok(!/^readShelf\(\);$/m.test(app), 'the Addresses shelf is not read on load');
+  assert.match(app, /addEventListener\('shop-tab'/); assert.match(cards, /dispatchEvent\(new CustomEvent\('shop-tab'/);
+  assert.match(app, /setInterval\(\(\) => \{ if \(vanityOn && vanityTab === 'addresses'[^\n]*readShelf\(\)/, 'the 60 s refresh runs only while that tab is showing');
+});
