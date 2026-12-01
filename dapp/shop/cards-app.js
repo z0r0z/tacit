@@ -1,31 +1,3 @@
-  // the price guide above the list: the median, the range and what has traded, for the collection chosen above (or all of them)
-  function salesStats(sm, st) {
-    const cell = (label, big, small = '') => `<div><small>${label}</small><b>${big}</b>${small ? `<em>${small}</em>` : ''}</div>`;
-    const one = (g, eth) => {
-      const u = usdOf(g.median, eth ? ethUsd() : tacUsd()), sym = eth ? 'ETH' : 'TAC', dp = eth ? 4 : 2;
-      return cell(`Median${sm.tac && sm.eth ? ` in ${sym}` : ''}`, `${esc(amountText(g.median, dp))} ${sym}`, u ? `≈ ${esc(u)}` : '')
-        + cell('Range', `${esc(amountText(g.min, dp))} – ${esc(amountText(g.max, dp))} ${sym}`);
-    };
-    const main = sm.tac || sm.eth;
-    const all = C.kind === 'all' && st && Number(st.count) >= sm.n;
-    const total = all ? Number(st.count) : sm.n;
-    const vol = [all ? (st.tac?.count ? `${esc(amountText(BigInt(st.tac.volume), 2))} TAC` : '') : (sm.tac ? `${esc(amountText(sm.tac.volume, 2))} TAC` : ''), all ? (st.eth?.count ? `${esc(amountText(BigInt(st.eth.volume), 3))} ETH` : '') : (sm.eth ? `${esc(amountText(sm.eth.volume, 3))} ETH` : '')].filter(Boolean).join(' + ');
-    return `<div class="salestats">${one(main, !sm.tac)}${cell(all ? 'Sold' : `Last ${sm.n} sold`, `${total}`, vol ? `${vol} traded` : '')}</div>`;
-  }
-  function salesHtml() {
-    const S = C.sales;
-    if (!S || !S.sales.length) return '';
-    const sm = salesSummary(S.sales, C.kind);
-    const rows = (C.kind === 'all' ? S.sales : S.sales.filter((x) => kindOf(x.c, x.id) === C.kind)).slice(0, 8);
-    if (!sm || !rows.length) return '';
-    return `<section class="sales" aria-label="Recent sales"><div class="sales-h"><h3>Recent sales</h3></div>${salesStats(sm, S.stats)}<ul class="salelist">${rows.map(saleRow).join('')}</ul></section>`;
-  }
-  // one line above the shelf when something sold in the last day (of the collection chosen, if one is): momentum, and a price to measure against
-  function justSoldHtml() {
-    const sm = C.sales ? salesSummary(C.sales.sales, C.kind) : null, x = sm?.last;
-    if (!x || Math.floor(Date.now() / 1000) - Number(x.at) > 86400) return '';
-    return `<p class="justsold" role="status"><span class="jsdot" aria-hidden="true"></span><b>${esc(cardName(x.c, x.id))}</b> sold ${esc(agoText(x.at))} for ${amt(BigInt(x.price), !!x.eth)}</p>`;
-  }
 // The shop's second tab: Zombi, Zorgified Zombis and zOrgz, sold by their holders for TAC or ETH through TacitShop (contracts/src/TacitShop.sol). The shelf is
 // read from the shop's events and every card on it is checked against its collection (still the seller's, still approved, not sold) before it is shown; a buy is one
 // transaction (ETH as its value, or TAC with a permit signed first), and the card moves from the seller in that same transaction. A holder's own cards are found by
@@ -161,11 +133,33 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p"><span class="cprice">${amt(BigInt(x.price), !!x.eth)}</span>${saleUsd(x)}</span></li>`;
   // what the price is worth in dollars at today's price (the feed does not keep the price of the day): said so on hover
   const saleUsd = (x) => { const u = usdOf(x.price, x.eth ? ethUsd() : tacUsd()); return u ? `<small class="sale-usd" title="Worth about this at today's price">≈ ${esc(u)}</small>` : ''; };
+  // the price guide above the list: the median, the range and what has traded, for the collection chosen above (or all of them)
+  function salesStats(sm, st) {
+    const cell = (label, big, small = '') => `<div><small>${label}</small><b>${big}</b>${small ? `<em>${small}</em>` : ''}</div>`;
+    const one = (g, eth) => {
+      const u = usdOf(g.median, eth ? ethUsd() : tacUsd()), sym = eth ? 'ETH' : 'TAC', dp = eth ? 4 : 2;
+      return cell(`Median${sm.tac && sm.eth ? ` in ${sym}` : ''}`, `${esc(amountText(g.median, dp))} ${sym}`, u ? `≈ ${esc(u)}` : '')
+        + cell('Range', `${esc(amountText(g.min, dp))} – ${esc(amountText(g.max, dp))} ${sym}`);
+    };
+    const main = sm.tac || sm.eth;
+    const all = C.kind === 'all' && st && Number(st.count) >= sm.n;
+    const total = all ? Number(st.count) : sm.n;
+    const vol = [all ? (st.tac?.count ? `${esc(amountText(BigInt(st.tac.volume), 2))} TAC` : '') : (sm.tac ? `${esc(amountText(sm.tac.volume, 2))} TAC` : ''), all ? (st.eth?.count ? `${esc(amountText(BigInt(st.eth.volume), 3))} ETH` : '') : (sm.eth ? `${esc(amountText(sm.eth.volume, 3))} ETH` : '')].filter(Boolean).join(' + ');
+    return `<div class="salestats">${one(main, !sm.tac)}${cell(all ? 'Sold' : `Last ${sm.n} sold`, `${total}`, vol ? `${vol} traded` : '')}</div>`;
+  }
   function salesHtml() {
     const S = C.sales;
     if (!S || !S.sales.length) return '';
-    const st = S.stats || {}, vol = [st.tac?.count ? `${esc(amountText(BigInt(st.tac.volume), 2))} TAC` : '', st.eth?.count ? `${esc(amountText(BigInt(st.eth.volume), 3))} ETH` : ''].filter(Boolean).join(' and ');
-    return `<section class="sales" aria-label="Recent sales"><div class="sales-h"><h3>Recent sales</h3><span class="salestat">${Number(st.count) || S.sales.length} sold${vol ? ` · ${vol} traded` : ''}</span></div><ul class="salelist">${S.sales.slice(0, 8).map(saleRow).join('')}</ul></section>`;
+    const sm = salesSummary(S.sales, C.kind);
+    const rows = (C.kind === 'all' ? S.sales : S.sales.filter((x) => kindOf(x.c, x.id) === C.kind)).slice(0, 8);
+    if (!sm || !rows.length) return '';
+    return `<section class="sales" aria-label="Recent sales"><div class="sales-h"><h3>Recent sales</h3></div>${salesStats(sm, S.stats)}<ul class="salelist">${rows.map(saleRow).join('')}</ul></section>`;
+  }
+  // one line above the shelf when something sold in the last day (of the collection chosen, if one is): momentum, and a price to measure against
+  function justSoldHtml() {
+    const sm = C.sales ? salesSummary(C.sales.sales, C.kind) : null, x = sm?.last;
+    if (!x || Math.floor(Date.now() / 1000) - Number(x.at) > 86400) return '';
+    return `<p class="justsold" role="status"><span class="jsdot" aria-hidden="true"></span><b>${esc(cardName(x.c, x.id))}</b> sold ${esc(agoText(x.at))} for ${amt(BigInt(x.price), !!x.eth)}</p>`;
   }
 
   // ── which collections the shop takes ──

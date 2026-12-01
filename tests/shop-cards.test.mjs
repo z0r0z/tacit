@@ -342,3 +342,12 @@ test('the sales as a price guide: median, range, count and sum for each currency
   assert.equal(salesSummary([{ c: Z, id: '1', eth: false, price: '0', at: 1 }, { c: Z, id: '2', eth: false, price: 'x', at: 1 }, null]), null, 'a zero or bad price is not a sale');
   assert.equal(salesSummary([{ c: Z, id: '1', eth: true, price: '5', at: 1 }]).tac, null, 'no TAC sale: no TAC figures');
 });
+
+test('cards-app.js: nothing indented is declared before the component starts (a function pasted above it cannot see the page state)', () => {
+  const src = readFileSync(new URL('../dapp/shop/cards-app.js', import.meta.url), 'utf8').split('\n');
+  const at = src.findIndex((l) => l.startsWith('export function mountCards'));
+  assert.ok(at > 0, 'the component is there');
+  const stray = src.slice(0, at).filter((l) => /^\s+(async\s+)?(function|const|let)\s/.test(l));
+  assert.deepEqual(stray, [], 'only imports, comments and top-level declarations above mountCards');
+  assert.ok(src.slice(at).some((l) => l.startsWith('  function salesStats')) && src.slice(at).some((l) => l.startsWith('  function justSoldHtml')), 'the sales summary and the just-sold line live inside it');
+});
