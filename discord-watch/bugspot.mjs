@@ -10,7 +10,7 @@ const AUX = "(?:has\\s+|have\\s+|just\\s+|keeps?\\s+|kept\\s+|still\\s+)?";
 const SYMPTOMS = [
   // it stops, or does not start
   /\b(?:not|isn'?t|aren'?t|wasn'?t|weren'?t|never)\s+(?:working|loading|showing|updating|connecting|responding|appearing|arriving|confirming|syncing|displaying|opening|processing|finishing|going\s+through)\b/i,
-  /\b(?:won'?t|wouldn'?t|doesn'?t|don'?t|didn'?t|does\s+not|did\s+not|do\s+not|will\s+not|would\s+not)\s+(?:work|load|show|appear|arrive|respond|go\s+through|sync|display|open|recogni[sz]e)\b/i,
+  /(?<!\b(?:we|you|they|i)\s)\b(?:won'?t|wouldn'?t|doesn'?t|don'?t|didn'?t|does\s+not|did\s+not|do\s+not|will\s+not|would\s+not)\s+(?:work|load|show|appear|arrive|respond|go\s+through|sync|display|open|recogni[sz]e)\b/i,
   // something that cannot be done
   /\b(?:can'?t|cannot|can\s+not|unable\s+to|couldn'?t|could\s+not|fail(?:s|ed)?\s+to)\s+(?:(?:even|seem\s+to|manage\s+to|just|really|now)\s+)?(?:swap|bridge|send|withdraw|deposit|repay|borrow|connect|claim|vote|sign|approve|shield|unshield|stake|unstake|submit|confirm|log\s?in|load|remove|redeem|split|transfer|cross-?chain|tick|click|select|mint)\b/i,
   /\b(?:can'?t|cannot|can\s+not)\s+be\s+(?:bridged|withdrawn|claimed|swapped|sent|redeemed|repaid|seen|found|shielded|unshielded)\b/i,
@@ -34,6 +34,8 @@ const SYMPTOMS = [
 const PRODUCT = /\b(?:swap|swaps|swapping|bridge|bridging|wallet|shield|shielded|unshield|tac|tace|tacd|cusd|cbtc|teth|vault|borrow|repay|deposit|withdraw|withdrawal|balance|pool|farm|farming|stake|staking|page|app|button|screen|tile|tab|transaction|tx|relay|prover|proof|nft|zombi|shop|listing|activity|notes?|coins?|assets?|collateral|debt|liquidity|mint|minted|cross-?chain)\b/i;
 const CUES = [/\b(?:i|i'm|i've|i'd|my|me|mine)\b/i, /\bwhen\s+(?:i|you|we)\b/i, /\b0x[0-9a-f]{40,64}\b/i, /["“][^"”]{0,80}\b(?:error|failed|revert\w*)\b[^"”]{0,80}["”]/i, /\b(?:getting|got|get|see|seeing|saw)\s+(?:this|an?|the|that)\s+(?:error|message|warning|popup)\b/i];
 // (a long message is an essay or a discussion, not a report: every report found in a month of real chat was under 450 characters)
+// ... and a question about why it is the way it is, or a suggestion, is a discussion, whatever words it uses ("is there a reason we don't show ...", "is it on purpose", "should we ...")
+const DISCUSSION = /\b(?:intentional(?:ly)?|on\s+purpose|by\s+design|is\s+there\s+(?:a|any)\s+reason|any\s+reason\s+(?:why|that|for)|why\s+(?:don'?t|do|does|did|is|are)\s+(?:we|you|they|the\s+(?:app|site|team))|should\s+(?:we|the\s+(?:app|site))\s+(?:show|have|add|let|allow)|would\s+it\s+be\s+(?:possible|better|nice)|feature\s+request)\b/i;
 export const MIN_CHARS = 25, MIN_CHARS_WITH_PICTURE = 12, MAX_CHARS = 900;
 
 export function looksLikeBugReport(text, { images = 0 } = {}) {
@@ -41,6 +43,6 @@ export function looksLikeBugReport(text, { images = 0 } = {}) {
   const t = String(text ?? '').replace(/[\u2018\u2019\u02bc\u0060\u00b4]/g, "'").replace(/https?:\/\/\S+/gi, ' ').replace(/<[@#&!]?\d{5,}>/g, ' ').replace(/\s+/g, ' ').trim(), shots = Number(images) > 0;
   if (t.length < (shots ? MIN_CHARS_WITH_PICTURE : MIN_CHARS) || t.length > MAX_CHARS) return { hit: false };
   const sym = SYMPTOMS.map((re) => t.match(re)?.[0]).find(Boolean), prod = t.match(PRODUCT)?.[0], cue = CUES.map((re) => t.match(re)?.[0]).find(Boolean) || (shots ? 'a screenshot' : '');
-  if (!sym || !prod || !cue) return { hit: false };
+  if (!sym || !prod || !cue || DISCUSSION.test(t)) return { hit: false };
   return { hit: true, matched: [sym, prod, cue].map((x) => x.replace(/\s+/g, ' ').slice(0, 40)) };
 }
