@@ -418,6 +418,7 @@ export function chainPayLink(origin, box, price) {
 export const allowedData = (collection) => '0xd63a8e11' + String(collection).replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
 // ── sales ──
+export const LISTINGS_API = 'https://api.tacit.finance/shop/listings';   // the validated shelf in one read (worker/src/shop-listings.js)
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)
@@ -429,6 +430,21 @@ export function staleListings(live, who, held) {
   return (Array.isArray(live) ? live : []).filter((y) => String(y.listing.seller).toLowerCase() === String(who).toLowerCase()
     && !have.has(`${String(y.listing.collection).toLowerCase()}:${BigInt(y.listing.tokenId)}`));
 }
+// The API's listings (decimal strings) as the page holds them (BigInt), and back, for the copy kept between visits. A row that is not whole, or of a collection the
+// shop does not show, is left out.
+export function listingsFromApi(rows) {
+  const out = [], A = /^0x[0-9a-fA-F]{40}$/, N = /^\d{1,78}$/, H = /^0x[0-9a-fA-F]{64}$/;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || !H.test(r.id || '') || !A.test(r.collection || '') || !A.test(r.seller || '') || !A.test(r.payTo || '') || !collectionOf(r.collection)) continue;
+    if (![r.tokenId, r.priceTac, r.priceEth, r.expiry, r.nonce].every((v) => N.test(String(v))) || !H.test(r.tacCommit || '') || !H.test(r.ethCommit || '')) continue;
+    if (!/^0x([0-9a-fA-F]{2}){65,2048}$/.test(r.sig || '')) continue;
+    out.push({ id: r.id.toLowerCase(), listing: { collection: r.collection, tokenId: BigInt(r.tokenId), seller: r.seller, priceTac: BigInt(r.priceTac), priceEth: BigInt(r.priceEth), tacCommit: r.tacCommit,
+      ethCommit: r.ethCommit, payTo: r.payTo, expiry: BigInt(r.expiry), nonce: BigInt(r.nonce) }, sig: r.sig, block: 0 });
+  }
+  return out;
+}
+export const listingRows = (list) => list.map((x) => ({ id: x.id, collection: x.listing.collection, tokenId: x.listing.tokenId.toString(), seller: x.listing.seller, priceTac: x.listing.priceTac.toString(), priceEth: x.listing.priceEth.toString(),
+  tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig }));
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   const d = Math.max(0, now - Number(at));
   if (!Number.isFinite(d) || !at) return '';
