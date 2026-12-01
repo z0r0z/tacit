@@ -64,7 +64,7 @@ function mount(over = {}) {
   const p = page(), key = over.key || keyStub(), st = over.session || sessionStub();
   const state = { signIns: 0, opens: 0, says: [], discovers: 0 };
   const ui = mountFast({
-    root: p.root, keyS: key, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
+    root: p.root, keyS: key, sellEstimate: over.sellEstimate, quoteDelayMs: 1, refreshMs: over.refreshMs ?? 30000, wants: over.wants ?? null, notify: over.notify, pinned: over.pinned,
     discover: over.discover || (async () => { state.discovers++; return over.providers ?? [provider('Tacit')]; }),
     signIn: over.signIn || (async () => { state.signIns++; key.open(); }),
     open: over.open || (async () => { state.opens++; return st.session; }), say: (t) => state.says.push(t),
@@ -568,7 +568,8 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
     if (mode === 'unread') throw lineage('lineage_unread', { unread: ['x:0'] });
     return { fee: 3100, take: 8046, total: 11146, have: 50000, short: false };
   };
-  const m = mount({ session: st, discover: async () => [provider('Tacit')] });
+  const asked = [];
+  const m = mount({ session: st, discover: async () => [provider('Tacit')], sellEstimate: async (units) => { asked.push(units); return { sats: 2_874_000, filledUnits: units, whole: true, usd: 1742.1 }; } });
   await signIn(m);
   typeIn(m, '100'); await until(() => release, 'the check under way');
   assert.match(m.$('fx-st').textContent, /Checking your TAC/, 'the wait is said');
@@ -583,6 +584,10 @@ test('TAC a provider would refuse (out of the shielded pool) is not offered: the
   assert.equal(m.$('fx-sell').hidden, false, 'a refused history is pointed to the Bitcoin market');
   assert.equal(m.$('fx-sell').querySelector('a').getAttribute('href'), '/trade/tac/?lane=btc');
   assert.match(m.$('fx-via-in').textContent, /Sell 5,000 TAC for sats.*Swap the sats to ETH.*Buy TAC on Ethereum/, 'and the way round, by sats, is said in order');
+  await until(() => /Right now buyers on the Bitcoin market would take all of it for about 2,874,000 sats \(about \$1742\.10\)/.test(m.$('fx-via-est').textContent), 'the live estimate');
+  assert.match(m.$('fx-via-est').textContent, /List it at a price of your own/, 'with the way to ask for more');
+  assert.ok(!/%|loss|only|warning|less than|discount/i.test(m.$('fx-via-est').textContent), 'and nothing alarming in it');
+  assert.deepEqual(asked, [5000n * TAC], 'asked once, for the amount the refusal names, however often the card is drawn');
   assert.equal(m.$('fx-via-dest').querySelectorAll('button').length, 2); assert.equal(m.$('fx-via-dest').querySelector('[aria-checked="true"]').dataset.dest, 'private', 'private is the default place');
   assert.match(m.$('fx-via-in').querySelectorAll('a')[2].getAttribute('href'), /private=to/);
   m.$('fx-via-dest').querySelector('[data-dest="wallet"]').click();

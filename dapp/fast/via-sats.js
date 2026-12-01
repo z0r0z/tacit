@@ -24,3 +24,17 @@ export function viaSats({ tac = '', dest = 'private' } = {}) {
     { n: 3, title: 'Buy TAC on Ethereum', text: d === 'private' ? 'Buy TAC with that private ETH. It stays in the confidential pool.' : 'Buy TAC with that private ETH. It arrives as public TAC in your Ethereum wallet.', href: BUY[d] },
   ];
 }
+
+// The sentence the card shows under the steps, from sellEstimate (via-estimate.js): calm, about what is possible, with the way to ask for more. Nothing here compares prices or
+// speaks of a loss: the market pays what it pays, and a price of one's own can be set.
+//   estimateText(e, { fmtTac })  e: { sats, filledUnits, whole, usd? } | { none: true } | null (nothing is said when the bids could not be read)
+export function estimateText(e, { fmtTac = (v) => String(v) } = {}) {
+  if (!e) return '';
+  const sats = (n) => `${Number(n).toLocaleString('en-US')} sats`, usd = (x) => (x >= 1 ? `$${x.toFixed(2)}` : `$${x.toFixed(3)}`);
+  const own = 'Want to wait for more? List it at a price of your own on the Bitcoin market, and it sells when a buyer agrees.';
+  if (e.none) return `No buyer is waiting for this amount just now. ${own}`;
+  const worth = e.usd != null ? ` (about ${usd(e.usd)})` : '';
+  return e.whole
+    ? `Right now buyers on the Bitcoin market would take all of it for about ${sats(e.sats)}${worth}, and that moves with the market. ${own}`
+    : `Right now buyers would take ${fmtTac(e.filledUnits)} TAC of it for about ${sats(e.sats)}${worth}. ${own}`;
+}
