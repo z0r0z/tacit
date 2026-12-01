@@ -965,7 +965,10 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   }
   function myListing(m) { return C.list.find((x) => sameAddress(x.listing.seller, W.account) && sameAddress(x.listing.collection, m.collection) && x.listing.tokenId === BigInt(m.tokenId)) || null; }
   // How to sell, under Your cards in every state: the steps as the page does them (a signature, then one transaction that posts the listing, with the collection's approval the first time)
-  const HOWTO = '<p class="hint howto"><b>How to sell:</b> connect the wallet that holds the card, press <b>Sell</b> on it, and set a price in TAC, ETH or both. You sign the listing and send one transaction to post it (the first time for a collection it also approves the shop). The card stays in your wallet until someone buys it, and you can take it off sale at any time.</p>';
+  const HOWTO = '<p class="hint howto"><b>How to sell:</b> connect the wallet that holds the card, press <b>Sell</b> on it, and set a price in TAC, ETH or both. You sign the listing and send one transaction to post it (the first time for a collection it also approves the shop). The card stays in your wallet until someone buys it, and you can take it off sale at any time.</p>' + `<details class="privnote"><summary>What is private here</summary>
+    <p><b>Hidden:</b> who paid. A private buy pays from shielded tETH or Tacit-chain TAC, so nothing ties the card to the buyer's balance, and the seller is paid into the shielded pool the same way.</p>
+    <p><b>Public:</b> the price, and that the card moved from the seller to the buyer's receiving address. Who holds an NFT is public on Ethereum.</p>
+    <p><b>Keeping your own card?</b> Shield some TAC or tETH first, list the card at a price you are happy with, then buy it with that shielded balance, to a new address. You pay yourself (less the 1% fee), and if someone else buys first you have simply sold it. The move from this wallet to the new address stays public.</p></details>`;
   // signed listings for cards that have left this wallet: harmless now, but they would sell again if a card came back (a buy-back, a move from another wallet) while the
   // shop is approved, so the wallet can call them back (each is one `cancel`, in one confirmation where the wallet batches)
   // (never one the shelf shows as good: the shop still sees that card with its seller, so an index that is late cannot make a live listing look old)
@@ -1056,7 +1059,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       <p class="conv" id="conv-${f}" aria-live="polite">${convHtml(f, f === 'tac' ? tac : eth, both)}</p>`;
     const fields = both ? field('tac', 'Price in TAC', 'e.g. 50') + field('eth', 'Price in ETH', 'e.g. 0.02')
       : `<div class="cur" role="radiogroup" aria-label="Sell for">${['tac', 'eth'].map((c) => `<label class="curopt"><input type="radio" name="cur" value="${c}" ${cur === c ? 'checked' : ''}>${c === 'tac' ? TAC_MARK : ETH_MARK}<span>${c === 'tac' ? 'TAC' : 'ETH'}</span></label>`).join('')}</div>${field(cur, cur === 'tac' ? 'Price in TAC' : 'Price in ETH', cur === 'tac' ? 'e.g. 50' : 'e.g. 0.02')}`;
-    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, or in ETH, which is swapped to TAC for them.' : 'Buyers pay in ETH, from their wallet or privately from tETH.';
+    const who = both ? '' : cur === 'tac' ? 'Buyers pay in TAC, or in ETH, which is swapped to TAC for them. Add an ETH price too (Advanced) and buyers can also pay privately from shielded tETH.' : 'Buyers pay in ETH, from their wallet or privately from tETH.';
     return `<form class="sellform" id="sellform" novalidate>
       <div class="sf-head"><div class="sfart">${artTag(m.collection, m.tokenId)}</div><div><h3>Sell ${esc(cardName(m.collection, m.tokenId))}</h3>${rankLine(m.collection, m.tokenId)}</div></div>
       <p class="sf-label">${both ? 'Prices' : 'Sell for'}</p>
