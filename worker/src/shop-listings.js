@@ -40,14 +40,22 @@ const row = (x) => {
 };
 
 // rpc(method, params) -> result; shop = TacitShop; fromBlock = its deploy block
-export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, now = () => Date.now(), log = () => {} }) {
-  let st = null, running = null, checked = null, checking = null;
-  const load = async () => { if (st) return st; try { st = JSON.parse((await kv.get('shop:listings')) || 'null'); } catch { st = null; } return st; };
+export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, persistLag = 300, now = () => Date.now(), log = () => {} }) {
+  let st = null, running = null, checked = null, checking = null, loadedAt = -Infinity, savedBlock = -1;
+  // The state is read from the KV at most every `checkEvery`, and only taken over when another isolate's pass is ahead of this one's.
+  const load = async (force = false) => {
+    if (st && !force && now() - loadedAt < checkEvery) return st;
+    let k = null;
+    try { k = JSON.parse((await kv.get('shop:listings')) || 'null'); } catch { k = null; }
+    if (k && (!st || k.block > st.block)) { st = k; savedBlock = k.block; }
+    loadedAt = now();
+    return st;
+  };
 
   async function pass() {
     const r = pin ? await pin() : rpc;
     const head = num(await r('eth_blockNumber', [])) - confirm;
-    let s = (await load()) || { block: fromBlock - 1, logs: [] };
+    let s = (await load(true)) || { block: fromBlock - 1, logs: [] };
     while (s.block < head) {
       const from = s.block + 1, to = Math.min(head, s.block + logSpan);
       let got;
@@ -56,10 +64,15 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
       if (!Array.isArray(got)) { log('shop listings: logs not a list; next tick'); break; }
       const fresh = got.filter((l) => l && !l.removed && String(l.address).toLowerCase() === shop && TOPICS.includes(l.topics?.[0]));
       const seen = new Set(s.logs.map((l) => `${num(l.blockNumber)}:${num(l.logIndex)}`));
-      const merged = [...s.logs, ...fresh.filter((l) => !seen.has(`${num(l.blockNumber)}:${num(l.logIndex)}`)).map(slim)];
-      s = { block: to, logs: prune(merged, Math.floor(now() / 1000)) };
+      const added = fresh.filter((l) => !seen.has(`${num(l.blockNumber)}:${num(l.logIndex)}`)).map(slim);
+      const merged = [...s.logs, ...added];
+      const kept = prune(merged, Math.floor(now() / 1000));
+      // the shelf is written when it changed, or when the block it was read to is `persistLag` blocks behind (the blocks in between are read again after a restart: cheap, and the
+      // logs are de-duplicated); not on every tick
+      const changed = added.length > 0 || kept.length !== s.logs.length;
+      s = { block: to, logs: kept };
       st = s;
-      await kv.put('shop:listings', JSON.stringify(s));
+      if (changed || to - savedBlock >= persistLag || savedBlock < 0) { await kv.put('shop:listings', JSON.stringify(s)); savedBlock = to; }
     }
     return s;
   }
@@ -68,13 +81,20 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
   async function check(s) {
     const r = pin ? await pin() : rpc;
     const folded = foldCards(s.logs, Math.floor(now() / 1000));
-    const calls = folded.flatMap((x) => [{ to: x.listing.collection, data: ownerOfData(x.listing.tokenId) }, { to: x.listing.collection, data: isApprovedForAllData(x.listing.seller, shop) }, { to: shop, data: doneData(x.id) }]);
+    // one approval question per (collection, seller), however many cards that seller has listed
+    const calls = [], appr = new Map(), at = [];
+    for (const x of folded) {
+      const k = `${x.listing.collection.toLowerCase()}:${x.listing.seller.toLowerCase()}`;
+      if (!appr.has(k)) { appr.set(k, calls.length); calls.push({ to: x.listing.collection, data: isApprovedForAllData(x.listing.seller, shop) }); }
+      at.push([calls.length, appr.get(k)]);
+      calls.push({ to: x.listing.collection, data: ownerOfData(x.listing.tokenId) }, { to: shop, data: doneData(x.id) });
+    }
     const out = [];
     for (let i = 0; i < calls.length; i += 300) {
       const n = Math.min(300, calls.length - i);
       out.push(...decodeBatch(await r('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls.slice(i, i + n)) }, 'latest']), n));
     }
-    const good = folded.filter((x, i) => sameAddress(decodeAddress(out[3 * i]), x.listing.seller) && decodeBool(out[3 * i + 1]) === true && decodeBool(out[3 * i + 2]) === false);
+    const good = folded.filter((x, i) => sameAddress(decodeAddress(out[at[i][0]]), x.listing.seller) && decodeBool(out[at[i][1]]) === true && decodeBool(out[at[i][0] + 1]) === false);
     return { at: now(), block: s.block, listings: good.map(row).sort((a, b) => b.block - a.block || (a.id < b.id ? -1 : 1)) };
   }
 
@@ -89,6 +109,8 @@ export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm
   return {
     // one pass over the new blocks; a pass already running is joined
     tick() { return (running ||= pass().finally(() => { running = null; })); },
+    // The whole validated shelf as the last check made it (`{ at (ms), block, listings: [row] }`, rows carry the seller and the signature; callers must not change them), or null before the first pass.
+    validated() { return fresh(); },
     // -> { block, checkedAt, listings, next } or null before the first pass. `c` collection, `seller`, `id` a token id; `limit` 1..100; `cursor` an offset from `next`.
     // A check that failed serves the last good one; none yet: null.
     async view({ c = null, seller = null, id = null, limit = 50, cursor = 0 } = {}) {

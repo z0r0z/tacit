@@ -54,3 +54,40 @@ test('a vanity-market id (77 digits) is asked about whole', async () => {
   assert.equal((await h(M, BIG)).ok, true); assert.match(asked, new RegExp(`/instances/${BIG}/transfers$`));
   assert.equal((await h(M, '1'.repeat(79))).status, 400);
 });
+
+// ---- the shop's sales put on a card's transfers (withSales)
+import { withSales } from '../worker/src/nft-history.js';
+const BUYER = a(0xabab);
+test('a transfer in a sale transaction gets `sale: { price, eth, via }`; the others have no `sale` key', () => {
+  const t = normalize([item(10, Z, a(2), 1), item(20, a(2), a(3), 2), item(30, a(3), a(4), 3)]);
+  const r = withSales(t, [{ tx: tx(2), price: '5000', eth: true }]);
+  assert.deepEqual(r[1].sale, { price: '5000', eth: true, via: 'shop' });
+  assert.deepEqual(Object.keys(r[1].sale).sort(), ['eth', 'price', 'via']);
+  assert.ok(!('sale' in r[0]) && !('sale' in r[2]));
+  assert.ok(!('sale' in t[1]), 'the input is not changed');
+  assert.ok(!JSON.stringify(r.map((x) => x.sale)).includes('abab'));
+});
+test('a mint or burn in the same transaction is never marked; no sales leaves the rows as they were', () => {
+  const t = normalize([item(10, Z, a(2), 1)]);
+  assert.equal(withSales(t, [{ tx: tx(1), price: '1', eth: false }])[0].sale, undefined);
+  assert.equal(withSales(t, []), t); assert.equal(withSales(t, null), t);
+});
+test('two sales of one card in one transaction go to its two transfers in order; a third transfer has none', () => {
+  const t = normalize([{ ...item(10, a(1), a(2), 7), log_index: 1 }, { ...item(10, a(2), a(1), 7), log_index: 2 }, { ...item(10, a(1), a(5), 7), log_index: 3 }]);
+  const r = withSales(t, [{ tx: tx(7), price: '10', eth: false }, { tx: tx(7), price: '20', eth: true }]);
+  assert.deepEqual(r.map((x) => x.sale?.price), ['10', '20', undefined]);
+  assert.equal(r[1].sale.eth, true);
+});
+test('history() joins the sales per request: the cached Blockscout answer is not touched, and a failing lookup leaves the rows plain', async () => {
+  let n = 0, known = [{ tx: tx(2), price: '99', eth: false }];
+  const fetchJson = async () => { n++; return { items: [item(10, Z, a(2), 1), item(20, a(2), BUYER, 2)] }; };
+  const h = makeNftHistory({ collections: [C], fetchJson, sales: async (c, id) => { assert.equal(c, C); assert.equal(id, '5'); return known; } });
+  const r1 = await h(C, '5'); assert.equal(r1.transfers[1].sale.price, '99');
+  known = [];
+  const r2 = await h(C, '5'); assert.equal(n, 1, 'one upstream read'); assert.equal(r2.transfers[1].sale, undefined, 'sales are looked up again every answer');
+  known = [{ tx: tx(2), price: '7', eth: true }];
+  const r3 = await h(C, '5'); assert.equal(n, 1); assert.deepEqual(r3.transfers[1].sale, { price: '7', eth: true, via: 'shop' }, 'a sale that came in after the answer was cached is on the cached answer');
+  const h2 = makeNftHistory({ collections: [C], fetchJson, sales: async () => { throw new Error('x'); } });
+  assert.equal((await h2(C, '5')).transfers[1].sale, undefined);
+  const plain = await makeNftHistory({ collections: [C], fetchJson })(C, '5'); assert.equal(plain.transfers[1].sale, undefined);
+});

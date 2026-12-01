@@ -149,3 +149,29 @@ test('a vanity-market token (a 77-digit id) is a listing like any other', async 
   const v = await s.view({ c: MARKET, id: BIG.toString() });
   assert.equal(v.total, 1); assert.equal(v.listings[0].tokenId, BIG.toString());
 });
+
+// ---- backend cost: what a tick writes and what a check asks
+const countingKv = () => { const k = memKv(); const put = k.put; k.writes = 0; k.put = async (a, b) => { k.writes++; return put(a, b); }; return k; };
+test('one approval question per (collection, seller), not per card; the answers still line up with the cards', async () => {
+  let calls = 0;
+  const c = chain({ logs: [1, 2, 3, 4, 5, 6].map((n) => listed(n, lst(n, n > 4 ? { seller: S2, payTo: S2 } : {}), 120 + n)), world: { ...world(), owners: { 1: S1, 2: S1, 3: S1, 4: S1, 5: S2, 6: S1 }, approved: { [S1]: true, [S2]: false } } });
+  const rpc = c.rpc; c.rpc = async (m, p) => { if (m === 'eth_call') calls = Number(BigInt('0x' + p[0].data.slice(10).slice(64, 128))); return rpc(m, p); };
+  const { s } = make(c, memKv(), { rpc: c.rpc }); await s.tick();
+  const v = await s.view();
+  assert.equal(calls, 6 * 2 + 2, '6 cards x (owner, done) + 2 approvals (was 6 x 3 = 18)');
+  assert.deepEqual(v.listings.map((x) => x.tokenId).sort(), ['1', '2', '3', '4'], 'S2 is not approved: its two cards are out; a card of S2 that moved is out too');
+});
+test('a tick with no change does not rewrite the shelf; the block is saved again once it is persistLag behind; a change writes at once', async () => {
+  const kv = countingKv();
+  const c = chain({ logs: [listed(1, lst(1), 120)], world: { ...world(), owners: { 1: S1, 2: S1 } } });
+  const { s } = make(c, kv, { persistLag: 300 }); await s.tick();
+  assert.equal(kv.writes, 1);
+  for (let i = 0; i < 5; i++) { c.head += 10; await s.tick(); }
+  assert.equal(kv.writes, 1, 'quiet ticks write nothing');
+  assert.equal((await s.view()).block, 1047, 'the view still says how far the node was read');
+  c.head += 400; await s.tick(); assert.equal(kv.writes, 2, 'persistLag reached');
+  c.logs.push(listed(2, lst(2), c.head - 2)); c.head += 5; await s.tick(); assert.equal(kv.writes, 3, 'a new listing is written at once');
+  // a restart after quiet ticks re-reads the blocks since the last write and does not double a listing
+  const b = make(c, kv); await b.s.tick();
+  assert.equal((await b.s.view()).total, 2);
+});
