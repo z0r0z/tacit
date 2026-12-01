@@ -15,6 +15,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
 import { makeGuard, isMicro, snapshot, replay } from './guard.mjs';
+import { makeDiskGuard } from './disk-guard.mjs';
 import { ipBucket } from '../worker/src/ip-bucket.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -317,6 +318,8 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
   // the server, so one of the two has to be wired up late.
   // Load shedding and a short shared cache for the polled summaries (server/guard.mjs); API_GUARD=off removes both.
   const guard = makeGuard({ env: { ...process.env, ...env } });
+  // Anonymous writes that grow the database are refused as it nears its disk (server/disk-guard.mjs); DISK_GUARD=off removes it.
+  const disk = makeDiskGuard({ env: { ...process.env, ...env }, size: () => driver.databaseSize?.() ?? null, sweep: () => driver.sweepExpired?.() ?? 0 });
   // The health check must answer inside the platform's five seconds even when the loop is busy, so the storage probe runs at most every five seconds in the
   // background and the answer is the last result: a probe that is slow is not a reason to be restarted, one that failed is.
   let dbOk = true, dbAt = 0, dbProbe = null;
@@ -339,10 +342,19 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           mem: srv.memGuard?.snapshot?.() ?? null,
           guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
           client: describeClient(nodeReq, env),
+          disk: disk.snapshot(),
         }));
         return;
       }
       // a poll the service can do without while it is behind: told to come back later, ahead of any work
+      // an anonymous write that would grow a database near its disk is turned away, before any work (a request with an Authorization header is not anonymous)
+      const full = disk.check(nodeReq.method, nodeReq.url, { authed: !!nodeReq.headers.authorization });
+      if (full) {
+        nodeReq.resume();
+        nodeRes.writeHead(full.status, { 'Content-Type': 'application/json', 'Retry-After': String(full.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.end(JSON.stringify({ error: 'the service is not taking new writes of this kind just now: try again later', retryAfter: full.retryAfter }));
+        return;
+      }
       adm = guard.admit(nodeReq.method, nodeReq.url);
       if (!adm.ok) {
         nodeReq.resume();
@@ -408,6 +420,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
     } finally { if (adm) adm.done(); }
   };
   const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes)));
+  srv.diskGuard = disk;   // for a test, and for shutdown
   srv.handle = handle;   // for a road that is not this server's own socket (a Nostr relay, server/index.mjs)
   return srv;
 }
