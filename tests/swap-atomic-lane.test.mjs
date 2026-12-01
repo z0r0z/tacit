@@ -106,12 +106,27 @@ const FAKE = `
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ADD_ETH_STUB = `export const makeAddEth = () => ({ warm() {}, pending: () => null, relayWords: () => '', resume: () => new Promise(() => {}), balance: async () => ({ wei: String(10n * 10n ** 18n) }),
+  start: ({ units, onStep }) => { (window.__add ||= { starts: [] }).starts.push(String(units)); onStep && onStep('confirm', { wei: String(BigInt(units) * 10n ** 10n), tip: 100000000000000n, from: '0x' + '12'.repeat(20) }); return new Promise(() => {}); } });`;
+// A class the lane gives the line under its button, or adds as it runs, must not also be a class the front page styles with a layout: the lane's note was called 'hint', the front page has a
+// pill of that name (inline-flex, one line, no wrap, a fixed 28 px, a border and an entrance animation), and on the front page the note took all of that on and ran past
+// the card, widening the whole page to 578 px on a 390 px phone. (The lane's own harness has no front-page CSS, so only a look at the two files can say it.)
+{
+  const lane = readFileSync(join(SH, '..', '..', 'dapp', 'swap', 'atomic.js'), 'utf8'), front = readFileSync(join(SH, '..', '..', 'dapp', 'index.html'), 'utf8');
+  const used = new Set([...lane.matchAll(/say\([^;\n]*?, '([a-z-]+)'\)/g)].map((m) => m[1]).concat([...lane.matchAll(/L\.cls === '([a-z-]+)'/g)].map((m) => m[1]), [...lane.matchAll(/classList\.(?:add|toggle)\('([a-z-]+)'/g)].map((m) => m[1]), ['err', 'warn', 'ok']));
+  const LAYOUT = /(^|;|\s)(display|white-space|height|min-height|flex|border|border-radius|padding|animation|position|overflow)\s*:/;
+  const clash = [];
+  for (const c of used) for (const m of front.matchAll(new RegExp(`^\\.${c}(?![\\w-])[^{}\\n]*\\{([^}]*)\\}`, 'gm'))) if (LAYOUT.test(m[1])) clash.push(`.${c}: ${m[0].slice(0, 70)}`);
+  ok(used.has('qnote') && used.has('srcpick') && !used.has('hint') && !used.has('pick'), `the lane's note and its source coin have classes of their own (${[...used].join(', ')})`);
+  ok(clash.length === 0, `no class the lane gives its status line is a front-page class with a layout (${clash.join(' | ') || 'none'})`);
+}
+
 const b = await chromium.launch();
 const text = async (page, sel) => ((await page.textContent(sel).catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
 // a page on the harness. `ads`: what the board lists; `stubs`: the wallet module, the opener and the pair client are stood in for.
-async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true } = {}) {
+async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, height: 1100 }, scheme = 'light', stubs = true, addEth = false, adsDelay = 0 } = {}) {
   const page = await b.newPage({ viewport, colorScheme: scheme });
   const seen = [], errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -120,6 +135,7 @@ async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, heig
   page.on('request', (r) => seen.push(r.url()));
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const req = route.request(), url = req.url();
+    if (url === `${BOARD}/ads` && adsDelay) await sleep(adsDelay);
     if (url === `${BOARD}/ads`) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ads }) });
     if (/publicnode|drpc|1rpc|tenderly|mevblocker|blastapi/.test(url)) {
       let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch { /* not JSON */ }
@@ -131,6 +147,8 @@ async function fresh({ path = '/swap/', ads = [], viewport = { width: 1100, heig
   const app = readFileSync(join(SH, 'app.js'), 'utf8');
   if (!app.includes('card.load(new URLSearchParams(location.search));')) throw new Error('the harness app has changed: the card hook has nowhere to go');
   await page.route(/\/swap\/app\.js(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: app.replace('card.load(new URLSearchParams(location.search));', 'window.__card = card; card.load(new URLSearchParams(location.search));') }));
+  // the wallet's deposit (btc/add-eth.js) stood in for: a wallet of 10 ETH, and a deposit that asks to be confirmed in the wallet and is never answered
+  if (addEth) await page.route(/\/btc\/add-eth\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: ADD_ETH_STUB }));
   if (stubs) {
     await page.addInitScript(FAKE);
     await page.route(/\/trade\/btc\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: BTC_STUB }));
@@ -165,7 +183,15 @@ for (const [what, ads] of [['an empty board', []], ['a board with an ad of anoth
   const { page } = await fresh({ path: '/swap/?from=BTC&to=ETH&amt=0.01' });
   await probed(page);
   ok((await page.getAttribute('[data-mode=wallet]', 'aria-checked')) === 'true' && (await page.$('#atomic')) === null, 'a link naming BTC and ETH is read as it always was when no provider exists');
+  ok(/The Bitcoin and ETH swap is not available just now, so the card opened on its default pair\./.test(await text(page, '#q')), `and says why (${await text(page, '#q')})`);
   await page.close();
+  for (const link of ['/swap/?from=ETH&to=BTC&amt=0.05&from-at=wallet', '/swap/?from=BTC&to=ETH&amt=0.001']) {
+    const l = await fresh({ path: link });
+    await probed(l.page);
+    const note = await text(l.page, '#q');
+    ok(/Bitcoin and ETH swap is not available just now/.test(note) && !/That token is not in the list/.test(note), `${link.split('?')[1]}: the note names the swap, not a missing token (${note.slice(0, 90)})`);
+    await l.page.close();
+  }
 }
 
 console.log('a provider: the switch appears, and the lane opens');
@@ -316,6 +342,10 @@ console.log('a provider: the switch appears, and the lane opens');
   await page.waitForFunction(() => document.querySelector('#a-sent .ok'), null, { timeout: 9000 });
   ok((await page.$$('#a-sent .stp li.done')).length === 4 && /Done/.test(await text(page, '#a-sent .ok')) && !/If it stops/.test(await text(page, '#a-sent')), 'done: four steps, the swap marked as done, no refund line');
   ok(await page.$('#a-sent [data-dismiss]') !== null, 'a finished swap can be dismissed');
+  // the × is small to look at and large to hit: a finger 8 px off any edge of it still lands on it (the box itself is 12 x 14 px, under the 24 px least of WCAG 2.5.8)
+  await page.$eval('#a-sent [data-dismiss]', (b) => b.scrollIntoView({ block: 'center' }));
+  const reach = await page.$eval('#a-sent [data-dismiss]', (b) => { const r = b.getBoundingClientRect(), at = (x, y) => document.elementFromPoint(x, y) === b; return { left: at(r.left - 8, r.top + r.height / 2), right: at(r.right + 8, r.top + r.height / 2), top: at(r.left + r.width / 2, r.top - 8), bottom: at(r.left + r.width / 2, r.bottom + 8) }; });
+  ok(reach.left && reach.right && reach.top && reach.bottom, `the dismiss button can be hit from 8 px outside each edge (${JSON.stringify(reach)})`);
   // a second swap, which the provider then does not complete: its own lock is returned
   await type(page, '0.02');
   await page.waitForFunction(() => !document.querySelector('#a-go').disabled);
@@ -478,6 +508,20 @@ console.log('links, the address and a reload');
   await laneUp(lnk.page); await lnk.page.waitForSelector('#a-go');
   ok(await lnk.page.isVisible('#atomic') && /From.*Bitcoin/.test(await text(lnk.page, '#a-pay')), 'a link for BTC to ETH opens it too');
   await lnk.page.close();
+  // the ETH from the wallet's own balance: a link names it (from-at=wallet), the From coin chooses it, and the address keeps the choice
+  const wl = await fresh({ path: '/swap/?from=ETH&to=BTC&to-at=btc&amt=0.05&from-at=wallet', ads: [ad()] });
+  await laneUp(wl.page); await wl.page.waitForSelector('#a-go');
+  ok(/From.*Ethereum, your wallet/.test(await text(wl.page, '#a-pay')) && (await wl.page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-eth' && (await wl.page.inputValue('#a-amt')) === '0.05', 'a link with from-at=wallet opens the lane paying from the wallet\u2019s ETH (the public ETH mark), with its amount');
+  await wl.page.waitForFunction(() => /from-at=wallet/.test(location.search));
+  ok(/amt=0\.05|from-at=wallet/.test(wl.page.url()) && /from-at=wallet/.test(wl.page.url()), `the address keeps the choice (${wl.page.url()})`);
+  await wl.page.click('#a-pay-coin'); await wl.page.click('#a-srcm [data-src="private"]');
+  await wl.page.waitForFunction(() => !/from-at=wallet/.test(location.search));
+  ok(/From.*Ethereum, private/.test(await text(wl.page, '#a-pay')) && (await wl.page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'choosing the private balance (tETH) puts it back, and the address drops it');
+  await wl.page.close();
+  const bw = await fresh({ path: '/swap/?from=BTC&to=ETH&from-at=wallet', ads: [ad()] });
+  await laneUp(bw.page); await bw.page.waitForSelector('#a-go');
+  ok(/From.*Bitcoin/.test(await text(bw.page, '#a-pay')) && !(await bw.page.$eval('#a-pay-coin', (e) => e.classList.contains('srcpick'))), 'a swap of BTC has no such choice: from-at=wallet is ignored there');
+  await bw.page.close();
 }
 
 console.log('a host that loads another link while the lane is open');
@@ -674,6 +718,70 @@ console.log('a phone width, and the dark scheme');
   await page.evaluate(() => window.__atom.release());
   await page.waitForFunction(() => /Swap BTC → ETH/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
   ok(!(await page.$eval('#a-go', (e) => e.disabled)), 'once the balance is read, the swap is offered');
+  await page.close();
+}
+
+console.log('one press from the card: one Cancel, and the wallet as the source adds exactly the amount');
+{
+  const { page } = await fresh({ ads: [ad()], addEth: true });
+  await open(page); await page.click('#a-go');
+  await page.waitForFunction(() => /Balance/.test(document.querySelector('#a-bal').textContent), null, { timeout: 40000 });
+  await page.click('#a-flip');
+  // (a visit that began as BTC for ETH has not read the wallet's ETH: the flip reads it at once, not with the next refresh fifteen seconds on)
+  await page.waitForFunction(() => /ETH in your wallet/.test(document.querySelector('#a-bal').textContent), null, { timeout: 5000 });
+  ok(true, 'turning the lane to ETH for BTC shows the wallet\'s ETH at once');
+  await page.click('#a-pay-coin');
+  ok(/10$/.test(await text(page, '#a-srcm [data-src="wallet"]')), 'and so does the wallet\'s row in the source menu (10 ETH)');
+  await page.click('#a-srcm [data-src="wallet"]');
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')), 'the wallet is chosen on the card');
+  await type(page, '1');
+  await page.waitForFunction(() => document.querySelector('#a-go').dataset.act === 'oneclick', null, { timeout: 8000 });
+  ok(/^Swap 1 ETH → BTC$/.test(await text(page, '#a-go')), 'with 4 ETH private, the wallet source is still the one press that adds the amount');
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Confirm in your wallet/.test(document.querySelector('#a-q').textContent), null, { timeout: 8000 });
+  ok((await page.evaluate(() => window.__add.starts.join(','))) === '100000000', 'it asks the wallet to deposit exactly the amount (1 ETH in pool units), not the shortfall (there is none)');
+  ok((await page.$$('#atomic [data-press-cancel]')).length === 1 && !!(await page.$('#a-q [data-press-cancel]')) && !!(await page.$('#a-sent [data-rec="press"]')), 'while it waits for the wallet there is one Cancel (in the line under the button), the card under it has none');
+  await SHOT(page, 'lane-press-wallet');
+  await page.close();
+}
+
+console.log('a swap that stopped before anything moved is shown quietly');
+{
+  const { page } = await fresh({ ads: [ad()] });
+  await open(page);
+  const steps = ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'].map((title, i) => ({ key: ['lock', 'match', 'claim', 'take'][i], title, state: 'todo' }));
+  await atom(page, `(A.recs = [{ id: 'calm1', dir: 'b2e', state: 'stopped', calm: true, title: 'Stopped', detail: 'The quote ran out before your BTC was sent, so it never left your Bitcoin address.', pay: 26000n, get: 0n, steps: ${JSON.stringify(steps)}, etaSecs: 0, at: Math.floor(Date.now() / 1000), refundAt: null, backBy: null }, { id: 'lost1', dir: 'e2b', state: 'stopped', title: 'Lost', detail: 'Something to look at.', pay: 800000n, get: 22000n, steps: ${JSON.stringify(steps)}, etaSecs: 0, at: Math.floor(Date.now() / 1000), refundAt: null, backBy: null }], 0)`);
+  await page.click('#a-go');                                      // (the records are read when the wallet opens)
+  await page.waitForFunction(() => document.querySelector('#a-sent [data-rec="calm1"]'), null, { timeout: 40000 });
+  ok(await page.$eval('#a-sent [data-rec="calm1"]', (e) => e.classList.contains('idle') && !e.classList.contains('warn')), 'a swap that stopped with nothing moved is a quiet card (idle), not a warning');
+  ok(await page.$eval('#a-sent [data-rec="lost1"]', (e) => e.classList.contains('warn') && !e.classList.contains('idle')), 'one that stopped otherwise is still a warning');
+  ok(await page.$eval('#a-sent [data-rec="calm1"] .dot', (e) => getComputedStyle(e).backgroundColor !== getComputedStyle(document.querySelector('#a-sent [data-rec="lost1"] .dot')).backgroundColor), 'and its dot is not the warning colour');
+  await page.close();
+}
+
+console.log('a flow of the card (Shield) leaves the Bitcoin and Ethereum lane');
+{
+  const { page } = await fresh({ ads: [ad()] });
+  await open(page);
+  ok(await page.evaluate(() => window.__card.atomic === true) && await page.isVisible('#atomic'), 'the lane is open');
+  await page.evaluate(() => window.__card.setFlow('shield'));
+  await page.waitForFunction(() => window.__card.atomic === false, null, { timeout: 8000 });
+  ok(!(await page.isVisible('#atomic')) && (await page.evaluate(() => window.__card.flow)) === 'shield', 'entering Shield leaves the lane: the card shows the Shield form, not the swap of BTC for ETH under the Shield caption');
+  await page.evaluate(() => window.__card.setFlow(null));
+  ok(!(await page.isVisible('#atomic')), 'leaving Shield does not bring a stale lane back');
+  await page.close();
+}
+
+console.log('a link for the pair waits for the providers: the card says so and cannot be typed into');
+{
+  const { page } = await fresh({ path: '/swap/?from=ETH&to=BTC&amt=0.05&from-at=wallet', ads: [ad()], adsDelay: 2500 });
+  await page.waitForSelector('#q');
+  await page.waitForFunction(() => /Opening the Bitcoin and ETH swap/.test(document.querySelector('#q').textContent), null, { timeout: 8000 });
+  ok(await page.evaluate(() => !!document.querySelector('.swc.lane-wait')), 'while the providers are read the card is marked as waiting');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('#f-pay, .swc .f')).pointerEvents === 'none'), 'its form is out of reach (dimmed, no pointer), so nothing is entered into it');
+  ok(await page.evaluate(() => getComputedStyle(document.querySelector('#q')).opacity === '1'), 'and the line that says why stays clear');
+  await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#atomic') && !document.querySelector('#atomic').hidden, null, { timeout: 15000 });
+  ok(!(await page.evaluate(() => !!document.querySelector('.swc.lane-wait'))), 'once the lane opens the mark is gone');
   await page.close();
 }
 

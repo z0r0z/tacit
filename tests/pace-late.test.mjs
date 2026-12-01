@@ -68,6 +68,10 @@ await test('"never included" and a pending-block revert read as words, not as th
     ok(/slow to take it/.test(t) && !/wei|rounds|tip/.test(t), `said: ${t}`);
   }
   ok(/relay could not settle it/i.test(failText({ status: 'failed', err: 'settle reverted 0xabc' })), 'a real revert lost its words');
+  ok(failText({ status: 'failed', err: 'settle reverted: execution reverted (0x29B3C833)' }) === 'The relay could not settle it (code 29b3c833).', 'a revert says its code, so a report can name it');
+  for (const raw of ['the pool refused this op as it stands (LockAlreadySpent f7ee2683); it was not proved again and nothing was spent', 'settle reverted: execution reverted (b115d857)', 'NullifierAlreadySpent']) {
+    ok(/already claimed or spent/.test(failText({ status: 'failed', err: raw })), `an already-spent refusal is said in words: ${raw.slice(0, 40)}`);
+  }
 });
 
 console.log(`${pass} passed, ${fail} failed`);

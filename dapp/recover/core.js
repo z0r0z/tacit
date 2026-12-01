@@ -84,7 +84,7 @@ export function signatureResult(signature, network) {
 
 // mempool.space first; on mainnet blockstream.info answers the same API if it fails.
 export async function addressActivity(address, network = 'mainnet', fetcher = fetch) {
-  const bases = network === 'mainnet' ? ['https://mempool.space/api', 'https://blockstream.info/api'] : ['https://mempool.space/signet/api'];
+  const bases = network === 'mainnet' ? ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'] : ['https://mempool.space/signet/api'];
   let j, err;
   for (const base of bases) {
     try {

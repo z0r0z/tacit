@@ -415,7 +415,7 @@ try {
   await untilText(u, '#status', /Repaid\. You owe 2,030 TACD/, 60000);
   ok(W.signs === 1 && W.sends.length === 1 && vaultOf(USD, 'user').d === 2030n * E18, `a part-repayment uses the synth's permit and one transaction (${W.signs} signed, ${W.sends.length} sent)`);
   await typed(u, '1950');
-  ok(/Debt left must be zero or at least 100 TACD\. Repay up to 1,930, or all 2,030\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out');
+  ok(/Debt left must be zero or at least 100 TACD\. You hold 2,000 of the 2,030 TACD you owe, so closing it takes 30 more\. Or repay up to 1,930 now\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out: the wallet holds 2,000 of the 2,030 owed, so the page says how much more closing takes');
   // the fee, from the fee address
   await rpcA('anvil_impersonateAccount', [FEE_TO]); await rpcA('anvil_setBalance', [FEE_TO, '0x56bc75e2d63100000']);
   await rpcA('eth_sendTransaction', [{ from: FEE_TO, to: SYN.usd, data: '0xa9059cbb' + ACC.user.a.slice(2).toLowerCase().padStart(64, '0') + (30n * E18).toString(16).padStart(64, '0') }]);
@@ -444,6 +444,21 @@ try {
   await typed(u, String(Number(cast('from-wei', String(Wd))) + 1000));
   ok(/You can withdraw up to [\d,.]+ TAC and stay at 350%\./.test(await text(u, '#hint')) && await u.$eval('#go', (b) => b.disabled), 'asking for more says how much is allowed');
   await u.fill('#amt', '');
+  // the debt holds every TAC (TAC's price fell, so 100,000 TAC are worth $1,250 against 3,030 owed): Max reads 0, and the tab says why, what repaying takes out and what closing needs, before anything is typed
+  setPrice(P0 / 20n);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+  await tab(u, 'withdraw');
+  await untilText(u, '#bal', /Up to 0 · Max/);
+  const locked = await text(u, '#hint');
+  ok(/^The 3,030 TACD you owe holds all your TAC: the vault has to stay at 350%\. Repay up to 2,930 TACD to take out 72,000 TAC now\. To close it you need 30 more TACD; the debt includes the borrow fee\. /.test(locked) && !!(await u.$('#hint [data-to-pools]')) && !(await u.$eval('#hint', (h) => h.classList.contains('err'))), `with Max at 0 the tab says why before anything is typed, and what the wallet's TACD can take out (${locked.slice(0, 120)}…)`);
+  await typed(u, '1');
+  ok(await text(u, '#hint') === locked && await u.$eval('#hint', (h) => h.classList.contains('err')) && await u.$eval('#go', (b) => b.disabled), 'asking for some says the same, as the reason it cannot go');
+  await u.fill('#amt', '');
+  const snapId = await rpcA('evm_snapshot');
+  send('user', SYN.usd, 'approve(address,uint256)', USD, String(MAXU)); send('user', USD, 'repay(address,uint256)', ACC.user.a, String(2930n * E18));
+  ok(!reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18))) && reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18 + 1n))), 'and it is true: after repaying the 2,930 it names the vault takes 72,000 TAC out and refuses one wei more');
+  await rpcA('evm_revert', [snapId]); setPrice(P0);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
 
   // ── paused with a position open: repaying and depositing go on, borrowing and withdrawing wait ──
   send('deployer', ORACLE, 'setBroken(bool)', 'true');

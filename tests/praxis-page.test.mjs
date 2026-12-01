@@ -329,7 +329,7 @@ console.log('take part: the big button, the command for this computer, the queue
   await page.fill('#addr', '0x' + 'ab'.repeat(20));
   await page.fill('#name', "Ada O'Neil");
   const cmd = await page.innerText('#cmd-run');
-  ok(cmd.includes('releases/download/ceremony-v1.0.0/tacit-ceremony-linux-amd64') && cmd.includes('chmod +x tacit-ceremony-linux-amd64'), 'the download for the computer picked');
+  ok(cmd.includes('releases/download/ceremony-v1.2.0/tacit-ceremony-linux-amd64') && cmd.includes('chmod +x tacit-ceremony-linux-amd64'), 'the download for the computer picked');
   ok(cmd.includes('--coordinator http://198.51.100.7:9999'), 'the coordinator address comes from the window');
   ok(cmd.includes(`--name 'Ada O'\\''Neil'`) && cmd.includes('--handle 0x' + 'ab'.repeat(20)), `the name quoted for the shell and the address as the handle (${cmd.split('\n').pop()})`);
   await page.click('#copy-run');

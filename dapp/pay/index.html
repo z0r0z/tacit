@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-AnM/d77Vwf9ylZaPCPFeZcfyXD/FCn2mqwYP2hi3YJ8=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-cYBlvN/9Y1B5fHtX46zavsveK3pVsHllcpWkkGW7ki8=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-api.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://cloudflare-eth.com https://rpc.flashbots.net https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit pay</title>
 <meta name="description" content="Pay BTC, TAC and ETH privately from one key and one tacit1 address. Every payment is made on your device.">
@@ -745,7 +745,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -922,7 +922,7 @@ if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256
 for (const u of ["/qr.js?cb=7ca24213"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 // preload-intent:begin
-const WARM_MODULES = ["/tacit-unified.js?cb=c268c3d8","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk.js","/amm-bjj.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js"];
+const WARM_MODULES = ["/tacit-unified.js?cb=c1d7f532","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk.js","/amm-bjj.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js"];
 // preload-intent:end
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1094,7 +1094,7 @@ async function busyBtn(btn, fn) {
 }
 window.addEventListener('beforeunload', (e) => { if (S.paying > 0) { e.preventDefault(); e.returnValue = ''; } });
 const MEMPOOL = 'https://mempool.space';
-const ESPLORA = ['https://mempool.space/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api'];
+const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api', 'https://mempool.emzy.de/api'];
 async function esplora(path) {
   let last;
   for (const base of ESPLORA) {
@@ -1130,7 +1130,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=abd7f679';
+const TACIT_URL = '/tacit.js?cb=3cb4ab88';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1191,7 +1191,7 @@ const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new
 const tPriv = () => { const h = bytesToHex(T.wallet.priv); T.wallet.priv.fill(0); T.wallet.priv = null; return h; };
 
 let UNI = null, LANE = null;
-const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c268c3d8'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]); LANE = l; return (UNI = u); });
+const loadUnified = lazy(async () => { const [u, l] = await Promise.all([import('/tacit-unified.js?cb=c1d7f532'), import('/tacit-chain-lane.js?cb=25b2f372').catch(() => null)]); LANE = l; return (UNI = u); });
 // The address names the key's chain lane as well (as on /tac/), so a payer on the Tacit chain finds the key and every page shows the one address
 const addressFor = (privHex) => { try { if (UNI) { let lane; try { lane = LANE?.chainLane(privHex); } catch {} return UNI.unifiedAddress(privHex, lane).address; } } catch {} return tacitAddress(privHex); };
 const rememberKey = (key) => { const { priv, tacit, ...pub } = key; writeJson(PAY_ID, key.mode === 'key' ? null : { ...pub, ...(tacit ? { tacit } : {}) }); };
@@ -1564,7 +1564,7 @@ const btcRoute = memoRoute(async (raw) => {
   throw new Error('Enter a tacit1…, sp1… or bc1… address, or a name.');
 });
 const getUx = lazy(async () => {
-  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=7a2e4bf6'), import('/confidential-deployments.js')]);
+  const [{ makeConfidentialPoolUx }, dep] = await Promise.all([import('/confidential-pool-ux.js?cb=b34e1603'), import('/confidential-deployments.js')]);
   dep.setActiveNetwork('mainnet');
   return makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet' });
 });
@@ -2105,7 +2105,7 @@ async function hintsLook(t, pub, r) {
   hintsKeep(pub, r);
 }
 const hintsKeep = (pub, r) => { if (S.key?.pubHex === pub) writeJson(r.k, { after: r.after, retry: r.keep.filter((x) => !x.done) }); };
-const getSecret = lazy(() => import('/sats/secret.js?cb=4a43ebd0'));
+const getSecret = lazy(() => import('/sats/secret.js?cb=5633485c'));
 function loadTac(force = false) {
   if (!S.key) return Promise.resolve();
   if (TAC.loading) return force ? (TAC.next ||= TAC.loading.finally(() => { TAC.next = null; }).then(() => loadTac(true))) : TAC.loading;
@@ -2676,14 +2676,17 @@ function parsePre(h) {
   if (!m) return null;
   const q = new URLSearchParams(m[2]);
   if (q.has('pay')) return null;
-  const to = (q.get('to') || '').trim(), t = (q.get('amount') || '').trim(), amount = t ? parseUnits(t, 8) : null;
+  const to = (q.get('to') || '').trim(), t = (q.get('amount') || '').trim();
+  if (to.length > 400 || t.length > 64) return null;       // the values of a link are short: one that is not is not a request
+  const amount = t ? parseUnits(t, 8) : null;
   return { mode: m[1], to, amount: amount || null, at: Date.now() };
 }
 function parseReq(h) {
   const m = /^#(btc|tac)&(.*)$/.exec(h);
   if (!m) return null;
   const q = new URLSearchParams(m[2]), to = (q.get('pay') || '').trim(), t = (q.get('amount') || '').trim();
-  if (!to) return null;
+  // the values of a link are short: a request that is not is not one (a name of thousands of labels would be hashed and asked of the chain a label at a time, and stay in the address bar)
+  if (!to || to.length > 400 || t.length > 64) return null;
   const amount = t ? parseUnits(t, 8) : null;
   return { mode: m[1], to, amount: amount || null, bad: !!t && !amount, note: (q.get('for') || '').trim().slice(0, 60), route: null, err: null, filled: false, paid: null, src: h.slice(1) };
 }

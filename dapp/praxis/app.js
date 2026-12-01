@@ -1,8 +1,10 @@
 // The Tacit Praxis ceremony page: the wall of contributors (each receipt's signature checked in the browser against the coordinator's key,
 // each face the zOrgz invader its address picks, as on the prover pool page), the stats, the rewards, and the command to take part.
-import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=95ecee78';
+import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=469f69bd';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { chime } from '/reward-pop.js?cb=88973dac';
+watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -46,6 +48,7 @@ function face(key, px = 68) {
     faces.set(key, svg ? `data:image/svg+xml;base64,${btoa(svg)}` : '');
   }
   const img = el('img', 'inv');
+  if (/^0x[0-9a-fA-F]{40}$/.test(String(key))) img.dataset.pfp = key;
   img.width = img.height = px;
   img.alt = '';
   const src = faces.get(key);

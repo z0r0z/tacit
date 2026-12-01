@@ -18,7 +18,7 @@ try {
 const API = 'https://api.tacit.finance';
 // Bitcoin reads: mempool.space first; the next explorer is asked beside it when it has not answered in 2.5 s, and the first good answer wins
 // (all are in this page's connect-src; /v1 paths exist only on mempool's software, so Blockstream is left out of those)
-const EXPLORERS = ['https://mempool.space/api', 'https://mempool.emzy.de/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api'];
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://mempool.emzy.de/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api'];
 const RPC = 'https://ethereum-rpc.publicnode.com';
 const TAC_ERC20 = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
 const $ = (s, r = document) => r.querySelector(s);
@@ -40,7 +40,8 @@ async function getJson(url, ms = 15e3) {
   return r.json();
 }
 function esplora(path, ms = 15e3) {
-  const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')));
+  // our node serves the recommended fee but not the block list
+  const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')) && !(path === '/v1/blocks' && b.includes('tacit-node-gw')));
   return new Promise((resolve, reject) => {
     let started = 0, failed = 0, over = false, timer = null;
     const finish = (fn, v) => { over = true; clearTimeout(timer); fn(v); };
@@ -434,7 +435,7 @@ function mineSay(text, front = false) {
   el.hidden = !text;
   el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=977c01d5').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=23358610').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });

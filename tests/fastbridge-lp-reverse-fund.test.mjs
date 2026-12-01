@@ -29,9 +29,9 @@ function explorer(txs, spent = {}) {
 const tx = (outs, confirmed = true) => ({ vout: outs.map(([value, address]) => ({ value, scriptpubkey_address: address })), status: confirmed ? { confirmed: true, block_height: 900000, block_hash: 'h', block_time: 1700000000 } : { confirmed: false } });
 const world = (over = {}) => explorer({ [N1.txid]: tx([[546, HOUSE]]), [N2.txid]: tx([[0, 'x'], [546, HOUSE]]), [COIN.txid]: tx([[1, 'x'], [1, 'x'], [1, 'x'], [3546, HOUSE]]), ...over });
 
-test('amounts and outpoints are read strictly: TAC to eight places and at most 25, outpoints as a 64-hex id and an output number', () => {
-  assert.equal(parseTac('3'), 3n * ONE); assert.equal(parseTac('2.5'), 250000000n); assert.equal(parseTac('0.00000001'), 1n); assert.equal(parseTac('25'), 25n * ONE);
-  for (const bad of ['', 'x', '0', '0.0', '-1', '1,5', '26', '1000', '1.123456789', ' 3', null, undefined]) assert.throws(() => parseTac(bad), /--tac/, String(bad));
+test('amounts and outpoints are read strictly: TAC to eight places and at most 500, outpoints as a 64-hex id and an output number', () => {
+  assert.equal(parseTac('3'), 3n * ONE); assert.equal(parseTac('2.5'), 250000000n); assert.equal(parseTac('0.00000001'), 1n); assert.equal(parseTac('25'), 25n * ONE); assert.equal(parseTac('500'), 500n * ONE); assert.equal(parseTac('150'), 150n * ONE);
+  for (const bad of ['', 'x', '0', '0.0', '-1', '1,5', '501', '1000', '1.123456789', ' 3', null, undefined]) assert.throws(() => parseTac(bad), /--tac/, String(bad));
   assert.deepEqual(parseOutpoint(`${id('a')}:2`, '--note'), { txid: id('a'), vout: 2 }); assert.deepEqual(parseOutpoint(`${id('A')}:0`, '--note'), { txid: id('a'), vout: 0 }, 'lower case');
   for (const bad of ['', id('a'), `${id('a')}:`, `${id('a')}:x`, `xyz:0`, `${id('a')}:1:2`, null]) assert.throws(() => parseOutpoint(bad, '--coin'), /--coin must be/, String(bad));
   assert.equal(tacText(String(3n * ONE)), '3'); assert.equal(tacText('150000000'), '1.5');

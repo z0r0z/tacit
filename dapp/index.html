@@ -6,16 +6,16 @@
 <!-- One page, one module: /front/main.js, which /tac/ and /spx/ load too (build/build.mjs keeps its ?cb= token). script-src
      allows same-origin files only, so no inline script runs on this origin from here.
      The tacit chain's leader origin (TACIT_CHAIN_PAGE.leader in the module) is put in connect-src by tools/tacit-chain-golive.mjs. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com https://tacit-praxis-ceremony.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://fast.tacit.finance https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://ipfs.filebase.io https://trustless-gateway.link https://ipfs.orbitor.dev https://gateway.pinata.cloud http://127.0.0.1:47815 http://127.0.0.1:8545 https://api.tacit.finance https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io https://rpc.mainnet.succinct.xyz https://tacit-points.onrender.com https://tacit-praxis-ceremony.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.flashbots.net https://mainnet.base.org https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://slipstream.mara.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://eth.rpc.blxrbdn.com https://tacit-chain-leader.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
-<script async src="/front-guard.js?cb=51f5d28b"></script>
-<script src="/front-route.js?cb=37ae28a5"></script>
-<script type="module" src="/px-strip.js?cb=10c6841d" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=92d52ecd" as="style">
+<script async src="/front-guard.js?cb=6924ffa7"></script>
+<script src="/front-route.js?cb=a996a78b"></script>
+<script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
+<link rel="preload" href="/swap/card.css?cb=35b41df1" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -34,9 +34,9 @@
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /trade/lp-campaign.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
+<!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=0d2c822e">
+<link rel="modulepreload" href="/front/main.js?cb=c0147814">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -71,7 +71,7 @@
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
 <link rel="modulepreload" href="/portfolio.js?cb=fcadbdb8">
-<link rel="modulepreload" href="/px-strip.js?cb=10c6841d">
+<link rel="modulepreload" href="/px-strip.js?cb=e591019d">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
 <link rel="modulepreload" href="/auto-claim.js?cb=85ec772b">
@@ -80,22 +80,22 @@
 <link rel="modulepreload" href="/net-pick.js?cb=9229f173">
 <link rel="modulepreload" href="/farm-ops.js?cb=c5192cc4">
 <link rel="modulepreload" href="/relay-outcome.js?cb=ad7c898d">
-<link rel="modulepreload" href="/btc-borrow.js?cb=e193a72f">
+<link rel="modulepreload" href="/btc-borrow.js?cb=25b844de">
 <link rel="modulepreload" href="/bridge-out.js?cb=9be561ae">
 <link rel="modulepreload" href="/bridge/runtime.js?cb=643fbc26">
 <link rel="modulepreload" href="/bridge/track.js?cb=3e7db86f">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/bridge-in.js?cb=4bab553d">
+<link rel="modulepreload" href="/bridge-in.js?cb=5414e5a9">
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
-<link rel="modulepreload" href="/activity.js?cb=f472dc3a">
-<link rel="modulepreload" href="/swap/card.js?cb=a9a3e8f0">
-<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
+<link rel="modulepreload" href="/activity.js?cb=5323f19f">
+<link rel="modulepreload" href="/swap/card.js?cb=af580f5f">
+<link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/swap/route.js?cb=c4135f43">
+<link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/swap/aggregate.js?cb=aebb2ecc">
+<link rel="modulepreload" href="/swap/aggregate.js?cb=ecde94a5">
 <link rel="modulepreload" href="/swap/solvers.js?cb=669b2617">
 <link rel="modulepreload" href="/swap/link.js?cb=00bf0557">
 <link rel="modulepreload" href="/swap/route-name.js?cb=2a0317f3">
@@ -380,6 +380,13 @@ main:focus { outline: none; }
 .says:not(:has(.news:not([hidden]))) { display: none; }
 .news { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; min-height: 34px; padding: 6px 16px; border: 1px solid var(--hair-2); border-radius: 17px; font-size: 12.5px; line-height: 1.4; color: var(--mute); text-decoration: none; transition: border-color .15s; }
 .newsl { display: flex; justify-content: center; }
+.pxs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; min-height: 20px; margin: 14px 0 0; font-size: 12px; line-height: 20px; color: var(--mute); opacity: 0; transition: opacity .35s; }
+.pxs.on { opacity: 1; }
+.pxs .px { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; white-space: nowrap; }
+.pxs .tk { width: 14px; height: 14px; }
+.pxs b { font-weight: 500; font-size: 10.5px; letter-spacing: .08em; }
+.pxs .num { color: var(--ink); }
+@media (hover: hover) { .pxs a.px:hover b { color: var(--ink); } .pxs a.px:hover .num { text-decoration: underline; text-underline-offset: 3px; } }
 @media (hover: hover) { .news:hover { border-color: var(--ink); } }
 @media (prefers-reduced-motion: reduce) { .news { transition: none; } }
 /* the airdrop's pill goes when its chip does: once the airdrop closes, or signed in, where the Airdrop card in Your Tacit already shows it */
@@ -705,7 +712,7 @@ a.hx-pr:hover .rt b { text-decoration: underline; text-decoration-color: var(--h
 #pts-lb { scroll-margin-top: 18px; }
 
 /* ── the sections under the hero: one idea each, a centred title, then its picture ── */
-.sx, .pg, .pi { content-visibility: auto; contain-intrinsic-size: auto 900px; }
+.sx, .pi { content-visibility: auto; contain-intrinsic-size: auto 900px; }
 .sx { padding: 128px 0 0; }
 @media (max-width: 720px) { .sx { padding-top: 88px; } .sx.fm { padding-top: 28px; } }
 .sx-h { display: grid; justify-items: center; gap: 12px; margin: 0 0 48px; text-align: center; }
@@ -811,6 +818,7 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 @media (hover: hover) { .hx-next button:hover { background: var(--field); } }
 .hx-qr { display: flex; justify-content: center; margin: 12px 0 0; } .hx-qr[hidden] { display: none; } .hx-qr svg { width: 168px; height: 168px; border-radius: 12px; }
 .hx-mode button[aria-checked="true"], .hx-more button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+@media (pointer: coarse) { .hx-mode button { min-height: 44px; } .hx-h button { position: relative; } .hx-h button::after { content: ''; position: absolute; inset: -5px 0; } }      /* a finger's size: the tab strips were 34 px high; the tile's own strip keeps its look and gains the hit area */
 .boost { padding: 1px 5px; font: 500 10.5px var(--mono); font-style: normal; letter-spacing: .04em; color: var(--ink); background: color-mix(in srgb, var(--orange) 26%, transparent); }
 
 /* TAC: one calm coin above its title; it turns to show Bitcoin on its back, then Ethereum. */
@@ -864,6 +872,8 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .tc-links button.tl { padding: 0; background: none; border: 0; font-size: 14px; cursor: pointer; }
 .tc-links a.btn { text-decoration: none; }
 .tc-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 22px; margin: 14px 0 0; font-size: 12px; }
+.tc-ix { color: var(--mute); }
+.tc-ix a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .tc-more a, .tc-more button { display: inline-flex; align-items: center; min-height: 28px; padding: 0; font: inherit; color: var(--mute); background: none; border: 0; text-decoration: none; cursor: pointer; transition: color .15s; }
 @media (hover: hover) { .tc-more a:hover, .tc-more button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; } }
 .tc-more a:focus-visible, .tc-more button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
@@ -885,42 +895,13 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 
 /* Integrations: other apps that read the same names and keys, as two quiet rows under a rule. */
 /* features: four quiet lines under the hero; the press card sits above the integrations */
-.pw { padding-top: 128px; }
-.pw-a { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 0 36px; padding: 20px 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); color: inherit; text-decoration: none; }
-.pw-i { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; border-radius: 11px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent); transition: transform .3s var(--spring); }
-.pw-t { display: grid; gap: 8px; min-width: 0; justify-items: start; }
-.pw-m { font: 400 12px/1.4 var(--mono); color: var(--mute); }
-.pw-n { font: 400 28px/1.1 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
-.pw-m i { display: inline-block; margin-left: 4px; font-style: normal; transition: transform .3s var(--spring), color .15s; }
-@media (hover: hover) { .pw-a:hover .pw-m i { transform: translate(2px, -2px); color: var(--ink); } .pw-a:hover .pw-i { transform: translateY(-2px); } }
-.pw-a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (max-width: 640px) {
-  .pw { padding-top: 88px; }
-  .pw-a { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 0; }
-  .pw-n { font-size: 24px; }
 }
-/* TACD and TACE, kept small: what they are, what anyone can do for them, what their pools pay. */
-.pg { display: grid; justify-items: center; gap: 10px; padding: 56px 0 0; text-align: center; }
-.pg-k { margin: 0; font: 500 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
-.pg-t { margin: 0; font: 400 clamp(20px, 2.4vw, 26px)/1.2 var(--serif); letter-spacing: -.01em; text-wrap: balance; }
-.pg-d { margin: 0; max-width: 58ch; font-size: 13px; line-height: 1.5; color: var(--mute); text-wrap: balance; }
-.pg-l { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 24px; margin-top: 6px; }
-.pg-l a { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; font-size: 12px; color: var(--ink); text-decoration: none; }
-.pg-l a.tl { text-decoration: underline; text-underline-offset: 4px; font-weight: 500; }
-.pg-l .pair { display: inline-flex; }
-.pg-l .pair .tk { width: 16px; height: 16px; }
-.pg-l .pair .tk + .tk { margin-left: -5px; box-shadow: 0 0 0 1.5px var(--paper); }
-.pg-l small { font: 500 11px var(--mono); letter-spacing: .06em; color: var(--mute); transition: color .15s; }
-.pg-l small:empty { display: none; }
-@media (hover: hover) { .pg-l a:hover small { color: var(--ink); } }
-.pg-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
-@media (max-width: 720px) { .pg { padding-top: 44px; } }
 .ig { padding-top: 128px; }
-.pi { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 0 56px; align-items: start; }
-.pi .pw, .pi .ig { padding-top: 0; }
-.pi .pw-a { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 24px; }
-.pi .pw-n { font-size: 24px; }
-.pi .ig-l { grid-template-columns: minmax(0, 1fr); }
+.pi { display: block; }
+.ig-p { margin: 18px 0 0; font-size: 13px; line-height: 1.5; color: var(--mute); }
+.ig-p a { color: var(--ink); text-underline-offset: 3px; }
+.pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 40px; }
 @media (max-width: 900px) {
   .pi { grid-template-columns: minmax(0, 1fr); gap: 56px; }
   .pi .ig-l { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -928,12 +909,8 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 }
 @media (max-width: 640px) {
   .pi { gap: 48px; }
-  .pi .pw-a { grid-template-columns: 112px minmax(0, 1fr); gap: 14px; }
-  .pi .pw-n { font-size: 19px; }
-  .pi .pw-t { gap: 5px; }
   .pi .ig-l { grid-template-columns: minmax(0, 1fr); }
 }
-.pw-k, .ig-k { display: block; margin: 0 0 12px; font: 400 22px/1.2 var(--serif); letter-spacing: -.01em; }
 .ig-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 56px; border-top: 1px solid var(--hair); }
 .ig-l li { border-bottom: 1px solid var(--hair); }
 .ig-l a { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 20px 0; color: inherit; text-decoration: none; }
@@ -1280,14 +1257,14 @@ a.btn { text-decoration: none; white-space: nowrap; }
 .tp-pin.wide { width: 100%; padding: 12px; font-size: 14px; }
 .tp-out { width: 100%; margin-top: 8px; font: 400 12px/1.4 var(--mono); color: var(--ink); background: var(--field); border: 1px solid var(--hair); padding: 10px; }
 /* ── TAC's page (/tac/): this page drawn as TAC's own, the landing's sections out of the way while it shows ── */
-html[data-page="tac"] :is(.hero, #dash, #how, #tac, .pg, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
+html[data-page="tac"] :is(.hero, #dash, #how, #tac, .sx.pi), html:not([data-page="tac"]) #sheet-tac { display: none; }
 .tpg { max-width: 600px; margin: 0 auto; padding: 36px 0 8px; }
 /* ── the Portfolio as a page (/#portfolio): what is held, by asset, the landing's sections out of the way while it shows. Two columns: the total and
    the assets, then what waits on the holder, their positions and what they have earned. On a narrow window the columns fold into one, in that order. ── */
-html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .pg, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
+html[data-view="portfolio"] :is(.hero, #dash, #how, #tac, .sx.pi, #sheet-tac), html:not([data-view="portfolio"]) #page-portfolio { display: none; }
 /* ── a section's view of this page (chrome.js marks <html data-sec>): the card held to one thing, its own tabs and the landing around it out of the way;
    or TAC's page cut to the one part the view is, in one column; or the More page, with nothing of the landing ── */
-html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .pg, .sx.pi, #hx .hx-h) { display: none !important; }
+html[data-sec]:not([data-page="tac"]) :is(.hero > :not(#hx), #dash, #how, #tac, .sx.pi, #hx .hx-h) { display: none !important; }
 html:is([data-sec="chains/bridge"], [data-sec="tac/bridge"]) #hx .hx-more, html[data-sec="menu/"] .hero { display: none !important; }
 html[data-sec="chains/overview"] .hero { display: none !important; }
 html[data-sec]:not([data-page="tac"]) .hero { padding-top: 0; }
@@ -1457,7 +1434,7 @@ html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
 .tcd-steps li.done .n { background: var(--ok); border-color: var(--ok); color: var(--card); }
 .tcd-steps li.done > span:nth-child(2) { color: var(--mute); }
 .tcd-steps .act { margin-left: auto; }
-.tcd-linkin { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 0; }
+.tcd-linkin { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 14px 20px; margin: 18px 0 0; }
 /* an address's mark */
 .idm { flex: none; display: block; border-radius: 9px; }
 .idm.sk { width: 44px; height: 44px; }
@@ -1577,8 +1554,12 @@ html:not([data-page="spx"]) .ppg-card { border-radius: 16px; }
 @media (prefers-reduced-motion: reduce) { .treq-flow .bar::after { animation: none; } .treq-flow .bar i { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .tick circle, .tick path { animation: none; stroke-dashoffset: 0; } .treq-in, .treq-paid, .treq-qr { animation: none; } .tco-tl li.now::before, .treq-st .dot { animation: none; } }
 @media (max-width: 480px) { .tco { padding: 20px 16px 18px; } .treq-in { margin-top: 8px; padding: 26px 16px 18px; } }
-.tcd-linkin input { min-width: 0; padding: 9px 10px; font: inherit; font-size: 16px; color: var(--ink); background: var(--field); border: 1px solid var(--hair-2); }
-@media (max-width: 480px) { .tcd-linkin { grid-template-columns: 1fr; } }
+/* the optional fields: a small label over a hairline like the amount's, so a placeholder never has to explain itself or fit a long line */
+.tcd-opt { display: grid; gap: 2px; min-width: 0; }
+.tcd-opt > span { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--mute); }
+.tcd-opt small { font-size: 11px; opacity: .8; }
+.tcd-linkin input { min-width: 0; padding: 8px 0; font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; border-bottom: 1px solid var(--hair-2); border-radius: 0; text-overflow: ellipsis; }
+.tcd-linkin input:focus-visible { outline: none; border-bottom-color: var(--ink); box-shadow: 0 1px 0 var(--ink); }
 .tcd-nudge { margin: 14px 0 0; padding: 10px 12px; font-size: 13px; background: var(--field); border-left: 2px solid var(--orange); text-wrap: pretty; }
 .tcd-tabs, .tcd .tp > .seg.sub:first-child { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; margin: 18px 0 0; padding: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: none; }
 .tcd-tabs button, .tcd .tp > .seg.sub:first-child button { min-height: 44px; padding: 8px 4px; font: inherit; font-size: 13px; color: var(--mute); background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; cursor: pointer; }
@@ -2127,6 +2108,7 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
 .toast { border-radius: 12px; max-width: 520px; padding: 10px 16px; font-size: 13px; color: var(--card); background: var(--ink); pointer-events: auto; box-shadow: var(--lift); animation: rise .2s ease-out; }
 .toast.bad, .toast.error { background: var(--err); color: var(--card); }
 .toast a, .toast .link { color: inherit; font-size: inherit; margin-left: 4px; }
+@media (max-width: 539px) { .toasts { inset: auto 16px calc(65px + env(safe-area-inset-bottom)) 16px; } }      /* on a phone a toast stands on the bar (57 px) like the buttons pinned above it, not over its labels */
 
 @media (max-width: 640px) {
   .top { gap: 12px; }
@@ -2284,7 +2266,7 @@ html:not([data-page="spx"]) {
 }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=92d52ecd" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=35b41df1" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -2548,7 +2530,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -2760,6 +2742,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <a class="news" id="air-news" href="/rewards/"><span class="dot" data-dot="tac"></span><b>TAC airdrop</b><span data-foot="tac">Is your wallet in it?</span><span class="go"><span class="w">Check yours </span>→</span></a>
       </div>
     </div>
+    <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
     <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
         <span class="tape-l"><span class="dot live" aria-hidden="true"></span>Live</span>
         <div class="tape-v"><ul class="tape-run" id="tape-run"></ul></div>
@@ -2831,8 +2814,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div><dt>wallets airdropped, both chains</dt><dd class="num">14,000+</dd></div>
         <div><dt>sale or VC</dt><dd>None</dd></div>
       </dl>
-      <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/tac/">Stake and pay →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a></div>
-      <p class="tc-more"><button type="button" data-asset="tac">About TAC</button></p>
+      <div class="tc-links"><button class="btn" type="button" data-hx="swap:ether:tac">Buy TAC</button><a class="tl" href="/tac/">Stake and pay →</a><a class="tl" href="/trade/tac/?src=lander">Trade and chart →</a><a class="tl" href="/shop/?src=lander">Spend it on NFTs →</a></div>
+      <p class="tc-more"><button type="button" data-asset="tac">About TAC</button><span class="tc-ix">Bitcoin-side supply and holders on <a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan</a> and <a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan</a></span></p>
     </div>
     <div class="tc-set" id="tc-teth" role="tabpanel" aria-labelledby="tc-t-teth">
       <div class="sx-h"><h2 id="tc-h-teth">tETH is ETH that <em>earns privately, on either chain</em>.</h2></div>
@@ -2867,29 +2850,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </div>
   </section>
 
-  <section class="pg" aria-labelledby="pg-h">
-    <h2 class="pg-k" id="pg-h">Playground</h2>
-    <p class="pg-t">TACD and TACE are a dollar and ether, borrowed against TAC.</p>
-    <p class="pg-d">Anyone can catch the oracle up and open the pools, so positions can be redeemed.<span id="pg-pays" hidden> Liquidity earns TAC.</span></p>
-    <div class="pg-l">
-      <a href="/vault/#v=usd&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tacd"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-usdc"/></svg></span>TACD / USDC<small id="pg-apr-usd"></small></a>
-      <a href="/vault/#v=eth&amp;pools"><span class="pair"><svg class="tk" aria-hidden="true"><use href="#tk-tace"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg></span>TACE / ETH<small id="pg-apr-eth"></small></a>
-      <a class="tl" href="/vault/">Borrow against TAC →</a>
-    </div>
-  </section>
-
   <div class="sx pi">
-  <section class="pw" aria-labelledby="pw-h">
-    <h2 class="pw-k" id="pw-h">Press</h2>
-    <a class="pw-a" href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">
-      <img class="pw-i" src="/press/bankless.webp" width="840" height="420" alt="" loading="lazy" decoding="async">
-      <span class="pw-t">
-        <span class="pw-m">Bankless · 1 Jun 2026 <i aria-hidden="true">↗</i></span>
-        <b class="pw-n">Tacit: A New Take on Confidential Bitcoin DeFi</b>
-      </span>
-    </a>
-  </section>
-
   <section class="ig" aria-labelledby="ig-h">
     <h2 class="ig-k" id="ig-h">Integrations</h2>
     <ul class="ig-l">
@@ -2909,6 +2870,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <span class="ig-go" aria-hidden="true">↗</span>
       </a></li>
     </ul>
+    <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
   </section>
   </div>
   </main>
@@ -3081,6 +3043,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=0d2c822e"></script>
+<script type="module" src="/front/main.js?cb=c0147814"></script>
 </body>
 </html>

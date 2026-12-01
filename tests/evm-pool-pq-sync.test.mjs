@@ -3,7 +3,7 @@
 // root the same wallet sees only the classical note, and its saved state is kept under another name.
 //   node tests/evm-pool-pq-sync.test.mjs
 import assert from 'node:assert/strict';
-import { makeEvmPoolWallet, evmPoolKeys, sealNote, sealSelf, sealHybrid, pqTag, REFUND_BASE, openNote, paymentKey } from '../dapp/evm-pool-wallet.js';
+import { makeEvmPoolWallet, evmPoolKeys, sealNote, sealSelf, sealHybrid, pqTag, REFUND_BASE, openNote, paymentKey, pqReceiveKeys } from '../dapp/evm-pool-wallet.js';
 import { receiveBoxAddress, receiveRho, receiveKeys } from '../dapp/evm-pool-gateway.js';
 import { createHmac } from 'node:crypto';
 import { makeEvmPoolZk, poolAsset, publicSignals } from '../dapp/evm-pool-zk.js';
@@ -202,7 +202,23 @@ await check('with a root the deposit address and the boxes given out are the roo
   assert.equal(W.receiveBox.toLowerCase(), receiveBoxAddress(pqBox(me, 0), 25, ROUTER).toLowerCase());
   assert.equal(W.receiveBoxAt(3).toLowerCase(), receiveBoxAddress(pqBox(me, 3), 25, ROUTER).toLowerCase());
   assert.equal(W.receiveBoxAt(0, true).toLowerCase(), P0.receiveBox.toLowerCase());
+  for (const i of [0, 1, 7, REFUND_BASE]) assert.equal(pqReceiveKeys(zk, me, i).npk, pqBox(me, i), `the exported derivation is the wallet's (box ${i})`);
   assert.notEqual(W.receiveBox.toLowerCase(), P0.receiveBox.toLowerCase());
+});
+
+await check('a root kept for reading only (write false): its notes are found, but notes are written and boxes given out as without it', async () => {
+  const ro = { ...me, pq: { ...me.pq, write: false } };
+  const s0 = await walletOn(pool, ro).sync();
+  assert.equal(s0.balance, 7n * E, 'the hybrid and self-form notes are read');
+  const W = walletOn(pool, ro), P0 = walletOn(pool, plain);
+  assert.equal(W.receiveBox.toLowerCase(), P0.receiveBox.toLowerCase(), 'the classical deposit address is given out');
+  assert.equal(paymentKey(ro, { chainId: 1, nf: 5n, k: 0 }), paymentKey(plain, { chainId: 1, nf: 5n, k: 0 }), 'one-time keys from the view key');
+  const c = evmPoolKeys(zk, new Uint8Array(32).fill(6));
+  const { data, leaves } = await sendFrom(ro, c.address, 1n * E);
+  const ms = memosOf(data);
+  assert.deepEqual(ms.map((m) => m.length), [65, 65]);
+  const change = ms.map((m, i) => openNote(zk, plain, { memo: m, leaf: leaves[i], asset })).find(Boolean);
+  assert.ok(change !== undefined && change !== null, 'the change opens without the root: written as before');
 });
 
 console.log(`${n} checks passed`);

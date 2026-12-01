@@ -73,6 +73,23 @@ export function isRateLimited(e) {
   return false;
 }
 
+// A settle that never got a verdict: the node could not be reached, or answered with a fault of its own (viem's HttpRequestError and TimeoutError, or the generic
+// "RPC Request failed." / "HTTP request failed." a provider's outage or quota gives), with nothing broadcast and no revert named. Acking that as a revert ends the
+// job for good (2026-11-28 a burst of "RPC Request failed." failed a holder's note split with "settle reverted"); the op itself was never judged, so it is tried again.
+// Anything the chain or an endpoint judged about the transaction (a revert, a nonce, a fee, funds, an already-known copy) is a verdict and stays one.
+const TX_VERDICT = /revert|nonce|underpriced|insufficient|already known|known transaction|exceeds|intrinsic|invalid (sender|signature|transaction)|max fee|gas (limit|too)|pending block/i;
+const NODE_DOWN = /RPC Request failed|HTTP request failed|took too long|timed? ?out|fetch failed|internal error|header not found|missing trie|temporarily unavailable|service unavailable|bad gateway|gateway time-?out|econn|enotfound|etimedout|socket hang up|network (error|request failed)/i;
+export function isTransportFailure(e) {
+  if (!e || e.revertSelector || (Array.isArray(e.broadcastHashes) && e.broadcastHashes.length)) return false;
+  let down = isRateLimited(e);   // every endpoint asking us to slow down is the same kind of answer: nothing was judged
+  for (let x = e, d = 0; x && d < 8; x = x.cause, d++) {
+    const text = `${x.shortMessage || ''} ${x.details || ''} ${x.message || ''}`;
+    if (TX_VERDICT.test(text)) return false;
+    if (x.name === 'HttpRequestError' || x.name === 'TimeoutError' || x.status >= 500 || NODE_DOWN.test(text)) down = true;
+  }
+  return down;
+}
+
 // Which routes a settle may be offered to. A route that simulates the transaction and drops it when it would revert (Flashbots Protect, MEV Blocker) cannot waste the relay's gas;
 // a builder reached directly includes a reverting transaction like any other and takes its fee. The open board is public (any account may send a proof posted there and is paid its
 // fee), so another sender's copy of the same settle often lands first, and the revert is then ours to pay: 2026-11-19 a transfer settle landed one block after another sender's copy,

@@ -1,8 +1,8 @@
 import { hexToBytes, keccak_256 } from '/vendor/tacit-deps.min.js';
 import { ETH_NODES } from '/eth-nodes.js';
 import { calmText } from '/relay-outcome.js?cb=ad7c898d';
-import { bestRoute } from '/swap/aggregate.js?cb=aebb2ecc';
-import { checkRoute, readAccess, readToken, permitTyped, permit2Typed, splitSig, randomNonce as permit2Nonce, encApprove, quoteTacitToToken, buildTacitToToken, quoteAnyToTac, buildAnyToTac } from '/swap/route.js?cb=c4135f43';
+import { bestRoute } from '/swap/aggregate.js?cb=ecde94a5';
+import { checkRoute, readAccess, readToken, permitTyped, permit2Typed, splitSig, randomNonce as permit2Nonce, encApprove, quoteTacitToToken, buildTacitToToken, quoteAnyToTac, buildAnyToTac } from '/swap/route.js?cb=5238ddec';
 import { makeTokenPools, poolState, RELAYER, KEEPERS, SERVED } from '/evm-pool-tokens.js?cb=16e0e196';
 export { SERVED };
 
@@ -273,7 +273,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   const prover = { ms: null, ready: false, got: 0, total: 0, busy: false, since: 0 };
   const mods = () => (modsP ||= (async () => {
-    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=cc3a9a3c'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
+    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=69aa27f8'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
     const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
     return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm, gw, vkHash: pm.vkHash };
   })().catch((e) => { modsP = null; throw e; }));
@@ -349,6 +349,8 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
     const key = `${keyAddr.address}:${lc(hop?.pool || POOL)}`;
     if (wallets.has(key)) return wallets.get(key);
     keys ||= m.wm.evmPoolKeys(m.zk, hexToBytes(priv));
+    await (await import('/pq-keys.js')).withPqKeys(keys, priv);      // the key's post-quantum root, as every page puts it on (pq-keys.js)
+    if (wallets.has(key)) return wallets.get(key);
     const kv = { open: true, get: (k) => { try { return store.getItem(k); } catch { return null; } }, set: (k, v) => { try { store.setItem(k, v); } catch { } } };
     rpc ||= m.wm.jsonRpc(chain.rpc);
     const base = { chainId: chain.chainId, rpc, confirmations: chain.confirmations, logChunk: chain.logChunk };

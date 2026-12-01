@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-9wjisSij+VSsOPH+st9SaQsGLLdFTBNdYGJLbtYXFOo=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QY8vwud6JuPdx+gs3uC6plBJQDFQM/3ZiFrZR1Zs98s=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -42,7 +42,7 @@
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=d9ec9e79">
+<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -767,7 +767,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -945,6 +945,7 @@ import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPass
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
 import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ed67f38d';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
+import { makePqPayee, PQ_ANNOUNCER, PQ_SCHEME } from '/pq-payee.js?cb=0c1f0b31';
 import * as GR from '/gas-relay.js?cb=0dc734de';
 import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
@@ -953,7 +954,7 @@ import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=d9ec9e79';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=6c16db65';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
@@ -961,7 +962,7 @@ import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=cc3a9a3c","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=69aa27f8","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -1184,13 +1185,13 @@ function sayLive(el, view) {
 
 const mods = lazy(async () => {
   const [zkm, wm, gw, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=cc3a9a3c'), import('/evm-pool-gateway.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=69aa27f8'), import('/evm-pool-gateway.js'),
     import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return {
     zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), poolAsset: zkm.poolAsset, extDataHash: zkm.extDataHash,
-    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, zapDeposit: wm.zapDeposit, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
+    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, zapDeposit: wm.zapDeposit, pqReceiveKeys: wm.pqReceiveKeys, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
     receiveKeys: gw.receiveKeys, receiveBoxAddress: gw.receiveBoxAddress, RECEIVE_FEE_BPS: gw.RECEIVE_FEE_BPS, vkHash: pm.vkHash,
   };
 });
@@ -1234,6 +1235,8 @@ const payRegistry = () => (PAYREG ||= (async () => {
 // The registry's bits: 7 stops hybrid memos to others (one's own notes keep the self form; memos made are still read), 8 stops making new words here
 // (words from another device are still taken). Read with the registry; until then, both on.
 let REG_FLAGS = 0n;
+// Whether this key writes with its root (pq-keys.js): only once the person turned post-quantum notes on here; a root kept for the Tacit chain alone is read with.
+const pqOn = () => !!S.keys?.pq && S.keys.pq.write !== false;
 const pqWrite = () => ((REG_FLAGS >> 7n) & 1n) === 0n, pqTurnOn = () => ((REG_FLAGS >> 8n) & 1n) === 0n;
 payRegistry().then(({ reg }) => { if (reg) REG_FLAGS = BigInt(reg.flags || 0n); }).catch(() => {});
 const PQ_MOD = lazy(() => import('/evm-pool-pq.js'));
@@ -1250,52 +1253,20 @@ async function pqLearn(ek) {
   if (S.keys) { try { const b = await pqBook(); delete b[h]; localStorage.setItem(PQ_BOOK(), (await sealing()).sealState(S.keys.v, JSON.stringify(Object.fromEntries([...Object.entries(b).slice(-31), [h, bytesToHex(ek)]])))); } catch {} }
   return h;
 }
-// The ERC-5564 announcer on Ethereum, where a key is published (by a private spend's call escrow, so the caller it logs is no wallet): every
-// announcement under the scheme is read, and a key kept only by its own hash, so no request names whom this browser pays and a made-up one is passed over.
-const PQ_ANNOUNCER = '0x55649E01B5Df198D18D95b5cc5051630cfD45564', PQ_FROM = 26440000, PQ_PUBLISH_GAS = 700_000, PQ_DEAD = '0x000000000000000000000000000000000000dEaD';
-const T_ANNOUNCE = '0x5f0eab8057630ba7676c49b4f21a0231414e79474595be8e4c432fbf6bf0f4e7', PQ_SCHEME = '0x' + bytesToHex(sha256(new TextEncoder().encode('tacit-evm-pool-kem-v1')));
-const PQ_ALL = { block: PQ_FROM - 1, keys: new Map(), p: null, ok: false, at: 0 };
-function pqScan(force = false) {
-  if (PQ_ALL.p) return PQ_ALL.p;
-  if (!force && Date.now() - PQ_ALL.at < 60_000) return Promise.resolve(PQ_ALL.ok);
-  return (PQ_ALL.p = (async () => {
-    const c = CHAINS[0], rpc = await rpcOn(c), m = await PQ_MOD(), tip = Number(BigInt(await rpc('eth_blockNumber')));
-    for (const l of tip > PQ_ALL.block ? await logs(rpc, PQ_ANNOUNCER, [T_ANNOUNCE, PQ_SCHEME], PQ_ALL.block + 1, tip) : []) {
-      try { const b = hexToBytes(strip(l.data)), o = Number(BigInt('0x' + bytesToHex(b.subarray(0, 32)))), n = Number(BigInt('0x' + bytesToHex(b.subarray(o, o + 32)))), ek = b.slice(o + 32, o + 32 + n); if (ek.length === 1184) PQ_ALL.keys.set(bytesToHex(m.kemHash(ek)), ek); } catch { }
-    }
-    PQ_ALL.block = Math.max(PQ_ALL.block, tip - (c.confirmations ?? 3));      // the newest blocks are read again next time: a log node may trail a block or two
-    return true;
-  })().catch(() => false).then((ok) => { Object.assign(PQ_ALL, { p: null, ok, at: Date.now() - (ok ? 0 : 45_000) }); return ok; }));
-}
-// A key by its hash: from a link this browser saw, or the chain. → the key, null when the chain read through has none, undefined when it could not be read.
-async function pqFind(h, ms = 10_000) {
-  const k = typeof h === 'string' ? h : bytesToHex(h), had = async () => PQ_MEM.get(k) || ((b) => (b[k] ? hexToBytes(b[k]) : null))(await pqBook()) || PQ_ALL.keys.get(k) || null;
-  const got = await had();
-  if (got) return got;
-  const ok = await Promise.race([pqScan(), sleep(ms).then(() => false)]);
-  return (await had()) || (ok ? null : undefined);
-}
-// What a send to `r` (a resolveRecipient result, or a payment request) passes the wallet: its key's hash and the key when found, or null when its
-// address names none. With hybrid memos stopped (bit 7) the key is not looked for, so the wallet asks first.
-async function pqFor(r) {
-  if (!r?.kemHash) return null;
-  const m = await PQ_MOD(), ek = pqWrite() ? await pqFind(r.kemHash) : null;
-  return { kemHash: r.kemHash, ek: ek || null, encaps: m.encaps, kemHashOf: m.kemHash };
-}
-// A send to `r`, sealed to its post-quantum key when its address names one; with that key not to be had, an ordinary memo goes only when the person says so.
-async function pqSend(r, run) {
-  const pq = await pqFor(r);
-  try { return await run(pq, false); } catch (e) {
-    if (!e?.pqPlain) throw e;
-    const why = !pqWrite() ? 'Post-quantum sealing is paused for now.' : 'Their post-quantum key is not on chain or in their link, or could not be looked up just now.';
-    if (!confirm(`${why} Send it unsealed? It reaches them, just not sealed against a future quantum computer.`)) throw Object.assign(new Error('Nothing was sent.'), { said: true });
-    return run(pq, true);
-  }
-}
+// A payee's post-quantum key, from a link this browser saw (kept above) or the ERC-5564 announcer on Ethereum, and a send sealed to it (dapp/pq-payee.js, which
+// the front page uses too). Logs are read by this page's own reader (chunked, retried); `write` is the registry's bit 7.
+const T_ANNOUNCE = '0x5f0eab8057630ba7676c49b4f21a0231414e79474595be8e4c432fbf6bf0f4e7', PQ_PUBLISH_GAS = 700_000, PQ_DEAD = '0x000000000000000000000000000000000000dEaD';
+const PAYEE = makePqPayee({
+  range: async (a, b) => logs(await rpcOn(CHAINS[0]), PQ_ANNOUNCER, [T_ANNOUNCE, PQ_SCHEME], a, b),
+  head: async () => Number(BigInt(await (await rpcOn(CHAINS[0]))('eth_blockNumber'))),
+  book: async (k) => PQ_MEM.get(k) || ((b) => (b[k] ? hexToBytes(b[k]) : null))(await pqBook()),
+  write: () => pqWrite(),
+});
+const pqSend = (r, run) => PAYEE.send(r, run);
 // Publishes this key's ML-KEM key from the private balance: a withdrawal of 1 wei into a call escrow whose one call is the announcement (the wei goes on to
 // 0x…dEaD), the relay's fee as for any payment.
 async function pqPublish(c, step) {
-  const pq = S.keys?.pq;
+  const pq = pqOn() ? S.keys.pq : null;
   if (!pq) throw new Error('Turn on post-quantum notes first.');
   const [gw, R, W] = await Promise.all([import('/evm-pool-gateway.js'), ROUTE_MOD(), walletOn(c)]);
   const data = gw.calldata('announce(uint256,address,bytes,bytes)', ['uint256', 'address', 'bytes', 'bytes'], [BigInt(PQ_SCHEME), '0x' + bytesToHex(pq.hash.subarray(12)), pq.ek, new Uint8Array()]);
@@ -1449,7 +1420,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=abd7f679';
+const TACIT_URL = '/tacit.js?cb=3cb4ab88';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1490,8 +1461,9 @@ async function setKey(k, { quiet = false } = {}) {
   const [m] = await Promise.all([mods(), loadLane()]);
   const keys = m.evmPoolKeys(m.zk, hexToBytes(k.priv));
   // The key's PQ ID root, where this device keeps one (tacit-chain-root.js): the notes tacit.wei seals against a quantum computer are read with it
+  // (through pq-keys.js, as every page: read with it always; write with it only where the person turned post-quantum notes on)
   const root = keptRoot(k.priv)?.root || null;
-  if (root) keys.pq = (await import('/evm-pool-pq.js')).pqKeys(root);
+  if (root) await (await import('/pq-keys.js')).withPqKeys(keys, k.priv);
   forget();
   S.pqRoot = root;
   S.key = { ...k, pubHex, bp: keys.address };
@@ -1765,7 +1737,7 @@ const PSW = { w: null, n: 0, wait: new Map() };
 function pswDrop() { PSW.w?.terminate(); PSW.w = null; for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); }
 function pswWorker() {
   if (PSW.w) return PSW.w;
-  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=387d0f6c', { type: 'module' }); } catch { return null; }
+  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=ae22f1ab', { type: 'module' }); } catch { return null; }
   PSW.w.onmessage = (e) => PSW.wait.get(e.data?.id)?.(e.data);
   PSW.w.onerror = pswDrop;
   return PSW.w;
@@ -1840,7 +1812,7 @@ function backfillChain(c) {
     syncChain(c, true).then(() => historyOf(c, true));
   });
 }
-const sealing = lazy(() => import('/evm-pool-wallet.js?cb=cc3a9a3c'));
+const sealing = lazy(() => import('/evm-pool-wallet.js?cb=69aa27f8'));
 // `whole`: a state that held the whole history is read whole again, in the worker, before a wallet is made from it (syncInWorker, walletOn), and the
 // balance it showed stays on screen, as older history being read, until then; without it the new state begins at a catch-up point.
 async function freshWallet(c, whole = false) {
@@ -1981,7 +1953,7 @@ function syncChain(c, fresh = false) {
 // With a post-quantum root the boxes given out are the root's; the classical ones given out before are read too ([i, v, true]), so ETH left waiting at an
 // address from before is still seen and can be taken in.
 async function boxBalances(c, W, boxes) {
-  const [now, before] = await Promise.all([boxBalancesOf(c, W, boxes), S.keys?.pq ? Promise.all(boxes.map((i) => W.waiting(i, true).then((v) => [i, v, true], () => [i, null, true]))) : []]);
+  const [now, before] = await Promise.all([boxBalancesOf(c, W, boxes), pqOn() ? Promise.all(boxes.map((i) => W.waiting(i, true).then((v) => [i, v, true], () => [i, null, true]))) : []]);
   return [...now, ...before];
 }
 async function boxBalancesOf(c, W, boxes) {
@@ -2058,12 +2030,17 @@ async function logs(rpc, address, topics, from, to, onStep, onChunk) {
   return out;
 }
 const BOXQ = { for: null, map: null, at: [] };
+// The key's receive boxes by index: `at[i]` the one given out (with a post-quantum root its own, as tacit.wei gives out, else the classical one), and
+// `map` every box of the key by address, both kinds with a root, so a payment to a classical one given out before the words is still recognised.
 async function boxMap(count = BOXES) {
-  if (BOXQ.for !== S.key.pubHex) Object.assign(BOXQ, { for: S.key.pubHex, map: new Map(), at: [] });
+  const tag = `${S.key.pubHex}:${pqOn() ? bytesToHex(S.keys.pq.hash) : ''}`;
+  if (BOXQ.for !== tag) Object.assign(BOXQ, { for: tag, map: new Map(), at: [] });
   const m = await mods(), map = BOXQ.map;
-  for (let i = map.size; i < count; i++) {
-    const k = m.receiveKeys(m.zk, S.keys.zkWallet, i), address = m.receiveBoxAddress(k.npk, m.RECEIVE_FEE_BPS, ROUTER), e = { i, address, ...k };
-    map.set(lc(address), e); BOXQ.at[i] = e;
+  for (let i = BOXQ.at.length; i < count; i++) {
+    const k = m.receiveKeys(m.zk, S.keys.zkWallet, i), e = { i, address: m.receiveBoxAddress(k.npk, m.RECEIVE_FEE_BPS, ROUTER), ...k, classical: true };
+    map.set(lc(e.address), e);
+    if (S.keys.pq) { const q = m.pqReceiveKeys(m.zk, S.keys, i), eq = { i, address: m.receiveBoxAddress(q.npk, m.RECEIVE_FEE_BPS, ROUTER), npk: q.npk, sk: q.sk, nk: q.nk }; map.set(lc(eq.address), eq); BOXQ.at[i] = pqOn() ? eq : e; }
+    else BOXQ.at[i] = e;
   }
   return map;
 }
@@ -2542,7 +2519,7 @@ async function scanHistory(c, onStep) {
   const reach = async () => {
     for (;;) {
       const d = derive();
-      if (d.top < boxes.size - 20) return d;
+      if (d.top < BOXQ.at.length - 20) return d;
       boxes = await boxMap(d.top + BOXES);
       live();
     }
@@ -3279,7 +3256,7 @@ async function largeWithdraw(c, onNotes) {
   const host = $('#lg-wd');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return null;
     const ctl = m.attachWithdraw({
       host, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3296,7 +3273,7 @@ async function largeIntake(c) {
   const host = $('#lg-in');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return null;
     return m.attachIntake({
       host, chain: c, store: kv,
@@ -3319,7 +3296,7 @@ async function largeCards(c, amountInput, hooks) {
   const host = $('#lg-split'), notesHost = $('#lg-notes');
   if (!host || !notesHost) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return;
     m.attach({
       host, notesHost, amountInput, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3340,7 +3317,7 @@ async function largeName(c, W) {
   const host = $('#lg-name');
   if (!host || !S.key || !S.keys) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return;
     m.attachName({
       host, account: () => S.wallet, shownBox: () => W.receiveBox, ownPool: () => S.key.bp,
@@ -3552,7 +3529,7 @@ const loadLane = lazy(() => import('/tacit-chain-lane.js?cb=25b2f372').then((m) 
 const SHOWN_ADDR = { pub: null, addr: null };
 function shownAddress() {
   if (!LANE || !S.key) return unifiedAddress();
-  const pqh = S.keys?.pq?.hash || null, tag = `${S.key.pubHex}:${pqh ? bytesToHex(pqh) : ''}`;
+  const pqh = pqOn() ? S.keys.pq.hash : null, tag = `${S.key.pubHex}:${pqh ? bytesToHex(pqh) : ''}`;
   if (SHOWN_ADDR.pub === tag) return SHOWN_ADDR.addr;
   try {
     // with a post-quantum root, its key's hash too (lane 0x10, as tacit.wei writes it): a payer with the key seals to it
@@ -4338,7 +4315,7 @@ const npkHex = (v) => BigInt(v).toString(16).padStart(64, '0');
 // `withPq`: false for the QR code, where 1,579 more characters would make it too fine to scan (a payer who scans it finds the key on chain, once published).
 function payLink({ bp, n, ns, amount, chain, note, tok = false, withPq = true }) {
   const q = new URLSearchParams({ pay: bp });
-  if (!tok && withPq && S.keys?.pq) q.set('pq', b64url(S.keys.pq.ek));      // the post-quantum key itself (the address names it only by its hash), as tacit.wei's links carry it
+  if (!tok && withPq && pqOn()) q.set('pq', b64url(S.keys.pq.ek));      // the post-quantum key itself (the address names it only by its hash), as tacit.wei's links carry it
   if (n != null) { q.set('n', npkHex(n)); if (ns) q.set('ns', ns); }
   if (amount) q.set('amount', plain(amount));
   q.set('chain', chain.key);
@@ -4918,7 +4895,9 @@ function renderWalletSheet() {
     <div class="kv"><span>Pays the network fee when you send it yourself</span>${S.wallet ? html`<b>${viewAddr(S.wallet, 6)} <button class="link" type="button" id="w-wc-change">Change account</button> <button class="link" type="button" id="w-wc-off">Disconnect</button></b>` : html`<button class="link" type="button" id="w-conn">Connect wallet</button>`}</div>
     ${routeAvailable() ? html`<p class="more">Your address is hidden from the relay: every request to it goes through a forwarder. The nodes you read the chain through still see it.</p>` : ''}
     <div id="w-up"></div>
-    ${S.pqRoot ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Your notes, and payments to your address, are sealed against a future quantum computer, as tacit.wei seals them.</small></span><b class="nw">on</b></div>
+    ${S.pqRoot && !pqOn() ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Your PQ ID’s notes are read here. New notes are sealed as before until you turn sealing on: then only devices with your PQ ID or its 24 words see them.</small></span><b class="nw">reading</b></div>
+      <p class="more"><button class="link" type="button" id="w-pq-write">Seal new notes with it too</button></p>`
+      : S.pqRoot ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Your notes, and payments to your address, are sealed against a future quantum computer, as tacit.wei seals them.</small></span><b class="nw">on</b></div>
       <p class="more"><button class="link" type="button" id="w-pq-show" aria-expanded="false" aria-controls="w-pq-words-shown">Show the 24 words</button><button class="link" type="button" id="w-pq-off">Forget them here</button></p>
       <div class="keyshow" id="w-pq-words-shown" role="region" aria-label="Your 24 words" hidden></div>
       <div class="kv"><span>Your post-quantum key on chain<br><small class="mute">A payer with only your address finds it there. Published from your private balance, for the relay’s fee.</small></span><b id="w-pq-pub" class="nw">…</b></div>`
@@ -4942,6 +4921,12 @@ function renderWalletSheet() {
     renderWalletSheet();
     toast('Post-quantum notes are read now. The first read goes over the pool’s history again.');
   });
+  $('#w-pq-write')?.addEventListener('click', async () => {
+    try { localStorage.setItem((await import('/pq-keys.js')).PQ_WRITE(S.key.pubHex), '1'); } catch (e) { return toast(errText(e), true); }
+    await setKey(S.key, { quiet: true });
+    renderWalletSheet();
+    toast('New notes are sealed with your PQ ID from here on.');
+  });
   $('#w-pq-new')?.addEventListener('click', () => { const r = crypto.getRandomValues(new Uint8Array(32)); Object.assign(PQON, { root: r, step: 'show', ask: null }); renderWalletSheet(); });
   pqOnboardWire(k);
   const pqShow = $('#w-pq-show'), pqShown = $('#w-pq-words-shown');
@@ -4958,15 +4943,22 @@ function renderWalletSheet() {
   if (pubEl && S.keys?.pq) {
     const kh = bytesToHex(S.keys.pq.hash), paint = () => {
       if (!pubEl.isConnected) return;
-      if (PQ_ALL.keys.has(kh)) return mount(pubEl, html`published`);
-      mount(pubEl, html`${PQ_ALL.ok ? 'not yet' : PQ_ALL.at ? 'could not read' : 'reading…'} · <button class="link" type="button" id="w-pq-pubgo">Publish it</button>`);
-      $('#w-pq-pubgo').onclick = () => act($('#w-pq-pubgo'), async (step, c) => { const h = await pqPublish(CHAINS[0], step); await finish(CHAINS[0], h, null, 'Published your post-quantum key.'); pqScan(true).then(paint); });
+      if (PAYEE.keys.has(kh)) return mount(pubEl, html`published`);
+      mount(pubEl, html`${PAYEE.state.ok ? 'not yet' : PAYEE.state.at ? 'could not read' : 'reading…'} · <button class="link" type="button" id="w-pq-pubgo">Publish it</button>`);
+      $('#w-pq-pubgo').onclick = () => act($('#w-pq-pubgo'), async (step, c) => { const h = await pqPublish(CHAINS[0], step); await finish(CHAINS[0], h, null, 'Published your post-quantum key.'); PAYEE.scan(true).then(paint); });
     };
-    paint(); pqScan().then(paint);
+    paint(); PAYEE.scan().then(paint);
   }
   $('#w-pq-off')?.addEventListener('click', async () => {
-    if (!confirm('Forget the 24 words on this device? Notes sealed to them stop showing here until you enter them again. Have them written down first.')) return;
-    dropRoot(k.priv);
+    // A root the passkey keeps (a PQ ID, which the Tacit chain uses too) is not dropped here: sealing with it is turned off, and it is read with as before.
+    const cred = keptRoot(k.priv)?.credentialId;
+    if (cred) {
+      if (!confirm('Stop sealing new notes with your PQ ID? Notes already sealed with it stay readable here.')) return;
+      try { localStorage.removeItem((await import('/pq-keys.js')).PQ_WRITE(S.key.pubHex)); } catch {}
+    } else {
+      if (!confirm('Forget the 24 words on this device? Notes sealed to them stop showing here until you enter them again. Have them written down first.')) return;
+      dropRoot(k.priv);
+    }
     await setKey(S.key, { quiet: true });
     renderWalletSheet();
   });
@@ -5310,8 +5302,8 @@ function tokSigner(t) {
   s.batch = (calls, sent) => sendBatch(t.chain, calls, sent);
   return s;
 }
-const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=c4135f43'));
-const PAY_WITH = lazy(() => import('/pay-with.js?cb=e184887c'));
+const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=5238ddec'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=972e50fe'));
 const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
 // Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
 async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {
@@ -5773,7 +5765,10 @@ function applyHash() {
   const tok = tokOf(q.get('asset') || words.find((w) => tokOf(w)) || '', c), asked = (q.get('asset') || '').trim();
   // an asset with no pool here on that chain is not read as ETH, whose units differ
   if (asked && !tok && lc(asked) !== 'eth') return toast(`This link asks for ${noteOf(asked)}${c ? ` on ${c.full}` : ''}, which this page does not take, so nothing was filled in.`, true);
-  const bp = (q.get('pay') || '').trim(), n = (q.get('n') || '').trim().toLowerCase(), amount = parseUnits((q.get('amount') || '').trim().replace(/(\.\d*?)0+$/, '$1'), tok?.dec ?? 18) || null;
+  const bp = (q.get('pay') || '').trim(), amtText = (q.get('amount') || '').trim();
+  // the values of a request link are short: one that is not is not a request (a name of thousands of labels would be hashed and asked of the chain a label at a time, and the link stays in the address bar)
+  if (bp.length > 400 || amtText.length > 64) return toast('This link is too long to be a payment request, so nothing was filled in.', true);
+  const n = (q.get('n') || '').trim().toLowerCase(), amount = parseUnits(amtText.replace(/(\.\d*?)0+$/, '$1'), tok?.dec ?? 18) || null;
   const pfText = (q.get('proof') || '').trim(), pf = /^([a-z0-9]+):(0x[0-9a-f]{64}):([01]):([0-9a-f]{1,64})$/i.exec(pfText);
   if (pf && chainOf(pf[1]) && PROOF.v?.src !== pfText) { PROOF.v = { chain: chainOf(pf[1]), tx: pf[2], k: Number(pf[3]), e: BigInt('0x' + pf[4]), src: pfText }; PROOF.res = null; }
   const gs = lc((q.get('gift') || '').trim());

@@ -1100,8 +1100,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       byAsset[id].notes.push(n);
     }
     const ctac = assetByTicker.cTAC;
-    // (a scan that left out the bridge-mint walk may not hold all of the key's cTAC: the holder tier is set only from a whole one)
-    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false) {
+    // (a scan that left out the bridge-mint walk, or read only the newest leaves, may not hold all of the key's cTAC: the holder tier is set only from a whole one)
+    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false && !(st.diag && st.diag.quick)) {
       const held = byAsset[String(ctac.assetId).toLowerCase()];
       _privateTacWei = held ? held.value * BigInt(ctac.unitScale || '1') : 0n;
       if (ctac.underlying) {
@@ -1549,15 +1549,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (send) {
       try { txHash = await rpc('eth_sendRawTransaction', [signed.raw]); }
       catch (e) {
-        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.hash;
+        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.txHash;
         else { if (e?.kind === 'transport') e.maybeSent = true; throw e; }
       }
     }
     return { txHash, nonce: n, signedRaw: signed.raw };
   }
   async function _waitReceipt(txHash, tries = 60) {
-    for (let i = 0; i < tries; i++) {
-      const r = await rpc('eth_getTransactionReceipt', [txHash]);
+    // a read that fails (nodes busy for a moment) says nothing of a sent transaction: it is read again, within a minute of the time the polls take
+    const end = Date.now() + tries * 3000 + 60000;
+    for (let i = 0; i < tries && Date.now() < end; i++) {
+      let r = null;
+      try { r = await rpc('eth_getTransactionReceipt', [txHash]); } catch { }
       if (r && r.blockNumber) {
         if (r.status === '0x0') {
           const err = new Error(`transaction ${txHash} reverted on chain, so it changed nothing`);
@@ -3501,7 +3504,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     for (const [min, bps] of HOLDER_FEE_TIERS) if (whole >= min) return bps;
     return RELAY_FEE_BPS;
   }
-  const CTAC_FEE_FLOOR_UNDERLYING = 2000000000000000000n;
+  const CTAC_FEE_FLOOR_UNDERLYING = 750000000000000000n;
   const RELAY_FEE_ASSETS = {
     cETH:  { usd: 'eth',    minUnderlying: 100000000000000n },
     cUSDC: { usd: 'stable', minUnderlying: 300000n },

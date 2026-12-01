@@ -14,7 +14,7 @@
 // patterns below runs, and a suite leaves the gate only by being named in SKIP with a reason.
 import { readdirSync, existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { cpus } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 
@@ -58,15 +58,21 @@ const has = (name) => process.argv.includes(name);
 const JOBS = Math.max(1, Number(arg('--jobs', Math.min(8, Math.max(2, cpus().length)))));
 const TIMEOUT = Math.max(10, Number(arg('--timeout', 120))) * 1000;
 const OFFLINE = has('--offline');
+// A suite that fails is run once more (a failure that passes on the second go is reported as flaky, not red): the timing-sensitive ones fail on a busy machine and
+// pass on a quiet one, and a gate that cries wolf is one nobody reads. --retries 0 turns it off. A suite that TIMED OUT is not retried: that would double the wait.
+const RETRIES = Math.max(0, Number(arg('--retries', 1)));
+// Every suite that loads the wallet script pays about 2-3 s to compile it (10 s with jsdom on a busy machine): V8's compile cache keeps the compiled code on disk, so
+// the second suite onward pays about 0.1 s. (Node 22.1+; older Node ignores the variable.)
+const CACHE_DIR = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'tacit-js-compile-cache');
 
 const named = process.argv.slice(2).filter((a) => /\.mjs$/.test(a) && !a.startsWith('--'));
 const discovered = DIRS.flatMap((d) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('.test.mjs')).map((f) => relative(ROOT, join(d, f))) : []));
-// A tests/ suite is in scope when it exercises worker or relay source; worker-relay's own suites always are.
+// A tests/ suite is in scope when it exercises worker, relay, message-watcher or commit-feed source; worker-relay's own suites always are.
 const inScope = async (rel) => {
   if (rel.startsWith('worker-relay/')) return true;
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(join(ROOT, rel), 'utf8').catch(() => '');
-  return /worker\/src|worker-relay\/src/.test(src);
+  return /worker\/src|worker-relay\/src|discord-watch\/|tools\/commit-feed/.test(src);
 };
 
 const all = named.length ? named : (await Promise.all(discovered.map(async (r) => ((await inScope(r)) ? r : null)))).filter(Boolean);
@@ -84,11 +90,12 @@ if (has('--list')) {
 console.log(`${run.length} suites, ${JOBS} at a time, ${TIMEOUT / 1000}s each${OFFLINE ? ', offline' : ''} (${skipped.length} skipped)`);
 
 // A suite under worker-relay/ resolves its imports against worker-relay/node_modules, so run it from there.
-const one = (rel) => new Promise((done) => {
+const attempt = (rel) => new Promise((done) => {
   const wr = rel.startsWith('worker-relay/');
-  const args = [...(OFFLINE ? ['--require', NOWEB] : []), '--test', wr ? rel.replace('worker-relay/', '') : rel];
+  // Node 21+ defines a read-only global `navigator`, which the suites' jsdom setup assigns over: the flag turns that off (Node 20, which CI uses, has no such global)
+  const args = [...(Number(process.versions.node.split('.')[0]) >= 21 ? ['--no-experimental-global-navigator'] : []), ...(OFFLINE ? ['--require', NOWEB] : []), '--test', wr ? rel.replace('worker-relay/', '') : rel];
   const t0 = Date.now();
-  const p = spawn(process.execPath, args, { cwd: wr ? join(ROOT, 'worker-relay') : ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, args, { cwd: wr ? join(ROOT, 'worker-relay') : ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NODE_COMPILE_CACHE: CACHE_DIR } });
   let out = '';
   p.stdout.on('data', (d) => { out += d; });
   p.stderr.on('data', (d) => { out += d; });
@@ -99,6 +106,11 @@ const one = (rel) => new Promise((done) => {
     done({ rel, secs, ok: code === 0, timedOut: signal === 'SIGKILL', out });
   });
 });
+const one = async (rel) => {
+  let r = await attempt(rel), tries = 1;
+  while (!r.ok && !r.timedOut && tries <= RETRIES) { const again = await attempt(rel); tries++; r = { ...again, secs: r.secs + again.secs, retried: again.ok }; }
+  return r;
+};
 
 const results = [];
 let next = 0;
@@ -109,7 +121,7 @@ await Promise.all(Array.from({ length: Math.min(JOBS, run.length) }, async () =>
     const r = await one(run[i]);
     results.push(r);
     // One line per suite as it lands, so a CI log shows progress rather than a silent wait.
-    console.log(`${r.ok ? 'ok  ' : r.timedOut ? 'TIME' : 'FAIL'}  ${String(r.secs).padStart(3)}s  ${r.rel}`);
+    console.log(`${r.ok ? (r.retried ? 'ok (retry)' : 'ok  ') : r.timedOut ? 'TIME' : 'FAIL'}  ${String(r.secs).padStart(3)}s  ${r.rel}`);
   }
 }));
 

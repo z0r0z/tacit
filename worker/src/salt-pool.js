@@ -31,7 +31,7 @@
 //
 // Storage (KV): sl:seen:<salt> (kept until the salt's day can no longer be sent, the end of the day after it, and seenSlackSecs more), sl:m:<day>:<miner> ({ shares, weight, best }), sl:miners:<day> ([miner]), sl:bank (best first),
 // sl:bank:looked and sl:bank:market:looked (when the free ones were last asked about),
-// sl:rate:<client> (when it last sent), sl:live ({ miner: { at, house } }), sl:hour:<n> (shares in UTC hour n).
+// sl:rate:<client> (when it last sent), sl:live ({ miner: { at, house } }, the newest maxLive), sl:hour:<n> (shares in UTC hour n), sl:cap:<day> (shares counted that day, against maxSharesPerDay).
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
 
@@ -60,6 +60,12 @@ export const SALT_POOL = Object.freeze({
   seenSlackSecs: 600,      // a seen salt is kept this long past the last moment its day is taken
   daySecs: 40 * 86400,
   liveMs: 15 * 60_000,      // an address that sent shares this recently is grinding now
+  // What a day may cost to keep. A miner's address is its own choice and a share is a few seconds of a graphics card, so without a bound a fleet writes a row for each share
+  // (the 23 million `sl:seen` rows that filled the database on 2026-11-27) and a miner list that every read of the pool opens one record of each miner for.
+  maxSharesPerDay: 200_000, // SALT_MAX_SHARES_DAY: shares all miners together may have counted in a UTC day (Tacit's own machines are not counted against it)
+  maxMiners: 2_000,         // SALT_MAX_MINERS: addresses that may earn from one day's salts (one already in the day keeps earning; a new one waits for tomorrow)
+  maxLive: 500,             // the grinding-now list keeps this many addresses, the newest
+  readCacheMs: 20_000,      // the day's miners are read once in this long, however often the page asks
 });
 const DAY_MS = 86_400_000, HOUR_MS = 3_600_000;
 const PROXY_INIT_HASH = keccak_256(Uint8Array.from([0x67, 0x36, 0x3d, 0x3d, 0x37, 0x36, 0x3d, 0x34, 0xf0, 0x3d, 0x52, 0x60, 0x08, 0x60, 0x18, 0xf3]));
@@ -93,6 +99,8 @@ export function saltPoolConfig(env = {}) {
     pointsPerDay: n(env.POINTS_SALT_DAILY, SALT_POOL.pointsPerDay, 0, 1_000_000),
     floorPoints: n(env.POINTS_SALT_FLOOR, SALT_POOL.floorPoints, 0, 1_000_000),
     bankBits: n(env.SALT_BANK_BITS, SALT_POOL.bankBits, 24, 96),
+    maxSharesPerDay: n(env.SALT_MAX_SHARES_DAY, SALT_POOL.maxSharesPerDay, 1000, 100_000_000),
+    maxMiners: n(env.SALT_MAX_MINERS, SALT_POOL.maxMiners, 10, 1_000_000),
     spentRpcs: ((us) => (us.length ? Object.freeze(us) : SALT_POOL.spentRpcs))(
       String(env.SALT_SPENT_RPCS || '').split(',').map((u) => u.trim()).filter((u) => /^https:\/\//.test(u)).slice(0, 4)),
     goodBits: n(env.SALT_GOOD_BITS, SALT_POOL.goodBits, 24, 96),
@@ -214,6 +222,13 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
       const wasNew = rec.shares === 0;
       // Tacit's own machines (cfg.house, the deployer by default) bank what they find and earn nothing: they never share the day's points.
       const house = (cfg.house || [SALT_POOL.deployer]).includes(miner);
+      // A new address when the day's list is full waits for tomorrow, and the day takes only so many shares from everyone: what a day writes is bounded (Tacit's own are not).
+      let list = null;
+      if (wasNew && !house) {
+        list = await read(`sl:miners:${day}`, []);
+        if (!list.includes(miner) && list.length >= (cfg.maxMiners ?? SALT_POOL.maxMiners)) return reply(429, { ok: false, error: 'today\'s salts have all the miners they can take; try again tomorrow', retryMs: DAY_MS - (t % DAY_MS) });
+      }
+      const used = house ? 0 : Number(await kv.get(`sl:cap:${day}`)) || 0, room = house ? Infinity : (cfg.maxSharesPerDay ?? SALT_POOL.maxSharesPerDay) - used;
       const rejected = [], good = [], banked = { createx: [], market: [] };
       let accepted = 0, weight = 0;
       for (const raw of [...new Set(salts.map((s) => String(s).toLowerCase()))]) {
@@ -229,6 +244,7 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
         const { address, bits } = scheme === 'market' ? marketAddress(salt, nonce, cfg) : saltAddress(salt, cfg);
         if (bits < cfg.minBits) { rejected.push({ salt: raw, why: `${bits} zero bits, under ${cfg.minBits}` }); continue; }
         if (await kv.get(`sl:seen:${salt}`) != null) { rejected.push({ salt: raw, why: 'already counted' }); continue; }
+        if (accepted >= room) { rejected.push({ salt: raw, why: 'today\'s salts are full; try again tomorrow' }); continue; }
         // Only today's and yesterday's salts are taken, so a salt of day D cannot come back after the end of day D + 1.
         const lastMs = ((saltDay === days[0] ? day : day - 1) + 2) * DAY_MS;
         await write(`sl:seen:${salt}`, { miner, at: t }, Math.max(60, Math.ceil((lastMs - t) / 1000) + cfg.seenSlackSecs));
@@ -242,7 +258,9 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
         if (!house) {
           rec.shares += accepted; rec.weight += weight;
           await write(`sl:m:${day}:${miner}`, rec, cfg.daySecs);
-          if (wasNew) { const list = await read(`sl:miners:${day}`, []); if (!list.includes(miner)) { list.push(miner); await write(`sl:miners:${day}`, list, cfg.daySecs); } }
+          if (wasNew) { list = list || await read(`sl:miners:${day}`, []); if (!list.includes(miner)) { list.push(miner); await write(`sl:miners:${day}`, list, cfg.daySecs); } }
+          await write(`sl:cap:${day}`, used + accepted, 3 * 86400);
+          dayCache = null;
         }
         // The bank is the best bankKeep salts found so far: it is written only when one of these enters it, so once it is full it
         // changes only on a better find.
@@ -254,9 +272,10 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
         }
         // The newest good finds, newest first, for the page's activity feed: written only when a send brings one.
         if (good.length) await write('sl:recent', [...good.sort((a, b) => b.bits - a.bits), ...await read('sl:recent', [])].slice(0, cfg.recentKeep));
-        const live = Object.fromEntries(Object.entries(await read('sl:live', {})).filter(([, v]) => t - v.at < cfg.liveMs));
         const sw = softwareLabel(software) || softwareLabel(ua);
-        live[miner] = { at: t, ...(sw ? { sw } : {}), ...(house ? { house: true } : {}) };
+        const seenLive = { ...Object.fromEntries(Object.entries(await read('sl:live', {})).filter(([, v]) => t - v.at < cfg.liveMs)), [miner]: { at: t, ...(sw ? { sw } : {}), ...(house ? { house: true } : {}) } };
+        // the list is as long as the addresses that sent in the last liveMs, which an attacker chooses: the newest maxLive are kept (the house always)
+        const live = Object.fromEntries(Object.entries(seenLive).sort((a, b) => (b[1].house ? 1 : 0) - (a[1].house ? 1 : 0) || b[1].at - a[1].at).slice(0, cfg.maxLive ?? SALT_POOL.maxLive));
         await write('sl:live', live);
         const h = Math.floor(t / HOUR_MS);
         await write(`sl:hour:${h}`, (Number(await kv.get(`sl:hour:${h}`)) || 0) + accepted, 3 * 3600);
@@ -265,10 +284,16 @@ export function makeSaltPool({ kv, cfg = SALT_POOL, now = () => Date.now(), lock
     });
   }
 
+  // The day's miners and what each has: a record per miner, so a read costs one read of each. Today's are kept for readCacheMs (any send drops them), so the page asking
+  // over and over costs one such read in that time; a day that is over does not change and is read as it is.
+  let dayCache = null;
   async function dayMiners(day) {
+    const today = day === dayOf(now()), cached = dayCache;
+    if (today && cached && cached.day === day && now() - cached.at < (cfg.readCacheMs ?? SALT_POOL.readCacheMs)) return cached.recs;
     const list = await read(`sl:miners:${day}`, []);
-    const recs = await Promise.all(list.map(async (m) => ({ miner: m, ...(await read(`sl:m:${day}:${m}`, { shares: 0, weight: 0, best: null })) })));
-    return recs.filter((r) => r.weight > 0);
+    const recs = (await Promise.all(list.map(async (m) => ({ miner: m, ...(await read(`sl:m:${day}:${m}`, { shares: 0, weight: 0, best: null })) })))).filter((r) => r.weight > 0);
+    if (today) dayCache = { day, at: now(), recs };
+    return recs;
   }
   // The day's points by weight, for the points service: { day, over, pointsPerDay, miners: [{ miner, proofs (its shares), points }] }.
   async function credits(day, { pot: campaignPot = null } = {}) {

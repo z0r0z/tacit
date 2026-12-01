@@ -12,9 +12,10 @@ import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { precisionPool, tacitPool, poolBook, perLevel, roundDown, CHART_STEPS } from '/trade/pools.js?cb=8f983ea2';
 import { readBook, planBuy as planBoardBuy, planSell as planBoardSell, refine as refineBoards, buildFill as buildBoardFill, BOARD_NAMES } from '/zboards.js?cb=e8d21aec';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=c1a728a3';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
 import { takeEarly, hedgedRpc, nodeHealth, shareReads } from '/trade/rpc.js';
 import { mountFarm } from '/trade/farm.js?cb=6111c81f';
+import { mountLimit } from '/trade/limit.js?cb=a4f079fd';
 import { grp, sig, group, satsFmt, day as dayFmt, warm as warmFormatters } from '/trade/fmt.js?cb=172824e5';
 import { makePointsNote } from '/points-note.js?cb=40738db7';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
@@ -59,7 +60,7 @@ const PRIV_TIERS = [30, 5, 100, 1];
 
 const D = { gasPrice: null, chainFailed: false, tapeFailed: false, btcFailed: false, bookFailed: false, ethUsd: null, btcUsd: null, perEth: null, root: null, range: null, precFee: null, priv: null, precision: null, ethSupply: null, btc: null, book: null, bidsRead: false, zb: null, zbFailed: false, tape: { fine: [], coarse: [] }, readAt: 0 };
 const ME = { pub: null, how: '', pageKey: null };
-const S = { side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
+const S = { type: 'market', side: 'buy', amt: '', book: null, pin: null, via: null, lane: 'eth', unit: 'usd', range: null, log: false, slip: 50, bal: null, busy: false, tf: { eth: null, btc: null }, kind: 'line', quote: null, seq: 0, zq: null, pending: null, farAsks: false };
 const TF = { eth: [['5m', 300], ['15m', 900], ['1h', 3600], ['4h', 14400], ['1d', 86400]], btc: [['1h', 3600], ['4h', 14400], ['1d', 86400], ['1w', 604800]] };
 const CHART_KEY = 'tacit-trade-chart-v1';
 try {
@@ -829,7 +830,7 @@ function notify(msg, kind = '', ms = 5000) {
 const pageWallet = () => (W.account && W.prov && !W.prov.isWalletConnect ? { uuid: W.uuid, address: W.account } : null);
 let bitcoinP = null;
 function getBitcoin() {
-  return (bitcoinP ||= import('/trade/btc.js?cb=3b4ead68').then((m) => (bitcoin = m.makeBitcoin({
+  return (bitcoinP ||= import('/trade/btc.js?cb=4adc23e1').then((m) => (bitcoin = m.makeBitcoin({
     notify, wallet: pageWallet, onChange: () => syncMe(),
     onTraded: (t) => { noteBitcoinTrade(t); loadBitcoin().then(paintAll).catch(() => {}); },
   }))).catch((e) => { bitcoinP = null; throw e; }));
@@ -903,7 +904,7 @@ function myOrders() {
     for (const a of b.asks) if (a.mine) out.push({ lane: 'btc', side: 'sell', tac: Number(a.amount) / 1e8, px: btcPxFmt(btcPx(a.unit)), alt: D.btcUsd ? `${satsFmt(a.unit)} sats` : '', expiry: a.expiry, note: 'taken whole' });
     for (const x of b.bids) if (x.mine) out.push({ lane: 'btc', side: 'buy', tac: Number(x.amount) / 1e8, px: btcPxFmt(btcPx(x.unit)), alt: D.btcUsd ? `${satsFmt(x.unit)} sats` : '', expiry: x.expiry, note: x.auto ? 'settles on its own' : 'settles while you are online' });
   }
-  for (const o of [...(D.zb?.asks || []), ...(D.zb?.bids || [])]) if (isMine(o)) out.push({ lane: 'eth', side: o.side === 'ask' ? 'sell' : 'buy', tac: Number(o.base) / 1e18, px: ethPxFmt(ethPx(o.price)), alt: D.ethUsd ? `${sig(o.price)} ETH` : '', expiry: o.expiry || 0, note: `${BOARD_NAMES[o.board]} #${o.id}` });
+  for (const o of [...(D.zb?.asks || []), ...(D.zb?.bids || [])]) if (isMine(o) && o.board !== 'v2') out.push({ lane: 'eth', side: o.side === 'ask' ? 'sell' : 'buy', tac: Number(o.base) / 1e18, px: ethPxFmt(ethPx(o.price)), alt: D.ethUsd ? `${sig(o.price)} ETH` : '', expiry: o.expiry || 0, note: `${BOARD_NAMES[o.board]} #${o.id}` });
   return out;
 }
 const showMine = () => !!(W.account || ME.pub);
@@ -928,7 +929,7 @@ function mineHtml(orders) {
     return `<tr><td>${lane(e.lane)}${esc(ago(e.t))}</td><td>${esc(what)} <b>${esc(tacFmt(e.tac))}</b> TAC${esc(pay)}</td><td class="go">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="Open the transaction">↗</a>` : ''}</td></tr>`;
   }).join('')}</tbody></table>` : '';
   const eth = W.account && S.bal && S.bal.eth != null ? `<div class="mine-eth">${esc(fmtUnits(S.bal.eth, 18, 4))} ETH · ${esc(fmtUnits(S.bal.tac ?? 0n, 18, 2))} TAC on Ethereum</div>` : '';
-  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${esc(who)}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${recent}`;
+  return `<div class="mine-head"><div class="mine-who"><b>Your Tacit wallet</b> ${who ? `<span>${esc(who)}</span>` : ''}</div><div class="mine-bal">${bal}</div><div class="mine-acts">${acts}</div>${eth}</div>${ord}${LIM.mineHtml()}${recent}`;
 }
 async function mineAct(act, btn) {
   const b = btn ? { el: btn, text: btn.textContent } : null;
@@ -1331,7 +1332,7 @@ function renderBorrow() {
   if (BW.q && BW.key === key) setHtml(el, borrowHtml(BW.q, tac));
   if ((BW.key === key && now() - BW.at < 60) || BW.busy) return;
   BW.busy = true;
-  (BW.mod ||= import('/vault/quote.js?cb=62144198').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
+  (BW.mod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { BW.mod = null; throw e; })).then((m) => m.quoteBorrow({ tac, account: who, rpc }))
     .then((q) => { BW.q = q; }, (e) => { console.warn('borrow quote:', e?.message || e); BW.q = null; })
     .then(() => { BW.key = key; BW.at = now(); })
     .finally(() => { BW.busy = false; if (W.account && `${lc(W.account)}:${S.bal?.tac}` === key) setHtml(el, borrowHtml(BW.q, tac)); else renderBorrow(); });
@@ -1339,6 +1340,7 @@ function renderBorrow() {
 function renderGo() {
   const go = $('#go'), q = S.quote, buy = S.side === 'buy', wei = getAmount();
   go.disabled = false; go.title = '';
+  if (S.type === 'limit') { const g = LIM.goState(); go.textContent = g.text; go.disabled = g.disabled || S.busy; return; }
   if (!W.account) { go.textContent = 'Connect wallet'; return; }
   if (S.busy) { go.textContent = 'Working…'; go.disabled = true; return; }
   if (!wei) { go.textContent = 'Enter an amount'; go.disabled = true; return; }
@@ -1392,6 +1394,44 @@ function wireWalletSheet(root, close) {
   root.querySelector('[data-btc-lock]')?.addEventListener('click', () => { bitcoin?.lock(); close(); });
   root.querySelector('[data-btc-open]')?.addEventListener('click', (e) => { close(); S.book = 'mine'; mineAct('open', null); renderBook(); e.stopPropagation(); });
 }
+
+// Limit orders: the ticket's Market | Limit switch, and the Limit tab's price field and Go button (trade/limit.js). The tab shows with Ethereum's ticket only; Bitcoin has its own list-a-sale flow.
+const LIM = mountLimit($('#limit'), {
+  side: () => S.side, amountWei: () => getAmount(), account: () => W.account, bal: () => S.bal, spendable: () => spendable(),
+  marketEthPerTac: () => (D.perEth ? 1 / D.perEth : null), ethUsd: () => D.ethUsd, gasPrice: () => D.gasPrice,
+  ethCall, wallet, say, txLink, esc, fmtUnits, parseUnits, usd, connect: () => connectWallet(), readBalances: () => readBalances().then(renderBalance),
+  busy: () => S.busy, setBusy: (b) => { S.busy = b; lockTicket(); },
+  clearAmount: () => { S.amt = ''; $('#amt').value = ''; fitAmt(); keepInHash(); renderBalance(); },
+  changed: () => limitChanged(), go: () => $('#go').click(),
+});
+function limitChanged() {
+  if (S.type === 'limit') { LIM.paint(); renderGo(); }
+  if (S.book === 'mine' && !S.busy) renderBook();
+}
+function setType(t) {
+  if (t === S.type || S.busy) return;
+  S.type = t;
+  try { localStorage.setItem('tacit-trade-type', t); } catch { }
+  const lim = t === 'limit';
+  document.querySelectorAll('#tk-type [data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === t)));
+  $('.p-ticket').classList.toggle('on-lim', lim);
+  $('#limit').hidden = !lim;
+  say('');
+  if (lim) { LIM.refresh(); LIM.paint(); } else requote();
+  renderGo();
+}
+$('#tk-type').addEventListener('click', (e) => { const b = e.target.closest('[data-type]'); if (b) setType(b.dataset.type); });
+$('#side-seg').addEventListener('click', () => { if (S.type === 'limit') { LIM.resetPrice(); limitChanged(); } });
+$('#chips').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
+$('#in-bal').addEventListener('click', () => { if (S.type === 'limit') limitChanged(); });
+$('#status').addEventListener('click', (e) => { if (e.target.closest('[data-lim-yours]')) { S.book = 'mine'; renderBook(); $('#depthchart')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+$('#ladders').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-lim-cancel]'); if (x) { LIM.cancel(x.dataset.limCancel); return; }
+  if (e.target.closest('[data-lim-retry]')) LIM.refresh();
+});
+setInterval(() => { if (!document.hidden && W.account) LIM.refresh(); }, 30000);
+{ let last = null; setInterval(() => { if (W.account !== last) { last = W.account; LIM.refresh(); if (S.type === 'limit') limitChanged(); } }, 1500); }
+try { if (localStorage.getItem('tacit-trade-type') === 'limit') setType('limit'); } catch { }
 
 const farm = mountFarm($('#farm'), {
   ethCall, batch, rpc, api, wallet, W, connect: () => connectWallet(), fmtUnits, parseUnits, esc, usd, ethUsd: () => D.ethUsd, txLink, gasPrice: () => D.gasPrice,
@@ -1578,6 +1618,7 @@ async function execute(P) {
 }
 $('#go').addEventListener('click', () => {
   if (!W.account) { connectWallet(); return; }
+  if (S.type === 'limit') { LIM.place(); return; }
   const wei = getAmount();
   if (!wei) return;
   if (!S.quote || S.quote.wei !== wei || S.quote.dir !== dirOf()) { clearTimeout(amtTimer); requote(); return; }
@@ -1610,7 +1651,7 @@ $('#in-bal').addEventListener('click', () => {
 S.slip = (() => { try { const v = Number(localStorage.getItem('tacit-trade-slip')); return [50, 100, 300].includes(v) ? v : 50; } catch { return 50; } })();
 
 let amtTimer = 0;
-$('#amt').addEventListener('input', (e) => { S.amt = e.target.value; fitAmt(); clearTimeout(amtTimer); amtTimer = setTimeout(requote, 180); $('.p-ticket').classList.add('stale'); });
+$('#amt').addEventListener('input', (e) => { S.amt = e.target.value; fitAmt(); if (S.type === 'limit') { limitChanged(); return; } clearTimeout(amtTimer); amtTimer = setTimeout(requote, 180); $('.p-ticket').classList.add('stale'); });
 $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled && !$('#go').hidden) $('#go').click(); });
 $('#flip').addEventListener('click', () => {
   if (S.busy) return;
@@ -1675,7 +1716,7 @@ Promise.allSettled(loads).then((rs) => {
   S.ready = true; retrySoon();
   openBitcoinHash(params.get('btc'));
   if (W.account) ensureTrades();
-  if (params.get('amount')) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); } else keepInHash();
   paintAll();
 });
 // #btc=buy, #btc=sell or #btc=list (a link from another page) opens the Bitcoin market on that side
@@ -1690,7 +1731,7 @@ addEventListener('hashchange', () => {
   if (!params.has('side') && !params.has('amount')) return;
   const side = params.has('side') ? (params.get('side') === 'sell' ? 'sell' : 'buy') : S.side;
   if (side !== S.side) $(`#side-seg [data-side="${side}"]`).click();
-  const amount = params.get('amount');
+  const amount = (params.get('amount') || '').length <= 64 ? params.get('amount') : null;      // a link's amount is a short decimal
   if (amount != null && amount !== S.amt) { S.amt = amount; $('#amt').value = amount; S.pin = null; renderPin(); requote(); }
 });
 let polls = 0, polledAt = now();

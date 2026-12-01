@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit prove</title>
 <meta name="description" content="Every block is private transactions, proved on someone's computer. Prove one and earn TAC.">
@@ -21,15 +21,16 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /prove/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/prove/app.js?cb=cebd78e4">
-<link rel="modulepreload" href="/relay-route.js?cb=99898ecb">
-<link rel="modulepreload" href="/private-route.js?cb=d9ec9e79">
+<link rel="modulepreload" href="/prove/app.js?cb=72485657">
+<link rel="modulepreload" href="/relay-route.js?cb=6a45a703">
+<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <link rel="modulepreload" href="/community-prove.js?cb=e2a65259">
 <link rel="modulepreload" href="/prove/view.js?cb=f0f73815">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/prove/tabmine.js?cb=ab8f8e8f">
+<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
+<link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
 <link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
 <link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
 <link rel="modulepreload" href="/prove/chain.js?cb=a14bed01">
@@ -219,6 +220,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @keyframes glow { 50% { opacity: .35; transform: scale(.8); } }
 .chain { min-height: 154px; list-style: none; margin: 18px 0 0; padding: 12px 12px 10px 0; display: flex; gap: 14px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
+.chain.end { -webkit-mask-image: none; mask-image: none; }   /* nothing more to scroll to: the last block is not faded */
 .blk { position: relative; flex: none; width: 112px; }
 /* until the blocks are read: the places of a few, drawn faintly */
 .sk-blk { flex: none; width: 112px; }
@@ -542,15 +544,28 @@ dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px)
 .feed li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--hair); font-size: 12.5px; }
 #feed, #board { display: grid; column-gap: 14px; }
 #feed { grid-template-columns: minmax(0, 1fr) auto auto; }
-#board { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+#board { grid-template-columns: auto minmax(0, 1fr) auto; }
+#board .who { white-space: nowrap; }
+#board .work { grid-column: 2; grid-row: 2; font-size: 11px; line-height: 1.3; }
+#board > li > .rk { grid-row: 1; } #board > li > .who { grid-row: 1; } #board > li > b { grid-column: 3; grid-row: 1; }
+#board .spd { grid-column: 3; grid-row: 2; font-size: 11px; white-space: nowrap; }
 #feed > li, #board > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 #feed > li { align-items: start; line-height: 20px; }
 #feed .by .who { min-height: 20px; }
 #feed > li.empty, #board > li.empty { display: block; }
 #feed > li > :nth-child(n+2), #board > li > :nth-child(n+3) { text-align: right; }
+#board > li > .work { text-align: left; }
 #board .rk { color: var(--mute); }
 #board .gap { grid-column: 1 / -1; display: block; height: 0; padding: 0; border-bottom: 1px dashed var(--hair-2); }
-@media (max-width: 480px) { #board { grid-template-columns: auto minmax(0, 1fr) auto auto; } #board .spd { display: none; } #board .work { max-width: 112px; white-space: normal; line-height: 1.25; } }
+/* the board follows the card's own width, which is not the screen's: the work line under the name, then beside it, then the speed too */
+.feed { container: feedc / inline-size; }
+@container feedc (min-width: 440px) {
+  #board { grid-template-columns: auto max-content minmax(0, 1fr) auto; }
+  #board .work { grid-column: 3; grid-row: 1; text-align: right; font-size: inherit; }
+  #board .spd { grid-column: 4; grid-row: 2; }
+  #board > li > .rk { grid-column: 1; } #board > li > .who { grid-column: 2; } #board > li > b { grid-column: 4; grid-row: 1; }
+}
+@container feedc (min-width: 560px) { #board { grid-template-columns: auto max-content minmax(0, 1fr) auto auto; } #board .spd { grid-column: 5; grid-row: 1; font-size: inherit; } #board > li > b { grid-column: 4; } }
 .feed li:last-child { border-bottom: 0; }
 .feed li.new { animation: fresh 1.6s ease-out; }
 .feed li.me { box-shadow: inset 2px 0 0 var(--orange); padding-left: 10px; }
@@ -847,7 +862,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -982,7 +997,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="kv" id="saltpot-row" hidden><span>Salts, a day</span><b id="saltpot">—</b></div>
             <div class="kv" id="pot-row" hidden><span>Prover pot</span><b id="pot">—</b></div>
             <div class="kv" id="salt-row" hidden><span>Salts today</span><b id="salt">—</b></div>
-            <div class="kv" id="payout-row" hidden><span>Today's payout</span><b id="payout">—</b></div>
+            <div class="kv" id="payout-row" hidden><span>Payout</span><b id="payout">—</b></div>
             <div class="kv" id="run-row" hidden><span>Since the node started</span><b id="run">0</b></div>
           </details>
         </div>
@@ -1020,7 +1035,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="eyebrow">Today's contributors</p>
         <ol id="board"><li class="empty">Nobody yet. Be first.</li></ol>
         <p class="hint" id="board-rate" hidden></p>
-        <p class="hint">Pool proofs and GPU jobs are different work. Points—not the number of jobs—determine TAC.</p>
+        <p class="hint">Pool proofs and GPU jobs are different work. Points, not the number of jobs, determine TAC.</p>
         <p class="hint" id="board-rule" hidden></p>
       </section>
       <section class="panel side" aria-labelledby="h-gpu" data-card="gpu">
@@ -1189,6 +1204,6 @@ node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pa
 
 <div id="toast-container" class="toasts" popover="manual"></div>
 
-<script type="module" src="/prove/app.js?cb=cebd78e4"></script>
+<script type="module" src="/prove/app.js?cb=72485657"></script>
 </body>
 </html>

@@ -511,7 +511,7 @@ export function makeCrossoutUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('crossout-ux: no fetch implementation');
     const url = `${workerBase}${path}${path.includes('?') ? '&' : '?'}network=${network}`;
-    const res = await f(url, method === 'GET' ? undefined : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return res.json();
   }
   function fetchChainJson(path) { return callWorker('GET', `/chain${path}`); }
@@ -519,7 +519,7 @@ export function makeCrossoutUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) return { state: 'unknown' };
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`);
+      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return { state: 'absent' };
       if (!res.ok) return { state: 'unknown' };
       const j = await res.json().catch(() => null);

@@ -1,7 +1,8 @@
 // The front page's sheets. index.html imports this when one first opens, or once the page is idle, and calls install() with
 // what this code reads from its module: let and var bindings are read as ctx.X, so their changes there are seen here.
 export default function install(ctx) {
-const { $, $$, OWNNODE, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint } = ctx;
+const { $, $$, OWNNODE, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo } = ctx;
+const tsLink = (it) => (it.tscan && it.hash ? html` · <a href="https://tacitscan.io/tx/${it.hash}" target="_blank" rel="noopener">tacitscan ↗</a>` : '');
 const flatAddr = (a, n = 4) => new Raw(addrFlat(a, n));
 const chainTab = (id, name) => html`${chainMark(id)}<span class="cn">${name}</span>`;
 const sayRetry = (el, e, name) => say(el, html`<span class="err">${errText(e)}</span> <button class="link" type="button" data-retry="${name}">Try again</button>`);
@@ -62,7 +63,7 @@ function opWhere(it) {
   if (!cur?.it) return 'Getting it ready…';
   if (cur.main) return jobWhere(cur.it);
   if (okStatus(cur.it.status)) return 'Done with that. Queuing the rest…';
-  if (cur.it.kind === 'tx') return html`${cur.doing || cur.step}: waiting for it to land · <a href="${txUrl(cur.it)}" target="_blank" rel="noopener">${txMark(cur.it)}${txSite(cur.it)} ↗</a>`;
+  if (cur.it.kind === 'tx') return html`${cur.doing || cur.step}: waiting for it to land · <a href="${txUrl(cur.it)}" target="_blank" rel="noopener">${txMark(cur.it)}${txSite(cur.it)} ↗</a>${tsLink(cur.it)}`;
   return `${cur.doing || cur.step}. ${jobWhere(cur.it)}`;
 }
 // A farm zap's item is done when its transaction lands, and the line under it follows the step that puts the share in the farm: read from that step's own
@@ -86,7 +87,7 @@ function actFoot(it) {
       : it.status === 'pending' ? html`<div class="actr-f">${it.title ? html`<b>${it.title}.</b> ` : ''}${it.note || ''}${lock} · <a href="/fast/">Open the fast bridge</a></div>`
       : html`<div class="actr-f">${it.err || 'The lock came back to your Bitcoin address.'}${lock}</div>`;
   }
-  const link = it.hash ? html`<a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>` : '';
+  const link = it.hash ? html`<a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>${tsLink(it)}` : '';
   if (it.status === 'failed' || it.status === 'unknown') return html`<div class="actr-f${actStale(it) ? '' : ' err'}">${linked(failText(it))}</div>${selfDoLine(it)}${proofHelp(it)}${SELF.has(it.id) || actStale(it) ? '' : againLine(it)}`;
   const took = it.end ? clock(it.end - it.at) : '';
   if (it.kind === 'op' && !ended(it)) return html`<div class="actr-f">${opWhere(it)}</div>${selfLine(it)}${openLine(it)}`;
@@ -141,7 +142,7 @@ function actBridgeBody(it, b) {
   const at = b.stage === 'minted' ? 4 : XO_AT[b.stage] ?? 1;
   const due = b.stage !== 'minted' && xoDue(b), locked = (b.stage === 'covered' || (b.stage === 'settled' && xoCovered(b))) && !xoKeyOpen(b);
   return html`<ol class="stp">${XO_STEPS.map((l, i) => stepLi(l, i < at ? 'done' : i === at ? (failing || rejected ? 'bad' : 'now') : ''))}</ol>
-    <div class="actr-f">${b.stage === 'minted' ? html`On your Bitcoin address.` : fund ? xoFundRow(b) : xoNoteText(b)}${it.hash ? html` · <a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>` : ''}</div>
+    <div class="actr-f">${b.stage === 'minted' ? html`On your Bitcoin address.` : fund ? xoFundRow(b) : xoNoteText(b)}${it.hash ? html` · <a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>${tsLink(it)}` : ''}</div>
     ${failing ? html`<div class="actr-f err">${xoErr(b.lastError.message)}</div>` : ''}
     ${locked ? html`<div class="brr-a"><button class="btn ghost" type="button" data-act-key>Open your Tacit wallet</button></div>`
       : due ? html`<div class="brr-a"><a class="btn ghost" href="#${xoLink(xaOf(b))}" data-link="${xoLink(xaOf(b))}">${due}</a></div>` : ''}`;
@@ -216,6 +217,8 @@ function keptLine(it) {
 function againLine(it) {
   if (it.status !== 'failed' || (it.kind !== 'job' && it.kind !== 'op') || otherKey(it)) return '';
   const s = String(it.err || '');
+  // A wrap whose deposit is in the pool and only waits for its settle: Finish is the way on, never a second deposit.
+  if (/press Finish to make it private/i.test(s)) return html`<div class="brr-a"><button class="btn ghost" type="button" data-act-finish="${it.sheet || ''}">Finish</button></div>`;
   if (/possibly still pending|already spent|already (gone|went) through|b115d857|deposit is safe|first part went through|already settled/i.test(s)) return '';
   const own = it.sheet || LEGACY_SHEET.find(([re]) => re.test(String(it.label || '')))?.[1];
   const sheet = own && $(`#sheet-${own}`) ? own : null, link = sheet ? null : farmLinkOf(it);
@@ -1247,7 +1250,8 @@ render.usdt = () => {
 };
 async function devWalletOn(chainId) {
   const m = await getDeviceMods(), c = DEVICE_CHAINS.find((x) => x.chainId === chainId);
-  return m.makeEvmPoolWallet({ zk: m.zk, keys: m.evmPoolKeys(m.zk, walletPriv()), keeper: c.keeper, prove: null,
+  const keys = await (await import('/pq-keys.js')).withPqKeys(m.evmPoolKeys(m.zk, walletPriv()), walletPriv());      // the key's post-quantum root, as every page puts it on
+  return m.makeEvmPoolWallet({ zk: m.zk, keys, keeper: c.keeper, prove: null,
     chain: { chainId: c.chainId, pool: EVM_POOL, router: EVM_ROUTER, rpc: m.jsonRpc(c.rpc), deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
 }
 async function holdingProveNow() {
@@ -1469,14 +1473,14 @@ function renderDevice(el) {
         const amount = parseUnits(amt.value);
         if (!amount) throw new Error('Enter an amount.');
         const raw = toEl.value.trim();
-        let to = null;
+        let to = null, toR = null;
         if (raw) {
           const r = /^bp1/i.test(raw) ? { bp: raw } : await devResolve(raw);
           if (r.error) throw new Error(r.error);
           if (r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and deposit again.');
-          to = r.bp;
+          to = r.bp; toR = r;
         }
-        const h = await devDepositSend({ c, amount, to, step });
+        const h = await devDepositSend({ c, amount, to, toR, step });
         rewardPop(go, { pts: hxPts('dev', Number(amount) / 1e18)?.pts });
         await waitTx(h, { timeoutMs: 20e3, chainId: c.chainId });
         clearField(amt); rc.hidden = true;
@@ -1739,14 +1743,14 @@ function renderTokenPool(el) {
         const amount = parseUnits(amt.value, D);
         if (!amount) throw new Error('Enter an amount.');
         const raw = toEl.value.trim();
-        let to = null;
+        let to = null, toR = null;
         if (raw) {
           const r = await lookUp(raw);
           if (r.error) throw new Error(r.error);
           if (!r.self && r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and deposit again.');
-          to = r.self ? null : r.bp;
+          to = r.self ? null : r.bp; toR = r.self ? null : r;
         }
-        const h = await tokDepositSend({ t, amount, to, rplan, step, status });
+        const h = await tokDepositSend({ t, amount, to, toR, rplan, step, status });
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); rc.hidden = true;
         afterAction(html`<span class="ok">${to ? 'Deposited into their private balance.' : 'Deposited.'}</span> ${explorer(h)}`);
@@ -1786,7 +1790,7 @@ function renderTokenPool(el) {
         if (r.bp !== dsv.r?.bp) throw new Error('Where that address or name points changed. Check it and send again.');
         const W2 = await tokenWallet(t);
         await payingAccount(); W2.connect(payFromTok(`Send ${fmt(amount, D, 6)} ${t.sym} privately from this device`));
-        const relay = viaRelay(), h = await W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step });
+        const relay = viaRelay(), h = await sealedTo(r, (pq, plain) => W2.send({ to: r.bp, amount, via: relay ? 'relay' : 'self', maxFee: relay ? capOf(relayFee()) : null, onStep: step, pq, plain }));
         await waitTx(h, { timeoutMs: 20e3, chainId: 1 });
         clearField(amt); clearField(toEl); rc.hidden = true;
         afterAction(html`<span class="ok">Sent.</span> ${explorer(h)}`);
@@ -1947,7 +1951,7 @@ function loadBridgedHere(force = false) {
   return (BNOTES.loading = withKey(async (t) => {
     // cBTC stays at its Taproot address: a redeem burns the notes the bridge minted there
     const read = await Promise.all(BTC_NOTE_ASSETS.filter((a) => a !== CHAIN_ASSETS.cbtc).map((a) => t.bridgedNotes(a.id).then((r) => r.notes.map((n) => ({ ...n, aid: a.id })))));
-    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=07502141')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
+    try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=7b5337d9')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
     return read.flat();
   }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v, err: null }); },
     (e) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), err: e }); }).finally(() => { BNOTES.loading = null; }));
@@ -1983,7 +1987,7 @@ function btcNotes(f, status, b) {
   if (re) re.onclick = () => busy(re, () => loadBridgedHere(true).then(() => rerender('btc')));
   const self = (a, ns, amount, label) => { say(status, `${label}…`); return toSelf(pub, a.id, ns, amount).then((r) => r.txid); };
   const done = async (txid, label) => {
-    actBtc(txid, label); BNOTES.pick = {};
+    actBtc(txid, label, undefined, true); BNOTES.pick = {};
     say(status, html`<span class="ok">✓ ${label}.</span> ${txid ? html`<a href="${MEMPOOL}/tx/${txid}" target="_blank" rel="noopener">${short(txid, 6)} ↗</a> ` : ''}It shows here once Bitcoin confirms it.`);
     await loadBtc(true).catch(() => {}); rerender('btc');
   };
@@ -2017,8 +2021,10 @@ function btcReceive(f, status, b) {
   if (!plain) loadPlain().then(() => { if (f.isConnected) rerender('btc'); }).catch(() => {});
   mount(f, html`
     ${keyRow('Bitcoin address', plain, 'Bitcoin address', 'From any wallet or exchange. What arrives here is public. This is the address that pays the fees of a bridge to Bitcoin.', { id: true, qr: true })}
+    ${plain ? html`<p class="note" style="margin-bottom:18px">Find yourself: <a href="https://tacitscan.io/address/${plain}" target="_blank" rel="noopener noreferrer">your TAC and Tacit assets on tacitscan ↗</a></p>` : ''}
+    ${keyRow('Ethereum address', S.acct?.address || '', 'Ethereum address', 'From any wallet or exchange, on Ethereum. What arrives here is public. This key’s own address; it can also pay Ethereum gas if you choose it.')}
     ${keyRow('Tacit address', S.key.tacit, 'Tacit address', 'From other Tacit wallets only: BTC arrives as a silent payment, and TAC with its amount hidden. An ordinary wallet or an exchange cannot send to it.', { fold: 90, id: true })}
-    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key both addresses are made from, for a Send box that asks for a key.')}
+    ${keyRow('Public key', S.key.pubHex, 'Public key', 'The key the Bitcoin and Tacit addresses are made from, for a Send box that asks for a key.')}
     ${keyRow('Silent payments', BTC.sp, 'Silent payment address', 'From any wallet that sends silent payments (BIP‑352).', { fold: 90, id: true })}
     <div class="lbl sep"><span>Got a payment link?</span></div>
     <div class="amt text"><input id="bt-chk" placeholder="Payment link or transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Payment link"><button class="link" type="button" id="bt-chk-go">Check</button></div>
@@ -2563,7 +2569,7 @@ function renderFarmNotes(el) {
       ${inNotes || inAccount || owed ? html`<button class="btn ghost" type="button" id="fn-redeem">${owed ? 'Claim rewards' : 'Turn into TAC'}</button>
         ${owed && (inNotes || inAccount) ? html`<button class="btn ghost" type="button" id="fn-turn">Turn harvested into TAC</button>` : ''}
         ${inNotes ? html`<button class="btn ghost" type="button" id="fn-rsend" aria-expanded="${String(RSEND.open)}">Send wTAC</button><div class="lps" id="rsend" hidden></div>` : ''}
-        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges at least 2 TAC to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
+        ${owed ? html`<p class="note">Claim rewards harvests every position whose reward is worth turning into TAC (the relay charges a fee to unwrap each note), then turns it all into TAC in ${your()}. The rest keeps growing. Each step takes a few minutes; if you close the page, press again to carry on.</p>` : ''}` : ''}
       ${FARM.left && Date.now() - FARM.left.at < 10 * 60e3 ? html`<p class="note" id="fn-left">${FARM.left.n} earned reward${FARM.left.n === 1 ? ' is' : 's are'} not yet worth turning into TAC (the unwrap costs more than ${FARM.left.n === 1 ? 'it returns' : 'they return'}): ${FARM.left.n === 1 ? 'it keeps' : 'they keep'} growing, and Claim rewards takes ${FARM.left.n === 1 ? 'it' : 'them'} once worth it.</p>` : ''}
       ${lps.map(({ p, notes: ns }) => { const n = ns.reduce((a, x) => a + BigInt(x.value), 0n); return html`<div class="kv"><span>${pairName(p.pair)} liquidity, not bonded</span><b>${lpWorth(p, n) || `${n.toLocaleString('en-US')} shares`}</b></div>
         <button class="btn ghost" type="button" data-lpbond="${p.pid}">Farm it</button>
@@ -2944,7 +2950,7 @@ function renderShielded(el, p) {
         <div class="row2"><button class="btn ghost" type="button" data-unbond="${i}" ${locked || unharvested(pos) ? 'disabled' : ''}>${locked ? `Unbond from ${dayFmt(Number(pos.unlockAt))}` : 'Unbond'}</button></div>
         ${unharvested(pos) && !locked ? html`<p class="note">Harvest first: unbonding now would give up the ${pos.pendingTac} TAC this position has earned. A farm pays out every second, so a position soon holds a little more after a harvest; Exit gives that up knowingly.</p>` : ''}
       </details>`; })}
-    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note (at least 2 TAC today), or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
+    ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note, or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
       <div class="status" role="status" id="sf-act-${p.pid}"></div>` : ''}
     <div id="sj-${p.pid}"></div>`);
   farmJoin($(`#sj-${p.pid}`, box), p, status, mine.length > 0);

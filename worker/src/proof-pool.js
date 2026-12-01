@@ -67,10 +67,12 @@ export const DEFAULT_MIN_LAND = 'cETH=0.01,cTAC=10,cBTC=0.0001,cUSD=10,cUSDT=10'
 
 export const PROOF_POOL = Object.freeze({
   types: Object.freeze(['wrap']),
-  maxStdinBytes: 64 * 1024,          // bincode SP1Stdin; a wrap's is under 1 KiB
+  maxStdinBytes: 8 * 1024,           // bincode SP1Stdin; a wrap's is under 1 KiB (it was 64 KiB: 2000 pending jobs could then hold 128 MB for nothing)
   reqPerClientDay: 40,
   urgentPerClientDay: 6,             // POOL_URGENT_IP_DAILY: of those, how many a page may mark urgent (the size it expects to press first): Tacit's own prover takes them without waiting for the miners               // POOL_REQ_IP_DAILY: a key keeps 16 sizes ready (four ETH wraps, four shares in each of three farms)
   maxPending: 2000,                  // POOL_MAX_PENDING: queued and leased together
+  openMs: 3 * 86_400_000,            // POOL_OPEN_MS: a job nobody has proved by now is let go (the record expires with it, and its place in the queue is freed): a wrap is proved in about 15 minutes
+  maxNewPerDay: 4000,                // POOL_MAX_NEW_DAY: new jobs all askers together may post in a UTC day (the pool's own size is maxPending; this bounds what a day of askers can write)
   leaseMs: 45 * 60_000,              // POOL_LEASE_MS: a laptop proves a wrap in about 15 minutes
   keepMs: 7 * 86_400_000,            // POOL_KEEP_MS: how long a finished proof stays readable
   // A proof pays when its deposit has landed on the pool (the pool's depositStatus is not 0), if that is within landMs of the proof (0: pay at the proof, as
@@ -127,6 +129,8 @@ export function proofPoolConfig(env = {}) {
     reqPerClientDay: n(env.POOL_REQ_IP_DAILY, PROOF_POOL.reqPerClientDay, 0, 100_000),
     urgentPerClientDay: n(env.POOL_URGENT_IP_DAILY, PROOF_POOL.urgentPerClientDay, 0, 1000),
     maxPending: n(env.POOL_MAX_PENDING, PROOF_POOL.maxPending, 1, 100_000),
+    openMs: n(env.POOL_OPEN_MS, PROOF_POOL.openMs, 3_600_000, 14 * 86_400_000),
+    maxNewPerDay: n(env.POOL_MAX_NEW_DAY, PROOF_POOL.maxNewPerDay, 1, 1_000_000),
     leaseMs: n(env.POOL_LEASE_MS, PROOF_POOL.leaseMs, 60_000, 86_400_000),
     minerIdleMs: n(env.POOL_MINER_IDLE_MS, PROOF_POOL.minerIdleMs, 0, 86_400_000),
     holdMs: n(env.POOL_HOLD_MS, PROOF_POOL.holdMs, 0, 600_000),
@@ -349,7 +353,7 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
   const clock = now || (() => Date.now());
   const exclusive = lock || makeLock();
   const token = random || (() => bytesToHex(crypto.getRandomValues(new Uint8Array(16))));
-  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
+  const K = { queue: 'pp:queue', leases: 'pp:leases', job: (id) => `pp:job:${id}`, day: (d) => `pp:day:${d}`, req: (d, c) => `pp:req:${d}:${c}`, newDay: (d) => `pp:new:${d}`, urg: (d, c) => `pp:urg:${d}:${c}`, minerSeen: 'pp:miner-seen', hold: 'pp:hold', mined: (leaf) => `pp:mined:${leaf}`, paid: (dep) => `pp:paid:${dep}`, recent: 'pp:recent', pend: (dep) => `pp:pend:${dep}`, got: (dep) => `pp:got:${dep}`, chk: (slot) => `pp:chk:${slot}`, chkAt: 'pp:chkat', backpay: 'pp:backpay' };
   const read = async (key, dflt) => { const s = await kv.get(key); if (s == null) return dflt; try { return JSON.parse(s); } catch { return dflt; } };
   const write = (key, v, ttlSecs) => kv.put(key, JSON.stringify(v), ttlSecs ? { expirationTtl: ttlSecs } : undefined);
   const dayRec = async (d) => { const r = await read(K.day(d), null); return { done: 0, points: 0, miners: {}, clients: {}, ...(r && typeof r === 'object' ? r : {}) }; };
@@ -482,6 +486,8 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       const t = clock();
       const q = await read(K.queue, []), L = await read(K.leases, {});
       let changed = await reclaim(q, L, t);
+      // a place held by a job nobody proved within openMs is freed (its record expires on its own): old jobs cannot keep the pool full
+      for (let i = q.length - 1; i >= 0; i--) if (t - q[i].at > cfg.openMs) { q.splice(i, 1); changed = true; }
       const save = async () => { if (changed) { await write(K.queue, q); await write(K.leases, L); } };
       const have = await read(K.job(id), null);
       if (have && have.status === 'done' && t - have.doneAt < cfg.keepMs) { await save(); return reply(200, { ok: true, id, deduped: true }); }
@@ -497,7 +503,10 @@ export function makeProofPool({ kv, cfg = PROOF_POOL, verify, now, lock, random,
       const d = dayOf(t), n = Number(await kv.get(K.req(d, client))) || 0;
       if (n >= cfg.reqPerClientDay) { await save(); return reply(429, { ok: false, code: 'pool_cap', error: `at most ${cfg.reqPerClientDay} proofs asked for from one place a day; this one can still be proved another way` }); }
       if (q.length + Object.keys(L).length >= cfg.maxPending) { await save(); return reply(429, { ok: false, code: 'pool_full', error: 'the pool is full just now; prove this one another way' }); }
-      await write(K.job(id), { id, type, stdin: stdin.toLowerCase(), expect: want, status: 'open', postedAt: t, opens: true, asset: '0x' + bytesToHex(w.asset), value: String(w.value) });
+      const nd = Number(await kv.get(K.newDay(d))) || 0;
+      if (nd >= cfg.maxNewPerDay) { await save(); return reply(429, { ok: false, code: 'pool_full', error: 'the pool has taken all it can today; prove this one another way' }); }
+      await write(K.job(id), { id, type, stdin: stdin.toLowerCase(), expect: want, status: 'open', postedAt: t, opens: true, asset: '0x' + bytesToHex(w.asset), value: String(w.value) }, Math.ceil(cfg.openMs / 1000) + 3600);
+      await kv.put(K.newDay(d), String(nd + 1), { expirationTtl: 2 * 86400 });
       const u = urgent === true ? Number(await kv.get(K.urg(d, client))) || 0 : 0, mark = urgent === true && u < cfg.urgentPerClientDay;
       q.push({ id, at: t, tries: 0, skip: [], ...(mark ? { urgent: true } : {}) });
       changed = true;

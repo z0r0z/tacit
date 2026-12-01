@@ -2,7 +2,7 @@
 //
 // Contributors:
 //
-//	tacit-ceremony contribute --coordinator <url> --name <name> [--handle @x]   join, contribute, check and save your receipt
+//	tacit-ceremony contribute --coordinator <url> --name <name> [--handle @x] [--community-address 0x..]   join, contribute, check and save your receipt
 //	tacit-ceremony contribute-file <in> <out>                                    contribute offline (prints the contribution hash)
 //	tacit-ceremony upload --coordinator <url> --name <name> [--handle @x] <in> <out>   upload an offline contribution
 //	tacit-ceremony verify <prev> <next>                                          check one contribution
@@ -34,8 +34,10 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -177,6 +179,94 @@ func contributorFlags(name string) (*flag.FlagSet, *ceremony.ClientOptions, *str
 	return fs, o, out
 }
 
+// communityFlags: the optional community lane. A wallet that holds TAC, a .wei name or zOrgz signs one message bound to the queue place; the
+// signature cannot move funds, and no private key is ever given to this tool.
+type communityFlags struct{ address, proxy, signCmd string }
+
+func (cf *communityFlags) register(fs *flag.FlagSet) {
+	fs.StringVar(&cf.address, "community-address", "", "the Ethereum address of a wallet holding TAC, a .wei name or zOrgz: asks for a place in the community lane (people only)")
+	fs.StringVar(&cf.proxy, "community-proxy", ceremony.DefaultCommunityProxy, "the proxy that checks the community proof")
+	fs.StringVar(&cf.signCmd, "community-sign-cmd", "", "a command that signs the message (it gets it on stdin and as $CEREMONY_COMMUNITY_MESSAGE and prints the signature); default: ask for a pasted signature")
+}
+
+func (cf *communityFlags) apply(o *ceremony.ClientOptions) error {
+	if cf.address == "" {
+		if cf.signCmd != "" {
+			return usageErr("--community-sign-cmd needs --community-address")
+		}
+		return nil
+	}
+	if o.Lane != "" {
+		return errors.New("the community lane is for people: leave out --lane")
+	}
+	if len(cf.address) != 42 || !strings.HasPrefix(cf.address, "0x") {
+		return errors.New("--community-address must be an Ethereum address (0x and 40 hex digits)")
+	}
+	if _, err := hex.DecodeString(cf.address[2:]); err != nil {
+		return errors.New("--community-address must be an Ethereum address (0x and 40 hex digits)")
+	}
+	o.Community = &ceremony.CommunityOptions{Proxy: cf.proxy, Address: cf.address, Sign: cf.sign}
+	return nil
+}
+
+// stdin is read by line from one reader for the whole run, so a signature pasted after a mistake is not lost to an earlier buffer.
+var stdin = bufio.NewReader(os.Stdin)
+
+func (cf *communityFlags) sign(ctx context.Context, message string) (string, error) {
+	if cf.signCmd != "" {
+		var cmd *exec.Cmd
+		if runtime.GOOS == "windows" {
+			cmd = exec.CommandContext(ctx, "cmd", "/C", cf.signCmd)
+		} else {
+			cmd = exec.CommandContext(ctx, "sh", "-c", cf.signCmd)
+		}
+		cmd.Env = append(os.Environ(), "CEREMONY_COMMUNITY_MESSAGE="+message)
+		cmd.Stdin = strings.NewReader(message)
+		cmd.Stderr = os.Stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return "", fmt.Errorf("the signing command failed: %w", err)
+		}
+		lines := strings.Fields(string(out))
+		if len(lines) == 0 {
+			return "", errors.New("the signing command printed nothing")
+		}
+		return lines[len(lines)-1], nil
+	}
+	fmt.Printf(`
+Community lane: sign this message with %s (an EIP-191 personal_sign), then paste the signature.
+It proves you hold TAC, a .wei name or zOrgz. It cannot move funds, and it is only good for this queue place.
+
+----------------------------------------------------------------
+%s
+----------------------------------------------------------------
+For example, with Foundry (a keystore or a hardware wallet; never paste a private key into a command line):
+
+  cast wallet sign --account <keystore name> '%s'
+
+or sign the same text in your wallet's sign-message tool. Signature (0x...): `, cf.address, message, message)
+	type line struct {
+		s   string
+		err error
+	}
+	ch := make(chan line, 1)
+	rd := stdin
+	go func() {
+		s, err := rd.ReadString('\n')
+		ch <- line{s, err}
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Println()
+		return "", ctx.Err()
+	case l := <-ch:
+		if strings.TrimSpace(l.s) == "" && l.err != nil {
+			return "", errors.New("no signature was given")
+		}
+		return l.s, nil
+	}
+}
+
 // session runs fn with a client whose files and queue place are given up on every way out: a return, an error, or
 // Ctrl-C / SIGTERM (which may arrive while the contribution is computing, so the handler cleans up and exits itself).
 func session(o *ceremony.ClientOptions, fn func(ctx context.Context, c *ceremony.Client) error) error {
@@ -226,14 +316,43 @@ next: post your attestation, e.g. as a gist or a post, and add it to ceremony-ph
 `, r.Index, r.ContributionHash, r.PrevFileSHA256, version())
 }
 
+// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a contribution peaks near 4 GB) and its cores (a turn gives
+// 40 minutes from the claim to the start of the upload). A check that cannot be made lets the contribution go on.
+func checkMachine() error {
+	if total, avail, err := ceremony.MemoryInfo(); err != nil {
+		fmt.Println("could not read this machine's memory size; going on")
+	} else if warn, err := ceremony.CheckMemory(total, avail); err != nil {
+		return err
+	} else if warn != "" {
+		fmt.Println(warn)
+	}
+	if warn, err := ceremony.CheckCores(runtime.NumCPU()); err != nil {
+		return err
+	} else if warn != "" {
+		fmt.Println(warn)
+	}
+	return nil
+}
+
 func contribute(args []string) error {
 	fs, o, out := contributorFlags("contribute")
 	work := fs.String("workdir", "", "where to keep the head and the contribution while working (default: a temporary directory)")
+	skip := fs.Bool("skip-machine-check", false, "start even if this machine looks too small or too slow for a turn (its memory and its cores)")
+	var cf communityFlags
+	cf.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if o.Coordinator == "" || o.Name == "" || fs.NArg() != 0 {
-		return usageErr("contribute --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] [--workdir <dir>] [--receipt-dir <dir>]")
+		return usageErr("contribute --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] [--workdir <dir>] [--receipt-dir <dir>] [--skip-machine-check] [--community-address 0x.. [--community-sign-cmd <cmd>]]")
+	}
+	if !*skip {
+		if err := checkMachine(); err != nil {
+			return err
+		}
+	}
+	if err := cf.apply(o); err != nil {
+		return err
 	}
 	wd, err := os.MkdirTemp(*work, "tacit-ceremony-")
 	if err != nil {
@@ -260,11 +379,16 @@ func contribute(args []string) error {
 
 func upload(args []string) error {
 	fs, o, out := contributorFlags("upload")
+	var cf communityFlags
+	cf.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if o.Coordinator == "" || o.Name == "" || fs.NArg() != 2 {
-		return usageErr("upload --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] <head-it-was-built-on> <contribution>")
+		return usageErr("upload --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] [--community-address 0x.. [--community-sign-cmd <cmd>]] <head-it-was-built-on> <contribution>")
+	}
+	if err := cf.apply(o); err != nil {
+		return err
 	}
 	return session(o, func(ctx context.Context, c *ceremony.Client) error {
 		r, err := c.UploadFile(ctx, fs.Arg(0), fs.Arg(1))
@@ -321,6 +445,7 @@ func serve(args []string) error {
 	fs.IntVar(&cfg.PerNet16, "per-16", 0, "places one larger network (an IPv4 /16, an IPv6 /32) may hold at once (0: no limit)")
 	fs.BoolVar(&cfg.NoPool, "no-pool", false, "close the prover pool's lane: its machines' joins are refused while people wait")
 	fs.IntVar(&cfg.PerName, "per-name", 0, "contributors that may share a numbered name (hd-1, hd-2, ...), queued and accepted (0: no limit)")
+	fs.IntVar(&cfg.PerSource, "per-source", 0, "contributions accepted from one transfer address (the one that downloads the head and uploads) over the ceremony, after which its slots are refused (0: no limit)")
 	fs.IntVar(&cfg.AcceptedPerIP, "accepted-per-ip", 3, "contributions accepted from one client address over the ceremony (0: no limit)")
 	fs.IntVar(&cfg.CommunityEvery, "community-every", 0, "reserve every Nth newly available turn for a verified community ticket (0: disabled)")
 	fs.StringVar(&cfg.PrioritySecret, "priority-secret", "", "shared secret for the proxy's private community-verification route")

@@ -586,6 +586,63 @@ test('community: Bitcoin batches go to one machine at a time, in turn, the one l
   for (const w of both) assert.equal((await b.claim({ worker: w, classes: ['public'] })).jobId, pub.jobId);
 });
 
+test('community batch: while a machine\'s answer waits on the relay\'s check the batch is no other machine\'s turn, and a refused answer frees it', async () => {
+  t = 5_500_000;
+  const b = makeProverBoard({ storage: store(), now }), batch = batchOn(b);
+  const a = gpu('a1'), c = gpu('c3'), d = gpu('d4');
+  const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+  const row = async (w) => (await b.summary()).workers.find((x) => x.name === w.name);
+  for (const w of [a, c, d]) assert.equal(await ask(w), null);
+  const b1 = await batch();
+  assert.equal((await ask(a)).jobId, b1.jobId, 'a\'s turn');
+  assert.deepEqual(await b.result({ worker: a, jobId: b1.jobId, publicValues: '0x' + '11'.repeat(64 * 8), proof: '0x' + '22'.repeat(260) }), { ok: true, status: 'candidate' });
+  // a's answer is held for the relay's check: asks that come before it are not given the batch, and no turn is counted for them
+  const before = (await b.summary()).asks;
+  for (let i = 0; i < 4; i++) { t += 500; for (const w of [c, d]) assert.equal(await ask(w), null, 'not offered while a\'s answer waits'); }
+  assert.deepEqual([(await row(c)).turns, (await row(d)).turns], [0, 0], 'no turn counted for a machine that was not given one');
+  const after = (await b.summary()).asks;
+  assert.ok(after.fast > before.fast, 'the look of the open jobs rules the asks out without a pass over them');
+  assert.equal(after.maybe.turn, before.maybe.turn, 'and does not leave the held batch undecided');
+  // the relay refuses the answer: the batch is the next machine's, in turn
+  assert.deepEqual(await b.raceVerdict({ jobId: b1.jobId, worker: a.name, ok: false }), { ok: true, status: 'queued' });
+  assert.equal(await ask(a), null, 'a has had this batch');
+  assert.equal((await ask(c)).jobId, b1.jobId, 'free again: c, the first of those waiting');
+  assert.equal((await row(c)).turns, 1);
+  // one the relay takes ends the batch for everyone
+  assert.deepEqual(await answer(b, c, b1.jobId), { ok: true, status: 'proved' });
+  assert.equal(await ask(d), null);
+  assert.equal((await row(d)).turns, 0);
+});
+
+test('community: machines that have never had a turn go in the order the board first saw them, not by name', async () => {
+  t = 5_700_000;
+  const b = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 0 } }), batch = batchOn(b);
+  const ask = (w) => b.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+  const row = async (w) => (await b.summary()).workers.find((x) => x.name === w.name);
+  // z9 is the first the board sees and a1 the last; all keep asking, so all are waiting at each batch
+  const order = ['z9', 'm5', 'c3', 'a1'].map((h) => gpu(h));
+  for (const w of order) { assert.equal(await ask(w), null); t += 1000; }
+  const taken = [];
+  for (let i = 0; i < order.length; i++) {
+    const job = await batch();
+    let got = null;
+    for (const w of order) { const r = await ask(w); if (r) { assert.equal(r.jobId, job.jobId); got = w; } }
+    taken.push(got.name.slice(4, 6));
+    assert.deepEqual(await answer(b, got, job.jobId), { ok: true, status: 'proved' });
+    t += 1000;
+  }
+  assert.deepEqual(taken, ['z9', 'm5', 'c3', 'a1'], 'each machine\'s first turn in the order it was first seen');
+  assert.deepEqual(await Promise.all(order.map(async (w) => (await row(w)).turns)), [1, 1, 1, 1]);
+  // a name that sorts first does not move a machine ahead of one seen earlier
+  const b2 = makeProverBoard({ storage: store(), now, cfg: { ...PROVER_BOARD, bestPct: 0 } }), batch2 = batchOn(b2);
+  const ask2 = (w) => b2.claim({ worker: w, classes: ['public'], programs: ['btc-state'] });
+  const early = gpu('f6'), later = gpu('0a');
+  assert.equal(await ask2(early), null); t += 1000; assert.equal(await ask2(later), null);
+  const job2 = await batch2();
+  assert.equal(await ask2(later), null, 'the first-seen machine\'s turn although the other\'s name sorts first');
+  assert.equal((await ask2(early)).jobId, job2.jobId);
+});
+
 test('community: a machine that has stopped asking is not waited for, and one that gave a turn back or let it lapse goes after the others', async () => {
   t = 6_000_000;
   const b = makeProverBoard({ storage: store(), now }), batch = batchOn(b);
@@ -867,6 +924,19 @@ test('community batch: a late proof that does not pass counts against the machin
   assert.equal((await b.status(job.jobId)).status, 'queued', 'the batch is still open for the next machine');
   assert.deepEqual(await b.result({ worker: next, jobId: job.jobId, publicValues: pv, proof: pf }), { ok: true, status: 'candidate' });
   assert.deepEqual(await b.result({ worker: fast, jobId: job.jobId, publicValues: pv, proof: '0x' + '33'.repeat(260) }), { ok: false, code: 'answered', error: 'this machine has already answered this job' }, 'one answer a turn');
+});
+
+test('community batch: a late answer holds the batch after the turn it was handed to has dropped out, and a third machine is not given it', async () => {
+  const { b, ask, job, fast, next } = await lateRig();
+  const third = gpu('g7');
+  assert.equal(await ask(third), null, 'c is proving it');
+  assert.equal((await b.result({ worker: fast, jobId: job.jobId, publicValues: pv, proof: pf })).status, 'candidate');
+  assert.equal((await b.result({ worker: next, jobId: job.jobId, error: 'out of memory' })).status, 'dropped');
+  t += 1000;
+  assert.equal(await ask(third), null, 'no one is proving it, and the late answer waits on the relay\'s check: not the third machine\'s');
+  assert.equal((await b.summary()).workers.find((x) => x.name === third.name).turns, 0);
+  assert.deepEqual(await b.raceVerdict({ jobId: job.jobId, worker: fast.name, ok: false }), { ok: true, status: 'queued' });
+  assert.equal((await ask(third)).jobId, job.jobId, 'once the relay has refused it the batch is free');
 });
 
 test('community batch: a handed-on turn that gives up late drops out without a second mark, and its place keeps the one it had', async () => {

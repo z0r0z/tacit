@@ -85,7 +85,7 @@ async function esplora(tacit, p) {
 }
 
 export async function fetchFaucet(url = FAUCET_URL) {
-  const r = await fetch(`${url}/faucet/status`, { cache: 'no-store' });
+  const r = await fetch(`${url}/faucet/status`, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`faucet: HTTP ${r.status}`);
   return r.json();
 }
@@ -669,7 +669,7 @@ export const makerQuoteSats = (sats, makerUrl) => faucetCall(`${String(makerUrl)
 async function findMakerFill(makerUrl, quoteId, say) {
   for (let i = 0; i < 12; i++) {
     say('checking with the maker…');
-    const st = await fetch(`${String(makerUrl).replace(/\/$/, '')}/maker/status`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const st = await fetch(`${String(makerUrl).replace(/\/$/, '')}/maker/status`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const hit = st?.recent_fills?.find((x) => x.quoteId === quoteId);
     if (hit) return { txid: hit.txid, sats: hit.sats, commitTxid: null };
     await new Promise((res) => setTimeout(res, 10_000));

@@ -3,6 +3,23 @@
 Offline tests for the dapp, the worker and the JS mirrors of the settle and reflection guests, plus the
 scripts that generate guest fixtures and drive live-network runs.
 
+
+## Before a push: `node tools/check.mjs`
+
+The full gate (`tools/run-js-suites.mjs`, about 380 suites) is CI's job: it takes an hour on a busy laptop, covers only suites that touch worker or relay source, and
+re-tests code a change never touched. Before a push run the change checker instead. It asks the diff what to look at, and takes seconds to a few minutes:
+
+1. **syntax** of every changed script;
+2. **new undefined names**: a name that stopped resolving because the change removed its definition (checked with the TypeScript binder against the base; names already
+   undefined at the base are ignored; 5-15 s on the 62,000-line wallet script);
+3. **build drift** (`build/build.mjs --verify-only`) when anything under `dapp/` or `build/` changed;
+4. **impacted tests**: each test's imports are followed through the repo; a test is impacted when a changed file is in its closure. A file most tests import (`tacit.js`)
+   is narrowed by the top-level names the diff touched, and the tests that name them. They run through the gate's runner with a V8 compile cache and one retry;
+5. a failing test is run again on a clean checkout of the base, and counts against the change only if it passes there.
+
+Files whose only change is what the build writes (cache-bust tokens, CSP hashes) are not counted as changed. `--list` shows the plan, `--no-tests` is the static checks
+alone, `--offline` cuts the network as CI does. What it cannot see is a behaviour change nothing names in a file everything imports: CI runs the full gate after the push.
+
 ## Setup
 
 ```sh
@@ -65,7 +82,7 @@ print why and exit 2. See [`docs/ASSOC-POOL.md`](../docs/ASSOC-POOL.md).
 
 These need a live service, a funded wallet, or a Linux prover host, and are not part of an offline run:
 
-- Anything named `*-signet*`, `*-sepolia*`, `*-testnet*`, `*broadcast*`, `run-v1-testnet.mjs`,
+- Anything named `*-sepolia*`, `*-testnet*`, `*broadcast*`, `run-v1-testnet.mjs` (the signet drivers that used to be here were removed with signet),
   `v1-fund-wallets.mjs`, `live-evm-settle-sepolia.mjs`, `etch-asset.mjs`, `bridge-3a.mjs`, `bridge-3b.mjs`.
 - Mainnet readers: `bridge-multigen.test.mjs`, `tac-bridge-bundle.mjs`, `tac-bridge-provenance-dag.mjs`.
 - CLIs that need arguments or env: `amm-pool-init-cli.mjs` (`ASSET_A_HEX`, …), `e2e-confidential-settle.mjs`.

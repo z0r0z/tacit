@@ -89,7 +89,7 @@ export function makeChain(fetchImpl = fetch, bases = ESPLORA.mainnet) {
     let last;
     for (const b of bases) {
       try {
-        const r = await fetchImpl(b + p);
+        const r = await fetchImpl(b + p, { signal: AbortSignal.timeout(20_000) });
         if (r.status === 404) return null;
         if (!r.ok) throw new Error(`${r.status}`);
         const v = kind === 'json' ? await r.json() : (await r.text()).trim();
@@ -275,13 +275,13 @@ export function makeApi({ cfg, fetchImpl = fetch }) {
   const auth = { Authorization: `Bearer ${cfg.token}` };
   return {
     async claims() {
-      const r = await fetchImpl(`${cfg.base}/bridge/recover/queue?network=${cfg.network}`, { headers: auth });
+      const r = await fetchImpl(`${cfg.base}/bridge/recover/queue?network=${cfg.network}`, { headers: auth, signal: AbortSignal.timeout(30_000) });
       if (!r.ok) throw new Error(`claims ${r.status}`);
       return (await r.json()).claims || [];
     },
     async mark(burnTxid, status, extra = {}) {
       const r = await fetchImpl(`${cfg.base}/bridge/recover/mark?network=${cfg.network}`, {
-        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ burnTxid, status, ...extra }),
+        method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ burnTxid, status, ...extra }), signal: AbortSignal.timeout(30_000),
       });
       if (!r.ok) throw new Error(`mark ${status} ${r.status}: ${await r.text()}`);
       return r.json();

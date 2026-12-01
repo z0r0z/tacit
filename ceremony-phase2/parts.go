@@ -145,6 +145,10 @@ func (c *Coordinator) partRoutes(mux *http.ServeMux) {
 
 func (c *Coordinator) handlePart(w http.ResponseWriter, r *http.Request) {
 	tok := token(r)
+	if err := c.CheckSource(tok, c.clientIP(r), true); err != nil {
+		writeErr(w, err)
+		return
+	}
 	t, err := c.partHolderTake(tok, true)
 	if err != nil {
 		writeErr(w, err)
@@ -237,6 +241,10 @@ func (c *Coordinator) handlePart(w http.ResponseWriter, r *http.Request) {
 
 func (c *Coordinator) handleFinish(w http.ResponseWriter, r *http.Request) {
 	tok := token(r)
+	if err := c.CheckSource(tok, c.clientIP(r), true); err != nil {
+		writeErr(w, err)
+		return
+	}
 	p := c.partPath(tok)
 	st, statErr := os.Stat(p)
 	var have int64

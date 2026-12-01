@@ -1,0 +1,104 @@
+// What is for sale on TacitShop, ready to buy: the shop's Listed / Sold / Called / CalledBelow events folded by the page's own `foldCards` (dapp/shop/cards.js, so the page and
+// this endpoint cannot disagree) and each live listing checked against the chain (the seller still holds the card, the shop is still approved for the collection, the listing
+// is not done). The cron keeps the folded logs; a request reads a copy that is checked again at most every `checkEvery` ms. Only events the shop emitted are kept (a listing
+// is posted only after the shop checked its signature), and nothing about a buyer is in any of them.
+//
+//   KV: shop:listings = { block, logs: [{ topics, data, blockNumber, logIndex }] }   (the last block taken in; the live Listed logs, and each seller's highest CalledBelow)
+import { foldCards, CARD_TOPICS, ownerOfData, isApprovedForAllData, doneData, decodeAddress, decodeBool, sameAddress } from '../../dapp/shop/cards.js';
+import { encodeBatch, decodeBatch, MULTICALL3 } from '../../dapp/trade/batch.js';
+
+const hex = (n) => '0x' + n.toString(16);
+const num = (x) => Number(BigInt(x));
+const TOPICS = Object.values(CARD_TOPICS);
+
+// A log kept as little as the fold needs.
+const slim = (l) => ({ topics: l.topics, data: l.data, blockNumber: l.blockNumber, logIndex: l.logIndex });
+
+// The logs worth keeping after `all` (everything so far): each live listing's Listed log and each seller's highest floor. A sold, called back, expired or floored listing is
+// dropped for good (the shop never lets a done listing be posted again), so the state stays the size of the shelf.
+export function prune(logs, now = Math.floor(Date.now() / 1000)) {
+  const live = foldCards(logs, now, { all: true });
+  const keepIds = new Set(live.map((x) => x.id));
+  const floors = new Map();
+  for (const l of logs) {
+    if (l.topics?.[0] !== CARD_TOPICS.calledBelow || !l.topics[1]) continue;
+    const who = '0x' + l.topics[1].replace(/^0x/, '').slice(-40), n = BigInt(l.data);
+    if (!floors.has(who) || n > floors.get(who).n) floors.set(who, { n, l });
+  }
+  const out = [];
+  for (const l of logs) {
+    if (l.topics?.[0] === CARD_TOPICS.listed && keepIds.has('0x' + l.topics[1].replace(/^0x/, '').padStart(64, '0'))) out.push(slim(l));
+  }
+  for (const { l } of floors.values()) out.push(slim(l));
+  return out;
+}
+
+const row = (x) => {
+  const L = x.listing;
+  return { id: x.id, collection: L.collection.toLowerCase(), tokenId: L.tokenId.toString(), seller: L.seller.toLowerCase(), priceTac: L.priceTac.toString(), priceEth: L.priceEth.toString(),
+    tacCommit: L.tacCommit, ethCommit: L.ethCommit, payTo: L.payTo.toLowerCase(), expiry: L.expiry.toString(), nonce: L.nonce.toString(), sig: x.sig, block: x.block };
+};
+
+// rpc(method, params) -> result; shop = TacitShop; fromBlock = its deploy block
+export function makeShopListings({ kv, rpc, pin = null, shop, fromBlock, confirm = 3, logSpan = 20000, checkEvery = 30000, now = () => Date.now(), log = () => {} }) {
+  let st = null, running = null, checked = null, checking = null;
+  const load = async () => { if (st) return st; try { st = JSON.parse((await kv.get('shop:listings')) || 'null'); } catch { st = null; } return st; };
+
+  async function pass() {
+    const r = pin ? await pin() : rpc;
+    const head = num(await r('eth_blockNumber', [])) - confirm;
+    let s = (await load()) || { block: fromBlock - 1, logs: [] };
+    while (s.block < head) {
+      const from = s.block + 1, to = Math.min(head, s.block + logSpan);
+      let got;
+      try { got = await r('eth_getLogs', [{ address: shop, fromBlock: hex(from), toBlock: hex(to), topics: [TOPICS] }]); }
+      catch (e) { log(`shop listings: logs ${from}-${to} not given (${String(e.message || e).slice(0, 100)}); next tick`); break; }
+      if (!Array.isArray(got)) { log('shop listings: logs not a list; next tick'); break; }
+      const fresh = got.filter((l) => l && !l.removed && String(l.address).toLowerCase() === shop && TOPICS.includes(l.topics?.[0]));
+      const seen = new Set(s.logs.map((l) => `${num(l.blockNumber)}:${num(l.logIndex)}`));
+      const merged = [...s.logs, ...fresh.filter((l) => !seen.has(`${num(l.blockNumber)}:${num(l.logIndex)}`)).map(slim)];
+      s = { block: to, logs: prune(merged, Math.floor(now() / 1000)) };
+      st = s;
+      await kv.put('shop:listings', JSON.stringify(s));
+    }
+    return s;
+  }
+
+  // Live listings against the chain, in Multicall3 batches of 300: still the seller's card, the shop still approved for the collection, not done.
+  async function check(s) {
+    const r = pin ? await pin() : rpc;
+    const folded = foldCards(s.logs, Math.floor(now() / 1000));
+    const calls = folded.flatMap((x) => [{ to: x.listing.collection, data: ownerOfData(x.listing.tokenId) }, { to: x.listing.collection, data: isApprovedForAllData(x.listing.seller, shop) }, { to: shop, data: doneData(x.id) }]);
+    const out = [];
+    for (let i = 0; i < calls.length; i += 300) {
+      const n = Math.min(300, calls.length - i);
+      out.push(...decodeBatch(await r('eth_call', [{ to: MULTICALL3, data: encodeBatch(calls.slice(i, i + n)) }, 'latest']), n));
+    }
+    const good = folded.filter((x, i) => sameAddress(decodeAddress(out[3 * i]), x.listing.seller) && decodeBool(out[3 * i + 1]) === true && decodeBool(out[3 * i + 2]) === false);
+    return { at: now(), block: s.block, listings: good.map(row).sort((a, b) => b.block - a.block || (a.id < b.id ? -1 : 1)) };
+  }
+
+  async function fresh() {
+    const s = await load();
+    if (!s) return null;
+    if (checked && checked.block === s.block && now() - checked.at < checkEvery) return checked;
+    if (!checking) checking = check(s).then((c) => (checked = c)).catch((e) => { log(`shop listings: check failed (${String(e.message || e).slice(0, 100)})`); return checked; }).finally(() => { checking = null; });
+    return checking;
+  }
+
+  return {
+    // one pass over the new blocks; a pass already running is joined
+    tick() { return (running ||= pass().finally(() => { running = null; })); },
+    // -> { block, checkedAt, listings, next } or null before the first pass. `c` collection, `seller`, `id` a token id; `limit` 1..100; `cursor` an offset from `next`.
+    // A check that failed serves the last good one; none yet: null.
+    async view({ c = null, seller = null, id = null, limit = 50, cursor = 0 } = {}) {
+      const v = await fresh();
+      if (!v) return null;
+      const lc = c ? String(c).toLowerCase() : null, ls = seller ? String(seller).toLowerCase() : null, want = id != null ? String(BigInt(id)) : null;
+      const all = v.listings.filter((x) => (!lc || x.collection === lc) && (!ls || x.seller === ls) && (want == null || x.tokenId === want));
+      const at = Math.max(0, Math.floor(Number(cursor)) || 0), n = Math.max(1, Math.min(100, Math.floor(Number(limit)) || 50));
+      const page = all.slice(at, at + n).map(({ block, ...x }) => x);
+      return { block: v.block, checkedAt: Math.floor(v.at / 1000), total: all.length, listings: page, next: at + n < all.length ? String(at + n) : null };
+    },
+  };
+}

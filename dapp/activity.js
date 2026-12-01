@@ -30,7 +30,7 @@ export function fastItem(r, { fmt = (v) => String(v), now = Date.now() / 1000, p
     id: `fast:${r.id}`,
     patch: {
       kind: 'fast', label: `Fast bridge: ${fmt(BigInt(r.amount))} TAC`, status, pub, at: r.created * 1000, fa: r.at, title: r.title, note: r.detail, receive: r.receive,
-      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? (r.stopped ? 'The quote ran out before the lock was sent. Your TAC is still at your Bitcoin address.' : 'The lock came back to your Bitcoin address.') : undefined,
+      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? 'The lock came back to your Bitcoin address.' : undefined,
     },
   };
 }
@@ -66,6 +66,19 @@ export const OPENISH = ['open', 'sending'];
 // sending it reverts. That is a failure, and the row says so rather than offering to send it again.
 export const ahead = (next, cur) => next !== cur && (cur == null || cur === 'unknown' || next === 'settled' || next === 'confirmed' || (next === 'failed' && cur === 'proven') || (OPENISH.includes(next) && OPENISH.includes(cur)) || (RANK[next] ?? -1) > (RANK[cur] ?? -1));
 
+// The words a row keeps are short. A relay's job error, a label or a note is text from outside: one of megabytes would be kept in the browser's storage with every row, drawn on each
+// open of Activity, and survive a reload (and a store that is over its quota loses rows). Longer than any real message, it is cut.
+export const ACT_TEXT_MAX = 600;
+const TEXT_KEYS = ['err', 'label', 'stop', 'warn', 'note', 'title', 'selfErr'];
+export function shortText(patch) {
+  let out = patch;
+  for (const k of TEXT_KEYS) {
+    const v = patch?.[k];
+    if (typeof v === 'string' && v.length > ACT_TEXT_MAX) { if (out === patch) out = { ...patch }; out[k] = v.slice(0, ACT_TEXT_MAX) + '…'; }
+  }
+  return out;
+}
+
 export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = () => {}, onChange = () => {}, shared = false } = {}) {
   const state = readActivity();
   const fresh = () => { if (shared) Object.assign(state, readActivity()); };
@@ -82,6 +95,7 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
   }
   function put(id, patch) {
+    patch = shortText(patch);
     let it = get(id);
     const prev = it ? it.status : null;
     if (!it) {

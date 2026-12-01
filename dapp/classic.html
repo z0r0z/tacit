@@ -108,7 +108,7 @@
      so iOS Safari's stale-modulepreload cache flushes on every change. -->
 <link rel="modulepreload" href="./vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="./prf-wallet.js">
-<link rel="modulepreload" href="./tacit.js?cb=abd7f679">
+<link rel="modulepreload" href="./tacit.js?cb=3cb4ab88">
 <link rel="modulepreload" href="./bulletproofs-plus.js">
 <link rel="modulepreload" href="./amm-bjj.js">
 <link rel="modulepreload" href="./amm-sigma.js">
@@ -8846,6 +8846,51 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
 @media (max-width: 560px) {
   .bm-lane-note { margin-left: 12px; margin-right: 12px; }
 }
+/* limit orders (evm-limit-orders.js): the Market/Limit switch, the price field, the order
+   board that replaces the venues panel in Limit mode, and the "Your open orders" panel */
+.bm-modes { display: flex; gap: 16px; margin: 0 0 10px; border-bottom: 1px solid var(--bm-line); }
+.bm-modes button { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 4px 0 6px; cursor: pointer; color: var(--ink-mid); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+.bm-modes button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.bm-limit[hidden] { display: none; }
+.bm-pricehint { margin-top: 6px; font-size: 11px; color: var(--ink-mid); line-height: 1.45; }
+.bm-pricehint b { font-weight: 600; }
+.bm-good { color: var(--green); }
+.bm-book-sub { display: flex; justify-content: space-between; gap: 8px; padding: 7px 12px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mid); border-top: 1px solid var(--bm-line); background: var(--bg-alt); }
+.bm-book-sub a { color: inherit; text-transform: none; letter-spacing: 0; }
+.bm-book-head + .bm-book-sub { border-top: 0; }
+.bm-book-mid { padding: 6px 12px; font-size: 11px; text-align: center; color: var(--ink-mid); border-top: 1px solid var(--bm-line); }
+.bm-venues .bm-vrow.ask .v { color: var(--red); }
+.bm-venues .bm-vrow.bid .v { color: var(--green); }
+.bm-venues .bm-book-head.lim, .bm-venues .bm-vrow.ask, .bm-venues .bm-vrow.bid { grid-template-columns: 1.1fr 1fr 0.8fr 54px; }
+.bm-vrow .x { text-align: right; }
+.bm-fillbtn { background: var(--bg); border: 1px solid var(--ink); padding: 3px 0; width: 100%; font-size: 11px; cursor: pointer; color: var(--ink); }
+.bm-fillbtn:hover { background: var(--bg-alt); }
+.bm-vrow.mine { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.bm-vrow .bm-tag { font-style: normal; font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid var(--ink-faint); padding: 0 4px; margin-left: 4px; }
+.bm-orders { margin-top: 14px; border: 1px solid var(--ink); background: var(--bg); }
+.bm-orders[hidden] { display: none; }
+.bm-orders-head { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--bm-line); }
+.bm-orders-head h3 { margin: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
+.bm-orders .bm-empty, .bm-orders .bm-muted { color: var(--ink-mid); }
+.bm-orders .bm-empty { padding: 14px; font-size: 12px; line-height: 1.5; }
+.bm-orders-sub { padding: 7px 14px; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-mid); background: var(--bg-alt); border-top: 1px solid var(--bm-line); }
+.bm-ord { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--bm-line); }
+.bm-orders-head + .bm-ord { border-top: 0; }
+.bm-ord-main { flex: 1; min-width: 0; }
+.bm-ord-title { font-size: 12px; line-height: 1.4; }
+.bm-ord-title em, .bm-ord-sub em { color: var(--ink-mid); font-style: normal; }
+.bm-ord-sub { margin-top: 2px; font-size: 11px; line-height: 1.45; color: var(--ink-mid); }
+.bm-ord.closed { opacity: 0.7; }
+.bm-ord.expired .bm-ord-title { opacity: 0.7; }
+.bm-kind { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; color: #fff; }
+.bm-kind.buy { background: var(--buy); }
+.bm-kind.sell { background: var(--sell); }
+.bm-bar { display: block; height: 3px; margin-top: 6px; background: var(--bm-line); }
+.bm-bar > i { display: block; height: 100%; background: var(--ink); }
+.bm-ord-x { flex: none; background: var(--bg); border: 1px solid var(--ink); padding: 6px 12px; font-size: 11px; cursor: pointer; color: var(--ink); min-height: 32px; }
+.bm-ord-x:hover:not(:disabled) { background: var(--bg-alt); }
+.bm-ord-x:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 560px) { .bm-ord { flex-wrap: wrap; } .bm-ord-x { width: 100%; } }
 
 /* ── Shielded Send composer (confidential-send-tab.js) ───────────────────
    The tab is one long flow — identity, balance, composer, then a handful
@@ -11819,7 +11864,7 @@ body[data-market-mode="asset"] .market-intro-note { display: none; }
   </div>
 </div>
 
-<script type="module" src="./tacit.js?cb=abd7f679"></script>
+<script type="module" src="./tacit.js?cb=3cb4ab88"></script>
 
 <!-- Service worker registration moved into tacit.js (the dapp's CSP forbids
      inline scripts; only 'self' module scripts are allowed). See sw.js for

@@ -69,6 +69,8 @@ export function createMemDriver() {
       return { entries, complete: slice.length === names.length };
     },
 
+    async databaseSize() { return null; },   // memory has no disk to fill
+
     async sweepExpired() {
       let n = 0;
       const now = Date.now();

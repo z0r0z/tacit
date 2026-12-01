@@ -1,5 +1,6 @@
 import { bodyType } from '../rpc-body.js';
 import { refuses, logSpan } from '../eth-nodes.js';
+import * as NODES from '../eth-nodes.js';
 import { pace } from '../rpc-pace.js';
 import { communityTail } from '../community-nodes.js';
 export { bodyType };
@@ -15,6 +16,10 @@ export const QUOTA = /api usage limit|usage limit|quota|daily limit|request unit
 // "not there". 'tacit-light-first' = '0' in localStorage turns this off for one browser. A light node is recognised by its published log span, no host named here.
 const SHALLOW = new Set(['eth_chainId', 'eth_blockNumber', 'eth_getBalance', 'eth_getCode', 'eth_getStorageAt', 'eth_getTransactionCount', 'eth_call', 'eth_estimateGas', 'eth_gasPrice', 'eth_maxPriorityFeePerGas']);
 const isLight = (h) => typeof h === 'string' && logSpan(h) === 512;
+// A node that keeps history only from a published block (eth-nodes.js LIMITS since: ours) has no older transaction or receipt, and its null for one is not "not there": such an
+// answer is passed over while another node is left to ask. Read through the namespace with `?.`: eth-nodes.js is served without a cache token, so a page can hold it older than this file.
+const NULL_IS_MISS = new Set(['eth_getTransactionByHash', 'eth_getTransactionReceipt']);
+const partialHistory = (h) => typeof h === 'string' && NODES.historyFrom?.(h) != null;
 const lightFirst = (hosts, method) => {
   if (!SHALLOW.has(method) || !hosts.some(isLight)) return hosts;
   try { if (localStorage.getItem('tacit-light-first') === '0') return hosts; } catch { }
@@ -56,7 +61,7 @@ export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeo
     const urls = ordered.filter((h) => typeof h === 'string'), fine = urls.filter((h) => !refuses(h, method, params));
     const list = fine.length ? ordered.filter((h) => typeof h !== 'string' || fine.includes(h)) : ordered;
     const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), ctrls = new Set();
-    let next = 0, live = 0, over = false, last = null, hedge = 0, hedged = false;
+    let next = 0, live = 0, over = false, last = null, hedge = 0, hedged = false, softNull = false;
     const finish = (f, v) => { if (over) return; over = true; clearTimeout(hedge); for (const c of ctrls) c.abort(); f(v); };
     const launch = () => {
       if (over || next >= list.length) return;
@@ -71,12 +76,15 @@ export function hedgedRpc(hosts, method, params, { hedgeMs = hedgeDelay(), timeo
         if (!('result' in j)) throw new Error('rpc: no result');
         return j.result;
       })().then(
-        (v) => { clearTimeout(timer); ctrls.delete(ctrl); health?.ok(h); if (hedgeMs > 0) for (const c of ctrls) if (Date.now() - c.at >= hedgeMs) health?.fail(c.node, 'slow'); finish(resolve, v); },
+        (v) => {
+          clearTimeout(timer); ctrls.delete(ctrl); health?.ok(h);
+          if (v === null && NULL_IS_MISS.has(method) && partialHistory(h) && (next < list.length || live > 1)) { softNull = true; live--; if (next < list.length) launch(); return; }
+          if (hedgeMs > 0) for (const c of ctrls) if (Date.now() - c.at >= hedgeMs) health?.fail(c.node, 'slow'); finish(resolve, v); },
         (e) => {
           clearTimeout(timer); ctrls.delete(ctrl); live--; if (over) return;
           if (e.revert) return finish(reject, e);
           if (health && (!e.rpc || health.strict || LIMITED.test(e.message))) { const kind = ctrl.timedOut ? 'slow' : QUOTA.test(e.message) ? 'quota' : e.status === 429 || LIMITED.test(e.message) ? 'limited' : 'down'; health.fail(h, kind, kind === 'quota' ? toldMs(e) : null); }
-          last = e; if (next < list.length) launch(); else if (!live) finish(reject, last);
+          last = e; if (next < list.length) launch(); else if (!live) { if (softNull) finish(resolve, null); else finish(reject, last); }
         },
       );
     };

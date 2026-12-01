@@ -206,7 +206,7 @@ try {
   await tileBridge();
   ok(await until('the bridge does not follow', '#hx-routes'), 'tile: a note with a history through the shielded pool says so without being picked, before the proof reaches it');
   rs = await rows();
-  ok(rs.length === 2 && rs.filter((r) => /Its history includes a move through Bitcoin’s shielded pool, which the bridge does not follow\. The fast bridge can take it when a provider has room\./.test(r.t)).length === 1
+  ok(rs.length === 2 && rs.filter((r) => /Its history includes a move through Bitcoin’s shielded pool, which the bridge does not follow\. Pick it to ask the fast bridge, or sell it for sats on Bitcoin\./.test(r.t)).length === 1
     && rs.filter((r) => /waiting for Bitcoin’s proof on Ethereum/.test(r.t)).length === 1, `tile: that note says why, and the other still waits for the proof (${JSON.stringify(rs)})`);
   await page.evaluate(() => { sessionStorage.removeItem('__pool'); sessionStorage.setItem('__traced', '0'); });
   await page.goto(BASE + '/', { waitUntil: 'commit' });

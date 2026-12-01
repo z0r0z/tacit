@@ -10,6 +10,9 @@
 //   KINDS      the work this node takes: answer (a visitor's question), scan (a code review window), agent (one turn of a coding agent, for a node that holds a BIG model:
 //              point LLM_URL at it and set MODEL_ID to its name; the help desk hands agent turns only to nodes it has measured as big and whose model is on its list), or a mix (default answer,scan). A slow machine
 //              (a laptop) should take scan only: a visitor waits for an answer, and the help desk gives it to whichever node is free.
+//              vision (a screenshot or three to describe, for a node whose model server was started with the model's vision file, `--mmproj`; the help desk hands pictures only to nodes
+//              that say so and run a model on its list. The words that describe the picture go back as text. Add it to KINDS only when the model server really reads pictures: at start this
+//              node asks the server (GET /props) and stops taking pictures if it says it cannot.)
 //
 // Nothing a job contains is run: it is a list of chat messages, passed to the model as text, and the reply goes back as text.
 // The help desk checks what comes back; a node that answers wrongly or repeatedly fails its checks is paused for an hour.
@@ -19,6 +22,7 @@ import { execFileSync } from 'node:child_process';
 
 export const MAX_JOB = 24_000;     // bytes of messages accepted
 export const MAX_REPLY = 16_000;   // characters of answer sent back
+export const MAX_VISION_JOB = 6_500_000, MAX_VISION_REPLY = 6_000;   // up to three pictures as data addresses (each up to 1.5 MB), and the words that describe them
 export const MAX_AGENT_JOB = 400_000, MAX_AGENT_REPLY = 24_000;   // an agent turn carries a whole conversation and its tools, and the model's reply may hold a patch
 const DEFAULT_MODEL = 'qwen3.5-4b-q4_k_m';
 
@@ -65,6 +69,26 @@ export function clampAgentJob(job) {
   if (JSON.stringify({ messages, tools }).length > MAX_AGENT_JOB) return null;
   const clamp = (x, lo, hi, d) => (Number.isFinite(Number(x)) && x !== null && x !== undefined ? Math.min(hi, Math.max(lo, Number(x))) : d);
   return { id, messages, tools, max_tokens: Math.floor(clamp(job.max_tokens, 16, 2048, 1024)), temperature: clamp(job.temperature, 0, 1, 0.2), seed: Number.isInteger(job.seed) ? job.seed : undefined };
+}
+
+// a picture job as the help desk sends it, cut down to what this node will run: null for one it will not. Exactly a system text and a user message made of one text and one to three pictures
+// (data addresses of a PNG, JPEG or WebP), within the size limit; nothing else is passed to the model. The words that come back are text for the caller to read; nothing in them is run here.
+const PICTURE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export function clampVisionJob(job) {
+  const id = job?.id;
+  if (typeof id !== 'string' || !id || id.length > 64) return null;
+  const messages = job.messages;
+  if (!Array.isArray(messages) || messages.length !== 2) return null;
+  const [sys, user] = messages;
+  if (!sys || sys.role !== 'system' || typeof sys.content !== 'string' || sys.content.length > 4000) return null;
+  if (!user || user.role !== 'user' || !Array.isArray(user.content) || user.content.length < 2 || user.content.length > 4) return null;
+  const [ask, ...pictures] = user.content;
+  if (!ask || ask.type !== 'text' || typeof ask.text !== 'string' || ask.text.length > 1500) return null;
+  if (!pictures.every((p) => p && p.type === 'image_url' && typeof p.image_url?.url === 'string' && PICTURE.test(p.image_url.url))) return null;
+  if (JSON.stringify(messages).length > MAX_VISION_JOB) return null;
+  const clamp = (x, lo, hi, d) => (Number.isFinite(Number(x)) && x !== null && x !== undefined ? Math.min(hi, Math.max(lo, Number(x))) : d);
+  return { id, messages: [{ role: 'system', content: sys.content }, { role: 'user', content: [{ type: 'text', text: ask.text }, ...pictures.map((p) => ({ type: 'image_url', image_url: { url: p.image_url.url } }))] }],
+    max_tokens: Math.floor(clamp(job.max_tokens, 16, 900, 700)), temperature: clamp(job.temperature, 0, 0.3, 0.1) };
 }
 
 // a signal that fires after ms, or when `signal` does (AbortSignal.any needs Node 20.3; this runs on 18)
@@ -120,6 +144,27 @@ export async function leaseOne({ api, llm, miner, model = DEFAULT_MODEL, kinds =
     }
     return 'failed';
   }
+  if (got.body.kind === 'vision') {
+    // a screenshot or three to describe: the chat (with the pictures) goes to the local model, which must have been started with its vision file, and the words it writes go back as text.
+    const vjob = kinds.includes('vision') ? clampVisionJob(got.body) : null;
+    if (!vjob) { if (typeof got.body.id === 'string') await post('submit', { id: got.body.id, lease, miner, error: 'a job this node will not run' }); return 'failed'; }
+    const t0 = Date.now(); let words = '';
+    try {
+      const r = await fetch(`${llm}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: within(Number(process.env.VISION_TURN_MS || 240000), signal),
+        body: JSON.stringify({ model: 'local', temperature: vjob.temperature, max_tokens: vjob.max_tokens, chat_template_kwargs: { enable_thinking: false }, messages: vjob.messages }) });
+      if (!r.ok) { await post('submit', { id: vjob.id, lease, miner, error: `the model answered HTTP ${r.status}` }); say(`gave up ${vjob.id}: HTTP ${r.status}`); return 'failed'; }
+      words = String((await r.json())?.choices?.[0]?.message?.content ?? '').trim();
+    } catch { await post('submit', { id: vjob.id, lease, miner, error: 'the model did not answer' }); say(`gave up ${vjob.id}: no answer`); return 'failed'; }
+    if (!words) { await post('submit', { id: vjob.id, lease, miner, error: 'the model gave no answer' }); return 'failed'; }
+    words = [...words].slice(0, MAX_VISION_REPLY).join('');
+    for (let i = 0; i < 3; i++) {
+      const s2 = await post('submit', { id: vjob.id, lease, miner, text: words, ms: Date.now() - t0 });
+      if (s2?.code === 200) { say(`picture job ${vjob.id} in ${((Date.now() - t0) / 1000).toFixed(1)} s`); return 'worked'; }
+      if (s2 && s2.code !== 503) break;
+      await sleep(5000, signal);
+    }
+    return 'failed';
+  }
   const job = clampJob(got.body);
   if (!job) { if (typeof got.body.id === 'string') await post('submit', { id: got.body.id, lease, miner, error: 'a job this node will not run' }); return 'failed'; }
   const giveUp = async (why) => { await post('submit', { id: job.id, lease, miner, error: why }); say(`gave up ${job.id}: ${why}`); return 'failed'; };
@@ -157,6 +202,17 @@ export async function run({ api, llm, miner, model, kinds, say = () => {}, signa
   }
 }
 
+// Does the model server read pictures? llama.cpp's server says so in GET /props (modalities.vision). Only a clear "no" counts: a server that does not answer, or an older one that does not say,
+// is given the benefit of the doubt (a picture job it cannot do is handed back, as any job a node fails is).
+export async function readsPictures(llm, fetchImpl = fetch) {
+  try {
+    const r = await fetchImpl(`${llm}/props`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return true;
+    const v = (await r.json())?.modalities?.vision;
+    return v !== false;
+  } catch { return true; }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const api = (process.env.HELPDESK_API || 'https://tacit-helpdesk.onrender.com').replace(/\/$/, '');
   const llm = (process.env.LLM_URL || 'http://127.0.0.1:8095').replace(/\/$/, '');
@@ -166,8 +222,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => ac.abort());
   const say = (t) => console.error(`${new Date().toISOString().slice(11, 19)} ${t}`);
   say(`help desk node for ${miner}: ${api}, model at ${llm}`);
-  const kinds = (process.env.KINDS || 'answer,scan').split(',').map((k) => k.trim()).filter((k) => k === 'answer' || k === 'scan' || k === 'agent');
-  if (!kinds.length) { console.error('KINDS must name answer, scan and/or agent.'); process.exit(2); }
+  const kinds = (process.env.KINDS || 'answer,scan').split(',').map((k) => k.trim()).filter((k) => k === 'answer' || k === 'scan' || k === 'agent' || k === 'vision');
+  if (!kinds.length) { console.error('KINDS must name answer, scan, agent and/or vision.'); process.exit(2); }
+  if (kinds.includes('vision') && !(await readsPictures(llm))) { kinds.splice(kinds.indexOf('vision'), 1); say('vision: the model server says it cannot read pictures (start it with the model\'s vision file, --mmproj): this node will not take pictures'); if (!kinds.length) process.exit(2); }
   say(`taking: ${kinds.join(' and ')}`);
   await run({ api, llm, miner, model: process.env.MODEL_ID || undefined, kinds, say, signal: ac.signal });
 }

@@ -2,11 +2,11 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=b6cca111';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=087d74fa';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
-import { makeAddEth } from '/btc/add-eth.js?cb=00efbd39';
+import { makeAddEth } from '/btc/add-eth.js?cb=1db8c3fa';
 import { mountSendPanel } from '/btc/panel.js?cb=4e01aedd';
 import { makePayout } from '/btc/payout.js?cb=3b028d52';
 
@@ -19,12 +19,12 @@ const HOUSE = 'https://tacit-fastbridge-pair-lp.onrender.com', FUND_MS = 300000;
 function asked() {
   const q = new URLSearchParams(location.search), f = String(q.get('from') || '').toUpperCase(), t = String(q.get('to') || '').toUpperCase(), d = String(q.get('dir') || '').toLowerCase();
   const dir = d === 'e2b' || (f === 'ETH' && t === 'BTC') ? 'e2b' : 'b2e', a = q.get('amt') || '';
-  return { dir, amt: /^\d{0,12}(?:\.\d{1,8})?$/.test(a) ? a : '' };
+  return { dir, amt: /^\d{0,12}(?:\.\d{1,8})?$/.test(a) ? a : '', src: dir === 'e2b' && String(q.get('from-at') || '').toLowerCase() === 'wallet' ? 'wallet' : 'private' };
 }
 function follow(st) {
   if (!history.replaceState) return;
   const q = new URLSearchParams();
-  if (st.dir === 'e2b') q.set('dir', 'e2b');
+  if (st.dir === 'e2b') { q.set('dir', 'e2b'); if (st.src === 'wallet') q.set('from-at', 'wallet'); }
   if (st.amt && /^\d{0,12}(?:\.\d{1,8})?$/.test(st.amt)) q.set('amt', st.amt);
   const want = `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`;
   if (want !== location.pathname + location.search + location.hash) history.replaceState(null, '', want);
@@ -54,7 +54,7 @@ let marketModuleP = null;
 let marketWarmed = false;
 const marketModule = () => {
   if (!marketWarmed) { marketWarmed = true; const t = $('warm'); if (t) document.head.append(t.content.cloneNode(true)); }
-  return (marketModuleP ||= import('/swap/atomic-market.js?cb=3901895a').catch((e) => { marketModuleP = null; throw e; }));
+  return (marketModuleP ||= import('/swap/atomic-market.js?cb=a4d1cfe6').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
@@ -198,6 +198,7 @@ let minePrimed = false;
 function mineSummary() {
   const list = $('mine-list'), cards = [...list.querySelectorAll(':scope > div[data-rec]')];
   const w = cards.filter((c) => c.classList.contains('wait')), dn = cards.filter((c) => c.classList.contains('ok')), wn = cards.filter((c) => c.classList.contains('warn'));
+  const idle = cards.filter((c) => c.classList.contains('idle'));   // (stopped with nothing moved: said, not counted as needing attention)
   const attn = new Set([...wn, ...list.querySelectorAll('small.slow, small.paid.err')].map((e) => (e.closest('[data-rec]') || e).dataset.rec));
   const fresh = new Set();
   for (const c of w) { seenWorking.add(c.dataset.rec); fresh.add(c.dataset.rec); }
@@ -216,6 +217,7 @@ function mineSummary() {
   if (w.length) bits.push(`${w.length} in progress`);
   if (attn.size) bits.push(`${attn.size} need${attn.size === 1 ? 's' : ''} attention`);
   if (dn.length) bits.push(`${dn.length} done`);
+  if (idle.length) bits.push(`${idle.length} stopped`);
   setSum('mine-sum', bits.length ? bits.join(' · ') : lane.unlocked ? (lane.looking ? 'looking for your swaps…' : 'none yet') : 'sign in');
 }
 function walletSummaries() {
@@ -279,7 +281,7 @@ for (const ev of ['pointerenter', 'focusin', 'touchstart']) $('atomic').addEvent
 // panel, or a swap found again from the key, which does not know its amount) the amount is chosen here, up to the largest private amount that goes in one
 // withdrawal (Max), and the dialog sends it and shows the Etherscan link.
 async function withdraw({ id = null, units = null } = {}) {
-  const { overlay } = await import('/trade/sheet.js?cb=d857446c');
+  const { overlay } = await import('/trade/sheet.js?cb=dc9667e1');
   const o = overlay({ title: 'Send ETH to an address' });
   const own = lane.ethAddress(), fixed = units != null && units > 0n;
   const field = 'min-height:40px;padding:6px 10px;font:13px var(--mono, monospace)';
@@ -301,7 +303,7 @@ async function withdraw({ id = null, units = null } = {}) {
     if (busy) return;
     const other = o.body.querySelector('input[name="wd-to"]:checked')?.value !== 'own', t = target(), chk = payout.checkAddress(addr.value), v = amount();
     addr.hidden = !other;
-    if (v && v !== feeFor) { const my = ++seq; feeFor = v; fee = null; payout.quote(v).then((f) => { if (my === seq) { fee = f; paint(); } }, () => { if (my === seq) { say.textContent = 'The fee could not be read just now. Try again soon.'; } }); }
+    if (v && v !== feeFor) { const my = ++seq; feeFor = v; fee = null; payout.quote(v).then((f) => { if (my === seq) { fee = f; paint(); } }, () => { if (my === seq) { feeFor = null; say.textContent = 'The fee could not be read just now. Trying again.'; setTimeout(() => { if (my === seq && !busy && o.body.isConnected) paint(); }, 8000); } }); }
     const tooMuch = !fixed && v && max != null && v > max, tooLittle = v && fee && fee.net <= 0n;
     go.disabled = !t || !v || !fee || feeFor !== v || tooMuch || tooLittle;
     say.textContent = other && addr.value.trim() && !chk.ok ? chk.why
@@ -380,7 +382,7 @@ for (const pre of document.querySelectorAll('.cmd pre')) {
 }
 
 ddWatch();
-if (first.amt) lane.set({ amt: first.amt });
+if (first.amt || first.src === 'wallet') lane.set({ ...(first.amt ? { amt: first.amt } : {}), src: first.src });
 market().catch(() => {});
 lane.show();
 paintChip();

@@ -45,7 +45,7 @@ The older **light profile** (`light/`: Nethermind's light client + a pruned bitc
 | all headers | every node | ~15 GB |
 | block bodies + tx-hash lookup from block 25,998,000 | log scans from the pool's deploy block (25,998,736) name transactions by hash; any of our txs by hash | ~42 GB |
 | receipts from block 25,998,000 | `eth_getLogs` back to the deploy block, 50,000-block spans | ~28 GB |
-| state history, last **100,800 blocks (~14 days)** | `debug_traceTransaction` of a claim needs the state before its block; claims are read hours to ~2 days after landing, so 14 days is 7x the need. It costs ~3.6 GB per 50,000 blocks (28 days would be ~20 GB). Also covers the vault keeper's `eth_getProof` ~8 h back | ~10 GB |
+| state history, last **648,000 blocks (~90 days)** | `debug_traceTransaction` of a claim needs the state before its block; 90 days covers any support case. It costs ~3.6 GB per 50,000 blocks, and the window fills going forward (pruned history does not come back). A proof this far back is NOT practical on reth v2.11.0 (measured on the box: 0.2–0.45 s per block of age, so 9–18 minutes for 2,400 blocks): `eth_getProof` is quick only within ~50 blocks, and the vault keeper keeps a public node for old proofs | ~47 GB |
 | indices rebuilt for the above | tx lookup, history | ~10–20 GB |
 | lighthouse (checkpoint sync, back-fill to the weak-subjectivity period, blobs pruned) | consensus | ~150–250 GB |
 
@@ -57,6 +57,14 @@ flags and this `reth.toml`: the pool-calls **JavaScript tracer** (keeps only the
 calls), `callTracer` with `tracerConfig`, and `trace_transaction`. The node's `debug`/`trace` APIs are on the compose network only; the gateway
 passes them **only** on the keyed path, only for one transaction, only those three forms (the JavaScript tracer only for a pool in
 `TRACE_POOLS`; any other JavaScript is code run inside the node and is refused), timeout capped at 20 s, answer capped at 4 MB, two at a time.
+
+| Block trace (`INTERNAL_BLOCK_TRACE=1`, off by default, needs `INTERNAL_TRACE=1`) | |
+|---|---|
+| who | an `INTERNAL_KEYS` holder only (the tacitscan indexer's key); `-32601` on the public path and when the flag is off |
+| request | `debug_traceBlockByNumber` `["0x<number>" \| "latest" \| "finalized" \| "safe", { "tracer": "callTracer", "tracerConfig"?: { "onlyTopCall"?, "withLog"? }, "timeout"?: "15s" }]`: no JavaScript tracer, no other option or tag, no decimal numbers (`-32602`) |
+| caps | timeout 30 s (`BLOCK_TRACE_TIMEOUT_SEC`), answer 32 MB (`BLOCK_TRACE_MAX_BYTES`, refused not buffered), one at a time in its own slot (a transaction trace still runs), cost 1000 budget units against 50 for a transaction trace |
+
+The indexer (`tacitscan` `readBlockCallTraces`, `indexer/scripts/verify-rpcs.mjs`) sends exactly `["0x<height>", { tracer: 'callTracer', timeout: '15s' }]` and needs one `{ txHash, result }` entry per transaction in the block; reth's `debug` API is already on (`--http.api=…,debug,trace`).
 
 **Bitcoin: bitcoind (no prune, txindex=1) + romanz/electrs**, not Blockstream's esplora index (~1 TB more). ~0.82 TB of blocks (incl. undo),
 ~70 GB txindex, ~12 GB chainstate, electrs ~60 GB: **≈ 0.96 TB**, growing ~70–90 GB/yr.
@@ -74,15 +82,17 @@ The gateway serves esplora's paths from these two (`btc-index.mjs`). Every path 
 | `/address/<a>/txs`, `/txs/chain[/<last>]`, `/txs/mempool` (and `/scripthash/…`) | electrs history + bitcoind | 50 mempool + 25 confirmed, newest first; pages of 25 |
 | `/address/<a>`, `/scripthash/<h>` (stats) | electrs history + bitcoind | computed from the history; **501** above 300 transactions |
 | `/block/<hash>`, `/header`, `/status`, `/raw`, `/txids`, `/txid/<i>`, `/blocks[/<h>]` | bitcoind | |
+| `/block/<hash>/txs[/<i>]` | bitcoind (ids from one getblock, transactions batched) | 25 full transactions from a multiple of 25, as an explorer's indexer walks a block (cost 5) |
 | `/fee-estimates`, `/v1/fees/recommended` | bitcoind `estimatesmartfee`, `getmempoolinfo` | the second in mempool.space's shape (whole sat/vB, never under 1) |
 | `/mempool`, `/mempool/txids` | bitcoind + electrs fee histogram | |
 | `POST /tx` | bitcoind `sendrawtransaction` | only with `ALLOW_BROADCAST=1` |
-| `/mempool/recent`, `/block/<hash>/txs[/<i>]`, addresses with >10,000 txs (electrs' lookup limit) | — | **501**. Cheapest fallback: none needed, the pages keep mempool.space / blockstream.info after us in their lists. mempool.space's own `/v1/blocks` (fee-floor.js) is not esplora and stays on mempool.space |
+| `/mempool/recent`, addresses with >10,000 txs (electrs' lookup limit) | — | **501**. Cheapest fallback: none needed, the pages keep mempool.space / blockstream.info after us in their lists. mempool.space's own `/v1/blocks` (fee-floor.js) is not esplora and stays on mempool.space |
 
 **Total ≈ 1.6 TB today, ≈ 2 TB in a year**, on 3.84 TB of NVMe.
 
-**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 14 (dbcache 10 GB for the first sync, 2 GB after), electrs 4, gateway 0.5,
-Caddy 0.25: ~51 GB of ceilings. reth's database is memory-mapped; its file pages count against its ceiling and are reclaimed, not killed.
+**Memory (64 GB)**: reth 24 GB ceiling, lighthouse 8, bitcoind 30 (dbcache 10 GB for the first sync, 2 GB after; the rest is room for its page cache: at a 14 GB ceiling the first
+sync re-read its 11 GB chainstate from disk without end and fell from 1,000 to 20 blocks a minute), electrs 4, gateway 0.5, Caddy 0.25: ~67 GB of ceilings, which is more than the box
+has on purpose: reth's database is memory-mapped and bitcoind reads its own, their file pages count against their ceilings and are reclaimed, not killed.
 CPU is shared by weight (reth 2048, lighthouse/bitcoind/gateway 1024, electrs 512), not capped, so whatever is syncing gets the idle cores.
 
 **Disks: RAID0 across the two NVMe drives** (one ~3.5 TiB volume). Chain data is re-downloadable, the config is this repo plus one `.env`, and
@@ -101,7 +111,7 @@ schedule; not worth the extra steps.
 
 **Monthly, today vs after**: today the light profile costs the Vast box `tacit-light-nodes` 62117599 (~$97/mo) + `tacit-node-gw` on Render
 (~$7/mo) ≈ **$104/mo** and serves latest-state reads only. After: auction box **~€50–90/mo** (AX102 ~€110–130) + the same Render gateway
-($7) ≈ the same money, with full log history from the pool's deploy block, 14 days of state history, traces, and Bitcoin history.
+($7) ≈ the same money, with full log history from the pool's deploy block, 90 days of state history, traces, and Bitcoin history.
 
 ## The owner's steps
 
@@ -136,7 +146,7 @@ schedule; not worth the extra steps.
 
 | | how | estimate |
 |---|---|---|
-| reth | snapshot (snapshots.reth.rs, reth's own): state + headers + bodies/receipts since the deploy block + 100,800 blocks of state history, **~212 GB download** | 0.5–2 h download, ~1 h unpack, 1–3 h rebuilding tx lookup and history indices, <1 h catching up from the snapshot's day: **~3–6 h** |
+| reth | snapshot (snapshots.reth.rs, reth's own): state + headers + bodies/receipts since the deploy block + the state history asked for with `--with-state-history-distance` (648,000 blocks here), **~214 GB download** | 0.5–2 h download, ~1 h unpack, 1–3 h rebuilding tx lookup and history indices, <1 h catching up from the snapshot's day: **~3–6 h** |
 | reth (no snapshot, `RETH_FROM_SCRATCH=1`) | execute all 26.5M blocks | 2–4 days, and more disk at the peak (bodies and changesets are written before they are pruned) |
 | lighthouse | checkpoint sync | minutes; back-fill continues in the background |
 | bitcoind | IBD, `assumevalid` (Core's default), dbcache 10 GB | download-bound, ~800 GB: **~12–24 h**; txindex builds alongside |
@@ -144,6 +154,22 @@ schedule; not worth the extra steps.
 
 The snapshot's state is trusted only until the next block: reth recomputes the state root of every block after it, so a bad snapshot stops the
 node instead of serving wrong answers. Box ready: Ethereum within the first day, Bitcoin in ~1–1.5 days.
+
+## Alerting
+
+Render's `tacit-monitor` cron (every 5 minutes, `worker-relay/src/lib/node-box-health.js`) reads `https://node.tacit.finance/health` (retried three times before the box is called unreachable) and the browser gateway's `/health`.
+A **critical** fails the run, which is the page (Render's cron-failure mail); a **warning** is logged and posted to `ALERT_WEBHOOK_URL` when one is set.
+
+| what | warning | critical |
+|---|---|---|
+| box unreachable or unreadable | | yes |
+| Ethereum head age (`eth.ageSec`) | 120 s | 600 s, or reth/lighthouse unreachable |
+| chain disk (`disk.usedPct`, from an empty probe directory on it) | 85% | 93% |
+| Bitcoin (only with `NODE_BOX_BTC=1` on the monitor, set once the first sync is done) | syncing again; index 4+ blocks behind; no block for 2 h | node or electrs not answering; index 19+ behind; no block for 4 h |
+| browser gateway (`tacit-node-gw`) down or its Ethereum head over 300 s old | yes (never a page: pages fall back to public nodes) | |
+
+`/health` also reports `btc.tipAgeSec` and `disk.usedPct`: two numbers and nothing about who asked or what. The gateway sees only an EMPTY `probe/` directory on the chain disk (read-only), never chain data, the jwt secret or `.env`.
+Not covered by an alert: new client releases and hard forks (versions are pinned by digest: watch the reth, lighthouse and Bitcoin Core release pages), and a pending OS reboot (stop the containers first, `docker compose stop`, so reth can flush: the OS waits ~90 s, reth wants up to 5 minutes).
 
 ## Acceptance (node-check, from any machine with Node 22)
 
@@ -154,7 +180,7 @@ node tools/node-check.mjs --btc-rpc http://tacit:<BTC_RPC_PASS>@127.0.0.1:8332  
 curl -s https://node.tacit.finance/health      # 200 only when the Ethereum head is <2 min old, bitcoind is synced and electrs is ≤2 blocks behind
 ```
 
-Roles: `eth-reads`, `eth-proofs` (proof 2,400 blocks back), `eth-wide-logs` (logs from the deploy block equal an archive's), `eth-browser`
+Roles: `eth-reads`, `eth-proofs` (proof 2,400 blocks back; reth v2.11.0 takes minutes, so this role fails on our box and the vault keeper keeps its public node), `eth-wide-logs` (logs from the deploy block equal an archive's), `eth-browser`
 (CORS, text/plain, no admin/debug/txpool, tracing refused to visitors), **`eth-trace`** (a recent pool transaction and one ~2 days old traced with
 the dapp's own tracer through the keyed path, pool calls equal to public tracers'), `btc-reads`, **`btc-index`** (a transaction whole, its
 outspends and merkle proof, an address's stats, utxo and every history page compared with mempool.space/blockstream), `btc-browser`,
@@ -187,8 +213,7 @@ decide whether shallow reads should still prefer it) and raise its `eth_getLogs`
 `confidential-recovery-btc.js`, `btcswap-page.js`, `burndep-ux.js`, `fastbridge-btc.js`, `weld/stats/read.js`). Same host, so the CSP does not
 change. `ALLOW_BROADCAST=1` only after a test broadcast of one of our transactions relays.
 
-Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: vault keeper `RPC`, `BTC_POOL_ESPLORA`,
-header relay `--esplora`, `SOURCE_EXECUTION_RPC`/`SOURCE_PROOF_RPC`). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
+Services that read through the box directly use `https://node.tacit.finance/k/<KEY>/…` (README of each: `BTC_POOL_ESPLORA`, header relay `--esplora`, `SOURCE_EXECUTION_RPC`; not the vault keeper's `RPC`, which needs old `eth_getProof` and keeps a public node; the relay's `SOURCE_PROOF_RPC` proves at the finalized block, 64 to 96 blocks back, and may list ours: the keyed path answers `eth_getProof` up to `INTERNAL_PROOF_DEPTH` (128) blocks back, in 20 to 25 seconds on reth while Bitcoin syncs (150 back passes the gateway's 30 s timeout), while a visitor is held to `PROOF_MAX_DEPTH` (12)). The relays' `RPC_URL` only with `INTERNAL_SENDS=1` (they send through it).
 
 **Rollback**: restore `ETH_UPSTREAM` to the noted Vast URL (while the Vast box exists; after that, delete `ETH_UPSTREAM`/`BTC_ESPLORA_UPSTREAM`
 so the Render gateway answers 404 and the pages use the next node in their lists) and deploy; drop the box from `FB_LP_*`; revert (c)'s commit.
@@ -200,8 +225,26 @@ On the box, `docker compose down` stops everything without touching chain data.
 - **Upgrades**: bump the tag *and* digest in `docker-compose.yml` (reth, lighthouse, Caddy), the args in `bitcoind/Dockerfile` or
   `electrs/Dockerfile`; `docker compose --profile eth --profile btc up -d --build`. Upgrade lighthouse and reth together around hard forks.
 - **If a node dies**: every consumer falls back to the public list it had. Fix at leisure; do not point consumers at a half-synced node.
-- **Older history** (earlier logs, older traces): lower the `before`/`distance` values in `reth.toml` and resync that part (`reth download`
-  with the matching `--with-*` flags, or from scratch).
+- **Older history** (earlier logs, older traces): `reth.toml` only says what to *keep*; the history has to be in the data. History pruned earlier
+  never comes back, and widening `distance` alone fills the window forward only. We learned this on 2026-11-30: the node was first built with
+  the snapshot's default 100,800 blocks, then `reth.toml` was widened to 648,000, and traces older than ~14 days failed ("insufficient
+  changesets"). The fix is a fresh download that asks for the whole window, **not** a from-scratch resync (reth's archive snapshot has it):
+  `reth download --with-txs-since=25998000 --with-receipts-since=25998000 --with-state-history-distance=648000` (same flags as `reth-snapshot`).
+  The state alone unpacks to ~271 GB and needs its compressed copy beside it, so a second copy does NOT fit next to the live one on this disk
+  (~490 GB free): replace in place. Order that worked, ~1 h 20 min of Ethereum downtime: point `tacit-node-gw`'s `ETH_UPSTREAM` at a public node and
+  deploy (the keyed services keep fallback lists; check each one first), `docker compose --profile eth stop reth`, delete `/srv/chain/reth`, run the
+  download into it, `docker compose --profile eth up -d reth`, wait for `/health` `eth.ageSec` to drop (it rebuilds tx lookup and history indexes, then
+  executes the blocks since the snapshot), run `tools/node-check.mjs` and trace a ~70-day-old block through `/k/<KEY>/eth`, then restore `ETH_UPSTREAM`.
+  Rolling back after the delete is the same download again (~1 h).
+
+## Checkpoints
+
+`checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
+(`gettxoutsetinfo hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
+It only reads. The UTXO hash walks the whole chainstate (a few minutes of disk reads), so it runs weekly at a quiet hour:
+
+    echo '30 3 * * 0 root /opt/tacit/own-nodes/checkpoint.sh >> /var/log/tacit-checkpoint.log 2>&1' > /etc/cron.d/tacit-checkpoint
 
 ## What the nodes see (the privacy line)
 
@@ -218,5 +261,5 @@ Verified on the laptop: the gateway, trace path and esplora index against stub n
 end to end through the gateway against a real `reth v2.11.0 --dev` node with the compose RPC flags and this `reth.toml` (pool tracer, callTracer,
 a reverted subframe dropped, visitors refused); `reth config` parses `reth.toml`; the snapshot `--with-*` flags exist in v2.11.0 and match
 `reth.toml` (test); every image digest was read from its registry. **Not run here** (no Docker daemon or disk): the images, the snapshot download,
-the sync, lighthouse↔reth, electrs v0.12.1 against Core 30.5, the build-time signature checks. `node-check` on the box is what says whether they
+the sync, lighthouse↔reth. The first run on the box (2026-11-28) found three things the stubs could not: electrs v0.12.1 needs Core 31+ and `rest=1` (the Dockerfile now builds Core 31.3), and it takes its password from its config file, not the environment (the compose entrypoint writes that file at start). `node-check` on the box is what says whether they
 came out right; nothing in production changes until a consumer is pointed at the box.

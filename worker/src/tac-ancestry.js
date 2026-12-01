@@ -12,8 +12,9 @@
 // instead, mirroring the dapp's own bar for crediting a balance.
 //
 // Scope: covers every opcode whose conservation is provable from Bitcoin data alone — T_CETCH, T_MINT,
-// T_CXFER(_BPP), T_BURN, T_AXFER(_BPP), T_AXFER_VAR(_BPP), T_CXFER_BOUND. An ancestor under any other
-// opcode (a Bitcoin-pool exit note, a cross-out mint whose validity rests on the reflection guest's own
+// T_CXFER(_BPP), T_BURN, T_AXFER(_BPP), T_AXFER_VAR(_BPP), T_CXFER_BOUND — and a Bitcoin-pool exit
+// (T_BTC_SPEND), whose root is the pool replay's own record of the exit (see the exit branch below). An
+// ancestor under any other opcode (a cross-out mint whose validity rests on the reflection guest's own
 // Ethereum-state proof rather than on anything checkable here, …) fails closed — verification stops and
 // the UTXO is treated as unproven, not credited. That is a coverage gap for a holder whose TAC arrived by
 // one of those rarer paths, not a soundness gap: failing closed can only ever under-grant, never over-grant.
@@ -25,6 +26,10 @@
 export function makeTacAncestry({
   apiJson, secp, sha256, hexToBytes, bytesToHex, concatBytes,
   decodeEnvelopeScript, bpRangeAggVerify, bppRangeVerify, verifySchnorr, kernelMsg, H,
+  // Both optional: without them a pool exit stays an uncovered opcode. poolExitRecord(env, network, txid, vout) is the
+  // pool replay's record of that exit ({ exists, asset, cx, cy, height }, or a throw when it cannot be read);
+  // parseSpend reads a T_BTC_SPEND payload the way the pool does.
+  poolExitRecord = null, parseSpend = null,
 }) {
   const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
   const ZERO = secp.ProjectivePoint.ZERO;
@@ -34,7 +39,7 @@ export function makeTacAncestry({
   const safeMult = (P, s) => { const x = ((BigInt(s) % SECP_N) + SECP_N) % SECP_N; return x === 0n ? ZERO : P.multiply(x); };
 
   const T_CETCH = 0x21, T_CXFER_BPP = 0x22, T_CXFER = 0x23, T_MINT = 0x24, T_BURN = 0x25, T_AXFER = 0x26, T_AXFER_BPP = 0x3C;
-  const T_AXFER_VAR = 0x37, T_AXFER_VAR_BPP = 0x3D, T_CXFER_BOUND = 0x39;
+  const T_AXFER_VAR = 0x37, T_AXFER_VAR_BPP = 0x3D, T_CXFER_BOUND = 0x39, T_BTC_SPEND = 0x6D;
 
   // ---- local decoders (raw-byte fields — kernel_sig/rangeproof/issuer_sig included, unlike index.js's
   // display-only decoders, which discard exactly those fields since they never needed to verify them) ----
@@ -216,10 +221,23 @@ export function makeTacAncestry({
 
   // `env` carries the runtime bindings (KV etc.) — passed through to apiJson exactly like every other
   // call site in index.js, never captured at factory time.
+  //
+  // opts.deadline (a Date.now() value): the walk reads no new hop after it and answers OUT_OF_TIME instead. A history can be
+  // hundreds of hops wide as well as deep (one mainnet transfer merges 35 notes, each with a lineage of its own), and each hop
+  // is an explorer read and a range proof, so one cold walk can run for minutes: without a deadline the request never answers
+  // and holds the process meanwhile. Every hop a walk verifies is kept (see the persistent cache below), so the caller that
+  // asks again picks up where this one stopped and a few asks finish any history. A caller that gives none gets
+  // DEFAULT_WALK_MS from now, so no route can be held by one walk; `deadline: null` walks to the end (tools, tests).
+  const DEFAULT_WALK_MS = 20_000;
   async function verifyTacAncestry(env, txidHex, vout, network, opts = {}) {
     const memo = opts.memo || new Map();
-    return _walk(env, txidHex, vout, network, memo, 0, opts.maxDepth ?? DEFAULT_MAX_DEPTH);
+    const deadline = opts.deadline === null ? null : Number.isFinite(opts.deadline) ? opts.deadline : Date.now() + DEFAULT_WALK_MS;
+    return _walk(env, txidHex, vout, network, memo, 0, opts.maxDepth ?? DEFAULT_MAX_DEPTH, deadline);
   }
+  // Whether a verdict is "the walk stopped at its deadline" (at this hop or at one above it): not a verdict on the
+  // transaction, and the caller should ask again.
+  const OUT_OF_TIME = 'ancestry walk ran out of time';
+  const ancestryOutOfTime = (result) => !!result && !result.ok && innermost(result.reason).startsWith(OUT_OF_TIME);
 
   // ---- persistent cache (env.REGISTRY_KV) ----
   // A verified verdict for a specific (txid, vout) is an eternal fact about immutable Bitcoin history — once
@@ -233,6 +251,8 @@ export function makeTacAncestry({
     try {
       const v = await env.REGISTRY_KV.get(_persistKey(network, txidHex, vout), 'json');
       if (!v) return null;
+      // Entries kept before a coverage gap was closed, or before a failed lookup above a hop stopped being kept: walk again.
+      if (!v.ok && !_isPermanent(v)) return null;
       return v.commitment ? { ...v, commitment: hexToBytes(v.commitment) } : v;
     } catch { return null; }
   }
@@ -240,10 +260,16 @@ export function makeTacAncestry({
   // immutable bytes on chain, but "fetch failed" is a transient outage (must be retried, not entombed as a
   // permanent no) and "ancestry deeper than N hops" is a fact about THIS CALL's maxDepth, not about the
   // transaction — a future caller with a higher maxDepth deserves a fresh answer, not a stale cutoff.
+  // A "not covered yet" verdict is a fact about this code, not about the transaction: the next release that covers the opcode
+  // must not meet it again from the cache. And a failure above a failed hop reads "input <outpoint>: <the hop's reason>", so it is
+  // the INNERMOST reason that says whether the verdict is a fact, or a lookup that failed and a depth cutoff that were only true
+  // of that call. The same goes for a walk that stopped at its deadline.
+  const COVERAGE_GAP = 'is not covered by ancestry verification yet';
+  const innermost = (reason) => String(reason || '').replace(/^(?:(?:input [0-9a-f]{64}:\d+|T_MINT etch ancestor): )+/, '');
   function _isPermanent(result) {
     if (result.ok) return true;
-    const reason = result.reason || '';
-    return !reason.startsWith('fetch ') && !reason.startsWith('ancestry deeper than');
+    const why = innermost(result.reason);
+    return !why.startsWith('fetch ') && !why.startsWith('ancestry deeper than') && !why.startsWith(OUT_OF_TIME) && !why.includes(COVERAGE_GAP);
   }
   async function _saveIfPermanent(env, network, txidHex, vout, result) {
     if (!env?.REGISTRY_KV || !_isPermanent(result)) return;
@@ -253,25 +279,82 @@ export function makeTacAncestry({
     } catch { /* best-effort — a failed write just means the next caller re-verifies */ }
   }
 
-  async function _walk(env, txidHex, vout, network, memo, depth, maxDepth) {
+  async function _walk(env, txidHex, vout, network, memo, depth, maxDepth, deadline = null) {
     const key = `${txidHex}:${vout}`;
     if (memo.has(key)) return memo.get(key);
     if (depth > maxDepth) return { ok: false, reason: `ancestry deeper than ${maxDepth} hops — not verified` };
 
     const cached = await _loadCached(env, network, txidHex, vout);
     if (cached) { memo.set(key, cached); return cached; }
+    // Only a hop that has to be read and verified counts against the deadline: one already kept costs a lookup, and
+    // serving it is what lets the next ask get further than this one did.
+    if (deadline !== null && Date.now() > deadline) return { ok: false, reason: `${OUT_OF_TIME} — the hops verified so far are kept, ask again` };
 
-    const result = await _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth);
+    const result = await _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth, deadline);
     await _saveIfPermanent(env, network, txidHex, vout, result);
     return result;
   }
 
-  async function _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth) {
+  function _inputEnvelope(v) {
+    const w = v?.witness;
+    if (!Array.isArray(w) || w.length < 3) return null;
+    try { return decodeEnvelopeScript(hexToBytes(w[1])); } catch { return null; }
+  }
+
+  // A pool exit (an output of a T_BTC_SPEND) is a transparent note created out of the shielded pool. Nothing on
+  // Bitcoin alone says the pool accepted the spend (its proof and nullifiers are the replay's to check), so the asset
+  // and commitment come from the replay's record of the exit, as in the dapp's validateOutpoint and commitmentForUtxo,
+  // and the spend envelope must declare that same exit: this output, paying this script, for this asset and commitment.
+  // The exit is a root: nothing above it is walked. Reasons beginning "fetch " are transient (not memoised, not cached).
+  async function _walkPoolExit(env, network, tx, txidHex, vout, memo, envs) {
+    const key = `${txidHex}:${vout}`;
+    const no = (reason) => { const r = { ok: false, reason }; memo.set(key, r); return r; };
+    const spk = tx.vout?.[vout]?.scriptpubkey;
+    if (typeof spk !== 'string' || !/^([0-9a-fA-F]{2})+$/.test(spk)) return no(`vout ${vout} is not an output of this pool transaction`);
+    let rec;
+    try { rec = await poolExitRecord(env, network, txidHex, vout); }
+    catch (e) { return { ok: false, reason: `fetch pool exit ${key} failed: ${e.message || 'unknown'}` }; }
+    if (!rec.exists) {
+      // The replay may simply not have reached this block yet: that is not a verdict on the transaction.
+      const at = tx.status?.confirmed === true ? tx.status.block_height : null;
+      if (!Number.isInteger(at) || !Number.isInteger(rec.height) || at > rec.height) {
+        return { ok: false, reason: `fetch pool exit ${key} failed: the pool service has not reached this transaction yet (it is at block ${rec.height ?? 'unknown'})` };
+      }
+      return no(`${key} is not an exit the pool accepted`);
+    }
+    let C;
+    try {
+      C = secp.ProjectivePoint.fromAffine({ x: BigInt('0x' + rec.cx), y: BigInt('0x' + rec.cy) });
+      C.assertValidity();
+    } catch { return { ok: false, reason: `fetch pool exit ${key} failed: the pool service returned a commitment off the curve` }; }
+    const commitment = C.toRawBytes(true);
+    const spkHash = bytesToHex(sha256(hexToBytes(spk)));
+    const declared = envs.some((e) => {
+      if (!e || e.opcode !== T_BTC_SPEND) return false;
+      let s = null;
+      try { s = parseSpend(e.payload); } catch { s = null; }
+      return !!s && !!s.exit && s.exit.exitVout === vout && bytesToHex(s.exit.destSpkHash) === spkHash
+        && bytesToHex(s.asset) === rec.asset && bytesToHex(s.exit.boundary.cSecp) === bytesToHex(commitment);
+    });
+    if (!declared) return no(`${key} is not an exit this pool transaction declares`);
+    const r = { ok: true, assetIdHex: rec.asset, commitment };
+    memo.set(key, r);
+    return r;
+  }
+
+  async function _walkCompute(env, txidHex, vout, network, memo, depth, maxDepth, deadline = null) {
     const key = `${txidHex}:${vout}`;
 
     let tx;
     try { tx = await apiJson(env, `/tx/${txidHex}`, {}, network); }
     catch (e) { return { ok: false, reason: `fetch ${txidHex} failed: ${e.message || 'unknown'}` }; }
+    if (poolExitRecord && parseSpend) {
+      // The dapp's rule for which envelope defines a transaction's outputs: vin[0]'s, or when vin[0] carries none, a
+      // T_BTC_SPEND on a later input. A pool exit is the one op that can ride a later input.
+      const envs = (tx?.vin || []).map(_inputEnvelope);
+      const defining = envs[0] || envs.find((e, i) => i > 0 && e && e.opcode === T_BTC_SPEND) || null;
+      if (defining && defining.opcode === T_BTC_SPEND) return _walkPoolExit(env, network, tx, txidHex, vout, memo, envs);
+    }
     if (!tx?.vin?.[0]?.witness || tx.vin[0].witness.length < 3) {
       const r = { ok: false, reason: `${txidHex} has no taproot script-path witness` }; memo.set(key, r); return r;
     }
@@ -306,7 +389,7 @@ export function makeTacAncestry({
       // The CETCH ancestor must itself verify (real rangeproof, real root) before its mint_authority is trusted.
       // Its own successful result already carries mintAuthority/mintable, so there's no need to fetch and
       // re-decode the same etch tx a second time just to read those two fields.
-      const etchR = await _walk(env, etchTxidHex, 0, network, memo, depth + 1, maxDepth);
+      const etchR = await _walk(env, etchTxidHex, 0, network, memo, depth + 1, maxDepth, deadline);
       if (!etchR.ok) { const r = { ok: false, reason: `T_MINT etch ancestor: ${etchR.reason}` }; memo.set(key, r); return r; }
       if (!etchR.mintable) {
         const r = { ok: false, reason: 'T_MINT etch ancestor is not mintable' }; memo.set(key, r); return r;
@@ -364,7 +447,7 @@ export function makeTacAncestry({
       const inputCommitments = [];
       for (let i = 1; i < assetInputEnd; i++) {
         const inp = tx.vin[i];
-        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, deadline);
         if (!r.ok) return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
         if (r.assetIdHex !== ourAssetIdHex) {
           return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
@@ -411,7 +494,7 @@ export function makeTacAncestry({
       const inputCommitments = [];
       for (let i = 1; i < tx.vin.length; i++) {
         const inp = tx.vin[i];
-        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+        const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, deadline);
         if (!r.ok) return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
         if (r.assetIdHex !== ourAssetIdHex) {
           return memoAll(memo, txidHex, N, { ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
@@ -462,7 +545,7 @@ export function makeTacAncestry({
       if (tx.vin.length < 2) return markBothTacitVouts({ ok: false, reason: 'too few inputs for T_AXFER_VAR' });
       const ourAssetIdHex = bytesToHex(dec.assetId);
       const inp = tx.vin[1];
-      const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth);
+      const r = await _walk(env, inp.txid, inp.vout, network, memo, depth + 1, maxDepth, deadline);
       if (!r.ok) return markBothTacitVouts({ ok: false, reason: `input ${inp.txid}:${inp.vout}: ${r.reason}` });
       if (r.assetIdHex !== ourAssetIdHex) {
         return markBothTacitVouts({ ok: false, reason: `input ${inp.txid}:${inp.vout} is a different asset` });
@@ -493,5 +576,5 @@ export function makeTacAncestry({
     return r;
   }
 
-  return { verifyTacAncestry };
+  return { verifyTacAncestry, ancestryOutOfTime };
 }

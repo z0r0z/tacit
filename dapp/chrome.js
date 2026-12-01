@@ -34,7 +34,7 @@
     if (s === 'reclaim-sent') return !!err && tries >= 3;      // a move back Bitcoin has not taken: Move it back again
     if (s === 'burn-submitted') return now - Number(r.submittedAt || r.updatedAt || now) > MINER_WAIT;
     if (s === 'not-recorded') return r.path === 'reflected' && !(r.source && r.source.p2tr) && tac(r);
-    return !!err && tries >= 3 && ['burn-signed', 'migrate-confirmed', 'rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'].includes(s);
+    return !!err && tries >= 3 && ['burn-signed', 'migrate-confirmed', 'rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent', 'reclaim-sent'].includes(s);
   };
   const count = () => {
     let under = 0, needs = 0;
@@ -74,7 +74,9 @@
 (() => {
   const nav = document.querySelector('.sn');
   if (!nav || document.getElementById('act')) return;
-  const start = () => import('/activity.js').then(({ activityCount, onActivity }) => {
+  // the URL a page preloads it by, when it does: one fetch and one run, not a second under the bare path
+  const at = document.querySelector('link[rel="modulepreload"][href^="/activity.js?"]')?.getAttribute('href') || '/activity.js';
+  const start = () => import(at).then(({ activityCount, onActivity }) => {
     const a = document.createElement('a'), n = document.createElement('b');
     a.className = 'sa'; a.href = '/#activity'; a.hidden = true;
     a.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>';

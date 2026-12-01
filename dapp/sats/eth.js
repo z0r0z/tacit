@@ -7,7 +7,7 @@
 
 import { makeEvmPoolZk } from '/evm-pool-zk.js';
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
-import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=cc3a9a3c';
+import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=69aa27f8';
 import { vkHash } from '/evm-pool-zk-prover.js?cb=00ff69c2';
 import { poolRecipient } from '/pool-recipient.js';
 import { L2_BRIDGES } from '/evm-pool-gateway.js';
@@ -74,7 +74,7 @@ async function copy(text) { try { await navigator.clipboard.writeText(text); ret
 
 let pinP = null;
 // null means the key is not published (404). A read that failed is thrown and not kept, so the next call asks again.
-const pin = () => (pinP ||= fetch(ARTIFACTS + 'pin.json', { cache: 'no-store' })
+const pin = () => (pinP ||= fetch(ARTIFACTS + 'pin.json', { cache: 'no-store', signal: AbortSignal.timeout(20_000) })
   .then((r) => { if (r.status === 404) return null; if (!r.ok) throw new Error(`pin.json: HTTP ${r.status}`); return r.json(); })
   .catch((e) => { pinP = null; throw e; }));
 

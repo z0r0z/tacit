@@ -80,14 +80,18 @@ def reap_gpu_servers():
                     os.kill(pid, 9)
         except (OSError, ValueError):
             pass
+    try:
+        os.remove("/tmp/sp1-cuda-0.sock")  # a killed server leaves its socket file, and the next prove then fails to connect
+    except OSError:
+        pass
     time.sleep(2)  # the memory is given back
 
 
-def make_proof():
+def make_proof(anchor=None):
     os.makedirs(DIR, exist_ok=True)
     env = dict(os.environ, SP1_PROVER=os.environ.get("SP1_PROVER", "cuda"))
     t0 = time.time()
-    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
+    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
     reap_gpu_servers()
     try:
         subprocess.run([HOST, "prove", "--elf", ELF, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=3000)
@@ -138,7 +142,7 @@ def worker():
                 with lock:
                     state["proving"] = True
                 log("proving interval", prov, "(holding", have, ")")
-                p, secs = make_proof()
+                p, secs = make_proof((prov + 1) * step)  # the anchor that makes X = prov, whatever head the host sees
                 x = proof_x(p)
                 with lock:
                     state["proving"] = False
@@ -188,6 +192,12 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not (ORACLE.startswith("0x") and len(ORACLE) == 42):
         sys.exit("set ORACLE to the TacProvenOracle address")
+    if PUSH_URL:  # start from what the API already holds, so a restart does not prove an interval that is already out
+        try:
+            held = int(json.load(urllib.request.urlopen(PUSH_URL, timeout=10))["x"])
+            state.update(x=held, pushedX=held)
+        except Exception:
+            pass
     threading.Thread(target=worker, daemon=True).start()
     log("serving", f"{BIND}:{PORT}", "for oracle", ORACLE)
     ThreadingHTTPServer((BIND, PORT), H).serve_forever()

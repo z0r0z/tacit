@@ -116,6 +116,10 @@ func (c *Coordinator) Handler() http.Handler {
 		isHead := n == fmt.Sprintf("phase2-%d", c.state.HeadIndex)
 		c.mu.Unlock()
 		if holder && isHead {
+			if err := c.CheckSource(tok, c.clientIP(r), false); err != nil {
+				writeErr(w, err)
+				return
+			}
 			cw := &countingWriter{ResponseWriter: w, flush: func(k int64) { c.headServed(tok, k) }}
 			defer cw.done()
 			w = cw
@@ -171,6 +175,10 @@ func (c *Coordinator) Handler() http.Handler {
 		writeJSON(w, 200, st)
 	})
 	mux.HandleFunc("POST /api/claim", func(w http.ResponseWriter, r *http.Request) {
+		if err := c.CheckSource(token(r), c.clientIP(r), false); err != nil {
+			writeErr(w, err)
+			return
+		}
 		s, err := c.Claim(token(r))
 		if err != nil {
 			writeErr(w, err)
@@ -205,6 +213,10 @@ func oldClients(h http.Handler) http.Handler {
 func (c *Coordinator) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength < 0 {
 		writeJSON(w, 411, map[string]string{"error": "the upload needs a Content-Length"})
+		return
+	}
+	if err := c.CheckSource(token(r), c.clientIP(r), true); err != nil {
+		writeErr(w, err)
 		return
 	}
 	t, until, err := c.beginUpload(token(r), r.ContentLength)

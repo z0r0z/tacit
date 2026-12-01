@@ -132,7 +132,7 @@ function currentNetworkName() {
 }
 let NET = NETWORKS[currentNetworkName()];
 try { _setConfidentialNet(currentNetworkName()); } catch {}
-function fundHint() { return currentNetworkName() === 'signet' ? 'Use the faucet.' : 'Fund the wallet first.'; }
+function fundHint() { return 'Fund the wallet first.'; }
 const DUST = 546;
 
 const MAINNET_ALLOW_MINTABLE = true;
@@ -1676,7 +1676,6 @@ async function _showPasskeyModal() {
 
 async function ensureSatsFunded(targetSats, opLabel) {
   const fmt = n => Number(n).toLocaleString('en-US');
-  const onSignet = NET.name === 'signet';
 
   let utxos;
   try { utxos = await getUtxos(wallet.address()); }
@@ -1763,42 +1762,6 @@ async function ensureSatsFunded(targetSats, opLabel) {
       } catch {}
     }
     toast('Funding tx broadcast but not yet visible — try the action again in a moment.', 'error');
-    return false;
-  }
-
-  if (onSignet && FAUCET_URL) {
-    const ok = await tacitConfirm({
-      title: 'Pull a faucet drip?',
-      body:
-        `${opLabel} needs ~${fmt(targetSats)} sats for fees (you have ${fmt(balance)}).\n\n` +
-        `Pull a faucet drip (~20,000 signet sats) to your tacit address now?`,
-      confirmLabel: 'Pull drip',
-    });
-    if (!ok) return false;
-    try {
-      const resp = await fetch(FAUCET_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: wallet.address() }),
-      });
-      const j = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
-      toast(`Drip sent: ${j.amount_sats} sats${j.txid ? ' · tx ' + j.txid.slice(0, 10) + '…' : ''} · waiting for mempool…`, 'success');
-    } catch (e) { toast(`Drip failed: ${e.message}`, 'error'); return false; }
-    const start = Date.now();
-    while (Date.now() - start < 45000) {
-      await new Promise(r => setTimeout(r, 2500));
-      try {
-        utxos = await getUtxos(wallet.address());
-        balance = utxos.reduce((a, u) => a + u.value, 0);
-        if (balance >= targetSats) {
-          toast(`Tacit funded · ${fmt(balance)} sats`, 'success');
-          refreshWallet().catch(() => {});
-          return true;
-        }
-      } catch {}
-    }
-    toast('Drip broadcast but not yet visible — try the action again in a moment.', 'error');
     return false;
   }
 
@@ -2943,26 +2906,6 @@ function renderChainThrottleBanner() {
   }
 }
 
-const BPP_BANNER_DISMISS_KEY = 'tacit-bpp-signet-banner-dismissed-v1';
-function renderBppSignetBanner() {
-  const el = (typeof document !== 'undefined') ? document.getElementById('bpp-signet-banner') : null;
-  if (!el) return;
-  const isSignet = currentNetworkName() === 'signet';
-  let dismissed = false;
-  try { dismissed = localStorage.getItem(BPP_BANNER_DISMISS_KEY) === '1'; } catch {}
-  if (!isSignet || !bppEnabled() || dismissed) { el.style.display = 'none'; return; }
-  el.style.display = 'block';
-  el.innerHTML = `<span>⚡ <strong>Bulletproofs+ active</strong> on signet — confidential transfers run the BP+ port (SPEC §2.3), ~5% lower fees per send.</span> <a href="https://github.com/src-company/tacit/blob/main/SPEC.md#23-range-proofs" target="_blank" rel="noopener noreferrer" style="color:#1d4d27;margin-left:8px;">verify ↗</a> <a href="#" id="bpp-banner-dismiss" style="color:#1d4d27;text-decoration:underline;margin-left:8px;">dismiss</a>`;
-  const dismiss = el.querySelector('#bpp-banner-dismiss');
-  if (dismiss) {
-    dismiss.onclick = (ev) => {
-      ev.preventDefault();
-      try { localStorage.setItem(BPP_BANNER_DISMISS_KEY, '1'); } catch {}
-      el.style.display = 'none';
-    };
-  }
-}
-
 const SATS_FRAG_BANNER_DISMISS_KEY = 'tacit-sats-fragmentation-banner-dismissed-v1';
 let _satsFragBannerInflight = false;
 async function renderSatsFragmentationBanner() {
@@ -3230,8 +3173,8 @@ async function broadcastWithRetry(hex, attempts = 4, baseDelayMs = 1000) {
         throw new Error(
           'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
           'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-          'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-          'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+          'Wait for one of your unconfirmed txs to confirm, ' +
+          'then retry. Or top up from a fresh source — ' +
           'fresh sats have no shared ancestry and bypass the limit.'
         );
       }
@@ -4537,8 +4480,8 @@ async function discoverSilentPaymentFromTxid(txidHex) {
   return discovered;
 }
 
-const SP_INDEX_URLS = { signet: 'https://tacit-sp-index.onrender.com', mainnet: null };
-const SP_INDEX_DEFAULT_DEPTH = { signet: 1008, mainnet: 144 };
+const SP_INDEX_URLS = { mainnet: null };
+const SP_INDEX_DEFAULT_DEPTH = { mainnet: 144 };
 const SP_INDEX_RANGE_MAX = 100;
 
 function _spScanProgressKey() {
@@ -13827,7 +13770,7 @@ const T_BTC_SPEND = 0x6D;
 const BTC_POOL_API_SET = String((typeof globalThis !== 'undefined' && typeof globalThis.__TACIT_BTC_POOL_API__ === 'string' && globalThis.__TACIT_BTC_POOL_API__)
   || (typeof process !== 'undefined' && process.env?.TACIT_BTC_POOL_API)
   || '').replace(/\/$/, '');
-const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com', signet: 'https://tacit-btc-pool.onrender.com' };
+const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com' };
 const btcPoolApi = () => BTC_POOL_API_SET || BTC_POOL_API_BY_NET[NET.name] || '';
 const _btcPoolExitCache = new Map();
 const BTC_POOL_EXIT_TTL_MS = 30 * 1000;
@@ -30386,8 +30329,8 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
       throw new Error(
         'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
         'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-        'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-        'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+        'Wait for one of your unconfirmed txs to confirm, ' +
+        'then retry. Or top up from a fresh source — ' +
         'fresh sats have no shared ancestry and bypass the limit.'
       );
     }
@@ -34690,14 +34633,59 @@ function _govPickTacUtxos(targetX) {
   }
   return sum >= targetX ? picks : null;
 }
+// What one proof can show: the envelope names at most CER_ELIGIBILITY_MAX_OUTPOINTS coins, so the most it can prove is the sum of the largest
+// few, which is less than the balance when the TAC sits in many coins.
+function _govTacCoins() {
+  const cache = (typeof _holdingsCache !== 'undefined') ? _holdingsCache : null;
+  const entry = cache?.holdings?.get(CANONICAL_TAC_ASSET_ID_HEX);
+  const amounts = (entry && Array.isArray(entry.utxos) ? entry.utxos : []).map((u) => BigInt(u.amount))
+    .sort((a, b) => (b > a ? 1 : b < a ? -1 : 0));
+  const sum = (xs) => xs.reduce((t, a) => t + a, 0n);
+  return {
+    coins: amounts.length, total: sum(amounts), maxCoins: CER_ELIGIBILITY_MAX_OUTPOINTS,
+    provable: sum(amounts.slice(0, CER_ELIGIBILITY_MAX_OUTPOINTS)),
+  };
+}
 function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
   const picks = _govPickTacUtxos(tier);
-  if (!picks) throw new Error(`could not cover tier ${tier / _GOV_TAC_BASE} TAC from your UTXOs`);
+  if (!picks) {
+    const c = _govTacCoins(), t = tier / _GOV_TAC_BASE;
+    const fail = (code, msg) => Object.assign(new Error(`could not cover tier ${t} TAC: ${msg}`), { code, tier, ...c });
+    if (!c.coins) throw fail('gov-no-coins', 'your TAC coins have not been read');
+    if (c.total >= tier) throw fail('gov-too-many-coins', `a proof combines at most ${c.maxCoins} coins and your ${c.maxCoins} largest hold less`);
+    throw fail('gov-short', 'your coins hold less');
+  }
   const bytes = _buildCeremonyEligibilityEnvelope({
     tacUtxos: picks, holderPubBytes: wallet.pub, holderPrivBytes: wallet.priv,
     expiryHeight, scopeId, sigDomain, thresholdX: tier,
   });
   return bytesToHex(bytes);
+}
+// Post a weight proof (a Bitcoin vote, or opening a proposal). The API verifies the history of each note the proof cites, hop
+// by hop, and a long history takes it more than one request: it answers 503 { preparing, retry_after } and keeps what it
+// verified, so the same proof asked again gets further. Ask until it answers, for at most GOV_HISTORY_WAIT_MS, telling the
+// caller each time (onWait(asks)). One request is given GOV_POST_TIMEOUT_MS, so a server that never answers is an error
+// the holder sees, not a button that says "Voting…" for good.
+const GOV_HISTORY_WAIT_MS = 20 * 60e3, GOV_POST_TIMEOUT_MS = 60e3;   // a few hundred hops at about a second each is several minutes
+async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const until = now() + GOV_HISTORY_WAIT_MS;
+  for (let asks = 1; ; asks++) {
+    let r;
+    try {
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error(`${what} got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds. Nothing was recorded; try again shortly.`);
+      throw e;
+    }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 503 && j.preparing && now() < until) {
+      if (onWait) { try { onWait(asks); } catch { } }
+      await sleep(Math.min(30, Math.max(1, Number(j.retry_after) || 2)) * 1000);
+      continue;
+    }
+    if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
+    return j;
+  }
 }
 const _GOV_EVM_DOMAIN = new TextEncoder().encode('tacit-governance-evm-weight-v1');
 function _govBuildEvmWeightEnvelope({ notes, tier, scopeId }) {
@@ -34756,6 +34744,7 @@ function governanceApi() {
     },
     deriveProposalId: _govDeriveProposalId,
     highestTier: _govHighestTier,
+    tacCoins: _govTacCoins,
 
     async readTacBalance({ rescan = false } = {}) {
       if (rescan || _ammCerReadTacBalance() === null) { try { await scanHoldings(true); } catch {} }
@@ -34778,7 +34767,7 @@ function governanceApi() {
       return (await r.json()).proposal;
     },
 
-    async createProposal(content) {
+    async createProposal(content, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to propose');
       const proposer = bytesToHex(wallet.pub);
       const tip = await getTip().catch(() => 0);
@@ -34790,29 +34779,17 @@ function governanceApi() {
         tier: GOV_TIERS[2],
         expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q('/governance/proposals'), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...c, propose_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `create failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait });
     },
 
-    async votePrivate(id, choice, tier) {
+    async votePrivate(id, choice, tier, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to vote');
       const tip = await getTip().catch(() => 0);
       const envHex = _govBuildWeightEnvelope({
         scopeId: _govVoteScopeId(id, choice), sigDomain: _GOV_VOTE_DOMAIN,
         tier, expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q(`/governance/proposal/${id}/vote`), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'private', choice, weight_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `vote failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait });
     },
 
     async votePublic(id, choice, choiceLabel) {
@@ -49434,9 +49411,7 @@ async function renderHoldings() {
         _holdingsLastRenderOk = true;
         return;
       }
-      const fundingHint = NET.name === 'signet'
-        ? `or hit the <strong>faucet</strong> for some signet sats and <strong>Etch</strong> to mint your own`
-        : `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
+      const fundingHint = `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
       const actNote = _holdingsActivityNoteHtml();
       list.innerHTML = `<div class="empty">
         <div style="font-weight:700;margin-bottom:8px;">${actNote ? `No tacit assets in the wallet that is open on ${escapeHtml(NET.name)}.` : `No tacit assets on ${escapeHtml(NET.name)} yet.`}</div>
@@ -56896,10 +56871,12 @@ function _btcMarketCtx(aid) {
         unlocked: !!wallet.priv,
         sats: Number.isFinite(_walletCardState.balance) ? _walletCardState.balance : null,
         assetBase: h && typeof h.balance === 'bigint' ? h.balance : (_holdingsCache && wallet.priv ? 0n : null),
+        assetNotes: h && Array.isArray(h.utxos) ? h.utxos.map((u) => u.amount) : (_holdingsCache && wallet.priv ? [] : null),
         bridged: bridgedAtTaprootCount(),
       };
     },
     unlock: async () => { await ensurePrivkey(); },
+    feeRate: () => getFeeRate(),
     fundSats: () => { document.getElementById('btn-buy-btc')?.click(); },
     takenIds: () => _btcMarketTaken,
     flags: {
@@ -62466,7 +62443,6 @@ async function init() {
   setupDiscoverButtons();
   setupMarketButtons();
   _deferIdle(startChainDivergenceWatchdog);
-  renderBppSignetBanner();
   renderSatsFragmentationBanner();
   renderRecentEtches();
   if ((location.hash || '').startsWith('#tab=')) {
@@ -62811,6 +62787,7 @@ export {
   deriveWatchtowerBidWalletKey, watchtowerBidWalletIndexOf, nextWatchtowerBidWalletIndex, sweepWatchtowerBidWallet, recoverWatchtowerBidWallets,
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
+  _govPostWeightProof as _testGovPostWeightProof,
   _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,

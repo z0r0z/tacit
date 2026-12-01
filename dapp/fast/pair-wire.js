@@ -12,21 +12,21 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=1caa2246';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=90794c9f';
 import { makeFastBridgeEvm, makeTxTracer, makeOwnLockFinder, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=de77400c';
 import { makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
-import { makeMailboxCall } from '/fastbridge-mailbox.js?cb=4c2ccb36';
+import { makeMailboxCall } from '/fastbridge-mailbox.js?cb=ac593593';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
-import { makeLocalStore } from '/fastbridge-client.js?cb=3b05f171';
-import { makePairClient, ETH_ASSET, SATS_ASSET } from '/fastbridge-pair.js?cb=c2cb67d1';
+import { makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
+import { makePairClient, ETH_ASSET, SATS_ASSET } from '/fastbridge-pair.js?cb=8d6821d2';
 import { makeRateFeed, chainlinkQuorum, PRICE_NODES } from '/fastbridge-rate.js?cb=b392f6cc';
 import { ETH_NODES, batchSize } from '/eth-nodes.js';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
-import { discoverProviders } from '/fast/discover.js?cb=91d1a7d3';
+import { discoverProviders } from '/fast/discover.js?cb=2d816f92';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=c81ea88e';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=ea13d5dd';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();
@@ -102,7 +102,7 @@ export async function openPair({ T, ux, priv, pubHex, wallet = null, ask, fetchI
   // (a lock of sats never takes a coin tacit.js finds a note on: its holdings scan, when the page has tacit.js)
   const holdings = T && typeof T.scanHoldings === 'function' ? () => T.scanHoldings() : null;
   // The take of an ETH-for-Bitcoin swap, signed ahead and posted where a watcher reads it (dapp/take-presig.js): true only when the API took it. Best effort.
-  const takePresig = presigBase ? { publish: async (p) => { const r = await fetchImpl(`${presigBase}/take-presig`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ presig: p }) }); if (!r || !r.ok) return false; const j = await r.json().catch(() => null); return !!(j && j.ok === true); } } : null;
+  const takePresig = presigBase ? { publish: async (p) => { const r = await fetchImpl(`${presigBase}/take-presig`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ presig: p }), signal: AbortSignal.timeout(10000) }); if (!r || !r.ok) return false; const j = await r.json().catch(() => null); return !!(j && j.ok === true); } } : null;
   const pair = makePairClient({ btc, evm, seed, stores, discover, counterFor: counterOf, reverseCallFor, feed, ...(now ? { now } : {}), tend, exclusive, memo, strikes, holdings, ...(takePresig ? { takePresig } : {}) });
   const run = ({ everyMs = 15000, onChange = () => {} } = {}) => {
     let busy = false, stopped = false;

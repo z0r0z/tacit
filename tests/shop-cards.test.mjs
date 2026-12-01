@@ -1,0 +1,328 @@
+// The shop's cards (dapp/shop/cards.js): the calls the page makes to TacitShop against `cast calldata`, the shelf read from the shop's events, a listing as the
+// wallet signs it, prices, names and the art a collection's tokenURI carries.
+//   node --test tests/shop-cards.test.mjs
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, priceGuide, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  untilText, expiryIn } from '../dapp/shop/cards.js';
+
+const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
+const E18 = 10n ** 18n, w32 = (n) => BigInt(n).toString(16).padStart(64, '0');
+const L = { collection: '0x000000000000765241E6295cd414DEaBd647A1a1', tokenId: 1001410n, seller: '0x1111111111111111111111111111111111111111', priceTac: 50n * E18, priceEth: 2n * 10n ** 16n,
+  tacCommit: '0x' + 'aa'.repeat(32), ethCommit: '0x' + 'bb'.repeat(32), payTo: '0x2222222222222222222222222222222222222222', expiry: 1800000000n, nonce: 3n };
+const SIG = '0x' + 'cc'.repeat(64) + '1b';
+const O = { listing: '0x' + 'dd'.repeat(32), recipient: '0x3333333333333333333333333333333333333333', eth: true, pay: 2n * 10n ** 16n, refundCommit: '0x' + 'ee'.repeat(32), refundTo: '0x4444444444444444444444444444444444444444', deadline: 1800003600n };
+const TO = '0x3333333333333333333333333333333333333333';
+
+test('the calls are what cast encodes', () => {
+  assert.equal(postData(L, SIG), G.post);
+  assert.equal(buyData(L, SIG, TO), G.buy);
+  assert.equal(buyWithTacData(L, SIG, TO, { deadline: 1800000600, v: 28, r: '0x' + '12'.repeat(32), s: '0x' + '34'.repeat(32) }), G.buyWithTac);
+  assert.equal(fillData(L, SIG, O), G.fill);
+  assert.equal(cancelData(L), G.cancel);
+  assert.equal(listingIdData(L), G.listingId);
+  assert.equal(boxOfData(O), G.boxOf);
+  assert.equal(cancelBelowData(4), G.cancelBelow);
+  assert.equal(setApprovalForAllData('0x5555555555555555555555555555555555555555'), G.setApprovalForAll);
+  assert.equal(buyWithTacData(L, SIG, TO).slice(10 + 64 * 12, 10 + 64 * 16), '0'.repeat(64 * 4), 'with no permit the four permit words are zero');
+});
+
+const at = (block, idx = 0) => ({ blockNumber: '0x' + block.toString(16), logIndex: '0x' + idx.toString(16) });
+const topicAddr = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
+const listedLog = (id, l, block, idx = 0, data = null) => ({ topics: [CARD_TOPICS.listed, id, topicAddr(l.collection), '0x' + w32(l.tokenId)], data: data || '0x' + listingWords(l) + w32(352) + w32(65) + SIG.slice(2) + '00'.repeat(31), ...at(block, idx) });
+const idOf = (n) => '0x' + w32(n);
+
+test('a Listed log is read back to the listing and signature, and one that disagrees with itself is not', () => {
+  const x = decodeListed(listedLog(idOf(1), L, 10, 0, G.listedData));
+  assert.equal(x.id, idOf(1));
+  assert.equal(x.sig, SIG);
+  assert.equal(x.listing.collection, L.collection.toLowerCase());
+  for (const k of ['tokenId', 'priceTac', 'priceEth', 'expiry', 'nonce']) assert.equal(x.listing[k], L[k], k);
+  assert.equal(x.listing.payTo, L.payTo);
+  const lying = listedLog(idOf(1), L, 10, 0, G.listedData); lying.topics[3] = '0x' + w32(7);
+  assert.equal(decodeListed(lying), null, 'the indexed token id must be the listed one');
+  assert.equal(decodeListed({ topics: [CARD_TOPICS.listed, idOf(1)], data: G.listedData }), null);
+});
+
+test('the shelf: posted and not sold, called back, under a raised nonce or ended; the newest listing of a card stands', () => {
+  const now = 1700000000;
+  const a = { ...L, tokenId: 1n }, b = { ...L, tokenId: 2n }, c = { ...L, tokenId: 3n }, d = { ...L, tokenId: 4n, nonce: 9n }, e = { ...L, tokenId: 5n, expiry: BigInt(now - 1) };
+  const a2 = { ...a, priceTac: 40n * E18, nonce: 4n };
+  const logs = [
+    listedLog(idOf(1), a, 10), listedLog(idOf(2), b, 11), listedLog(idOf(3), c, 12), listedLog(idOf(4), d, 13), listedLog(idOf(5), e, 14), listedLog(idOf(6), a2, 20),
+    { topics: [CARD_TOPICS.sold, idOf(2), topicAddr(ZOMBI), '0x' + w32(2)], data: '0x', ...at(30) },
+    { topics: [CARD_TOPICS.called, idOf(3)], data: '0x', ...at(31) },
+    { topics: [CARD_TOPICS.calledBelow, topicAddr(L.seller)], data: '0x' + w32(5), ...at(32) },
+  ];
+  // a2 has nonce 4 < 5 as well: everything of the seller's under 5 is gone, only d (nonce 9) stands
+  assert.deepEqual(foldCards(logs, now).map((x) => x.id), [idOf(4)]);
+  const noFloor = logs.slice(0, 8);
+  assert.deepEqual(foldCards(noFloor, now).map((x) => x.id).sort(), [idOf(4), idOf(6)].sort(), 'a1 is replaced by its newer listing a2, b sold, c called back, e ended');
+  assert.deepEqual(foldCards([...noFloor].reverse(), now).map((x) => x.id).sort(), [idOf(4), idOf(6)].sort(), 'in any order');
+  const relisted = [{ topics: [CARD_TOPICS.called, idOf(1)], data: '0x', ...at(5) }, listedLog(idOf(1), a, 10)];
+  assert.deepEqual(foldCards(relisted, now), [], 'an id called back stays gone even if its Listed is replayed later');
+});
+
+test('sorting, filtering and names', () => {
+  const x = (id, collection, tokenId, priceTac, priceEth, block) => ({ id, block, listing: { ...L, collection, tokenId, priceTac, priceEth } });
+  const list = [x('a', ZOMBI, 5n, 10n * E18, 0n, 1), x('b', ZOMBI, HYBRID_OFFSET + 7n, 0n, 10n ** 16n, 2), x('c', ZORGZ, 9n, 2n * E18, 0n, 3), x('d', ZORGZ, 10n, 2n * E18, 0n, 4)];
+  assert.deepEqual(sortCards(list, { ethPerTac: 0.0001 }).map((y) => y.id), ['d', 'c', 'a', 'b'], 'cheapest first (0.01 ETH = 100 TAC here), newer first among equals');
+  assert.deepEqual(sortCards(list).map((y) => y.id), ['d', 'c', 'a', 'b'], 'an ETH-only price with no rate goes last');
+  assert.deepEqual(filterCards(list, 'zorgified').map((y) => y.id), ['b']);
+  assert.deepEqual(filterCards(list, 'zombi').map((y) => y.id), ['a']);
+  assert.deepEqual(filterCards(list, 'zorgz').map((y) => y.id), ['c', 'd']);
+  assert.equal(kindOf(ZOMBI, HYBRID_OFFSET), 'zorgified');
+  assert.equal(cardName(ZOMBI, 266n), 'Zombi #266');
+  assert.equal(cardName(ZOMBI, HYBRID_OFFSET + 1410n), 'Zorgified #1410');
+  assert.equal(cardName(ZORGZ, 0n), 'zOrg #0');
+});
+
+test('money: the fee is 1% rounded down to the grain, prices are whole grains', () => {
+  assert.equal(feeOn(100n * E18), E18);
+  assert.equal(sellerGets(100n * E18), 99n * E18);
+  assert.equal(feeOn(UNIT * 99n), 0n, 'too small to take a grain of');
+  assert.equal(feeOn(UNIT * 150n), UNIT, '1.5 grains is one');
+  for (const p of [1n, 77n * UNIT + 5n * E18, 123456789n * UNIT]) assert.equal((p - feeOn(p)) % UNIT === 0n || p % UNIT !== 0n, true);
+  assert.equal(parsePrice('50'), 50n * E18);
+  assert.equal(parsePrice('0.02'), 2n * 10n ** 16n);
+  assert.equal(parsePrice('0,5'), 5n * 10n ** 17n);
+  assert.equal(parsePrice('.5'), 5n * 10n ** 17n);
+  assert.equal(parsePrice('١٢'), 12n * E18, 'other scripts\' digits');
+  assert.equal(parsePrice('0.00000001'), UNIT, 'eight decimals is the grain');
+  assert.equal(parsePrice('0.000000001'), null, 'nine is finer than the shop takes');
+  for (const bad of ['', '0', '-1', '1e3', 'abc', '1.2.3', '0.0']) assert.equal(parsePrice(bad), null, bad);
+  assert.equal(amountText(1234567n * E18 + 5n * 10n ** 17n), '1,234,567.5');
+  assert.equal(amountText(2n * 10n ** 16n), '0.02');
+  assert.equal(amountText(UNIT, 8), '0.00000001');
+});
+
+test('time words', () => {
+  const now = 1700000000;
+  assert.equal(expiryIn(7, now), BigInt(now + 7 * 86400));
+  assert.equal(untilText(now + 30, now), '1 min left');
+  assert.equal(untilText(now + 5 * 3600, now), '5 h left');
+  assert.equal(untilText(now + 10 * 86400, now), '10 days left');
+  assert.equal(untilText(now - 1, now), 'ended');
+});
+
+test('a tokenURI: an ABI string, then a data: URL of JSON, base64 or not; only a data: image is shown', () => {
+  const uri = 'data:application/json;base64,' + Buffer.from(JSON.stringify({ name: 'Project Zombi #1', image: 'data:image/svg+xml;base64,PHN2Zy8+', attributes: [{ trait_type: 'Era', value: 'Genesis' }] })).toString('base64');
+  const bytes = Buffer.from(uri), abi = '0x' + w32(32) + w32(bytes.length) + bytes.toString('hex').padEnd(Math.ceil(bytes.length / 32) * 64, '0');
+  assert.equal(decodeString(abi), uri);
+  const m = parseTokenUri(uri);
+  assert.equal(m.name, 'Project Zombi #1');
+  assert.equal(m.image, 'data:image/svg+xml;base64,PHN2Zy8+');
+  assert.equal(m.attributes[0].value, 'Genesis');
+  assert.equal(m.description, null, 'no description given, none shown');
+  assert.equal(parseTokenUri('data:application/json,' + encodeURIComponent(JSON.stringify({ description: 'x'.repeat(5000) }))).description.length, 1000, 'a description is cut at a thousand characters');
+  assert.equal(parseTokenUri('data:application/json,' + encodeURIComponent(JSON.stringify({ name: 'x', image: 'https://evil.example/x.png' }))).image, null, 'a fetched image is not shown');
+  assert.equal(parseTokenUri('https://example.com/1.json'), null);
+  assert.equal(parseTokenUri('data:application/json;base64,!!!'), null);
+});
+
+test('a holder scan asks for every Zombi, every zOrg and the Zorgified ids the transmutations made', () => {
+  const t = (zorg) => ({ topics: [TRANSMUTED, topicAddr(L.seller), '0x' + w32(1), '0x' + w32(zorg)] });
+  const hy = hybridIds([t(1410), t(2907), t(1410), { topics: ['0x00'] }]);
+  assert.deepEqual(hy, [HYBRID_OFFSET + 1410n, HYBRID_OFFSET + 2907n]);
+  const z = scanIds(ZOMBI, hy);
+  assert.equal(z.length, 10002); assert.equal(z[0], HYBRID_OFFSET + 1410n, 'the few Zorgified ids first'); assert.equal(z[1], HYBRID_OFFSET + 2907n); assert.equal(z[2], 1n); assert.equal(z[10001], 10000n);
+  const g = scanIds(ZORGZ, hy);
+  assert.equal(g.length, 10000); assert.equal(g[0], 0n); assert.equal(g[9999], 9999n);
+  assert.deepEqual(scanIds('0x0000000000000000000000000000000000000001'), []);
+});
+
+test('the typed listing the wallet signs: the shop\'s domain, every field, numbers as decimal strings', () => {
+  const t = listingTyped(L, '0x00000000000000000000000000000000000000aA', 1);
+  assert.deepEqual(t.domain, { name: 'TacitShop', version: '1', chainId: 1, verifyingContract: '0x00000000000000000000000000000000000000aa' });
+  assert.equal(t.primaryType, 'Listing');
+  assert.deepEqual(t.types.Listing.map((f) => `${f.type} ${f.name}`), ['address collection', 'uint256 tokenId', 'address seller', 'uint256 priceTac', 'uint256 priceEth', 'bytes32 tacCommit', 'bytes32 ethCommit', 'address payTo', 'uint64 expiry', 'uint256 nonce']);
+  assert.equal(t.message.priceTac, '50000000000000000000');
+  assert.equal(t.message.tacCommit, '0x' + 'aa'.repeat(32));
+  assert.equal(t.message.collection, L.collection.toLowerCase());
+});
+
+test('the shop\'s refusals in words', () => {
+  assert.match(cardRefusal('0x9f9fb434'), /sold or called back/);
+  assert.match(cardRefusal('0x1d99ddbf0000'), /not for sale/);
+  assert.equal(cardRefusal('0x12345678'), null);
+});
+
+import { pinFee, pickNote, privateOrder, boardEntry, ZERO32, ORDER_TTL } from '../dapp/shop/cards.js';
+test('a private buy: the relay fee pinned so the box gets exactly the price, the note that pays, the order and the board entry', () => {
+  // 0.3% with a floor of 20,000 units: the fee is quoted on what the unwrap spends (price + fee)
+  const quote = (u) => { const f = (BigInt(u) * 30n) / 10000n; return f > 20000n ? f : 20000n; };
+  const units = 2000000n;                       // 0.02 ETH
+  const fee = pinFee(units, quote);
+  assert.equal(fee, 20000n, 'under the floor the floor is the fee');
+  const big = 100000000n, fb = pinFee(big, quote);
+  assert.ok(fb >= quote(big + fb) && fb - 1n < quote(big + fb - 1n), 'the smallest fee that covers its own quote');
+  assert.throws(() => pinFee(1n, (u) => BigInt(u) * 2n), /did not settle/);
+  const notes = [{ value: '5000000' }, { value: '2020000' }, { value: '1000' }];
+  assert.equal(pickNote(notes, units + fee).value, '2020000', 'the smallest note that covers price and fee');
+  assert.equal(pickNote(notes, 6000000n), null);
+  const o = privateOrder({ id: '0x' + 'dd'.repeat(32), recipient: '0xAbC0000000000000000000000000000000000001', price: 2n * 10n ** 16n, now: 1700000000 });
+  assert.deepEqual(o, { listing: '0x' + 'dd'.repeat(32), recipient: '0xabc0000000000000000000000000000000000001', eth: true, pay: 2n * 10n ** 16n, refundCommit: ZERO32, refundTo: '0xabc0000000000000000000000000000000000001', deadline: BigInt(1700000000 + ORDER_TTL) });
+  const e = boardEntry(L, SIG, o);
+  assert.equal(e.listing.priceEth, '20000000000000000'); assert.equal(e.order.deadline, String(1700000000 + ORDER_TTL)); assert.equal(e.order.eth, true); assert.equal(e.sig, SIG);
+});
+
+import { boxAddress, orderKeyOf, probeOrder, recipientProblem, pickPrivateNote, coarseDeadline, BOX_INIT_HASH } from '../dapp/shop/cards.js';
+import { keccak_256 } from '@noble/hashes/sha3';
+test('private buy: the box worked out here, the recipient rules, the note that pays, the coarse deadline', () => {
+  // orderKey against the worker's (itself checked against cast keccak) and the box as CREATE2 of the shop
+  assert.equal(orderKeyOf(O, keccak_256), '0xd660619d0d547bfe52889f0c49d94bfa0195b9c8db72f4c8154dc5d8c3decc12');
+  const box = boxAddress('0x0000000000013C24454E1172517f8aEa9856711f', O, keccak_256);
+  assert.match(box, /^0x[0-9a-f]{40}$/);
+  assert.notEqual(box, boxAddress('0x0000000000013C24454E1172517f8aEa9856711f', { ...O, recipient: '0x' + '9'.repeat(40) }, keccak_256), 'another recipient, another box');
+  assert.match(BOX_INIT_HASH, /^0x[0-9a-f]{64}$/);
+  const p = probeOrder(); assert.match(p.recipient, /^0x[0-9a-f]{40}$/); assert.match(p.listing, /^0x[0-9a-f]{64}$/);
+  const shop = '0x0000000000013C24454E1172517f8aEa9856711f', me = '0x' + 'a'.repeat(40), keyW = '0x' + 'b'.repeat(40), fresh = '0x' + 'c'.repeat(40);
+  assert.match(recipientProblem('', { shop }), /Name the address/);
+  assert.match(recipientProblem(me.toUpperCase().replace('0X', '0x'), { shop, connected: [me] }), /wallet connected here/);
+  assert.match(recipientProblem(keyW, { shop, keyAddress: keyW }), /Tacit key was opened/);
+  assert.match(recipientProblem(fresh, { shop, used: [fresh] }), /already received a card/);
+  assert.match(recipientProblem(shop, { shop }), /cannot go to the shop/);
+  assert.equal(recipientProblem(fresh, { shop, connected: [me], keyAddress: keyW, used: [] }), null);
+  const notes = [{ value: '3020000', leafIndex: 50 }, { value: '9000000', leafIndex: 10 }, { value: '5000000', leafIndex: 5 }, { value: '3020000', leafIndex: 1 }];
+  assert.equal(pickPrivateNote(notes, 3020000n).leafIndex, 5, 'the oldest that covers it, never one worth exactly the spend');
+  assert.equal(pickPrivateNote([{ value: '3020000', leafIndex: 1 }], 3020000n), null);
+  assert.equal(coarseDeadline(1700000001, 7200) % 600n, 0n);
+  assert.ok(coarseDeadline(1700000001, 7200) >= 1700000001n + 7200n);
+});
+
+import { zapBuyData } from '../dapp/shop/cards.js';
+test('CardZap buyWithEth calldata is what cast encodes, and "1,000" is not read as one', () => {
+  assert.equal(zapBuyData('0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef12345678', L, SIG, TO), G.zapBuy);
+  assert.equal(parsePrice('1,000'), null, 'a thousand or one: refused, not guessed');
+  assert.equal(parsePrice('1,000.5'), 10005n * 10n ** 17n, 'grouping with a decimal point');
+  assert.equal(parsePrice('1,000,000'), 10n ** 24n, 'grouping in threes, twice');
+  assert.equal(parsePrice('0,5'), 5n * 10n ** 17n, 'a decimal comma');
+  assert.equal(parsePrice('12,34'), 1234n * 10n ** 16n, 'a decimal comma with two places');
+});
+
+test('a card priced in both: the swap path is suggested only when it saves 3% or more against the ETH price', () => {
+  const E = 10n ** 18n;
+  assert.equal(swapSaving(E / 50n, E / 100n), 50, 'half the price');
+  assert.equal(swapSaving(E / 50n, (E / 50n) * 97n / 100n), 3, 'exactly 3% less counts');
+  assert.equal(swapSaving(E / 50n, (E / 50n) * 98n / 100n), null, '2% less is not worth saying');
+  assert.equal(swapSaving(E / 50n, E / 40n), null, 'dearer by swap: the ETH price stands');
+  assert.equal(swapSaving(E / 50n, E / 50n), null);
+  assert.equal(swapSaving(0n, E), null); assert.equal(swapSaving(E, 0n), null);
+});
+
+test('Milady Maker is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(MILADY, 0), 'milady'); assert.equal(kindOf(MILADY.toLowerCase(), 9999), 'milady');
+  assert.equal(cardName(MILADY, 0), 'Milady #0'); assert.equal(cardName(MILADY, 4321), 'Milady #4321');
+  assert.equal(collectionOf(MILADY)?.name, 'Milady Maker');
+  assert.deepEqual(scanIds(MILADY).slice(0, 2), [0n, 1n]); assert.equal(scanIds(MILADY).length, 10000);
+  assert.ok(KINDS.some(([k]) => k === 'milady'));
+  assert.equal(allowedData(MILADY), '0xd63a8e11' + '0'.repeat(24) + MILADY.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other');
+});
+
+test('Project AEON is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(kindOf(AEON, 1), 'aeon'); assert.equal(kindOf(AEON.toLowerCase(), 3333), 'aeon');
+  assert.equal(cardName(AEON, 1), 'AEON #1'); assert.equal(cardName(AEON, 3333), 'AEON #3333');
+  assert.equal(collectionOf(AEON)?.name, 'Project AEON');
+  assert.deepEqual(scanIds(AEON).slice(0, 2), [1n, 2n]); assert.equal(scanIds(AEON).length, 3333);
+  assert.ok(KINDS.some(([k]) => k === 'aeon'));
+  assert.equal(allowedData(AEON), '0xd63a8e11' + '0'.repeat(24) + AEON.slice(2).toLowerCase());
+});
+
+test('how long ago a sale was, in a short phrase', () => {
+  const now = 1_800_000_000;
+  assert.equal(agoText(now - 30, now), 'just now'); assert.equal(agoText(now - 600, now), '10 min ago'); assert.equal(agoText(now - 3 * 3600, now), '3 h ago');
+  assert.equal(agoText(now - 2 * 86400, now), '2 days ago'); assert.equal(agoText(now - 86400, now), '1 day ago'); assert.match(agoText(now - 30 * 86400, now), /^[A-Z][a-z]{2} \d{1,2}$/);
+  assert.equal(agoText(0, now), ''); assert.equal(agoText(now + 500, now), 'just now', 'a clock a little ahead is not a negative time');
+});
+
+test('staleListings: only the wallet\'s own listings for cards it no longer holds; nothing until the cards are known', () => {
+  const me = '0x' + '1'.repeat(40), you = '0x' + '2'.repeat(40), c = MILADY.address ?? MILADY;
+  const L = (seller, id) => ({ id: '0x' + String(id).padStart(64, '0'), listing: { seller, collection: typeof c === 'string' ? c : MILADY, tokenId: BigInt(id) } });
+  const live = [L(me, 1), L(me, 2), L(you, 3)];
+  assert.deepEqual(staleListings(live, me, null), []);
+  assert.deepEqual(staleListings(live, null, []), []);
+  assert.deepEqual(staleListings(live, me, [{ collection: live[0].listing.collection, tokenId: 1 }]).map((y) => y.listing.tokenId), [2n]);
+  assert.deepEqual(staleListings(live, me.toUpperCase().replace('0X', '0x'), []).map((y) => y.listing.tokenId), [1n, 2n]);
+});
+test('listings start short: a three day default, and no life over thirty days', () => {
+  assert.equal(DEFAULT_DAYS, 3); assert.ok(LASTS.some(([d]) => d === DEFAULT_DAYS)); assert.ok(Math.max(...LASTS.map(([d]) => d)) <= 30);
+});
+
+test('FACE Contributors is a collection like the others: its kind, name, ids and the shop\'s allow check', () => {
+  assert.equal(FACE, '0x000000EfFDC3c95de4385781007BB89467182050');
+  assert.equal(kindOf(FACE, 1), 'face'); assert.equal(kindOf(FACE.toLowerCase(), 93), 'face');
+  assert.equal(cardName(FACE, 1), 'FACE #1'); assert.equal(cardName(FACE, 93), 'FACE #93');
+  assert.equal(collectionOf(FACE)?.name, 'FACE Contributors');
+  assert.deepEqual(scanIds(FACE).slice(0, 2), [1n, 2n]); assert.equal(scanIds(FACE).length, 1000);
+  assert.ok(KINDS.some(([k]) => k === 'face'));
+  assert.equal(allowedData(FACE), '0xd63a8e11' + '0'.repeat(24) + FACE.slice(2).toLowerCase());
+  assert.equal(kindOf('0x' + '9'.repeat(40), 1), 'other', 'any other collection is still not one of ours');
+});
+
+test('the vanity market: its tokens are cards, named and drawn from the address, with calldata cast agrees with', () => {
+  assert.equal(collectionOf(VANITY_MARKET).key, 'vanity'); assert.equal(WIDE.length, 1);
+  assert.equal(kindOf(VANITY_MARKET, 309421054820797419522793658475n), 'vanity');
+  assert.equal(cardName(VANITY_MARKET, 5n), 'Vanity address');
+  assert.ok(KINDS.some(([k]) => k === 'vanity'));
+  assert.equal(getTokenDataData(309421054820797419522793658475n), '0xb09afec10000000000000000000000000000000000000003e7cb19007926ac53b023d86b');
+  assert.equal(computeAddressData(309421054820797419522793658475n, 7), '0xe7139a090000000000000000000000000000000000000003e7cb19007926ac53b023d86b0000000000000000000000000000000000000000000000000000000000000007');
+  assert.equal(leadingZeroBits('0x000000000000b361194cfe6312EE3210d53C15AA'), 48);
+  assert.equal(leadingZeroBits('0x0000000000013C24454E1172517f8aEa9856711f'), 47);
+  assert.equal(leadingZeroBits('0xf000000000000000000000000000000000000000'), 0);
+  assert.equal(leadingZeroBits('0x0000000000000000000000000000000000000000'), 160);
+  assert.equal(leadingZeroBits('nonsense'), 0);
+  const svg = vanitySvg('0x000000000000b361194cfe6312EE3210d53C15AA');
+  assert.match(svg, /^<svg /); assert.match(svg, /12 zeros · 48 bits/); assert.match(svg, /<tspan fill="#ffc533">0000000000<\/tspan>/); assert.match(svg, /<tspan fill="#ffc533">00<\/tspan><tspan fill="#f1eadb">b361194c<\/tspan>/, 'the zeros that end inside a row');
+  for (const bad of ['', 'nope', '0x12', '0x' + 'g'.repeat(40), '<script>']) assert.equal(vanitySvg(bad), '', bad);
+  assert.ok(!/<script|onload|href=/i.test(svg), 'nothing but drawing');
+});
+
+test('the vanity picture is an image address a browser can read: UTF-8, no base64 (the middle dot would break it)', () => {
+  const a = '0x000000000000b361194cfe6312EE3210d53C15AA', url = vanityArtUrl(a);
+  assert.match(url, /^data:image\/svg\+xml;charset=utf-8,%3Csvg/);
+  assert.equal(decodeURIComponent(url.slice(url.indexOf(',') + 1)), vanitySvg(a));
+  assert.ok(!/base64/.test(url)); assert.equal(vanityArtUrl('nope'), '');
+});
+
+test('the API shelf becomes the page\'s listings and back, and a row that is not whole is left out', () => {
+  const x = { id: idOf(1), listing: { ...L, tokenId: 7n, expiry: 1900000000n }, sig: SIG, block: 5 };
+  const rows = listingRows([x]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['collection', 'ethCommit', 'expiry', 'id', 'nonce', 'payTo', 'priceEth', 'priceTac', 'seller', 'sig', 'tacCommit', 'tokenId']);
+  assert.equal(rows[0].tokenId, '7'); assert.equal(typeof rows[0].priceTac, 'string');
+  const back = listingsFromApi(JSON.parse(JSON.stringify(rows)));
+  assert.equal(back.length, 1); assert.equal(back[0].id, x.id); assert.equal(back[0].sig, SIG);
+  for (const k of ['tokenId', 'priceTac', 'priceEth', 'expiry', 'nonce']) assert.equal(back[0].listing[k], x.listing[k], k);
+  for (const k of ['collection', 'seller', 'payTo', 'tacCommit', 'ethCommit']) assert.equal(back[0].listing[k].toLowerCase(), x.listing[k].toLowerCase(), k);
+  const bad = (m) => listingsFromApi([{ ...rows[0], ...m }]).length;
+  assert.equal(bad({}), 1);
+  assert.equal(bad({ id: '0x12' }), 0); assert.equal(bad({ collection: '0x' + '77'.repeat(20) }), 0, 'not a collection the shop shows');
+  assert.equal(bad({ tokenId: '1.5' }), 0); assert.equal(bad({ priceTac: '-1' }), 0); assert.equal(bad({ sig: '0x1234' }), 0); assert.equal(bad({ seller: 'nope' }), 0);
+  assert.deepEqual(listingsFromApi(null), []); assert.deepEqual(listingsFromApi([null, 5]), []);
+});
+
+test('price guidance: the floor and the last sale of the same kind of card, in the currency asked, with one-tap prices', () => {
+  const Z = ZOMBI, hyb = BigInt(HYBRID_OFFSET) + 5n;
+  const mk = (id, tac, eth, coll = Z, sid = 1) => ({ id: idOf(sid), listing: { ...L, collection: coll, tokenId: BigInt(id), priceTac: BigInt(tac), priceEth: BigInt(eth) } });
+  const list = [mk(1, 12n * E18, 0, Z, 1), mk(2, 10n * E18, 0, Z, 2), mk(3, 0, 5n * 10n ** 16n, Z, 3), mk(Number(hyb), 90n * E18, 0, Z, 4), mk(7, 3n * E18, 0, ZORGZ, 5)];
+  const sales = [{ c: Z, id: '9', eth: false, price: String(11n * E18), at: 100 }, { c: Z, id: '8', eth: false, price: String(9n * E18), at: 300 }, { c: Z, id: '8', eth: true, price: String(4n * 10n ** 16n), at: 400 }, { c: ZORGZ, id: '1', eth: false, price: String(2n * E18), at: 500 }];
+  const g = priceGuide({ list, sales, collection: Z, tokenId: 5n });
+  assert.equal(g.kind, 'zombi'); assert.equal(g.floor, 10n * E18, 'the Zorgified 90 and the zOrg 3 are other kinds'); assert.equal(g.last.price, 9n * E18); assert.equal(g.last.at, 300);
+  assert.deepEqual(g.fills.map(([t, v]) => [t, v]), [['Match the cheapest', 10n * E18], ['5% under', 95n * E18 / 10n], ['Last sale', 9n * E18]]);
+  assert.ok(g.fills.every(([, v]) => v % UNIT === 0n), 'every one-tap price is a whole number of units');
+  assert.equal(priceGuide({ list, sales, collection: Z, tokenId: 5n, own: idOf(2) }).floor, 12n * E18, 'this card\'s own listing is not the floor');
+  const e = priceGuide({ list, sales, collection: Z, tokenId: 5n, eth: true });
+  assert.equal(e.floor, 5n * 10n ** 16n); assert.equal(e.last.price, 4n * 10n ** 16n);
+  assert.equal(priceGuide({ list: [], sales: [], collection: Z, tokenId: 5n }), null);
+  assert.equal(priceGuide({ list, sales, collection: VANITY_MARKET, tokenId: 5n }), null, 'a vanity address is priced by its zeros');
+  const tiny = priceGuide({ list: [mk(1, UNIT, 0)], sales: [], collection: Z, tokenId: 5n });
+  assert.deepEqual(tiny.fills.map(([t]) => t), ['Match the cheapest'], '5% under a one-unit floor would be zero: not offered');
+  const v = mk(1, 5n * E18, 0, VANITY_MARKET);
+  assert.equal(priceGuide({ list: [v], sales: [{ c: VANITY_MARKET, id: '1', eth: false, price: String(5n * E18), at: 1 }], collection: VANITY_MARKET, tokenId: 1n }), null, 'even with vanity listings and sales on the page');
+  const onlySale = priceGuide({ list: [], sales, collection: ZORGZ, tokenId: 4n });
+  assert.equal(onlySale.floor, null); assert.deepEqual(onlySale.fills.map(([t]) => t), ['Last sale']);
+  const same = priceGuide({ list: [mk(1, 10n * E18, 0)], sales: [{ c: Z, id: '9', eth: false, price: String(10n * E18), at: 1 }], collection: Z, tokenId: 5n });
+  assert.deepEqual(same.fills.map(([t]) => t), ['Match the cheapest', '5% under'], 'the last sale is not offered when it equals the floor');
+});

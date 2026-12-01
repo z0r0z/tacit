@@ -103,6 +103,7 @@ test('the reverse options carry the price as a function of the feed, the sats ce
   assert.equal(pairReverseOptions(pairConfig({ pair: PAIR }), { rate: () => null }), null);
   let live = { num: 3_560_000_000n, den: 100_000_000n };
   const o = pairReverseOptions(pairConfig({ ...example, reverse: { ...example.reverse, enabled: true } }), { rate: () => live });
+  assert.deepEqual([o.maxOpenPerKey, o.maxOpenPerClient, o.maxOpenPerBoard], [1, 1, 2], 'a pair provider lends one send at a time to a key and to a client address');
   assert.deepEqual([o.quote.btcAsset, o.quote.evmAsset, o.quote.minAmount, o.quote.maxAmount, o.quote.feeBps, o.quote.flatFee], [SATS_ASSET, ETH_ASSET, '1000000', '100000000', 30, '20000']);
   assert.equal(o.quote.rate().num, 3_560_000_000n);
   live = null;

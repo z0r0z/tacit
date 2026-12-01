@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tacit-praxis-ceremony.onrender.com https://tacit-points.onrender.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://tacit-praxis-ceremony.onrender.com https://tacit-points.onrender.com https://api.tacit.finance; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit praxis</title>
 <meta name="description" content="Smart contracts on Bitcoin, no fork, no waiting. Add your randomness to the key they run on and earn up to 5 TAC.">
@@ -27,10 +27,11 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=917ce45e">
-<link rel="modulepreload" href="/praxis/receipt.js?cb=95ecee78">
+<link rel="modulepreload" href="/praxis/app.js?cb=515a4436">
+<link rel="modulepreload" href="/praxis/receipt.js?cb=469f69bd">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/reward-pop.js?cb=88973dac">
 <!-- preload:end -->
 <style>
@@ -569,7 +570,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -716,7 +717,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="step"><span class="n">2</span><div class="field">
           <button class="btn big" type="button" id="copy-run">Copy the command</button>
           <small>Paste it into a terminal and leave it running. It waits for your turn.</small>
-          <div class="cmd"><pre id="cmd-run">curl -fLO https://github.com/src-company/tacit/releases/download/ceremony-v1.0.0/tacit-ceremony-darwin-arm64
+          <div class="cmd"><pre id="cmd-run">curl -fLO https://github.com/src-company/tacit/releases/download/ceremony-v1.2.0/tacit-ceremony-darwin-arm64
 chmod +x tacit-ceremony-darwin-arm64
 ./tacit-ceremony-darwin-arm64 contribute --coordinator http://143.55.45.86:53874 --name '&lt;your name&gt;'</pre></div></div></div>
         </div>
@@ -765,7 +766,7 @@ shasum -a 256 phase2-*</pre></div>
           <dt>Phase 1 seal</dt><dd>drand round 1000 (League of Entropy default chain), as in Succinct's transcript</dd>
           <dt>Phase 2 seal</dt><dd>the first Bitcoin block mined after the close is announced (with the final head's hash) and the first drand quicknet round after that block's time: SHA-256 of <code>tacit-praxis-beacon-v1</code>, the block hash as explorers print it, and the randomness of a drand quicknet round whose signature is checked</dd>
         </dl>
-        <p class="note">Check the downloaded tool against <a href="https://github.com/src-company/tacit/releases/tag/ceremony-v1.0.0" target="_blank" rel="noopener noreferrer">SHA256SUMS</a>, or build it: <code>git clone https://github.com/src-company/tacit &amp;&amp; cd tacit/ceremony-phase2 &amp;&amp; go build -o tacit-ceremony ./cmd/tacit-ceremony</code> (Go 1.24 or later); <code>./release.sh</code> rebuilds the release byte for byte. Windows and offline steps are in the <a href="https://github.com/src-company/tacit/tree/main/ceremony-phase2" target="_blank" rel="noopener noreferrer">README</a>. The randomness is gone when the tool exits: run it on a machine you trust, ideally with no swap.</p>
+        <p class="note">Check the downloaded tool against <a href="https://github.com/src-company/tacit/releases/tag/ceremony-v1.2.0" target="_blank" rel="noopener noreferrer">SHA256SUMS</a>, or build it: <code>git clone https://github.com/src-company/tacit &amp;&amp; cd tacit/ceremony-phase2 &amp;&amp; go build -o tacit-ceremony ./cmd/tacit-ceremony</code> (Go 1.24 or later); <code>./release.sh</code> rebuilds the release byte for byte. Windows and offline steps are in the <a href="https://github.com/src-company/tacit/tree/main/ceremony-phase2" target="_blank" rel="noopener noreferrer">README</a>. The randomness is gone when the tool exits: run it on a machine you trust, ideally with no swap.</p>
       </div>
     </details>
 
@@ -817,6 +818,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=917ce45e"></script>
+<script type="module" src="/praxis/app.js?cb=515a4436"></script>
 </body>
 </html>

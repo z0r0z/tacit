@@ -28,7 +28,8 @@ function pxHtml(v) {
   const eth = v?.usdBtc && v.ethBtc ? v.usdBtc / v.ethBtc : null, tac = eth && v.mid ? v.mid * eth : null;
   const usd0 = (x, dp = 0) => `$${x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
   const item = (id, name, val, link, title) => (val ? `<${link ? `a href="${link}" title="${title}"` : 'span'} class="px"><svg class="tk" aria-hidden="true"><use href="#tk-${id}"/></svg><b>${name}</b><span class="num">${val}</span></${link ? 'a' : 'span'}>` : '');
-  return (tac ? item('tac', 'TAC', usd0(tac, tac < 1 ? 3 : 2), '/trade/tac/', 'Trade TAC') : '') + (v?.usdBtc ? item('cbtc', 'cBTC', usd0(v.usdBtc), '/cbtc/', 'cBTC: locked bitcoin, its backing and pools') : '') + (eth ? item('teth', 'tETH', usd0(eth), '/teth/', 'tETH: private ETH, its pool and farms') : '');
+  // Bitcoin with its own mark (its page is where bitcoin is locked and borrowed against), Ether with tETH's mark and page, TAC with its trade page.
+  return (v?.usdBtc ? item('btc', 'BTC', usd0(v.usdBtc), '/cbtc/', 'Bitcoin: lock it as cBTC, borrow against it') : '') + (eth ? item('teth', 'ETH', usd0(eth), '/teth/', 'ETH: private ETH (tETH), its pool and farms') : '') + (tac ? item('tac', 'TAC', usd0(tac, tac < 1 ? 3 : 2), '/trade/tac/', 'Trade TAC') : '');
 }
 export function paintPx(el, v) {
   const out = pxHtml(v);
@@ -39,7 +40,7 @@ export function paintPx(el, v) {
 export const pxState = { fresh: false };
 export const pxEarly = { at: 0, p: null };
 
-const HOSTS = ['https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7', 'https://tacit-node-gw.onrender.com/eth'];
+const HOSTS = ['https://tacit-node-gw.onrender.com/eth', 'https://eth.drpc.org', 'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7'];
 async function read() {
   const bodies = PX_CALLS.map(({ to, data }) => strip0x(to).toLowerCase().padStart(64, '0') + word(1) + word(0x60) + word(data.length / 2) + data.padEnd(Math.ceil(data.length / 64) * 64, '0'));
   let off = PX_CALLS.length * 32;

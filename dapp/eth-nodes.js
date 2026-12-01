@@ -4,14 +4,13 @@ import * as prompts from './wallet-prompts.js';
 // Keep retired or origin-blocked endpoints out of the browser retry set. A failed fallback still creates a failed-resource
 // console entry and spends time before the next healthy node is tried.
 export const ETH_NODES = [
+  // Our own full node (behind the gateway) is asked first for everything; the public nodes below are fallbacks, asked when it is slow, rests or has no answer.
+  'https://tacit-node-gw.onrender.com/eth',
   // PublicNode currently returns browser-specific HTTP 403s for this app, even
   // though the same JSON-RPC payload works from other clients. Keep it out of
   // the default browser route so a visitor never pays for that failed first try.
   'https://1.rpc.thirdweb.com',
   'https://ethereum-json-rpc.stakely.io',
-  // The light gateway is promoted ahead of these nodes for cheap latest-state reads;
-  // its position here keeps it out of the way for history, receipts, and logs.
-  'https://tacit-node-gw.onrender.com/eth',
   // Last resorts: they answer a browser with a 429 (no CORS headers, so the console shows a CORS block), and a browser prints a line for every failed request.
   'https://rpc.mevblocker.io',
   'https://eth-mainnet.nodereal.io/v1/1659dfb40aa24bbb8153a677b98064d7',
@@ -47,7 +46,11 @@ const LIMITS = {
   'ethereum-rpc.publicnode.com': { logs: 9999, back: 9999, state: true, batch: 50 },
   'rpc.mevblocker.io': { logs: 45000, batch: 25, last: true },
   'mainnet.rpc.buidlguidl.com': { logs: 10000, last: true },
-  'tacit-node-gw.onrender.com/eth': { logs: 512, state: true },
+  // a full node that keeps receipts and bodies from block 25,998,000 (own-nodes/reth.toml): wide logs, batches up to the gateway's 20; it answers an older log range with an error, an older transaction with null
+  // logs: 15000, not the node's 45000: the gateway's cost for one eth_getLogs grows faster than the span (idle, 64 blocks 0.3 s, 5,000 0.5 s, 15,000 0.9 s, 45,000 3.5 s), and the log walk
+  // asks for one chunk at a time, so 45,000-block chunks held the gateway several seconds each and a shield's first read of the pool's wraps took 15-180 s in a fresh browser (2026-12-01:
+  // 56 getLogs, median 7 s, max 15 s; the same read with 15,000-block chunks: 4.6 s).
+  'tacit-node-gw.onrender.com/eth': { logs: 15000, since: 25_998_000, batch: 20 },
   'eth-mainnet.nodereal.io': { logs: 49999, shared: true },
   'rpc.flashbots.net': { logs: 0 },
   'robinhood-rpc.publicnode.com': { logs: 0, state: true },
@@ -68,6 +71,7 @@ const limitsOf = (url) => {
   return null;
 };
 export const logSpan = (url) => limitsOf(url)?.logs || Infinity;
+export const historyFrom = (url) => limitsOf(url)?.since ?? null;
 // How many reads a node takes in one JSON-RPC batch, 0 for one that is not sent batches (not measured, or no history: the light node answers an old transaction
 // with null). Measured 2026-11-25 with Origin tacit.finance, 377 eth_getTransactionByHash: publicnode 100 a batch fine (0.5 s for all), mevblocker 25 (3.7 s).
 export const batchSize = (url) => limitsOf(url)?.batch || 0;
@@ -85,6 +89,7 @@ export function refuses(url, method, params, head = null) {
     if (lim.logs === 0) return true;
     const f = (Array.isArray(params) && params[0]) || {}, from = blockNo(f.fromBlock), to = blockNo(f.toBlock);
     if (from != null && to != null && lim.logs != null && to - from + 1 > lim.logs) return true;
+    if (lim.since != null && (f.fromBlock === 'earliest' || (from != null && from < lim.since))) return true;
     const end = head ?? to;
     return lim.back != null && from != null && end != null && end - from > lim.back;
   }

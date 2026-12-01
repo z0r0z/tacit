@@ -56,7 +56,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=259daf5a">
+<link rel="modulepreload" href="/trade/app.js?cb=3a366864">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -72,10 +72,10 @@
 <link rel="modulepreload" href="/trade/book.js?cb=577d1f94">
 <link rel="modulepreload" href="/trade/pools.js?cb=8f983ea2">
 <link rel="modulepreload" href="/zboards.js?cb=e8d21aec">
-<link rel="modulepreload" href="/trade/connect.js?cb=c1a728a3">
+<link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
-<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
-<link rel="modulepreload" href="/trade/sheet.js?cb=d857446c">
+<link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
+<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -84,6 +84,8 @@
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/farm.js?cb=6111c81f">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
+<link rel="modulepreload" href="/trade/limit.js?cb=a4f079fd">
+<link rel="modulepreload" href="/evm-limit-orders.js">
 <link rel="modulepreload" href="/points-note.js?cb=40738db7">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/metrics.js?cb=48a20c0d">
@@ -493,6 +495,11 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .fm-prog .note { margin: 6px 0 0; font-size: 11.5px; }
 /* Bitcoin chosen on the chart: the ticket is the Bitcoin one (#btc-ticket), the Ethereum controls are put away by this class and come back with the lane */
 #btc-ticket { display: none; } .p-ticket.on-btc #btc-ticket { display: block; }
+/* the Limit tab: its own price, terms and button take the place of the market route */
+#tk-type { margin-bottom: 10px; } #limit { margin-top: 4px; } #limit[hidden] { display: none; }
+.p-ticket.on-lim .flipline, .p-ticket.on-lim #pin, .p-ticket.on-lim .getrow, .p-ticket.on-lim .get, .p-ticket.on-lim #route, .p-ticket.on-lim #cmp, .p-ticket.on-lim #btc-alt { display: none !important; }
+.lim-px { margin-bottom: 6px; } .lim-px input { font-size: 22px; } .lim-part { margin-top: 10px; }
+.p-ticket.on-btc #tk-type { display: none; }
 .p-ticket.on-btc > :not(h2):not(#tk-venue):not(#btc-ticket):not(#bw):not(#stk-alt) { display: none !important; }
 /* The venue switch at the top of the ticket (Ethereum | Bitcoin): across the ticket, with the chart's buttons' look, and on a phone, where the ticket comes first, it is what shows Bitcoin is there */
 #tk-venue { display: grid; grid-auto-columns: minmax(0, 1fr); margin: 0 0 14px; } #tk-venue[hidden] { display: none; } #tk-venue button { min-height: 34px; } @media (pointer: coarse) { #tk-venue button { min-height: var(--tap); } }
@@ -793,7 +800,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5fbd8bd2" defer></script>
+<script src="/chrome.js?cb=c38d1941" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -893,6 +900,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <button type="button" data-venue="btc" aria-pressed="false"><svg class="tk xs" aria-hidden="true"><use href="#c-btc"/></svg>Bitcoin</button>
       </div>
       <div id="btc-ticket" aria-live="polite"></div>
+      <div class="seg" id="tk-type" role="group" aria-label="Order type"><button type="button" data-type="market" aria-pressed="true">Market</button><button type="button" data-type="limit" aria-pressed="false">Limit</button></div>
       <div class="seg big" id="side-seg" role="group" aria-label="Buy or sell">
         <button type="button" data-side="buy" aria-pressed="true">Buy TAC</button>
         <button type="button" data-side="sell" aria-pressed="false">Sell TAC</button>
@@ -902,7 +910,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="amt"><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to pay"><span class="u" id="in-unit"><svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>ETH</span></div>
       <div class="chips" id="chips" role="group" aria-label="Quick amounts"></div>
       <div class="flipline"><button class="flip" id="flip" type="button" aria-label="Turn the trade around" title="Turn the trade around">⇅</button></div>
-      <div class="lbl"><span>You get about</span><span class="mute" id="out-usd"></span></div>
+      <div id="limit" hidden></div>
+      <div class="lbl getrow"><span>You get about</span><span class="mute" id="out-usd"></span></div>
       <div class="get"><b id="out" class="ph">0.00</b><span class="u" id="out-unit"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</span></div>
       <div id="route"></div>
       <button class="btn" id="go" type="button">Connect wallet</button>
@@ -974,6 +983,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=259daf5a"></script>
+<script type="module" src="/trade/app.js?cb=3a366864"></script>
 </body>
 </html>

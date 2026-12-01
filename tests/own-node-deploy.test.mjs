@@ -60,3 +60,27 @@ test('the gateway is wired to bitcoind + electrs and the keyed trace path; Caddy
   assert.match(caddy, /output discard/);
   assert.doesNotMatch(caddy, /^\s*log\s*\{[^}]*output (file|stdout|stderr)/m);
 });
+
+test('electrs 0.12 prerequisites: Core 31+ with REST on, and the password reaches it through a generated config file', () => {
+  assert.match(conf, /^rest=1$/m, 'electrs reads blocks over REST');
+  assert.ok(Number(/^ARG BTC_VERSION=(\d+)\./m.exec(read('bitcoind/Dockerfile'))[1]) >= 31, 'electrs 0.12 needs partial block reads (Core 31+)');
+  const entry = /entrypoint:\n\s+- sh\n\s+- -c\n\s+- (.+)/.exec(compose.slice(compose.indexOf('\n  electrs:')))[1];
+  assert.match(entry, /cp \/etc\/electrs\/config\.toml \/tmp\/electrs\.toml/);
+  assert.match(entry, /printf "auth = \\"%s\\"\\n" "\$\$ELECTRS_AUTH" >> \/tmp\/electrs\.toml/, 'the password is appended from the environment, never written to the repo file');
+  assert.match(entry, /exec electrs --conf \/tmp\/electrs\.toml$/);
+});
+
+test('bitcoind\'s ceiling leaves room for its page cache beside the dbcache (a 14 GB ceiling with a 10 GB dbcache re-read the chainstate from disk without end)', () => {
+  const seg = compose.slice(compose.indexOf('\n  bitcoind:'), compose.indexOf('\n  electrs:'));
+  const ceilingGb = Number(/mem_limit: (\d+)g/.exec(seg)[1]), dbcacheMb = Number(/-dbcache=\$\{BTC_DBCACHE:-(\d+)\}/.exec(seg)[1]);
+  assert.ok(ceilingGb * 1024 >= dbcacheMb + 12 * 1024, `ceiling ${ceilingGb} GB vs dbcache ${dbcacheMb} MB: at least 12 GB must remain for the page cache and the process itself`);
+});
+
+test('the gateway mounts one EMPTY probe directory read-only for the disk figure, never the chain data, the jwt secret or .env', () => {
+  const seg = compose.slice(compose.indexOf('\n  gateway:'), compose.indexOf('\n  caddy:'));
+  const mounts = [...seg.matchAll(/^\s+- (\S+:\S+)/gm)].map((m) => m[1]);
+  assert.deepEqual(mounts, ['${CHAIN_DIR:-/srv/chain}/probe:/probe:ro']);
+  assert.match(seg, /DISK_PROBE_PATH: \/probe/);
+  assert.match(read('bootstrap.sh'), /mkdir -p "\$CHAIN_DIR"\/\{[^}]*\bprobe\b/, 'bootstrap creates it');
+});
+
