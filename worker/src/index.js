@@ -157,6 +157,9 @@ import { makePfpStore } from './profile-pfp.js';
 import { cardMeta } from './nft-meta.js';
 import { makeHttpArt } from './nft-art-http.js';
 import { makeShopSales } from './shop-sales.js';
+import { makeShopMarket } from './shop-market.js';
+import { edgeServe } from './edge-cache.js';
+import { COLLECTIONS as SHOP_COLLECTIONS, WIDE as SHOP_WIDE } from '../../dapp/shop/cards.js';
 import { makeGovernFeed } from './govern-feed.js';
 import { sendBotMessageTo as sendBotMessageToChannel, createBotThread } from './nudger.js';
 import { makeShopShelf } from './shop-shelf.js';
@@ -688,7 +691,7 @@ const reverseBytes = b => { const r = new Uint8Array(b); r.reverse(); return r; 
 // caller (curl, another server) could already do. This is what lets a third-party page with no fixed
 // origin (an IPFS/web3-gateway-hosted frontend, e.g.) use the relay directly from a browser instead of
 // needing its own backend proxy or a per-deploy entry in ALLOWED_ORIGINS.
-const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
+const OPEN_ORIGIN_PATHS = new Set(['/shop/listings', '/shop/sales', '/shop/market', '/shop/market/history', '/stats', '/flow', '/relay/economics', '/bridge/recover', '/reflection/proof', '/confidential/submit', '/confidential/cancel', '/confidential/status', '/confidential/open', '/confidential/landed', '/confidential/quote', '/confidential/index', '/confidential/relay', '/reflection/dump', '/reflection/live', '/reflection/status', '/reflection/note-witness', '/reflection/wait', '/reflection/burndep', '/reflection/eth-state/covers', '/reflection/eth-state/proof', '/reflection/open', '/reflection/open/job', '/reflection/landed', '/reflection/burndep-list', '/crossout/minted', '/farm/program', '/farm/health', '/prover/upload', '/prover/download', '/prover/board', '/prover/board/credits', '/prover/community/claim', '/prover/community/result', '/prover/community/beat', '/prover/pool', '/prover/pool/request', '/prover/pool/lease', '/prover/pool/hold', '/prover/pool/submit', '/prover/pool/result', '/prover/pool/credits', '/prover/pool/recent', '/prover/blocks', '/prover/rollup', '/pool/snapshot', '/prover/salt', '/prover/salt/share', '/prover/salt/credits', '/prover/salt/bank', '/oracle/proof', '/gas/order', '/gas/orders', '/shop/order', '/shop/orders', '/shop/done', '/nft/holdings', '/nft/rarity', '/nodes/list', '/nodes/status', '/nodes/records', '/nodes/relay', '/nodes/ad', '/nodes/credits', '/gas/done', '/outpoints/classify', '/metrics', '/metrics/event']);
 // Usage counts (worker/src/metrics.js): one instance per environment, writing to the same store as the rest.
 const _metricsOfEnv = new WeakMap();
 function metricsOf(env) { let m = _metricsOfEnv.get(env); if (!m) { m = makeMetrics({ kv: env.REGISTRY_KV }); _metricsOfEnv.set(env, m); } return m; }
@@ -4645,8 +4648,9 @@ async function handleNftHoldings(req, env, url, cors) {
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
 const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
-let _nftHist;
+let _nftHist, _nftHistEnv = null;
 const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
+  sales: async (c, id) => (_nftHistEnv && shopSales(_nftHistEnv) ? shopSales(_nftHistEnv).ofCard(c, id) : []),   // the shop's own sales of this card, put on the transfer of the same transaction (no buyer)
   collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
   fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
 }));
@@ -4657,6 +4661,7 @@ async function handleNftHistory(req, env, url, cors) {
   const ip = req.headers.get('CF-Connecting-IP') || 'anon';
   const rl = await proveRateLimit(env, ip, 'nft-history', 30, 2000);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  _nftHistEnv = env;
   const r = await nftHistory()(url.searchParams.get('c'), url.searchParams.get('id'));
   return jsonResponse(r, r.ok ? 200 : r.status, r.ok ? { ...cors, 'Cache-Control': 'public, max-age=60' } : nostore);
 }
@@ -4744,6 +4749,7 @@ const shopSales = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ? (_
   log: (m) => console.log(m),
 })) : null);
 async function shopSalesTick(env) { await shopSales(env)?.tick(); }
+const edgeCache = () => (typeof caches !== 'undefined' && caches.default ? caches.default : null);
 // #govern: a message and a thread for each new proposal, and a line in the thread when voting ends (worker/src/govern-feed.js). Off until GOVERN_CHANNEL_ID names the channel.
 let _governFeed = null;
 const governFeed = (env) => (/^\d{17,20}$/.test(String(env.GOVERN_CHANNEL_ID || '')) && env.DISCORD_BOT_TOKEN ? (_governFeed ||= makeGovernFeed({
@@ -4760,6 +4766,39 @@ const shopListings = (env) => (/^0x[0-9a-fA-F]{40}$/.test(env.SHOP_ADDR || '') ?
   log: (m) => console.log(m),
 })) : null);
 async function shopListingsTick(env) { await shopListings(env)?.tick(); }
+// GET /shop/market and /shop/market/history (worker/src/shop-market.js): floor, volume and last sale per collection, and the hourly history; derived from the shelf and the sales index.
+let _market = null;
+const shopMarket = (env) => (shopSales(env) && shopListings(env) ? (_market ||= makeShopMarket({
+  kv: env.CONFIDENTIAL_KV || env.REGISTRY_KV, sales: shopSales(env), listings: shopListings(env), collections: [...SHOP_COLLECTIONS, ...SHOP_WIDE], log: (m) => console.log(m),
+})) : null);
+async function shopMarketTick(env) { await shopMarket(env)?.tick(); }
+async function shopOpenGate(req, env, cors, bucket) {
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return jsonResponse({ error: 'method' }, 405, nostore);
+  if (!shopMarket(env)) return jsonResponse({ ok: false, error: 'the shop is not live yet' }, 404, nostore);
+  const rl = await proveRateLimit(env, req.headers.get('CF-Connecting-IP') || 'anon', bucket, 40, 1500);
+  if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
+  return null;
+}
+async function handleShopMarket(req, env, url, cors) {
+  const stop = await shopOpenGate(req, env, cors, 'shop-market');
+  if (stop) return stop;
+  const v = await shopMarket(env).view();
+  if (!v) return jsonResponse({ ok: false, error: 'the market is still being read; try again in a minute' }, 503, { ...cors, 'Cache-Control': 'no-store' });
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
+}
+async function handleShopMarketHistory(req, env, url, cors) {
+  const stop = await shopOpenGate(req, env, cors, 'shop-market');
+  if (stop) return stop;
+  const nostore = { ...cors, 'Cache-Control': 'no-store' };
+  const c = url.searchParams.get('c'), days = url.searchParams.get('days');
+  if (c == null || !/^0x[0-9a-fA-F]{40}$/.test(c) || (days != null && (!/^\d{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 90))) return jsonResponse({ ok: false, error: 'c is a collection address and days a number from 1 to 90' }, 400, nostore);
+  const v = await shopMarket(env).history(c, days == null ? 7 : Number(days));
+  if (v && v.error) return jsonResponse({ ok: false, error: v.error }, 400, nostore);
+  if (!v) return jsonResponse({ ok: false, error: 'the market history is still being read; try again in a minute' }, 503, nostore);
+  return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+}
 async function handleShopListings(req, env, url, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -29725,8 +29764,11 @@ async function _routeFetch(req, env, ctx) {
     if (url.pathname === '/pool/snapshot' && req.method === 'GET') return handlePoolSnapshot(req, env, url, cors);
     if (url.pathname.startsWith('/pool/snapshot/block/') && req.method === 'GET') return handlePoolSnapshotBlock(req, env, url, cors);
     if (url.pathname === '/gas/order' || url.pathname === '/gas/orders' || url.pathname === '/gas/done') return handleGasRelay(req, env, url, cors);
-    if (url.pathname === '/shop/sales') return handleShopSales(req, env, url, cors);
-    if (url.pathname === '/shop/listings') return handleShopListings(req, env, url, cors);
+    // the shop's open reads are answered from the edge cache while fresh (no rate-limit KV read/write, no handler work)
+    if (url.pathname === '/shop/sales') return edgeServe(edgeCache(), req, url, cors, () => handleShopSales(req, env, url, cors));
+    if (url.pathname === '/shop/listings') return edgeServe(edgeCache(), req, url, cors, () => handleShopListings(req, env, url, cors));
+    if (url.pathname === '/shop/market') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarket(req, env, url, cors));
+    if (url.pathname === '/shop/market/history') return edgeServe(edgeCache(), req, url, cors, () => handleShopMarketHistory(req, env, url, cors));
     if (url.pathname === '/shop/shelf') return handleVanityShelf(req, env, url, cors);
     if (url.pathname === '/shop/order' || url.pathname === '/shop/orders' || url.pathname === '/shop/done') return handleShopBoard(req, env, url, cors);
     if (url.pathname === '/nft/holdings' || url.pathname === '/nft/rarity') return handleNftHoldings(req, env, url, cors);
@@ -33182,7 +33224,7 @@ export default {
     ctx.waitUntil(shopSalesTick(env).catch((e) => _logCronError(env, 'shopSales', 'mainnet', e)));
     ctx.waitUntil(governFeedTick(env).catch((e) => _logCronError(env, 'governFeed', 'mainnet', e)));
     ctx.waitUntil(bugwarnTick(env).catch((e) => _logCronError(env, 'bugwarn', 'mainnet', e)));
-    ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)));
+    ctx.waitUntil(shopListingsTick(env).catch((e) => _logCronError(env, 'shopListings', 'mainnet', e)).then(() => shopMarketTick(env)).catch((e) => _logCronError(env, 'shopMarket', 'mainnet', e)));
     // the vanity shop's shelf, folded from our own node (shop-shelf.js), so the shop page reads one endpoint, not the shop's logs
     ctx.waitUntil(vanityShelfTick(env).catch((e) => _logCronError(env, 'vanityShelf', 'mainnet', e)));
     // The Tacit chain's blocks are read into the governance index, and the open proposals' chain snapshots built, so a first chain vote does not wait for either.

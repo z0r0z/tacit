@@ -16,7 +16,25 @@ export function normalize(items) {
   return out.sort((a, b) => a.block - b.block || a.i - b.i).map(({ i, ...x }) => x);
 }
 
-export function makeNftHistory({ fetchJson, collections, pages = 4, ttl = 120000, now = () => Date.now(), base = BLOCKSCOUT }) {
+// The sales the shop made of this card (`sales`: [{ tx, price, eth }], in the order they happened) put on the transfer rows of the same transaction: the first sale of a
+// transaction goes to the first transfer of that transaction, the second to the second. A row gets `sale: { price, eth, via: 'shop' }` and nothing about who bought. Pure: the rows
+// are copied, the cached answer is not touched.
+export function withSales(transfers, sales) {
+  if (!sales?.length) return transfers;
+  const byTx = new Map();
+  for (const s of sales) { const k = String(s.tx).toLowerCase(); (byTx.get(k) || byTx.set(k, []).get(k)).push(s); }
+  const used = new Map();
+  return transfers.map((t) => {
+    const q = byTx.get(t.tx);
+    if (!q || t.kind !== 'transfer') return t;
+    const i = used.get(t.tx) || 0;
+    if (i >= q.length) return t;
+    used.set(t.tx, i + 1);
+    return { ...t, sale: { price: String(q[i].price), eth: q[i].eth === true, via: 'shop' } };
+  });
+}
+
+export function makeNftHistory({ fetchJson, collections, sales = null, pages = 4, ttl = 120000, now = () => Date.now(), base = BLOCKSCOUT }) {
   const ok = new Set(collections.map((c) => String(c).toLowerCase()));
   const kept = new Map();
   // → { ok: true, transfers, more } or { ok: false, error, status }
@@ -25,7 +43,9 @@ export function makeNftHistory({ fetchJson, collections, pages = 4, ttl = 120000
     if (!ok.has(c)) return { ok: false, status: 400, error: 'not a collection the shop supports' };
     if (!/^\d{1,78}$/.test(n)) return { ok: false, status: 400, error: 'id is required' };
     const key = `${c}:${BigInt(n)}`, hit = kept.get(key);
-    if (hit && now() - hit.at < ttl) return hit.r;
+    // the sales are looked up on every answer (they are our own, in memory), the Blockscout read is what is kept
+    const join = async (r) => { if (!sales) return r; try { return { ...r, transfers: withSales(r.transfers, await sales(c, n)) }; } catch { return r; } };
+    if (hit && now() - hit.at < ttl) return join(hit.r);
     let items = [], params = null, more = false;
     try {
       for (let p = 0; p < pages; p++) {
@@ -41,6 +61,6 @@ export function makeNftHistory({ fetchJson, collections, pages = 4, ttl = 120000
     const r = { ok: true, transfers: normalize(items), more };
     kept.set(key, { at: now(), r });
     if (kept.size > 500) kept.delete(kept.keys().next().value);
-    return r;
+    return join(r);
   };
 }
