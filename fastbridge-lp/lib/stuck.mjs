@@ -93,6 +93,32 @@ export function verdictFromTrace(res = {}) {
   return { state: 'unread' };
 }
 
+// The classes that cannot be brought home once the provider holds them (near-limit strands because the take consumes margin).
+export const STUCK_CLASSES = new Set(['near-limit', 'long', 'pool-exit']);
+
+// Model the provider's free pool-TAC capacity over a stream of incoming bridges. `bridges` is [{ amount:bigint|string,
+// trueClass }]. WITHOUT policy the daemon takes everything (anyTac), so every stuck-class note it receives is capital it
+// can never lend again. WITH policy it refuses the classes it cannot bring home (cfg.refuse, plus near-limit when
+// nearLimitAction is 'refuse'), so that capital is never taken out of circulation. `wronglyRecoverable` is the near-limit
+// TAC a model that calls every `traced` note clean (the other entries) counts as recoverable, but which strands once taken.
+export function simulateCapacity({ bridges, cfg, startCapacity = 0n }) {
+  const refused = (cls) => cfg.refuse.has(cls) || (cls === 'near-limit' && cfg.nearLimitAction === 'refuse');
+  let withoutStuck = 0n, withStuck = 0n, wrong = 0n;
+  for (const br of bridges || []) {
+    const a = BigInt(br.amount || 0), cls = br.trueClass;
+    if (!STUCK_CLASSES.has(cls)) continue;         // tracked / clean-traced come home, no capacity lost either way
+    withoutStuck += a;                             // anyTac takes it and it strands
+    if (!refused(cls)) withStuck += a;             // the policy still took it (accounted) and it strands
+    if (cls === 'near-limit') wrong += a;          // a "traced = clean" model counts this recoverable
+  }
+  const start = BigInt(startCapacity);
+  return {
+    without: { endCapacity: start - withoutStuck, stuck: withoutStuck },
+    withPolicy: { endCapacity: start - withStuck, stuck: withStuck },
+    wronglyRecoverable: wrong,
+  };
+}
+
 // Split a read-only inventory (tools/fastbridge-lp-inventory.mjs results: { amount, cls, hops? }) by class, folding the
 // margin rule into `bridgeable` so a note one swap from the limit shows as near-limit rather than clean. Returns five
 // buckets, each { n, amount:bigint }. `clean` is capital the provider can bring home; `nearLimit` strands once taken.
