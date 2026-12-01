@@ -348,7 +348,11 @@ export function buildGovernance(deps) {
 
   // snapshotLeafCount: when set, only notes that existed at the snapshot (leafIndex below the pool's
   // nextLeafIndex then) count. A note moved to a new owner afterwards is a new, later leaf.
-  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null) {
+  // snapshotBlock: with a leaf count, a note spent AFTER that block still counts for the holder who owned it
+  // then (as on Bitcoin); one spent by it does not. A spend after the snapshot cannot double-count: the TAC
+  // it became is a later note, or a later ERC-20 balance, or a later Bitcoin output. Without a block
+  // (a proposal that recorded none) a note must be unspent now.
+  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null, snapshotBlock = null) {
     if (!evmPool || !confidentialPoolAddrFor) return { ok: false, status: 501, reason: 'evm shielded voting not wired' };
     const poolAddr = confidentialPoolAddrFor(network);
     if (!poolAddr) return { ok: false, status: 501, reason: 'evm shielded voting not enabled (no confidential pool on this network)' };
@@ -394,7 +398,16 @@ export function buildGovernance(deps) {
       const spentRes = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul));
       if (spentRes === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read failed for note ${n.leafIndex}` };
       let spent = false; try { spent = BigInt(spentRes) === 1n; } catch {}
-      if (spent) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+      if (spent) {
+        if (snapshotLeafCount === null || !Number.isInteger(snapshotBlock)) {
+          return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+        }
+        // Spent now: was it already spent at the snapshot block? Unspent-now notes never need this archive read.
+        const atSnap = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul), '0x' + snapshotBlock.toString(16), env);
+        if (atSnap === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read at the snapshot block failed for note ${n.leafIndex} (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)` };
+        let spentAtSnap = true; try { spentAtSnap = BigInt(atSnap) === 1n; } catch {}
+        if (spentAtSnap) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} was spent by the snapshot` };
+      }
       try { sumC = sumC.add(secp.ProjectivePoint.fromHex('04' + bytesToHex(n.cx) + bytesToHex(n.cy))); }
       catch (e) { return { ok: false, status: 400, reason: `evm_weight: bad commitment point at note ${n.leafIndex}` }; }
     }
@@ -770,7 +783,8 @@ export function buildGovernance(deps) {
         return jsonResponse({ error: 'shielded-TAC voting is unavailable for this proposal (no note snapshot was recorded)' }, 409, cors);
       }
       const v = await verifyGovEvmAttestation(env, envBytes, voteScopeId(idHex, choice), GOV_TIERS[0], network,
-        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null);
+        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null,
+        Number.isInteger(p.eth_snapshot_block) ? p.eth_snapshot_block : null);
       if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
