@@ -2,6 +2,7 @@
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId, highFee, highTake, keyTag, lineageText, timelockText } from './fmt.js';
 import { minutesFor } from './route.js';
 import { sweepRoom } from './sweep.js';
+import { viaSats } from './via-sats.js';
 import { costBySize, waitLevels } from './ladder.js';
 import { feeOf, meetsPrice, noWorse } from '../fastbridge-price.js';
 export { fmtTac, parseTac, slowNet, lineageText };
@@ -59,7 +60,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     <button class="btn" id="fx-go" type="button" hidden>Sign in</button>
     <p class="status" id="fx-st" role="status" aria-live="polite"></p>
     <p class="alt" id="fx-fix" hidden><button class="linkbtn" id="fx-fit" type="button"></button><span id="fx-fit-or" aria-hidden="true"> · </span><a href="/tac/?v=notes#bridge">Split a note first</a></p>
-    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
+    <div class="fx-sell" id="fx-sell" hidden><a class="btn" href="/trade/tac/?lane=btc">Sell it for sats on Bitcoin</a><details class="fx-how fx-via" id="fx-via"><summary>Or end up with TAC on Ethereum, by way of sats</summary><ol id="fx-via-in"></ol></details><p class="alt" id="fx-lin-wait" hidden><button class="linkbtn" id="fx-lin-go" type="button">Or wait here for a provider that takes it</button></p></div>
     <p class="alt" id="fx-alt">No provider fee? The <a href="/#card=bridge">regular bridge</a> takes hours, not minutes. Or <a href="#provide">provide liquidity</a> and earn the fee.</p>
     <details class="fx-how fx-depth" id="fx-depth" hidden><summary>Cost by size, and who is waiting</summary><div id="fx-depth-in"></div></details>
     <details class="fx-how" id="fx-how"><summary>New to the fast bridge?</summary>
@@ -83,6 +84,7 @@ export function mountFast({ root, keyS, signIn, open, discover, wants = null, fa
     const lin = lineaged();
     e.className = `status${lin ? ' soft' : S.bad && S.note ? ' err' : ''}`;
     const sell = $('fx-sell');
+    if (sell && lin) { const m = /^([\d,.]+) TAC of yours/.exec(S.note); $('fx-via-in').innerHTML = viaSats({ tac: m ? m[1] : '' }).map((x) => `<li><a href="${esc(x.href)}">${esc(x.title)}</a>: ${esc(x.text)}</li>`).join(''); }
     if (sell) { sell.hidden = !lin; $('fx-lin-wait').hidden = !(lin && waitable(parseTac(S.amt))); }
     // a split the key's notes cannot fund: the way out is one press, bridging what they can carry now, or the page that splits a note
     const fix = $('fx-fix');
