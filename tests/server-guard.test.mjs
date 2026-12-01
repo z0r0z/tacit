@@ -28,6 +28,21 @@ await test('shedding starts when the loop is late, answers with a Retry-After of
   assert.equal(g.state.shed >= 2, true);
 });
 
+await test('while overloaded, a page reading the board is not shed: its read is shared (up to 8 at once), only the fleet\'s POSTs and an unshared flood are', async () => {
+  const g = makeGuard({ env: {}, lag: () => 5000, random: () => 0.5 });
+  const key = (n) => `GET|/prover/board?x=${n}|https://tacit.finance`;
+  assert.equal(g.admit('GET', '/prover/board', key(0)).ok, true, 'a cold read is let through to be made and shared');
+  let release; const gate = new Promise((r) => { release = r; });
+  const reads = []; for (let n = 0; n < 8; n++) reads.push(g.micro(key(n), async () => { await gate; return { status: 200, headers: [], body: new Uint8Array(1) }; }));
+  assert.equal(g.admit('GET', '/prover/board', key(3)).ok, true, 'a read already in flight is joined');
+  assert.equal(g.admit('GET', '/prover/board', key(99)).ok, false, 'a ninth different read is shed: a flood of different addresses is not shared');
+  assert.equal(g.admit('GET', '/prover/board').ok, false, 'no key, no sharing');
+  assert.equal(g.admit('POST', '/prover/pool/lease', key(0)).ok, false, 'the fleet\'s POST is shed');
+  release(); await Promise.all(reads);
+  assert.equal(g.admit('GET', '/prover/board', key(5)).ok, true, 'a kept read is answered while overloaded');
+  assert.equal(g.admit('GET', '/prover/board', key(98)).ok, true, 'and with the flights done a new read is let through');
+});
+
 await test('a route that is not a poll is never shed, however late the loop is', () => {
   const g = makeGuard({ env: {}, lag: () => 5000 });
   for (const [m, u] of [['POST', '/prover/community/result'], ['POST', '/governance/vote'], ['GET', '/assets/x'], ['OPTIONS', '/prover/board'], ['POST', '/bridge/recover']]) assert.equal(g.admit(m, u).ok, true, `${m} ${u}`);

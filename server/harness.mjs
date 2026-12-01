@@ -359,7 +359,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
         nodeRes.end(JSON.stringify({ error: 'the service is not taking new writes of this kind just now: try again later', retryAfter: full.retryAfter }));
         return;
       }
-      adm = guard.admit(nodeReq.method, nodeReq.url);
+      adm = guard.admit(nodeReq.method, nodeReq.url, `${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`);
       if (!adm.ok) {
         nodeReq.resume();
         nodeRes.writeHead(adm.status, { ...CORS_HEAD, 'Content-Type': 'application/json', 'Retry-After': String(adm.retryAfter), 'Cache-Control': 'no-store' });
