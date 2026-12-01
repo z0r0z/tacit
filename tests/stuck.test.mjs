@@ -5,7 +5,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stuckConfig, classify, classifyInputs, makeStuckScreen } from '../fastbridge-lp/lib/stuck.mjs';
+import { stuckConfig, classify, classifyInputs, makeStuckScreen, splitInventory } from '../fastbridge-lp/lib/stuck.mjs';
 
 // a config as stuckConfig would build it, enabled, for the common case
 const cfg = (over = {}) => stuckConfig({ stuck: { enabled: true, swapHops: 3, refuse: ['pool-exit'], ...over } }, {});
@@ -91,4 +91,23 @@ test('makeStuckScreen: near-limit accepted when nearLimitAction is account, refu
   assert.equal(await makeStuckScreen({ vet: vetOf(nl), cfg: cfg({ nearLimitAction: 'account' }) })(IN, {}), null);
   const r = await makeStuckScreen({ vet: vetOf(nl), cfg: cfg({ nearLimitAction: 'refuse' }) })(IN, {});
   assert.ok(r && r.why && !r.retry);
+});
+
+test('splitInventory: a bridgeable note near the limit lands in near-limit, not clean', () => {
+  const c = stuckConfig({ stuck: { swapHops: 3 } }, {}); // swapHops/cap apply regardless of enabled
+  const results = [
+    { amount: '100000000', cls: 'bridgeable', hops: 252 },   // 252 + 3 = 255 -> clean
+    { amount: '200000000', cls: 'bridgeable', hops: 254 },   // 254 + 3 = 257 -> near-limit
+    { amount: '50000000', cls: 'shielded-pool exit' },
+    { amount: '30000000', cls: 'too long' },
+    { amount: '10000000', cls: 'unknown' },
+  ];
+  const s = splitInventory(results, c);
+  assert.equal(s.clean.n, 1);
+  assert.equal(s.clean.amount, 100000000n);
+  assert.equal(s.nearLimit.n, 1);
+  assert.equal(s.nearLimit.amount, 200000000n);
+  assert.equal(s.poolExit.n, 1);
+  assert.equal(s.long.n, 1);
+  assert.equal(s.unknown.n, 1);
 });
