@@ -101,7 +101,7 @@ import { makeConfidentialIndex } from './confidential-index.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
-import { ethStatsBody, pageStatsBody } from './stats-views.js';
+import { ethStatsBody, pageStatsBody, capSeries } from './stats-views.js';
 import { preauthSalesBookBody } from './book-views.js';
 import { buildCrossoutConsumer, crossoutMintLeaf } from './crossout-consumer.js';
 import { makeBoundOffers } from './bound-offers.js';
@@ -2174,7 +2174,7 @@ function refreshStats(env) {
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);
-      _stats.body = statsJson(_stats.reading);
+      _stats.body = statsJson(capSeries(_stats.reading, { now: Date.now() / 1000 }));   // the served and stored body is capped; the reading in memory stays whole
       _stats.at = Date.now();
       await saveStats(env);
       flowRecord(env);   // the history point is taken beside the reading, never ahead of it: a slow status read must not hold /stats

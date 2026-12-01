@@ -1,6 +1,6 @@
 // worker/src/stats-views.js: the tETH page's slim reading is the whole reading's `eth` object, less what the page does not read, and nothing else of its weight.
 import assert from 'node:assert/strict';
-import { ethStatsBody, pageStatsBody, bucketSeries, PAGE_BUCKETS } from '../worker/src/stats-views.js';
+import { ethStatsBody, pageStatsBody, bucketSeries, capSeries, PAGE_BUCKETS } from '../worker/src/stats-views.js';
 
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; console.log('  ok  ', m); };
 
@@ -48,5 +48,30 @@ assert.throws(() => ethStatsBody('not json'), 'a body that is not JSON throws (t
   ok(bucketSeries([[null, amt(3)], [10, amt(1)]], 900).length === 1, 'an event with no time is left out, as the page leaves it out');
   ok(pageStatsBody('{"at":5}') === '{"at":5}' && pageStatsBody(JSON.stringify({ at: 1, dev: [] })) === JSON.stringify({ at: 1, dev: [] }), 'a reading with no pool series is returned as it is');
   assert.throws(() => pageStatsBody('nope')); n++; console.log('  ok   a body that is not JSON throws');
+}
+
+// ── the stored reading's cap: old per-event device series gathered into hourly counted buckets, the last week kept as it is ──
+{
+  const now = 1790000000, amt = (v) => ({ $n: String(v) }), D = 86400;
+  const ins = [], flows = [];
+  for (let i = 0; i < 30000; i++) { const t = now - 30 * D + i * 80; ins.push([t, amt(10 + i)]); flows.push([t, amt(i % 4 === 0 ? -(3 + i) : 5 + i)]); }
+  const v1 = { held: amt(5), series: { ins: [[now - 20 * D, amt(1)]], flows: [[now - 20 * D, amt(1)]] } };
+  const whole = { at: now * 1000, eth: v1, dev: [{ chain: 8453, nd: 30000, series: { ins, flows } }, null, { chain: 1, series: { ins: [], flows: [] } }], tac: { supply: amt(7) } };
+  const before = JSON.stringify(whole), cap = capSeries(whole, { now });
+  ok(JSON.stringify(whole) === before, 'capping returns a copy: the reading in memory is not changed');
+  const raw = (xs) => xs.filter((e) => e[0] >= now - 7 * D);
+  ok(JSON.stringify(raw(cap.dev[0].series.ins)) === JSON.stringify(raw(ins)) && JSON.stringify(raw(cap.dev[0].series.flows)) === JSON.stringify(raw(flows)), 'the last week of events is carried as it is');
+  const sum = (xs) => xs.reduce((a, e) => a + BigInt(e[1].$n), 0n);
+  ok(sum(cap.dev[0].series.ins) === sum(ins) && sum(cap.dev[0].series.flows) === sum(flows), 'the sums of deposits and of movements are what they were');
+  ok(cap.dev[0].series.ins.reduce((a, e) => a + (e[2] ?? 1), 0) === 30000, 'the deposits are all still counted');
+  ok(JSON.stringify(cap.dev[0].series).length < JSON.stringify(whole.dev[0].series).length / 3, 'the series is a fraction of its size');
+  ok(JSON.stringify(cap.eth) === JSON.stringify(v1) && cap.dev[1] === null && cap.dev[2].series.ins.length === 0 && cap.tac.supply.$n === '7' && cap.dev[0].nd === 30000, 'totals, the V1 pool and empty pools are carried as they are');
+  ok(JSON.stringify(capSeries(cap, { now })) === JSON.stringify(cap), 'capping a capped reading changes nothing');
+  const day = (t) => Math.floor(t / D), dayCount = (xs) => { const m = new Map(); for (const e of xs) m.set(day(e[0]), (m.get(day(e[0])) || 0) + (e[2] ?? 1)); return m; };
+  const a = dayCount(ins), b = dayCount(cap.dev[0].series.ins);
+  ok([...a].every(([d, c]) => b.get(d) === c) && a.size === b.size, 'the deposits of each day are the deposits of that day');
+  const pg = JSON.parse(pageStatsBody(JSON.stringify(cap))), pgWhole = JSON.parse(pageStatsBody(before));
+  ok(pg.dev[0].series.ins.reduce((x, e) => x + e[2], 0) === 30000 && sum(pg.dev[0].series.ins) === sum(pgWhole.dev[0].series.ins), 'the stats page view of a capped reading still counts every deposit and adds up');
+  ok(capSeries({ at: 1 }, { now }).at === 1 && capSeries(null) === null, 'a reading with no pool series is returned as it is');
 }
 console.log(`${n} stats-views checks passed`);
