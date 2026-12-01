@@ -129,7 +129,9 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${h.more ? `<p class="cm-meta">Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.</p>` : ''}</div>`;
   }
   const lastLine = (collection, id) => { const x = C.last[keyOf(collection, id)]; return x ? `<p class="cm-meta cm-last">Last sold for ${amt(BigInt(x.price), !!x.eth)} · ${esc(agoText(x.at))}</p>` : ''; };
-  const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p cprice">${amt(BigInt(x.price), !!x.eth)}</span></li>`;
+  const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p"><span class="cprice">${amt(BigInt(x.price), !!x.eth)}</span>${saleUsd(x)}</span></li>`;
+  // what the price is worth in dollars at today's price (the feed does not keep the price of the day): said so on hover
+  const saleUsd = (x) => { const u = usdOf(x.price, x.eth ? ethUsd() : tacUsd()); return u ? `<small class="sale-usd" title="Worth about this at today's price">≈ ${esc(u)}</small>` : ''; };
   function salesHtml() {
     const S = C.sales;
     if (!S || !S.sales.length) return '';
@@ -1250,5 +1252,8 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   });
   setInterval(() => { if (C.tab === 'cards' && !document.hidden && !C.busy) { readShelf(); readSales(); } }, 60e3);
   show(tabOfHash(), false);
+  // the dollar figures need the page's prices, which arrive after the first draw: one redraw when they are in (or give up after 40 s)
+  let priceTries = 0;
+  const priceWatch = setInterval(() => { if ((tacUsd() && ethUsd()) || ++priceTries > 40) { clearInterval(priceWatch); if (C.tab === 'cards') { render(); renderMine(); } } }, 1000);
   return { show, readShelf, state: C };
 }
