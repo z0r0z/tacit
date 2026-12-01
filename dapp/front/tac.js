@@ -2200,7 +2200,7 @@ async function tnConfirm(list, picked) {
       // read, and the regular bridge does not take it (a history it does not follow, or one too long for it): what the rows say once the page's own read gets there
       const verdict = (pf) => { const x = pf.err ? null : pf.steps?.find((y) => !y.ok); return x && x.name === 'trace' && (x.unprovable || x.tooLong) ? x : null; };
       const h = $('#tn-hist', cf), then = $('#tn-then', cf), max = Number(ux.MAX_HOPS_SOURCE) || 0;
-      const shut = (text) => { h.classList.add('err'); h.textContent = text; if (then.textContent === '—') then.textContent = 'Not merged'; };
+      const shut = (text) => { h.classList.add('err'); h.textContent = text; then.textContent = 'Not merged'; };      // (whatever the line said would come next, it does not)
       // a note whose history could not be read: nothing is known of the merged note, so the merge waits
       const at = pfs.findIndex((pf) => failed(pf) && !verdict(pf));
       if (at >= 0) { const pf = pfs[at], step = pf.steps?.find((x) => !x.ok); shut(`${brTac(unread[at].amount)}: ${pf.err ? errText(pf.err) : step ? brCheckText(step) : 'Bitcoin’s proof tracks it now. Close this and open it again.'}`); return; }

@@ -147,7 +147,7 @@ try {
     ok(/Reading each note’s history/.test(await s.text('#tn-hist')) && !(await s.isOn('#tn-go')), 'the merge stays shut while their histories are read');
     release();
     let c = await s.card();
-    ok(NOT_BOTH.test(c.hist) && !c.go && c.then !== 'The regular bridge will not take it', `one clean and one refused, found by the card's read: the merge is shut and names them (${c.hist})`);
+    ok(NOT_BOTH.test(c.hist) && !c.go && c.then === 'Not merged', `one clean and one refused, found by the card's read: the merge is shut and names them (${c.hist})`);
     await s.press('[data-tn-back]');
     ok(/shielded pool, which the bridge does not follow/.test(await s.rowOf('b2')) && /ready · bridges in two steps/.test(await s.rowOf('b1')), 'and the row of the refused one says so from then on');
     // with the verdict now known for one of them, the other is still read before anything opens
