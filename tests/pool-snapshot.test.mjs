@@ -165,7 +165,7 @@ test('the record is read from the WNS text record', () => {
 
 // The page, its nodes and gateways stood in for. `chain`: every log on chain; `snap`: what the snapshot holds (up to snapTo); `storage`: the pool's words.
 // A JSON-RPC batch is answered item by item (`batches` counts them); `swap(h)` → the transaction a lying node hands back in a batch in place of h.
-function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null }) {
+function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0 }) {
   const asked = [], txAsked = [], batches = [];
   const record = snap ? (() => { const v = enc.encode(JSON.stringify({ v: 1, cid: snap.cid, to: snapTo })); return '0x' + W(32) + W(v.length) + hex(v).padEnd(Math.ceil(v.length / 32) * 64, '0'); })() : '0x' + W(32) + W(0);
   const node = (method, params) => {
@@ -183,7 +183,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
   };
   const files = snap ? snap.files : new Map();
   const fetchImpl = async (url, opts) => {
-    if (/\/ipfs\//.test(url)) return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url);
+    if (/\/ipfs\//.test(url)) { if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url); }
     if (/\/pool\/snapshot$/.test(url)) return new Response('no', { status: 503 });
     const body = JSON.parse(opts.body);
     if (Array.isArray(body)) {
@@ -195,7 +195,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
     const out = node(method, params);
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: out }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl, logStore, snapshotOpts: { auditMs: 0 } });
+  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl, logStore, snapshotOpts: { auditMs, ...(retryMs != null ? { retryMs } : {}) } });
   return { ux, asked, txAsked, batches };
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
@@ -242,6 +242,46 @@ test('a snapshot whose nullifiers differ from the chain\'s holds the trees, and 
   const after = (await ux.fetchEvents()).filter((e) => e.type === 'NullifiersSpent').length;
   assert.ok(before < after, `the nodes' nullifiers replace the snapshot's (${before} -> ${after})`);
   assert.equal(after, chain.filter((l) => l.topics[0] === T.NullifiersSpent).length);
+});
+
+test('a snapshot that failed at once the first time is asked for again, and the first read starts from it', async () => {
+  mem.clear();
+  const chain = history(40);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const snapTo = Number(BigInt(chain[50].blockNumber));
+  const snap = await snapshotOf(chain.filter((l) => Number(BigInt(l.blockNumber)) <= snapTo), snapTo);
+  const held = new Map(snap.files); snap.files.clear();            // the gateways answer 404 for every block at first
+  setTimeout(() => { for (const [k, v] of held) snap.files.set(k, v); }, 30);   // and have them a moment later
+  const { ux, asked } = page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), retryMs: 80 });
+  const evs = await ux.fetchEvents();
+  assert.equal(evs.filter((e) => e.type === 'LeavesInserted').length, 40);
+  assert.equal(asked[0][0], snapTo + 1, `the first log read starts after the snapshot, not at the launch (${asked[0][0]})`);
+});
+
+test('the deposits of an asset, asked for while the first pass is still on the snapshot, wait for the pass: nothing is walked from launch beside it', async () => {
+  mem.clear();
+  const chain = history(30);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const snapTo = Number(BigInt(chain[40].blockNumber));
+  const snap = await snapshotOf(chain.filter((l) => Number(BigInt(l.blockNumber)) <= snapTo), snapTo);
+  const { ux, asked } = page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), slowMs: 120, auditMs: 3000 });   // (the gateways are slow: the pass is still on the snapshot when the shield asks)
+  const walletPriv = '0x' + '71'.repeat(32);
+  const [, idx] = await Promise.all([ux.fetchEvents(), ux.nextWrapIndex({ walletPriv })]);
+  assert.equal(idx, 0);
+  assert.ok(asked.length >= 1 && asked.every(([a]) => a > Number(cfg.deployBlock)), `no read starts at the launch block, the snapshot's tail is all that is read (${JSON.stringify(asked.slice(0, 4))})`);
+  assert.equal(asked[0][0], snapTo + 1);
+});
+
+test('no snapshot record at all is not asked again: the page goes straight to reading from launch', async () => {
+  mem.clear();
+  const chain = history(10);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const t0 = Date.now();
+  const p = page({ chain, head, storage: storageFor(treesFor(chain)) });   // (the default pause between tries is 1.5 s)
+  const evs = await p.ux.fetchEvents();
+  assert.equal(evs.filter((e) => e.type === 'LeavesInserted').length, 10);
+  assert.equal(p.asked[0][0], Number(cfg.deployBlock));
+  assert.ok(Date.now() - t0 < 1200, `no pause for a record that is not there (${Date.now() - t0} ms)`);
 });
 
 test('with every gateway lying, or no record, the page reads from launch as before', async () => {
