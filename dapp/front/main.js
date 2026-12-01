@@ -11196,9 +11196,13 @@ async function hxAskGo() {
 }
 const hxChainTacHeld = () => chainOn() && !!S.key && chainHeld() != null && CH.pub === S.key.pubHex && (CH.bal ?? 0n) > 0n;
 function hxSendAuto() {
-  if (HX.tab !== 'send' || HX.sendPick || HX.amt || HX.ask || !S.key || !P.scan || spendable(HX.send) > 0n) return false;
+  if (HX.tab !== 'send' || HX.sendPick || HX.amt || HX.ask || !S.key || !P.scan) return false;
+  // TAC held on the Tacit chain is the default over TAC in the DeFi pool: it costs about a cent to send and the receiver claims nothing, where a pool payment is a lock the receiver
+  // claims through the relay for a fee (a user was charged 0.75 TAC on 10). A source the person picked, or one a link named, is never touched (sendPick).
+  if (HX.send === 'tac' && spendable('tac') > 0n && hxChainTacHeld()) { HX.send = 'ctac'; return true; }
+  if (spendable(HX.send) > 0n) return false;
   if (HX.send === 'ctac' && hxChainTacHeld()) return false;     // chosen for them (it was held and a Tacit address was typed): it stays
-  const k = ['eth', 'tac', 'cusd', 'cbtc'].find((x) => spendable(x) > 0n) || (hxChainTacHeld() ? 'ctac' : null) || ['pp', 'ptac', 'usdc', 'usdt'].find((x) => (hxHeldOf(x)?.[0] || 0n) > 0n) || (hxWalletTac() > 0n ? 'wtac' : null);
+  const k = (spendable('eth') > 0n ? 'eth' : null) || (spendable('tac') > 0n ? (hxChainTacHeld() ? 'ctac' : 'tac') : null) || ['cusd', 'cbtc'].find((x) => spendable(x) > 0n) || (hxChainTacHeld() ? 'ctac' : null) || ['pp', 'ptac', 'usdc', 'usdt'].find((x) => (hxHeldOf(x)?.[0] || 0n) > 0n) || (hxWalletTac() > 0n ? 'wtac' : null);
   if (!k || k === HX.send) return false;
   HX.send = k;
   return true;
