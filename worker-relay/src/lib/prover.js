@@ -5,26 +5,34 @@
 // To prove locally instead, point BITCOIN_PROVE_BIN / EXEC_BIN at locally built GPU
 // binaries and unset SP1_PROVER.
 
+import { makeSerial } from './serial.js';
 import { spawn, execFile } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { STALE_PROOF_SELECTORS } from './open-board.js';
+import { readSettleCheck } from './settle-check.js';
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { keccak256, encodeFunctionData, parseAbi } from 'viem';
 import { CFG } from './config.js';
 import { POOL, POOL_ABI, publicClient, settleWallet } from './chain.js';
 import { reflectionEthProofPatient } from './worker-client.js';
-import { privateProvePlan, retryPublic, privateRefused, rememberRefusal, privateOff } from './private-prove.js';
+import { privateProvePlan, retryPublic, privateRefused, rememberRefusal, privateOff, unexecutable, privateOnly, privateOnlyRefusal } from './private-prove.js';
 import { CREDIT_SHORT } from './prove-pause.js';
 import { makeStdinProver, batchInput } from './stdin-prover.js';
 import { makeBoardProver } from './board-prover.js';
+import { makeBoardBreaker, typeOf } from './board-breaker.js';
 import { makeEthBoard, boardProves, finishVerdict } from './eth-board.js';
-import { boardPost, boardStatus, boardCancel, boardSummary } from './worker-client.js';
+import { makeBtcBoard } from './btc-board.js';
+import { depositsOf, depositIdOf } from './spent-precheck.js';
+import { consumesJobDeposits, judgeNodeposit, wrapExpectation } from './board-check.js';
+import { boardPost, boardStatus, boardCancel, boardSummary, boardRace } from './worker-client.js';
 import { stdinFor, SELF_PROVE_TYPES, LIMITS } from './spn/sp1-stdin.js';
 import { assertMemosMatchProof } from './memo-root.js';
 import { makeReflectPriceCap } from './reflect-price-cap.js';
 import { proverEnvFrom } from './prover-env.js';
 import { isUnexecutable } from './block-cap.js';
 import { pickRpc, hostOf } from './rpc-pick.js';
+import { exitReason } from './exit-reason.js';
 
 function proverEnv(extra = {}) {
   // Env the spawned SP1 binary reads to route to the Succinct network prover: the service's own, without its keys and tokens (lib/prover-env.js).
@@ -119,7 +127,10 @@ async function writeEthProofFor(ethPv) {
 // own modeB field.
 const priceCap = makeReflectPriceCap({ capWei: CFG.reflectMaxPricePerPgu, waitSecs: CFG.reflectCapWaitSecs });
 
-export async function proveReflection(input) {
+// `expect`: the batch's prior and new digests, which a board proof's public values must carry, and `split`: whether an input
+// too big for the board may be answered with a smaller batch (an error carrying `overBoard: { bytes, maxBytes }`, before anything
+// is paid) rather than go to the network.
+export async function proveReflection(input, expect = {}) {
   await mkdir(CFG.fixtureDir, { recursive: true });
   await mkdir(CFG.proverOut, { recursive: true });
   const fixture = path.join(CFG.fixtureDir, 'reflection_input.json');
@@ -127,11 +138,28 @@ export async function proveReflection(input) {
   await rm(path.join(CFG.proverOut, 'bitcoin_proof_bytes.hex'), { force: true });
   if (input.modeB) await writeEthProofFor(input.ethPv);
 
+  // Tacit's prover board first (btcBoardLane below), when a worker there proves the Bitcoin guest; the network otherwise, as before.
+  let timeoutMs = CFG.reflectionProveTimeoutSecs * 1000;
+  const lane = btcBoardLane();
+  if (lane) {
+    const b = await lane.prove({ priorDigest: expect.priorDigest ?? null, newDigest: expect.newDigest ?? null });
+    if (b.ok) {
+      boardLog(`btc-state: proved on the board by ${b.worker} in ${Math.round(b.ms / 1000)} s`);
+      return { publicValues: b.publicValues, proofBytes: b.proofBytes, lane: 'board', worker: b.worker };
+    }
+    if (b.tooBig && expect.split) {
+      boardLog(`btc-state: ${b.reason}; asking for a smaller batch`);
+      throw Object.assign(new Error(`btc-state: ${b.reason}`), { overBoard: b.tooBig });
+    }
+    boardLog(`btc-state: ${b.reason}; proving it on the network`);
+    timeoutMs = Math.max(20 * 60_000, timeoutMs - b.ms);
+  }
+
   const cap = priceCap.cap();
   const { code, out, err } = await run(CFG.bitcoinProveBin, {
     env: proverEnv({ PROOF_MODE: 'groth16', REFLECT_FIXTURE: fixture, REFLECT_MAX_PRICE_PER_PGU: cap }),
     cwd: CFG.proverOut,
-    timeoutMs: CFG.reflectionProveTimeoutSecs * 1000,
+    timeoutMs,
     rssLimitKB: CFG.reflectionProverRssKB,
     tag: 'bitcoin_prove',
   });
@@ -143,7 +171,7 @@ export async function proveReflection(input) {
     const publicValues = await readHex(pvPath);
     const proofBytes = await readHex(pbPath);
     priceCap.settled({ capped: cap !== '0', filled: true });
-    return { publicValues, proofBytes };
+    return { publicValues, proofBytes, lane: 'network' };
   } catch (e) {
     priceCap.settled({ capped: cap !== '0', filled: false });
     const fail = new Error(`bitcoin_prove produced no proof (code=${code}): ${e.message}\n${out.slice(-2000)}`);
@@ -249,7 +277,9 @@ function ethBoardLane() {
       await Promise.all(['eth_stdin.bin', 'eth_candidate.json'].map((f) => rm(path.join(dir, f), { force: true })));
       const { code, out, err } = await run(CFG.ethProveBin, { env: ethProveEnv('stdin', await ethProveRpcs()), cwd: dir, timeoutMs: CFG.ethStateStdinTimeoutSecs * 1000, tag: 'eth_prove:stdin' });
       const m = /^STDIN_OK bytes=(\d+) exec_block=(\d+) expect_pv=([0-9a-f]+)$/m.exec(out);
-      if (code !== 0 || !m) throw new Error(`eth_prove stdin run gave no input (code=${code}): ${(out + err).slice(-600)}`);
+      // An exit on eth_prove's own error (code 1: an RPC or beacon read it could not make) is worth one more build; a clean exit with no
+      // STDIN_OK line is not.
+      if (code !== 0 || !m) throw Object.assign(new Error(`eth_prove stdin run gave no input (code=${code}): ${exitReason({ out, err })}`), { retry: code !== 0 });
       return { stdin: new Uint8Array(await readFile(path.join(dir, 'eth_stdin.bin'))), expectPv: m[3], execBlock: Number(m[2]) };
     },
     lane: makeBoardProver({
@@ -271,6 +301,47 @@ function ethBoardLane() {
     cycleLimit: CFG.ethProveCycleLimit, gasLimit: CFG.ethProveGasLimit, waitMs: CFG.ethStateBoardWaitSecs * 1000, log: boardLog,
   });
   return ethBoard;
+}
+
+// The Bitcoin-state proof on the prover board (lib/btc-board.js): bitcoin_prove builds the input from the fixture proveReflection has
+// just written (SP1_PROVER=stdin, with the Ethereum proof already on disk for a Mode-B batch), a worker that proves the 'btc-state'
+// program proves it groth16, and the proof is used once it carries the batch's digests and the verifier takes it under the pool's
+// Bitcoin key. Whether this image's bitcoin_prove has the stdin mode is asked once (BITCOIN_PROVE_MODES=1); an older build does
+// not answer, and the board is passed over.
+const BITCOIN_RELAY_VKEY = '0x00bb158ba04f18a100f998af0e3b074b5368771f22b8b6e4fd1d66823a074bc5';
+let btcModes = null;
+async function bitcoinProveModes() {
+  btcModes ||= run(CFG.bitcoinProveBin, { env: { BITCOIN_PROVE_MODES: '1', PATH: process.env.PATH || '' }, cwd: CFG.proverOut, timeoutMs: 20_000, tag: 'bitcoin_prove:modes' })
+    .then(({ out }) => (/^BITCOIN_PROVE_MODES (.+)$/m.exec(out)?.[1] || '').split(/\s+/).filter(Boolean))
+    .catch(() => []);
+  return btcModes;
+}
+let btcBoard = null;
+function btcBoardLane() {
+  if (!CFG.btcStateBoard) return null;
+  const dir = CFG.proverOut, stdinFile = path.join(dir, 'bitcoin_stdin.bin');
+  btcBoard ||= makeBtcBoard({
+    capable: async () => (await bitcoinProveModes()).includes('stdin') && boardProves(await within(boardSummary(), 15_000, 'the board summary'), 'btc-state', 120),
+    buildInput: async () => {
+      await rm(stdinFile, { force: true });
+      const fixture = path.join(CFG.fixtureDir, 'reflection_input.json');
+      const { code, out, err } = await run(CFG.bitcoinProveBin, { env: proverEnv({ SP1_PROVER: 'stdin', PROOF_MODE: 'groth16', REFLECT_FIXTURE: fixture }), cwd: dir,
+        timeoutMs: CFG.btcStateStdinTimeoutSecs * 1000, rssLimitKB: CFG.btcStateStdinRssKB, tag: 'bitcoin_prove:stdin' });
+      if (code !== 0 || !/^STDIN_OK bytes=\d+/m.test(out)) throw new Error(`bitcoin_prove stdin run gave no input (code=${code}): ${exitReason({ out, err })}`);
+      try { return new Uint8Array(await readFile(stdinFile)); } finally { await rm(stdinFile, { force: true }); }
+    },
+    lane: makeBoardProver({
+      post: boardPost, cancel: boardCancel, status: (id) => within(boardStatus(id), 30_000, 'a board status read'),
+      verify: () => false, race: boardRace, waitMs: Math.max(CFG.btcStateBoardWaitSecs, CFG.btcStateBoardMaxWaitSecs) * 1000, pollMs: 5000, log: boardLog,
+    }),
+    verify: async ({ publicValues, proof }) => {
+      try { await publicClient.call({ to: SP1_VERIFIER, data: encodeFunctionData({ abi: VERIFY_ABI, functionName: 'verifyProof', args: [BITCOIN_RELAY_VKEY, publicValues, proof] }) }); return true; }
+      catch (e) { return /revert|execution|invalid/i.test(String(e && (e.shortMessage || e.message))) ? false : 'unchecked'; }
+    },
+    cycleLimit: CFG.reflectCycleLimit, gasLimit: CFG.reflectGasLimit, waitMs: CFG.btcStateBoardWaitSecs * 1000, maxWaitMs: CFG.btcStateBoardMaxWaitSecs * 1000,
+    perMBSecs: CFG.btcStateBoardSecsPerMB, maxBytes: CFG.btcStateBoardMaxBytes, unclaimedMs: CFG.btcStateBoardUnclaimedSecs * 1000, log: boardLog,
+  });
+  return btcBoard;
 }
 
 const ETH_OUTPUTS = ['eth_compressed.bin', 'eth_set.json', 'eth_set_state.pending.json'];
@@ -387,48 +458,117 @@ export async function proverCredit({ timeoutMs = 30_000 } = {}) {
 
 // Tacit's prover board, tried before the network when PROVER_BOARD=1 (lib/board-prover.js). A proof from it is taken only
 // when the pool would settle it now with these memos: the same simulation the settle itself runs, from the settle wallet.
+// The word a job's proof reports to the holder's page while the board has it ('queued', 'starting', 'claimed'): set around a job's prove call (withStageReport) and read
+// where the board lane is asked, so no prove signature carries a job id.
+const stageStore = new AsyncLocalStorage();
+export const withStageReport = (report, fn) => stageStore.run({ report }, fn);
 let board = null;
 const boardLog = (m) => console.log(`[prover ${new Date().toISOString()}] ${m}`);
 function boardLane() {
   if (!CFG.proverBoard) return null;
-  board ||= makeBoardProver({ post: boardPost, status: boardStatus, cancel: boardCancel, verify: verifySettle, alive: boardAlive, waitMs: CFG.proverBoardWaitSecs * 1000, log: boardLog });
+  board ||= makeBoardProver({ post: boardPost, status: boardStatus, cancel: boardCancel, race: boardRace, verify: verifySettle, alive: boardAlive, quiet: boardQuiet, waitMs: CFG.proverBoardWaitSecs * 1000, claimStallMs: CFG.proverBoardClaimStallSecs * 1000, log: boardLog });
   return board;
 }
 // Whether a worker has polled the board in the last half minute (the worker polls every few seconds), read at most every
 // ten seconds; an unreadable summary counts as alive, since the post itself then answers.
 let aliveAt = 0, aliveWas = true;
-export async function boardAlive() {
-  if (Date.now() - aliveAt < 10_000) return aliveWas;
-  const s = await boardSummary();
-  aliveAt = Date.now();
-  aliveWas = !s || s.workers.some((w) => Number(w.lastSeenSeconds) <= 30);
-  return aliveWas;
+let aliveCommunityWas = true;
+export async function boardAlive(cls = 'private', program = 'confidential') {
+  if (Date.now() - aliveAt >= 10_000) {
+    const s = await boardSummary();
+    aliveAt = Date.now();
+    // community machines (who race public jobs only) are not what keeps the board alive for the jobs Tacit's own workers take ...
+    aliveWas = !s || s.workers.some((w) => !w.community && Number(w.lastSeenSeconds) <= 30);
+    // ... but a public job is theirs to race: with Tacit's own workers down (2026-11-21: both GPU boxes stopped for credit), a wrap that skipped the board
+    // was proved on the relay's own CPU while 150 community machines were polling
+    aliveCommunityWas = !s || aliveWas || s.workers.some((w) => w.community && Number(w.lastSeenSeconds) <= 30 && (!Array.isArray(w.programs) || w.programs.includes(program)));
+  }
+  return cls === 'public' ? aliveCommunityWas : aliveWas;
 }
-// → true (the pool takes it), 'stale' (the proof is sound but its roots have moved on: the op's fault, not the worker's) or false.
-async function verifySettle({ publicValues, proof, memos }) {
+// Whether Tacit's own worker (the one that proves a user's job) has stopped polling: it asks every second, so a few seconds of nothing is its GPU server restarting
+// (about a minute: the box recycles it when its Groth16 step slows, and every start proves a warm-up first) or the box finishing a proof it cannot stop (a proof-pool wrap, up
+// to about 40 s). Either way it is getting ready, which is what the page says. Read at most every three seconds; an unreadable summary, or no
+// worker ever seen, is not quiet (alive() above is what a board with no worker is judged by).
+let quietAt = 0, quietWas = false;
+export async function boardQuiet() {
+  if (Date.now() - quietAt < 3_000) return quietWas;
+  const s = await boardSummary();
+  quietAt = Date.now();
+  const own = (s?.workers || []).filter((w) => !w.community && w.lastSeenSeconds != null);
+  quietWas = own.length > 0 && own.every((w) => Number(w.lastSeenSeconds) > 8);
+  return quietWas;
+}
+// → true (the pool takes it), 'stale' (the proof is sound but its roots have moved on: the op's fault, not the worker's), 'op:<name> <selector>'
+// (the pool refuses the op itself, a spent note or a pool that moved under the reserves it binds: settle-check.js EFFECT_REVERTS; no prover
+// could pass it, so the board lane fails the job at once instead of paying the network to prove it again), 'unchecked' (the call could not be
+// run for want of gas money in the settle wallet, which says nothing of the proof: no mark against the worker) or false.
+// An eth_call, not a gas estimate: the question is only whether the pool would take the proof, and an estimate is refused outright for a wallet
+// that cannot pay for the gas it finds ('gas required exceeds allowance (47755)', which marked two good farm-harvest proofs bad on 2026-10-29/30
+// and sent their jobs to the network); the send that follows estimates for itself.
+// A proof made before its deposit ('nodeposit': a wrap, wrap-swap or wrap-and-send proved first, sent with its deposit through the router) cannot
+// pass a settle simulation, however sound: it is judged by the SP1 verifier instead (judgeNodeposit), from Tacit's own worker and from a community
+// machine (`community`) alike, the community proof having first to be the job's own (its deposits `want` and, for a plain wrap, `expect`); the page
+// also checks the proof is its op's before it uses it. So the race for such a job is a real one: the first sound proof is taken.
+async function verifySettle({ publicValues, proof, memos, community = false, want = null, expect = null }) {
   try {
     assertMemosMatchProof(publicValues, memos);
-    await publicClient.estimateContractGas({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [publicValues, proof, memos], account: settleWallet.account });
+    await publicClient.simulateContract({ address: POOL, abi: POOL_ABI, functionName: 'settle', args: [publicValues, proof, memos], account: settleWallet.account });
     return true;
   } catch (e) {
-    const said = String(e && e.shortMessage || e && e.message || e);
-    const stale = STALE_PROOF_SELECTORS.some((sel) => said.toLowerCase().includes(sel.toLowerCase()) || JSON.stringify(e && e.cause || '').toLowerCase().includes(sel.toLowerCase()));
-    boardLog(`a board proof did not pass the settle check${stale ? ' (stale roots: the op is behind the pool, the proof itself is fine)' : ''}: ${said.slice(0, 200)}`);
-    return stale ? 'stale' : false;
+    const { verdict, said, effect } = readSettleCheck(e, STALE_PROOF_SELECTORS);
+    if (verdict === 'nodeposit') {
+      const v = await judgeNodeposit({ community, publicValues, proof, want, expect, verify: proofOnly(null) });
+      boardLog(`a ${community ? 'community ' : ''}board proof whose deposit is not in the pool yet (proved first): ${v === true ? 'the verifier takes it' : v === 'unchecked' ? 'the verifier could not be asked' : 'it is not this job\'s or the verifier refuses it'}`);
+      return v;
+    }
+    const note = verdict === 'stale' ? ' (stale roots: the op is behind the pool, the proof itself is fine)'
+      : verdict === 'op' ? ` (the pool refuses the op as it stands, ${effect.name}: the proof itself is fine, and nothing will prove this op again)` : verdict === 'unchecked' ? ' (the settle wallet cannot pay for the call: the proof is not judged)' : '';
+    boardLog(`a board proof did not pass the settle check${note}: ${said.slice(0, 200)}`);
+    return verdict === 'bad' ? false : verdict === 'op' ? `op:${effect.name} ${effect.selector}` : verdict;
   }
 }
 // The board lane for `stdin`, or null when it missed; the time it took comes off `timeoutMs` for the lane after it.
-async function viaBoard({ stdin, cycleLimit, gasLimit, label, memos, timeoutMs, check = null }) {
+// Ops a community machine may race, as 'public' board work (worker/src/prover-board.js). Every other op stays 'private', for a worker whose
+// token names that class.
+//
+// A public input holds no secret of anyone's: never a key, a blinding or a nullifier key, so no prover can spend or value a note
+// (checked byte for byte in tests/staged-press-fork.mjs). But "no secret" is not "nothing": an input carries the preimage of what the pool
+// publishes only as a hash. A note's leaf is keccak(asset ‖ cx ‖ cy ‖ owner) and its nullifier follows from the leaf, while ConfidentialPool's
+// Wrap event deliberately publishes neither the commitment nor the owner. So whoever proves an op can attribute the leaves that op inserts.
+//
+// For a plain wrap that costs nothing: its settle consumes one deposit and inserts that depositor's own self-note in the same transaction, for
+// an amount the underlying transfer already shows, so the chain links deposit to leaf by itself and the input tells a prover nothing it could
+// not read. A wrap-and-send and a wrap-swap are different: they spend the deposit into notes for SOMEONE ELSE, and the chain shows only leaf
+// hashes, so the prover alone learns which leaf is the recipient's and which the change, and can follow that recipient's note to the moment it
+// is spent — the one thing those ops exist to hide (contracts/sp1/confidential/src/main.rs, OP_WRAPTRANSFER: "WHO receives it and the split
+// stay hidden"). They stay private: proved on a machine whose operator is trusted with a witness, or on the payer's own (the device prover),
+// which is where an op carrying someone's payment belongs. It costs the community set nothing measurable — over the 26 hours before this was
+// written, every community board proof was a plain wrap, and the proof pool, which the distributed set actually lives on, is wraps only.
+export const PUBLIC_BOARD_TYPES = Object.freeze(['wrap']);
+// A worker that claims a proof and sends nothing holds each job of that type for the whole claim-stall wait before the network gets it; after
+// PROVER_BOARD_BREAKER_STALLS of those in a row the board is skipped for that type for PROVER_BOARD_BREAKER_SECS (lib/board-breaker.js).
+const boardBreaker = makeBoardBreaker({ stalls: CFG.proverBoardBreakerStalls, restMs: CFG.proverBoardBreakerSecs * 1000 });
+// → { proof, spentMs }. A proof the pool refuses as the op stands (lib/board-prover.js: code 'op_refused') is not a miss: it throws, so the job fails
+// here and the network is never asked to prove the same op into the same revert.
+async function viaBoard({ stdin, cycleLimit, gasLimit, label, memos, timeoutMs, check = null, cls = 'private' }) {
   const lane = boardLane();
   if (!lane) return { proof: null, spentMs: 0 };
+  const resting = boardBreaker.resting(label);
+  if (resting) {
+    boardLog(`${label}: the board's last ${CFG.proverBoardBreakerStalls} claimed ${typeOf(label)} proofs sent nothing, so the board is skipped for ${resting} s more; going to the network`);
+    return { proof: null, spentMs: 0 };
+  }
   const t0 = Date.now();
   try {
-    const r = await lane.prove({ stdin, cycleLimit, gasLimit, cls: 'private', label, memos, timeoutMs, ...(check ? { check } : {}) });
+    const r = await lane.prove({ stdin, cycleLimit, gasLimit, cls, label, memos, timeoutMs, onStage: stageStore.getStore()?.report, ...(check ? { check } : {}) });
+    boardBreaker.proved(label);
     boardLog(`${label}: proved on the board by ${r.worker} in ${Math.round((Date.now() - t0) / 1000)} s`);
     return { proof: { publicValues: r.publicValues, proof: r.proof, lane: 'board', worker: r.worker }, spentMs: Date.now() - t0 };
   } catch (e) {
+    if (e.code === 'op_refused') boardLog(`${label}: ${e.message}`);
     if (e.code !== 'board_miss') throw e;
     boardLog(`${label}: ${e.message}; going to the network`);
+    if (e.stalled && boardBreaker.stalled(label)) boardLog(`${label}: ${CFG.proverBoardBreakerStalls} claimed ${typeOf(label)} proofs in a row sent nothing; the board is skipped for this op type for ${Math.round(CFG.proverBoardBreakerSecs / 60)} minutes`);
     return { proof: null, spentMs: Date.now() - t0 };
   }
 }
@@ -443,7 +583,7 @@ export async function proveSealed({ type, sealed, memos = [], timeoutMs }) {
   const limits = LIMITS[type];
   if (!limits) throw Object.assign(new Error(`a ${type} cannot be proved sealed`), { code: 'sealed_unsupported' });
   try {
-    const r = await lane.prove({ sealed, ...limits, cls: 'private', label: `sealed ${type}`, memos, timeoutMs });
+    const r = await lane.prove({ sealed, ...limits, cls: 'private', label: `sealed ${type}`, memos, timeoutMs, onStage: stageStore.getStore()?.report });
     boardLog(`sealed ${type}: proved on the board by ${r.worker}`);
     return { publicValues: r.publicValues, proof: r.proof, lane: 'board', worker: r.worker };
   } catch (e) {
@@ -458,6 +598,8 @@ export async function proveSealed({ type, sealed, memos = [], timeoutMs }) {
 let stdinProver = null;
 export async function proveMixed({ items, timeoutMs }) {
   if (!CFG.networkPrivateKey) throw new Error('proveMixed: NETWORK_PRIVATE_KEY is not set');
+  // (an op proved with a private input or not at all is proved on its own, by proveSettle: a mixed request may go public)
+  if (items.some((i) => privateOnly(i.type))) throw new Error('proveMixed: an adaptor op is proved on its own');
   const built = batchInput(items);
   const first = await viaBoard({ ...built, label: `mixed(${items.length})`, memos: items.flatMap((i) => i.memos || []), timeoutMs });
   if (first.proof) return { ...first.proof, numOps: built.numOps };
@@ -492,6 +634,7 @@ export async function proveStdin({ stdin, type = 'wrap', memos = [], timeoutMs =
 // (the prover network, input readable by anyone).
 const laned = (p, lane) => ({ ...p, lane });
 
+const fallbackFiles = makeSerial();
 export async function proveSettle({ type, op, memos = [], timeoutMs }) {
   // Resolve `type` to its binary before anything touches the filesystem. `type` originates in the worker's
   // job queue and is used to build the fixture path (`${type}_op.json`), so the allowlist above is the only
@@ -512,16 +655,34 @@ export async function proveSettle({ type, op, memos = [], timeoutMs }) {
   // The board first, for every op whose input is built here (the page modules build it byte for byte as the binary would).
   if (CFG.proverBoard && SELF_PROVE_TYPES.includes(type)) {
     let stdin = null;
-    try { stdin = stdinFor(type, { ...op, memoHashes }); } catch (e) { console.log(`[prover] ${type}: no board input (${e.message}); the binary proves it`); }
+    try { stdin = stdinFor(type, { ...op, memoHashes }); } catch (e) {
+      // An op the builder cannot read (a field missing or malformed) is one the binary's harness cannot read either, and the binary takes minutes to start its
+      // executor and say so (a burst of such farmunbond jobs held the whole relay for 35 minutes on 2026-11-16). The builder names the field; the job fails now.
+      // Anything else the builder throws (not a complaint about the op) still leaves the binary to try.
+      if (CFG.proverFailFastBadOp && String(e?.message || '').startsWith(`sp1-stdin ${type}:`)) {
+        // Code 'op_refused': a verdict on the op (the settle relay keeps its reason for the holder and does not count it as a prover failure).
+        throw Object.assign(new Error(`exec:${type} — not an op the prover can read (${String(e.message).slice(`sp1-stdin ${type}:`.length).trim()})`), { code: 'op_refused' });
+      }
+      console.log(`[prover] ${type}: no board input (${e.message}); the binary proves it`);
+    }
     if (stdin) {
-      const first = await viaBoard({ stdin, ...LIMITS[type], label: type, memos: memos || [], timeoutMs });
+      const pub = PUBLIC_BOARD_TYPES.includes(type);
+      const want = pub ? (() => { try { return depositsOf(type, op).map((d) => String(depositIdOf(d)).toLowerCase()); } catch { return []; } })() : [];
+      const expect = pub ? wrapExpectation(type, stdin) : null;
+      const check = pub ? (c) => (c.community && !consumesJobDeposits(c.publicValues, want) ? false : verifySettle({ ...c, want, expect })) : null;
+      const first = await viaBoard({ stdin, ...LIMITS[type], label: type, memos: memos || [], timeoutMs, cls: pub ? 'public' : 'private', check });
       if (first.proof) return first.proof;
       timeoutMs = Math.max(60_000, timeoutMs - first.spentMs);
     }
   }
-  await writeFile(opFile, JSON.stringify({ ...op, memoHashes }));
+  // The fallback prover works through fixed files (this op's input, public_values.hex, proof_bytes.hex): one proof at a time, though the relay may run
+  // several loops (SETTLE_CONCURRENCY). The board lane above has no files and runs side by side.
+  const releaseFiles = await fallbackFiles.acquire();
   const cwd = CFG.proverOut;
-  await mkdir(cwd, { recursive: true });
+  try {
+    await writeFile(opFile, JSON.stringify({ ...op, memoHashes }));
+    await mkdir(cwd, { recursive: true });
+  } catch (e) { releaseFiles(); throw e; }
 
   const attempt = async (extra, ms) => {
     await rm(path.join(cwd, 'public_values.hex'), { force: true });
@@ -542,6 +703,15 @@ export async function proveSettle({ type, op, memos = [], timeoutMs }) {
       const proof = await readHex(path.join(cwd, 'proof_bytes.hex'));
       return { publicValues, proof };
     } catch (e) {
+      // The network will not run the request (the guest panics on this input, or it is over the request's limits): no prover can make a proof of it, here or
+      // in public. Said so, in words the job's holder can read, where the generic message carried the harness's file error and the key (2026-11-16: 45 junk
+      // unbond jobs each failed as "ENOENT … public_values.hex"). The network gives the request's reserve back, so nothing is spent.
+      if (/\bis unexecutable\b/i.test(String(err || ''))) {
+        const gone = new Error(`exec:${type} — the network could not run this op as given (unexecutable), so no proof of it can be made; nothing was spent`);
+        gone.stderr = String(err || '').slice(-4000);
+        gone.unexecutable = true;
+        throw gone;
+      }
       const fail = new Error(`exec:${type} produced no proof (code=${code}): ${e.message}\n${out.slice(-2000)}`);
       // The binary's own last words (a panic names the network's answer), for the retry rules: never copied into the message.
       fail.stderr = String(err || '').slice(-4000);
@@ -553,8 +723,18 @@ export async function proveSettle({ type, op, memos = [], timeoutMs }) {
     }
   };
   // The witness file stays for every attempt below (a public retry reads it again) and goes once the last one is over.
-  try { return await attempts(); } finally { await rm(opFile, { force: true }); }
+  try { return await attempts(); } finally { await rm(opFile, { force: true }); releaseFiles(); }
   async function attempts() {
+  // An op that carries an adaptor kernel goes as a private input with the whole time, or fails (lib/private-prove.js PRIVATE_ONLY_TYPES): never a public retry.
+  if (privateOnly(type)) {
+    const why = privateOnlyRefusal(process.env, privateOff());
+    if (why) throw Object.assign(new Error(`exec:${type} — ${why}; nothing was spent: send it again`), { code: 'private_only' });
+    try { return laned(await attempt({ PRIVATE_STDIN: '1', PRIVATE_FALLBACK_PUBLIC: '0' }, timeoutMs), 'network-private'); }
+    catch (e) {
+      if (privateRefused(e)) rememberRefusal();
+      throw Object.assign(new Error(`exec:${type} — not proved with a private input (${String(e.message).split('\n')[0].slice(0, 160)}); it is not proved with a public one: send it again`), { code: 'private_only', creditShort: e.creditShort, unexecutable: e.unexecutable });
+    }
+  }
   const plan = privateProvePlan(process.env, timeoutMs);
   if (!plan.fallback) return laned(await attempt({}, timeoutMs), process.env.PRIVATE_STDIN === '1' ? 'network-private' : 'network-public');
   // The witness goes as a private input, which only provers that fetch it with the signed GetStdinUri call can read

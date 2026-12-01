@@ -38,9 +38,9 @@ const server = createTacitServer({ workerModule, env, driver, ctxFactory: create
 await new Promise((r) => server.listen(0, r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-function post(interaction, { badSig = false } = {}) {
+function post(interaction, { badSig = false, ageSecs = 0 } = {}) {
   const body = JSON.stringify(interaction);
-  const ts = String(Math.floor(Date.now() / 1000));
+  const ts = String(Math.floor(Date.now() / 1000) - ageSecs);
   let sig = sign(null, Buffer.from(ts + body), privateKey).toString('hex');
   if (badSig) sig = sig.replace(/^../, (b) => (b === '00' ? '01' : '00'));
   return fetch(`${base}/discord/interaction`, {
@@ -57,6 +57,12 @@ const ping = await post({ type: 1 });
 ok('PING is answered with PONG', ping.status === 200 && (await ping.json()).type === 1);
 const bad = await post({ type: 1 }, { badSig: true });
 ok('bad signature is refused', bad.status === 401);
+const recent = await post({ type: 1 }, { ageSecs: 30 });
+ok('a correctly signed request stamped half a minute ago is answered', recent.status === 200 && (await recent.json()).type === 1);
+const old = await post({ type: 1 }, { ageSecs: 3600 });
+ok('a correctly signed request stamped an hour ago is refused', old.status === 401);
+const ahead = await post({ type: 1 }, { ageSecs: -3600 });
+ok('a correctly signed request stamped an hour ahead is refused', ahead.status === 401);
 const unsigned = await fetch(`${base}/discord/interaction`, { method: 'POST', body: '{"type":1}' });
 ok('unsigned request is refused', unsigned.status === 401);
 
@@ -80,6 +86,22 @@ const otherReply = await (await post(button(otherUser))).json();
 const otherNonce = /#gate=([0-9a-f]{32})/.exec(otherReply.data.content)[1];
 const otherRecord = await env.REGISTRY_KV.get(`dgate:${otherNonce}`, 'json');
 ok('a second member gets a separate private link bound to their own account', otherReply.data.flags === 64 && otherNonce !== m[1] && otherRecord.discord_user_id === otherUser);
+// whose account a link is for can be read with the link's own token, so the holder asked to sign sees it first
+{
+  const named = '723456789012345678';
+  const reply = await (await post({ ...button(named), member: { user: { id: named, username: 'plain_name', global_name: 'Holder \u0007Name' } } })).json();
+  const nonce = /#gate=([0-9a-f]{32})/.exec(reply.data.content)[1];
+  const stored = await env.REGISTRY_KV.get(`dgate:${nonce}`, 'json');
+  ok('the link keeps the name the member shows, as text', stored.username === 'Holder Name', stored);
+  const read = await fetch(`${base}/discord/gate/${nonce}`);
+  const got = await read.json();
+  ok('the gate read gives the account\'s name and the link\'s state', read.status === 200 && got.username === 'Holder Name' && got.status === 'pending', got);
+  const nameless = await (await post({ ...button(U), member: { user: { id: '823456789012345678' } } })).json();
+  const nn = /#gate=([0-9a-f]{32})/.exec(nameless.data.content)[1];
+  ok('a member with no name gives none', (await (await fetch(`${base}/discord/gate/${nn}`)).json()).username === null);
+  ok('an unknown link is not found', (await fetch(`${base}/discord/gate/${'0'.repeat(32)}`)).status === 404);
+  ok('a link that is not a link is refused', (await fetch(`${base}/discord/gate/not-a-nonce`)).status !== 200);
+}
 const legacy = await (await post({ type: 2, application_id: A, token: 'legacy-command-token', data: { name: 'verify' }, guild_id: G, channel_id: C, member: { user: { id: U } } })).json();
 ok('/verify remains available as a fallback', legacy.type === 4 && legacy.data.flags === 64 && /#gate=/.test(legacy.data.content));
 env.DISCORD_VERIFY_CHANNEL_ID = C;
@@ -155,6 +177,13 @@ const down = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'
 ok('an unreachable Discord is reported, nonce still pending', !down.ok && /socket hang up/.test(down.reason)
   && (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending', down);
 
+// a person the moderators are holding out (/jail) cannot verify their way back in: no grant is made, and the link stays pending
+{ await env.REGISTRY_KV.put(`mod:q:${G}:${U}`, JSON.stringify({ roles: [], role: '1', at: Date.now() }));
+  const callsBefore = call; reply = () => new Response(null, { status: 204 });
+  const held = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));
+  ok('a person held by the moderators is refused the holder role, with a plain reason, and no grant is made', !held.ok && held.status === 403 && /on hold/.test(held.reason) && call === callsBefore, held);
+  ok('and their link stays pending, so they can verify after they are let out', (await env.REGISTRY_KV.get(`dgate:${m[1]}`, 'json')).status === 'pending');
+  await env.REGISTRY_KV.delete(`mod:q:${G}:${U}`); }
 reply = () => new Response(null, { status: 204 });
 discordCalls.length = 0;
 const good = await workerMod.completeDiscordGate(env, m[1], rec, 'eth:0x' + 'ab'.repeat(20));

@@ -73,6 +73,9 @@ export const ADDR = {
   // PointsDistributor (contracts/src/PointsDistributor.sol) — empty until deployed, in which case
   // points-indexer.js's settleCycle logs and skips publishing rather than failing.
   pointsDistributor: opt('POINTS_DISTRIBUTOR_ADDR', ''),
+  // Wallets whose TAC is not circulating, beyond the ops multisig, the airdrop and the distributor (src/lib/tac-circulating.js, served at
+  // GET /supply for CoinGecko): the team's and the treasury's, as comma-separated addresses. Keep it the same as the supply update form's list.
+  pointsSupplyExcluded: opt('POINTS_SUPPLY_EXCLUDED', ''),
   // WrapTipForwarder (contracts/src/WrapTipForwarder.sol) — deployed 2026-09-23. Optional for
   // points-indexer.js: when set, a Wrap's matching WrappedWithTip (same tx) is recorded alongside it purely
   // as metadata (tip amount + who it went to) — it never changes which address gets points. Points always
@@ -117,8 +120,9 @@ export const CFG = {
   chainId: num('CHAIN_ID', 1),
 
   // ── BitcoinLightRelay header feeder (header-relay.js) ──
-  // Bitcoin esplora(s) for raw block headers (comma list; tried in order, next on failure).
-  btcEsplora: opt('BTC_ESPLORA', 'https://mempool.space/api,https://blockstream.info/api,https://mempool.emzy.de/api'),
+  // Bitcoin esplora(s) for raw block headers (comma list; the last one that answered first, a rate-limited one left alone for what it asks: lib/esplora-reader.js).
+  // Mainnet. Five keyless explorers that all gave the same tip on 2026-11-05; the three busiest rate-limit the relay's shared address for hours.
+  btcEsplora: opt('BTC_ESPLORA', 'https://mempool.space/api,https://blockstream.info/api,https://mempool.emzy.de/api,https://btcscan.org/api,https://mempool.bitaroo.net/api'),
   // Reflection maturity depth — matches the pool's immutable REFLECTION_CONFIRMATIONS (attest tip = relayTip - this).
   // 24 on the mainnet pool; override for a pool deployed with a different depth.
   reflectionConfirmations: num('REFLECTION_CONFIRMATIONS', 24),
@@ -155,6 +159,29 @@ export const CFG = {
   // The header feeder's own ceiling (headers can wait for cheap gas; an attest should not), HEADER_MAX_GAS_GWEI, else MAX_GAS_GWEI. In the
   // one-process lane (bitcoin-lane.js) the two run side by side, so each has its own.
   headerMaxGasGwei: num('HEADER_MAX_GAS_GWEI', num('MAX_GAS_GWEI', 0)),
+  // The header feeder also points snapshot.tacit.wei at tacit-api's newest pool snapshot (lib/snapshot-pointer.js) when SNAPSHOT_POINTER=1,
+  // from the relay wallet that holds the subname, at gas no dearer than SNAPSHOT_POINTER_MAX_GWEI.
+  snapshotPointer: process.env.SNAPSHOT_POINTER === '1',
+  snapshotPointerMaxGwei: num('SNAPSHOT_POINTER_MAX_GWEI', 3),
+  // The same step appends the tacit chain's next header (TacitHeaders.append) every TACIT_HEADERS_EVERY_SECS when TACIT_HEADERS names the
+  // deployed contract, at the same gas ceiling; off until then.
+  tacitHeaders: opt('TACIT_HEADERS', ''),
+  tacitHeadersEverySecs: num('TACIT_HEADERS_EVERY_SECS', 6 * 3600),
+  // How the feeder and the attest wait for gas (lib/gas-pace.js). The ceiling above is the bar in a usual market; once the last day's
+  // HEADER_FOLLOW_PCT percentile is above it, that percentile is the bar, so gas settling higher for good does not freeze the relay
+  // until its staleness bound. Under max(HEADER_CHEAP_GWEI, the HEADER_CHEAP_PCT percentile) gas is cheap and batches are small.
+  // The oldest waiting header goes after HEADER_MAX_WAIT_MIN whatever the bar says (0 = no such bound) unless the price is a spike:
+  // over PACE_SPIKE_GWEI and PACE_SPIKE_MULT x the last day's median.
+  headerFollowPct: num('HEADER_FOLLOW_PCT', 30),
+  headerCheapPct: num('HEADER_CHEAP_PCT', 12),
+  headerMaxWaitMin: num('HEADER_MAX_WAIT_MIN', 480),
+  paceSpikeGwei: num('PACE_SPIKE_GWEI', 1),
+  paceSpikeMult: num('PACE_SPIKE_MULT', 8),
+  // A few matured blocks wait for company before an attest, at most REFLECT_MAX_WAIT_MIN from when the first matured, unless someone
+  // waits on them (lib/attest-demand.js); an attest pays the same PROVE base fee and about the same gas whatever its block count, at
+  // any gas price. 0 or 1 = attest as soon as a block has matured.
+  attestMinBlocks: num('REFLECT_MIN_BLOCKS', 6),
+  attestMaxWaitMin: num('REFLECT_MAX_WAIT_MIN', 60),
   // Alert depth for the header feeder's fork recovery. The feeder always walks the relay's tip back to the
   // explorer's chain and resubmits the canonical headers, at any depth; a branch deeper than this is not a
   // normal Bitcoin reorg, so it is also raised as a critical alert (log + ALERT_WEBHOOK_URL).
@@ -162,15 +189,19 @@ export const CFG = {
 
   // Ethereum execution RPC for the relay's own on-chain calls (settle/attest/replenish).
   rpcUrl: req('RPC_URL'),
-  // Ordered read endpoints, RPC_URL first. Reads are retried down the list, so a provider that times out
-  // or rate-limits mid-cycle costs a retry instead of the cycle (and, for reflection, a paid proof).
-  rpcUrls: [req('RPC_URL'), ...opt('RPC_URLS_FALLBACK', 'https://ethereum-rpc.publicnode.com,https://1rpc.io/eth,https://eth-mainnet.public.blastapi.io')
+  // Ordered read endpoints, RPC_URL first. Reads go down the list (lib/rpc-failover.js), and an endpoint that is over its quota, rate limited or down is put aside
+  // for a while instead of being asked first on every call, so a provider that fails mid-cycle costs a retry instead of the cycle (and, for reflection, a paid proof).
+  // Keyless endpoints that answered when last measured (2026-11-28): ethereum-rpc.publicnode.com (calls, logs to 10k blocks, no proofs), rpc.mevblocker.io (calls, logs, proofs
+  // at any depth; rate-limits the address every Render service shares), mainnet.rpc.buidlguidl.com (calls, logs to 10k, proofs within 128 blocks), eth.drpc.org (calls and
+  // recent proofs, no logs on the free tier), 1rpc.io/eth (calls only, logs to 50 blocks). Not defaults: a keyed gateway over its plan's quota (Tenderly answers 403), 0xrpc.io
+  // (no longer resolves), eth-mainnet.public.blastapi.io (429 within a burst).
+  rpcUrls: [req('RPC_URL'), ...opt('RPC_URLS_FALLBACK', 'https://rpc.mevblocker.io,https://mainnet.rpc.buidlguidl.com,https://eth.drpc.org,https://1rpc.io/eth')
     .split(',').map((u) => u.trim()).filter(Boolean)]
     .filter((u, i, a) => a.indexOf(u) === i),
   // Independent confirmation endpoint for the reflection attest ack — deliberately NOT part of rpcUrls
   // above, so it can never be the same provider whose receipt is being cross-checked (see chain.js
-  // verifyClient). Default assumes RPC_URL is a third-party gateway; override if RPC_URL is already this.
-  reflectionVerifyRpcUrl: opt('REFLECTION_VERIFY_RPC_URL', 'https://ethereum-rpc.publicnode.com'),
+  // verifyClient). Default assumes RPC_URL is not this one (the default read primary is ethereum-rpc.publicnode.com); override if it is.
+  reflectionVerifyRpcUrl: opt('REFLECTION_VERIFY_RPC_URL', 'https://mainnet.rpc.buidlguidl.com'),
   // Private submission endpoint for settle txs so the proof isn't exposed in the public mempool (a searcher can
   // otherwise copy it, land it first as msg.sender to steal the bound fee, and revert our tx). Flashbots Protect
   // routes straight to builders AND drops reverting txs (no wasted gas on a lost race). Reads stay on rpcUrl.
@@ -180,7 +211,10 @@ export const CFG = {
   // its fee to whoever sends it, so an endpoint that shows the calldata to searchers invites a copy landed
   // first for the fee, and ours then reverts: each known endpoint is used in its mode that shares only the
   // hash and never lands a reverting transaction (privateSettleUrl).
-  settleRpcUrls: opt('SETTLE_RPC_URLS', 'https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy')
+  // Five independent private routes, each offered every settle at once: Flashbots Protect in fast mode (every builder it knows), MEV Blocker, and three builders directly
+  // (Beaverbuild, Titan, Lightspeed). One rate-limiting us (MEV Blocker does, from a shared egress address) or accepting a transaction it then does not include (Flashbots
+  // Protect, in its default mode, did) leaves the others. Each was checked to take a signed transaction (2026-11-19, from an account holding nothing).
+  settleRpcUrls: opt('SETTLE_RPC_URLS', 'https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy,https://rpc.beaverbuild.org,https://rpc.titanbuilder.xyz,https://rpc.lightspeedbuilder.info')
     .split(',').map((u) => u.trim()).filter(Boolean).map(privateSettleUrl),
   // Public submission, tried only after every private endpoint refused. Off unless SETTLE_ALLOW_PUBLIC=1: in
   // the public mempool the settle is copied for its fee, and our own transaction lands as a revert.
@@ -201,17 +235,39 @@ export const CFG = {
   // /prover/* routes for PROVER_BOARD_WAIT_SECS before it goes to the prover network as before. Off until a worker runs.
   proverBoard: opt('PROVER_BOARD', '0') === '1',
   proverBoardWaitSecs: num('PROVER_BOARD_WAIT_SECS', 240),
+  // A claimed settle proof that has said nothing for this long is handed on (lib/board-prover.js claimStallMs); 0 = wait the whole wait.
+  proverBoardClaimStallSecs: num('PROVER_BOARD_CLAIM_STALL_SECS', 100),
+  // After this many claimed proofs of one op type in a row that sent nothing, the board is skipped for that type for PROVER_BOARD_BREAKER_SECS, so a
+  // silent worker costs the next jobs no 100 s wait (lib/board-breaker.js); 0 in either turns it off.
+  proverBoardBreakerStalls: num('PROVER_BOARD_BREAKER_STALLS', 3),
+  proverBoardBreakerSecs: num('PROVER_BOARD_BREAKER_SECS', 600),
   // The monitor warns when no board worker has polled for this long (Tacit runs one; a pod that stopped, out of credit or
   // otherwise, sends every settle proof to the prover network with a public input until it is back).
   proverBoardExpectWorkers: opt('PROVER_BOARD_EXPECT_WORKERS', '0') === '1',
+  // The monitor warns when a user's proof waits longer than this (seconds) at the 90th percentile for a free GPU on the board (needs ten jobs in the hour).
+  proverBoardWaitWarnSecs: num('PROVER_BOARD_WAIT_WARN_SECS', 60),
   // The monitor's alarm on the settle relay's own count of failed proofs in the last hour (settle-relay.js withFailures).
   proveFailuresWarn: num('PROVE_FAILURES_WARN', 2),
-  // The RunPod account that rents the prover board's GPU box: with a key, the monitor reads its balance and says when the box's rent runs low.
+  // A RunPod account: with a key, the monitor reads its balance and says when a running pod's rent runs low (the board's GPU box now runs elsewhere).
   runpodApiKey: opt('RUNPOD_API_KEY', ''),
   runpodHoursWarn: num('RUNPOD_HOURS_WARN', 48),
   runpodHoursCritical: num('RUNPOD_HOURS_CRITICAL', 12),
+  // The vast.ai account the board's GPU box and the help desk node rent from: with a key (a read-only one is enough), the monitor reads its prepaid
+  // credit and says how many hours of rent are left, since vast stops every instance at zero.
+  vastApiKey: opt('VAST_API_KEY', ''),
+  vastHoursWarn: num('VAST_HOURS_WARN', 48),
+  vastHoursCritical: num('VAST_HOURS_CRITICAL', 12),
+  praxisUrl: opt('PRAXIS_URL', 'https://tacit-praxis-ceremony.onrender.com').replace(/\/$/, ''),
+  praxisStallWarnSecs: num('PRAXIS_STALL_WARN_SECS', 2 * 60 * 60),
+  praxisStallCriticalSecs: num('PRAXIS_STALL_CRITICAL_SECS', 3 * 60 * 60),
+  // our own node box and the browser gateway (src/lib/node-box-health.js); NODE_BOX_URL='' turns the check off, NODE_BOX_BTC=1 once Bitcoin is wanted on it
+  nodeBoxUrl: opt('NODE_BOX_URL', 'https://node.tacit.finance').replace(/\/$/, ''),
+  nodeGatewayUrl: opt('NODE_GATEWAY_URL', 'https://tacit-node-gw.onrender.com').replace(/\/$/, ''),
+  nodeBoxBtc: opt('NODE_BOX_BTC', '0') === '1',
   proveFailuresCritical: num('PROVE_FAILURES_CRITICAL', 4),
   proverBoardQuietSecs: num('PROVER_BOARD_QUIET_SECS', 600),
+  // The monitor warns on a proof the pool refused from a board worker within this many seconds (two 5-minute runs), not on the lifetime count.
+  proverBoardBadWindowSecs: num('PROVER_BOARD_BAD_WINDOW_SECS', 600),
   // Resident-memory caps for a settle's prover child, in KB (lib/prover.js run). The container's ceiling is 2 GiB
   // and the service itself needs some of it; a batch is held tighter, since a batch that cannot prove here just
   // settles its members one at a time.
@@ -247,7 +303,7 @@ export const CFG = {
   // send are still proved and put on the board (SETTLE_PROVE_WHILE_SHORT); once it can pay, the relay sends open jobs
   // before proving new work, reading the board at most every OPEN_BOARD_POLL_SECS (OPEN_BOARD=0 turns sending off).
   proveWhileShort: opt('SETTLE_PROVE_WHILE_SHORT', '1') === '1',
-  // A board proof is paid for before anyone sends it, so it is made only while the last credit reading has this much to spare
+  // A bought board proof is paid for before anyone sends it, so with no prover board (PROVER_BOARD=0) it is made only while the last credit reading has this much to spare
   // (the reflection holds about 16 PROVE for each of its proofs, and the holders' own prove-mode jobs come first).
   proveWhileShortMinCreditWei: BigInt(opt('SETTLE_PROVE_WHILE_SHORT_MIN_CREDIT_WEI', '40000000000000000000')), // 40 PROVE
   // A proof request the prover account cannot pay for pauses proving (lib/prove-pause.js): no job is claimed, and the credit
@@ -255,23 +311,20 @@ export const CFG = {
   // 1B gas limit needs about 1.01 PROVE on hand.
   settleProveMinCreditWei: BigInt(opt('SETTLE_PROVE_MIN_CREDIT_WEI', '1100000000000000000')), // 1.1 PROVE
   settleProvePauseRecheckSecs: num('SETTLE_PROVE_PAUSE_RECHECK_SECS', 120),
-  // The proof market (contracts/src/ProofMarket.sol): the relay takes open orders and is paid in TAC from the holder's permit.
-  // PROOF_MARKET_SOLVE=0 turns it off; PROOF_MARKET_ADDR names another market; the least price in TAC wei it will work for.
-  marketSolve: opt('PROOF_MARKET_SOLVE', '1') === '1',
-  marketAddr: opt('PROOF_MARKET_ADDR', '0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609'),
-  marketMinTacWei: BigInt(opt('PROOF_MARKET_MIN_TAC_WEI', '0')),
-  // what proving one order costs the relay besides gas (ETH wei: its prover's share), and the margin over gas + proving the price must clear (bps)
-  marketProveCostWei: BigInt(opt('PROOF_MARKET_PROVE_COST_WEI', '30000000000000')),
-  marketMarginBps: BigInt(opt('PROOF_MARKET_MARGIN_BPS', '2000')),
-  marketPollSecs: num('PROOF_MARKET_POLL_SECS', 2),
   // TacitGasRelay (contracts/src/TacitGasRelay.sol): the relay sends open orders from holders with no ETH and keeps the fee, when the fee is
   // worth more than the gas by the margin. GAS_RELAY_SOLVE=0 turns it off; GAS_RELAY_ADDR names another relay.
   gasRelaySolve: opt('GAS_RELAY_SOLVE', '1') === '1',
   gasRelayAddr: opt('GAS_RELAY_ADDR', '0x000000197E8f0B64463B2010e568fF42090Af88d'),
   gasRelayMarginBps: num('GAS_RELAY_MARGIN_BPS', 12000),
   gasRelayPollSecs: num('GAS_RELAY_POLL_SECS', 5),
+  // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
+  shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
+  shopPollSecs: num('SHOP_POLL_SECS', 15),
+  shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
   openBoard: opt('OPEN_BOARD', '1') === '1',
-  openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 15),
+  openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
+  // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).
+  openSenderLoop: num('OPEN_SENDER_LOOP', 1) !== 0,
   // Relay fees paid in cTAC are never sold (TAC is never in FEE_ASSETS), so they pile up on the earning wallet.
   // When set, each replenish pass moves that TAC to this reserve once it reaches tacReserveMinWei. Empty = hold.
   tacReserveAddr: opt('TAC_RESERVE_ADDR', ''),
@@ -367,6 +420,7 @@ export const CFG = {
 
   // Idle poll intervals (seconds).
   reflectionPollSecs: num('REFLECTION_POLL_SECS', 30),
+  btcTipTtlSecs: num('BTC_TIP_TTL_SECS', 90),
   reflectionCreditRecheckSecs: num('REFLECTION_CREDIT_RECHECK_SECS', 120), // how often the stage re-reads the prover credit after a refusal for want of it
   // How long a submitted attest may take to land before the cron gives up waiting for it. A timed-out receipt wait is
   // not a failure — the tx can still confirm minutes later — so the folder polls the pool's digest instead, and only
@@ -384,6 +438,16 @@ export const CFG = {
   reflectionNextJobWaitSecs: num('REFLECTION_NEXT_JOB_WAIT_SECS', 300),
   reflectionRunBudgetSecs: num('REFLECTION_RUN_BUDGET_SECS', 2700),
   settlePollSecs: num('SETTLE_POLL_SECS', 15),
+  // How many settle loops run side by side (src/settle-relay.js main, lib/worker-loops.js): each proves its own job, settles take turns on the wallet. 1 = the old single loop; capped at 4.
+  settleConcurrency: num('SETTLE_CONCURRENCY', 1),
+  // Relayed settles are claimed before prove-only jobs; after this many settles in a row one prove-only job gets a turn (0: never, settles always first).
+  proveTurnEvery: num('PROVE_TURN_EVERY', 4),
+  // ...and once this many seconds have passed since the last prove-only turn while settles (batched ones too) keep coming (0: off).
+  proveTurnSecs: num('PROVE_TURN_SECS', 120),
+  // While a swap waits, a prove-only job's turn comes this often instead (0: never while one waits).
+  proveHoldSecs: num('PROVE_HOLD_SECS', 300),
+  // An op the board's input builder cannot read fails at once instead of after the binary has spent minutes starting up on it (PROVER_FAIL_FAST_BAD_OP=0: the old way).
+  proverFailFastBadOp: opt('PROVER_FAIL_FAST_BAD_OP', '1') !== '0',
   // the longest an idle relay waits on the API's wake before looking again (0: the plain SETTLE_POLL_SECS pause)
   settleWakeSecs: num('SETTLE_WAKE_SECS', 15),
 
@@ -436,6 +500,31 @@ export const CFG = {
   ethStateBoardWaitSecs: num('ETH_STATE_BOARD_WAIT_SECS', 300),
   // Building the input is eth_prove's whole RPC phase (light-client updates, logs, storage proofs) without the proof.
   ethStateStdinTimeoutSecs: num('ETH_STATE_STDIN_TIMEOUT_SECS', 15 * 60),
+  // The Bitcoin-state proof on the prover board (lib/btc-board.js), before the network. When a worker that proves the btc-state
+  // program has polled the board in the last two minutes, bitcoin_prove builds the input (SP1_PROVER=stdin) and the board offers
+  // it as public work; a groth16 proof that carries the batch's digests and passes the SP1 verifier under BITCOIN_RELAY_VKEY is
+  // used as the network's would be. None back within BTC_STATE_BOARD_WAIT_SECS (a batch is billions of cycles): the network
+  // proves it, as before. Off until BTC_STATE_BOARD=1, once a worker with the btc-state program is running.
+  btcStateBoard: opt('BTC_STATE_BOARD', '0') === '1',
+  btcStateBoardWaitSecs: num('BTC_STATE_BOARD_WAIT_SECS', 60 * 60),
+  // The wait grows with the batch: BTC_STATE_BOARD_SECS_PER_MB seconds a megabyte of input, never under BTC_STATE_BOARD_WAIT_SECS and never over
+  // BTC_STATE_BOARD_MAX_WAIT_SECS (the board's own lease for a batch is two hours). A batch's proving time follows its input, and a flat hour cut off
+  // a large one a good machine was still proving. 0 seconds a megabyte is the flat wait.
+  btcStateBoardSecsPerMB: num('BTC_STATE_BOARD_SECS_PER_MB', 300),
+  btcStateBoardMaxWaitSecs: num('BTC_STATE_BOARD_MAX_WAIT_SECS', 2 * 60 * 60),
+  // A batch no worker has claimed after this long goes to the network (a claimed one keeps the whole wait above). Community machines that prove btc-state claim
+  // within seconds when one is polling and prove a batch in 3 to 5 minutes; the one that sat unclaimed for 81 minutes (2026-11-29) cost the lane that long.
+  // 0 = no cutoff (the whole wait, claimed or not).
+  btcStateBoardUnclaimedSecs: num('BTC_STATE_BOARD_UNCLAIMED_SECS', 10 * 60),
+  // The board's limit on a btc-state input (worker/src/prover-board.js maxStdinBytesByProgram). A batch over it is asked for again
+  // with fewer blocks (lib/block-cap.js), unless someone waits on the attest; 0 sends it to the network as before.
+  btcStateBoardMaxBytes: num('BTC_STATE_BOARD_MAX_BYTES', 16 * 1024 * 1024),
+  // What the board's worker may spend on one batch, as bitcoin_prove's network request declares it (REFLECT_CYCLE_LIMIT/REFLECT_GAS_LIMIT).
+  reflectCycleLimit: num('REFLECT_CYCLE_LIMIT', 100_000_000_000),
+  reflectGasLimit: num('REFLECT_GAS_LIMIT', 100_000_000_000),
+  // Building the input sets up the Ethereum guest's key on the CPU (Mode-B) and serializes the batch; it proves nothing.
+  btcStateStdinTimeoutSecs: num('BTC_STATE_STDIN_TIMEOUT_SECS', 10 * 60),
+  btcStateStdinRssKB: num('BTC_STATE_STDIN_RSS_KB', 1_700_000),
   // The finish run sets up the guest's key and verifies a compressed proof on the CPU; it proves nothing.
   ethFinishTimeoutSecs: num('ETH_FINISH_TIMEOUT_SECS', 10 * 60),
   ethFinishRssKB: num('ETH_FINISH_RSS_KB', 1_700_000),
@@ -447,6 +536,8 @@ export const CFG = {
   // Render-side config was retuned, and a crossOut's Bitcoin-side broadcast sat blocked for 3+ hours.
   // Change both together, in the same commit, and keep this default equal to that constant.
   ethStatePendingStaleSecs: num('ETH_STATE_PENDING_STALE_SECS', 90 * 60),
+  // The longest the eth-state stage waits for finality to cover the pool's latest cross-outs and consumes before it proves anyway.
+  ethStateFinalityCoverSecs: num('ETH_STATE_FINALITY_COVER_SECS', 30 * 60),
   // DRY_RUN=1: run every check + log the decision, never invoke eth_prove or POST — the safe first-run
   // mode to validate the trigger logic and API wiring against production before spending any real PROVE.
   ethStateDryRun: opt('DRY_RUN', '0') === '1',
@@ -461,7 +552,7 @@ export const CFG = {
   sourceProofRpc: opt('SOURCE_PROOF_RPC', ''), // falls back to sourceExecutionRpc inside eth_prove if unset
   // eth_prove takes one execution RPC; before each run the first of SOURCE_EXECUTION_RPC and these that serves the
   // run's getLogs window and getProof is the one it gets (lib/rpc-pick.js), so one provider throttling doesn't fail it.
-  sourceExecutionRpcsFallback: opt('SOURCE_EXECUTION_RPCS_FALLBACK', 'https://rpc.mevblocker.io,https://0xrpc.io/eth,https://eth.drpc.org,https://ethereum-rpc.publicnode.com')
+  sourceExecutionRpcsFallback: opt('SOURCE_EXECUTION_RPCS_FALLBACK', 'https://rpc.mevblocker.io,https://mainnet.rpc.buidlguidl.com,https://ethereum-rpc.publicnode.com,https://eth.drpc.org')
     .split(',').map((u) => u.trim()).filter(Boolean),
   ethCallOutbox: opt('ETH_CALL_OUTBOX', ''),
   ethProveDeployBlock: opt('DEPLOY_BLOCK', ''), // first-run-only lower bound; ignored once state_path() exists
@@ -508,6 +599,11 @@ export const CFG = {
   // maintenance per op is stricter than the published floor and rejected the dapp's standard fee from about
   // 0.06 gwei up, AFTER the job had queued. Set RELAY_GATE_INCLUDE_MAINTENANCE=1 to hold ops to the full cost.
   gateIncludesMaintenance: opt('RELAY_GATE_INCLUDE_MAINTENANCE', '0') === '1',
+  // How much of that cost the relay will carry itself, in basis points of it. A fee is bound into the proof when the
+  // page quotes it and the gate runs later, at the live gas and PROVE prices, so a fee that was right when quoted can
+  // sit a little under by the time the job is taken. Within this share the job is relayed anyway; past it the job is
+  // refused and the page asks again at a higher fee. 0 holds every fee to the full cost.
+  gateSubsidyBps: Math.min(9000, Math.max(0, num('RELAY_GATE_SUBSIDY_BPS', 4000))),
 
   // ── Replenish / monitor thresholds ──
   ethGasBufferWei: BigInt(opt('ETH_GAS_BUFFER_WEI', '30000000000000000')), // 0.03 ETH
@@ -544,6 +640,7 @@ export const CFG = {
   // Under this many days of a wallet's burn the monitor warns: the treasury pass keeps TREASURY_TARGET_DAYS, so a wallet this short means
   // the pass could not keep up.
   runwayDaysWarn: num('RUNWAY_DAYS_WARN', 1.5),
+  runwayDaysCritical: num('RUNWAY_DAYS_CRITICAL', 0.5), // under this many days of its burn, a wallet pages (a critical), where under runwayDaysWarn it only warns
   // Settle-queue health (see lib/queue-health.js). A relayed job is normally picked up in seconds, so a pending job
   // this old means the settle service is down or stuck and a user is waiting.
   queuePendingWarnSec: num('QUEUE_PENDING_WARN_SEC', 300),
@@ -595,6 +692,7 @@ export const CFG = {
   // pointsStartBlock — no backfill, so a wrap before that block never appears.
   pointsStartBlock: opt('POINTS_START_BLOCK', ''), // required: chain head at first deploy of this service
   pointsPollSecs: num('POINTS_POLL_SECS', 60),
+  pointsReadCacheMs: num('POINTS_READ_CACHE_MS', 10_000), // how long a read route's answer is shared; 0 turns it off
   pointsScanChunk: num('POINTS_SCAN_CHUNK', 2000), // getLogs block span per call
   // scanZRouterCycle's Signal 1 fetches a FULL block body (every transaction, not just hashes) per block in
   // range — much heavier than a getLogs call, so it gets its own, much smaller chunk. Signal 1 only runs on
@@ -605,6 +703,9 @@ export const CFG = {
   // everything main()'s loop runs after it (a real incident: zRouter and the ETH-wrap scanner froze for over
   // an hour). 40 blocks (~15s at that rate) comfortably outpaces mainnet's own ~5 blocks/min production.
   zrouterBlockScanChunk: num('ZROUTER_BLOCK_SCAN_CHUNK', 40),
+  zrouterLogScanChunk: num('ZROUTER_LOG_SCAN_CHUNK', 0),   // blocks a log-only chain's zRouter scan reads in a cycle; 0 = POINTS_SCAN_CHUNK
+  zrouterLogMaxChunks: num('ZROUTER_LOG_MAX_CHUNKS', 20),   // chunks a log-only chain's zRouter scan reads in one cycle while its cursor moves
+  zrouterLogBudgetSecs: num('ZROUTER_LOG_BUDGET_SECS', 90),  // and the most time it takes over them
   // Wait this many blocks behind head before scanning, so a reorg can't hand out points for a wrap that
   // then disappears. 12 covers ordinary reorgs; the wrap is still irreversible well before finality.
   pointsConfirmations: num('POINTS_CONFIRMATIONS', 12),
@@ -784,6 +885,10 @@ export const CFG = {
   pointsAddressDayCaps: opt('POINTS_ADDRESS_DAY_CAPS', ''),
   // The largest share of a day an activity's points can take together, from a day forward (lib/points-engagement.js): "20741:evmpooldeposit=0.5".
   pointsCategoryShareCaps: opt('POINTS_CATEGORY_SHARE_CAPS', ''),
+  // The activities whose ETH an address counts only net of what the EVM pool paid it that day, from a day forward (lib/points-engagement.js): "20782:evmpooldeposit".
+  pointsNetOfPayouts: opt('POINTS_NET_OF_PAYOUTS', ''),
+  pointsExcludeAddresses: opt('POINTS_EXCLUDE_ADDRESSES', ''),
+  pointsSwapFeeWeight: opt('POINTS_SWAP_FEE_WEIGHT', ''),
   // Reserved budgets (src/lib/points-budgets.js): from a day forward, named groups of activities are each set aside a share of the day's
   // pot and paid at a TAC-per-point ceiling of their own, and whatever a group does not use goes back to the rest:
   // "20747:retention=holding+cbtchold@0.25/0.02,use=zswapeth+cusdmint@0.15/0.01;20790:off". Empty means one pro-rata split of the day.
@@ -810,9 +915,16 @@ export const CFG = {
   // its end (lib/points-settle-gate.js). A scanner that stays behind no longer holds rewards back after the
   // maximum wait.
   pointsSettleGraceSecs: num('POINTS_SETTLE_GRACE_SECS', 1800),
+  // The points service's one loop (scanners, settlement, campaigns' payouts) is restarted when a single stage runs this long (lib/loop-watchdog.js); 0 turns it off.
+  pointsStallSecs: num('POINTS_STALL_SECS', 1800),
+  // A stage of that loop still running after this long is left to finish and the loop goes on without it (lib/stage-runner.js); 0 waits for every stage as before.
+  pointsStageBudgetSecs: num('POINTS_STAGE_BUDGET_SECS', 480),
   // One-off add-only ledger credits as a JSON array of { id, address, wei } (lib/points-adjustments.js). Each id is
   // applied once; empty means none.
   pointsLedgerAdjustments: opt('POINTS_LEDGER_ADJUSTMENTS', ''),
+  // Transactions whose scored rows were credited in error and are taken back, as 0x transaction hashes separated by commas
+  // or spaces (the store's voidDeposits). Rows of a day that has settled are left as they are; empty means none.
+  pointsVoidTxs: opt('POINTS_VOID_TXS', ''),
   // Task rewards (lib/points-tasks.js): TAC for doing a listed job's step, credited as ledger adjustments outside the daily pot.
   // Off unless the budget (the most that can ever be credited, in wei; raise it with each top-up of the distributor) and the end
   // time (UTC seconds; no later than the distributor's root deadline) are both set. A step pays its gas at a slow-mode price in
@@ -824,6 +936,10 @@ export const CFG = {
   pointsTasksFloorWei: BigInt(opt('POINTS_TASKS_FLOOR_WEI', '150000000000000000000')),
   pointsTasksCapWei: BigInt(opt('POINTS_TASKS_CAP_WEI', '2500000000000000000000')),
   pointsTasksReserveDays: num('POINTS_TASKS_RESERVE_DAYS', 2),
+  // The key that approves a reviewed task step at run time (POST /tasks/approve, `Authorization: Bearer <key>`): at least 32 characters, or the
+  // route does not exist. It approves a transaction for a step and nothing more: the account credited is the one that sent it, the sum is the
+  // step's, and the tasks budget and the funding reserve still hold.
+  pointsTasksAdminSecret: opt('POINTS_TASKS_ADMIN_SECRET', ''),
   // The nodes the tasks service reads a job's steps from on other chains than Ethereum (a comma list is tried in order), and how long a
   // block there must have aged before a step in it is final: a chain with quick blocks is not final in twelve of them.
   pointsTasksRpc: {
@@ -871,13 +987,21 @@ export const CFG = {
   pointsTokpoolTacOracle: opt('POINTS_TOKPOOL_TAC_ORACLE', '0x000000cE58D7d49319252DaFB0ABdB3F02101271'),
   // Proof mining (lib/points-mine-service.js): TAC for the wraps a miner proves in tacit-api's proof pool (worker/src/proof-pool.js),
   // credited as ledger adjustments from a pocket of its own, outside the daily pot. Off unless the feed, the schedule, the pocket and the
-  // end time are set. POINTS_MINE_FEED is the API's day tally (https://api.tacit.finance/prover/pool/credits); POINTS_MINE_SCHEDULE is
+  // end time are set. POINTS_MINE_FEED is the API's day tally (https://api.tacit.finance/prover/pool/credits), or several separated by
+  // commas whose points are summed (add https://api.tacit.finance/prover/board/credits for the board's community proofs); POINTS_MINE_SCHEDULE is
   // "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", the day's amount shared by the points the API credited (POINTS_MINE_PER_PROOF a
   // proof, for at most POINTS_MINE_DAILY_CAP proofs an address a day, both set on tacit-api). Kept as text and checked where it is read.
   pointsMineFeed: opt('POINTS_MINE_FEED', ''),
   pointsMineSchedule: opt('POINTS_MINE_SCHEDULE', ''),
   pointsMinePocket: opt('POINTS_MINE_POCKET_WEI', ''),
   pointsMineEndSec: opt('POINTS_MINE_END_SEC', ''),
+  // The Tacit Praxis ceremony's points: the same shape as proof mining with its own pocket and credit ids (pc:), off unless all four
+  // are set. POINTS_CEREMONY_FEED is the ceremony proxy's GET /api/credits (one credit per address, CEREMONY_POINTS points each);
+  // with "<day>:daily=<TAC>,cap=<TAC per point>" a cap of 0.05 at 100 points pays 5 TAC a contribution while the day's amount is enough.
+  pointsCeremonyFeed: opt('POINTS_CEREMONY_FEED', ''),
+  pointsCeremonySchedule: opt('POINTS_CEREMONY_SCHEDULE', ''),
+  pointsCeremonyPocket: opt('POINTS_CEREMONY_POCKET_WEI', ''),
+  pointsCeremonyEndSec: opt('POINTS_CEREMONY_END_SEC', ''),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),
@@ -888,6 +1012,8 @@ export const CFG = {
   // PointsDistributor.sol's header: a leak only exposes whatever is currently funded into the distributor,
   // and keeping it separate from the higher-value relay/settle keys keeps that bound meaningful.
   pointsRootSetterKey: opt('POINTS_ROOT_SETTER_KEY', ''),
+  // Roots (comma apart) the service treats as its own when it reads the distributor's, for one it did not send itself.
+  pointsRootAccept: opt('POINTS_ROOT_ACCEPT', ''),
 };
 
 // Measured settle gas per op-type. Used by the fee math.
@@ -897,6 +1023,7 @@ export const OP_GAS = {
   route: 569_000n,
   lp: 749_000n,
   unwrap: 323_000n,
+  bridgeburn: 400_000n, // a cross-out to Bitcoin: 11 mainnet settles used 365,248 to 390,461 (the table had no entry, so it was priced at DEFAULT_OP_GAS, 600,000, half as much again)
   transfer: 600_000n, // from a live 1-in/2-out settle estimate (600,356); 2 output leaves + membership
   swapblind: 900_000n, // heavier than swap: in-guest amm_swap_batch Groth16 verify + 2 cross-curve sigmas + opening-PoK. Consulted only for the (dormant) relayed path; tips=0 self-settle pays its own gas. Refine from a live estimate at arming.
   // Bitcoin header attestation — the maintenance lane, measured from live receipts. NOT a user op: nobody pays a fee for it, but the bridge and

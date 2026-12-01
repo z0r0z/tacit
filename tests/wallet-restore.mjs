@@ -32,7 +32,7 @@ const until = (page, fn, arg, timeout = 15000) => page.waitForFunction(fn, arg, 
 
 // A browser wallet that announces itself through EIP-6963 (a second one, `other`, announces before it). It allows this site once
 // asked (kept across a reload, as a wallet does), says which of its methods were called, and keeps the listeners the page adds.
-const wallet = ({ uuid, name, rdns, account, announce = true, inject = false }) => `(() => {
+const wallet = ({ uuid, name, rdns, account, announce = true, inject = false, lateMs = 0 }) => `(() => {
   const key = 'stub-allowed-${uuid}', listeners = {};
   const provider = { async request({ method }) {
     window.__log('${uuid}:' + method);
@@ -47,7 +47,7 @@ const wallet = ({ uuid, name, rdns, account, announce = true, inject = false }) 
   ${inject ? 'window.ethereum = provider;' : ''}
   ${announce ? `const detail = Object.freeze({ info: Object.freeze({ uuid: '${uuid}', name: '${name}', icon: '', rdns: '${rdns}' }), provider });
   const say = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail }));
-  window.addEventListener('eip6963:requestProvider', say); say();` : ''}
+  ${lateMs ? `setTimeout(() => { window.addEventListener('eip6963:requestProvider', say); say(); }, ${lateMs});` : `window.addEventListener('eip6963:requestProvider', say); say();`}` : ''}
 })();`;
 const MAIN = wallet({ uuid: 'main', name: 'Test Wallet', rdns: 'test.wallet', account: A, inject: true });
 const OTHER = wallet({ uuid: 'other', name: 'Other Wallet', rdns: 'other.wallet', account: B });
@@ -60,12 +60,17 @@ async function newContext(wallets, { phone = false } = {}) {
   await ctx.exposeFunction('__log', (m) => { calls.push(m); });
   for (const w of wallets) await ctx.addInitScript(w);
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
+  // nor does a WebSocket (the pages dial public Nostr relays) leave it: closed at once, as a relay that is down would
+  await ctx.routeWebSocket(/^wss?:\/\/(?!127\.0\.0\.1|localhost)/, (ws) => ws.close());
+  // the computer's own prover (a page may look for it): never this machine's real one
+  await ctx.route('http://127.0.0.1:47815/**', (r) => r.abort('connectionrefused'));
   return { ctx, calls, asked: (m) => calls.filter((c) => c.endsWith(':' + m)).length };
 }
 async function open(ctx, path) {
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource|net::|ERR_FAILED/.test(t)) errors.push(t); } });
+  // a request that could not leave the machine, or a public relay (a WebSocket, which the route above does not catch) that is down, is not the page's error
+  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource|net::|ERR_FAILED|WebSocket connection to 'wss?:\/\/(?!127\.0\.0\.1|localhost)/.test(t)) errors.push(t); } });
   await page.goto(`http://127.0.0.1:${WEB}${path}`);
   return { page, errors, blocked };
 }
@@ -74,7 +79,7 @@ const PAGES = {
   front: { path: '/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '[data-wc-off]', idle: /Sign in|Open wallet/ },
   hub: { path: '/pay/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
   eth: { path: '/pay/eth/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off', idle: /Sign in|Open wallet/ },
-  keeper: { path: '/weld/keeper/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wc', off: '[data-off]', idle: /Connect/, bare: true },
+  keeper: { path: '/prove/#tab=bitcoin', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet', sheet: '#sheet-wc', off: '[data-off]', idle: /Connect/, bare: true },
   rewards: { path: '/rewards/', label: '#wallet-label', dot: '#wallet-dot', chip: '#wallet-chip', trade: true, idle: /Connect/ },
 };
 const label = (p, k) => p.evaluate((s) => document.querySelector(s)?.textContent.replace(/\s+/g, ' ').trim() || '', PAGES[k].label);
@@ -113,22 +118,45 @@ try {
     await page.close();
   }
 
-  // ── arriving connected barely moves the header (the account is wider than "Sign in", so the right-hand group grows leftward), on a phone or at a desktop ──
-  for (const [w, h] of [[390, 844], [1280, 900]]) {
-    for (const k of ['front', 'hub', 'eth', 'keeper']) {
-      const page = await c.ctx.newPage();
-      await page.setViewportSize({ width: w, height: h });
-      await page.addInitScript(() => {
-        window.__moved = [];
-        new PerformanceObserver((list) => { for (const e of list.getEntries()) for (const s of e.sources || []) { const el = s.node?.nodeType === 3 ? s.node.parentElement : s.node; if (el?.closest?.('header') && !e.hadRecentInput) window.__moved.push(e.value); } }).observe({ type: 'layout-shift', buffered: true });
-      });
-      await page.goto(`http://127.0.0.1:${WEB}${PAGES[k].path}`);
-      await showing(page, k, SHORT_A);
-      await page.waitForTimeout(800);
-      const moved = (await page.evaluate(() => window.__moved)).reduce((a, b) => a + b, 0);
-      ok(moved <= 0.04, `${k} at ${w}px: the chip changing to the account shifts the header by ${moved.toFixed(3)}, within the 0.04 every page keeps to`);
-      await page.close();
+  // ── arriving connected moves nothing in the header but the chip's own growth: the account is wider than "Sign in", so the right-hand group (the menu button beside the chip, and the chip)
+  // grows leftward; the brand, the header's height and the group's right edge stay where they were, on a phone or at a desktop. Measured as the header's own geometry against the same page
+  // signed out, not as the browser's layout-shift score: that scores a whole frame, so a shift elsewhere on the page in the same frame (a heading a sub-pixel off, a hidden block coming in
+  // at the foot of the screen) is added to the header's, and which frame the chip lands in changed the number from run to run (0.014 or 0.052 for the same header). ──
+  {
+    const idle = await newContext([]);
+    const headerOf = (page, k) => page.evaluate((chipSel) => {
+      const h = document.querySelector('header'), chip = document.querySelector(chipSel), r = (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+      const group = [...h.children].find((e) => e.contains(chip)), rest = [...h.children].filter((e) => e !== group).map(r);
+      // a header whose sections share the row with the chip (the app's six, .sn > a, on a phone in the bar at the foot instead): the group that grows
+      // is the run from the menu button to the end of the row, and the sections shown in the row are among what must not move
+      const secs = [...group.querySelectorAll('.sn > a')].filter((e) => e.offsetParent), from = group.querySelector('.sn > .sm');
+      if (group.querySelector('.sn > a') && from) {
+        const a = from.getBoundingClientRect(), g = group.getBoundingClientRect();
+        return { header: r(h), group: { x: a.x, y: g.y, w: g.right - a.x, h: g.height }, chip: r(chip), rest: [...rest, ...secs.map(r)] };
+      }
+      return { header: r(h), group: r(group), chip: r(chip), rest };
+    }, PAGES[k].chip);
+    for (const [w, h] of [[390, 844], [1280, 900]]) {
+      for (const k of ['front', 'hub', 'eth', 'keeper']) {
+        const look = async (ctx, text) => {
+          const page = await ctx.newPage();
+          await page.setViewportSize({ width: w, height: h });
+          await page.goto(`http://127.0.0.1:${WEB}${PAGES[k].path}`);
+          if (text) await showing(page, k, text); else await page.waitForSelector(PAGES[k].chip);
+          await page.waitForTimeout(800);
+          const g = await headerOf(page, k);
+          await page.close();
+          return g;
+        };
+        const before = await look(idle.ctx, null), after = await look(c.ctx, SHORT_A);
+        const grew = after.chip.w - before.chip.w, still = (a, b) => ['x', 'y', 'w', 'h'].every((m) => Math.abs(a[m] - b[m]) <= 0.5);
+        const stays = still(after.header, before.header) && before.rest.length === after.rest.length && before.rest.every((r, i) => still(r, after.rest[i]))
+          && Math.abs((after.group.x + after.group.w) - (before.group.x + before.group.w)) <= 0.5 && Math.abs(after.group.y - before.group.y) <= 0.5 && Math.abs(after.group.h - before.group.h) <= 0.5;
+        const moved = before.group.x - after.group.x;
+        ok(stays && grew >= -0.5 && Math.abs(moved - grew) <= 0.5, `${k} at ${w}px: the chip changing to the account grows ${grew.toFixed(1)}px leftward and moves nothing else in the header (the group's left edge moved ${moved.toFixed(1)}px; the header, the brand and the group's right edge held)`);
+      }
     }
+    await idle.ctx.close();
   }
 
   // ── the wallet moves to another account: the chip follows ───────────────────────────────────────────────────────
@@ -172,13 +200,14 @@ try {
     const { page } = await open(c.ctx, PAGES[k].path);
     await showing(page, k, SHORT_A);
     await page.click(PAGES[k].chip);
-    await page.waitForSelector(`${PAGES[k].sheet}[open] [data-in="paste"]`);
+    await page.waitForSelector(`${PAGES[k].sheet}[open] [data-in="paste"]`, { state: 'attached' });
+    await page.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; }));
     await page.click(`${PAGES[k].sheet}[open] [data-in="paste"]`);
     await page.fill(`${PAGES[k].sheet}[open] #ws-hex`, '11'.repeat(32));
     await page.click(`${PAGES[k].sheet}[open] [data-in="key"]`);
     await until(page, (s) => /^(tacit1|Opening)/.test(document.querySelector(s)?.textContent.trim()), PAGES[k].label, 30000);
     if (await page.$(`${PAGES[k].sheet}[open]`)) await page.keyboard.press('Escape');
-    await page.click(PAGES[k].chip);
+    await page.click(PAGES[k].chip); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');
     await page.waitForSelector(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
     ok(true, `${k}: with a key open the sheet still shows the wallet, with Disconnect`);
     await page.click(`${PAGES[k].sheet}[open] ${PAGES[k].off}`);
@@ -194,7 +223,7 @@ try {
   c = await newContext([MAIN]);
   {
     const { page } = await open(c.ctx, PAGES.keeper.path);
-    await page.click('#wallet');
+    await page.click('#wallet'); if (await page.$('#acct-pop:not([hidden])')) await page.click('#acct-pop [data-acct="wallet"]');      // (with a key open the chip is the account's menu, and the wallet sheet its first entry)
     ok(await showing(page, 'keeper', SHORT_A) && (await remembered(page)) === 'test.wallet', `keeper: Connect shows the account and records which wallet (${await remembered(page)})`);
     await page.close();
     const rw = await open(c.ctx, PAGES.rewards.path);
@@ -234,11 +263,34 @@ try {
   }
   await c.ctx.close();
 
+  // ── a remembered wallet that announces itself after the page has started (an extension still waking) is connected when it does, with no prompt; the Portfolio
+  // opened before that fills in and its Wallet sheet goes ──
+  c = await newContext([wallet({ uuid: 'main', name: 'Test Wallet', rdns: 'test.wallet', account: A, lateMs: 2500 })]);
+  await c.ctx.addInitScript(() => { try { localStorage.setItem('tacit-trade-wallet', 'test.wallet'); localStorage.setItem('stub-allowed-main', '1'); } catch { } });
+  {
+    const { page, errors, blocked } = await open(c.ctx, '/');
+    await page.waitForSelector(PAGES.front.chip);
+    ok(await showing(page, 'front', SHORT_A), `front: a wallet that announces itself 2.5 s after the page opened is connected once it does (${await label(page, 'front')})`);
+    ok(c.asked('eth_requestAccounts') === 0 && c.asked('personal_sign') === 0 && c.asked('eth_accounts') >= 1, `and nothing was prompted or signed (${c.calls.join(' ')})`);
+    ok(!blocked.length && !errors.length, `no page errors or blocked requests (${[...errors, ...blocked].slice(0, 2).join(' | ')})`);
+    await page.close();
+  }
+  {
+    c.calls.length = 0;
+    const { page } = await open(c.ctx, '/#portfolio');
+    await page.waitForSelector(PAGES.front.chip);
+    ok(await showing(page, 'front', SHORT_A), `the Portfolio opened first is connected to the wallet when it wakes (${await label(page, 'front')})`);
+    const there = await until(page, () => document.documentElement.dataset.view === 'portfolio' && !document.querySelector('dialog.sheet[open]') && !!document.querySelector('#ppg-body [data-pf-open="tac"]'), null, 15000).then(() => true, () => false);
+    ok(there, 'and the page shows what the wallet holds with the Wallet sheet gone');
+    await page.close();
+  }
+  await c.ctx.close();
+
   // ── a wallet's own browser: window.ethereum and no announcement ─────────────────────────────────────────────────
   c = await newContext([BARE]);
   {
     const first = await open(c.ctx, PAGES.keeper.path);
-    await first.page.click('#wallet');
+    await first.page.click('#wallet'); if (await first.page.$('#acct-pop:not([hidden])')) await first.page.click('#acct-pop [data-acct="wallet"]');
     ok(await showing(first.page, 'keeper', SHORT_A) && (await remembered(first.page)) === 'Browser wallet', `keeper: a wallet that announces nothing is recorded as the browser's wallet (${await remembered(first.page)})`);
     await first.page.close();
     for (const k of ['front', 'hub', 'eth']) {

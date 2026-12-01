@@ -6,7 +6,8 @@
 //   - a deposit-box completion or a receive-box sweep (router DepositBoxCompleted / Received in the same tx):
 //     never the completer or sweeper. The box's
 //     funders are found from its explorer history and each is credited for the share of its funding the
-//     completion consumed (FIFO over the box's inflows and outflows). Funding that is itself a hop out of V1 or
+//     completion consumed (FIFO over the box's inflows and outflows). A funding made in a transaction to the gas
+//     relay is the order's payer's, not the settle relay's that sent it. Funding that is itself a hop out of V1 or
 //     this pool, a cross-chain system deposit, or from an excluded sender earns nothing.
 // Box completions wait in a pending table until the explorer has indexed the completion, so an explorer outage
 // holds back only those rows, never the chain's cursor or any other activity.
@@ -229,7 +230,8 @@ function rowKey(base, n) {
   return n === 0 ? base : `${base}:${n}`;
 }
 
-// ctx: { store, state, chainId, client, apiBase, startBlock, pool, router, v1Pool, v1Router, excluded (Set),
+// ctx: { store, state, chainId, client, apiBase, startBlock, pool, router, v1Pool, v1Router, excluded (Set), gasRelay (the
+//        gas relay's address on this chain, or null),
 //        confirmations, chunk, maxChunks, resolvePerCycle, capTip?(tip), explorerGet, pointsFor(amountWei, prior),
 //        evalBlock(chainId, blockNumber, blockTime), covered(evalBlock), multipliers(address, evalBlock) →
 //        { tacB, zShareB, ppB }, log }
@@ -328,6 +330,13 @@ export async function scanEvmPoolChain(ctx) {
         (ctx.log || (() => {}))(`EVM pool getLogs on chain ${chainId} is answering again; trying ${span} per call`);
       }
     }
+    // A withdrawal names who it paid. Each one is kept, once (a chunk read again adds nothing), so that an address's deposits can be
+    // counted net of what the pool paid it that day (POINTS_NET_OF_PAYOUTS).
+    for (const l of txLogs) {
+      const to = l.args.recipient;
+      if (l.args.extAmount >= 0n || !to || /^0x0*$/i.test(to)) continue;
+      ctx.store.recordPoolPayout({ txHash: l.transactionHash, logIndex: l.logIndex, chainId, recipient: to, blockTime: Number(await blockTime(l.blockNumber)), wei: -l.args.extAmount });
+    }
     const boxLogs = [...completedLogs, ...receivedLogs];
     const deposits = txLogs
       .filter((l) => l.args.extAmount > 0n)
@@ -347,6 +356,20 @@ export async function scanEvmPoolChain(ctx) {
       byTx.get(d.transactionHash).deposits.push(d);
     }
     for (const b of boxLogs) byTx.get(b.transactionHash)?.boxes.push(b);
+    // ETH the pool pays out in the same transaction takes back what a deposit put in: a flash-loaned deposit spent again before
+    // the call returns leaves nothing in the pool. The withdrawn amount comes off the transaction's deposits, earliest first,
+    // and only what stays is credited. A deposit and a withdrawal in different transactions are not touched.
+    const withdrawnIn = new Map();
+    for (const l of txLogs) if (l.args.extAmount < 0n) withdrawnIn.set(l.transactionHash, (withdrawnIn.get(l.transactionHash) ?? 0n) - l.args.extAmount);
+    const keptOf = new Map(); // deposit log -> wei that stays in the pool
+    for (const { deposits: ds } of byTx.values()) {
+      let take = withdrawnIn.get(ds[0].transactionHash) ?? 0n;
+      for (const d of ds) {
+        const cut = take < d.args.extAmount ? take : d.args.extAmount;
+        take -= cut;
+        keptOf.set(d, d.args.extAmount - cut);
+      }
+    }
     const completionOf = new Map(); // deposit log -> { box, completer, ordinal }
     for (const { deposits: ds, boxes } of byTx.values()) {
       boxes.sort((a, b) => a.logIndex - b.logIndex);
@@ -362,6 +385,8 @@ export async function scanEvmPoolChain(ctx) {
     }
 
     for (const d of deposits) {
+      const kept = keptOf.get(d);
+      if (kept === 0n) continue;   // paid out again in the same transaction
       const group = byTx.get(d.transactionHash).deposits;
       const base = group.length === 1 ? d.transactionHash : `${d.transactionHash}:${d.logIndex}`;
       const time = await blockTime(d.blockNumber);
@@ -369,7 +394,7 @@ export async function scanEvmPoolChain(ctx) {
       if (completion) {
         state.addPending({
           chainId, txHash: d.transactionHash, logIndex: d.logIndex, box: completion.box, completer: completion.completer,
-          ordinal: completion.ordinal, rowKey: base, amountWei: d.args.extAmount.toString(),
+          ordinal: completion.ordinal, rowKey: base, amountWei: kept.toString(),
           blockNumber: Number(d.blockNumber), blockTime: Number(time),
         });
         continue;
@@ -377,7 +402,7 @@ export async function scanEvmPoolChain(ctx) {
       const tx = await client.getTransaction({ hash: d.transactionHash });
       const depositor = creditFor(tx, { hops: hops.direct, excluded: ctx.excluded });
       if (!depositor) continue;
-      await credit(ctx, { key: base, blockNumber: d.blockNumber, blockTime: time, depositor, amountWei: d.args.extAmount });
+      await credit(ctx, { key: base, blockNumber: d.blockNumber, blockTime: time, depositor, amountWei: kept });
     }
 
     cursor = to;
@@ -400,6 +425,16 @@ async function bridgedSender(ctx, txHash, box, hops) {
     return ctx.excluded.has(from) || hops.funding.has(from) ? null : from;
   }
   return null;
+}
+
+// A box funded inside a transaction to the gas relay (ctx.gasRelay) was paid for by that order's payer, who signed it and sold the tokens that bought the ETH; the
+// transaction's own sender is the settle relay that submitted it. The relay's Executed(payer, submitter, nonce, feeToken, fee) names the payer (topic 1).
+const GAS_RELAY_EXECUTED = '0x533053a5fad9470861fb5df750d47e5f011faa03daba05299fe4bdc65f52d519'; // Executed(address,address,uint256,address,uint256)
+async function gasRelayPayer(ctx, tx, txHash) {
+  if (!ctx.gasRelay || lc(tx?.to) !== lc(ctx.gasRelay)) return null;
+  const r = await ctx.client.getTransactionReceipt({ hash: txHash });
+  const l = (r?.logs || []).find((x) => lc(x.address) === lc(ctx.gasRelay) && lc(x.topics?.[0]) === GAS_RELAY_EXECUTED && x.topics[1]);
+  return l ? lc('0x' + l.topics[1].slice(26)) : null;
 }
 
 // An explorer can leave a sweep's own transfer out of a box unindexed (Base's Blockscout has left whole block ranges of
@@ -468,9 +503,12 @@ export async function resolvePendingBoxes(ctx) {
         if (budget === 0n) break;
         const take = c.amount < budget ? c.amount : budget;
         budget -= take;
-        const funder = lc(c.from) === L2_STANDARD_BRIDGE
-          ? await bridgedSender(ctx, c.txHash, p.box, hops)
-          : creditFor(await getTx(c.txHash), { hops: hops.funding, excluded: ctx.excluded, immediateFrom: c.from });
+        let funder;
+        if (lc(c.from) === L2_STANDARD_BRIDGE) funder = await bridgedSender(ctx, c.txHash, p.box, hops);
+        else {
+          const tx = await getTx(c.txHash), payer = await gasRelayPayer(ctx, tx, c.txHash);
+          funder = creditFor(payer ? { ...tx, from: payer, to: null } : tx, { hops: hops.funding, excluded: ctx.excluded, immediateFrom: c.from });
+        }
         if (funder) credited.set(funder, (credited.get(funder) ?? 0n) + take);
       }
       let n = 0;

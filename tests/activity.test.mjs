@@ -61,6 +61,13 @@ assert.equal(A.listed(J.state.items).length, A.ACT_MAX, `kept to the newest ${A.
 J.state.items = J.state.items.filter((x) => x.kind !== 'tx');                       // the page may replace the list in place
 assert.equal(J.get('tx:1:0x24'), undefined, 'and the journal reads what the page left');
 assert.equal(A.ahead('settled', 'failed'), true, 'settled wins over a failure'); assert.equal(A.ahead('open', 'sending'), true); assert.equal(A.ahead('pending', 'proving'), false);
+// a proved job whose pool has moved on is a failure (its send reverts every time), and nothing else turns a proved job into one by accident
+assert.equal(A.ahead('failed', 'proven'), true, 'a proved job can be ended as failed'); assert.equal(A.ahead('proven', 'failed'), false, 'and a failed one is not proved again');
+assert.equal(A.ahead('failed', 'settled'), false, 'a settled job is never failed'); assert.equal(A.ahead('unknown', 'proven'), false, 'an unknown answer does not unprove it');
+J.put('job:dead', { kind: 'job', status: 'proven' }); J.put('job:dead', { status: 'failed', err: 'The pool moved.' });
+assert.equal(J.get('job:dead').status, 'failed', 'the journal ends a proved job on a failure'); assert.equal(J.get('job:dead').err, 'The pool moved.');
+J.put('job:dead', { status: 'proven' }); assert.equal(J.get('job:dead').status, 'failed', 'a later proved answer does not bring the offer back');
+assert.ok(A.ENDS.job.includes('failed') && A.actDone(J.get('job:dead')), 'and it is finished');
 
 // ── following ──
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -116,5 +123,50 @@ await new Promise((r) => setTimeout(r, 30));
 e9 = A.readActivity().items.find((x) => x.id === 'job:j9');
 assert.equal(e9.status, 'settled'); assert.equal(e9.hash, '0xab', 'and is followed to its end');
 globalThis.fetch = realFetch;
+
+// a fast bridge under way, done, or returned is an Activity item of its own kind, followed from the fast route's records
+{
+  const fr = { id: 'sw1', phase: 'offered', ended: false, returned: false, amount: '100000000000', receive: '99690000000', created: 1_700_000_000, at: 1, title: 'Waiting for the pool lock', detail: 'The provider is locking TAC in the pool for you.', lockTxid: 'ab'.repeat(32) };
+  const opts = { now: fr.created + 600, fmt: (v) => String(v / 100000000n), pub: 'PK' };
+  const open = A.fastItem(fr, opts);
+  assert.equal(open.id, 'fast:sw1'); assert.equal(open.patch.kind, 'fast'); assert.equal(open.patch.status, 'pending');
+  assert.equal(open.patch.label, 'Fast bridge: 1000 TAC'); assert.equal(open.patch.at, fr.created * 1000, 'it is dated when the bridge was started'); assert.equal(open.patch.fa, 1);
+  assert.equal(open.patch.lockTxid, 'ab'.repeat(32)); assert.equal(open.patch.err, undefined);
+  assert.equal(A.fastItem({ ...fr, ended: true, phase: 'done', at: 3 }, opts).patch.status, 'settled', 'one that is done is settled');
+  const back = A.fastItem({ ...fr, ended: true, returned: true, phase: 'refunded', at: 3, receive: '0' }, opts).patch;
+  assert.equal(back.status, 'failed', 'one that came back to Bitcoin is not shown as done'); assert.match(back.err, /came back/);
+  const never = A.fastItem({ ...fr, ended: true, returned: true, stopped: true, phase: 'aborted', at: 0, receive: '0' }, opts).patch;
+  assert.equal(never.status, 'failed'); assert.match(never.err, /Your TAC is still at your Bitcoin address/, 'a lock that was never sent does not say it came back');
+  assert.equal(A.fastItem({ ...fr, ended: true, phase: 'done', updated: fr.created }, { ...opts, now: fr.created + 90000 }), null, 'one that ended more than a day ago is not listed');
+  assert.equal(A.fastItem({ ...fr, ended: true, returned: true, phase: 'refunded', at: 3, updated: fr.created + 89000 }, { ...opts, now: fr.created + 90000 }).patch.status, 'failed', 'a refund comes a day after the lock: it is counted from when it ended, so the row is not left under way');
+  assert.ok(A.fastItem({ ...fr }, { ...opts, now: fr.created + 90000 }), 'one still under way is, however old');
+  assert.equal(A.fastItem(null), null);
+  put([{ id: open.id, ...open.patch, at: open.patch.at }, { id: 'fast:sw2', kind: 'fast', status: 'settled', at: 1 }]);
+  const got = A.readActivity().items;
+  assert.equal(got.length, 2, 'the journal keeps entries of the fast kind');
+  assert.equal(A.ended(got[0]), false); assert.equal(A.ended(got[1]), true, 'a pending one is under way and a settled one has ended');
+  assert.deepEqual(A.activityCount(), { total: 2, live: 1 }, 'a bridge under way counts as live');
+}
+
+// ── the words a row keeps are short: a relay's text can be megabytes ──
+{
+  mem.clear();
+  const T = A.makeJournal({ pub: () => 'PUB' });
+  const huge = 'x'.repeat(5_000_000);
+  const row = T.put('job:big', { kind: 'job', label: huge, status: 'failed', err: huge });
+  assert.equal(row.err.length, A.ACT_TEXT_MAX + 1, 'a job error of five megabytes is cut');
+  assert.equal(row.label.length, A.ACT_TEXT_MAX + 1, 'and so is a label');
+  assert.ok(String(mem.get(A.ACT_KEY)).length < 5000, `what is kept in storage is small (${String(mem.get(A.ACT_KEY)).length} bytes)`);
+  // a row that is already there takes a later error cut too, and other fields are left as they are
+  T.put('job:big', { kind: 'job', status: 'failed', err: 'y'.repeat(1_000_000), hash: '0xabc', warn: 'w'.repeat(700) });
+  const again = T.get('job:big');
+  assert.equal(again.err.length, A.ACT_TEXT_MAX + 1); assert.equal(again.warn.length, A.ACT_TEXT_MAX + 1); assert.equal(again.hash, '0xabc');
+  // what is real is untouched, and the patch the caller holds is not changed under it
+  const real = { kind: 'job', label: 'Swap 100 TAC for tETH privately', status: 'failed', err: 'relay 400: fee below the current floor, try again in a moment.' };
+  assert.equal(A.shortText(real), real, 'a short text is the same object');
+  const longPatch = { err: 'z'.repeat(2000), n: 1 };
+  assert.equal(A.shortText(longPatch).err.length, A.ACT_TEXT_MAX + 1); assert.equal(longPatch.err.length, 2000, 'the caller\'s object is not changed');
+  assert.equal(A.shortText({ err: null, label: 5 }).err, null, 'non-text values pass through');
+}
 
 console.log('activity: all checks passed');

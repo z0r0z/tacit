@@ -1,9 +1,11 @@
-import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=2846737a';
-import * as M from '/vault/math.js?cb=ac1ed53e';
-import { MULTICALL3 } from '/vault/batch.js?cb=91c83890';
+import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=d6944a3e';
+import * as M from '/vault/math.js?cb=57814eee';
+import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=4beda57b';
+import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
+import { quoteBuy, GAS_KEEP as BUY_GAS } from '/vault/close.js?cb=616e20d7';
 
 const WAD = 10n ** 18n, ZERO = '0x0000000000000000000000000000000000000000';
-const MIN_LIQUIDITY = 1000n;
+const MIN_LIQUIDITY = 1000n, EMPTY_LP = 1000000n;
 const SLACK_BPS = 50n;
 const GAS_KEEP = 2n * 10n ** 15n;
 const FOUND_MAX = 32;
@@ -13,6 +15,7 @@ const SELS = {
   poolFor: '0x83bd1387', isPool: '0x5b16ebb7', createPool: '0xb18a0dcf', createAndSeed: '0x7163352a', seed: '0xbdc5ef29', countFor: '0x20e832ec', sliceFor: '0x64d69dc9',
   reserve0: '0x443cb4bc', reserve1: '0x5a76f25e', totalSupply: '0x18160ddd', sqrtPriceCurrent: '0x2af1f249', removeLiquidity: '0xe39b0eb5', ethBalance: '0x4d2301cc',
   token0: '0x0dfe1681', token1: '0xd21220a7', sqrtPLow: '0x5c5ac485', sqrtPHigh: '0x87e43840', fee: '0xddca3f43', hook: '0x7f5a7c7b', feeRecipient: '0x46904840', creatorFeeBps: '0x17773ebb',
+  swapExactIn: '0xa6220b66',
 };
 const CONFIG_READS = ['token0', 'token1', 'sqrtPLow', 'sqrtPHigh', 'fee', 'hook', 'feeRecipient', 'creatorFeeBps'];
 const REVERTS = {
@@ -75,15 +78,29 @@ export function addPlan(m, st, side, amount) {
   const used = m.synthIs1 ? { s: u1, q: u0 } : { s: u0, q: u1 }, other = side === 's' ? 'q' : 's';
   return { lp, used, send: { [side]: amount, [other]: used[other] * (10000n + SLACK_BPS) / 10000n }, minLP: lp * 995n / 1000n };
 }
-const callSeed = (m, to, plan, first) => {
+export const callSeed = (m, to, plan, first) => {
   const a0 = m.synthIs1 ? plan.send.q : plan.send.s, a1 = m.synthIs1 ? plan.send.s : plan.send.q;
   return (first ? SELS.createAndSeed : SELS.seed) + encMarket(m.t) + word(first ? m.sOpen : 0n) + word(a0) + word(a1) + word(plan.minLP) + addrWord(to);
 };
+// The calls that carry out a reopen plan (vault/reopen.js planReopen) for the account `from`: the deposit through the factory, at the pool's own ratio and
+// for exactly the shares planned, then the swap straight into the pool, for exactly the output planned. Each says what it spends (`pay`: a token, how much,
+// and who takes it), so the approvals can go before it; ETH goes as the call's value.
+export function reopenSteps(m, pool, factory, plan, from) {
+  const [t0, t1] = [m.t.token0, m.t.token1], steps = [], payOf = (list) => list.filter(([a, , v]) => a !== ZERO && v > 0n).map(([token, spender, amount]) => ({ token, spender, amount }));
+  if (plan.deposit) {
+    const d = plan.deposit;
+    steps.push({ kind: 'deposit', to: factory, data: SELS.seed + encMarket(m.t) + word(0n) + word(d.used0) + word(d.used1) + word(d.lp) + addrWord(from),
+      value: t0 === ZERO ? d.used0 : 0n, pay: payOf([[t0, factory, d.used0], [t1, factory, d.used1]]) });
+  }
+  const sw = plan.swap, tin = sw.zeroForOne ? t0 : t1;
+  steps.push({ kind: 'swap', to: pool, data: SELS.swapExactIn + addrWord(tin) + word(sw.amountIn) + word(sw.out) + addrWord(from), value: tin === ZERO ? sw.amountIn : 0n, pay: payOf([[tin, pool, sw.amountIn]]) });
+  return steps;
+}
 
 export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthOf, symOf, connect, txLink, onChange }) {
   // `add`: whether the add-liquidity form is open, null until the holder opens or closes it (until then a market not yet open, a holder's own
   // liquidity or an amount typed opens it)
-  const P = { by: {}, busy: false, key: null, sel: {}, side: 's', text: { s: '', q: '' }, shape: '', msg: '', reading: {}, failed: false, camp: null, campAt: 0, campFor: null, add: null };
+  const P = { by: {}, busy: false, key: null, sel: {}, side: 's', text: { s: '', q: '' }, shape: '', msg: '', reading: {}, failed: false, camp: null, campAt: 0, campFor: null, add: null, rm: null };
   const recipient = cfg?.recipient || ZERO, quotes = cfg?.quotes || {};
   const keys = [...new Set((cfg?.markets || []).map((k) => k.vault))];
   const quoteByAddr = (a) => Object.entries(quotes).map(([sym, q]) => ({ sym, ...q })).find((q) => (q.addr || ZERO).toLowerCase() === a.toLowerCase()) || null;
@@ -104,7 +121,9 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   const list = (key) => V(key)?.markets || [];
   const selected = (key) => { const l = list(key), id = P.sel[key]; return l.find((x) => x.pool === id) || l[0] || null; };
   const seeded = (x) => !!x && x.exists && x.supply > 0n;
-  const inRange = (x) => !!x && x.sqrtNow != null && x.sqrtNow > x.m.t.sqrtPLow && x.sqrtNow < x.m.t.sqrtPHigh;
+  // a pool holding only its locked minimum (what a pool keeps when everyone has taken their liquidity out) has nothing to trade against
+  const drained = (x) => seeded(x) && x.supply <= EMPTY_LP;
+  const inRange = (x) => !!x && x.sqrtNow != null && x.sqrtNow >= x.m.t.sqrtPLow && x.sqrtNow <= x.m.t.sqrtPHigh;   // the pool's _priceInRange: its band ends trade
   const px = (x) => priceOf(x.m, x.sqrtNow);
   function view(key) {
     const x = selected(key), v = V(key);
@@ -113,6 +132,26 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     return { ...x, acc: v.hold?.acc || null, balS: v.hold?.balS ?? null, allowS: v.hold?.allowS ?? null, balQ: q.bal ?? null, allowQ: q.allow ?? null };
   }
   const quoteOpen = (key, qsym) => ((key === 'usd' && qsym === 'USDC') || (key === 'eth' && qsym === 'ETH') ? [1n, 1n] : null);
+  // A market whose price has left its band: the deposit and swap that bring it back to the peg (vault/reopen.js), kept for the pool as it is, with what they take
+  // of each side (`need.s` of the vault's token, `need.q` of the quote). Each is dust; the plan looks no further than one whole token of either side.
+  const outside = (x) => seeded(x) && x.sqrtNow != null && !inRange(x);
+  const RP = new Map();
+  function reopenOf(st) {
+    const m = st.m;
+    if (!outside(st) || !m.sOpen) return null;
+    const id = `${st.pool}:${st.supply}:${st.r0}:${st.r1}`;
+    if (!RP.has(id)) {
+      const one = (synth) => 10n ** BigInt(synth ? 18 : m.quote.dec), plan = planReopen(m.t, { supply: st.supply, r0: st.r0, r1: st.r1 }, m.sOpen, { cap0: one(!m.synthIs1), cap1: one(m.synthIs1) });
+      let need = null;
+      if (plan) {
+        const n = [plan.deposit?.used0 ?? 0n, plan.deposit?.used1 ?? 0n];
+        n[plan.swap.zeroForOne ? 0 : 1] += plan.swap.amountIn;
+        need = m.synthIs1 ? { s: n[1], q: n[0] } : { s: n[0], q: n[1] };
+      }
+      RP.set(id, { plan, need });
+    }
+    return RP.get(id);
+  }
 
   async function read(key, force = false) {
     const synth = key && synthOf(key);
@@ -152,7 +191,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         hold.push({ to: synth, data: SEL.balanceOf + acct }, { to: synth, data: SEL.allowance + acct + addrWord(cfg.factory) });
         for (const s of qsyms) { const q = quotes[s]; hold.push(...(q.addr ? [{ to: q.addr, data: SEL.balanceOf + acct }, { to: q.addr, data: SEL.allowance + acct + addrWord(cfg.factory) }] : [{ to: MULTICALL3, data: SELS.ethBalance + acct }])); }
       }
-      const r = await batch([...calls, ...hold]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
+      const palw = acc ? markets.flatMap((x) => (x.m.quote.addr ? [{ to: x.m.quote.addr, data: SEL.allowance + acct + addrWord(x.pool) }] : [])) : [];   // what the account has let each pool take of its token quote (a purchase from the pool, vault/close.js)
+      const r = await batch([...calls, ...hold, ...palw]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
       markets = markets.map((x, i) => {
         const b = i * per;
         return { ...x, exists: w(b) === 1n, r0: w(b + 1) ?? 0n, r1: w(b + 2) ?? 0n, supply: w(b + 3) ?? 0n, sqrtNow: w(b + 4), mine: acc ? w(b + 5) ?? 0n : 0n };
@@ -162,6 +202,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         let j = markets.length * per;
         held.acc = acc; held.balS = w(j++) ?? 0n; held.allowS = w(j++) ?? 0n; held.quote = {};
         for (const s of qsyms) { const bal = w(j++) ?? 0n; held.quote[s] = { bal, allow: quotes[s].addr ? w(j++) ?? 0n : 2n ** 256n - 1n }; }
+        markets = markets.map((x) => (x.m.quote.addr ? { ...x, allowP: w(j++) ?? 0n } : { ...x, allowP: null }));
       }
       P.by[key] = { markets, hold: held, discAt, at: Date.now() };
       if (key === P.key) P.failed = false;
@@ -236,7 +277,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     if (!v || !st) { shapeSet(P.failed ? 'failed' : 'loading', `${head}<p class="empty">${P.failed ? 'Could not read the markets. Try again in a moment.' : 'Reading the markets…'}</p>${statusBox()}`); return; }
     const m = st.m, qs = m.quote.sym, open = seeded(st), l = list(key);
     const pick = l.length > 1 ? `<div class="seg pick2" id="pl-pick" role="group" aria-label="Which market">${l.map((x) => `<button type="button" data-m="${x.pool}" aria-pressed="${x.pool === st.pool}"${P.busy ? ' disabled' : ''}>${pair(key, x.m.quote.sym)}<span class="mk"><b>${esc(symOf(key))} / ${esc(x.m.quote.sym)}</b><small>${esc(`${tierText(x.m)}${tierText(x.m) ? ' · ' : ''}${feeText(x.m)}`)}</small></span></button>`).join('')}</div>` : '';
-    const showAdd = P.add ?? (!open || st.mine > 0n || !!(P.text.s || P.text.q));
+    const showAdd = P.add ?? (!open || drained(st) || st.mine > 0n || !!(P.text.s || P.text.q) || outside(st));
     const shape = [key, st.pool, open, st.exists, !!st.acc, !!m.quote.addr, st.mine > 0n, l.map((x) => x.pool).join(), showAdd].join();
     if (P.shape !== shape) {
       shapeSet(shape, `${head}${pick}
@@ -246,22 +287,25 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
           </div>
         <div class="reward" id="pl-reward" hidden><p class="rwd-h">Earn TAC here</p><div class="kv" id="pl-kb" hidden><span>Opening bonus</span><b id="pl-bonus"></b></div><div class="kv" id="pl-ke" hidden><span>Daily rewards</span><b id="pl-earn"></b></div><div class="kv" id="pl-km" hidden><span>Earned so far</span><b class="num" id="pl-got"></b></div></div>
         <details class="pl-add" id="pl-add"${showAdd ? ' open' : ''}><summary>Add liquidity</summary>
+        <div id="pl-in">
         <div class="lbl"><span>${esc(sym)}</span><button class="linkbtn" id="pl-bs" type="button"></button></div>
-        <div class="amt"><input id="pl-s" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${esc(sym)} to add"><span class="u">${ico(sym.toLowerCase())}${esc(sym)}</span></div>
+        <div class="amt"><input id="pl-s" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(sym)} to add"><span class="u">${ico(sym.toLowerCase())}${esc(sym)}</span></div>
         <div class="lbl"><span>${esc(qs)}</span><button class="linkbtn" id="pl-bq" type="button"></button></div>
-        <div class="amt"><input id="pl-q" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="${esc(qs)} to add"><span class="u">${ico(qs.toLowerCase())}${esc(qs)}</span></div>
+        <div class="amt"><input id="pl-q" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${esc(qs)} to add"><span class="u">${ico(qs.toLowerCase())}${esc(qs)}</span></div>
+        </div>
         <p class="hint" id="pl-hint"></p>
         <button class="btn" id="pl-go" type="button"></button>
         </details>
-        ${st.mine > 0n ? '<div class="chips" id="pl-rm" role="group" aria-label="Take liquidity out"><button type="button" data-rm="25">Take 25%</button><button type="button" data-rm="50">50%</button><button type="button" data-rm="100">All</button></div>' : ''}
+        ${st.mine > 0n ? '<div class="rmbox" id="pl-rmbox"><p class="rwd-h">Withdraw your liquidity</p><div class="chips" id="pl-rm" role="group" aria-label="How much liquidity to withdraw"><button type="button" data-rm="25" aria-pressed="false">25%</button><button type="button" data-rm="50" aria-pressed="false">50%</button><button type="button" data-rm="75" aria-pressed="false">75%</button><button type="button" data-rm="100" aria-pressed="false">All</button></div><p class="hint" id="pl-rm-hint"></p><button class="btn ghost" id="pl-rm-go" type="button" disabled></button></div>' : ''}
         ${statusBox()}`);
       bit('#pl-s').value = P.text.s; bit('#pl-q').value = P.text.q;
     }
     setText('#pl-fee', `${esc(tierText(m))}${tierText(m) ? ' · ' : ''}${esc(feeText(m))} fee`);
     const r = m.synthIs1 ? { s: st.r1, q: st.r0 } : { s: st.r0, q: st.r1 }, now = px(st);
     if (open) {
-      setText('#pl-px', now ? `${esc(pxText(m, sym, now))}${inRange(st) ? '' : ' · out of range'}` : '—');
-      setText('#pl-depth', `${esc(qFmt(m, r.q, 2))} ${esc(qs)} · ${esc(sFmt(r.s, 2))} ${esc(sym)}`);
+      const dry = drained(st);
+      setText('#pl-px', dry ? 'No liquidity yet' : now ? `${esc(pxText(m, sym, now))}${inRange(st) ? '' : ' · out of range'}` : '—');
+      setText('#pl-depth', dry ? 'None' : `${esc(qFmt(m, r.q, 2))} ${esc(qs)} · ${esc(sFmt(r.s, 2))} ${esc(sym)}`);
       if (st.mine > 0n) setText('#pl-mine', `${esc((Number((st.mine * 10000n + st.supply / 2n) / st.supply) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }))}% · ${esc(qFmt(m, st.mine * r.q / st.supply, 4))} ${esc(qs)} + ${esc(sFmt(st.mine * r.s / st.supply, 4))} ${esc(sym)}`);
     } else setText('#pl-px', m.open ? esc(pxText(m, sym, m.refQps)) : '—');
     setText('#pl-range', esc(rangeText(m, sym)));
@@ -271,9 +315,21 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       r.hidden = html == null; if (html != null) setText(cell, html);
     }
     const block = bit('#pl-reward'); if (block) block.hidden = camp.bonus == null && camp.earn == null;
+    drawRm(st);
     setText('#pl-bs', st.balS == null ? '' : `Balance ${esc(sFmt(st.balS, 4))} · Max`);
     setText('#pl-bq', st.balQ == null ? '' : `Balance ${esc(qFmt(m, st.balQ, 4))} · Max`);
     drawButton(st);
+  }
+  // Withdrawing is two steps: pick how much (the chips only select), read what comes back, then confirm.
+  function drawRm(st) {
+    const go = bit('#pl-rm-go'); if (!go) return;
+    const m = st.m, sym = symOf(P.key), qs = m.quote.sym, pct = P.rm;
+    for (const b of el.querySelectorAll('#pl-rm button')) b.setAttribute('aria-pressed', String(Number(b.dataset.rm) === pct));
+    if (!pct || !(st.mine > 0n) || !(st.supply > 0n)) { setText('#pl-rm-go', 'Choose how much'); go.disabled = true; const h = bit('#pl-rm-hint'); if (h && h.__h !== 'pick') { h.__h = 'pick'; h.textContent = 'Pick a share of your liquidity. You get both tokens back, in the pool’s current proportion.'; } return; }
+    const lp = st.mine * BigInt(pct) / 100n, r = m.synthIs1 ? { s: st.r1, q: st.r0 } : { s: st.r0, q: st.r1 };
+    const hint = `You get about ${qFmt(m, lp * r.q / st.supply, 4)} ${qs} + ${sFmt(lp * r.s / st.supply, 4)} ${sym}, sent to your wallet. You can withdraw the rest later.`;
+    const h = bit('#pl-rm-hint'); if (h && h.__h !== hint) { h.__h = hint; h.textContent = hint; }
+    setText('#pl-rm-go', pct === 100 ? 'Withdraw all' : `Withdraw ${pct}%`); go.disabled = P.busy;
   }
   function drawButton(st) {
     const go = bit('#pl-go'), hint = bit('#pl-hint');
@@ -283,20 +339,27 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     if (!st.acc) label = 'Connect wallet';
     else if (!open && !typedAny) {
       if (st.exists) { dis = true; why = 'Created. Add liquidity to open it for trading.'; }
+    } else if (outside(st)) {
+      // a deposit goes in at the pool's own price, and this one sits outside the band the market trades in: what it takes first is a reopen
+      const ro = reopenOf(st), keep = m.quote.addr ? 0n : GAS_KEEP;
+      if (!ro?.plan) { label = 'Not trading'; dis = true; why = 'The price is outside this market’s range, and it cannot be reopened from here.'; }
+      else if (ro.need.s > (st.balS ?? 0n)) { label = `Not enough ${sym}`; dis = true; why = `Reopening takes ${sFmt(ro.need.s, 8)} ${sym}. Borrow ${sym} above, then reopen it here.`; }
+      else if (ro.need.q + keep > (st.balQ ?? 0n)) { label = `Not enough ${qs}`; dis = true; why = `Reopening takes ${qFmt(m, ro.need.q, 6)} ${qs}.`; }
+      else { label = 'Reopen at the peg'; note = `Its price is outside its range. A deposit and a swap of ${qFmt(m, ro.need.q, 6)} ${qs} and ${sFmt(ro.need.s, 8)} ${sym} set it back to ${pxText(m, sym, m.refQps)}, then it takes liquidity as usual.`; }
     } else {
       const pl = planNow(st);
       if (!pl.ok) { dis = true; if (open && pl.why === 'Enter an amount') label = 'Enter an amount'; else if (pl.why !== 'Enter an amount') why = pl.why; }
       else if (pl.plan.send.s > st.balS) { label = `Not enough ${sym}`; dis = true; why = `Borrow ${sym} above, then add it here.`; }
-      else if (pl.plan.send.q > st.balQ) { label = `Not enough ${qs}`; dis = true; }
+      else if (pl.plan.send.q + (m.quote.addr ? 0n : GAS_KEEP) > st.balQ) { label = `Not enough ${qs}`; dis = true; if (!m.quote.addr && pl.plan.send.q <= st.balQ) why = 'Keep a little ETH for the fee.'; }
       else {
         const steps = (st.allowS < pl.plan.send.s ? 1 : 0) + (m.quote.addr && st.allowQ < pl.plan.send.q ? 1 : 0);
         if (steps) note = `${steps} approval${steps > 1 ? 's' : ''} first, then ${st.exists ? 'the deposit' : 'the pool and the deposit'}. Each is a confirmation.`;
       }
     }
-    if (open && st.acc && !dis) {
+    const inp = bit('#pl-in'); if (inp) inp.hidden = outside(st);
+    if (open && st.acc && !dis && !outside(st)) {
       const now = px(st);
-      if (!inRange(st)) note = 'The price is outside this market’s range, so it is not trading now.';
-      else if (now && m.refQps) {
+      if (now && m.refQps) {
         const dev = now > m.refQps ? (now - m.refQps) * 100n / m.refQps : (m.refQps - now) * 100n / m.refQps;
         if (dev >= OFF_PEG) note = `The pool trades ${dev}% away from ${pxText(m, sym, m.refQps)}. A deposit takes the pool as it stands.`;
       }
@@ -305,6 +368,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     setText('#pl-go', esc(label)); go.disabled = dis;
     if (hint) { const h = esc(why || note); if (hint.__h !== h) { hint.__h = h; hint.textContent = why || note; } }
     for (const b of el.querySelectorAll('#pl-rm button, #pl-pick button')) b.disabled = P.busy;
+    if (bit('#pl-rm-go')) drawRm(st);
   }
   function mirror(st) {
     const m = st.m, other = P.side === 's' ? 'q' : 's', pl = planNow(st), box = bit(`#pl-${other}`);
@@ -318,9 +382,9 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   const stopped = (e) => e?.code === 4001 || /user (rejected|denied)|rejected the request|request rejected|denied (transaction|message)/i.test(e?.message || '');
   const why = (e) => REVERTS[String(e?.data || '').slice(0, 10).toLowerCase()] || null;
   const call = (from, to, data, value = 0n) => rpc('eth_call', [{ from, to, data, ...(value ? { value: '0x' + value.toString(16) } : {}) }, 'latest']);
-  async function approve(from, token, amount) {
+  async function approve(from, token, amount, spender = cfg.factory) {
     say('Approve in your wallet. It lets the market take exactly this amount.');
-    const h = await wallet.sendTx({ to: token, data: encApprove(cfg.factory, amount), from });
+    const h = await wallet.sendTx({ to: token, data: encApprove(spender, amount), from });
     say(`Waiting for the approval ${txLink(h)}`);
     if ((await wallet.receipt(h)).status !== '0x1') throw new Error('The approval did not go through.');
   }
@@ -335,6 +399,38 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     say(`Sent ${txLink(h)}. Waiting for it to land…`);
     if ((await wallet.receipt(h)).status !== '0x1') throw new Error(`The transaction failed (${h.slice(0, 10)}…).`);
     say(`${done} ${txLink(h)}`);
+  }
+  const allowanceOf = async (token, owner, spender) => wordAt(await ethCall(token, SEL.allowance + addrWord(owner) + addrWord(spender)), 0);
+  async function runStep(from, x, done) {
+    for (const p of x.pay) if ((await allowanceOf(p.token, from, p.spender)) < p.amount) await approve(from, p.token, p.amount, p.spender);
+    await send(from, x.to, x.data, x.value, done, x.pay.length ? 3 : 0);
+  }
+  // The reopen's calls: one confirmation where the wallet can send several calls as one transaction (and none of them carries ETH), else one at a time, each
+  // tested first, with the swap planned again from the pool as the deposit left it.
+  async function reopen(from, key, st) {
+    const ro = reopenOf(st), sym = symOf(key);
+    if (!ro?.plan) throw new Error('This market cannot be reopened from here.');
+    const steps = reopenSteps(st.m, st.pool, cfg.factory, ro.plan, from), done = `The ${sym} / ${st.m.quote.sym} market is back at ${pxText(st.m, sym, st.m.refQps)}. Add liquidity to it as usual.`;
+    if (!steps.some((x) => x.value > 0n) && await batchSupport(W.prov, from).catch(() => false)) {
+      const calls = steps.flatMap((x) => [...x.pay.map((p) => ({ to: p.token, data: encApprove(p.spender, p.amount) })), { to: x.to, data: x.data }]);
+      const sim = await simulateBundle(rpc, from, calls);
+      if (sim.ok === false) throw new Error(why(sim.e) || 'This would fail. Nothing was sent; the figures above are current.');
+      say('Confirm in your wallet: the approvals, the deposit and the swap go as one transaction.');
+      const h = await sendBundle(W.prov, from, calls);
+      say(`${done} ${txLink(h)}`);
+      return;
+    }
+    for (const x of steps) {
+      if (x.kind === 'swap' && steps.length > 1) {
+        await read(key, true);
+        const now = view(key), again = now && outside(now) ? reopenOf(now) : null;
+        if (!now || !outside(now)) { say(done); return; }                       // someone else finished it meanwhile
+        if (!again?.plan || again.plan.deposit) throw new Error('The market moved. Try again.');
+        await runStep(from, reopenSteps(now.m, now.pool, cfg.factory, again.plan, from)[0], done);
+        return;
+      }
+      await runStep(from, x, x.kind === 'deposit' ? 'Deposited. Now the swap…' : done);
+    }
   }
   const guard = async (fn) => {
     if (P.busy) return;
@@ -356,6 +452,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         await send(from, cfg.factory, SELS.createPool + encMarket(mm.t), 0n, `The ${sym} / ${mm.quote.sym} pool is created. Add liquidity to open it for trading.`);
         return;
       }
+      if (outside(st)) { await reopen(from, key, st); P.add = true; return; }
       const pl = planNow(st);
       if (!pl.ok) throw new Error(pl.why);
       if (pl.plan.send.s > st.balS || pl.plan.send.q > st.balQ) throw new Error('The balance is not enough.');
@@ -378,7 +475,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       if (!st || !(st.mine > 0n)) throw new Error('There is nothing to take out.');
       const lp = st.mine * BigInt(pct) / 100n, o0 = lp * st.r0 / st.supply, o1 = lp * st.r1 / st.supply;
       if (!(lp > 0n)) throw new Error('That is too small.');
-      await send(from, st.pool, SELS.removeLiquidity + word(lp) + word(o0 * 99n / 100n) + word(o1 * 99n / 100n) + addrWord(from), 0n, 'Taken out.');
+      await send(from, st.pool, SELS.removeLiquidity + word(lp) + word(o0 * 99n / 100n) + word(o1 * 99n / 100n) + addrWord(from), 0n, 'Withdrawn. Both tokens are back in your wallet.');
+      P.rm = null;
     });
   }
 
@@ -397,17 +495,18 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const st = view(P.key);
     if (!st) return;
     const b = e.target.closest('#pl-bs, #pl-bq'), rm = e.target.closest('[data-rm]'), mk = e.target.closest('[data-m]');
-    if (mk && !P.busy) { P.sel[P.key] = mk.dataset.m; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; draw(); return; }
+    if (mk && !P.busy) { P.sel[P.key] = mk.dataset.m; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; P.rm = null; draw(); return; }
     if (b && !P.busy) {
       const side = b.id === 'pl-bs' ? 's' : 'q', a = maxOf(st, side), dec = side === 's' ? 18 : st.m.quote.dec;
       P.side = side; P.text[side] = a > 0n ? M.plain(a, dec) : ''; bit(`#pl-${side}`).value = P.text[side];
       mirror(st); drawButton(st); return;
     }
-    if (rm && !P.busy) { take(Number(rm.dataset.rm)); return; }
+    if (rm && !P.busy) { P.rm = Number(rm.dataset.rm); drawRm(st); return; }
+    if (e.target.closest('#pl-rm-go') && !P.busy) { if (P.rm) take(P.rm); return; }
     if (e.target.closest('#pl-go') && !P.busy) act();
   });
   function show(key) {
-    if (key !== P.key) { P.key = key; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; }
+    if (key !== P.key) { P.key = key; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; P.rm = null; }
     draw();
     for (const k of keys) if (!V(k) && synthOf(k)) read(k);
     readCampaign();
@@ -415,14 +514,35 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   function cell(key) {
     if (!keys.includes(key) || !synthOf(key)) return null;
     if (!V(key)) return '<span class="mute">…</span>';
-    const x = list(key).find(seeded);
+    const l = list(key), x = l.find((m) => seeded(m) && !drained(m) && inRange(m)) || l.find((m) => seeded(m) && !drained(m)) || l.find(seeded);   // the market that trades and holds liquidity, before one whose price has left its band, before an empty one
     if (!x) {
       const n = termsNow(), unopened = n && n.create > 0n && list(key).some((m) => P.camp?.pools?.some((p) => p.pool === m.pool.toLowerCase() && !p.openPaid));
       return unopened ? `Not open yet<small>opening earns ${esc(tacText(n.create))} TAC</small>` : 'Not open yet';
     }
+    if (drained(x)) return 'No liquidity yet';
     const q = x.m.synthIs1 ? x.r0 : x.r1, now = px(x), depth = `${esc(qFmt(x.m, q, 2))} ${esc(x.m.quote.sym)} in the pool`;
+    if (x.sqrtNow == null) return `<b>—</b><small>the price could not be read · ${depth}</small>`;
     if (!inRange(x)) return `<b>Not trading</b><small>price outside the market’s range · ${depth}</small>`;   // a price outside the range is not one anything trades at
     return now && !small(now) ? `<b>${esc(near(now, 18, 4))}</b> ${esc(x.m.quote.sym)}<small>${depth}</small>` : now ? `<b>${esc(pxText(x.m, symOf(key), now))}</b><small>${depth}</small>` : `<b>${esc(qFmt(x.m, q, 2))}</b> ${esc(x.m.quote.sym)}<small>in the pool</small>`;
   }
-  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo };
+  // whether some market of `key` holds liquidity at a price it trades at
+  // (null until the markets of `key` have been read)
+  const live = (key) => (!keys.includes(key) || !V(key) ? null : list(key).some((m) => seeded(m) && !drained(m) && inRange(m)));
+  // The cheapest way to buy `want` of the vault's token now, from the pools as last read (vault/close.js quoteBuy), with what the account holds of the quote and has let the pool take:
+  // { ok: true, pool, tokenIn, amountIn, maxIn, out, minOut, qsym, qdec, bal, allow, tier, fee } or { ok: false, why: 'reading' | 'none' (no market trades) | 'thin' (none can sell that much) }.
+  // A market the account cannot pay for comes last; among those of one quote the one that takes the least wins.
+  function buyPlan(key, want) {
+    const v = V(key);
+    if (!v) return { ok: false, why: 'reading' };
+    const trading = list(key).filter((x) => seeded(x) && !drained(x) && inRange(x));
+    if (!trading.length) return { ok: false, why: 'none' };
+    const mine = v.hold?.acc && W.account && v.hold.acc.toLowerCase() === W.account.toLowerCase() ? v.hold : null;
+    const found = trading.map((x) => ({ x, q: quoteBuy(x.m, { supply: x.supply, r0: x.r0, r1: x.r1 }, want) })).filter((c) => c.q).map((c) => ({ ...c, bal: mine?.quote?.[c.x.m.quote.sym]?.bal ?? null }));
+    if (!found.length) return { ok: false, why: 'thin' };
+    const poor = (c) => (c.bal != null && c.bal < (c.q.tokenIn === ZERO ? c.q.maxIn + BUY_GAS : c.q.maxIn) ? 1 : 0);
+    found.sort((a, b) => poor(a) - poor(b) || (a.x.m.quote.sym === b.x.m.quote.sym ? (a.q.maxIn < b.q.maxIn ? -1 : a.q.maxIn > b.q.maxIn ? 1 : 0) : 0));
+    const { x, q, bal } = found[0];
+    return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
+  }
+  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }

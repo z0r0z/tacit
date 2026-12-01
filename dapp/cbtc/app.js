@@ -4,20 +4,23 @@
 // API with no wallet and holds no key it was not given. Making cBTC (lock, bond, mint, borrow) is a flow of several steps with Bitcoin and Ethereum
 // transactions, and it is done on tacit.finance's Borrow sheet, which each button here opens; this page sizes the bond for an amount before it does.
 import { sha256 } from '/vendor/tacit-deps.min.js';
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=13ad4a30';
-import { makeConnect } from '/trade/connect.js?cb=de979716';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=88028d84';
-import { getUx, forgetUx } from '/trade/poolux.js?cb=ac4a1175';
-import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=f00ab10f';
-import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=2974f9cc';
-import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=dcf3a4f2';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
+import { makeConnect } from '/trade/connect.js?cb=7c560a8f';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
+import { makeKeySession, signInSheet, pickWalletSheet } from '/trade/key.js?cb=62e53b1d';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=4904d96f';
+import { getUx, forgetUx } from '/trade/poolux.js?cb=59d125e5';
+import { readRates, readProgram, heldBars, rangesFor, barSize } from '/teth/read.js?cb=3784b81d';
+import { totalsOf, readEngine, sizeBond, coverage, readPools, poolRows, farmApr, readLocks, readLoans, readHeld, readHistory, positionsIn, lockStep, CBTC_ID, ENGINE, WSTETH } from '/cbtc/read.js?cb=d08d9f88';
+import { $, esc, api, now, fmtUnits, parseUnits, grp, usd, short, sig } from '/trade/util.js?cb=9c8b4133';
 
 const SCAN = 'https://etherscan.io/', MEMPOOL = 'https://mempool.space/';
 const PRESETS = [['0.001 BTC', '0.001'], ['0.01 BTC', '0.01'], ['0.1 BTC', '0.1']];
 const D = { totals: null, engine: null, rates: {}, program: null, pools: null, rows: [], size: null, mine: null, hist: null, live: null, histFailed: false };
 // The totals as the page shows them: the stats' reading, with what the per-lock reads say of the live locks (minted sats, bonds) once those are in: the stats
-// count a spent lock's mint and bond too, until its bond is slashed or taken back.
-const tot = () => (D.totals ? { ...D.totals, ...(D.live || {}) } : null);
+// count a spent lock's mint and bond too, until its bond is slashed or taken back. Their lock count is of live locks only, so their mints are not set against it:
+// the minted figures wait for the per-lock reads (null until then), and only if those cannot be read are the stats' shown, as all time (`allTime`).
+const tot = () => (!D.totals ? null : D.live ? { ...D.totals, ...D.live } : D.histFailed ? { ...D.totals, allTime: true } : { ...D.totals, minted: null, mints: null });
 const S = { mode: 'get', amt: '', seq: 0, chart: 'locked', range: null, unit: 'btc' };
 
 const tn = (s) => esc(s).replace(/\b(tETH|cBTC|cUSD)\b/g, '<span class="tn">$1</span>');   // a token's own spelling inside an uppercase label
@@ -37,9 +40,9 @@ function renderHead() {
   const px = usdBtc(), T = tot();
   $('#px-usd').textContent = px != null ? usd(px) : 'cBTC';
   document.title = px != null ? `cBTC ${usd(px)} · tacit` : 'tacit cBTC';
-  const bits = ['<span title="Lock bitcoin and the same amount is minted as cBTC"><b class="num">1 cBTC</b> = 1 BTC, locked</span>'];
+  const bits = ['<span title="Lock bitcoin and the same amount is minted as cBTC"><b class="num">1 cBTC</b> = 1 BTC</span>'];
   if (T) {
-    bits.push(`<span><b class="num">${esc(btcTxt(T.minted))} cBTC</b>${px != null ? ` (${compact(Number(T.minted) / 1e8 * px)})` : ''} minted</span>`);
+    bits.push(`<span><b class="num">${esc(btcTxt(T.locked))} BTC</b>${px != null ? ` (${compact(Number(T.locked) / 1e8 * px)})` : ''} locked</span>`);
     bits.push(`<span>${grp(T.locks, 0)} lock${T.locks === 1 ? '' : 's'} · ${grp(T.open, 0)} loan${T.open === 1 ? '' : 's'} open</span>`);
   }
   $('#px-sub').innerHTML = T || px != null ? bits.join('') : '<span class="mute">Reading the locks…</span>';
@@ -70,8 +73,12 @@ function renderBacking() {
     rows.push(row('eth', 'ETH bond', `${Math.round(cov.ratio * 100)}% of locked BTC`, `<div class="cov-bar"><i class="eth" style="width:${w.toFixed(1)}%"></i><u style="left:${tick.toFixed(1)}%" title="1.5×"></u></div>`,
       `<b>${wstTxt} wstETH</b> (${compact(cov.bondUsd)}) in ${grp(T.bonds, 0)} bond${T.bonds === 1 ? '' : 's'} · at least 1.5× each (dashed line) · lost if its BTC is spent`));
   } else rows.push(row('eth', 'ETH bond', `${grp(Number(T.bond) / 1e18, 2)} wstETH`, '', 'Held by the collateral engine.'));
-  const mintedPct = T.locked > 0n ? Number(T.minted * 1000n / T.locked) / 10 : null;
-  rows.push(row('cbtc', 'cBTC minted',`${esc(btcTxt(T.minted))} of ${esc(btcTxt(T.locked))}`, mintedPct != null ? `<div class="cov-bar"><i style="width:${Math.min(100, mintedPct)}%"></i></div>` : '', `${grp(T.mints, 0)} of ${grp(T.locks, 0)} live lock${T.locks === 1 ? '' : 's'} minted, 1:1${T.tacbtc > 0n ? ` · ${esc(grp(Number(T.tacbtc) / 1e18, 5))} BTC withdrawn as public tacBTC` : ''}`));
+  // minted, of the live locks: the bar is held empty while their reads are under way, and the stats' all-time figure stands in only if they fail
+  const wait = T.minted == null, mintedPct = !wait && !T.allTime && T.locked > 0n ? Number(T.minted * 1000n / T.locked) / 10 : null;
+  const tb = T.tacbtc > 0n ? ` · ${esc(grp(Number(T.tacbtc) / 1e18, 5))} BTC withdrawn as public tacBTC` : '';
+  rows.push(row('cbtc', 'cBTC minted', wait ? '<i class="sk"></i>' : T.allTime ? `${esc(btcTxt(T.minted))} all time` : `${esc(btcTxt(T.minted))} of ${esc(btcTxt(T.locked))}`,
+    `<div class="cov-bar"><i style="width:${mintedPct != null ? Math.min(100, mintedPct) : 0}%"></i></div>`,
+    wait ? 'Reading the locks…' : T.allTime ? `${grp(T.mints, 0)} minted all time, 1:1, spent and redeemed locks included${tb}` : `${grp(T.mints, 0)} of ${grp(T.locks, 0)} live lock${T.locks === 1 ? '' : 's'} minted, 1:1${tb}`));
   rows.push(row('cusd', 'cUSD lent',`${cusdTxt(T.out)} out`, '', `<b>${grp(T.open, 0)} open loan${T.open === 1 ? '' : 's'}</b> · ${cusdTxt(T.borrowed)} borrowed · ${cusdTxt(T.repaid)} repaid · ${cusdTxt(T.liquidated)} liquidated · ${D.engine?.ratio ?? 150}% to borrow, liquidated under ${D.engine?.liq ?? 130}%`));
   const html = rows.join('');
   if ($('#cov').__h !== html) { $('#cov').__h = html; $('#cov').innerHTML = html; }
@@ -152,13 +159,13 @@ function renderRoute() {
 }
 
 // ── the key: sign in for the locks, the cBTC, the loans and the farm positions it holds ──
-const key = makeKeySession({ moved: () => lockKey() });
+const key = makeKeySession({ moved: () => lockKey(), ways: { btc: btcWay(), btcSeen } });
 const connect = makeConnect({ describe: 'Track cBTC', rows: () => (key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${esc(key.key.address ? short(key.key.address, 6) : key.key.label || short(key.key.pubHex, 6))} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''), onChange: () => {} });
 const { wallet, W } = connect;
-function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; }
-const signIn = () => signInSheet(key, { pick: pickProvider, why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
+function pickProvider(list) { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list); }
+const signIn = () => signInSheet(key, { pick: pickProvider, first: btcSeen() ? 'btc' : 'eth', why: 'Sign in to see your locks, cBTC and loans. Nothing is stored or sent.' });
 let mineSeq = 0, histP = null, mineP = null, mineFor = null;
-const history = () => (histP ||= import('/confidential-recovery-btc.js').then(({ makeBtcHistoryProvider }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o) })));
+const btcHistory = () => (histP ||= import('/confidential-recovery-btc.js').then(({ makeBtcHistoryProvider }) => makeBtcHistoryProvider({ sha256, hrp: 'bc', fetchImpl: (u, o) => fetch(u, o) })).catch((e) => { histP = null; throw e; }));
 function loadMine(force = false) {
   if (!key.unlocked) return Promise.resolve();
   if (!force && mineP && mineFor === key.key.pubHex) return mineP;                                   // a read for this key is under way: ask once, not twice
@@ -169,7 +176,7 @@ async function readMine() {
   const pub = key.key.pubHex, my = ++mineSeq, priv = () => key.priv();
   D.mine = { pub, loading: true }; renderMine();
   try {
-    const ux = await getUx(), hist = await history();
+    const ux = await getUx(), hist = await btcHistory();
     // Each read stands on its own: a failed one is said, the others still show.
     const [held, locks, loans] = await Promise.allSettled([readHeld({ ux, priv: priv() }), readLocks({ ux, priv: priv(), hist }), readLoans({ ux, priv: priv() })]);
     if (my !== mineSeq || key.key?.pubHex !== pub) return;
@@ -215,9 +222,10 @@ function renderUse() {
   const rows = [['/vault/#btc', 'Borrow cUSD', 'Borrow dollars against your cBTC. Repay to unlock it.', '', 'cusd'],
     ['/#private/swap', 'Swap privately', (() => { const r = D.rows.find((x) => (x.depthUsd ?? 0) >= DUST_USD); return r?.per ? `${r.other} pool: 1 cBTC = ${sig(r.per, 4)} ${r.other}, ${compact(r.depthUsd)} deep.` : 'In the private pools.'; })(), '', 'cbtc'],
     ['#farm', 'Earn TAC', 'Join a farm with cBTC alone.', 'scroll', 'tac'],
+    ['/#borrow', 'Redeem a lock', 'Burn its cBTC on Bitcoin and the BTC unlocks.', '', 'btc'],
     ['/#lock', 'Take a bond back', 'Before minting, or after you redeem. Spending the BTC any other way forfeits it.', '', 'eth']];
   $('#uses').innerHTML = rows.map(([href, t, sub, k, ico]) => `<a class="use" href="${esc(href)}"${k === 'scroll' ? ' data-scroll' : ''}>${mark(ico, 'tk sm')}<b>${esc(t)}</b><span>${esc(sub)}</span><i aria-hidden="true">→</i></a>`).join('');
-  $('#use-note').textContent = 'These open tacit.finance. Use the same wallet or passkey.';
+  $('#use-note').textContent = 'These open on the front page. Use the same wallet or passkey there.';
 }
 
 // ── the farms that pay for the pools that hold cBTC (each pool's price is in the head's dropdown) ──
@@ -236,14 +244,14 @@ function renderFarm() {
   const mine = mineOk() ? positionsIn(D.rows, D.mine.held?.positions) : new Map(), amt = (x, d) => (x < 0.00001 && x > 0 ? 'under 0.00001' : grp(x, d));
   $('#pools').innerHTML = rows.map((r) => {
     const apr = farmApr(r, p, { usdBtc: px, ethUsd: ethUsd(), tacEth: D.rates.tacEth }), dust = (r.depthUsd ?? 0) < DUST_USD, m = mine.get(r.farm.pid);
-    return `<a class="pf" href="/#farm/private-${r.farm.pid}"><span class="nm"><span class="pairtk">${icon('cbtc')}${icon(ico[r.other])}</span>${esc(r.name)}${m ? '<span class="tag">yours</span>' : ''}</span><span class="rt num">${esc(aprTxt(apr))}<small>${esc(Math.round(r.farm.perDay).toLocaleString('en-US'))} TAC a day</small></span><i aria-hidden="true">→</i><span class="sb">${r.depthUsd == null ? '' : `${dust ? 'under $25' : compact(r.depthUsd)} deep · `}${esc(grp(r.cbtc, r.cbtc < 1 ? 5 : 2))} cBTC + ${esc(grp(r.side, r.side < 1 ? 4 : 2))} ${esc(r.other)}</span>${m ? `<span class="sb mine">Yours: ${esc(amt(m.cbtc, 6))} cBTC + ${esc(amt(m.side, 4))} ${esc(r.other)} · ${esc(grp(m.earned, 2))} TAC earned${m.perDay > 0 ? ` · about ${esc(m.perDay >= 10 ? grp(m.perDay, 0) : m.perDay.toFixed(2))} TAC a day` : ''}</span>` : ''}</a>`;
+    return `<a class="pf" href="/#farm/private-${r.farm.pid}"><span class="nm"><span class="pairtk">${icon('cbtc')}${icon(ico[r.other])}</span>${esc(r.name)}${m ? '<span class="tag">yours</span>' : ''}</span><span class="rt num">${esc(aprTxt(apr))}<small>APR</small></span><i aria-hidden="true">→</i><span class="sb">${r.depthUsd == null ? '' : `${dust ? 'under $25' : compact(r.depthUsd)} deep · `}${esc(Math.round(r.farm.perDay).toLocaleString('en-US'))} TAC a day</span>${m ? `<span class="sb mine">Yours: ${esc(amt(m.cbtc, 6))} cBTC + ${esc(amt(m.side, 4))} ${esc(r.other)} · ${esc(grp(m.earned, 2))} TAC earned${m.perDay > 0 ? ` · about ${esc(m.perDay >= 10 ? grp(m.perDay, 0) : m.perDay.toFixed(2))} TAC a day` : ''}</span>` : ''}</a>`;
   }).join('');
-  $('#fm-note').innerHTML = `Join on tacit.finance with cBTC, the paired asset or both.`;
+  $('#fm-note').innerHTML = `Join with cBTC, ${esc(rows.map((r) => r.other).join(' or '))} or both.`;
 }
 
 // ── about ──
 function renderAbout() {
-  const link = (a, t) => `<a href="${SCAN}address/${a}" target="_blank" rel="noopener noreferrer">${t || `${a.slice(0, 8)}…${a.slice(-6)}`}</a>`;
+  const link = (a, t) => `<a href="${SCAN}address/${a}" target="_blank" rel="noopener noreferrer">${t || addrFlat(a, 6, 8)}</a>`;
   $('#about').innerHTML = '<p><b>cBTC</b> is bitcoin you keep, usable privately on Ethereum: the BTC stays locked at your own address, and who holds the cBTC is private.</p>';
   const main = [
     [`${chainMark('btc')}Bitcoin`, 'Each lock is spendable only by its owner.'],
@@ -258,7 +266,16 @@ function renderAbout() {
 }
 
 // ── reading ──
-async function loadHistory() { try { const h = await readHistory({ locked: D.totals?.locked ?? null, out: D.totals?.out ?? null }); D.hist = h; D.live = h.live; D.histFailed = false; } catch { D.histFailed = !D.hist; } }
+// A read that missed the newest events (`partial`) still draws the chart, and the backing falls back to the totals; it does not replace a read that had them.
+async function loadHistory() {
+  try {
+    const h = await readHistory({ locked: D.totals?.locked ?? null, out: D.totals?.out ?? null });
+    if (h.partial && D.hist && !D.hist.partial) return;
+    D.hist = h; D.live = h.partial ? null : h.live; D.histFailed = h.partial;
+  } catch { if (!D.hist) D.histFailed = true; }
+  histMiss = D.histFailed ? histMiss + 1 : 0; histAt = tick + Math.min(2 ** histMiss, 5);
+}
+let histMiss = 0, histAt = 0, tick = 0;
 async function loadTotals() { const j = await api('/stats?network=mainnet&view=front'); const t = totalsOf(j); if (t) D.totals = t; }
 async function loadChain() { const [e, r] = await Promise.allSettled([readEngine(), readRates()]); if (e.status === 'fulfilled') D.engine = e.value; if (r.status === 'fulfilled') D.rates = r.value; }
 async function loadPools() { const [pl, pg] = await Promise.allSettled([readPools(), readProgram()]); if (pl.status === 'fulfilled') D.pools = pl.value; if (pg.status === 'fulfilled' && pg.value?.epoch) D.program = pg.value; if (D.pools) D.rows = poolRows(D.pools, D.program, { ethUsd: ethUsd(), usdBtc: usdBtc(), tacEth: D.rates.tacEth }); }
@@ -300,13 +317,14 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#hint
 }
 
 renderRoute(); renderAbout(); renderLanes(); renderLocks(); renderUse(); renderChart();
+if (key.unlocked) loadMine();                                             // a Tacit wallet this tab already has open is read at once
 const totals = loadTotals().then(() => { renderHead(); renderBacking(); renderLocks(); });
 totals.catch(() => {}).then(() => loadHistory()).then(paintAll);          // the events are checked against the totals, so they follow them; the pools and farms need not come first
 Promise.allSettled([totals, loadChain().then(() => { renderHead(); renderBacking(); return loadPools(); }).then(paintAll)]).then(() => {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
-  if (params.get('amount')) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
+  if (params.get('amount') && params.get('amount').length <= 64) { S.amt = params.get('amount'); $('#amt').value = S.amt; requote(); }
   paintAll();
 });
-let tick = 0;
-setInterval(() => { if (!document.hidden) { loadTotals().then(paintAll).catch(() => {}); loadChain().then(() => loadPools()).then(paintAll).catch(() => {}); if (++tick % 5 === 0) loadHistory().then(paintAll); } }, 60e3);
+// the minute's reads (the history every fifth minute, and sooner while it is missing or short of the newest events: after 2, 4, then 5 minutes), painted once when they are all in
+setInterval(() => { if (!document.hidden) Promise.allSettled([loadTotals(), loadChain().then(() => loadPools()), ++tick % 5 === 0 || (D.histFailed && tick >= histAt) ? loadHistory() : null]).then(paintAll); }, 60e3);

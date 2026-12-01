@@ -28,8 +28,13 @@ function mockFetch(q) {
     const reply = (status, obj) => ({ ok: status >= 200 && status < 300, status, statusText: String(status), text: async () => JSON.stringify(obj) });
     if (url.pathname === '/confidential/submit' && opts.method === 'POST') {
       const b = JSON.parse(opts.body);
-      try { return reply(200, { ok: true, ...(await q.submitJob({ type: b.type, op: b.op, memos: b.memos, mode: b.mode, sealed: b.sealed })) }); }
+      try { return reply(200, { ok: true, ...(await q.submitJob({ type: b.type, op: b.op, memos: b.memos, mode: b.mode, sealed: b.sealed, cancel: b.cancel })) }); }
       catch (e) { return reply(400, { error: String(e.message) }); }
+    }
+    if (url.pathname === '/confidential/cancel' && opts.method === 'POST') {
+      const b = JSON.parse(opts.body);
+      const r = await q.cancelJob(b);
+      return reply(r.ok ? 200 : 409, r);
     }
     if (url.pathname === '/confidential/status') {
       const st = await q.jobStatus(url.searchParams.get('id'));
@@ -72,6 +77,18 @@ const swapOp = { reserveAPre: 1000, reserveBPre: 1000, intents: [{ amountIn: 100
   await q.ackJob(jobId, { error: 'groth16 proof failed' });
   await assert.rejects(() => relay.waitForSettle(jobId, { intervalMs: 0, sleep: noSleep }), /settle failed: groth16 proof failed/);
   ok('a box-reported prove failure throws out of waitForSettle');
+}
+
+// ───────────────── 2b. a fee the relay's gate turns down after taking the job reads as a fee under the floor ─────────────────
+{
+  const q = makeConfidentialSettler({ storage: freshStore(), hash });
+  const relay = makeConfidentialRelay({ base: '', fetchImpl: mockFetch(q) });
+  const { jobId } = await relay.submitOp({ type: 'lp', op: { reserveAPre: 1, reserveBPre: 2 } });
+  await q.nextJob();
+  await q.ackJob(jobId, { error: 'feeGate: bound fee is below the marginal cost of $0.2404 at current gas and PROVE prices' });
+  await assert.rejects(() => relay.waitForSettle(jobId, { intervalMs: 0, sleep: noSleep }),
+    (e) => /^settle failed: relay fee below the current floor \(bound fee is below the marginal cost of \$0\.2404/.test(e.message) && !/feeGate/.test(e.message));
+  ok('a feeGate refusal throws as a fee under the floor, so the pages ask again at a higher fee or offer the account');
 }
 
 // ───────────────── 3. settle() convenience returns immediately on a deduped-settled job ─────────────────
@@ -394,6 +411,25 @@ const swapOp = { reserveAPre: 1000, reserveBPre: 1000, intents: [{ amountIn: 100
   ok('a refusal keeps its code; a job the relay proved but holds is offered with its proof, only with the memos sealed here');
 }
 
+// ───────────────── an open job is followed to its settlement when the wait's patience is long enough ─────────────────
+{
+  // A proved job waits on the open board for a relay to send it; the split of a send is waited for through that (the default 20 s patience ended the press, 2026-11-28).
+  const q = makeConfidentialSettler({ storage: freshStore(), hash });
+  const relay = makeConfidentialRelay({ base: '', fetchImpl: mockFetch(q) });
+  const tick = () => new Promise((r) => setImmediate(r));
+  const memos = ['0x' + 'ab'.repeat(40)];
+  const wait = (openGraceMs) => relay.settle({ type: 'transfer', op: { n: 1 }, memos }, { intervalMs: 0, sleep: tick, openGraceMs }).then((r) => ({ ok: r }), (x) => ({ err: x }));
+  const pending = wait(180_000);
+  let j; while (!(j = await q.nextJob())) await tick();
+  await q.ackJob(j.jobId, { publicValues: '0x' + '01'.repeat(64), proof: '0x' + '02'.repeat(64), open: true });
+  for (let i = 0; i < 40; i++) await tick();                       // the proof sits on the board, the wait goes on
+  await q.ackJob(j.jobId, { txHash: '0x' + 'cd'.repeat(32) });      // a relay sent it
+  const out = await pending;
+  assert.ok(out.ok && !out.err, `the wait followed the open job to its settlement (${out.err && out.err.message})`);
+  assert.strictEqual(String(out.ok.txHash || out.ok.hash || '').toLowerCase(), '0x' + 'cd'.repeat(32), 'with the transaction a relay sent');
+  ok('a job open on the board is waited for through to its settlement when the patience is long, where the default gives up');
+}
+
 // ───────────────── a settle sent outside the relay is reported and the job reads settled ─────────────────
 {
   const q = makeConfidentialSettler({ storage: freshStore(), hash });
@@ -571,7 +607,8 @@ const swapOp = { reserveAPre: 1000, reserveBPre: 1000, intents: [{ amountIn: 100
   const r = await relay.submitOp({ type: 'transfer', op, memos: ['0x01'] });
   assert.strictEqual(r.status, 'pending');
   assert.strictEqual(seen.length, 1); assert.strictEqual(seen[0].type, 'transfer'); assert.strictEqual(seen[0].op, op); assert.deepStrictEqual(seen[0].memos, ['0x01']);
-  assert.deepStrictEqual(bodies[0], { type: 'transfer', mode: 'sealed', sealed: sealedBox, memos: ['0x01'] }, 'the op is not in the body');
+  assert.match(String(bodies[0].cancel), /^0x[0-9a-f]{64}$/, 'a sealed job carries its cancel hash too');
+  { const { cancel: _c, ...rest } = bodies[0]; assert.deepStrictEqual(rest, { type: 'transfer', mode: 'sealed', sealed: sealedBox, memos: ['0x01'] }, 'the op is not in the body'); }
   const st = await relay.status(r.jobId);
   assert.strictEqual(st.sealed, true);
   const job = await q.nextJob();
@@ -629,6 +666,82 @@ const swapOp = { reserveAPre: 1000, reserveBPre: 1000, intents: [{ amountIn: 100
   assert.strictEqual(dropped, 1, 'the first settled answer carried no hash');
   assert.strictEqual(st.txHash, '0xcafe', 'and the settle’s transaction is read again (a bridge burn has no leaves, and was never read again)');
   ok('settle: a settled answer without its transaction hash is read again whether or not the op makes notes');
+}
+
+// A page can end a proof's wait early: the wait pauses through `waitOpts.sleep` between the relay's answers, and a pause that throws ends it at once with that error, for the
+// proof (an add whose pool a trade has moved, which nothing can send) and for a settle alike. The relay is not asked again after it, and its job is left as it is.
+{
+  const asked = [], tick = () => new Promise((r) => setTimeout(r, 1));
+  for (const how of ['prove', 'settle']) {
+    const q = makeConfidentialSettler({ storage: freshStore(), hash });
+    const base = mockFetch(q);
+    const relay = makeConfidentialRelay({ base: '', fetchImpl: async (u, o) => { if (String(u).includes('/confidential/status')) asked.push(how); return base(u, o); } });
+    let pauses = 0, jobId = null;
+    const moved = Object.assign(new Error('The pool traded while this was being proved.'), { moved: true, early: true });
+    const waitOpts = { intervalMs: 0, onJob: (id) => { jobId = id; }, sleep: async () => { await tick(); if (++pauses >= 3) throw moved; } };
+    const before = asked.length;
+    await assert.rejects(() => relay[how]({ type: 'swap', op: swapOp, memos: [] }, waitOpts), (e) => e === moved && e.moved === true);
+    const polls = asked.length - before;
+    assert.ok(jobId && pauses === 3, `${how}: three pauses and out (${pauses})`);
+    await tick(); await tick();
+    assert.equal(asked.length - before, polls, `${how}: the relay is not asked again once the wait has ended`);
+    assert.ok(polls >= 2 && polls <= 5, `${how}: it had been asking each pause (${polls} answers)`);
+    assert.equal((await q.jobStatus(jobId)).status, 'pending', `${how}: and the job itself is left as it was`);
+  }
+  ok('a pause that throws ends a proof\'s or a settle\'s wait at once, and the relay is not asked again');
+}
+
+// ───────────────── a prove-only job may wait out the queue (queuedTimeoutMs), and the same op asked again is the same job ─────────────────
+{
+  const q = makeConfidentialSettler({ storage: freshStore(), hash });
+  const relay = makeConfidentialRelay({ base: '', fetchImpl: mockFetch(q) });
+  const op = { depositsConsumed: ['0xhome'], leaves: ['0xleafhome'] };
+  const { jobId } = await relay.submitOp({ type: 'wrap', op, mode: 'prove' });
+
+  // without the opt-in, a queued job's wait runs out on the one clock, as it always did
+  await assert.rejects(() => relay.waitForProof(jobId, { intervalMs: 0, timeoutMs: -1, sleep: noSleep }), /prove timed out \(box offline/);
+  // with it, a job still in the queue is waited for past timeoutMs, and the proof is taken when it comes
+  let polls = 0;
+  const sleep = async () => { if (++polls === 3) await q.nextJob(); if (polls === 5) await q.ackJob(jobId, { publicValues: '0xpv', proof: '0xpf' }); };
+  const st = await relay.waitForProof(jobId, { intervalMs: 0, timeoutMs: 60_000, queuedTimeoutMs: 60_000, sleep });
+  assert.strictEqual(st.status, 'proven');
+  ok('a queued prove-only job is waited for under queuedTimeoutMs, and resolves once proved');
+
+  // the queued clock running out says the job is still waiting its turn, naming it
+  const j2 = (await relay.submitOp({ type: 'wrap', op: { ...op, leaves: ['0xother'] }, mode: 'prove' })).jobId;
+  await assert.rejects(() => relay.waitForProof(j2, { intervalMs: 0, queuedTimeoutMs: -1, sleep: noSleep }), (e) => /still waiting its turn/.test(e.message) && e.message.includes(j2));
+  // once the relay takes it, timeoutMs counts from then
+  await q.nextJob();
+  await assert.rejects(() => relay.waitForProof(j2, { intervalMs: 0, timeoutMs: -1, queuedTimeoutMs: 60_000, sleep: noSleep }), /prove timed out \(box offline/);
+  ok('the queued wait runs out naming the job; once taken, the proving clock applies');
+
+  // the same op asked again (a try whose wait ran out) is answered with the job already held, not a second job
+  const again = await relay.submitOp({ type: 'wrap', op: { ...op, leaves: ['0xother'] }, mode: 'prove' });
+  assert.strictEqual(again.jobId, j2);
+  ok('the same prove-only op submitted again is the same job');
+}
+
+// ───────────────── a job left in the queue when its swap is built again is dropped there ─────────────────
+{
+  const q = makeConfidentialSettler({ storage: freshStore(), hash });
+  const relay = makeConfidentialRelay({ base: '', fetchImpl: mockFetch(q) });
+  const { jobId } = await relay.submitOp({ type: 'route', op: { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '1', reserveBPre: '1' }] }, memos: [] });
+  const left = [];
+  await assert.rejects(relay.waitForSettle(jobId, { intervalMs: 0, sleep: noSleep, queuedCheckMs: 0, whileQueued: async () => true, onLeft: (id) => left.push(id) }), (e) => e.staleQueued === true);
+  assert.deepStrictEqual(left, [jobId]);
+  const st = await q.jobStatus(jobId);
+  assert.strictEqual(st.status, 'failed', 'the relay will not take it');
+  assert.match(st.error, /cancelled by its sender/);
+  assert.strictEqual(await q.pendingCount(), 0, 'out of the queue');
+  assert.strictEqual(await relay.cancel(jobId), false, 'its secret is spent');
+
+  const b = await relay.submitOp({ type: 'route', op: { asset0: 'aa', assetFinal: 'bb', hops: [{ reserveAPre: '2', reserveBPre: '2' }] }, memos: [] });
+  await q.nextJob();
+  assert.strictEqual(await relay.cancel(b.jobId), false, 'one the relay has taken runs its course');
+  assert.strictEqual((await q.jobStatus(b.jobId)).status, 'proving');
+  const p = await relay.submitOp({ type: 'swap', op: swapOp, memos: [], mode: 'prove' });
+  assert.strictEqual(await relay.cancel(p.jobId), false, 'a prove-only job carries no secret');
+  ok('a stale queued job is cancelled with its secret before the wait ends; a claimed or prove-only one is not');
 }
 
 console.log(`\n${n} confidential-relay checks passed.`);

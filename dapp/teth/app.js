@@ -1,14 +1,16 @@
-import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=13ad4a30';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=de979716';
-import { makeKeySession, signInSheet, Cancelled } from '/trade/key.js?cb=88028d84';
-import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=f00ab10f';
-import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=4d680330';
-import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=ea8c8b39';
-import { overlay } from '/trade/sheet.js?cb=84cda8f2';
-import { mountDepth } from '/trade/depth.js?cb=117b1cfe';
-import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=a4aefafb';
-import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=1abc4559';
-import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=dcf3a4f2';
+import '/relay-route.js?cb=6a45a703';
+import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
+import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=62e53b1d';
+import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
+import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=ce5e16c2';
+import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=f9644c86';
+import { overlay } from '/trade/sheet.js?cb=dc9667e1';
+import { addrFlat } from '/address-view.js?cb=58dd4914';
+import { mountDepth } from '/trade/depth.js?cb=4f87419e';
+import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
+import { readMarket, isActive, bookState, refSats, premium, vsEth, satsTxt, ladders, bookPrime, summary, fillBars, BTC_ID } from '/teth/market.js?cb=c10a7882';
+import { $, esc, now, rpc, fmtUnits, plain, parseUnits, grp, sig, usd, pct, ago, short, E10, E18 } from '/trade/util.js?cb=9c8b4133';
 
 const ETHBLUE = '#627eea', ORANGE = '#f7931a';
 const SCAN = 'https://etherscan.io/';
@@ -17,7 +19,7 @@ const PRESETS = [['0.01 ETH', '0.01'], ['0.05 ETH', '0.05'], ['0.25 ETH', '0.25'
 
 const D = { pool: null, hist: null, rates: {}, program: null, rows: [], floor: null, held: null, bal: null, btc: null, btcFailed: false };
 let amtTimer = 0;
-const S = { mode: 'get', amt: '', useAmt: '', quote: null, seq: 0, busy: false, range: null, unit: 'eth', chart: 'held', bunit: 'usd', btcAll: false, stuck: null, left: null, cost: null, steps: null, ready: false, ownOnce: null, kept: null };
+const S = { mode: 'get', amt: '', useAmt: '', quote: null, seq: 0, busy: false, range: null, unit: 'eth', chart: 'held', bunit: 'usd', btcAll: false, stuck: null, left: null, cost: null, steps: null, ready: false, ownOnce: null, kept: null, refused: null };
 
 const tn = (s) => esc(s).replace(/\b(tETH|cBTC|cUSD)\b/g, '<span class="tn">$1</span>');
 const compact = (x) => (x >= 1e6 ? `$${(x / 1e6).toFixed(x >= 1e7 ? 0 : 1)}M` : x >= 1e3 ? `$${(x / 1e3).toFixed(x >= 1e4 ? 0 : 1)}k` : usd(x));
@@ -181,8 +183,8 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=3c571e48')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
-      asset: { id: BTC_ID, title: 'tETH on Bitcoin', after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
+    bitcoin ||= (await import('/trade/btc.js?cb=c60ff644')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+      asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
 }
@@ -227,7 +229,7 @@ async function requote() {
     const [q, rs] = await Promise.all([wrapQuote(wei), relayState()]);
     if (my !== S.seq) return;
     const held = rs?.state === 'held';
-    S.quote = { wei, ...q, held, ...(held ? { tip: q.proveTip } : {}) };
+    S.quote = { wei, ...q, held, at: Date.now(), ...(held ? { tip: q.proveTip } : {}) };
     if (S.quote.held && !S.cost) fillCost();
   } catch (e) { if (my !== S.seq) return; S.quote = { wei, err: e.message || 'The relay could not quote.' }; }
   renderQuote(); renderGo();
@@ -241,7 +243,8 @@ function renderQuote() {
   if (q.issue) { box.innerHTML = `<p class="note err">${esc(q.issue)}</p>`; return; }
   if (q.err) { box.innerHTML = `<p class="note err">${esc(q.err)}</p>`; return; }
   if (q.loading) { box.innerHTML = '<div class="kv"><span>Relay tip</span><b class="mute">reading…</b></div>'; return; }
-  const thenSettle = () => `, then the settle<span class="mute self-cost-fee">${S.cost ? ` · network fee about ${esc(fmtUnits(S.cost, 18, 5))} ETH` : ''}</span>`;
+  // The relay proves first, so while it can't send, the wallet still sends one transaction that deposits and settles; two only when the deposit goes first.
+  const heldTx = () => `${firstOff() ? ', then the settle' : ' in one transaction'}<span class="mute self-cost-fee">${S.cost ? ` · network fee about ${esc(fmtUnits(S.cost, 18, 5))} ETH` : ''}</span>`;
   if (q.own || q.device) {
     box.innerHTML = `<div class="kv"><span>Relay tip</span><b>none: ${q.device ? 'this computer proves it' : 'you prove it yourself'}</b></div>
     <div class="kv"><span>Your wallet sends</span><b>${esc(fmtUnits(q.wei, 18, 6))} ETH in one transaction<span class="mute self-cost-fee">${S.cost ? ` · network fee about ${esc(fmtUnits(S.cost, 18, 5))} ETH` : ''}</span></b></div>
@@ -251,9 +254,9 @@ function renderQuote() {
   }
   const total = q.wei + q.tip, share = q.wei > 0n ? Number(q.tip) / Number(q.wei) : 0;
   box.innerHTML = `<div class="kv"><span title="Paid to Tacit’s relay, ${esc(short(q.to, 4))}, in the same transaction">Relay tip</span><b>${esc(fmtUnits(q.tip, 18, 6))} ETH${ethUsd() ? ` <span class="mute">· ${usd(toEth(q.tip) * ethUsd())}${share >= 0.0005 ? `, ${(share * 100).toFixed(share < 0.01 ? 2 : 1)}%` : ''}</span>` : ''}</b></div>
-    <div class="kv"><span>Your wallet sends</span><b>${esc(fmtUnits(total, 18, 6))} ETH${q.held ? thenSettle() : ''}</b></div>
+    <div class="kv"><span>Your wallet sends</span><b>${esc(fmtUnits(total, 18, 6))} ETH${q.held ? heldTx() : ''}</b></div>
     <div class="kv"><span>Private to</span><b>${esc(ownerText())}</b></div>
-    ${q.held ? '<p class="note">The relay can’t send this one right now, so your wallet sends the settle and pays its network fee.</p>' : ''}
+    ${q.held && firstOff() ? '<p class="note">The relay can’t send this one right now, so your wallet sends the settle and pays its network fee.</p>' : ''}
     ${q.floor && q.wei < 3n * q.floor ? `<p class="note">Sending or taking out an amount this small later costs about ${esc(fmtUnits(q.floor, 18, 6))} ETH in relay fees.</p>` : ''}`;
   $('#tk-note').innerHTML = noteHtml();
 }
@@ -294,19 +297,19 @@ function paintSteps(now_ = null, { failed = false, all = false } = {}) {
   el.innerHTML = list.map(([k, t], i) => `<li data-s="${all ? 'done' : i < at ? 'done' : i === at ? (failed ? 'fail' : 'now') : 'todo'}"><span>${esc(t).replace('{eth}', chainMark('eth', 'Ethereum'))}</span></li>`).join('');
 }
 
-const key = makeKeySession({ moved: (why) => { lockKey(); say(why, true); } });
+const key = makeKeySession({ moved: (why) => { lockKey(); say(why, true); }, busy: () => !!S.busy });
 const connect = makeConnect({
   describe: 'Make ETH private',
   rows: () => `${D.bal?.eth != null ? `<div class="kv"><span>ETH</span><b class="num">${esc(fmtUnits(D.bal.eth, 18, 4))}</b></div>` : ''}${key.unlocked ? `<div class="kv"><span>Tacit wallet</span><b class="addr-s">${esc(key.key.address ? short(key.key.address, 6) : key.key.label || short(key.key.pubHex, 6))} <button class="linkbtn" type="button" id="sheet-lock">Lock</button></b></div>` : ''}`,
   busy: () => S.busy,
   say,
-  onChange: () => { renderBalanceAfter(); },
+  onChange: () => { renderBalanceAfter(); if (O.sheet && !O.sheet.closed) { O.f.wprove = null; renderSheet(); readWalletProve(); } },      // the prove sheet's wallet balance is the account's now
 });
 const { wallet, W } = connect;
 document.addEventListener('click', (e) => { if (e.target.id === 'sheet-lock' && !S.busy) { lockKey(); e.target.closest('.bsheet')?.querySelector('.x')?.click(); } });
 function pickProvider(list) {
   const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid;
-  return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid;
+  return mine && list.some((x) => x.uuid === mine) ? mine : pickWalletSheet(list);     // with no wallet connected here, the visitor chooses
 }
 const signIn = () => signInSheet(key, { pick: pickProvider });
 function lockKey() {
@@ -316,9 +319,10 @@ function lockKey() {
 }
 key.onChange(() => {
   renderGo(); renderUse(); renderFarm(); renderQuote(); renderWaiting(); if (key.unlocked && D.held?.pub !== key.key.pubHex) loadHeld();
-  if (!key.unlocked || O.pub !== key.key.pubHex) forgetProver();
-  if (ownOn()) refreshCredit();
-  if (!S.busy && S.quote && !!S.quote.own !== ownOn()) requote();
+  if (!key.unlocked || O.pub !== key.key.pubHex) forgetProver(!key.unlocked);              // the prover sheet closes on a lock, and stays for a key opened from it
+  if (ownOn() || (key.unlocked && O.sheet && !O.sheet.closed)) refreshCredit();
+  // a quote made for another lane (a relay tip for a key that proves itself, or none for one the relay proves) is read again
+  if (!S.busy && S.quote && laneOf(S.quote) !== laneNow()) requote();
   renderOwn();
 });
 function renderBalanceAfter() {
@@ -355,15 +359,27 @@ function renderWaiting() {
 
 async function press({ anyway = false } = {}) {
   if (!W.account) { await connect.connect(); return; }
-  const q = S.quote;
+  let q = S.quote;
   if (S.busy || S.stuck) return;
   if (!q || q.wei !== getWei() || q.tip == null) { clearTimeout(amtTimer); requote(); return; }
+  // The relay's tip follows gas, so one read more than a minute ago is read again at the press: the press goes on with the fresh one unless it rose by half.
+  if (laneOf(q) === 'relay' && Date.now() - (q.at || 0) > 60e3) {
+    await requote();
+    const fresh = S.quote;
+    if (!fresh || fresh.wei !== q.wei || fresh.tip == null) return;
+    if (fresh.tip * 2n > q.tip * 3n) { say('The relay’s tip moved while this was open. Check the amounts and press again.'); return; }
+    q = fresh;
+  }
+  if (key.unlocked && laneOf(q) !== laneNow()) { requote(); say('This Tacit wallet proves another way, so the amounts were read again. Check them and press again.'); return; }
   if (q.device || q.own) { await proveFirst(q, q.device ? 'device' : 'own'); return; }
   // The relay's sponsored proof first, then one transaction with the tip in it; the deposit goes first only when the relay has no
-  // sponsored proofs left today, or is not proving.
-  if (!S.relayFirstOff && (await proveFirst(q, 'relay')) !== 'relay-refused') return;
+  // sponsored proofs left today, or is not proving. A refusal holds for a while, so the quote says what happens and the next press
+  // does not ask again first.
+  if (!firstOff() && (await proveFirst(q, 'relay')) !== 'relay-refused') return;
+  if (!firstOff()) { S.relayFirstOff = Date.now(); renderQuote(); }
   await pressRelay(q, { anyway });
 }
+const firstOff = () => !!S.relayFirstOff && Date.now() - S.relayFirstOff < 15 * 60e3;
 // The relay's way: the deposit goes first with its tip, and the relay proves and settles it, so the holder can leave once it is sent.
 async function pressRelay(q, { anyway = false } = {}) {
   const from = W.account, hadKey = key.unlocked;
@@ -407,7 +423,6 @@ async function pressRelay(q, { anyway = false } = {}) {
 // Proved here or with the holder's own credit: the note is proved before any ETH moves, then one transaction from the wallet deposits
 // and settles it, so nothing is left waiting on a prover. A proof whose transaction was not sent is kept for the next press.
 async function proveFirst(q, lane) {
-  if (lane === 'own' && creditShort()) { openProverSheet(); return; }
   const from = W.account, hadKey = key.unlocked;
   S.busy = true; S.steps = firstSteps(lane).slice(hadKey ? 1 : 0);
   lockTicket(); renderGo(); renderChips(); renderWaiting(); say('');
@@ -421,31 +436,38 @@ async function proveFirst(q, lane) {
       if (laneNow() !== lane) { paintSteps(null); requote(); say(laneNow() === 'relay' ? 'This Tacit wallet is set to let the relay prove. Check the amounts and press again.' : `This Tacit wallet is set to prove ${laneNow() === 'device' ? 'on this computer' : 'with its own PROVE credit'}. Check the amounts and press again.`); return; }
     }
     if (W.account !== from) throw new Error('Your wallet switched accounts. Nothing was sent. Try again.');
+    if (lane === 'relay' && relayStopped(await relayState())) { paintSteps(null); return 'relay-refused'; }
+    // A proof kept from a press that did not send, or a wrap of this amount kept ready (on this page or the front page's prove sheet). It needs no
+    // proving, so neither the credit nor this computer's prover is asked for; it still goes with its prover (`keptBy`), and the relay's tip rides only
+    // on a proof the relay (or its proof pool) made: one proved on this computer or with the holder's own credit carries none.
+    const vs = await vouchers(), pub = key.key.pubHex;
+    const v = vs.list(pub, 'cETH', 'ready').find((x) => x.amount === String(q.wei));
+    const mine = S.kept && S.kept.wei === q.wei && S.kept.lane === lane && S.kept.pub === pub;
+    const kept = mine ? S.kept.r : v ? vs.call(v) : null, keptBy = kept ? (mine ? lane : v.by || null) : null;
+    const tipped = lane === 'relay' && !['device', 'own'].includes(keptBy);
     let prover = null;
-    if (lane === 'relay') {
-      const rs = await relayState();
-      if (relayStopped(rs)) { paintSteps(null); return 'relay-refused'; }
-    } else if (lane === 'own') {
+    if (lane === 'own' && kept) prover = (await ensureProver()).prove;
+    else if (lane === 'own') {
+      if (creditShort()) { paintSteps(null); openProverSheet(); return; }
       const p = await ensureProver();
       const c = await readCredit(p);
       setCredit(c);
       if (c.credit == null || c.need == null) { paintSteps(null); say('Could not read your prover credit. Nothing was sent. Try again in a moment.', true); return; }
       if (c.credit < c.need) { paintSteps(null); say(`${esc(ownWords({ code: 'prover_credit', have: c.credit, need: c.need }))} Nothing was sent. <button class="linkbtn" type="button" id="ps-open">Add PROVE</button>`, true); return; }
       prover = p.prove;
-    } else {
-      const d = await findDevice();
+    } else if (lane === 'device') {
+      const d = kept ? await deviceProver() : await findDevice();
       if (!d) { paintSteps(null); say('The prover on this computer isn’t answering, so nothing was sent. Start tacit-prover and press again, or <button class="linkbtn" type="button" id="ps-open">change how it is proved</button>.', true); return; }
       prover = d.prove;
     }
-    // A proof kept from a press that did not send, or a wrap of this amount kept ready (on this page or the front page's prove sheet).
-    const vs = await vouchers(), pub = key.key.pubHex;
-    const v = vs.list(pub, 'cETH', 'ready').find((x) => x.amount === String(q.wei));
-    const kept = S.kept && S.kept.wei === q.wei && S.kept.lane === lane && S.kept.pub === pub ? S.kept.r : v ? vs.call(v) : null;
-    const r = await wrapFirst({ priv: () => key.priv(), wei: q.wei, from, wallet, say: step, prover, ready: kept, ...(lane === 'relay' ? { tip: q.tip, to: q.to } : {}) });
+    const r = await wrapFirst({ priv: () => key.priv(), wei: q.wei, from, wallet, say: step, prover, ready: kept, ...(tipped ? { tip: q.tip, to: q.to } : {}) });
     if (r.built?.depositId) vs.drop(pub, r.built.depositId);
-    S.kept = null; S.ownOnce = null;
+    S.kept = null;
+    // The kept proof's transaction had landed before: its deposit is private already, and nothing was sent now.
+    if (r.already) { paintSteps(null); say(`That proof was sent already, so its ${esc(fmtUnits(q.wei, 18, 8))} tETH is private and nothing was sent this time. Press again for a new deposit.`); loadHeld(true); return; }
+    S.ownOnce = null;
     paintSteps(null, { all: true });
-    const by = lane === 'device' ? ' Proved on this computer.' : lane === 'relay' ? ' Proved by Tacit’s relay before anything left your wallet.' : ` Proved with your own credit${S.pubInput ? ' (its input went public: Succinct’s network was not taking private inputs)' : ''}.`;
+    const made = keptBy || lane, by = made === 'device' ? ' Proved on this computer.' : made === 'own' ? ` Proved with your own credit${S.pubInput ? ' (its input went public: Succinct’s network was not taking private inputs)' : ''}.` : ' Proved by Tacit’s relay before anything left your wallet.';
     say(`<span class="ok">Done.</span> ${esc(fmtUnits(q.wei, 18, 8))} tETH is private now, ready to send, swap, farm or bridge.${r.hash ? ` Sent ${txLink(r.hash)}.` : ''}${by} <a href="#" data-mode-go="use">What next →</a>`);
     S.amt = ''; $('#amt').value = ''; S.quote = null; S.seq++; renderQuote(); keepInHash();
     const before = D.held?.pub === key.key.pubHex ? D.held.value ?? null : null;
@@ -459,7 +481,7 @@ async function proveFirst(q, lane) {
 }
 // Wraps proved and then not sent, or kept ready from the front page's prove sheet: one store for both pages (/wrap-vouchers.js).
 let vouchP = null;
-const vouchers = () => (vouchP ||= import('/wrap-vouchers.js?cb=1b01bab7').then((m) => m.makeVouchers(), (e) => { vouchP = null; throw e; }));
+const vouchers = () => (vouchP ||= import('/wrap-vouchers.js?cb=adaa5fa2').then((m) => m.makeVouchers(), (e) => { vouchP = null; throw e; }));
 function firstSay(lane, set, q) {
   S.pubInput = false;
   return (k, d) => {
@@ -481,15 +503,23 @@ function firstSay(lane, set, q) {
 }
 function failFirst(e, at, q, lane) {
   if (e instanceof Cancelled || e?.unlockCancelled) { paintSteps(null); say(''); return; }
+  let keep = '';
   if (e?.ready) {
-    S.kept = { r: e.ready, wei: q.wei, lane, pub: key.key?.pubHex };
-    if (key.key?.pubHex) vouchers().then((vs) => vs.keep(key.key.pubHex, 'cETH', e.ready)).catch(() => {});
+    const id = e.ready.built?.depositId, pub = key.key?.pubHex, refused = !!(e.unsent && e.revert && id);
+    // A proof the pool refuses at two presses running is refused for good: it is let go, and the next press proves afresh.
+    if (refused && S.refused === id) { S.kept = null; S.refused = null; if (pub) vouchers().then((vs) => vs.drop(pub, id)).catch(() => {}); keep = ' That proof was refused twice, so it was discarded: the next press proves afresh.'; }
+    else {
+      S.refused = refused ? id : null; S.kept = { r: e.ready, wei: q.wei, lane, pub };
+      if (pub) vouchers().then((vs) => vs.keep(pub, 'cETH', e.ready, lane)).catch(() => {});
+      keep = ' The proof is kept: press again to send it.';
+    }
   }
-  const keep = e?.ready ? ' The proof is kept: press again to send it.' : '';
   if (e instanceof UserStopped || e?.userStopped || e?.code === 4001) { paintSteps(null); say(`${esc(e.message)}${keep}`); return; }
   paintSteps(at, { failed: true });
+  // Cancelled in the wallet, or another transaction took its place: the deposit never went in.
+  if (e?.replaced) { say(`<span class="err">${esc(e.message)} Nothing was deposited.</span>`); return; }
   // Sent and not yet confirmed: the deposit and its settle land together or not at all, so it is only waited on.
-  if (e?.sent) { S.stuck = { hash: e.sent, wei: q.wei, landed: false, first: true }; renderGo(); say(stuckText(e, S.stuck)); return; }
+  if (e?.sent) { S.stuck = { hash: e.sent, wei: q.wei, landed: false, first: true, seen: e.seen || null }; renderGo(); say(stuckText(e, S.stuck)); return; }
   const words = lane === 'device' ? deviceWords(e) : ownWords(e);
   say(`<span class="err">${esc(words)}</span>${keep || (/nothing was sent/i.test(words) ? '' : ' Nothing was sent.')}${lane === 'own' && e?.code === 'prover_credit' ? ' <button class="linkbtn" type="button" id="ps-open">Add PROVE</button>' : ''}`);
 }
@@ -559,16 +589,23 @@ async function landing(st) {
   S.busy = true; S.steps = STEPS.slice(3); lockTicket(); renderGo();
   try {
     say('Waiting for the deposit to land…'); paintSteps('landing');
-    const rc = await wallet.receipt(st.hash);
+    const t = st.seen ? await wallet.trace?.(st.hash, st.seen).catch(() => null) : null;      // a speed-up in the wallet may have landed while nobody was waiting
+    if (t?.replaced) { S.stuck = null; paintSteps('landing', { failed: true }); say(`<span class="err">The deposit was replaced in your wallet, by a cancel or another transaction, before it was mined. Nothing was lost.</span>`); return false; }
+    const rc = t?.landed || await wallet.receipt(st.hash);
     if (rc.status !== '0x1') { S.stuck = null; paintSteps('landing', { failed: true }); say(`<span class="err">The transaction failed (${esc(st.hash.slice(0, 10))}…). Nothing was lost but its network fee.</span>`); return false; }
+    st.hash = rc.transactionHash || st.hash;                                                    // the hash it went in under is the one the settle names
     return (st.landed = true);
-  } catch (e) { paintSteps('landing', { failed: true }); say(stuckText(e, st)); return false; }
+  } catch (e) {
+    paintSteps('landing', { failed: true });
+    if (e?.replaced) { S.stuck = null; say(`<span class="err">The deposit was replaced in your wallet, by a cancel or another transaction, before it was mined. Nothing was lost.</span>`); return false; }
+    st.seen = e?.seen || st.seen; say(stuckText(e, st)); return false;
+  }
   finally { S.busy = false; lockTicket(); renderGo(); }
 }
 async function retry({ relay = false } = {}) {
   const st = S.stuck;
   if (!st || S.busy || !(await landing(st))) return;
-  if (st.first) { S.stuck = null; paintSteps(null, { all: true }); say(`<span class="ok">Done.</span> ${esc(fmtUnits(st.wei, 18, 8))} tETH is private now.`); renderGo(); loadHeldUntil(() => true); return; }
+  if (st.first) { S.stuck = null; S.kept = null; paintSteps(null, { all: true }); say(`<span class="ok">Done.</span> ${esc(fmtUnits(st.wei, 18, 8))} tETH is private now.`); renderGo(); loadHeldUntil(() => true); return; }
   if (!relay && (st.own || ownOn())) { runOwn(); return; }
   S.busy = true; S.steps = STEPS.slice(3); lockTicket(); renderGo();
   try {
@@ -622,6 +659,10 @@ async function runOwn() {
   }
   finally { S.busy = false; lockTicket(); renderGo(); refreshCredit(); }
 }
+// A press's deposit left waiting holds the button back (S.stuck); once it is finished from the Waiting callout instead, it no longer does.
+const lc = (x) => String(x || '').toLowerCase();
+const sameDeposit = (p, st) => (!!p.txHash && lc(p.txHash) === lc(st.hash)) || (!!p.depositId && lc(p.depositId) === lc(st.built?.depositId));
+function unstick(p, left) { const st = S.stuck; if (st && p.some((x) => sameDeposit(x, st)) && !left.some((x) => sameDeposit(x, st))) S.stuck = null; }
 // Waiting deposits proved on this computer: each settle goes from the wallet.
 async function finishOnDevice(p) {
   if (!W.account && !(await connect.connect())) return;
@@ -631,7 +672,7 @@ async function finishOnDevice(p) {
     const d = await findDevice();
     if (!d) { paintSteps(null); say(`The prover on this computer isn’t answering. Start tacit-prover and press Finish again, or <button class="linkbtn" type="button" id="ps-open">change how it is proved</button>. ${KEPT}`, true); return; }
     const { done, err, left } = await finish({ priv: () => key.priv(), pending: p, own: { prover: d, wallet, from: W.account }, say: devSteps((k) => { at = k; }) });
-    S.left = left.length ? left : null;
+    S.left = left.length ? left : null; unstick(p, left);
     if (err) { if (!(err instanceof UserStopped || err?.userStopped)) paintSteps(at, { failed: true }); else paintSteps(null); say(`<span class="err">${done ? `${done} settled; another did not: ` : ''}${esc(deviceWords(err))} ${KEPT}</span>`); }
     else { paintSteps(null, { all: true }); say('<span class="ok">Done.</span> They are private now, proved on this computer.'); }
   } catch (e) { paintSteps(null); say(`${esc(deviceWords(e))} ${KEPT}`, true); }
@@ -660,7 +701,7 @@ async function runFinish({ relay = false } = {}) {
   try {
     const prover = own ? await ensureProver() : null;
     const { done, err, left } = await finish({ priv: () => key.priv(), pending: p, ...(own ? { own: { prover, wallet, from: W.account }, say: ownSteps((k) => { at = k; }) } : {}) });
-    S.left = left.length ? left : null;
+    S.left = left.length ? left : null; unstick(p, left);
     if (err) { if (own && !(err instanceof UserStopped || err?.userStopped)) paintSteps(at, { failed: true }); else paintSteps(null); finishFailed(done, err, own ? 'own' : 'relay'); }
     else { paintSteps(null, { all: own }); say('<span class="ok">Done.</span> They are private now.'); }
   } catch (e) { paintSteps(null); say(`${esc(own ? ownWords(e) : relayWords(e))} ${KEPT}`, true); }
@@ -699,7 +740,7 @@ async function runOwnPending() {
   try {
     const prover = await ensureProver();
     const { done, err, left: still } = await finish({ priv: () => key.priv(), pending: left, own: { prover, wallet, from: W.account }, say: ownSteps((k) => { at = k; }) });
-    S.left = still.length ? still : null;
+    S.left = still.length ? still : null; unstick(left, still);
     if (err) { if (err instanceof UserStopped || err?.userStopped) paintSteps(null); else paintSteps(at, { failed: true }); finishFailed(done, err, 'own'); }
     else { paintSteps(null, { all: true }); say('<span class="ok">Done.</span> They are private now.'); }
   } catch (e) { paintSteps(null); say(`${esc(ownWords(e))} ${KEPT}`, true); }
@@ -713,7 +754,7 @@ async function runSelfPending() {
   let at = 'proving';
   try {
     const { done, err, left: still } = await finish({ priv: () => key.priv(), pending: left, self: { wallet, from: W.account }, say: selfSteps((k) => { at = k; }) });
-    S.left = still.length ? still : null;
+    S.left = still.length ? still : null; unstick(left, still);
     if (err) { if (err instanceof UserStopped || err?.userStopped) paintSteps(null); else paintSteps(at, { failed: true }); finishFailed(done, err, 'wallet'); }
     else { paintSteps(null, { all: true }); say('<span class="ok">Done.</span> They are private now.'); }
   } catch (e) { paintSteps(null); say(`${esc(relayWords(e))} ${KEPT}`, true); }
@@ -730,6 +771,7 @@ const DEVICE_GET = 'https://github.com/src-company/tacit/tree/main/contracts/sp1
 const DV = { found: null, looked: false, looking: false };
 const devOn = () => key.unlocked && devicePref(key.key.pubHex);
 const laneNow = () => (devOn() ? 'device' : ownOn() ? 'own' : 'relay');
+const laneOf = (q) => (q.device ? 'device' : q.own ? 'own' : 'relay');
 async function findDevice() {
   DV.looking = true; renderOwn();
   try { const d = await deviceProver(); DV.found = await d.health(); return DV.found ? d : null; }
@@ -744,7 +786,10 @@ async function devNow() {
 }
 const fmtP = (wei, d = 2) => fmtUnits(wei, 18, d);
 const creditShort = () => O.pub === key.key?.pubHex && O.credit != null && O.need != null && O.credit < O.need;
-function forgetProver() { O.pub = null; O.prover = null; O.credit = O.need = O.held = null; O.err = null; O.waiting = 0; O.f.quote = null; O.sheet?.close(); }
+function forgetProver(close = true) {
+  O.pub = null; O.prover = null; O.credit = O.need = O.held = null; O.err = null; O.waiting = 0; O.f.quote = null;
+  if (close) O.sheet?.close(); else if (O.sheet && !O.sheet.closed && O.f.mode === 'eth') requoteEth();   // a swap quote pays the Tacit account, so it is read for the new one
+}
 async function ensureProver() {
   if (!key.unlocked) throw new Error('Open your Tacit wallet first.');
   const pub = key.key.pubHex;
@@ -773,10 +818,11 @@ function refreshCredit() {
 function pollCredit(before) {
   const until = Date.now() + 6 * 60e3, pub = O.pub;
   O.waiting = until; O.waitFrom = before; renderOwn();
+  // only the latest top-up's loop runs: a newer one replaces O.waiting and this loop stops
   const tick = async () => {
-    if (O.pub !== pub || !key.unlocked) return;
+    if (O.pub !== pub || !key.unlocked || O.waiting !== until) return;
     await refreshCredit();
-    if (!O.waiting) return;
+    if (O.waiting !== until) return;
     if (Date.now() < until) setTimeout(tick, 20e3); else { O.waiting = 0; renderOwn(); }
   };
   setTimeout(tick, 20e3);
@@ -821,7 +867,7 @@ function openProverSheet() {
     <h3 class="ps-h">Add PROVE</h3>
     <div class="seg" id="ps-mode" role="group" aria-label="Add from"><button type="button" data-ps-mode="prove" aria-pressed="true">PROVE in your wallet</button><button type="button" data-ps-mode="eth" aria-pressed="false">Pay with ETH</button></div>
     <div class="lbl"><span id="ps-lbl">PROVE to add</span><button class="linkbtn" type="button" id="ps-bal" hidden></button></div>
-    <div class="amt"><input id="ps-amt" inputmode="decimal" autocomplete="off" aria-label="Amount to add" value="${esc(O.f.amt)}"><span class="u" id="ps-unit">PROVE</span></div>
+    <div class="amt"><input id="ps-amt" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount to add" value="${esc(O.f.amt)}"><span class="u" id="ps-unit">PROVE</span></div>
     <p class="ps-size" id="ps-size" hidden></p>
     <div id="ps-quote"></div>
     <button class="btn" type="button" id="ps-go">Add PROVE</button>
@@ -970,7 +1016,11 @@ async function runFund() {
     const r = eth ? await fundWithEth({ prover, wallet, from, quote: q, say: step }) : await fundFromWallet({ prover, wallet, from, amountWei: wei, say: step });
     psSay(`<span class="ok">Added.</span> ${txLink(r.hashes.at(-1))} The network shows it as credit within about 5 minutes. This updates when it does.`);
     O.f.quote = null; pollCredit(before);
-  } catch (e) { psSay(esc(e instanceof UserStopped || e?.userStopped ? e.message : (e?.message || 'Could not add PROVE.')), true); }
+  } catch (e) {
+    // The swap landed and only its deposit is left: the sheet turns to PROVE, so the next press deposits what the account holds and swaps nothing.
+    if (e?.swapped && eth) { O.f.mode = 'prove'; O.f.amt = plain(q.amountLimit, 18); O.f.quote = null; const i = O.sheet?.body.querySelector('#ps-amt'); if (i) i.value = O.f.amt; setTimeout(refreshCredit, 15e3); }
+    psSay(esc(e instanceof UserStopped || e?.userStopped ? e.message : (e?.message || 'Could not add PROVE.')), true);
+  }
   finally { S.busy = false; lockTicket(); renderGo(); readWalletProve(); refreshCredit(); readBalances().then(() => { renderBalance(); renderSheet(); }).catch(() => {}); }
 }
 document.addEventListener('click', (e) => {
@@ -1009,10 +1059,11 @@ function renderUse() {
     : `<div class="held"><span class="mute">Reading your private balance…</span></div>`;
   const onBtc = mine && h.value != null ? bridgedHeld(key.key.pubHex) : null;
   if (onBtc) $('#held').insertAdjacentHTML('beforeend', `<div class="held"><span><b class="num">${esc(fmtUnits(BigInt(onBtc.v) * E10, 18, 8))}</b> <span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH on Bitcoin${onBtc.n > 1 ? `, in ${esc(String(onBtc.n))} notes` : ''}</span></span><a class="linkbtn" href="/#private/bitcoin/back">Bring back</a></div>`);
-  const cur = $('#use-amt')?.value ?? S.useAmt;
-  $('#uses').innerHTML = `<div class="lbl"><span>Amount</span><span class="mute">optional</span></div><div class="amt"><input id="use-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label="tETH to use" value="${esc(cur)}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>`
-    + `<div id="use-rows">${useRowsHtml()}</div>`;
-  $('#use-note').textContent = 'These open tacit.finance. Swap and Back to ETH carry your amount. Sign in there with the same wallet or passkey.';
+  // the amount box is built once, so a repaint (every minute) keeps its focus and caret; only the links under it are drawn again
+  if (!$('#use-amt')) $('#uses').innerHTML = `<div class="lbl"><span>Amount</span><span class="mute">optional</span></div><div class="amt"><input id="use-amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="tETH to use" value="${esc(S.useAmt)}"><span class="u"><svg class="tk sm" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</span></div>`
+    + '<div id="use-rows"></div>';
+  $('#use-rows').innerHTML = useRowsHtml();
+  $('#use-note').textContent = 'These open on the front page. Swap and Back to ETH carry your amount. Use the same wallet or passkey there.';
 }
 const useRowsHtml = () => useLinks().map(([href, t, sub, kind, mark]) => `<a class="use" href="${esc(href)}"${kind === 'scroll' ? ' data-scroll' : ''}><svg class="tk sm" aria-hidden="true"><use href="#tk-${mark}"/></svg><b>${esc(t)}</b><span>${esc(sub)}</span><i aria-hidden="true">→</i></a>`).join('');
 
@@ -1030,7 +1081,7 @@ function renderFarm() {
   const p = D.program, e = p?.epoch, rows = D.rows, px = ethUsd(), tacUsd = D.rates.tacEth && px ? D.rates.tacEth * px : null;
   if (!p) { $('#fm-stats').innerHTML = '<p class="note">Reading the farms…</p>'; return; }
   if (!e?.active || !rows.length) { $('#fm-stats').innerHTML = `<p class="note">The farms are between reward periods. They show here when the next one starts.</p>`; $('#pools').innerHTML = ''; $('#fm-note').textContent = ''; return; }
-  const aprs = rows.map((r) => r.apr).filter((a) => a != null), day = Number(e.ratePerDayTac), end = programEnds(p);
+  const aprs = rows.map((r) => r.apr).filter((a) => a != null), day = rows.reduce((a, r) => a + r.perDay, 0), end = programEnds(p);
   const cell = (k, v, s = '') => `<div><span class="k">${k}</span><b class="num">${v}</b>${s ? `<span class="s">${s}</span>` : ''}</div>`;
   $('#fm-stats').innerHTML = cell('Best APR now', aprs.length ? aprTxt(Math.max(...aprs)) : '—', 'paid in TAC, swap fees on top')
     + cell('Rewards', `<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>${Math.round(day).toLocaleString('en-US')} TAC`, `a day${tacUsd ? ` · about ${usd(day * tacUsd)}` : ''}`)
@@ -1039,15 +1090,15 @@ function renderFarm() {
   const icon = (k) => `<svg class="tk sm" aria-hidden="true"><use href="#tk-${k}"/></svg>`;
   const mine = key.unlocked && D.held?.pub === key.key.pubHex ? positionsIn(rows, D.held.positions) : new Map();
   const dp = (r) => (r.other === 'cBTC' ? 6 : 2), amt = (x, d) => (x < 0.01 && x > 0 ? 'under 0.01' : grp(x, d));
-  const farmedPct = (f) => { const p = f * 100; return p > 0 && p < 1 ? 'under 1%' : p >= 99.5 && p < 99.95 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`; };
+  // each farm is joined on the front page's Earn card, on that pool, with ETH from the wallet or tETH already private
   $('#pools').innerHTML = rows.map((r) => {
     const m = mine.get(r.pid);
-    return `<a class="pf" href="/#farm/private-${r.pid}"><span class="nm"><span class="pairtk">${icon('teth')}${icon(r.other.toLowerCase())}</span>${esc(r.name)}${m ? '<span class="tag">yours</span>' : ''}</span><span class="rt num">${esc(aprTxt(r.apr))}<small>${r.perDay > 0 ? `${Math.round(r.perDay).toLocaleString('en-US')} TAC a day` : 'no reward now'}</small></span><i aria-hidden="true">→</i>`
-      + `<span class="sb">${esc(r.depthEth < 0.01 ? 'under 0.01' : grp(r.depthEth, 2))} ETH deep${r.bondedPct != null ? ` · ${farmedPct(r.bondedPct)} farmed` : ''} · holds ${esc(amt(r.tethSide, 2))} tETH + ${esc(amt(r.otherSide, dp(r)))} ${esc(r.other)}</span>`
+    return `<a class="pf" href="/#card=earn:ether:p${r.pid}"><span class="nm"><span class="pairtk">${icon('teth')}${icon(r.other.toLowerCase())}</span>${esc(r.name)}${m ? '<span class="tag">yours</span>' : ''}</span><span class="rt num">${esc(aprTxt(r.apr))}<small>APR</small></span><i aria-hidden="true">→</i>`
+      + `<span class="sb">${esc(r.depthEth < 0.01 ? 'under 0.01' : grp(r.depthEth, 2))} ETH deep · ${r.perDay > 0 ? `${Math.round(r.perDay).toLocaleString('en-US')} TAC a day` : 'no reward now'}</span>`
       + (m ? `<span class="sb mine">Yours: ${esc(amt(m.teth, 4))} tETH + ${esc(amt(m.other, dp(r)))} ${esc(r.other)} · ${esc(grp(m.earned, 2))} TAC earned${m.perDay > 0 ? ` · about ${esc(m.perDay >= 10 ? grp(m.perDay, 0) : m.perDay.toFixed(2))} TAC a day` : ''}</span>` : '') + '</a>';
   }).join('');
   const heldHere = key.unlocked && D.held?.pub === key.key.pubHex;
-  $('#fm-note').innerHTML = `Join, harvest and exit on tacit.finance. ${!key.unlocked ? '<button class="linkbtn" type="button" id="fm-signin">Sign in to see yours</button>' : heldHere && D.held.loading ? 'Reading your positions…' : heldHere && D.held.positions == null && !D.held.err ? 'Could not read your positions.' : ''}`;
+  $('#fm-note').innerHTML = `Join with ETH or tETH. ${!key.unlocked ? '<button class="linkbtn" type="button" id="fm-signin">Sign in to see yours</button>' : heldHere && D.held.loading ? 'Reading your positions…' : heldHere && D.held.positions == null && !D.held.err ? 'Could not read your positions.' : ''}`;
 }
 
 function renderMoves() {
@@ -1063,7 +1114,7 @@ function renderMoves() {
 }
 
 function renderAbout() {
-  const P = D.pool, link = (a, t) => `<a href="${SCAN}address/${a}" target="_blank" rel="noopener noreferrer">${t || `${a.slice(0, 8)}…${a.slice(-6)}`}</a>`;
+  const P = D.pool, link = (a, t) => `<a href="${SCAN}address/${a}" target="_blank" rel="noopener noreferrer">${t || addrFlat(a, 6, 8)}</a>`;
   $('#about').innerHTML = '<p><b>tETH</b> is ETH that earns privately, on either chain: one for one with ETH in the Tacit pool, and ETH again whenever you take it out. The chain shows neither what you hold nor who you pay.</p>';
   const fee = D.floor ? fmtUnits(D.floor, 18, 5) : null;
   const main = [
@@ -1086,10 +1137,9 @@ function renderAbout() {
 async function loadFront() { const p = await readPool(false); if (p) D.pool = p; }
 async function loadWhole() {
   const p = await readPool(true);
-  if (!p?.flows) return;
+  if (!p) return;
   D.pool = { ...(D.pool || {}), ...p, flows: null };
-  D.hist = heldHistory(p.flows, p.held);
-  D.hist.pts = D.hist.pts;
+  if (p.flows) D.hist = heldHistory(p.flows, p.held);
 }
 async function loadRates() { D.rates = { ...D.rates, ...(await readRates()) }; }
 async function loadFarms() { const p = await readProgram(); if (p?.epoch) D.program = p; D.rows = poolRows(D.program, D.rates); }
@@ -1105,10 +1155,16 @@ $('#amt').addEventListener('input', (e) => { S.amt = e.target.value; renderGo();
 $('#amt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#go').disabled) $('#go').click(); });
 $('#amt').addEventListener('focus', () => { getUx().then((t) => t.warmWrapLogs?.()).catch(() => {}); }, { once: true });
 $('#chips').addEventListener('click', (e) => { const b = e.target.closest('[data-amt]'); if (!b || S.busy) return; S.amt = b.dataset.amt; $('#amt').value = S.amt; renderChips(); requote(); keepInHash(); });
-$('#in-bal').addEventListener('click', () => {
+$('#in-bal').addEventListener('click', async () => {
   const have = spendable();
   if (have == null || S.busy) return;
-  const v = have > GAS_RESERVE ? ((have - GAS_RESERVE) / E10) * E10 : 0n;
+  let v = have > GAS_RESERVE ? ((have - GAS_RESERVE) / E10) * E10 : 0n;
+  // On the relay's lane the tip comes out of the same ETH: Max is the balance less the reserve and the tip quoted for that much (a smaller amount asks no larger a tip).
+  if (v && laneNow() === 'relay') {
+    S.amt = plain(v); $('#amt').value = S.amt; const my = ++S.seq; S.quote = { wei: v, loading: true }; renderChips(); renderQuote(); renderGo();
+    try { const { tip } = await wrapQuote(v); v = v > tip ? ((v - tip) / E10) * E10 : 0n; } catch { }
+    if (my !== S.seq) return;
+  }
   S.amt = v ? plain(v) : ''; $('#amt').value = S.amt; renderChips(); requote(); keepInHash();
 });
 $('#go').addEventListener('click', () => { say(''); press(); });
@@ -1155,14 +1211,15 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#hint
 }
 
 renderChips(); renderQuote(); renderGo(); renderAbout(); renderLanes(); renderBtc(); renderOwn();
+// the pool's own view of the stats (preloaded) carries the head's figures and the history, so it is the one read of them at the start; the short view serves the minute's tick
 const whole = loadWhole().catch(() => {});
 whole.then(() => { S.histFailed = !D.hist; renderChart(); renderMoves(); renderHead(); });
-Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); renderChart(); }), loadFront().then(renderHead), loadRates().then(() => { renderHead(); renderLanes(); renderQuote(); return loadFarms(); }).then(paintAll), loadFloor().then(() => { renderAbout(); renderUse(); })]).then(() => {
+Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); renderChart(); }), whole, loadRates().then(() => { renderHead(); renderLanes(); renderQuote(); return loadFarms(); }).then(paintAll), loadFloor().then(() => { renderAbout(); renderUse(); })]).then(() => {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
   S.ready = true;
-  if (params.get('amount') && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64 && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
   paintAll();
-  whole.then(() => { S.histFailed = !D.hist; paintAll(); });
 });
-setInterval(() => { if (!document.hidden && !S.busy) { loadFront().then(renderHead).catch(() => {}); loadRates().then(() => loadFarms()).then(paintAll).catch(() => {}); loadMarket().then(paintAll).catch(() => {}); if (W.account) readBalances().then(() => { renderBalance(); renderGo(); }).catch(() => {}); } }, 60e3);
+// the minute's reads, painted once when they are all in
+setInterval(() => { if (!document.hidden && !S.busy) { Promise.allSettled([loadFront(), loadRates().then(() => loadFarms()), loadMarket()]).then(paintAll); if (W.account) readBalances().then(() => { renderBalance(); renderGo(); }).catch(() => {}); } }, 60e3);

@@ -74,12 +74,17 @@ async function newContext() {
   await ctx.exposeFunction('__log', (m) => { calls.push(m); });
   await ctx.addInitScript(WALLET);
   await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, (r) => r.abort());
+  // nor does a WebSocket (the pages dial public Nostr relays) leave it: closed at once, as a relay that is down would
+  await ctx.routeWebSocket(/^wss?:\/\/(?!127\.0\.0\.1|localhost)/, (ws) => ws.close());
+  // the computer's own prover (a page may look for it): never this machine's real one
+  await ctx.route('http://127.0.0.1:47815/**', (r) => r.abort('connectionrefused'));
   return { ctx, calls, asked: (m) => calls.filter((c) => c === m).length, clear: () => { calls.length = 0; } };
 }
 async function open(ctx, path) {
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
-  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource|net::|ERR_FAILED/.test(t)) errors.push(t); } });
+  // a request that could not leave the machine, or a public relay (a WebSocket, which the route above does not catch) that is down, is not the page's error
+  page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/Content Security Policy|Refused to/i.test(t)) blocked.push(t); else if (!/Failed to load resource|net::|ERR_FAILED|WebSocket connection to 'wss?:\/\/(?!127\.0\.0\.1|localhost)/.test(t)) errors.push(t); } });
   await page.goto(`http://127.0.0.1:${WEB}${path}`);
   return { page, errors, blocked };
 }
@@ -194,7 +199,7 @@ try {
   const EVM = {
     front: { path: '/', chip: '#wallet', sheet: '#sheet-wallet', change: '[data-wc-change]', off: '[data-wc-off]' },
     eth: { path: '/pay/eth/', chip: '#wallet', sheet: '#sheet-wallet', change: '#w-wc-change', off: '#w-wc-off' },
-    keeper: { path: '/weld/keeper/', chip: '#wallet', sheet: '#sheet-wc', change: '[data-change]', off: '[data-off]' },
+    keeper: { path: '/prove/#tab=bitcoin', chip: '#wallet', sheet: '#sheet-wc', change: '[data-change]', off: '[data-off]' },
     hub: { path: '/pay/', chip: '#wallet', sheet: '#sheet-wallet', off: '#w-wc-off' },
   };
   for (const [k, P] of Object.entries(EVM)) {
@@ -227,7 +232,7 @@ try {
   // tabs, on the front page's wallet: the keeper page follows a Disconnect on the front page, and both follow a connect made in a third tab
   c = await newContext();
   await seed(c.ctx, { account: 0 });
-  const f = await open(c.ctx, '/'), kp = await open(c.ctx, '/weld/keeper/');
+  const f = await open(c.ctx, '/'), kp = await open(c.ctx, '/prove/#tab=bitcoin');
   ok((await showing(f.page, SHORT_A)) && (await showing(kp.page, SHORT_A)), 'two tabs of the front page\'s wallet are connected');
   await f.page.click('#wallet');
   await f.page.waitForSelector('#sheet-wallet [data-wc-off]', { state: 'visible' });

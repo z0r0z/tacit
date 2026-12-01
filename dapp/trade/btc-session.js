@@ -1,11 +1,13 @@
 // Bitcoin for the trade page: tacit.js loaded for this visit, and the key a visitor opens to sign with. The key lives in tacit.js's wallet
-// object until it is locked and is never stored. What is stored is the public record of how it was opened, which every page that opens a
+// object until it is locked, and kept for this tab (tab-key.js). What else is stored is the public record of how it was opened, which every page that opens a
 // Tacit key reads (tacit-wallet-known.js), so a visitor is offered the wallet they already use.
 //
 // These are the ways in /tac has (dapp/tac/app.js) that need nothing but the wallet or the passkey itself. A key pasted in, one saved in
 // the browser and one an extension funds each ask for a passphrase in tacit.js's own dialogs, which belong to the classic app.
 
-const TACIT_URL = '/tacit.js?cb=0bd37721', KNOWN_URL = '/tacit-wallet-known.js?cb=ed4c75b7', EVM_URL = '/evm-wallet.js?cb=c3c99d5c';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/tab-key.js?cb=18dd5b40';
+
+const TACIT_URL = '/tacit.js?cb=fbe4ccce', KNOWN_URL = '/tacit-wallet-known.js?cb=ec5b5193', EVM_URL = '/evm-wallet.js?cb=ed67f38d';
 const DEPS_URL = '/vendor/tacit-deps.min.js', PRF_URL = '/prf-wallet.js';
 const RECORD = 'tacit-trade-id-v1';                                           // how this page last opened a key: public data only
 const KNOWN_IDS = [RECORD, 'tacit-tac-id-v1', 'tacit-pay-hub-id-v1', 'tacit-lite-id-v1', 'tacit-pay-id-v1'];
@@ -42,7 +44,30 @@ function restoreNetwork() {
 
 // `moved(text)`: the wallet that opened the key has moved to another account or locked, and `text` says so. The page locks the key in full and says it;
 // a page that gives no `moved` has the session lock.
-export function makeBtcSession({ moved = null } = {}) {
+// A Bitcoin wallet's way in, in a turn of tacit.js (`T`): the wallet signs, and the key it opens is taken out of tacit.js's wallet with `tPriv`.
+// `k` is the record of a wallet opened before, whose account must be the one connected. /trade and the fast bridge page both open a key this way.
+const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); };
+export async function openBtcWallet(T, { k = null, tPriv, passkey = false }) {
+  T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null;
+  const av = T.extWallet.available();
+  if (!av.satsConnect && !av.unisat) throw new Error(`No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat${passkey ? ', or use a passkey' : ''}.`);
+  const st = await T.extWallet.connectDefault();
+  mainnetBtc(st.address);
+  if (k?.address && st.address !== k.address) { T.extWallet.state = null; throw new Error(`Switch your Bitcoin wallet to ${short(k.address, 6)}, the account this Tacit wallet was opened with.`); }
+  // A wallet enrolled before signs once and must open the key it opened then; a new one signs twice, the second proving it signs the same way.
+  const prior = k?.btc?.address === st.address ? k.btc : T.btcWallet._read?.();
+  T.btcWallet.state = prior?.address === st.address ? prior : null;
+  try {
+    if (T.btcWallet.state) await T.btcWallet.login(); else await T.btcWallet.enroll();
+    return { mode: 'btc', priv: tPriv(), pubHex: T.btcWallet.state.tacitPubkey, address: st.address, btc: { ...T.btcWallet.state } };
+  } catch (e) {
+    if (e?._btcNonDeterministic) { T.btcWallet.state = null; T.extWallet.state = null; throw new Error('This Bitcoin wallet signs differently each time, so it cannot open a Tacit wallet by itself. Open your Tacit wallet in the classic app, or use a passkey or an Ethereum wallet.'); }
+    T.extWallet.state = null; throw e;
+  }
+}
+
+// `busy()`: true while the page is in the middle of an action; a key is not locked for lack of use while it is.
+export function makeBtcSession({ moved = null, busy = null } = {}) {
   let T = null, D = null, prf = null, K = null, evm = null, loading = null, key = null, walletQ = Promise.resolve();
   const listeners = new Set(), emit = () => listeners.forEach((f) => { try { f(); } catch { /* a listener must not break the session */ } });
 
@@ -71,8 +96,9 @@ export function makeBtcSession({ moved = null } = {}) {
   const turn = (fn) => { const r = walletQ.then(async () => { await load(); return keepShared(fn); }); walletQ = r.catch(() => {}); return r; };
 
   const pubOf = (privHex) => D.bytesToHex(D.secp.getPublicKey(D.hexToBytes(privHex), true));
+  // `signal` (from the sign-in sheet's Cancel): the wallet's own prompt cannot be taken back, but a key whose sign-in was cancelled is never opened by it
+  const live = (signal) => { if (signal?.aborted) throw Object.assign(new Error('Cancelled in your wallet.'), { code: 4001, unlockCancelled: true }); };
   const tPriv = () => { const h = D.bytesToHex(T.wallet.priv); T.wallet.priv.fill(0); T.wallet.priv = null; return h; };
-  const mainnetBtc = (a) => { if (!/^(bc1|[13])/i.test(String(a || ''))) throw new Error('Your Bitcoin wallet is on a test network. Switch it to mainnet.'); };
 
   // Every way in ends here: the key goes into tacit.js for this visit, and only the key the wallet said it would open.
   async function setKey(k) {
@@ -87,6 +113,7 @@ export function makeBtcSession({ moved = null } = {}) {
     });
     key = { ...rest, pubHex };
     writeJson(RECORD, key);
+    tabKeyWrite({ ...k, pubHex });
     emit();
   }
   function forget() {
@@ -96,15 +123,17 @@ export function makeBtcSession({ moved = null } = {}) {
 
   // The ways in, each ending in setKey. `pick(list)` chooses among several Ethereum wallets (the page's own picker).
   const open = {
-    async eth(k, pick) {
+    async eth(k, pick, { wc = false, onStep, signal } = {}) {
       await load();
-      const id = await evm.deriveIdentity({ pick, expect: k?.address });
+      const id = await evm.deriveIdentity({ pick, expect: k?.address, wc, onStep, signal });
+      live(signal);
       await setKey({ mode: 'eth', priv: id.priv, pubHex: k?.pubHex || id.pubHex, address: '0x' + lc(id.address).replace(/^0x/, '') });
     },
-    async passkey(k) {
+    async passkey(k, _pick, { signal } = {}) {
       await load();
       if (!prf.isPasskeyAvailable()) throw new Error('Passkeys need a browser that supports them.');
-      const r = await prf.prfLogin({ credentialId: k?.credentialId });
+      const r = await prf.prfLogin({ credentialId: k?.credentialId, signal });
+      if (signal?.aborted) { r.priv.fill(0); live(signal); }
       const pubHex = D.bytesToHex(r.pub), m = prf.loadPrfMap();
       const label = k?.label || Object.keys(m).find((l) => m[l]?.credentialId === r.credentialId) || `passkey-${pubHex.slice(0, 6)}`;
       m[label] = { credentialId: r.credentialId, pubkey: pubHex, createdAt: m[label]?.createdAt || Date.now(), lastUsed: m[label]?.lastUsed ?? Date.now() };
@@ -112,38 +141,24 @@ export function makeBtcSession({ moved = null } = {}) {
       const priv = D.bytesToHex(r.priv); r.priv.fill(0);
       await setKey({ mode: 'passkey', priv, pubHex, label, credentialId: r.credentialId });
     },
-    async newPasskey() {
+    async newPasskey({ signal } = {}) {
       await load();
       if (!prf.isPasskeyAvailable()) throw new Error('Passkeys need a browser that supports them.');
       const m = prf.loadPrfMap();
       let label = 'Tacit', n = 1;
       while (m[label]) label = `Tacit ${++n}`;
-      const r = await prf.prfRegister(label);
+      const r = await prf.prfRegister(label, { signal });
+      if (signal?.aborted) { r.priv.fill(0); live(signal); }
       m[label] = { credentialId: r.credentialId, pubkey: r.pubHex, createdAt: Date.now(), lastUsed: Date.now() };
       prf.savePrfMap(m);
       const priv = D.bytesToHex(r.priv); r.priv.fill(0);
       await setKey({ mode: 'passkey', priv, pubHex: r.pubHex, label, credentialId: r.credentialId });
     },
-    async btc(k) {
+    async btc(k, _pick, { signal } = {}) {
       await load();
-      await setKey(await turn(async () => {
-        T.wallet.priv = null; T.wallet.pub = null; T.wallet.mode = null;
-        const av = T.extWallet.available();
-        if (!av.satsConnect && !av.unisat) throw new Error(`No Bitcoin wallet found in this browser. Install Xverse, Leather or UniSat${prf.isPasskeyAvailable() ? ', or use a passkey' : ''}.`);
-        const st = await T.extWallet.connectDefault();
-        mainnetBtc(st.address);
-        if (k?.address && st.address !== k.address) { T.extWallet.state = null; throw new Error(`Switch your Bitcoin wallet to ${short(k.address, 6)}, the account this Tacit wallet was opened with.`); }
-        // A wallet enrolled before signs once and must open the key it opened then; a new one signs twice, the second proving it signs the same way.
-        const prior = k?.btc?.address === st.address ? k.btc : T.btcWallet._read?.();
-        T.btcWallet.state = prior?.address === st.address ? prior : null;
-        try {
-          if (T.btcWallet.state) await T.btcWallet.login(); else await T.btcWallet.enroll();
-          return { mode: 'btc', priv: tPriv(), pubHex: T.btcWallet.state.tacitPubkey, address: st.address, btc: { ...T.btcWallet.state } };
-        } catch (e) {
-          if (e?._btcNonDeterministic) { T.btcWallet.state = null; T.extWallet.state = null; throw new Error('This Bitcoin wallet signs differently each time, so it cannot open a Tacit wallet by itself. Open your Tacit wallet in the classic app, or use a passkey or an Ethereum wallet.'); }
-          T.extWallet.state = null; throw e;
-        }
-      }));
+      const opened = await turn(() => openBtcWallet(T, { k, tPriv, passkey: prf.isPasskeyAvailable() }));
+      if (signal?.aborted) { try { forget(); } catch { } live(signal); }
+      await setKey(opened);
     },
   };
 
@@ -157,16 +172,31 @@ export function makeBtcSession({ moved = null } = {}) {
     const a = lc((e.detail?.accounts || [])[0]);
     if (a && a === lc(key.address)) return;
     const why = `Your wallet ${a ? 'switched accounts' : 'locked'}, so the Tacit key opened with it was locked. Open it again to continue.`;
+    tabKeyClear();
     if (moved) moved(why); else { forget(); emit(); }
   });
+  // The key this tab opened on another page of the site (tab-key.js), opened again with no sign-in: one that needs no wallet at once, an
+  // Ethereum wallet's once that wallet answers, without a prompt, as the account that opened it (any other answer, or none, locks it).
+  // and an open key is locked after IDLE with no use of the page (tab-key.js), the way the sign-in sheet says it is
+  tabKeyWatch({ busy, onIdle: (why) => { if (!key) return; if (moved) moved(why); else { forget(); emit(); } } });
+  // (also when another session of this page opens a key after this one loaded: a session that already holds a key keeps it)
+  const adopt = () => {
+    const kept = key ? null : tabKeyRead();
+    if (kept && kept.mode !== 'eth') load().then(() => key || setKey(kept)).catch(() => tabKeyClear());
+    else if (kept?.mode === 'eth') {
+      load().then(() => evm.restore()).then((c) => { if (key) return; if (c && '0x' + lc(c.address) === lc(kept.address)) return setKey(kept); tabKeyClear(); }).catch(() => tabKeyClear());
+    }
+  };
+  adopt();
+  onTabKey(adopt);
   return {
     load, turn, open, setKey,
     get T() { return T; }, get D() { return D; }, get key() { return key; }, get unlocked() { return !!(key && T && T.wallet.priv); },
     get address() { return key && T ? T.wallet.address() : null; },
     known: () => usable(knownIds().primary), other: () => usable(knownIds().other),
-    passkeyAvailable: () => !!prf?.isPasskeyAvailable?.(), ethAvailable: () => !!evm?.available?.(),
+    passkeyAvailable: () => !!prf?.isPasskeyAvailable?.(), ethAvailable: () => !!evm?.available?.(), warm: () => evm?.warm?.(), soleWallet: () => evm?.soleWallet?.() || null, canPair: () => !!evm?.canPair?.(),
     btcSeen: () => !!(window.btc_providers?.length || window.XverseProviders?.BitcoinProvider || window.LeatherProvider || window.unisat),
-    lock() { forget(); emit(); },
+    lock() { forget(); tabKeyClear(); emit(); },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
 }

@@ -1,8 +1,10 @@
-import { makeConnect } from '/trade/connect.js?cb=de979716';
-import { esc } from '/trade/sheet.js?cb=84cda8f2';
-import { API, $, short, fmtUnits, rpc } from '/trade/util.js?cb=dcf3a4f2';
+import { makeConnect } from '/trade/connect.js?cb=7c560a8f';
+import { declinedWords } from '/wallet-prompts.js';
+import { addrView } from '/address-view.js?cb=58dd4914';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { API, $, short, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS, DISCORD_MIN_TAC_ERC20 } from '/discord/message.js?cb=0232a98d';
-import { TAC as TAC_ERC20, FARM, POOL } from '/trade/farm-read.js?cb=112a01b9';
+import { TAC as TAC_ERC20, FARM, POOL } from '/trade/farm-read.js?cb=fb6ec72f';
 import { readPrecisionTacStake } from '/discord/holdings.js?cb=48f774e8';
 
 // The Discord verification panel sends a holder here: the link carries a one-time nonce (#gate=<32 hex>, made for one Discord account, good for ten minutes).
@@ -24,7 +26,7 @@ function takeNonce() {
 }
 const forgetNonce = () => { try { sessionStorage.removeItem(NONCE_KEY); } catch { /* nothing kept */ } };
 
-const S = { nonce: takeNonce(), bal: null, farmBal: null, reading: false, readSeq: 0, busy: false, done: false, note: '', bad: false };
+const S = { nonce: takeNonce(), bal: null, farmBal: null, reading: false, readSeq: 0, busy: false, done: false, note: '', bad: false, who: undefined };
 const say = (text, bad = false) => { S.note = text; S.bad = bad; paintNote(); };
 const conn = makeConnect({
   describe: 'Discord holder role: show you hold TAC', name: 'tacit discord', rewards: false,
@@ -85,8 +87,9 @@ function render() {
   const label = S.busy ? 'Waiting for your wallet…' : !on ? 'Connect wallet' : S.reading ? 'Reading your TAC…' : enough ? 'Verify' : `Needs at least ${NEED}`;
   root.innerHTML = `<p class="eyebrow">Holder role</p>
     <h2>Show you hold TAC.</h2>
+    <p class="note" id="who">The role goes to the Discord account ${S.who === undefined ? '…' : S.who ? `<b>${esc(S.who)}</b>` : 'this link was made for'}. If that is not your account, close this page: it goes to that account whoever signs.</p>
     <div class="rows flat">
-      <div class="kv"><span>Account</span><b>${on ? `<svg class="tk xs" role="img" aria-label="Ethereum"><title>Ethereum</title><use href="#c-eth"/></svg>${esc(short(W.account, 6))}` : 'Not connected'}${on ? ' <button class="linkbtn" type="button" id="swap-acct">change</button>' : ''}</b></div>
+      <div class="kv"><span>Account</span><b>${on ? `<svg class="tk xs" role="img" aria-label="Ethereum"><title>Ethereum</title><use href="#c-eth"/></svg>${addrView(W.account, 6)}` : 'Not connected'}${on ? ' <button class="linkbtn" type="button" id="swap-acct">change</button>' : ''}</b></div>
       <div class="kv"><span>TAC in wallet</span><b class="num"><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>${esc(balance(S.bal))}</b></div>
       <div class="kv"><span>Needed</span><b><svg class="tk xs" aria-hidden="true"><use href="#tk-tac"/></svg>${esc(NEED)}</b></div>
       <div class="kv"><span>TAC in Precision farm</span><b class="num">${esc(balance(S.farmBal))}</b></div>
@@ -118,7 +121,7 @@ async function go() {
     forgetNonce(); S.nonce = null; S.done = true;
   } catch (e) {
     if (e.status === 404) { forgetNonce(); S.nonce = null; }
-    say(e.userStopped ? 'Cancelled in your wallet. Nothing was sent.' : failure(e), !e.userStopped);
+    say(e.userStopped ? declinedWords(e, 'Nothing was sent.') : failure(e), !e.userStopped);
   } finally { S.busy = false; render(); }
 }
 // The API's words for what went wrong, said plainly. 404: the link has lapsed; 409: it has been used.
@@ -128,4 +131,10 @@ function failure(e) {
   return String(e.message || 'Something went wrong.').replace(/^discord_gate:\s*/, '');
 }
 
+// whose account the link is for, read from the API with the link's own token, shown before anything is signed
+if (S.nonce) {
+  fetch(`${API}/discord/gate/${S.nonce}`, { signal: AbortSignal.timeout(15e3) })
+    .then((r) => (r.ok ? r.json() : null)).then((j) => { S.who = j && typeof j.username === 'string' ? j.username : ''; render(); })
+    .catch(() => { S.who = ''; render(); });
+}
 render();

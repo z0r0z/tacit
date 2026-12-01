@@ -1,28 +1,50 @@
 import { secp, keccak_256 } from '/vendor/tacit-deps.min.js';
-import { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS, NameError } from '/confidential-names.js?cb=9efdff52';
+import { makeConfidentialNames, makeMainnetCall, MAINNET_RPCS, NameError } from '/confidential-names.js?cb=5a3ba07b';
 import { bodyType } from '/rpc-body.js';
-import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js?cb=6a6bb45f';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=de979716';
-import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=112a01b9';
-import { rememberOwed } from '/trade/rewards-dot.js?cb=f9cbe2e7';
+import { makeTacAirdrop } from '/tac-airdrop.js';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=7c560a8f';
+import { rpc as readRpc } from '/trade/util.js?cb=9c8b4133';
+import { nodeHealth } from '/trade/rpc.js';
+import { batchReads } from '/trade/batch.js';
+import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
+import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
 import { readTasks } from '/rewards/earn.js?cb=74689244';
-import { readCampaign, bestApr } from '/trade/lp-campaign.js?cb=9d89e80f';
-import { DEPLOYMENTS } from '/vault/deployments.js?cb=4af96594';
+import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
+import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
+import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 
 const NO_SEND = ['0x0000000000000000000000000000000000000000', '0xa1313eb9f3a445606d9583bcac3ebeb56a858279', '0x000000c918e44a3a443937fa7594ea4f7c95d6b9', '0x4b4cb98d0c836c2783ac46f0078b904dab533ae8'];
-const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1';
+const API = 'https://api.tacit.finance', DISTRIBUTOR = '0x000000C918e44A3a443937fA7594eA4f7C95D6b9', BOARD = 500, KEEP = 60e3, RECENT = 'tacit-rewards-recent-v1', PENDING = 'tacit-rewards-pending-v1';
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
+const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } });
 const names = makeConfidentialNames({ call: makeMainnetCall({}), secp, keccak256: keccak_256 });
-const call = makeRpcCall({ rpcs: MAINNET_RPCS });
+const call = batchReads(({ to, data, from }) => readRpc('eth_call', [{ to: to.toLowerCase(), data, ...(from ? { from: from.toLowerCase() } : {}) }, 'latest'], undefined, { health })
+  .catch((e) => { throw e?.revert ? Object.assign(e, { code: 3 }) : e; }));
 const air = makeTacAirdrop({ call, keccak256: keccak_256 });
 const within = (s) => (s && AbortSignal.any ? AbortSignal.any([s, AbortSignal.timeout(20e3)]) : AbortSignal.timeout(20e3));
 const get = (path, signal) => fetch(`${API}/${path}`, { signal: within(signal) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { } } };
+// A points read tries twice (a cold service answers the second time) and says why the last try failed.
+async function readJson(path, signal, why) {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(`${API}/${path}`, { signal: within(signal) });
+      if (r.ok) return await r.json();
+      why.v = `HTTP ${r.status}`;
+      if (r.status < 500 && r.status !== 429) return null;
+    } catch (e) {
+      if (signal?.aborted) return null;
+      why.v = e?.name === 'TimeoutError' ? 'timed out' : 'network error';
+    }
+    if (i === 0) await new Promise((res) => setTimeout(res, 800));
+  }
+  return null;
+}
 const connect = makeConnect({
   describe: 'Farm TAC, and look up and claim the airdrop and points.',
   rewards: false,
@@ -54,12 +76,15 @@ function checksumOk(a) {
 }
 
 const kept = new Map();
-function keep(key, make) {
+// (a read is shared while it is fresh, but not one whose signal a later lookup aborted: that one ends as a failed read; and a read that fails
+// takes out only its own entry, not a newer one)
+function keep(key, make, signal = null) {
   const hit = kept.get(key);
-  if (hit && Date.now() - hit.at < KEEP) return hit.p;
+  if (hit && Date.now() - hit.at < KEEP && !hit.signal?.aborted) return hit.p;
   const p = make();
-  kept.set(key, { at: Date.now(), p });
-  p.then((v) => { if (v == null || v.reason === 'error' || v.error) kept.delete(key); }, () => kept.delete(key));
+  kept.set(key, { at: Date.now(), p, signal });
+  const drop = () => { if (kept.get(key)?.p === p) kept.delete(key); };
+  p.then((v) => { if (v == null || v.reason === 'error' || v.error) drop(); }, drop);
   return p;
 }
 
@@ -84,12 +109,13 @@ function identify(raw) {
 const claimedOn = (address) => call({ to: DISTRIBUTOR, data: `0xc884ef83${address.slice(2).padStart(64, '0')}` }).then(BigInt);
 const capNow = () => keep('cap', () => get('leaderboard?day=today&limit=1').then((d) => {
   const c = (d?.program?.rateCap || []).filter((x) => x.fromDay <= d.day).sort((a, b) => b.fromDay - a.fromDay)[0];
-  return d?.program ? { program: d.program, day: d.day, cap: c ? BigInt(c.maxWeiPerPoint) : null, programDay: d.programDay, programDays: d.programDays, settleAt: ((d.day + 1) * 86400 + (Number(d.program.settleGraceSecs) || 0)) * 1000 } : null;
+  return d?.program ? { program: d.program, day: d.day, cap: c && c.maxWeiPerPoint != null ? BigInt(c.maxWeiPerPoint) : null, programDay: d.programDay, programDays: d.programDays, settleAt: ((d.day + 1) * 86400 + (Number(d.program.settleGraceSecs) || 0)) * 1000 } : null;
 }));
 function readPoints(address, signal) {
   return keep(`points:${address}`, async () => {
-    const [p, c, paid, prog] = await Promise.all([get(`points/${address}`, signal), get(`claim/${address}`, signal), claimedOn(address).catch(() => null), capNow().catch(() => null)]);
-    if (!p) return { error: true };
+    const why = {};
+    const [p, c, paid, prog] = await Promise.all([readJson(`points/${address}`, signal, why), readJson(`claim/${address}`, signal, why), claimedOn(address).catch(() => null), capNow().catch(() => null)]);
+    if (!p || !c) return { error: true, why: why.v };                                            // /claim answers 0 for an account with nothing: no answer is a read that failed, not nothing owed
     const earned = BigInt(c?.cumulativeAmount || 0), claimed = paid ?? BigInt(c?.claimedWei || 0);
     const t = p.today, pts = Number(t?.points) || 0, all = Number(t?.totalPoints) || 0;
     let today = null;
@@ -99,7 +125,7 @@ function readPoints(address, signal) {
       today = { points: pts, pct: pts / all * 100, tac: own ?? (prog ? (prog.cap != null && mp * prog.cap / 1000000n < share ? mp * prog.cap / 1000000n : share) : null) };
     }
     return { points: Number(p.points) || 0, earned, claimed, owed: c?.proof && earned > claimed ? earned - claimed : 0n, unread: paid === null && earned > 0n, today, clock: prog && prog.programDay <= prog.programDays ? { day: prog.programDay, days: prog.programDays, settleAt: prog.settleAt } : null };
-  });
+  }, signal);
 }
 const readAirdrop = (address) => keep(`airdrop:${address}`, () => air.status(address));
 
@@ -107,7 +133,7 @@ let primedAt = 0;
 function prime() {
   if (Date.now() - primedAt < 300e3) return;
   primedAt = Date.now();
-  for (const u of MAINNET_RPCS) fetch(u, { method: 'POST', headers: { 'content-type': bodyType(u) }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).catch(() => {});
+  for (const u of MAINNET_RPCS.slice(0, 3)) fetch(u, { method: 'POST', headers: { 'content-type': bodyType(u) }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' }).catch(() => {});
 }
 
 let boardP = null, boardAt = 0;
@@ -142,7 +168,7 @@ const claimUi = (kind, label, address, to, amount, wei) => (wallet.available().l
   ? `<button class="act" type="button" data-claim="${kind}" data-addr="${address}" data-amt="${esc(amount)}" data-wei="${wei}">${label}</button>`
   : `<a class="act" href="${to}">${label}</a>`);
 const sendTo = (address, wei) => (wallet.available().length ? `<p class="to"><button class="linkbtn" type="button" data-to-show>Send it to another address</button></p>
-  <form class="toform" id="to-f" hidden novalidate><label class="sr" for="to-q">Where to send it: an address or a .eth, .wei or .gwei name</label><input id="to-q" placeholder="0x address or name" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"><button class="act" type="submit" data-claim="airdrop-to" data-addr="${address}" data-amt="${esc(tac(wei))}" data-wei="${wei}">Claim to this address</button></form>` : '');
+  <form class="toform" id="to-f" hidden novalidate><label class="sr" for="to-q">Where to send it: an address or a .eth, .wei or .gwei name</label><input id="to-q" placeholder="0x address or name" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off"><button class="act" type="submit" data-claim="airdrop-to" data-addr="${address}" data-amt="${esc(tac(wei))}" data-wei="${wei}">Claim to this address</button></form>` : '');
 function airdropRow(s, address) {
   if (s.reason === 'error') return lone('Airdrop', 'Could not read the airdrop. Try again in a moment.', 'warn');
   if (!s.eligible) return lone('Airdrop', 'Not on the airdrop list.');
@@ -150,20 +176,22 @@ function airdropRow(s, address) {
   const [cls, line] = s.claimed ? ['ok', 'Claimed'] : s.claimable ? [left <= 7 ? 'warn' : 'ok', `Claim by ${by} · ${left} day${left === 1 ? '' : 's'} left`] : s.reason === 'closed' ? ['mute', `Closed ${by}`] : ['warn', s.message];
   return `<div class="rw"><h3>Airdrop</h3>${figure(Number(s.amountTac), tac(s.amountWei), 'TAC')}<p class="st ${cls}">${esc(line)}</p>${s.claimable ? claimUi('airdrop', `Claim ${tac(s.amountWei)} TAC`, address, '/#airdrop', tac(s.amountWei), s.amountWei) + sendTo(address, s.amountWei) : ''}</div>`;
 }
+const inTime = (ms) => { const m = Math.max(1, Math.round(ms / 60e3)); return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`; };
 function clockLine(c) {
-  const at = new Date(c.settleAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
-  return `Day ${c.day} of ${c.days} · today’s points can be claimed after ${at} UTC`;
+  const left = c.settleAt - Date.now(), at = new Date(c.settleAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  return `Day ${c.day} of ${c.days}${left > 0 ? ` · today’s points are claimable in ${inTime(left)} (${at} UTC)` : ''}`;
 }
 function pointsRow(p, address) {
-  if (p.error) return lone('Points', 'Could not read points. Try again in a moment.', 'warn');
+  if (p.error) return lone('Points', `Could not read points${p.why ? ` (${p.why})` : ''}. Try again in a moment.`, 'warn');
   const t = p.today, pct = t ? (t.pct < 0.01 ? t.pct.toFixed(4) : t.pct < 1 ? t.pct.toFixed(3) : t.pct.toFixed(2)) : '', pts = Math.round(p.points).toLocaleString('en-US');
   const fig = p.owed > 0n ? figure(Number(p.owed) / 1e18, tac(p.owed), 'TAC') : figure(Math.round(p.points), pts, 'points');
   const kv = p.earned > 0n ? `<dl class="kv"><div><dt>Earned from finished days</dt><dd class="num">${tac(p.earned)} TAC</dd></div><div><dt>Claimed</dt><dd class="num">${tac(p.claimed)} TAC</dd></div><div><dt>To claim</dt><dd class="num">${p.unread ? 'unavailable' : `${tac(p.owed)} TAC`}</dd></div></dl>` : '';
-  return `<div class="rw"><h3>Points</h3>${fig}<p class="st mute"><span>${p.points > 0 ? `${pts} points` : 'No points yet.'}</span><span id="rank"></span></p>`
+  return `<div class="rw"><h3>Points</h3>${fig}<p class="st mute"><span>${p.points > 0 ? `${pts} points` : 'No points yet. <a href="#earn" data-earn>How to earn</a>'}</span><span id="rank"></span></p>`
     + (t ? `<p class="st mute">Today ${Math.round(t.points).toLocaleString('en-US')} points · ${pct}% of the day${t.tac != null ? ` · about ${tac(t.tac)} TAC` : ''}</p>` : '')
     + (p.claimed > 0n && p.owed <= 0n ? `<p class="st mute">${tac(p.claimed)} TAC claimed so far</p>` : '')
     + (p.points > 0 && p.clock ? `<p class="st mute clock">${clockLine(p.clock)}</p>` : '')
-    + (p.owed > 0n ? claimUi('points', `Claim ${tac(p.owed)} TAC`, address, '/#points', tac(p.owed), p.owed) : '')
+    // an amount the chain did not confirm is not offered: the row says unavailable, and the button reads again
+    + (p.owed > 0n ? (p.unread ? '<button class="act" type="button" data-again>Check again</button>' : claimUi('points', `Claim ${tac(p.owed)} TAC`, address, '/#points', tac(p.owed), p.owed)) : '')
     + (p.points > 0 ? `<details class="fold x" data-days="${address}"><summary>Points by day</summary><div class="fold-b">${kv}<div class="days"></div><p class="more"><a href="/#points">Holding proof and more in the app →</a></p></div></details>` : '')
     + '</div>';
 }
@@ -188,7 +216,7 @@ function farmRow(address) {
   const looseWorth = f && f.supply > 0n ? m.loose * f.r0 / f.supply : 0n;
   if (m.staked === 0n && m.earned === 0n && looseWorth < 10n ** 14n) return '';
   const mine = !!W.account && W.account.toLowerCase() === address;
-  const worth = m.staked > 0n ? `${eth4(m.eth)} ETH + ${tac(m.tac, 0)} TAC in the pool` : `${tac(m.loose, 4)} pool shares, not staked`;
+  const worth = m.staked > 0n ? (f && f.supply > 0n ? `${eth4(m.eth)} ETH + ${tac(m.tac, 0)} TAC in the pool` : `${tac(m.staked, 4)} pool shares staked`) : `${tac(m.loose, 4)} pool shares, not staked`;
   return `<div class="rw"><h3>Farm</h3>${figure(Number(m.earned) / 1e18, tac(m.earned, 4), 'TAC')}<p class="st mute">${esc(worth)}${f?.apr != null ? ` · ${aprText(f.apr)} APR` : ''}</p>`
     + `<button class="act" type="button" data-open-farm>${mine && m.earned > 0n ? 'Claim in the farm' : 'Open the farm'}</button></div>`;
 }
@@ -198,13 +226,22 @@ function paintTotal() {
   const sum = tot.air + tot.pts + tot.farm;
   if (!tot.bad && W.account && W.account.toLowerCase() === tot.address) rememberOwed(tot.address, tot.air > 0n || tot.pts >= 10n ** 16n);
   paint('#tot', sum > 0n ? `<b class="num">${esc(tac(sum))}</b>TAC to claim` : tot.bad ? '' : 'Nothing to claim yet');
+  paintNext(sum === 0n && !tot.bad);
 }
-const whoLine = (who, q) => `<p class="who"><b>${esc(who.name || short(who.address))}</b>${who.name ? `<span>${short(who.address)}</span>` : ''}</p>
+let farmNow = null;
+function paintNext(nothing = $('#c-next')?.dataset.on === '1') {
+  const el = $('#c-next');
+  if (!el) return;
+  el.dataset.on = nothing ? '1' : '';
+  const h = nothing ? `<div class="rw next"><h3>Start here</h3><p class="st mute">Farm TAC with ETH${farmNow?.live && farmNow.apr != null ? ` · ${aprText(farmNow.apr)} APR now` : ''}</p><button class="act" type="button" data-open-farm>Farm</button></div>` : '';
+  if (el.__h !== h) { el.__h = h; el.innerHTML = h; }
+}
+const whoLine = (who, q) => `<p class="who"><b>${who.name ? esc(who.name) : addrView(who.address, 4, 6)}</b>${who.name ? `<span>${addrView(who.address, 4, 6)}</span>` : ''}</p>
   <p class="acts"><button type="button" data-copy="${who.address}">Copy address</button><a href="https://etherscan.io/address/${who.address}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a><button type="button" data-copy="${esc(`${location.origin}/rewards/?q=${encodeURIComponent(q)}`)}" data-said="Link copied">Copy link</button></p>
   <p class="wl" id="wl"></p>
   <div id="done" aria-live="polite"></div>`;
 const SKEL = (t) => `<div class="rw ld"><h3>${t}</h3><p class="fig"><span class="sk"></span></p></div>`;
-const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-farm"></div></section>`;
+const YOURS = `<section class="card yours" id="yours"><div class="yh"><h2>Your rewards</h2><p class="tot" id="tot"></p></div><div id="c-air">${SKEL('Airdrop')}</div><div id="c-pts">${SKEL('Points')}</div><div id="c-farm"></div><div id="c-next"></div></section>`;
 const SKELETON = `<p class="who"><b><span class="sk"></span></b></p>${YOURS}`;
 
 function countUp(el) {
@@ -223,6 +260,26 @@ function fillRank(address, p) {
   if (p.error || !(p.points > 0)) return;
   rankOf(address).then((k) => { const el = $('#rank'); if (el && out.dataset.address === address) el.textContent = k > 0 ? ` · Rank #${k.toLocaleString('en-US')}` : k === 0 ? ` · Outside the top ${BOARD}` : ''; });
 }
+let shownPts = null, clockTimer = 0;   // the points row on screen, and the timer for the moment its day settles
+function paintPoints(address, p) {
+  paint('#c-pts', pointsRow(p, address)); fillRank(address, p);
+  shownPts = { address, p };
+  clearTimeout(clockTimer);
+  // once the day settles the row is read again: the countdown gives way to the day's TAC and its Claim button
+  const at = p.clock?.settleAt;
+  if (at > Date.now()) clockTimer = setTimeout(() => settledDay(address, at), at - Date.now() + 5e3);
+}
+async function settledDay(address, was) {
+  for (let i = 0; i < 5 && out.dataset.address === address; i++) {
+    kept.delete('cap'); kept.delete(`points:${address}`);
+    const p = await readPoints(address);
+    if (out.dataset.address !== address) return;
+    if (!p.error && p.clock?.settleAt !== was) { paintPoints(address, p); tot.pts = p.owed; paintTotal(); claimedNow(address, null, p0(p)); return; }
+    await sleep(60e3);   // the day's TAC is counted a little after its clock
+  }
+}
+// the countdown on the row keeps time between repaints
+setInterval(() => { const el = $('#c-pts .clock'); if (el && shownPts && out.dataset.address === shownPts.address && shownPts.p.clock) el.textContent = clockLine(shownPts.p.clock); }, 60e3);
 
 const COIN = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></svg>')}`;
 function confetti() {
@@ -259,6 +316,19 @@ function confetti() {
 
 const word = (n) => BigInt(n).toString(16).padStart(64, '0');
 const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${h.slice(0, 10)}…${h.slice(-6)} ↗</a>`;
+// A claim sent and not confirmed when its wait ran out, by (kind, address), with what the wait learned of it (`seen`: its sender and nonce): a press looks it up
+// before sending another. It is 'pending' while a node still holds it; 'confirmed' or 'failed' by its receipt, which a speed-up in the wallet may have given under
+// another hash (said in `hash`); 'gone' at once when a cancel took its place, and once none holds it and it has gone unconfirmed for a quarter of an hour (a node
+// asked may not have seen one still going round).
+const pendingOf = () => { try { const v = JSON.parse(store.get(PENDING) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
+const pendingSet = (k, v) => { const all = pendingOf(); if (v) all[k] = v; else delete all[k]; store.set(PENDING, JSON.stringify(all)); };
+async function pendingState({ hash, at, seen }) {
+  let t;
+  try { t = await wallet.trace(hash, seen, { read: (m, q) => readRpc(m, q, undefined, { health }) }); } catch { return { state: 'pending', hash }; }
+  if (t.landed) return { state: t.landed.status === '0x1' ? 'confirmed' : 'failed', hash: t.landed.transactionHash || hash };
+  if (t.replaced) return { state: 'gone', hash };
+  return { state: (t.dropped || t.unknown) && Date.now() - at > 10 * 60e3 ? 'gone' : 'pending', hash };
+}
 async function signedIn(address) {
   if (!W.account && !(await connect.connect())) throw new UserStopped();
   const mine = String(W.account || '').toLowerCase();
@@ -267,6 +337,7 @@ async function signedIn(address) {
 }
 async function pointsTx(address) {
   const attempt = async (c) => {
+    if (!c) throw new Error('Could not read your claim just now. Nothing was sent: try again in a moment.');
     const proof = c?.proof;
     if (!proof?.length || !c.cumulativeAmount) throw new Error('Nothing left to claim here.');
     const data = `0x2f52ebb7${word(c.cumulativeAmount)}${word(64)}${word(proof.length)}${proof.map((h) => h.replace(/^0x/, '').padStart(64, '0')).join('')}`;
@@ -299,24 +370,34 @@ async function claim(kind, address, btn, to = '') {
     await signedIn(address);
     btn.textContent = 'Confirm in your wallet…'; react('think');
     const send = (t) => wallet.sendTx({ to: t.to, data: t.data, from: address });
-    hash = kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
+    const key = `${kind}:${address}`, earlier = pendingOf()[key], was0 = earlier ? await pendingState(earlier) : null, state = was0?.state ?? null;
+    if (state === 'pending') { hash = earlier.hash; throw Object.assign(new Error('Your earlier claim is not confirmed yet. Wait for it, or speed it up or cancel it in your wallet, before claiming again.'), { still: true }); }
+    if (earlier) pendingSet(key, null);
+    hash = state === 'confirmed' ? was0.hash : kind === 'airdrop' ? (await (dest ? air.claimTo(address, dest, { send }) : air.claim(address, { from: address, send }))).txHash : await pointsTx(address);
     btn.textContent = 'Claiming…'; say(`<p class="note-claim st mute">Claiming ${esc(amt)} TAC · ${txLink(hash)}</p>`);
-    const rc = await wallet.receipt(hash);
+    const rc = await wallet.receipt(hash).catch((e) => { pendingSet(key, { hash, at: Date.now(), seen: e?.seen || null }); throw e; });   // not confirmed when the wait ran out: kept, so a press does not send it twice
     if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was claimed.`);
     $('#done')?.querySelector('.note-claim')?.remove();
-    $('#done')?.insertAdjacentHTML('beforeend', `<p class="done"><b>Claimed ${esc(amt)} TAC${dest ? ` to ${short(dest)}` : ''}</b>${txLink(hash)}${dest ? '' : '<button class="linkbtn" type="button" data-watch>Add TAC to wallet</button>'}</p>`);
+    // claimed TAC is public: the next step offered is making it private (the TAC page: one signature onto the Tacit chain)
+    $('#done')?.insertAdjacentHTML('beforeend', `<p class="done"><b>Claimed ${esc(amt)} TAC${dest ? ` to ${addrView(dest, 4, 6)}` : ''}</b>${txLink(hash)}${dest ? '' : '<button class="linkbtn" type="button" data-watch>Add TAC to wallet</button>'}<a class="linkbtn" href="/tac/#private">Stake it privately</a></p>`);
     said(`Claimed ${amt} TAC`); react('up', 4200); confetti();
     if (!dest) farmClaimed(BigInt(btn.dataset.wei || 0));
-    kept.delete(`airdrop:${address}`); kept.delete(`points:${address}`);
-    await sleep(1500);
-    const [a, p] = await Promise.all([readAirdrop(address), readPoints(address)]);
+    const was = BigInt(btn.dataset.wei || 0);
+    let a, p;
+    for (let i = 0; i < 5; i++) {
+      kept.delete(`airdrop:${address}`); kept.delete(`points:${address}`);
+      await sleep(i ? 2500 : 1500);
+      [a, p] = await Promise.all([readAirdrop(address), readPoints(address)]);
+      if (!(kind === 'airdrop' ? a.claimable : !p.error && p.owed >= was)) break;
+    }
     if (out.dataset.address === address) {
-      paint('#c-air', airdropRow(a, address)); paint('#c-pts', pointsRow(p, address)); fillRank(address, p); claimedNow(address, a0(a), p0(p));
+      paint('#c-air', airdropRow(a, address)); paintPoints(address, p); claimedNow(address, a0(a), p0(p));
       tot.air = a.claimable ? BigInt(a.amountWei) : 0n; tot.pts = p.error ? 0n : p.owed; tot.bad = a.reason === 'error' || !!p.error || tot.bad; paintTotal();
     }
   } catch (e) {
-    react(e instanceof UserStopped ? 'idle' : 'shake');
-    say(`<p class="note-claim st ${e instanceof UserStopped ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
+    const soft = e instanceof UserStopped || e.still;
+    react(soft ? 'idle' : 'shake');
+    say(`<p class="note-claim st ${soft ? 'mute' : 'warn'}">${esc(e.message || 'The claim did not go through.')}${hash ? ` · ${txLink(hash)}` : ''}</p>`);
     btn.textContent = label;
   } finally { claiming = false; if (btn.isConnected) btn.disabled = false; }
 }
@@ -327,7 +408,7 @@ const a0 = (s) => (s && s.claimed && s.amountWei ? BigInt(s.amountWei) : 0n);
 const p0 = (v) => (v && !v.error && v.claimed > 0n ? v.claimed : 0n);
 const rpcOf = (method, params) => (method === 'eth_call' ? call(params[0]) : Promise.reject(new Error(`${method} is not read here`)));
 function quoteFor(wei) {
-  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=5444fc51').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
+  return keepFor(bwQuotes, String(wei), () => (bwMod ||= import('/vault/quote.js?cb=347209ee').catch((e) => { bwMod = null; throw e; })).then((m) => m.quoteBorrow({ tac: wei, rpc: rpcOf })));
 }
 function keepFor(map, key, make) {
   const hit = map.get(key);
@@ -362,6 +443,7 @@ const ICONS = new Set(['tac', 'tacd', 'tace', 'eth', 'teth', 'cusd', 'cbtc']);
 const pairIcons = (ids) => `<span class="pairtk">${ids.filter((i) => ICONS.has(i)).map((i) => `<svg class="tk" aria-hidden="true"><use href="#tk-${i}"/></svg>`).join('')}</span>`;
 const dot = (on) => `<i class="sd${on ? ' on' : ''}"></i>`;
 function noteFarm(f) {
+  farmNow = f; paintNext();
   $('#farm-apr').textContent = f?.live ? aprText(f.apr) : f ? '—' : '';
   $('#farm-d').innerHTML = f?.live ? `${dot(true)}Public · ${tac(f.perDay, 0)} TAC a day` : f ? `${dot(false)}Public · between reward periods` : 'Public';
 }
@@ -376,9 +458,10 @@ function paintPrivate(list) {
   if (at) at.insertAdjacentHTML('beforebegin', h); else host.insertAdjacentHTML('beforeend', h);
 }
 // The holder's own private positions (rewards/farms.js): loaded on the first press, so the page reads nothing more until then
-const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : list[0]?.uuid; };
+// with no wallet connected here, the visitor chooses among the browser's wallets (the sign-in sheet's own picker)
+const pickProvider = (list) => { const mine = wallet.available().find((w) => w.provider === W.prov)?.info?.uuid; return mine && list.some((x) => x.uuid === mine) ? mine : import('/trade/key.js?cb=62e53b1d').then((m) => m.pickWalletSheet(list)); };
 let farmsP = null;
-const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=b5169592').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
+const openFarms = () => (farmsP ||= import('/rewards/farms.js?cb=83971e56').then((m) => { const f = m.mountFarms($('#pf-mine'), { pick: pickProvider, names: () => new Map(PRIV.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = PRIV.find((x) => String(x.pid) === String(pid))?.icons || []; return icons.length ? pairIcons(icons) : ''; }, program: () => PROG, wallet, W, connect: () => connect.connect() }); $('#pf-mine [data-pf="open"]')?.click(); return f; })
   .catch((err) => { farmsP = null; console.warn('your positions:', err?.message || err); }));
 $('#pf-mine').addEventListener('click', (e) => {
   if (farmsP || !e.target.closest('[data-pf="open"]')) return;
@@ -400,16 +483,16 @@ function notePoints(c) {
   $('#pts-f').textContent = over ? '' : tac(BigInt(c.program.dayBudgetWei || 0), 0);
   $('#pts-s').innerHTML = over ? `${dot(false)}The program has ended` : `${dot(true)}Day ${c.programDay} of ${c.programDays} · split by points`;
 }
-// TACD's and TACE's pools: shown while the liquidity campaign pays for them, each with the most a dollar in one of them earns a year
+// TACD's and TACE's pools: shown while the liquidity campaign pays for them and one of them trades, each with the most a dollar in one of them earns a year
 function noteLiquidity(c, tacUsd = 0) {
   for (const [key, id] of [['usd', 'lp-usd'], ['eth', 'lp-eth']]) {
     const row = $(`#${id}`), apr = c ? bestApr(c, key, tacUsd) : null;
-    row.hidden = !c;
+    row.hidden = !c || notTrading(c, key);
     row.classList.remove('wait');
     row.querySelector('.apr').textContent = apr == null ? '' : aprText(apr);
   }
 }
-const noteTasks = (t) => { $('#tk-f').textContent = t ? tac(t.left, 0) : '—'; };
+const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 function farmChanged() {
   kept.delete('farm');
   farmFacts().then(noteFarm, () => {});
@@ -421,15 +504,15 @@ function earnAgain() {
   clearTimeout(earnTimer);
   earnTimer = setTimeout(() => { if (!document.hidden) { kept.delete('farm'); readEarn(); } else earnAgain(); }, 120e3);
 }
-async function readEarn() {
+function readEarn() {
   earnAgain();
-  const f = await farmFacts().catch(() => null);
-  noteFarm(f);
+  const facts = farmFacts().catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
-  Promise.all([get('farm/program?network=mainnet'), spot]).then(([prog, px]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px)); }, () => paintPrivate([]));
+  facts.then(noteFarm);
+  Promise.all([get('farm/program?network=mainnet'), spot, facts]).then(([prog, px, f]) => { PROG = prog; paintPrivate(privateFarms(prog, f?.tacEth || 0, px)); }, () => paintPrivate([]));
   capNow().then(notePoints, () => {});
   const synths = Object.fromEntries(DEPLOYMENTS.vaults.map((v) => [v.key, v.hint?.synth]).filter(([, a]) => a));
-  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot]).then(([c, px]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
+  Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
 }
 
@@ -439,7 +522,7 @@ let farmUi = null, farmFor = null, farmSeq = 0, ethUsd = 0, hasStake = false;
 const eth4 = (wei) => (Number(wei) / 1e18).toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const wordOf = (a) => a.slice(2).toLowerCase().padStart(64, '0');
 function mountedFarm() {
-  return farmUi ||= Promise.all([import('/trade/farm.js?cb=1a2388b9'), import('/trade/util.js?cb=dcf3a4f2'), import('/evm-trade-venues.js?cb=5a940508'),
+  return farmUi ||= Promise.all([import('/trade/farm.js?cb=6111c81f'), import('/trade/util.js?cb=9c8b4133'), import('/evm-trade-venues.js?cb=9aac0fac'),
     call({ to: ETH_USD, data: '0xfeaf968c' }).then((r) => { ethUsd = Number(BigInt(`0x${r.slice(66, 130)}`)) / 1e8; }, () => {})])
     .then(([{ mountFarm }, U, E]) => {
       const ethCall = (to, data, block = 'latest', o = {}) => U.rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
@@ -477,6 +560,7 @@ function farmClaimed(wei) {
   farmFor = wei > 0n ? wei : null;
   showFarm(wei).then(() => { if (farm.open) openFarm(); else farm.open = true; toFarm(); });
 }
+function openEarn() { const d = $('#earn'); d.open = true; d.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }); d.querySelector('summary').focus({ preventScroll: true }); }
 function openTheFarm() { if (!farm.open) farm.open = true; toFarm(); farm.querySelector('summary').focus({ preventScroll: true }); }
 if (location.hash === '#farm') farm.open = true;
 addEventListener('hashchange', () => { if (location.hash === '#farm') openTheFarm(); });
@@ -501,7 +585,7 @@ async function paintBoard() {
   if (!el.isConnected) return;
   if (!b) { el.innerHTML = '<p class="st warn">Could not load this. Close it and open it again.</p>'; return; }
   const i = b.findIndex((e) => String(e.address).toLowerCase() === who);
-  const row = (e, k) => `<li${String(e.address).toLowerCase() === who ? ' class="me"' : ''}><button type="button" data-q="${esc(e.address)}"><span class="k">#${k}</span><span class="a">${short(e.address)}</span><b class="num">${Math.round(e.points).toLocaleString('en-US')}</b></button></li>`;
+  const row = (e, k) => `<li${String(e.address).toLowerCase() === who ? ' class="me"' : ''}><button type="button" data-q="${esc(e.address)}"><span class="k">#${k}</span><span class="a">${addrFlat(e.address, 4, 6)}</span><b class="num">${Math.round(e.points).toLocaleString('en-US')}</b></button></li>`;
   el.innerHTML = `<ol class="board">${b.slice(0, 10).map((e, k) => row(e, k + 1)).join('')}${i >= 10 ? `<li class="gap" aria-hidden="true">⋯</li>${row(b[i], i + 1)}` : ''}</ol>`;
   el.dataset.done = '1';
 }
@@ -558,7 +642,7 @@ function paintWallet() {
   const el = $('#wl'); if (!el) return;
   const mine = W.account ? W.account.toLowerCase() : null, asked = out.dataset.address;
   el.innerHTML = !mine || !asked ? '' : mine === asked ? '<span class="ok">Your wallet is on this account</span>'
-    : `Your wallet is on ${short(mine)}.<button type="button" data-mine>Look up mine</button><button type="button" data-switch>Switch account</button>`;
+    : `Your wallet is on ${addrView(mine, 4, 6)}.<button type="button" data-mine>Look up mine</button><button type="button" data-switch>Switch account</button>`;
   if (asked) paintFarmRow(asked);
 }
 function lookMine() {
@@ -592,7 +676,7 @@ const recents = () => { try { const l = JSON.parse(store.get(RECENT) || '[]'); r
 const remember = (q) => store.set(RECENT, JSON.stringify([q, ...recents().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 6)));
 function showRecent() {
   const l = recents(), empty = !out.innerHTML && !input.value.trim(), own = empty && !W.account ? '<button type="button" class="chip own" data-own>Connect wallet</button>' : '';
-  recent.innerHTML = empty && (l.length || own) ? `${own}${l.map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${esc(q.length > 22 ? short(q) : q)}</button>`).join('')}${l.length ? '<button type="button" class="chip x" data-clear aria-label="Clear recent lookups">×</button>' : ''}` : '';
+  recent.innerHTML = empty && (l.length || own) ? `${own}${l.map((q) => `<button type="button" class="chip" data-q="${esc(q)}">${q.length > 22 ? addrFlat(q, 4, 6) : esc(q)}</button>`).join('')}${l.length ? '<button type="button" class="chip x" data-clear aria-label="Clear recent lookups">×</button>' : ''}` : '';
   recent.dataset.ready = '1';
 }
 function showHints(v) {
@@ -635,7 +719,7 @@ async function run(raw) {
       else if (can.air !== null && can.pts !== null) { given = true; react('idle'); }
     };
     a.then((s) => { if (my !== seq) return; paint('#c-air', airdropRow(s, who.address)); can.air = s.reason === 'error' ? undefined : !!s.claimable; answer(); claimedNow(who.address, a0(s), null); tot.air = s.claimable ? BigInt(s.amountWei) : 0n; if (s.reason === 'error') tot.bad = true; paintTotal(); });
-    p.then((v) => { if (my !== seq) return; paint('#c-pts', pointsRow(v, who.address)); fillRank(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
+    p.then((v) => { if (my !== seq) return; paintPoints(who.address, v); can.pts = v.error ? undefined : v.owed > 0n; answer(); claimedNow(who.address, null, p0(v)); tot.pts = v.error ? 0n : v.owed; if (v.error) tot.bad = true; paintTotal(); });
     const fm = readFarmFor(who.address);
     fm.then((r) => { if (my === seq) showStake(who.address, r); });
     await Promise.allSettled([a, p, fm]);
@@ -669,7 +753,9 @@ document.addEventListener('click', async (e) => {
   if (chip) { input.value = chip.dataset.q; run(chip.dataset.q); return; }
   if (e.target.closest('[data-own]')) { connect.connect(); return; }
   if (e.target.closest('[data-open-farm]')) { openTheFarm(); return; }
+  if (e.target.closest('[data-earn]')) { e.preventDefault(); openEarn(); return; }
   if (e.target.closest('[data-clear]')) { store.set(RECENT, '[]'); showRecent(); return; }
+  if (e.target.closest('[data-again]')) { const a = out.dataset.address; if (a) { kept.delete(`points:${a}`); readPoints(a).then((p) => { if (out.dataset.address === a) { paintPoints(a, p); tot.pts = p.error ? 0n : p.owed; paintTotal(); } }); } return; }
   if (cl) { const toward = cl.dataset.claim === 'airdrop-to'; claim(toward ? 'airdrop' : cl.dataset.claim, cl.dataset.addr, cl, toward ? $('#to-q').value.trim() || ' ' : ''); return; }
   if (e.target.closest('[data-to-show]')) { const f = $('#to-f'); f.hidden = false; e.target.closest('.to').hidden = true; $('#to-q').focus(); return; }
   if (e.target.closest('[data-watch]')) { wallet.watchAsset({ address: TAC, symbol: 'TAC', decimals: 18 }).catch(() => {}); return; }

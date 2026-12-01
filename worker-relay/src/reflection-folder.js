@@ -11,7 +11,7 @@
 //      assembler, bounded memory). jobId = the batch's newDigest.
 //   2. Idempotency: read knownReflectionDigest(); if newDigest already landed
 //      (a lost ack), just re-ack — a re-submit would revert, never double-attest.
-//   3. proveReflection(input) → bitcoin_prove groth16 on Succinct.
+//   3. proveReflection(input) → bitcoin_prove groth16: on Tacit's prover board when a worker there proves it, else on Succinct.
 //   4. attestBitcoinStateProven(pv, proof) with the RELAY key.
 //   5. POST /reflection/ack {attestedTo, txHash, jobId} → worker advances the
 //      un-rewindable attested cursor (persists newSnapshot keyed by jobId).
@@ -24,18 +24,29 @@
 
 import { CFG } from './lib/config.js';
 import { isMatured } from './lib/maturity.js';
-import { reflectionJob, reflectionAck, reflectionPending, reflectionAttestState, reflectionSubmitted, reflectionProofPublish, reflectionEthState, heartbeat, heartbeatIdle } from './lib/worker-client.js';
+import { reflectionJob, reflectionAck, reflectionAttestedHeight, reflectionPending, reflectionAttestState, reflectionSubmitted, reflectionProofPublish, reflectionEthState, heartbeat, heartbeatIdle } from './lib/worker-client.js';
 import { awaitAttestLanding, digestDeepEnough } from './lib/attest-wait.js';
 import { recoverLostAck } from './lib/reflection-reconcile.js';
 import { proveReflection, proverCredit } from './lib/prover.js';
 import { creditShort, creditRefusal, makeProvePause } from './lib/prove-pause.js';
 import { nextBlockCap } from './lib/block-cap.js';
 import { makeHeldProof } from './lib/held-proof.js';
-import { relayWallet, publicClient, verifyClient, readPool, readReflectionDigest, POOL, POOL_ABI, gasAboveCap, HEADER_RELAY, RELAY_ABI } from './lib/chain.js';
+import { jobCounts, proofCounts, countsBehind } from './lib/attest-counts.js';
+import { staleAttestRevert } from './lib/attest-revert.js';
+import { revertSelector } from './lib/revert-data.js';
+import { encodeFunctionData } from 'viem';
+import { relayWallet, publicClient, verifyClient, readPool, readPoolCounts, readReflectionDigest, POOL, POOL_ABI, gasAboveCap, HEADER_RELAY, RELAY_ABI } from './lib/chain.js';
 import { safeErr } from './lib/safe-err.js';
 import { withNonceRetry } from './lib/nonce-retry.js';
+import { attestGate } from './lib/gas-pace.js';
+import { attestDemand } from './lib/attest-demand.js';
+import { makeNoteWaitsReader, noteWaitNeed } from './lib/note-waits.js';
+import { makeQuietLog } from './lib/quiet-log.js';
+import { attestFundsNeed } from './lib/attest-fees.js';
 
 const log = (...a) => console.log(`[reflection ${new Date().toISOString()}]`, ...a);
+// A wait on purpose (gas, a top-up) is said once and then every ten minutes while it stays the same (lib/quiet-log.js).
+const say = makeQuietLog(log);
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 
 // Confirmation depth required before the ack advances the persisted cursor. The ack is one-way — the
@@ -52,12 +63,41 @@ const heldProof = makeHeldProof();
 // (no job assembled, no input built) and goes on once it covers what a request reserves.
 let creditPause = null;
 
+// A few matured blocks wait for company before an attest (lib/gas-pace.js): an attest pays the same proof base fee and about the same
+// gas whatever number of blocks it covers, at any gas price. They go at once when someone waits on them (lib/attest-demand.js).
+// Decided before a job is built, from cheap reads (the relay's tip, the API's cursor, the pool's counts), which also means no job is
+// assembled for blocks the relay has not matured. A reading that cannot be had proceeds as before.
+const ATTEST_PACE = { minBlocks: CFG.attestMinBlocks, waitMin: CFG.attestMaxWaitMin };
+const PROBE_EVERY_MS = 10 * 60_000;     // with nothing matured, the job is still asked for this often: the drift and lost-ack checks live behind it
+const gateState = { since: null, probedAt: 0 };
+const readNoteWaits = makeNoteWaitsReader({ workerBase: () => CFG.workerBase, network: () => CFG.network, boxToken: () => CFG.boxToken });
+async function attestGateNow() {
+  try {
+    const [relayTip, attested, live] = await Promise.all([
+      publicClient.readContract({ address: HEADER_RELAY, abi: RELAY_ABI, functionName: 'tipHeight' }).then(Number),
+      reflectionAttestedHeight(),
+      readPoolCounts(),
+    ]);
+    // A note whose page waits on a matured block (lib/note-waits.js) is someone waiting too: its block goes now, not with company.
+    const need = noteWaitNeed({ waits: await readNoteWaits(), attested, relayTip, confirmations: CFG.reflectionConfirmations });
+    const urgent = attestDemand({ live }) || (need.attest ? `${need.waiting} note(s) wait on these blocks (the lowest at Bitcoin block ${need.lowest})` : null);
+    const g = attestGate({ relayTip, attested, confirmations: CFG.reflectionConfirmations, now: Date.now(), since: gateState.since, probedAt: gateState.probedAt, probeEveryMs: PROBE_EVERY_MS, urgent, params: ATTEST_PACE });
+    if (g) { gateState.since = g.since; gateState.probedAt = g.probedAt; }
+    return g;
+  } catch (e) { log(`pace check unavailable (${String(e.message).slice(0, 80)}) — proceeding`); return null; }
+}
+// A batch is done (landed, or found landed): its proof is let go, the next batch's wait starts afresh, and a wait is said again.
+const batchDone = () => { heldProof.clear(); gateState.since = null; say.reset(); };
 async function cycle() {
   if (creditPause) {
     if (await creditPause.check()) { await heartbeat('reflection', 'paused; waiting to prove'); return false; }
     creditPause = null;
   }
-  const job = await reflectionJob({ maxBlocks: blockCap || 0 });
+  const gate = await attestGateNow();
+  if (gate && !gate.go) { say(gate.key, gate.text); await heartbeat('reflection', gate.beat); return false; }
+  // Only the blocks the relay has matured are asked for, so the batch can land the moment it is proved.
+  const ask = gate?.matured > 0 ? Math.min(blockCap || gate.matured, gate.matured) : (blockCap || 0);
+  const job = await reflectionJob({ maxBlocks: ask });
   // The API could not put a batch together (its block sources throttling, a restart): not the same as caught up, and said so.
   if (job?.unavailable) {
     log(`the API could not assemble a batch (HTTP ${job.unavailable}) — asking again next cycle`);
@@ -89,7 +129,7 @@ async function cycle() {
       await heartbeat('reflection', `re-ack refused status=${reack?.status} attestedTo=${attestedTo}`);
       return false;
     }
-    heldProof.clear();
+    batchDone();
     return true;
   }
 
@@ -114,7 +154,7 @@ async function cycle() {
       return false;
     }
     if (rec.recovered) {
-      heldProof.clear();
+      batchDone();
       log(`RECOVERED lost ack: pool digest ${onchain} was a landed batch the API still held — cursor advanced to attestedTo=${rec.attestedTo}`);
       await heartbeat('reflection', `recovered lost ack at ${rec.attestedTo}`);
       return true;
@@ -164,7 +204,7 @@ async function cycle() {
   // before any spend.
   const funds = await attestFunds();
   if (funds.short) {
-    log(`relay wallet holds ${eth(funds.have)} ETH, under the ${eth(funds.need)} ETH an attest can cost at today's gas — waiting for a top-up`);
+    say('funds', `relay wallet holds ${eth(funds.have)} ETH, under the ${eth(funds.need)} ETH an attest can cost at today's gas — waiting for a top-up`);
     await heartbeat('reflection', `relay wallet short: holds ${eth(funds.have)} ETH, an attest needs ${eth(funds.need)}`);
     return false;
   }
@@ -179,15 +219,38 @@ async function cycle() {
     await heartbeat('reflection', `mode_b required (crossOuts=${crossOuts}) but job is forward-only — eth-state candidate missing?`);
     return false;
   }
+  // The pool takes the batch only while its counts equal the pool's (lib/attest-counts.js). A batch behind them cannot land, so no proof is
+  // bought for it, and a held proof the pool has moved past is let go. An unreadable count is not a reason to stop.
+  const live = await readPoolCounts();
+  const jobBehind = countsBehind(jobCounts(job), live);
+  if (jobBehind) {
+    heldProof.clear();
+    say('counts', `batch ${attestedTo} carries ${jobBehind}: recorded after its eth-state candidate — waiting for a fresh candidate, not buying a proof`);
+    await heartbeat('reflection', `batch behind the pool (${jobBehind}); waiting for the eth-state candidate`);
+    return false;
+  }
   let proved = heldProof.take(newDigest);
+  const heldBehind = proved && countsBehind(proofCounts(proved.publicValues, POOL), live);
+  if (heldBehind) { log(`the proof held for this batch carries ${heldBehind} — letting it go`); heldProof.clear(); proved = null; }
   if (proved) {
     log(`job attestedTo=${attestedTo} blocks=${job.blocks ?? '?'} — the proof bought for this batch is still held, not buying another`);
   } else {
-    log(`job attestedTo=${attestedTo} pending=${job.pending ?? '?'} blocks=${job.blocks ?? '?'} ask=${blockCap ?? 'none'} — proving (network groth16)...`);
+    log(`job attestedTo=${attestedTo} pending=${job.pending ?? '?'} blocks=${job.blocks ?? '?'} ask=${blockCap ?? 'none'} — proving (groth16)...`);
     await heartbeat('reflection', `proving ${newDigest}`);
+    // A batch too big for the prover board may be asked for again with fewer blocks, so the board can still prove it: not when
+    // someone waits on the attest (the network takes the whole batch sooner), and only for a job that kept to the ask.
+    const n = Math.floor(Number(job.blocks)) || 0;
+    const split = n > 1 && !gate?.urgent && (!(ask > 0) || n <= ask);
     try {
-      proved = await proveReflection(job.input);
+      proved = await proveReflection(job.input, { priorDigest: job.priorDigest, newDigest, split });
     } catch (e) {
+      if (e?.overBoard) {
+        const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+        const next = nextBlockCap(blockCap, { blocks: n, ...e.overBoard });
+        log(`the ${n}-block batch's input (${mb(e.overBoard.bytes)}) is over the prover board's ${mb(e.overBoard.maxBytes)} — asking for at most ${next} block(s) so the board can take it`);
+        blockCap = next;
+        return true;
+      }
       // The prover account cannot pay what the request reserves (REFLECT_GAS_LIMIT at the price cap, plus the base fee), whatever the
       // batch will really use. Pause on the figures the network gave, so the credit is read again rather than a job built each time.
       const short = creditShort(e) && creditRefusal(e.refusal);
@@ -224,45 +287,68 @@ async function cycle() {
   // The funds check before buying was made at that moment's gas; the send needs the wallet to hold its worst-case fee at
   // this one. A wallet that is short now keeps the proof and waits for a top-up: failing the cycle instead would back the
   // lane off for longer than a top-up takes.
-  const late = await attestFunds();
-  if (late.short) {
-    log(`relay wallet holds ${eth(late.have)} ETH, under the ${eth(late.need)} ETH the attest can cost now — keeping the proof, waiting for a top-up`);
-    await heartbeat('reflection', `proof kept; relay wallet holds ${eth(late.have)} ETH, an attest needs ${eth(late.need)}`);
-    return false;
-  }
-  log('proved — submitting attestBitcoinStateProven...');
   // A bare estimate leaves no headroom if state moves between estimating and inclusion, and a revert here costs the
   // whole proof. Unused gas is refunded, so the pad only insures.
   const attestCall = { address: POOL, abi: POOL_ABI, functionName: 'attestBitcoinStateProven', args: [publicValues, proofBytes] };
+  // The node asks the wallet to hold the gas LIMIT the send carries (the padded estimate) times its fee cap, so that is what is checked, now
+  // that the proof is in hand and the estimate can be had (the check before buying could only use the budget for a large batch). An
+  // estimate that fails (the send would hit the same revert, and meets it below) falls back to the budget.
+  // A revert the pool gives because its state moved past the proof (lib/attest-revert.js) lets the proof go here, before any send.
+  const estimate = () => publicClient.estimateContractGas({ ...attestCall, account: relayWallet.account });
+  let sendGas = null;
+  try { sendGas = ((await estimate()) * 125n) / 100n; } catch (e) { if (await droppedStale(e, attestCall, attestedTo)) return false; }
+  const late = await attestFunds({ gas: sendGas ?? ATTEST_GAS_BUDGET });
+  if (late.short) {
+    say('funds-late', `relay wallet holds ${eth(late.have)} ETH, under the ${eth(late.need)} ETH the attest can cost now — keeping the proof, waiting for a top-up`);
+    await heartbeat('reflection', `proof kept; relay wallet holds ${eth(late.have)} ETH, an attest needs ${eth(late.need)}`);
+    return false;
+  }
+  say.reset();
+  log('proved — submitting attestBitcoinStateProven...');
   // The proof above is already paid for and held until its batch lands. SETTLE_KEY is unset in production, so the settle
   // service, the header cron and this one all sign from RELAY_KEY — and settles go out privately, so a public RPC's
   // pending nonce does not see one in flight and a collision here is routine; retrying the submission costs a few
   // seconds. The same holds after submission: a tx whose nonce a private settle took is dropped, and the proof is simply
   // sent again, for as long as the estimate says it still lands (the pool still sits on this batch's prior).
   for (let attempt = 1; ; attempt++) {
-    const attestGas = await publicClient.estimateContractGas({ ...attestCall, account: relayWallet.account });
+    let attestGas;
+    try { attestGas = await estimate(); } catch (e) { if (await droppedStale(e, attestCall, attestedTo)) return false; throw e; }
     const txHash = await withNonceRetry('attest', () => relayWallet.writeContract({ ...attestCall, gas: (attestGas * 125n) / 100n }), { log });
     await reflectionSubmitted({ newDigest, txHash, attestedTo });
     const outcome = await landAttest({ txHash, newDigest, attestedTo, nonce: await nonceOf(txHash) });
-    if (outcome !== 'dropped') { if (outcome === 'acked') heldProof.clear(); return outcome === 'acked'; }
+    if (outcome !== 'dropped') { if (outcome === 'acked') batchDone(); return outcome === 'acked'; }
     if (attempt >= CFG.reflectionResubmits) return false;
     log(`sending the same proof again (${attempt + 1}/${CFG.reflectionResubmits})`);
   }
 }
 
-// What an attest can cost the relay wallet right now against what it holds. The budget covers the padded
-// estimate of a large batch; the fee is the cap a send carries (twice the base fee plus the tip), which is what
-// the node checks the balance against. An unreadable chain is not a reason to stop.
+// The attest's estimate reverted. When the revert says the pool's state moved past the proof (a cross-out or a consume recorded since the
+// batch's eth-state candidate, the prior digest or the relay height moved on), the proof can never land: it is let go and the cycle
+// ends without an error, so the lane does not back off and the next cycle builds a fresh batch. -> true when that was the case. A
+// revert that names no selector on our node is asked of public ones. Any other revert is left to throw as before.
+async function droppedStale(e, call, attestedTo) {
+  const sel = staleAttestRevert(e) ? null : await revertSelector(e, { from: relayWallet.account.address, to: call.address, data: encodeFunctionData(call) }, { chainId: CFG.chainId }).catch(() => null);
+  const why = staleAttestRevert(e, sel);
+  if (!why) return false;
+  heldProof.clear();
+  log(`the pool refuses the proof for batch ${attestedTo} (${why}): its state moved after the batch was built — letting the proof go, a fresh batch follows`);
+  await heartbeat('reflection', `proof for batch ${attestedTo} let go: pool state moved (${why})`);
+  return true;
+}
+
+// What an attest can cost the relay wallet right now against what it holds: the gas limit it will carry (the budget for a large batch
+// before a proof is bought, the padded estimate after) at the fee cap a send carries, which is what the node checks the balance against
+// (lib/attest-fees.js). An unreadable chain is not a reason to stop.
 const ATTEST_GAS_BUDGET = CFG.attestGasBudget;
 const eth = (wei) => (Number(wei) / 1e18).toFixed(4);
-async function attestFunds() {
+async function attestFunds({ gas = ATTEST_GAS_BUDGET } = {}) {
   try {
     const [have, blk, tip] = await Promise.all([
       publicClient.getBalance({ address: relayWallet.account.address }),
       publicClient.getBlock({ blockTag: 'latest' }),
       publicClient.estimateMaxPriorityFeePerGas().catch(() => 10n ** 9n),
     ]);
-    const need = ATTEST_GAS_BUDGET * (2n * (blk.baseFeePerGas ?? 0n) + tip);
+    const need = attestFundsNeed({ gas, base: blk.baseFeePerGas ?? 0n, tip });
     return { have, need, short: have < need };
   } catch { return { short: false }; }
 }

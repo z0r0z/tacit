@@ -3,7 +3,8 @@
 // makes slowly, goes to the upstream node at the fork's block). Checks the page loads clean; the quotes for ETH → TAC (with its routes),
 // USDC → TAC, ETH → tacUSD (a price far under the market has to be accepted first) and a private swap (priced here, made on the card
 // once the Tacit key is opened there); then, with a wallet that signs with a real key, buys TAC with ETH, buys TAC with USDC by permit, sells TAC by permit,
-// and opens the farm on what was bought. A phone and a dark screen have no sideways scroll.
+// and opens the farm on what was bought; a wallet that cannot sign typed data (a smart-contract account) approves the TAC to the pool and then sells it, and one
+// whose owner says no to the permit sells nothing. A phone and a dark screen have no sideways scroll.
 //
 //   PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/swap-page.mjs        (SHOTS=dir saves screenshots)
 import { createRequire } from 'node:module';
@@ -33,8 +34,11 @@ const PORT = 22000 + Math.floor(Math.random() * 1000), WEB = PORT + 1, ANVIL = `
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const ZQUOTER = '0x000000bd2db80567c23e353ca95a251c573cbf9b';
 const ZROUTER = '0x000000000000fb114709235f1ccbffb925f600e4';
-// A node that caps a call's gas below what zQuoter's scan asks for (50M on some public nodes), or that is unreachable, is followed by the next.
-const UPSTREAMS = [FORK, 'https://mainnet.gateway.tenderly.co'];
+// A node that caps a call's gas below what zQuoter's scan asks for (50M on some public nodes), or that is unreachable, is followed by the next. publicnode takes the
+// scan at the latest block only (an older one is capped at 50M, then wants an archive token) and gives way on about one scan in six (a gas-cap error, or a revert
+// that is not the contract's), MEV Blocker's and Blast's nodes took every scan at any depth in a 120-scan burst, and Tenderly's gateway resets the connection from
+// some networks, so it is the last.
+const UPSTREAMS = ['https://rpc.mevblocker.io', 'https://eth-mainnet.public.blastapi.io', FORK, 'https://mainnet.gateway.tenderly.co'];
 const up = async (method, params) => {
   let last;
   for (const url of UPSTREAMS) {
@@ -66,7 +70,8 @@ server = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': TYPES[extname(f)] || 'application/octet-stream' });
   res.end(readFileSync(f));
 }).listen(WEB);
-const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co'];
+let simNo = null;
+const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co', 'rpc.mevblocker.io', 'eth-mainnet.public.blastapi.io', 'eth-mainnet.nodereal.io', '1.rpc.thirdweb.com', 'rpc.flashbots.net', 'ethereum-json-rpc.stakely.io'];
 
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
@@ -78,13 +83,15 @@ const TAC = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279', USDC = '0xA0b86991c621
 const DEPLOYED = (await rpcA('eth_getCode', [ammRouteAddress(), 'latest'])) !== '0x';
 const bal = async (t, a) => BigInt(await rpcA('eth_call', [{ to: t, data: '0x70a08231' + a.slice(2).toLowerCase().padStart(64, '0') }, 'latest']));
 
-async function stubWallet(ctx, { account, key, eip6963 = false }) {
-  const log = { sends: [], signs: 0 };
+async function stubWallet(ctx, { account, key, eip6963 = false, typedWay = '' }) {
+  // typedWay: 'none' for a smart-contract account with no typed-data signing, 'reject' for an owner who says no (set on the log, a test can change it)
+  const log = { sends: [], signs: 0, typedWay };
   await ctx.exposeFunction('__wallet', async (method, params) => {
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [account];
     if (method === 'eth_chainId') return '0x1';
     if (method === 'wallet_switchEthereumChain') return null;
     if (method === 'wallet_watchAsset') { (log.watched ||= []).push(params); return true; }
+    if (method === 'eth_signTypedData_v4' && log.typedWay) { log.typedTries = (log.typedTries || 0) + 1; throw new Error(log.typedWay === 'reject' ? 'User rejected the request.' : 'The method eth_signTypedData_v4 is not supported'); }
     if (method === 'eth_signTypedData_v4') { log.signs++; (log.typed ||= []).push(JSON.parse(params[1])); return cast('wallet', 'sign', '--private-key', key, '--data', params[1]); }
     if (method === 'personal_sign') { log.signs++; (log.personal ||= 0); log.personal++; return cast('wallet', 'sign', '--private-key', key, params[0]); }
     if (method === 'eth_sendTransaction') { log.sends.push(params[0]); return rpcA('eth_sendTransaction', [{ ...params[0], gas: '0x4c4b40' }]); }
@@ -123,6 +130,8 @@ async function openPage(viewport, { wallet = null, path = '/swap/', scheme = 'li
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, async (route) => {
     try {
       const body = route.request().postData() || '{}', j = JSON.parse(body);
+      // a test can have the check a swap is run through before it is sent (zRouter, from an address, no gas given) say no
+      if (simNo && j.method === 'eth_call' && String(j.params?.[0]?.to || '').toLowerCase() === ZROUTER && j.params?.[0]?.from && !j.params?.[0]?.gas) { simNo.n++; return await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ jsonrpc: '2.0', id: j.id, error: { code: 3, message: 'execution reverted' } }) }); }
       // zQuoter's scan reads too many slots for a fork: the upstream node answers it at the fork's block.
       // and so does the token list's registry, whose JSON a fork would read one storage slot at a time.
       const toZq = j.method === 'eth_call' && (String(j.params?.[0]?.to || '').toLowerCase() === ZQUOTER || body.toLowerCase().includes('0000006013df75a31678b786061c2b54bf531524'));
@@ -177,6 +186,8 @@ const rowIn = (page, sym, place) => page.evaluate(([sym, place]) => {
   }
   return any;
 }, [sym, place]);
+// the picker opens on the kind the side is in (Wallet, Private or Bitcoin): a row of another kind is reached through its switch
+const showKind = async (page, k) => { const kind = await page.evaluate((k) => document.querySelector(`#pk .pk-r[data-k="${k}"]`)?.dataset.kind || '', k); if (kind && await page.isVisible('#pk-kind')) await page.click(`#pk-kind [data-kind="${kind}"]`); };
 const atOf = async (page, side) => (await page.textContent(`#${side}-at`)).trim();
 // A side made private or public, as its Wallet / Private switch did: the same coin in the other place (ETH and tETH, tacUSD and cUSD, tacBTC and
 // cBTC); a To token with no private place of its own goes by Swap privately's switch.
@@ -186,14 +197,17 @@ const sidePriv = async (page, side, on) => {
   // a To token with no private place of its own: public, Swap privately is off; private, the switch made it tETH
   if (side === 'get' && !POOL[sym] && !on) { if ((await page.getAttribute('#later-on', 'aria-checked')) === 'true' && await page.isVisible('#later-on')) await page.click('#later-on'); return; }
   await page.click(side === 'pay' ? '#pay-coin' : '#get-coin');
-  await page.click(`#pk .pk-r[data-k="${await rowIn(page, on ? POOL[sym] || 'tETH' : PUB[sym] || sym, on ? 'Private' : 'Wallet')}"]`);
+  const row = await rowIn(page, on ? POOL[sym] || 'tETH' : PUB[sym] || sym, on ? 'Private' : 'Wallet');
+  await showKind(page, row); await page.click(`#pk .pk-r[data-k="${row}"]`);
 };
 // a coin chosen in the picker, in the place the side is in; chosen again if the list arrived and was drawn anew under the click
 const pick = async (page, side, sym) => {
   const coin = side === 'pay' ? '#pay-coin' : '#get-coin';
   for (let i = 0; i < 3; i++) {
     const place = await atOf(page, side);
-    await page.click(coin); await page.waitForSelector('#pk .pk-r'); await page.click(`#pk .pk-r[data-k="${await rowIn(page, sym, place)}"]`);
+    await page.click(coin); await page.waitForSelector('#pk .pk-r:visible');
+    const row = await rowIn(page, sym, place);
+    await showKind(page, row); await page.click(`#pk .pk-r[data-k="${row}"]`);
     if ((await page.textContent(coin)).trim().startsWith(sym)) return;
     if (await page.isVisible('#pk .pk-x')) await page.keyboard.press('Escape');
   }
@@ -230,12 +244,12 @@ if (!process.env.SKIP_GASRELAY) {
     ok(/^Sell TAC$/.test((await page.textContent('#go')).trim()), `a wallet with 500 TAC and no ETH: the button sells TAC for ${label}`);
     { const rc = (await page.textContent('#rcpt')).replace(/\s+/g, ' ');
       ok(/Network fee\s*about \$[\d.,]+, paid in TAC/.test(rc), `the receipt says the network fee is paid in TAC before anything is pressed (${(rc.match(/Network fee[^$]*\$[\d.,]+, paid in \w+/) || [''])[0]})`); }
-    // a swap too small for its fee is refused in words, and nothing is signed
+    // a swap too small for its fee is refused in words, and nothing is signed: "too high for this swap" when both coins have a dollar price (the fee cap), "more than a quarter" when one has none
     if (label === 'USDC') {
       await typeAmt(page, '2'); await quoted(page);
       const s0 = walletLog.signs; await page.click('#go');
       await until(page, () => /quarter|Nothing was/.test(document.querySelector('#q').textContent), null, 120000);
-      ok(/more than a quarter of this swap/.test(await page.textContent('#q')) && walletLog.signs === s0 && !seen.orders.length, 'a swap whose network fee is over a quarter of it is refused before anything is signed');
+      ok(/more than a quarter of this swap|network fee is too high for this swap/.test(await page.textContent('#q')) && walletLog.signs === s0 && !seen.orders.length, 'a swap whose network fee is over a quarter of it is refused before anything is signed');
       await typeAmt(page, '100'); await quoted(page);
     }
     const t0 = await bal(TAC, w.account), d0 = label === 'USDC' ? await bal(USDC, w.account) : BigInt(await rpcA('eth_getBalance', [w.account, 'latest']));
@@ -315,7 +329,14 @@ if (!process.env.SKIP_GASRELAY) {
   ok(/TAC \$[\d.,]+/.test(await page.textContent('#pxs')) && /ETH \$[\d,]+/.test(await page.textContent('#pxs')), 'prices: TAC, ETH and BTC in dollars');
   ok((await page.textContent('#go')) === 'Enter an amount', 'the button asks for an amount');
   await typeAmt(page, '0.5');
+  // the first quote's rows are held as tall as the ones that replace them, and the Swap privately row is there while it is made, so nothing below moves when it lands
+  // (the button's bar is not measured: it sticks to the bottom of the screen once the quote lets it be pressed, and sits in the card's flow until then)
+  await until(page, () => document.querySelector('#rows button[disabled]') != null, null, 10000);
+  const laid = () => page.evaluate(() => { const top = (s) => { const e = document.querySelector(s); return e.hidden ? null : Math.round(e.getBoundingClientRect().top); }; return { rows: Math.round(document.querySelector('#rows').getBoundingClientRect().height), rcpt: top('#rcpt'), later: top('#later') }; });
+  const pending = await laid();
   await quoted(page);
+  const landed = await laid();
+  ok(pending.rows === landed.rows && pending.rcpt === landed.rcpt && pending.later === landed.later && pending.later != null, `nothing moves when the first quote lands (rows ${pending.rows} then ${landed.rows}, receipt ${pending.rcpt} then ${landed.rcpt}, Swap privately ${pending.later} then ${landed.later})`);
   const out = Number((await page.textContent('#out')).replace(/,/g, ''));
   ok(out > 100, `0.5 ETH quotes ${out} TAC`);
   ok(await page.isVisible('#rows') && (await page.$$('#rows [data-route]')).length >= 2, 'ETH → TAC offers its routes (Precision, Tacit, maybe both)');
@@ -335,7 +356,7 @@ if (!process.env.SKIP_GASRELAY) {
   const pr = await rowText('precision'), ta = await rowText('tacit-amm'), sp = await rowText('split');
   ok(/500\+ points/.test(pr) && !/points/.test(ta), `ETH → TAC says what the Precision pool earns (500+ for 0.5 ETH) and the Tacit pool nothing (${pr.slice(0, 70)} | ${ta.slice(0, 50)})`);
   { const rt = await page.textContent('#rows'); ok(/\d+\.\d+% less/.test(rt) && !/−\d/.test(rt), `a route that pays less says by how much, in words, against the best (${rt.replace(/\s+/g, ' ').slice(0, 110)})`); }
-  ok(!sp || (/\d+% \/ \d+% · [\d,]+\+ points/.test(sp) && Number(sp.match(/([\d,]+)\+ points/)[1].replace(/,/g, '')) < 500), `a split earns on its Precision leg only (${sp.slice(0, 80) || 'no split offered'})`);
+  ok(!sp || (/Precision \d+%\s*Tacit \d+%\s*[\d,]+\+ points/.test(sp) && Number(sp.match(/([\d,]+)\+ points/)[1].replace(/,/g, '')) < 500), `a split earns on its Precision leg only (${sp.slice(0, 80) || 'no split offered'})`);
   ok((await page.textContent('#go')) === 'Connect wallet', 'without a wallet the button connects one');
   // The route picked follows the amount: 0.5 ETH after a small amount is routed as a fresh 0.5 ETH is, and a route the visitor clicked stays.
   const picked = () => page.evaluate(() => document.querySelector('#rows [role="radio"][aria-checked="true"]')?.dataset.route || null);
@@ -417,7 +438,8 @@ if (!process.env.SKIP_GASRELAY) {
   { const rc = (await page.textContent('#rcpt')).replace(/\s+/g, ' ');
     ok(/Chain seesyour 0\.25 ETH deposited/.test(rc), `private from the wallet: the receipt says what the chain sees (${rc})`);
     ok((await rowTips(page)).some((t) => /Pool depth: [\d.,]+ tETH · [\d.,]+ TAC/.test(t)), 'private: the price row keeps how deep the pool is');
-    ok(!/Pool/.test(rc) && (await page.$$('#rcpt div')).length <= 6, `private: the receipt stays short (${(await page.$$('#rcpt div')).length} rows)`); }
+    // price, least, route (the pool it crosses), impact, fees, earn, what the chain sees
+    ok(!/Pool/.test(rc) && (await page.$$('#rcpt div')).length <= 7, `private: the receipt stays short (${(await page.$$('#rcpt div')).length} rows)`); }
   await shot(page, 'desktop-private');
   // to another Tacit address: the get side's link opens a field for one, and the button waits for it to be one
   ok(/to your private balance/.test(await page.textContent('#get-where')), 'private get: it says the swap lands in your private balance');
@@ -459,7 +481,7 @@ if (!process.env.SKIP_GASRELAY) {
   { const rc = (await page.textContent('#rcpt')).replace(/\s+/g, ' ');
     const tips = await rowTips(page);
     ok(/At least[\d.,]+ USDC/.test(rc) && /Fees\s*about/.test(rc) && tips.some((t) => /Relay fee [\d.]+ cBTC/.test(t) && /Exit fee [\d.]+ tETH/.test(t)), `out of the pool: the least it pays, and the route's and the exit's fee as one row (${rc})`);
-    ok(/Chain seesUSDC to 0x5a5a…5a5a, not from whom/.test(rc), 'out of the pool: the chain sees USDC arriving, not from whom');
+    ok(/Chain seesUSDC to 0x5a{20}, not from whom/.test(rc), 'out of the pool: the chain sees USDC arriving, not from whom');
     ok(tips.some((t) => /Pool depth: [\d.,]+ cBTC · [\d.,]+ tETH/.test(t)), 'out of the pool: routed through the cBTC pool to tETH first'); }
   ok(!/0x5a5a/.test(page.url()), 'the address is not put in the address bar');
   // its nudge is a row of the receipt, not a line under the button
@@ -603,15 +625,15 @@ if (!process.env.SKIP_GASRELAY) {
   await page.reload();
   await until(page, () => !document.querySelector('#steps').hidden);
   const t = (await page.textContent('#steps')).replace(/\s+/g, ' ');
-  ok(/0\.02 ETH → USDC\s*to 0x2222…2222/.test(t) && /Deposit/.test(t) && /In the pool\s*30 min so far/.test(t) && /Swap now/.test(t), `a kept swap shows its deposit, how long it has been in the pool and a way to swap it out (${t.slice(0, 160)})`);
-  ok(/0\.026 ETH is in the private pool, yours and hidden\. Swap it out when you like\./.test(t), 'and one line says where the ETH is now');
+  ok(/0\.02 ETH → USDC\s*to 0x2{40}/.test(t) && /Deposit/.test(t) && /Hidden in the pool\s*30 min so far/.test(t) && /Swap now/.test(t), `a kept swap shows its deposit, how long it has been in the pool and a way to swap it out (${t.slice(0, 160)})`);
+  ok(/0\.026 ETH is in the private ETH pool, yours and hidden\. Swap it out when you like\./.test(t), 'and one line says where the ETH is now');
   ok((await page.$$eval('#steps .st li', (l) => l.map((x) => x.className))).join(',') === 'done,now,todo' && (await page.getAttribute('#steps .st li.now', 'aria-current')) === 'step', 'its steps read done, now, to do, the current one marked for a screen reader');
   ok(!!(await page.$('#steps use[href="#tk-peth"]')), 'drawn with the private ETH mark');
   // Swap now reads the price and shows it; nothing is sent until it is confirmed, and Cancel drops it
   await page.click('[data-later-go="p1"]');
   await until(page, () => !!document.querySelector('[data-later-ok]'), null, 120000);
   { const t2 = (await page.textContent('#steps')).replace(/\s+/g, ' ');
-    ok(/At least [\d.,]+ USDC/.test(t2) && /Confirm/.test(t2) && /Cancel/.test(t2), `Swap now shows the least it pays before anything is sent (${t2.slice(0, 200)})`); }
+    ok(/You get at least\s*[\d.,]+ USDC/.test(t2) && /Confirm swap/.test(t2) && /Not now/.test(t2), `Swap now shows the least it pays before anything is sent (${t2.slice(0, 200)})`); }
   ok((await page.textContent('#q')).trim() === '', 'and the status line under the swap button does not repeat it');
   await page.click('[data-later-no="p1"]');
   ok(!(await page.$('[data-later-ok]')) && !!(await page.$('[data-later-go="p1"]')), 'Cancel drops the price and offers Swap now again');
@@ -642,7 +664,7 @@ if (!process.env.SKIP_GASRELAY) {
   ok((await cls(3)) === 'done,done,now' && /sending…/.test(await plan(3).textContent()) && (await plan(3).locator('button').count()) === 0, 'a swap being sent offers nothing to press');
   ok((await cls(4)) === 'done,done,fail' && (await plan(4).locator('[data-later-check]').count()) === 1 && (await plan(4).locator('.note.err').count()) === 1 && /may still have sent/.test(await plan(4).locator('.note').textContent()), 'a swap in doubt says so in its own note and offers Check it, not Swap now');
   ok((await cls(5)) === 'done,done,done' && (await plan(5).locator('a[href*="etherscan.io/tx/"]').count()) === 2, 'a finished swap shows both transactions');
-  ok(/In the pool\s*1 h 9 min(?! so far)/.test(await plan(5).textContent()) && /In the pool\s*42 min so far/.test(await plan(2).textContent()), 'a finished swap says how long it was in the pool, a waiting one how long so far');
+  ok(/Hidden in the pool\s*1 h 9 min(?! so far)/.test(await plan(5).textContent()) && /Hidden in the pool\s*42 min so far/.test(await plan(2).textContent()), 'a finished swap says how long it was in the pool, a waiting one how long so far');
   ok(/1,190 USDC or more/.test(await plan(5).textContent()) && (await plan(5).locator('.now a[href="/pay/eth/"]').count()) === 1, 'what it paid at least, and the rest of the deposit is pointed to where it stays private');
   ok(/to alice\.eth/.test(await plan(2).locator('header').textContent()), 'a swap kept for a name shows the name');
   ok((await cls(6)) === 'fail,todo,todo' && (await plan(6).locator('.x').count()) === 1 && (await plan(6).locator('.note.err').count()) === 1, 'a deposit that did not go through says so and can be removed');
@@ -663,7 +685,7 @@ if (!process.env.SKIP_GASRELAY) {
   await until(page, () => /Balance/.test(document.querySelector('#pay-side').textContent));
   const swapped = async (what) => { await page.click('#go'); await until(page, () => /Done|failed|would fail|Nothing was sent/i.test(document.querySelector('#q').textContent), null, 180000); return (await page.textContent('#q')).trim(); };
   // the route picked by hand: an outside solver's (KyberSwap's when it answered), or zQuoter's own
-  const route = async (k) => { await until(page, () => !document.querySelector('#rows[data-more]') && !document.querySelector('#out').classList.contains('busy'), null, 30000).catch(() => {}); if (await page.$('#rows [data-routes-all]')) await page.click('#rows [data-routes-all]'); const ks = await page.$$eval('#rows [data-route]', (b) => b.map((x) => x.dataset.route)); const pickK = k === 'sv' ? (ks.includes('sv:kyber') ? 'sv:kyber' : ks.find((x) => x.startsWith('sv:'))) : k; if (pickK) await page.click(`#rows [data-route="${pickK}"]`); return pickK; };
+  const route = async (k) => { await until(page, () => !document.querySelector('#rows[data-more]') && !document.querySelector('#out').classList.contains('busy'), null, 30000).catch(() => {}); if (await page.$('#rows [data-routes-all]')) await page.click('#rows [data-routes-all]'); const ks = await page.$$eval('#rows [data-route]', (b) => b.map((x) => x.dataset.route)); const pickK = k === 'sv' ? (ks.includes('sv:kyber') ? 'sv:kyber' : ks.find((x) => x.startsWith('sv:'))) : k; if (!pickK || !ks.includes(pickK)) return null; await page.click(`#rows [data-route="${pickK}"]`); return pickK; };
   const snwapSent = () => { const t = walletLog.sends[walletLog.sends.length - 1]; return t && String(t.to).toLowerCase() === ZROUTER && /5f3bd1c8/.test(String(t.data)); };
   await pick(page, 'get', 'USDC');
   await typeAmt(page, '0.1'); await quoted(page); await ackIf(page);
@@ -681,6 +703,43 @@ if (!process.env.SKIP_GASRELAY) {
   { const d0 = await bal(DAI, w.account), u0 = await bal(USDC, w.account), signs = walletLog.signs, said = await swapped(), d1 = await bal(DAI, w.account), u1 = await bal(USDC, w.account);
     ok(/Done/.test(said) && d1 > d0 && u0 - u1 === 50n * 10n ** 6n, `USDC → DAI: exactly 50 USDC spent, ${Number(d1 - d0) / 1e18} DAI got (${said.slice(0, 80)})`);
     ok(walletLog.signs > signs || walletLog.sends.length >= 2, 'the USDC reached zRouter by its permit or an allowance'); }
+  // zQuoter's own route is sent as the card showed it: it is not read again between the press and the wallet
+  await pick(page, 'pay', 'ETH'); await pick(page, 'get', 'USDC');
+  await typeAmt(page, '0.1'); await quoted(page); await ackIf(page);
+  { const via = await route('agg'); let scans = 0, counting = false;
+    const count = (r) => { if (counting && r.method() === 'POST') { const b = r.postData() || ''; if (/11E1A300/i.test(b) && /(e453166e|892af013|85f86a90)/.test(b)) scans++; } };
+    page.on('request', count);
+    const u0 = await bal(USDC, w.account); counting = true; const said = await swapped(); counting = false; page.off('request', count);
+    const u1 = await bal(USDC, w.account), t = walletLog.sends[walletLog.sends.length - 1];
+    ok(via === 'agg' && /Done/.test(said) && u1 > u0, `ETH → USDC through zQuoter's own route: ${Number(u1 - u0) / 1e6} USDC (${via}; ${said.slice(0, 70)})`);
+    ok(t && String(t.to).toLowerCase() === ZROUTER && !/^0x5f3bd1c8/.test(String(t.data)), 'it went to zRouter as zQuoter built it, not as a solver\'s snwap');
+    ok(scans === 0, `zQuoter was not read again between the press and the wallet (${scans} scans)`); }
+  // a route that has been on screen for a minute goes as it was shown too: a price that has ticked down since is no reason to refuse it, the check against the chain decides
+  await typeAmt(page, '0.06'); await quoted(page); await ackIf(page);
+  { await route('agg'); let scans = 0, counting = false;
+    const count = (r) => { if (counting && r.method() === 'POST') { const b = r.postData() || ''; if (/11E1A300/i.test(b) && /(e453166e|892af013|85f86a90)/.test(b)) scans++; } };
+    page.on('request', count);
+    await page.evaluate(() => { window.__realNow ||= Date.now; Date.now = () => window.__realNow.call(Date) + 60e3; });
+    const u0 = await bal(USDC, w.account); counting = true; const said = await swapped(); counting = false; page.off('request', count);
+    await page.evaluate(() => { Date.now = window.__realNow; });
+    const u1 = await bal(USDC, w.account);
+    ok(/Done/.test(said) && u1 > u0, `a route a minute old is sent as it was shown: ${Number(u1 - u0) / 1e6} USDC (${said.slice(0, 70)})`);
+    ok(scans === 0, `and zQuoter was not read for it again (${scans} scans)`); }
+  // the check against the chain says no (the price moved under the floor): nothing reaches the wallet, the card says so and prices again; then the swap lands
+  await typeAmt(page, '0.05'); await quoted(page); await ackIf(page);
+  { await route('agg');
+    const sends0 = walletLog.sends.length, signs0 = walletLog.signs;
+    simNo = { n: 0 };
+    await page.click('#go');
+    await until(page, () => /price moved|would fail|Nothing was sent|Done/i.test(document.querySelector('#q').textContent), null, 60000);
+    const said = (await page.textContent('#q')).trim();
+    const refused = simNo.n; simNo = null;
+    ok(refused >= 1 && /price moved/i.test(said), `a check that says no sends nothing and says why (${said.slice(0, 80)})`);
+    ok(walletLog.sends.length === sends0 && walletLog.signs === signs0, 'and nothing reached the wallet');
+    await quoted(page);
+    ok(/Buy USDC/.test(await page.textContent('#go')), `the card prices it again and offers it (${(await page.textContent('#go')).trim()})`);
+    const u0 = await bal(USDC, w.account), said2 = await swapped(), u1 = await bal(USDC, w.account);
+    ok(/Done/.test(said2) && u1 > u0, `and once the check agrees it lands: ${Number(u1 - u0) / 1e6} USDC`); }
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();
 }
@@ -834,6 +893,41 @@ if (!process.env.SKIP_GASRELAY) {
   await browser.close();
 }
 
+// ── a wallet that cannot sign typed data (a smart-contract account) approves the TAC to the pool and then sells it; a "no" to the permit sells nothing ──
+{
+  const w = await fundedWallet();
+  const { browser, page, errors, blocked, walletLog } = await openPage({ width: 1280, height: 900 }, { wallet: { ...w, typedWay: 'none' } });
+  await page.click('#wallet-chip');
+  await until(page, () => /0x/.test(document.querySelector('#wallet-label').textContent));
+  await until(page, () => /Balance/.test(document.querySelector('#pay-side').textContent));
+  await typeAmt(page, '0.2'); await quoted(page);
+  await page.click('#go');
+  await until(page, () => /Done/.test(document.querySelector('#q').textContent), null, 180000);
+  ok(!walletLog.typedTries, 'buying TAC with ETH asks the wallet for no signature');
+  await pick(page, 'pay', 'TAC');
+  await typeAmt(page, '50'); await quoted(page);
+  // the Precision pool's route, whichever pool pays most after the tests before this one: a sale to the Tacit pool takes an approval and asks for no permit
+  await page.click('#rows [data-route="precision"]');
+  const t0 = await bal(TAC, w.account), n0 = walletLog.sends.length;
+  // the owner says no to the permit: that is an answer, not a wallet without permits, so nothing is approved and nothing sent
+  walletLog.typedWay = 'reject';
+  await page.click('#go');
+  await until(page, () => /Cancelled in your wallet/.test(document.querySelector('#q').textContent), null, 120000);
+  ok(walletLog.typedTries === 1 && walletLog.sends.length === n0, 'a no to the permit ends the sale: no approval is asked for and nothing is sent');
+  // a wallet with no typed-data signing is another thing: the same press asks for the permit, which it cannot give, then approves the TAC to the pool and sells
+  walletLog.typedWay = 'none';
+  await quoted(page);
+  await page.click('#go');
+  await until(page, () => /Done/.test(document.querySelector('#q').textContent), null, 180000);
+  const t1 = await bal(TAC, w.account), sent = walletLog.sends.slice(n0);
+  ok(walletLog.typedTries === 2 && walletLog.signs === 0, `selling TAC asks the wallet for a permit, which it cannot give (${walletLog.typedTries} asked, ${walletLog.signs} signed)`);
+  ok(sent.length === 2 && sent[0].to.toLowerCase() === TAC.toLowerCase() && /^0x095ea7b3/.test(sent[0].data) && !/^0x095ea7b3/.test(sent[1].data), `so the TAC is approved to the pool and the sale sent after it (${sent.length} sends)`);
+  ok(t0 - t1 === 50n * 10n ** 18n, 'and the sale spent exactly 50 TAC');
+  ok(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
+  ok(!blocked.length, `nothing blocked by the CSP${blocked.length ? ': ' + blocked.slice(0, 3).join(' | ') : ''}`);
+  await browser.close();
+}
+
 // ── TacitAmmRoute is deployed: any token into tacUSD, in one transaction ──
 {
   const CUSD = '0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564', DEPLOYER = '0x' + 'd3'.repeat(20);
@@ -935,7 +1029,10 @@ if (!process.env.SKIP_GASRELAY) {
 {
   const { browser, page, errors } = await openPage({ width: 1280, height: 900 }, { path: '/swap/?amt=0.01&private=to', hop: null });
   await page.click('#get-coin');
-  ok(await page.isVisible('#pk-q') && await page.isVisible('.pk-r:has(b:text-is("USDC"))') && await page.isVisible('.pk-r:has(b:text-is("tETH"))'), 'the list has the pool\'s coins and any token, and can be searched');
+  // a Private side opens on the private coins; the wallet's, and any token, are one press of the switch away
+  const poolCoins = await page.isVisible('.pk-r:has(b:text-is("tETH"))');
+  await page.click('#pk-kind [data-kind="wallet"]');
+  ok(await page.isVisible('#pk-q') && await page.isVisible('.pk-r:has(b:text-is("USDC"))') && poolCoins, 'the list has the pool\'s coins and any token, and can be searched');
   await page.click('.pk-r:has(b:text-is("USDC"))');
   await quoted(page);
   await until(page, () => document.querySelector('#later-on')?.getAttribute('aria-checked') === 'true', null, 30000).catch(() => {});
@@ -949,7 +1046,8 @@ if (!process.env.SKIP_GASRELAY) {
   ok((await page.getAttribute('#later-on', 'aria-checked')) === 'false' && (await page.textContent('#get-coin')).includes('USDC') && (await atOf(page, 'get')) === 'Wallet', 'Swap privately switched off: the same USDC, bought in the open');
   await page.click('#later-on');
   ok((await page.getAttribute('#later-on', 'aria-checked')) === 'true' && (await page.textContent('#get-coin')).includes('USDC'), 'and on again: Swap privately, still USDC');
-  await page.click('#get-coin'); await page.waitForSelector('#pk .pk-r'); await page.click(`#pk .pk-r[data-k="${await rowIn(page, 'tETH', 'Private')}"]`);
+  await page.click('#get-coin'); await page.waitForSelector('#pk .pk-r:visible');
+  { const row = await rowIn(page, 'tETH', 'Private'); await showKind(page, row); await page.click(`#pk .pk-r[data-k="${row}"]`); }
   ok((await page.textContent('#get-coin')).includes('tETH') && (await atOf(page, 'get')) === 'Private' && await page.isHidden('#later'), 'a coin from the private place is a private swap into the balance, with no Swap privately');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();
@@ -1022,9 +1120,12 @@ if (!process.env.SKIP_GASRELAY) {
   await until(page, () => /^Deposit [\d.,]+ USDC$/.test(document.querySelector('#go').textContent), null, 90000);
   const shownIn = Number((await page.textContent('#go')).match(/[\d.,]+/)[0].replace(/,/g, '')) * 1e6;
   const u0 = await bal(USDC, w.account), p0 = BigInt(await rpcA('eth_getBalance', [POOL, 'latest']));
-  await page.click('#go');
+  // the press. The sheet for the key may have opened by itself by now (the deposit is proved ahead once the card has been left alone for two seconds, and the reads above can
+  // take that long on a slow fork): it then stops this click, and the press comes after the sign-in
+  const pressed = await page.click('#go', { timeout: 5000 }).then(() => true, () => false);
   await page.waitForSelector('.bsheet.top [data-in="eth"]', { timeout: 60000 });
   await page.click('.bsheet.top [data-in="eth"]');
+  if (!pressed) { await until(page, () => /^Deposit [\d.,]+ USDC$/.test(document.querySelector('#go')?.textContent || ''), null, 60000); await page.click('#go'); }
   await until(page, () => /Deposited\.|did not|failed|revert|Not enough|moved|Nothing was sent/i.test(document.querySelector('#q')?.textContent || ''), null, 480000).catch(() => {});
   const msg = await page.textContent('#q');
   const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('tacit-swap-later-v1') || '[]')[0] || null);
@@ -1034,6 +1135,84 @@ if (!process.env.SKIP_GASRELAY) {
   ok(walletLog.sends.length === 1 && walletLog.sends[0].to.toLowerCase() === ZAP.toLowerCase() && (walletLog.typed || []).some((t) => t.primaryType === 'Permit' && t.message.spender.toLowerCase() === ZAP.toLowerCase()), `one transaction, to the zap, after a permit signed for it (${walletLog.sends.length} sent, ${(walletLog.typed || []).length} typed)`);
   await until(page, () => /USDC in/.test(document.querySelector('#steps')?.textContent || ''), null, 30000).catch(() => {});
   ok(/USDC in/.test(await page.textContent('#steps')) && /→ WBTC/.test(await page.textContent('#steps')), 'the kept swap shows below, with what went in');
+  { const own = errors.filter((e) => !/status of 404/.test(e));                 // the browser logs the 404 the keeper's feed stub returns on purpose
+    ok(!own.length, `no page errors${own.length ? ': ' + own.slice(0, 3).join(' | ') : ''}`); }
+  await browser.close();
+}
+{
+  // the deposit is proved while its button waits to be pressed. The sheet for the key opens by itself once the card has been left alone for two seconds; closed without a
+  // key it is not shown again until the button is pressed, and then the deposit is proved at the press, as before
+  const w = { ...(await fundedWallet()), eip6963: true };
+  const { browser, page, errors, walletLog } = await openPage({ width: 1280, height: 900 }, { wallet: w, path: '/swap/?to=USDC&amt=0.1' });
+  await page.context().route(/tacit-evm-pool-keepers\.onrender\.com\/.*\/events/, (route) => route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '{}' }));
+  await page.click('#wallet-chip');
+  await page.click('button:has-text("Test Wallet")');
+  await until(page, () => /Balance/.test(document.querySelector('#pay-side').textContent));
+  await quoted(page); await ackIf(page);
+  const keyAsked = []; page.on('request', (r) => { if (/transact_final\.zkey/.test(r.url())) keyAsked.push(Date.now()); });
+  await page.click('#later-on');
+  await page.fill('#to-in', '0x4f4f');
+  await page.waitForTimeout(1500);
+  ok(keyAsked.length === 0, 'a half-typed address fetches no proving key');
+  await page.fill('#to-in', '0x' + '4f'.repeat(20));
+  await until(page, () => /^Deposit [\d.,]+ ETH$/.test(document.querySelector('#go').textContent), null, 90000);
+  for (let i = 0; i < 50 && !keyAsked.length; i++) await page.waitForTimeout(200);
+  ok(keyAsked.length >= 1, 'and a valid one does');
+  const sheet = '.bsheet.top [data-in="eth"]';
+  ok(!(await page.$(sheet)), 'the sheet is not there the moment the button is');
+  await page.click('#pay-coin');
+  await page.waitForTimeout(3500);
+  ok(!(await page.$(sheet)), 'the sheet is not opened over the token picker');
+  await page.keyboard.press('Escape');
+  const t0 = Date.now();
+  await page.waitForSelector(sheet, { timeout: 30000 });
+  ok(Date.now() - t0 >= 1200, `nothing was pressed: the sheet opens by itself once the card has been left alone (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(6000);
+  ok(!(await page.$(sheet)) && walletLog.sends.length === 0, 'closed without a key, it is not shown again by itself, and nothing was sent');
+  await page.click('#go');
+  await page.waitForSelector(sheet, { timeout: 60000 });
+  ok(true, 'the press shows it');
+  { const own = errors.filter((e) => !/status of 404/.test(e));                 // the browser logs the 404 the keeper's feed stub returns on purpose
+    ok(!own.length, `no page errors${own.length ? ': ' + own.slice(0, 3).join(' | ') : ''}`); }
+  await browser.close();
+}
+{
+  // and signed in from that sheet, the deposit is proved while the button waits: the press goes to the wallet without proving anything
+  const w = { ...(await fundedWallet()), eip6963: true };
+  const { browser, page, errors, walletLog } = await openPage({ width: 1280, height: 900 }, { wallet: w, path: '/swap/?to=USDC&amt=0.1' });
+  await page.context().route(/tacit-evm-pool-keepers\.onrender\.com\/.*\/events/, (route) => route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '{}' }));
+  // the proofs the prover worker hands back, counted in the page
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    window.Worker = class extends Native {
+      constructor(url, opts) { super(url, opts); if (/prove-worker/.test(String(url))) this.addEventListener('message', (e) => { if (e.data?.ok && e.data.proof) (window.__proofs ||= []).push(Date.now()); }); }
+    };
+  });
+  await page.reload();
+  const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9';
+  await page.click('#wallet-chip');
+  await page.click('button:has-text("Test Wallet")');
+  await until(page, () => /Balance/.test(document.querySelector('#pay-side').textContent));
+  await quoted(page); await ackIf(page);
+  await page.click('#later-on');
+  await page.fill('#to-in', '0x' + '4e'.repeat(20));
+  await until(page, () => /^Deposit [\d.,]+ ETH$/.test(document.querySelector('#go').textContent), null, 90000);
+  const shown = (await page.textContent('#go')).match(/[\d.,]+/)[0];
+  await page.click('.bsheet.top [data-in="eth"]', { timeout: 30000 });
+  await until(page, () => (window.__proofs || []).length >= 1, null, 300000);       // the proof is made while the button waits
+  ok((await page.textContent('#go')) === `Deposit ${shown} ETH` && walletLog.sends.length === 0, `the proof is made with nothing pressed, and the button still offers the deposit (${shown} ETH)`);
+  const said = [], poll = setInterval(() => { page.textContent('#q').then((t) => said.push(t), () => {}); }, 80);
+  // the quote is a minute and more old by the press (the deposit of ETH is sized by the amount typed and the relay's fee, so it is not read again for that)
+  await page.evaluate(() => { const was = Date.now; Date.now = () => was.call(Date) + 70e3; });
+  await page.click('#go');
+  await until(page, () => /Deposited\.|did not|failed|revert|Not enough|moved|Nothing was sent|price was read again/i.test(document.querySelector('#q')?.textContent || ''), null, 240000).catch(() => {});
+  clearInterval(poll);
+  const msg = await page.textContent('#q');
+  const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('tacit-swap-later-v1') || '[]')[0] || null);
+  ok(/Deposited\./.test(msg) && plan?.state === 'waiting', `pressed, the ETH is deposited and the plan waits (${msg.trim().slice(0, 120)})`);
+  ok(walletLog.sends.length === 1 && walletLog.sends[0].to.toLowerCase() === POOL.toLowerCase(), 'one transaction, to the pool');
+  ok((await page.evaluate(() => window.__proofs.length)) === 1 && !said.some((t) => /Proving on this device/.test(t)), `the press proved nothing: the one proof was the one made ahead (${[...new Set(said.map((t) => t.trim()).filter(Boolean))].join(' | ').slice(0, 160)})`);
   { const own = errors.filter((e) => !/status of 404/.test(e));                 // the browser logs the 404 the keeper's feed stub returns on purpose
     ok(!own.length, `no page errors${own.length ? ': ' + own.slice(0, 3).join(' | ') : ''}`); }
   await browser.close();
@@ -1078,9 +1257,9 @@ if (!process.env.SKIP_GASRELAY) {
   await quoted(page); await ackIf(page);
   ok(await page.isVisible('#later'), 'selling TAC for USDC offers Swap privately');
   await page.click('#later-on');
-  await until(page, () => /Precision pool → ETH pool →/.test(document.querySelector('#rcpt')?.textContent || ''), null, 90000);
+  await until(page, () => /(Precision pool|Precision \d+% Tacit \d+%) → ETH pool →/.test(document.querySelector('#rcpt')?.textContent || ''), null, 90000);
   await until(page, () => /TAC$/.test(document.querySelector('#later-dep')?.textContent || ''), null, 30000);
-  ok(/^[\d.,]+ TAC$/.test(await page.textContent('#later-dep')), `through the Precision pool, the deposit in TAC (${await page.textContent('#later-dep')})`);
+  ok(/^[\d.,]+ TAC$/.test(await page.textContent('#later-dep')), `through the Precision pool or both, the deposit in TAC (${await page.textContent('#later-dep')})`);
   { const mk = await page.$$eval('#later .st.pre .mk', (ms) => ms.map((m) => Math.round(m.getBoundingClientRect().width)));
     ok(mk.length >= 3 && mk.every((w) => w >= 17), `the steps' numbers stay round on a phone (${mk.join(', ')} px)`); }
   ok((await overflow(page)) <= 0, 'no sideways scroll on a dark phone');
@@ -1152,7 +1331,8 @@ if (!process.env.SKIP_GASRELAY) {
     ok(!!now.k && now.k !== was && now.on === 'true', 'the arrow keys choose the next route and keep the focus on it');
   }
   const fit = await page.evaluate(() => ({ bar: document.querySelector('.act').getBoundingClientRect().top, last: Math.max(...[...document.querySelectorAll('#rcpt div')].map((e) => e.getBoundingClientRect().bottom)) }));
-  ok(fit.last <= fit.bar + 1, `the whole receipt clears the button's bar at 900 px (ends ${Math.round(fit.last)}, the bar starts ${Math.round(fit.bar)})`);
+  // a few pixels of give: the test page's own header sits above the card, and the row heights follow the fonts the machine has
+  ok(fit.last <= fit.bar + 4, `the whole receipt clears the button's bar at 900 px (ends ${Math.round(fit.last)}, the bar starts ${Math.round(fit.bar)})`);
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);
   await browser.close();
 }

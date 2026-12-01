@@ -3,7 +3,7 @@
 // to one's own address that an older note needs first.
 //   node tests/bridge-in.test.mjs
 import assert from 'node:assert/strict';
-import { TAC_BTC_ID, noteId, bridgeError, checkText, needsSend, firstStep, overCap, marked, longReason, listNotes, review, checkNote, priceNote, planSet, burnMaxRate, PLAN_KEY, begin, toSelf, NO_SATS, isShort, halts, haltText, PREP_KEY, preps, prepAdd, mergeSend, startNote, tryAgain, bulkFee, sendCost, prepsAfterPass, runMerge, runAll } from '../dapp/bridge-in.js';
+import { TAC_BTC_ID, noteId, bridgeError, checkText, needsSend, firstStep, marked, longReason, listNotes, review, checkNote, priceNote, planSet, burnMaxRate, PLAN_KEY, begin, toSelf, NO_SATS, isShort, halts, haltText, PREP_KEY, preps, prepAdd, mergeSend, startNote, tryAgain, bulkFee, sendCost, prepsAfterPass, runMerge, runAll, proofWait, whyText, splitTag, waitFor, splitFee } from '../dapp/bridge-in.js';
 
 const say = (e) => `said: ${e?.message || e}`;
 
@@ -22,7 +22,8 @@ assert.match(T({ name: 'old-leaf' }), /older note form/);
 assert.match(T({ name: 'source-confirmed' }), /waiting for its Bitcoin confirmation/);
 assert.match(T({ name: 'trace', tooLong: true, hops: 2500, atLeast: true, max: 1000 }), /more than 2,500 transfers in its history, and the bridge proves up to 1000/);
 assert.match(T({ name: 'trace', tooLong: true, max: 1000 }), /far more than 1,000 transfers/);
-assert.match(T({ name: 'trace', unprovable: true, through: 'pool' }), /includes a pool or farm trade on Bitcoin, which the bridge’s proof does not follow, so this note stays/);
+assert.match(T({ name: 'trace', unprovable: true, through: 'pool' }), /includes a pool or farm trade on Bitcoin, which the bridge’s proof does not follow, so the regular bridge cannot take it\./);
+assert.match(T({ name: 'trace', unprovable: true, through: 'shielded' }), /includes a move through Bitcoin’s shielded pool, which the bridge’s proof does not follow, so the regular bridge cannot take it/);
 assert.match(T({ name: 'trace', unprovable: true, through: 'other', at: 'ab'.repeat(32) }), /includes a transaction the bridge’s proof does not follow \(abababab…ababab\)/);
 assert.match(T({ name: 'trace', reading: true, read: 1234 }), /1,234 transfers so far/);
 assert.match(T({ name: 'trace', detail: 'busy, retry in ~40s' }), /Pick it again in about 40 seconds/);
@@ -32,7 +33,6 @@ assert.match(T({ name: 'cap', detail: 'x' }), /^Could not check this TAC: said: 
 // the notes: which need a send first, which are over the limit, which a check or an empty amount takes off the list
 assert.ok(needsSend({ form: 'old' }) && needsSend({ form: 'private' }) && !needsSend({ form: 'tacit' }) && !needsSend({}));
 assert.match(firstStep({ form: 'old' }), /^Older note form/); assert.match(firstStep({ form: 'private' }), /^Received privately/); assert.equal(firstStep({ form: 'tacit' }), '');
-assert.ok(overCap({ eligible: false, reason: 'over the 1,000 TAC beta limit — send part' }) && !overCap({ eligible: true, reason: null }) && !overCap({ eligible: false, reason: 'unconfirmed' }));
 const n1 = { txid: 'aa', vout: 0, amount: '500', eligible: true };
 assert.equal(noteId(n1), 'aa:0');
 assert.equal(marked(n1, new Map()), n1);
@@ -41,7 +41,8 @@ assert.equal(marked(n1, deep).eligible, false);
 assert.equal(marked(n1, deep).reason, '5,000 transfers in its history; the bridge proves up to 1000.');
 assert.equal(marked({ ...n1, amount: '0' }, new Map()).reason, 'Holds no TAC');
 assert.equal(marked({ ...n1, eligible: false, reason: 'unconfirmed' }, new Map([['aa:0', { tooLong: true }]])).reason, 'unconfirmed', 'a note already off the list keeps its own reason');
-assert.match(longReason({ unprovable: true, through: 'shielded' }), /^Its history includes a move through Bitcoin’s shielded pool, which the bridge does not follow\.$/);
+assert.match(longReason({ unprovable: true, through: 'shielded' }), /^Its history includes a move through Bitcoin’s shielded pool, which the bridge does not follow\. Pick it to ask the fast bridge, or sell it for sats on Bitcoin\.$/, 'a note the regular bridge cannot take points to the fast bridge, which can');
+assert.match(T({ name: 'trace', unprovable: true, through: 'shielded' }), /The fast bridge may: when a provider takes this history it pays out the same TAC to your private balance/);
 
 // the listing: the key's TAC with each note's form, tracking and eligibility, the eligible first and the larger first among them
 {
@@ -255,9 +256,9 @@ assert.equal(haltText(new Error('burndep-ux: nope'), say), 'said: Nope');
   const ten = sendCost(t, { rate: 10, coins: [{ value: 50000 }], noteSats: 5460, k: 10 });
   assert.equal(ten.fee, 1530 + 11220, 'ten notes weigh 1,122 vB');
   assert.equal(sendCost(t, { rate: 10, coins: [{ value: 4000 }, { value: 4000 }], noteSats: 1092, k: 2 }).fee, 2210 + 5620, 'coins too small for the commit are joined, and the commit grows with them');
-  const a = await bulkFee(t, { bulk, kind: 'all', coins: [{ value: 10000 }] });
-  // a burn (900), a two-note send (2,810 + 765) and a private note's send (3,006 + 765), each needing its commit
-  assert.equal(a.need, 900 + (2810 + 765) + (3006 + 765), 'a burn, a send and a private note’s send, each needing its commit'); assert.equal(a.short, false, 'free coins of 10000 cover 8246');
+  const a = await bulkFee(t, { bulk, kind: 'all', coins: [{ value: 12000 }] });
+  // a burn (900), a two-note send (2,810 + 765), a private note's send (3,006 + 765), each needing its commit, and the move of the note still being checked (2,500)
+  assert.equal(a.need, 900 + (2810 + 765) + (3006 + 765) + 2500, 'a burn, a send, a private note’s send, each needing its commit, and the checked note’s move'); assert.equal(a.short, false, 'free coins of 12000 cover 10746');
   assert.equal((await bulkFee(t, { bulk, kind: 'all', coins: [{ value: 5000 }] })).short, true, 'the same press is short of 5000, which a burn’s estimate alone would have passed');
   assert.equal(a.later, 2 * 1546 + 600, 'the burns after the two sends, and the burn after a checked note’s move');
   assert.equal((await bulkFee(t, { bulk, kind: 'merge', coins: [{ value: 100 }] })).short, true, 'coins read and short');
@@ -291,5 +292,50 @@ assert.equal(haltText(new Error('burndep-ux: nope'), say), 'said: Nope');
   assert.deepEqual(r.did, { burns: 0, sends: 0, sent: 0 }); assert.equal(r.left.length, 1); assert.match(r.left[0], /only so many unconfirmed transactions/, 'a full chain stops the run before any burn');
   r = await runAll({ all, merge, start: async (n) => { if (n.amount === 10) throw new Error('insufficient sats'); return { rec: {} }; }, tryAgain: again, errText: say, amountText: (n) => `${n.amount} TAC` });
   assert.deepEqual(r.did, { burns: 0, sends: 2, sent: 3 }); assert.deepEqual(r.left, [`10 TAC: ${NO_SATS}`], 'a shortage at a burn stops the burns after it');
+}
+// a note Bitcoin's proof on Ethereum has not reached is not ready, and says why in words; a ready or already-held-back one is left as it is
+{
+  const ready = { eligible: true, reason: null, tracking: 'tracked', amount: '5' };
+  assert.deepEqual(proofWait(ready), ready, 'a tracked note is ready');
+  assert.deepEqual(proofWait({ ...ready, tracking: undefined }), { ...ready, tracking: undefined }, 'no tracking read: the note is left as it was, the check on picking decides');
+  const waiting = proofWait({ ...ready, tracking: 'new' });
+  assert.equal(waiting.eligible, false); assert.equal(waiting.reason, 'proof');
+  const held = { eligible: false, reason: 'unconfirmed', tracking: 'new' };
+  assert.deepEqual(proofWait(held), held, 'a note already held back keeps its own reason');
+  assert.match(whyText(waiting), /confirmed, waiting for Bitcoin’s proof on Ethereum to reach it, usually a few hours/);
+  assert.equal(whyText({ reason: 'unconfirmed' }), 'waiting for its Bitcoin confirmation');
+  assert.equal(whyText({ reason: 'Holds no TAC' }), 'Holds no TAC', 'any other reason is its own words');
+}
+// the two notes of one split are told apart by what they hold, or called by one name when they are equal
+{
+  const p = { txid: 'aa', amount: '100', keep: '250' };
+  assert.equal(splitTag({ txid: 'aa', amount: '100' }, p), 'split off, to bridge');
+  assert.equal(splitTag({ txid: 'aa', amount: '250' }, p), 'kept from the split');
+  assert.equal(splitTag({ txid: 'aa', amount: '100' }, { ...p, keep: '100' }), 'from your split');
+  assert.equal(splitTag({ txid: 'bb', amount: '100' }, p), '', 'a note of another transaction');
+  assert.equal(splitTag({ txid: 'aa', amount: '100' }, { txid: 'aa', amount: '100' }), '', 'a send to oneself has no kept note');
+  assert.equal(splitTag({ txid: 'aa', amount: '100' }, undefined), '');
+}
+// looking again for what a broadcast has not shown yet stops when it shows, when the key changes, and after the last wait
+{
+  const slept = []; let reads = 0, alive = true;
+  const base = { sleep: async (ms) => { slept.push(ms); }, delays: [1, 2, 3, 4], live: () => alive };
+  assert.equal(await waitFor({ ...base, read: async () => ++reads, done: (n) => n >= 3 }), true); assert.deepEqual(slept, [1, 2, 3], 'read three times, then stopped');
+  slept.length = 0; reads = 0;
+  assert.equal(await waitFor({ ...base, read: async () => ++reads, done: () => false }), false); assert.deepEqual(slept, [1, 2, 3, 4], 'gave up after the last wait');
+  slept.length = 0; alive = false;
+  assert.equal(await waitFor({ ...base, read: async () => { throw new Error('no'); }, done: () => true }), false); assert.deepEqual(slept, [1], 'a changed key stops the looking');
+  alive = true; slept.length = 0;
+  assert.equal(await waitFor({ ...base, delays: [1, 2], read: async () => { throw new Error('indexer down'); }, done: (r) => r === null }), true, 'a failed read counts as nothing seen, and the looking goes on');
+}
+// the fee of splitting one note: one transaction priced from the free coins, the shortage said
+{
+  const t = { bridgeUx: () => ({ quoteRate: async () => 10 }), DUST: 546, feeFor: (vb, r) => Math.ceil(vb * r), estCXferRevealVb: () => 200, estCommitVb: (n) => 100 + 60 * n };
+  const f = await splitFee(t, { noteSats: 546, coins: [{ value: 100000 }] });
+  assert.equal(f.short, false); assert.ok(f.fee > 0 && f.need > 0 && f.free === 100000);
+  const s = await splitFee(t, { noteSats: 546, coins: [{ value: 600 }] });
+  assert.equal(s.short, true, 'free coins under what the split needs');
+  assert.equal((await splitFee(t, { noteSats: 546, coins: null })).short, false, 'coins that could not be read are not called short');
+  assert.equal(await splitFee({ bridgeUx: () => ({ quoteRate: async () => { throw new Error('x'); } }) }, { noteSats: 546, coins: [] }), null, 'no fee rate: no figure');
 }
 console.log('bridge-in: all checks passed');

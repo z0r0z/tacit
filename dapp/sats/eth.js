@@ -1,16 +1,19 @@
 // ETH panel of the Secret Sats page: the EVM pool (docs/EVM-POOL.md) on Ethereum, Base and Robinhood Chain, under the
 // same Tacit key as the sats side. mount(el, ctx) renders into el.
-//   ctx = { wallet, network, ensureKey, errMsg, onWallet, switchNet, hold, toast, ethProvider }   ethProvider(): the Ethereum wallet connected on the page, if any
+//   ctx = { wallet, network, ensureKey, errMsg, onWallet, hold, toast, ethProvider }   ethProvider(): the Ethereum wallet connected on the page, if any
 // Proofs run in a worker on this device and a relay submits them, so no gas and no funded address are needed.
 // The proving key is the ceremony's: /evm-pool/pin.json names it and its files by SHA-256.
 // Link: /sats#eth=<chain id>[&do=send|withdraw] opens this panel on that chain, at that form.
 
-import { makeEvmPoolZk } from '/evm-pool-zk.js?cb=2f062779';
-import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=837dfa5a';
+import { makeEvmPoolZk } from '/evm-pool-zk.js';
+import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
+import { evmPoolKeys, makeEvmPoolWallet, jsonRpc } from '/evm-pool-wallet.js?cb=69aa27f8';
 import { vkHash } from '/evm-pool-zk-prover.js?cb=00ff69c2';
-import { poolRecipient } from '/pool-recipient.js?cb=a9311fc4';
+import { poolRecipient } from '/pool-recipient.js';
 import { L2_BRIDGES } from '/evm-pool-gateway.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from '../vendor/tacit-poseidon.min.js';
+import { guardProvider } from '../wallet-prompts.js';
+import { addrView } from '../address-view.js';
 
 const WORKER_URL = '/evm-pool-prove-worker.js?cb=7f41e5e0';
 const O = globalThis.__TACIT_EVM_POOL__ || {};
@@ -19,9 +22,9 @@ const ROUTER = O.router || '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
 const ARTIFACTS = O.artifacts || '/evm-pool/';
 // keeper: the relay's …/evm-pool/keeper base. deployBlock: where event scans start.
 const CHAINS = O.chains || [
-  { chainId: 1, name: 'Ethereum', rpc: ['https://ethereum-rpc.publicnode.com', 'https://mainnet.gateway.tenderly.co', 'https://eth.drpc.org'], explorer: 'https://etherscan.io', keeper: 'https://tacit-evm-pool-keepers.onrender.com/1/evm-pool/keeper', deployBlock: 26069245, confirmations: 3 },
-  { chainId: 8453, name: 'Base', rpc: ['https://mainnet.base.org', 'https://base.drpc.org', 'https://base.rpc.blxrbdn.com'], explorer: 'https://basescan.org', keeper: 'https://tacit-evm-pool-keepers.onrender.com/8453/evm-pool/keeper', deployBlock: 51864014, confirmations: 10 },
-  { chainId: 4663, name: 'Robinhood Chain', rpc: ['https://rpc.mainnet.chain.robinhood.com'], explorer: 'https://robinhoodchain.blockscout.com', keeper: 'https://tacit-evm-pool-keepers.onrender.com/4663/evm-pool/keeper', deployBlock: 73991661, confirmations: 10 },
+  { chainId: 1, name: 'Ethereum', rpc: ETH_NODES, explorer: 'https://etherscan.io', keeper: 'https://tacit-evm-pool-keepers.onrender.com/1/evm-pool/keeper', deployBlock: 26069245, confirmations: 3 },
+  { chainId: 8453, name: 'Base', rpc: BASE_NODES, explorer: 'https://basescan.org', keeper: 'https://tacit-evm-pool-keepers.onrender.com/8453/evm-pool/keeper', deployBlock: 51864014, confirmations: 10 },
+  { chainId: 4663, name: 'Robinhood Chain', rpc: ROBINHOOD_NODES, explorer: 'https://robinhoodchain.blockscout.com', keeper: 'https://tacit-evm-pool-keepers.onrender.com/4663/evm-pool/keeper', deployBlock: 73991661, confirmations: 10 },
 ];
 const CHAIN_PREF = 'tacit-sats-eth-chain-v1';
 const CACHE_NAME = 'tacit-evm-pool-artifacts-v1';
@@ -34,6 +37,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
+// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it
+const addrNode = (a, n, head) => { const t = document.createElement('template'); t.innerHTML = addrView(a, n, head); return t.content; };
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -48,7 +53,7 @@ function fmtEth(wei) {
   const w = BigInt(wei);
   const whole = w / 10n ** 18n;
   const frac = (w % 10n ** 18n).toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '');
-  return `${whole.toLocaleString('en-US')}${frac ? '.' + frac : ''} ETH`;
+  return `${whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? '.' + frac : ''} ETH`;
 }
 function parseEth(s) {
   const m = String(s).trim().match(/^(\d*)(?:\.(\d{0,18}))?$/);
@@ -69,19 +74,34 @@ async function copy(text) { try { await navigator.clipboard.writeText(text); ret
 
 let pinP = null;
 // null means the key is not published (404). A read that failed is thrown and not kept, so the next call asks again.
-const pin = () => (pinP ||= fetch(ARTIFACTS + 'pin.json', { cache: 'no-store' })
+const pin = () => (pinP ||= fetch(ARTIFACTS + 'pin.json', { cache: 'no-store', signal: AbortSignal.timeout(20_000) })
   .then((r) => { if (r.status === 404) return null; if (!r.ok) throw new Error(`pin.json: HTTP ${r.status}`); return r.json(); })
   .catch((e) => { pinP = null; throw e; }));
 
+// The circuit and key have gzip copies beside them (a third smaller): fetched first, opened here, and held to the same pinned hash as the plain file,
+// which is fetched instead when the copy is missing, cannot be opened, or does not match.
+const gzOf = (name) => /\.(wasm|zkey)$/.test(name) && typeof DecompressionStream === 'function';
+const gunzip = async (z) => (z[0] === 0x1f && z[1] === 0x8b ? new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) : z);
 async function artifact(name, sha, onProgress) {
   const url = ARTIFACTS + name;
-  const key = `${url}?sha256=${sha}`;
+  const key = `${url}?sha256=${sha}`, want = String(sha).replace(/^0x/, '').toLowerCase();
   let cache = null;
   try { cache = await caches.open(CACHE_NAME); } catch {}
   const hit = cache ? await cache.match(key).catch(() => null) : null;
-  let bytes;
+  let bytes = null;
   if (hit) bytes = new Uint8Array(await hit.arrayBuffer());
-  else {
+  else if (gzOf(name)) { try { const x = await gunzip(await download(url + '.gz', name, onProgress)); if (hexOf(await crypto.subtle.digest('SHA-256', x)) === want) bytes = x; } catch {} }
+  if (!bytes) bytes = await download(url, name, onProgress);
+  if (hexOf(await crypto.subtle.digest('SHA-256', bytes)) !== want) {
+    if (hit) await cache.delete(key).catch(() => {});
+    throw new Error(`${name} does not match the ceremony's pinned hash`);
+  }
+  if (!hit && cache) await cache.put(key, new Response(bytes)).catch(() => {});
+  return bytes;
+}
+async function download(url, name, onProgress) {
+  let bytes;
+  {
     const r = await fetch(url);
     if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
     const total = Number(r.headers.get('content-length')) || 0;
@@ -98,11 +118,6 @@ async function artifact(name, sha, onProgress) {
     let o = 0;
     for (const c of parts) { bytes.set(c, o); o += c.length; }
   }
-  if (hexOf(await crypto.subtle.digest('SHA-256', bytes)) !== String(sha).replace(/^0x/, '').toLowerCase()) {
-    if (hit) await cache.delete(key).catch(() => {});
-    throw new Error(`${name} does not match the ceremony's pinned hash`);
-  }
-  if (!hit && cache) await cache.put(key, new Response(bytes)).catch(() => {});
   return bytes;
 }
 
@@ -195,13 +210,6 @@ export async function mount(root, ctx) {
     );
   }
 
-  function wrongNet() {
-    body.replaceChildren(
-      el('p', { class: 'note' }, 'Private ETH runs on mainnets and uses this page’s mainnet key. Switch the page to mainnet to use it.'),
-      el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => ctx.switchNet('mainnet') }, 'Switch to mainnet')),
-    );
-  }
-
   function locked() {
     body.replaceChildren(
       el('p', { class: 'note' }, 'Unlock your wallet to see your private ETH.'),
@@ -226,7 +234,7 @@ export async function mount(root, ctx) {
   }
 
   function copyRow(label, value, hint) {
-    const b = el('b', { title: value }, short(value, 12));
+    const b = el('b', {}, addrNode(value, 12, 12));
     const a = el('button', { type: 'button', class: 'link-btn', onclick: async () => {
       if (await copy(value)) { ctx.toast ? ctx.toast('Copied') : null; a.textContent = 'copied'; setTimeout(() => { a.textContent = 'copy'; }, 1500); }
       else if (ctx.toast) ctx.toast(`Could not copy: ${value}`, true);
@@ -275,14 +283,20 @@ export async function mount(root, ctx) {
     }
   }
 
-  // A browser wallet (EIP-1193) on this chain, as the pool wallet's signer.
+  // The wallet on this chain: read, switched if it is not, and read again (a wallet can answer the switch without making it).
+  async function onThisChain(eth) {
+    const on = async () => Number(await eth.request({ method: 'eth_chainId' })) === chain.chainId;
+    if (await on()) return;
+    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + chain.chainId.toString(16) }] });
+    if (!(await on())) throw new Error(`Switch your wallet to ${chain.name}, then try again.`);
+  }
+  // A browser wallet (EIP-1193) on this chain, as the pool wallet's signer. Its send comes after proving, so it checks the chain again then.
   async function browserSigner() {
-    const eth = ctx.ethProvider?.() || globalThis.ethereum;
+    const eth = guardProvider(ctx.ethProvider?.() || globalThis.ethereum);
     if (!eth?.request) throw new Error('No browser wallet found.');
     const [from] = await eth.request({ method: 'eth_requestAccounts' });
-    const want = '0x' + chain.chainId.toString(16);
-    if ((await eth.request({ method: 'eth_chainId' })) !== want) await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: want }] });
-    return { address: from, send: ({ to, data, value }) => eth.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] }) };
+    await onThisChain(eth);
+    return { address: from, send: async ({ to, data, value }) => { await onThisChain(eth); return eth.request({ method: 'eth_sendTransaction', params: [{ from, to, data, value: '0x' + BigInt(value).toString(16) }] }); } };
   }
 
   // ETH at the private ETH address, the smallest amount the relay collects at today's gas price, and what a relayed
@@ -401,7 +415,6 @@ export async function mount(root, ctx) {
     renderSeg();
     clearInterval(timer); timer = null;
     sync.hidden = true;
-    if (ctx.network !== 'mainnet' && !O.chains) return wrongNet();
     if (!ctx.wallet?.pub) { W = null; owner = null; return signedOut(); }
     body.replaceChildren(el('p', { class: 'note' }, `Checking ${chain.name}…`));
     let open;

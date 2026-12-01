@@ -1,5 +1,7 @@
 
 import { makeBridgeMintRecovery } from './bridge-mint-recovery.js';
+import { valuePoints, walkNullifiers, toAffineBatch, be32 } from './confidential-bridge-walk.js';
+import { makeMultiples } from './point-multiples.js';
 
 const lc = (h) => String(h == null ? '' : h).toLowerCase();
 const strip0x = (h) => String(h == null ? '' : h).replace(/^0x/, '');
@@ -7,6 +9,16 @@ const hexToBytes = (h) => Uint8Array.from((strip0x(h).match(/../g) || []).map((x
 const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const w32 = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 const ZERO32 = '0x' + '00'.repeat(32);
+// A 32-byte big-endian word from a hex string (padded on the left), a bigint or bytes, as the pool reads one.
+const word32 = (v) => {
+  if (v instanceof Uint8Array) { if (v.length === 32) return v; const o = new Uint8Array(32); o.set(v, 32 - v.length); return o; }
+  return hexToBytes((typeof v === 'bigint' ? v.toString(16) : strip0x(v)).padStart(64, '0'));
+};
+// The first six bytes of a digest as a number, the same number idKey in walkWrapsSteps reads from the first twelve hex digits of an id.
+const dv32 = (b) => b[0] * 0x10000000000 + b[1] * 0x100000000 + b[2] * 0x1000000 + b[3] * 0x10000 + b[4] * 0x100 + b[5];
+
+// How many nullifiers of the bridge-mint walk go to a worker at a time, and the fewest it is worth starting workers for.
+const BRIDGE_CHUNK = 6, BRIDGE_MIN = 12;
 
 export function privBytes(p) {
   if (p instanceof Uint8Array) return p;
@@ -27,7 +39,7 @@ export function derivePositionOwnerPriv({ hmac, sha256, curveOrder }, walletPriv
   return '0x' + (b === 0n ? 1n : b).toString(16).padStart(64, '0');
 }
 
-export const OUTPUT_ROLES = Object.freeze(['send', 'change', 'lpShare', 'lpOut', 'swapOut', 'harvest', 'harvestNonce', 'unbond', 'cdpDebt', 'cdpRelease', 'claim', 'refund', 'exit']);
+export const OUTPUT_ROLES = Object.freeze(['send', 'change', 'lpShare', 'lpOut', 'swapOut', 'harvest', 'harvestNonce', 'unbond', 'cdpDebt', 'cdpRelease', 'claim', 'refund', 'exit', 'receive']);
 
 export function deriveOutputKeys({ hmac, sha256, curveOrder }, walletPriv, anchor, role, index = 0) {
   if (!OUTPUT_ROLES.includes(role)) throw new Error(`deriveOutputKeys: unknown role "${role}"`);
@@ -62,11 +74,14 @@ export function roundAmounts(max = (1n << 64n) - 1n) {
   return [...out];
 }
 
-export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sha256, curveOrder, lockScan, airdrop, cdp, bpp }) {
+// `bridgeWorkers` (optional): runs the bridge-mint walk's per-nullifier work in workers (confidential-bridge-workers.js); see walkBridgeMints.
+export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sha256, curveOrder, lockScan, airdrop, cdp, bpp, bridgeWorkers = null }) {
   const { H, G } = bpp;
+  const hTimes = makeMultiples(H);
   const N = BigInt(curveOrder);
   const cat = (arrs) => { const t = arrs.reduce((s, a) => s + a.length, 0); const o = new Uint8Array(t); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; };
-  const affineHex = (P) => { const a = P.toAffine(); return { cx: w32(a.x), cy: w32(a.y) }; };
+  // A message to oneself yields like a timer but is not slowed to a second a turn in a background tab.
+  const handBack = () => new Promise((r) => { if (typeof MessageChannel === 'undefined') return setTimeout(r, 0); const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
 
   function txIndex(events) {
     const txOfLeaf = new Map(), leavesOfTx = new Map(), txOfNullifier = new Map(), nullifiersOfTx = new Map(), order = new Map();
@@ -81,7 +96,16 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return { txOfLeaf, leavesOfTx, txOfNullifier, nullifiersOfTx, order };
   }
 
-  function walkWraps({ priv, events, assets, gap = 24, maxIndex = 4096, minIndex = 0 }) {
+  // The walk is written as steps (one per index tried) so it can run to the end at once, `walkWraps`, or in slices that hand the thread back, `walkWrapsSliced`.
+  // `memo` (optional, from newWrapMemo): what walks of this key have worked out, kept by the caller for the next walk of it (see below). The walk is the same with or without one.
+  function* walkWrapsSteps({ priv, events, assets, gap = 24, maxIndex = 4096, minIndex = 0, memo: given = null }) {
+    let memo = given;
+    if (memo) {
+      const tag = bytesToHex(sha256(new Uint8Array([...new TextEncoder().encode('tacit-wrap-memo-v1'), ...privBytes(priv)]))).slice(0, 16);
+      if (memo.tag == null) memo.tag = tag;
+      else if (memo.tag !== tag) memo = null;       // another key's: not used, not written
+    }
+    if (!memo) memo = newWrapMemo();
     const floorFor = (assetId) => {
       const n = Number(typeof minIndex === 'function' ? minIndex(assetId) : minIndex);
       return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), maxIndex) : 0;
@@ -99,23 +123,63 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
       if (!d) continue;
       const scale = BigInt(a.unitScale || 1);
       const values = [...new Set([...d.amounts].filter((x) => x > 0n && x % scale === 0n).map((x) => x / scale))];
-      const Hv = new Map(values.map((v) => [v, H.multiply(v)]));
+      const Hv = values.map(hTimes);
+      // The deposit id of a note is keccak(asset, value, keccak(cx, cy, owner)) (pool.depositId), worked out here from bytes: the asset and each value's bytes are the same for every index, the owner for
+      // every value of an index, and the affine coordinates of all of an index's points come from one field inversion (toAffineBatch) rather than one apiece. A digest is looked up by its first six bytes
+      // among the ids the events hold and only a digest that is there is written out in full and checked against them, so what is found is exactly what the id-by-id walk finds.
+      //
+      // And what a walk works out is kept in `memo` for the next walk of the key, which happens whenever the pool has a new wrap (the walk is asked again for any change to the events): per asset and
+      // index, the owner and G·blinding, and per amount the six bytes of its digest that are looked up. A later walk looks those up among the ids it has now, so a deposit made since to an index tried
+      // before is found without hashing anything, a deposit gone from the events is not found, and only what is new is worked out: the amounts not seen before at the indexes tried, and the indexes
+      // past where the last walk stopped. What the memo holds is derived from the key, so the caller that keeps it drops it when it forgets the key.
+      const commitIn = new Uint8Array(96), idIn = new Uint8Array(96);
+      idIn.set(word32(a.assetId), 0);
+      const valueWords = values.map((v) => word32(v));
+      const idKey = (h) => parseInt(h.slice(0, 12), 16);
+      const wanted = new Set([...d.ids].map((id) => idKey(strip0x(id))).filter((x) => !Number.isNaN(x)));
+      let am = memo.assets.get(lc(a.assetId));
+      if (!am) memo.assets.set(lc(a.assetId), (am = { vals: [], vpos: new Map(), idx: new Map() }));
+      for (const v of values) if (!am.vpos.has(v)) { am.vpos.set(v, am.vals.length); am.vals.push(v); }
+      const pos = values.map((v) => am.vpos.get(v));
       const floor = floorFor(a.assetId);
       let miss = 0, tried = 0, matched = 0, lastMatch = -1;
       for (let i = 0; i <= maxIndex && (miss < gap || i <= floor); i++) {
         tried++;
-        const dn = pool.deriveNote(priv, a.assetId, i);
-        const owner = pool.nkToOwner(dn.secret);
-        const Gr = G.multiply(BigInt(dn.blinding));
+        let e = am.idx.get(i);
+        if (!e) {
+          const dn = pool.deriveNote(priv, a.assetId, i);
+          am.idx.set(i, (e = { ownerWord: word32(pool.nkToOwner(dn.secret)), Gr: G.multiply(BigInt(dn.blinding)), ks: new Float64Array(am.vals.length).fill(NaN) }));
+        } else if (e.ks.length < am.vals.length) {
+          const ks = new Float64Array(am.vals.length).fill(NaN);
+          ks.set(e.ks);
+          e.ks = ks;
+        }
         let hit = false;
-        for (const v of values) {
-          const { cx, cy } = affineHex(Hv.get(v).add(Gr));
-          const depositId = pool.depositId(a.assetId, v, cx, cy, owner);
-          if (!d.ids.has(lc(depositId))) continue;
-          hit = true; matched++; lastMatch = i;
-          found.push({ index: i, value: v, blinding: w32(dn.blinding), secret: dn.secret, asset: a.assetId, owner, cx, cy, leaf: pool.leaf(a.assetId, cx, cy, owner), depositId });
+        if (values.length) {
+          const need = [];
+          for (let k = 0; k < values.length; k++) if (Number.isNaN(e.ks[pos[k]])) need.push(k);
+          if (need.length) {
+            commitIn.set(e.ownerWord, 64);
+            const at = toAffineBatch(need.map((k) => Hv[k].add(e.Gr)));
+            need.forEach((k, j) => {
+              be32(at[j].x, commitIn, 0); be32(at[j].y, commitIn, 32);
+              idIn.set(valueWords[k], 32); idIn.set(keccak256(commitIn), 64);
+              e.ks[pos[k]] = dv32(keccak256(idIn));
+            });
+          }
+          for (let k = 0; k < values.length; k++) {
+            if (!wanted.has(e.ks[pos[k]])) continue;
+            // a digest that begins as an id the events hold does: written out in full, from the note's own keys by the pool's own definition, and checked against them
+            const dn = pool.deriveNote(priv, a.assetId, i), owner = pool.nkToOwner(dn.secret);
+            const p = Hv[k].add(e.Gr).toAffine(), cx = w32(p.x), cy = w32(p.y);
+            const depositId = pool.depositId(a.assetId, values[k], cx, cy, owner);
+            if (!d.ids.has(lc(depositId))) continue;
+            hit = true; matched++; lastMatch = i;
+            found.push({ index: i, value: values[k], blinding: w32(dn.blinding), secret: dn.secret, asset: a.assetId, owner, cx, cy, leaf: pool.leaf(a.assetId, cx, cy, owner), depositId });
+          }
         }
         miss = hit ? 0 : miss + 1;
+        yield;
       }
       const scannedThrough = tried - 1;
       scanned.push({
@@ -125,6 +189,20 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
       });
     }
     return { found, scanned };
+  }
+  // An empty memo for walks of one key; the first walk to use it claims it for that key, and a walk of another key leaves it alone.
+  const newWrapMemo = () => ({ tag: null, assets: new Map() });
+  function walkWraps(args) {
+    const g = walkWrapsSteps(args);
+    for (let r = g.next(); ; r = g.next()) if (r.done) return r.value;
+  }
+  async function walkWrapsSliced(args, { sliceMs = 12 } = {}) {
+    const g = walkWrapsSteps(args);
+    let t0 = Date.now();
+    for (let r = g.next(); ; r = g.next()) {
+      if (r.done) return r.value;
+      if (Date.now() - t0 > sliceMs) { await handBack(); t0 = Date.now(); }
+    }
   }
 
   const hexWord = (data, byteOff) => (data.slice(byteOff * 2, byteOff * 2 + 64) || '').padEnd(64, '0');
@@ -191,24 +269,6 @@ export function makeConfidentialRecovery({ pool, memo, keccak256, secp, hmac, sh
     return { found, skipped };
   }
 
-  const FIELD_P = 2n ** 256n - 0x1000003d1n;
-  const _fieldInv = (x) => { let a = ((x % FIELD_P) + FIELD_P) % FIELD_P, m = FIELD_P, u = 1n, v = 0n; while (a) { const q = m / a; [a, m] = [m - q * a, a]; [u, v] = [v - q * u, u]; } return ((v % FIELD_P) + FIELD_P) % FIELD_P; };
-function _be32(x, out, off) { const dv = new DataView(out.buffer, out.byteOffset + off, 32); for (let j = 24; j >= 0; j -= 8) { dv.setBigUint64(j, x & 0xffffffffffffffffn); x >>= 64n; } }
-function _toAffineBatch(ps) {
-    if (!ps.length || ps.some((q) => typeof q.pz !== 'bigint' || q.pz === 0n)) return ps.map((q) => q.toAffine());
-    const pre = new Array(ps.length);
-    let acc = 1n;
-    for (let k = 0; k < ps.length; k++) { pre[k] = acc; acc = (acc * ps[k].pz) % FIELD_P; }
-    let inv = _fieldInv(acc);
-    const out = new Array(ps.length);
-    for (let k = ps.length - 1; k >= 0; k--) {
-      const zi = (inv * pre[k]) % FIELD_P;
-      inv = (inv * ps[k].pz) % FIELD_P;
-      out[k] = { x: (ps[k].px * zi) % FIELD_P, y: (ps[k].py * zi) % FIELD_P };
-    }
-    return out;
-  }
-
   async function walkBridgeMints({ priv, tx, unexplained, assets, values = [], roundValues = true, destIndexes = 8, maxNullifiers = 16, maxExp = 18 }) {
     const p = privBytes(priv);
     const groups = [];
@@ -226,51 +286,33 @@ function _toAffineBatch(ps) {
     }
     if (!nulls.length && oversize) { for (const n of oversize.ns) nulls.push({ n, want: oversize.want }); searched.add(oversize.txHash); }
     if (!nulls.length || !(assets || []).length) return { found: [], tried: 0, searched };
-    const points = new Map();
-    for (const v of values) { const b = BigInt(v); if (b > 0n && !points.has(b)) points.set(b, H.multiply(b)); }
-    if (roundValues) {
-      for (let k = 0; k <= maxExp; k++) {
-        const base = H.multiply(10n ** BigInt(k));
-        let acc = base;
-        for (let m = 1; m < 100; m++) { const v = BigInt(m) * 10n ** BigInt(k); if (!points.has(v)) points.set(v, acc); acc = acc.add(base); }
-      }
-    }
-    const found = [];
-    let tried = 0;
-    const buf = new Uint8Array(128);
+    // the thread is handed back every few milliseconds, also while the value points are made (about 1,900 point additions) and added to each
+    // blinding below, so no stretch of this search holds it for a third of a second
+    let t0 = Date.now();
+    const breathe = async () => { if (Date.now() - t0 > 12) { await handBack(); t0 = Date.now(); } };
     const owners = assets.map((asset) => ({ asset, idBytes: hexToBytes(asset.assetId).subarray(0, 32), notes: Array.from({ length: destIndexes }, (_, i) => {
       const dn = pool.deriveNote(p, asset.assetId, i); const owner = pool.nkToOwner(dn.secret);
       return { i, secret: dn.secret, owner, ownerBytes: hexToBytes(owner) };
     }) }));
-    const pts = [...points];
-    const same = (d, w) => { for (let j = 0; j < 32; j++) if (d[j] !== w[j]) return false; return true; };
-    const handBack = () => new Promise((r) => { if (typeof MessageChannel === 'undefined') return setTimeout(r, 0); const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
-    let t0 = Date.now();
-    const breathe = async () => { if (Date.now() - t0 > 12) { await handBack(); t0 = Date.now(); } };
-    for (const { n, want } of nulls) {
-      await breathe();
-      const b = deriveBridgeMintBlinding(p, n);
-      const Gb = G.multiply(b);
-      const wanted = [...want].map((w) => hexToBytes(w));
-      const cands = _toAffineBatch(pts.map(([, Pv]) => Pv.add(Gb))).map((a, k) => {
-        const xy = new Uint8Array(64);
-        _be32(a.x, xy, 0); _be32(a.y, xy, 32);
-        return { v: pts[k][0], x: a.x, y: a.y, xy };
-      });
-      for (const { asset, idBytes, notes } of owners) {
-        buf.set(idBytes, 0);
-        for (const dn of notes) {
-          await breathe();
-          buf.set(dn.ownerBytes, 96);
-          for (const c of cands) {
-            tried++;
-            buf.set(c.xy, 32);
-            const d = keccak256(buf);
-            if (!wanted.some((w) => same(d, w))) continue;
-            found.push({ value: c.v, blinding: w32(b), secret: dn.secret, asset: asset.assetId, owner: dn.owner, cx: w32(c.x), cy: w32(c.y), leaf: '0x' + bytesToHex(d), burnNullifier: n, destIndex: dn.i });
-          }
-        }
+    // The nullifiers go in chunks. With workers, each chunk is searched there; a chunk they did not answer (no Workers, one that failed or took too
+    // long) is searched here, as the whole walk always was, so what is found never depends on the workers.
+    const chunks = [];
+    for (let i = 0; i < nulls.length; i += BRIDGE_CHUNK) chunks.push(nulls.slice(i, i + BRIDGE_CHUNK));
+    let said = [];
+    if (bridgeWorkers && nulls.length >= BRIDGE_MIN) {
+      try { said = (await bridgeWorkers({ p, owners, values, roundValues, maxExp }, chunks)) || []; } catch { said = []; }
+    }
+    let pts = null;
+    const found = [];
+    let tried = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      let r = said[i];
+      if (!r || !Array.isArray(r.found) || !Number.isFinite(r.tried)) {
+        pts ||= await valuePoints({ H, values, roundValues, maxExp, breathe });
+        r = await walkNullifiers({ G, keccak256, deriveBlinding: deriveBridgeMintBlinding, p, owners, pts, nulls: chunks[i], breathe });
       }
+      found.push(...r.found);
+      tried += r.tried;
     }
     return { found, tried, searched };
   }
@@ -318,6 +360,31 @@ function _toAffineBatch(ps) {
     }
     const unresolved = bonded.filter((b) => !matched.has(lc(b.receipt))).map((b) => ({ receiptLeaf: lc(b.receipt), pid: Number(b.pid), shares: BigInt(b.shares) }));
     return { found: [...matched.values()], unresolved };
+  }
+
+  // A stand-alone farm emits no Bonded event, so a position in one is found in the settle that opened it: that settle's public values carry the bond's
+  // shares and receipt leaf (a cdpMints entry with the receipt sentinel and no debt, read by decodeCdpFields). An entry is this wallet's when one of its
+  // own spent notes, taken as the bond's anchor, re-derives the entry's receipt leaf (and its published owner, when it has one): the leaf is the proof, so a
+  // settle that holds other people's entries yields none of theirs.
+  function deriveStandalonePositions({ mints, standalone, anchors, lpBondPosition }) {
+    const RECEIPT = '0x' + '00'.repeat(31) + '01';
+    const soloOf = new Map((standalone || []).map((f) => [lc(f.controller), f]));
+    const found = [];
+    for (const m of mints || []) {
+      const f = soloOf.get(lc(m.controller));
+      if (!f || lc(m.positionLeaf) !== RECEIPT || BigInt(m.debtValue) !== 0n || !m.legs || m.legs.length !== 1) continue;
+      const lpAsset = lc(f.lpAsset);
+      if (lc(m.legs[0].asset) !== lpAsset) continue;
+      const shares = BigInt(m.legs[0].value), want = lc(m.rateSnapshot), c32 = '0x' + '00'.repeat(12) + strip0x(f.controller).toLowerCase();
+      for (const a of anchors || []) {
+        const keys = lpBondPosition({ controller: f.controller, lpAsset, anchorLeaf: a.leaf });
+        if (BigInt(m.owner || 0) !== 0n && lc(keys.owner) !== lc(m.owner)) continue;
+        if (lc(pool.farmReceiptLeaf(c32, lpAsset, shares, keys.owner, keys.nonce)) !== want) continue;
+        found.push({ receiptLeaf: want, lpAsset, controller: f.controller, shares, anchorLeaf: a.leaf, owner: keys.owner, nonce: keys.nonce, ownerPriv: keys.ownerPriv });
+        break;
+      }
+    }
+    return found;
   }
 
   function decodeCdpFields(publicValuesHex) {
@@ -659,5 +726,5 @@ function _toAffineBatch(ps) {
     return out;
   }
 
-  return { txIndex, walkWraps, decodeExitFields, decodeOutputFields, walkChange, walkBridgeMints, deriveBridgeMintBlinding, scanCbtcNotes, deriveFarmPositions, decodeCdpFields, walkCdpPositions, openSentLocks, tryDerived, netCandidates, walkDerivedOutputs, walkDirectOutputs, locateDepositTx };
+  return { txIndex, walkWraps, walkWrapsSliced, newWrapMemo, decodeExitFields, decodeOutputFields, walkChange, walkBridgeMints, deriveBridgeMintBlinding, scanCbtcNotes, deriveFarmPositions, deriveStandalonePositions, decodeCdpFields, walkCdpPositions, openSentLocks, tryDerived, netCandidates, walkDerivedOutputs, walkDirectOutputs, locateDepositTx };
 }

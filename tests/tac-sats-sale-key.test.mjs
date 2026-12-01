@@ -60,8 +60,8 @@ const tacitScan = {
   txOutputEnvelope: (t) => ({ opcode: t.opcode, payload: new Uint8Array([1]) }),
   recordOpening: (...a) => recorded.push(a),
 };
-let wantAddrs = [relayAddr];
-pool.recoverExit = (wallet, payload, notes, opts) => { assert.equal(wallet, pw); assert.ok(Array.isArray(notes)); assert.deepEqual(opts?.addresses, wantAddrs, 'the relay’s address opens the fee note'); return { exitVout: 1, value: '250000000', blinding: '0x' + '05'.padStart(64, '0') }; };
+let wantAddrs = [relayAddr], failOpen = false;
+pool.recoverExit = (wallet, payload, notes, opts) => { if (failOpen && payload[0] === 2) throw new Error('btc-pool: exit opening not recovered'); assert.equal(wallet, pw); assert.ok(Array.isArray(notes)); assert.deepEqual(opts?.addresses, wantAddrs, 'the relay’s address opens the fee note'); return { exitVout: 1, value: '250000000', blinding: '0x' + '05'.padStart(64, '0') }; };
 
 {
   const seen = chain({
@@ -76,15 +76,109 @@ pool.recoverExit = (wallet, payload, notes, opts) => { assert.equal(wallet, pw);
   const r = await secret.saleKeys(tacitScan, pw, [], ASSET, { addresses: [relayAddr] });
   assert.equal(r.keys.length, 1);
   assert.equal(r.keys[0].counter, 0);
-  assert.deepEqual(r.keys[0].notes, [{ txid: 'ee'.repeat(32), vout: 1, value: 250000000n, confirmed: true }]);
+  assert.deepEqual(r.keys[0].notes, [{ txid: 'ee'.repeat(32), vout: 1, value: 250000000n, blinding: 5n, confirmed: true }]);
   assert.deepEqual(recorded, [['ee'.repeat(32), 1, ASSET, 250000000n, 5n]], 'the opening is recorded for the holdings scan');
   assert.equal(r.free, 2, 'counter 1 is skipped: its P2TR key has history');
   assert.ok(seen.includes(secret.saleKey(pw, 7).address) && !seen.includes(secret.saleKey(pw, 8).address), 'six quiet counters end the walk');
+  assert.deepEqual(r.unread, [], 'another output of an exit and a coin that is no exit are nothing to report');
 }
 {
   chain();
   const r = await secret.saleKeys(tacitScan, pw, [], ASSET);
-  assert.deepEqual(r, { keys: [], free: 0 }, 'a new wallet starts at counter 0');
+  assert.deepEqual(r, { keys: [], free: 0, unread: [] }, 'a new wallet starts at counter 0');
+}
+// an output at a sale key the read cannot open is named as unread, never dropped: a transaction that did not load, and a pool
+// exit whose opening cannot be rebuilt (its fee note unreadable); the output that does open is still found
+{
+  chain({ wpkh: { 0: [
+    { txid: 'ee'.repeat(32), vout: 1, value: 546, status: { confirmed: true } },
+    { txid: 'aa'.repeat(32), vout: 0, value: 546, status: { confirmed: true } },
+    { txid: 'bb'.repeat(32), vout: 1, value: 546, status: { confirmed: true } },
+    { txid: '39'.repeat(32), vout: 1, value: 546, status: { confirmed: true } },
+  ] } });
+  const scan = {
+    ...tacitScan,
+    getTx: async (id) => { if (id.startsWith('aa')) throw new Error('explorer 429'); return tx(id, /^(ee|bb)/.test(id) ? 0x6d : 0x39); },
+    txOutputEnvelope: (t) => ({ opcode: t.opcode, payload: new Uint8Array([t.id.startsWith('bb') ? 2 : 1]) }),
+  };
+  failOpen = true;
+  const r = await secret.saleKeys(scan, pw, [], ASSET, { addresses: [relayAddr] });
+  failOpen = false;
+  assert.deepEqual(r.keys[0].notes.map((n) => n.txid), ['ee'.repeat(32)], 'the output that opens is found');
+  assert.deepEqual(r.unread, [{ txid: 'aa'.repeat(32), vout: 0 }, { txid: 'bb'.repeat(32), vout: 1 }], 'the two it could not open are named');
+}
+
+// ── a take-out past six unused keys in a row (failed tries each set a key aside for a day) is found from the wallet's own
+// spends: the transactions behind its internal notes (change and padding), an exit there to one of its sale keys ──
+{
+  const realParse = pool.parseSpend;
+  pool.parseSpend = (payload) => { if (payload[0] !== 3) throw new Error('btc-pool: not a spend envelope'); return { exit: { exitVout: payload[1] } }; };
+  const walletPub = secp.getPublicKey(new Uint8Array(32).fill(9), true);
+  const ownSpk = '0014' + bytesToHex(ripemd160(sha256(walletPub)));
+  const FAR = 9, spends = {
+    ['d1'.repeat(32)]: { opcode: 0x6d, exitVout: 0, vout: [{ scriptpubkey: secret.saleKey(pw, FAR).scriptPubKey }, { scriptpubkey: '0014' + '22'.repeat(20) }] },   // a take-out to key 9
+    ['d2'.repeat(32)]: { opcode: 0x6d, exitVout: 1, vout: [{ scriptpubkey: '0014' + '22'.repeat(20) }, { scriptpubkey: ownSpk }] },   // To Bitcoin, to the wallet's own address
+    ['d3'.repeat(32)]: { opcode: 0x6e, exitVout: 0, vout: [{ scriptpubkey: secret.saleKey(pw, 12).scriptPubKey }] },   // no exit: not a take-out, whatever it pays
+  };
+  const utxoReads = [];
+  const scan = (fail = null) => ({
+    ...tacitScan,
+    wallet: { pub: walletPub },
+    p2wpkhScript: (pub) => hexToBytes('0014' + bytesToHex(ripemd160(sha256(pub)))),
+    getTx: async (id) => {
+      if (id === fail) return null;
+      const s = spends[id];
+      return s ? { id, opcode: s.opcode, payload: new Uint8Array([s.opcode === 0x6d ? 3 : 0, s.exitVout]), vout: s.vout } : tx(id, id.startsWith('ee') ? 0x6d : 0x39);
+    },
+    txOutputEnvelope: (t) => ({ opcode: t.opcode, payload: t.payload || new Uint8Array([1]) }),
+  });
+  const watch = () => { const inner = globalThis.fetch; globalThis.fetch = async (url) => { const m = String(url).match(/\/address\/([^/]+)\/utxo$/); if (m) utxoReads.push(m[1]); return inner(url); }; };
+  const notes = [
+    { nf: '0x01', spent: true, txid: 'aa'.repeat(32), value: 98700000000n },                 // a shield's note, spent
+    { nf: '0x02', spent: false, internal: true, txid: 'd1'.repeat(32), value: 0n },           // the take-out's padding
+    { nf: '0x03', spent: false, internal: true, txid: 'd1'.repeat(32), value: 0n },
+    { nf: '0x04', spent: false, internal: true, txid: 'd2'.repeat(32), value: 0n },
+    { nf: '0x05', spent: false, internal: true, txid: 'd3'.repeat(32), value: 5n },
+  ];
+  const takeout = { txid: 'ee'.repeat(32), vout: 1, value: 546, status: { confirmed: true } };
+
+  chain({ wpkh: { [FAR]: [takeout] } }); watch(); utxoReads.length = 0;
+  const r = await secret.saleKeys(scan(), pw, notes, ASSET, { addresses: [relayAddr] });
+  assert.deepEqual(r.keys.map((k) => k.counter), [FAR], 'key 9 is read though the walk stopped at key 5');
+  assert.deepEqual(r.keys[0].notes, [{ txid: 'ee'.repeat(32), vout: 1, value: 250000000n, blinding: 5n, confirmed: true }], 'and its TAC is found');
+  assert.equal(r.free, 0, 'the next take-out still uses the first free key');
+  assert.deepEqual(utxoReads, [secret.saleKey(pw, FAR).address], 'only that key is read: an exit to the wallet’s own address and a spend with no exit are not looked for');
+  assert.deepEqual(r.unread, []);
+
+  // the page's balance read: the same lot from the spends alone, with no walk over the keys
+  const walked = chain({ wpkh: { [FAR]: [takeout] } }); watch(); utxoReads.length = 0;
+  const f = await secret.saleKeysFromSpends(scan(), pw, notes, ASSET, { addresses: [relayAddr] });
+  assert.deepEqual(f.keys.map((k) => k.counter), [FAR]);
+  assert.deepEqual(f.keys[0].notes, r.keys[0].notes, 'the same lot');
+  assert.deepEqual(f.unread, []);
+  assert.deepEqual(walked, [], 'no key is asked about one by one');
+  assert.deepEqual(utxoReads, [secret.saleKey(pw, FAR).address], 'only the key a spend paid is read');
+  let fetched = 0;
+  const none = chain(); { const inner = globalThis.fetch; globalThis.fetch = async (u) => { fetched++; return inner(u); }; }
+  assert.deepEqual(await secret.saleKeysFromSpends({ ...scan(), getTx: async () => { fetched++; return null; } }, pw, [notes[0]], ASSET), { keys: [], unread: [] }, 'a wallet that never spent in the pool has none');
+  assert.equal(fetched, 0, 'and asks nothing to find that out'); assert.deepEqual(none, []);
+
+  // a take-out the walk reaches is read once, not twice
+  chain({ wpkh: { 2: [takeout] } }); watch();
+  spends['d1'.repeat(32)] = { ...spends['d1'.repeat(32)], vout: [{ scriptpubkey: secret.saleKey(pw, 2).scriptPubKey }] };
+  const r2 = await secret.saleKeys(scan(), pw, notes, ASSET, { addresses: [relayAddr] });
+  assert.deepEqual(r2.keys.map((k) => k.counter), [2], 'key 2 once');
+
+  // a spend that does not load is a failed read, never "nothing there"
+  chain(); watch();
+  await assert.rejects(secret.saleKeys(scan('d2'.repeat(32)), pw, notes, ASSET), /Could not read the pool spend d2d2d2d2/, 'a spend that did not load fails the read');
+  // a wallet with no internal notes fetches no transaction
+  let txReads = 0;
+  chain(); watch();
+  const quietScan = { ...scan(), getTx: async () => { txReads++; return null; } };
+  assert.deepEqual(await secret.saleKeys(quietScan, pw, [notes[0]], ASSET), { keys: [], free: 0, unread: [] });
+  assert.equal(txReads, 0, 'no transaction is fetched for a wallet that has made no pool spend');
+  pool.parseSpend = realParse;
 }
 
 // ── a first explorer that is down or erroring: the dapp's second explorer answers; both down is a failure, not "none" ──
@@ -100,7 +194,7 @@ pool.recoverExit = (wallet, payload, notes, opts) => { assert.equal(wallet, pw);
       }
       return inner(url, init);
     };
-    assert.deepEqual(await secret.saleKeys(two, pw, [], ASSET, { addresses: [relayAddr] }), { keys: [], free: 0 }, `first explorer ${kind}: the second one answers`);
+    assert.deepEqual(await secret.saleKeys(two, pw, [], ASSET, { addresses: [relayAddr] }), { keys: [], free: 0, unread: [] }, `first explorer ${kind}: the second one answers`);
   }
   globalThis.fetch = async () => { throw new TypeError('fetch failed'); };
   await assert.rejects(secret.saleKeys(two, pw, [], ASSET), /fetch failed/, 'no explorer answering is a failed read, never "no take-outs"');
@@ -113,13 +207,13 @@ const TOTAL = 10_000_000_000n;   // 100 TAC: the 2.5 TAC taken out, the 15 TAC f
 const notes = [{ asset: '0x' + ASSET, value: TOTAL.toString(), nf: '0x01', txid: 'aa'.repeat(32), leafIndex: 0 }];
 const FEE = 1500000000n;
 let log;
-function stub({ fee = FEE, quoteFee = fee, quote = 'ok', submit = [], status = (n) => (n === 2 ? { carrier: 'cc'.repeat(32) } : { state: 'queued' }), wait = null } = {}) {
+function stub({ fee = FEE, quoteFee = fee, payee = relayAddr, quote = 'ok', submit = [], status = (n) => (n === 2 ? { carrier: 'cc'.repeat(32) } : { state: 'queued' }), wait = null, prove = 'ok' } = {}) {
   log = { quotes: [], submits: 0, statuses: 0, proofs: 0, builds: [], posts: 0, opened: [] };
-  client.relayInfo = async () => (fee == null ? null : { fees: { ['0x' + ASSET]: fee.toString() } });
+  client.relayInfo = async () => (fee == null ? null : { address: relayAddr, fees: { ['0x' + ASSET]: fee.toString() } });
   client.quote = async (body) => {
     log.quotes.push(body);
     if (quote === 'fail') throw new Error('quote table full');
-    return { fee: quoteFee.toString(), address: relayAddr, bind: { txid: 'bb'.repeat(32), vout: 0 }, quoteId: 'q' + log.quotes.length, exitVout: 0 };
+    return { fee: quoteFee.toString(), address: payee, bind: { txid: 'bb'.repeat(32), vout: 0 }, quoteId: 'q' + log.quotes.length, exitVout: 0 };
   };
   client.submit = async () => { const e = submit[log.submits++]; if (e) throw e; return { id: 's1' }; };
   client.relayStatus = async () => status(++log.statuses);
@@ -129,13 +223,19 @@ function stub({ fee = FEE, quoteFee = fee, quote = 'ok', submit = [], status = (
   secret.poolClient.system = async () => ({});
   pool.selectInputs = (live) => ({ inputs: live, total: live.reduce((t, x) => t + BigInt(x.value), 0n) });
   pool.buildSpendBody = (a) => { log.builds.push(a); return { exit: { exitVout: a.exit.exitVout, blinding: '0x' + '09'.padStart(64, '0') } }; };
-  pool.prove = async () => { log.proofs++; return { payload: new Uint8Array(4), payloadHex: '00000000' }; };
+  pool.prove = async () => { log.proofs++; if (prove === 'fail') throw new Error('out of memory while proving'); return { payload: new Uint8Array(4), payloadHex: '00000000' }; };
 }
 const tacit = { DUST: 546, recordOpening: (...a) => log.opened.push(a), wallet: { pub: new Uint8Array(33), xonly() { log.posts++; throw new Error('SELF_POST'); } } };
 const key = secret.saleKey(pw, 3);
 const out = (opts = {}) => secret.exitToSaleKey(tacit, { poolWallet: pw, amount: 250000000n, asset: ASSET, key, ...opts });
 const declined = (p, msg) => assert.rejects(p, (e) => e.relayDeclined === true && e.said === true && e.message === msg);
 const conflict = (exitVout) => Object.assign(new Error('exit_vout is not free in the open carrier; re-sign with exitVout'), { status: 409, body: { exitVout } });
+
+// A quote whose fee output pays another address than the relay's own: nothing is proved.
+stub({ payee: secret.poolWalletFor(new Uint8Array(32).fill(9), 'mainnet').addressString });
+store.clear();
+await declined(out(), 'The relay can’t take this one right now. Nothing was sent. Try again in a few minutes.');
+assert.equal(log.proofs, 0, 'nothing proved for another payee');
 
 // The relay takes it out: the exit pays the sale key, the relay's fee is a pool output, the bind is the quote's.
 stub();
@@ -207,6 +307,39 @@ assert.equal(log.posts, 0);
 stub({ status: () => ({ state: 'confirmed' }) });
 r = await out();
 assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
+
+// A try that sent nothing gives its key back, so the next take-out uses it and the keys stay in order; a try the relay may
+// still post, and one that went through, keep it.
+{
+  const heldNow = () => JSON.parse(store.get('tacit-pool-sale-keys-v1') || '{}')[pw.addressString.slice(-16)]?.[3] != null;
+  const busy = Object.assign(new Error('carrier full'), { status: 503, body: { error: 'carrier full' } });
+  for (const [what, opts, keeps] of [
+    ['a proof that failed', { prove: 'fail' }, false],
+    ['the relay refusing it before taking it', { submit: [busy] }, false],
+    ['a submit the relay turned down', { submit: [Object.assign(new Error('bad payload'), { status: 400 })] }, false],
+    ['a second proof that failed after a conflict', { submit: [conflict(2)], prove: 'fail' }, false],
+    ['the quote running out twice', { submit: [new Error('quote expired'), Object.assign(new Error('quote expired'), { status: 410 })] }, false],
+    ['the relay dropping it', { status: () => ({ state: 'dropped', reason: 'anchor expired' }) }, false],
+    ['its notes spent by another payment', { status: () => ({ state: 'rejected', reason: 'nullifier already spent' }) }, false],
+    ['no answer to the submit', { submit: [new TypeError('fetch failed')] }, true],
+    ['a server error on the submit', { submit: [Object.assign(new Error('internal error'), { status: 500 })] }, true],
+    ['no post within sixty polls', { status: () => ({ state: 'queued' }) }, true],
+  ]) {
+    stub(opts); store.clear();
+    await assert.rejects(out());
+    assert.equal(heldNow(), keeps, `${what}: the key is ${keeps ? 'kept' : 'given back'}`);
+  }
+  stub(); store.clear();
+  await out();
+  assert.equal(heldNow(), true, 'a take-out that went through keeps its key');
+  // giving one key back leaves the others held
+  stub(); store.clear();
+  await secret.exitToSaleKey(tacit, { poolWallet: pw, amount: 250000000n, asset: ASSET, key: secret.saleKey(pw, 1) });
+  stub({ prove: 'fail' });
+  await assert.rejects(out());
+  const left = JSON.parse(store.get('tacit-pool-sale-keys-v1'))[pw.addressString.slice(-16)];
+  assert.deepEqual(Object.keys(left), ['1'], 'key 1, taken, stays held; key 3 is given back');
+}
 
 // ── payoutScriptFor: bc1q / bc1p with their own checksums; everything else refused ──
 {
@@ -314,6 +447,77 @@ assert.equal(r.revealTxid, null); assert.equal(log.opened.length, 0);
   assert.deepEqual(await secret.saleSettlement(t, { note, payoutScript: script, sats: 3300n }), { txid: 'aa'.repeat(32), paid: true, confirmed: false });
   assert.equal((await secret.saleSettlement(t, { note, payoutScript: script, sats: 3301n })).paid, false, 'less than the price is not paid');
   assert.equal((await secret.saleSettlement(t, { note, payoutScript: secret.payoutScriptFor(secret.saleKey(pw, 7).address), sats: 1n })).paid, false, 'another script is not paid');
+}
+
+// ── shieldFromSaleKey: a sale key's note back into the pool. The sale key signs only its own input and its bytes are wiped; the carrier
+// is the wallet's (its coins fund the commit, it signs them); the shield is built for the note's opening and the wallet's pool address.
+// A key that does not hold the note, or a note already spent, stops it before anything is proved or sent. ──
+{
+  const k = secret.saleKey(pw, 8), salePub = hexToBytes(k.pub);
+  const p2wpkh = (pub) => Uint8Array.from([0x00, 0x14, ...ripemd160(sha256(pub))]);
+  const AMT = 97207564851n, BL = 5n;
+  const xy = pool.commitXY(AMT, BL);
+  const commitment = secp.ProjectivePoint.fromAffine({ x: BigInt(xy.cx), y: BigInt(xy.cy) }).toRawBytes(true);
+  const note = { txid: 'e1'.repeat(32), vout: 0, value: AMT, blinding: BL, confirmed: true };
+  let holder = bytesToHex(p2wpkh(salePub)), spent = false;
+  globalThis.fetch = async (url) => {
+    const p = String(url).slice(API.length);
+    const ok = (j) => ({ ok: true, status: 200, json: async () => j });
+    if (p === `/tx/${note.txid}`) return ok({ vout: [{ value: 546, scriptpubkey: holder }] });
+    if (p === `/tx/${note.txid}/outspend/0`) return ok({ spent });
+    throw new Error('unexpected fetch ' + url);
+  };
+  const walletPriv = new Uint8Array(32).fill(2), walletPub = secp.getPublicKey(walletPriv, true);
+  const L = { built: [], proofs: 0, bySale: [], byWallet: [], sent: [] };
+  const isCommit = (tx) => tx.outputs.some((o) => o.script.length === 34);
+  pool.buildShieldEnvelope = (a) => { L.built.push(a); return { total: a.inputs[0].value, note: { value: a.inputs[0].value, npk: 1n, rho: 1n, cm: '0xcm' } }; };
+  pool.prove = async () => { L.proofs++; return { payload: new Uint8Array([0x6c]), payloadHex: '6c' }; };
+  secret.poolClient.artifactBytes = async () => 0;
+  secret.poolClient.system = async () => ({});
+  const t = {
+    NET: { api: API }, DUST: 546, TAP_NUMS: new Uint8Array(32),
+    wallet: { priv: walletPriv, pub: walletPub, xonly: () => new Uint8Array(32), address: () => 'bc1qwallet' },
+    txOutputEnvelope: () => ({ opcode: 0x6d, payload: new Uint8Array(0) }),
+    getParentEnvelopeData: async () => ({ assetIdHex: ASSET, commitment }),
+    p2wpkhScript: p2wpkh,
+    encodeEnvelopeScript: () => new Uint8Array(40), tapLeafHash: () => new Uint8Array(32),
+    tweakedOutputKey: () => ({ Q_xonly: new Uint8Array(32), parity: 0 }), p2trScript: () => new Uint8Array(34), controlBlock: () => new Uint8Array(33),
+    getFeeRate: async () => 2, feeFor: (vb, rate) => vb * rate, estCommitVb: (n) => 60 + 68 * n,
+    getUtxos: async (addr) => { assert.equal(addr, 'bc1qwallet', 'the wallet’s coins fund the carrier'); return [{ txid: 'c1'.repeat(32), vout: 1, value: 20000 }]; },
+    selectSatsUtxosSafe: (all) => all, scanHoldings: async () => new Map(),
+    signP2wpkhInput: (tx, i) => { L.byWallet.push([isCommit(tx) ? 'commit' : 'reveal', i]); return [new Uint8Array(71), walletPub]; },
+    signP2wpkhInputWithKey: (tx, i, v, priv, pub) => { L.bySale.push({ tx, i, v, priv, privHex: bytesToHex(priv), pub: bytesToHex(pub) }); return [new Uint8Array(71), pub]; },
+    signTaprootScriptPathInput: () => [new Uint8Array(64)],
+    txid: (tx) => (isCommit(tx) ? 'c0'.repeat(32) : 'd0'.repeat(32)),
+    serializeTx: () => new Uint8Array(1),
+    broadcast: async () => { L.sent.push('commit'); }, broadcastWithRetry: async () => { L.sent.push('reveal'); },
+    recordPreauthTakePending: () => {},
+  };
+  const back = () => secret.shieldFromSaleKey(t, { key: k, note, asset: ASSET, poolWallet: pw });
+  const r = await back();
+  assert.equal(r.revealTxid, 'd0'.repeat(32));
+  assert.deepEqual(L.sent, ['commit', 'reveal']);
+  const sh = L.built[0];
+  assert.equal(sh.recipientAddress, pw.addressString, 'shielded to the wallet’s own pool address');
+  assert.deepEqual([sh.inputs[0].txid, sh.inputs[0].vout, sh.inputs[0].value, sh.inputs[0].blinding], [note.txid, 0, AMT, BL], 'for the note’s opening');
+  assert.equal(L.bySale.length, 1, 'the sale key signs once');
+  const s = L.bySale[0];
+  assert.equal(s.i, 1, 'its own input, after the commit');
+  assert.deepEqual([s.tx.inputs[1].txid, s.tx.inputs[1].vout, s.v], [note.txid, 0, 546]);
+  assert.deepEqual([s.privHex, s.pub], [k.priv, k.pub], 'with the sale key');
+  assert.ok(s.priv.every((x) => x === 0), 'whose bytes are wiped after');
+  assert.deepEqual(L.byWallet, [['commit', 0]], 'the wallet signs its own coin in the commit, nothing else');
+  assert.deepEqual(s.tx.outputs.map((o) => [o.value, bytesToHex(o.script)]), [[546, bytesToHex(p2wpkh(walletPub))]], 'the carrier pays dust back to the wallet');
+  assert.equal(t.wallet.priv, walletPriv, 'the wallet’s key is untouched');
+  assert.equal(r.poolNote.value, AMT.toString());
+
+  L.proofs = 0; L.sent.length = 0;
+  holder = '0014' + '33'.repeat(20);
+  await assert.rejects(back(), /not at this sale key/, 'a key that does not hold the note is refused');
+  assert.deepEqual([L.proofs, L.sent.length], [0, 0], 'before a proof or a send');
+  holder = bytesToHex(p2wpkh(salePub)); spent = true;
+  await assert.rejects(back(), /spent already/, 'a note already spent is refused');
+  assert.deepEqual([L.proofs, L.sent.length], [0, 0], 'before a proof or a send');
 }
 
 console.log('tac-sats-sale-key: all checks passed');

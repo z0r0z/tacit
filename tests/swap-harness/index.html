@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://api.tacit.finance https://tacit-evm-pool-keepers.onrender.com https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://www.tacitscan.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://1.rpc.thirdweb.com https://eth-mainnet.nodereal.io https://ethereum-json-rpc.stakely.io https://rpc.flashbots.net https://api.tacit.finance https://tacit-evm-pool-keepers.onrender.com https://aggregator-api.kyberswap.com https://api.zfi.wei.is https://api.paraswap.io wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://eth-mainnet.public.blastapi.io https://tacit-api.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-fast-board.onrender.com https://tacit-fastbridge-pair-lp.onrender.com https://fast.tacit.finance https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://www.tacitscan.io https://ipfs.filebase.io; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src https://verify.walletconnect.org https://verify.walletconnect.com">
 <meta name="color-scheme" content="light dark">
 <title>tacit swap</title>
 <meta name="description" content="Swap any token to any token at the best onchain price, from your wallet or your private balance, into your wallet or privately.">
@@ -28,28 +28,28 @@
 <!-- preload-roots: /swap/app.js | | /confidential-pool-ux.js -->
 <!-- preload:begin -->
 <link rel="modulepreload" href="/swap/app.js?cb=c0916471">
-<link rel="modulepreload" href="/trade/connect.js?cb=de979716">
-<link rel="modulepreload" href="/walletconnect.js?cb=e0b29a34">
-<link rel="modulepreload" href="/trade/wallet.js?cb=6778fe25">
-<link rel="modulepreload" href="/trade/sheet.js?cb=84cda8f2">
-<link rel="modulepreload" href="/trade/util.js?cb=dcf3a4f2">
-<link rel="modulepreload" href="/trade/rpc.js?cb=63f04503">
+<link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
+<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
+<link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
+<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
+<link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
+<link rel="modulepreload" href="/trade/rpc.js?cb=e15f5067">
 <link rel="modulepreload" href="/rpc-body.js">
-<link rel="modulepreload" href="/trade/fmt.js?cb=32b1744b">
-<link rel="modulepreload" href="/trade/farm-read.js?cb=112a01b9">
-<link rel="modulepreload" href="/swap/card.js?cb=18fdf5cc">
+<link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
+<link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
+<link rel="modulepreload" href="/swap/card.js?cb=4c91c7b5">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/evm-trade-venues.js?cb=5a940508">
+<link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/swap/route.js?cb=ce610210">
-<link rel="modulepreload" href="/swap/aggregate.js?cb=3c73982e">
-<link rel="modulepreload" href="/zrouter-guard.js?cb=f5ae4bcd">
-<link rel="modulepreload" href="/swap/solvers.js?cb=94e1df0a">
-<link rel="modulepreload" href="/reward-pop.js?cb=1b53f6d4">
-<link rel="modulepreload" href="/points-note.js?cb=dc44d257">
-<link rel="modulepreload" href="/evm-pool-tokens.js?cb=e1ab5d24">
+<link rel="modulepreload" href="/swap/route.js?cb=5238ddec">
+<link rel="modulepreload" href="/swap/aggregate.js?cb=ecde94a5">
+<link rel="modulepreload" href="/zrouter-guard.js?cb=2841d896">
+<link rel="modulepreload" href="/swap/solvers.js?cb=669b2617">
+<link rel="modulepreload" href="/reward-pop.js?cb=88973dac">
+<link rel="modulepreload" href="/points-note.js?cb=40738db7">
+<link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
 <!-- preload:end -->
-<link rel="stylesheet" href="/swap/card.css?cb=d9be557f">
+<link rel="stylesheet" href="/swap/card.css?cb=35b41df1">
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2'); }
@@ -190,23 +190,6 @@ button, input { font: inherit; color: inherit; letter-spacing: inherit; }
 .wd > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; } .wd[open] > summary::before { transform: rotate(90deg); }
 .fm-out .seg button { min-height: 30px; padding: 2px 10px; font-size: 12px; }
 .privnote { margin: 10px 0 0; font-size: 12px; color: var(--mute); text-align: center; } .privnote a { color: var(--mute); }
-
-/* the wallet's sheets (trade/connect.js) */
-.bsheet { position: fixed; inset: 0; z-index: 900; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 16px; overflow: auto; overscroll-behavior: contain; background: var(--scrim); backdrop-filter: blur(2px); }
-.bsheet.top { z-index: 1100; place-items: center; }
-.bsheet-in { min-width: 0; width: min(480px, 100%); padding: 22px 22px 24px; color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 16px; box-shadow: var(--sheet-shadow); }
-.bsheet-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
-.bsheet-head h2 { font: italic 400 28px/1 var(--serif); letter-spacing: -.01em; margin: 0 auto 0 0; } .bsheet-head h2:focus { outline: none; }
-.bsheet .x { padding: 4px 8px; font-size: 26px; line-height: 1; cursor: pointer; color: var(--mute); background: none; border: 0; }
-.bsheet-actions { display: grid; grid-auto-flow: column; gap: 10px; } .bsheet-actions .btn { margin-top: 0; }
-.bsheet .note { font-size: 12.5px; color: var(--mute); }
-@media (max-width: 560px) { .bsheet { padding: 0; place-items: end center; } .bsheet-in { width: 100%; border-radius: 16px 16px 0 0; } }
-.picker { display: grid; gap: 8px; }
-.way { display: grid; gap: 3px; width: 100%; padding: 12px 14px; text-align: left; cursor: pointer; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; }
-@media (hover: hover) { .way:hover { border-color: var(--ink); } }
-.way-t { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.wc-qr { margin: 0 auto 14px; width: 224px; padding: 10px; background: #fff; border-radius: 8px; } .wc-qr svg { display: block; width: 100%; height: auto; }
-.addr-s { font-size: 11.5px; overflow-wrap: anywhere; }
 
 /* how it works */
 .how { margin: 64px 0 0; }
@@ -366,7 +349,7 @@ footer.sf svg.fill { width: 16px; height: 16px; }
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=3b060430" defer></script>
+<script src="/chrome.js?cb=1894f0cf" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -494,7 +477,7 @@ footer.sf svg.fill { width: 16px; height: 16px; }
 </div>
 <!-- warm:begin -->
 <template id="warm">
-<link rel="modulepreload" href="/confidential-pool-ux.js?cb=d0b266f4">
+<link rel="modulepreload" href="/confidential-pool-ux.js?cb=7400b130">
 <link rel="modulepreload" href="/confidential-deployments.js">
 <link rel="modulepreload" href="/confidential-deployments.generated.js">
 <link rel="modulepreload" href="/evm-account.js">

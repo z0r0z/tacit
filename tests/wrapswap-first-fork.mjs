@@ -8,7 +8,12 @@
 // jobs hand their proof back, the rest are settled), the pinned SETTLE GUEST in SP1 execute mode and pool.settle(); only the pool's SP1
 // verifier is replaced.
 //
-//   node tests/wrapswap-first-fork.mjs        (FORK=<rpc url>; EXEC=<the exec-stdin binary>, built from tests/exec-stdin when not given)
+//   node tests/wrapswap-first-fork.mjs        (FORK=<rpc url>; EXEC=<the exec-stdin binary>, built from tests/exec-stdin when not given;
+//                                              LOG_RPC=<rpc url>; LOG_CACHE=<file>)
+// FORK serves the chain's STATE at the fork block: https://ethereum-rpc.publicnode.com for a run that starts at the head (it keeps the last 128 blocks, and a run takes minutes);
+// rpc.mevblocker.io serves any depth but rate-limits a state read with HTTP 429 after a few runs.
+// LOG_RPC serves the pool's old LOGS (default https://rpc.mevblocker.io: any depth, spans up to 10,000 blocks), fetched once in chunks. LOG_CACHE keeps the settled chunks between
+// runs (default: a file in the temp folder; empty for none): the first run on a cold cache reads the pool's history, a few minutes, and the next ones start with it.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -119,11 +124,35 @@ const server = createServer(async (req, res) => {
 server.keepAliveTimeout = 120_000;
 procs.push({ kill: () => server.close() });
 const again = async (go, what) => { for (let i = 0; ; i++) { try { return await go(); } catch (e) { if (i >= 3) { log.push(`fetch to ${what} failed: ${e.cause?.code || e.message}`); throw e; } await sleep(700 * (i + 1)); } } };
+// The pool's log scan is made once (tests/fork-log-cache.mjs): a getLogs for blocks at or behind the fork block is answered from aligned chunks fetched once from LOG_RPC, an archive node
+// that takes 10,000-block spans (the fork's own state node need not keep old logs); LOG_CACHE keeps the settled ones between runs (default: a file in the temp folder; LOG_CACHE= with
+// nothing after it keeps none). Without it each page object scans the pool's whole history, an hour and more.
+const FORK_AT = head;
+const LOG_RPC = process.env.LOG_RPC || 'https://rpc.mevblocker.io';
+const LOG_CACHE = process.env.LOG_CACHE === undefined ? join(tmpdir(), 'tacit-fork-getlogs-v1.json') : process.env.LOG_CACHE || null;
+const logCache = (await import('./fork-log-cache.mjs')).makeLogCache({
+  head: () => FORK_AT, file: LOG_CACHE,
+  fetchChunk: async (filter, from, to) => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getLogs', params: [{ ...filter, fromBlock: hex(from), toBlock: hex(to) }] });
+    const j = await (await again(() => realFetch(LOG_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(180_000) }), 'the archive node')).json();
+    if (!Array.isArray(j.result)) throw new Error(`getLogs ${from}-${to}: ${JSON.stringify(j.error || j).slice(0, 120)}`);
+    return j.result;
+  },
+});
+const cachedLogs = async (init) => {
+  try {
+    const q = JSON.parse(init.body);
+    if (q.method !== 'eth_getLogs') return null;
+    const out = await logCache.logs(q.params && q.params[0]);
+    return out && new Response(JSON.stringify({ jsonrpc: '2.0', id: q.id, result: out }), { status: 200, headers: { 'content-type': 'application/json' } });
+  } catch { return null; }
+};
 globalThis.fetch = async (url, init) => {
   const u = String(url);
   if (/^https:\/\/api\.tacit\.finance\/confidential\//.test(u)) return realFetch(u.replace('https://api.tacit.finance', RELAY), init);
   if (/^https:\/\/api\.tacit\.finance\//.test(u)) return new Response('{}', { status: 404 });
-  if (/^https?:\/\/[^/]*(rpc|node|gateway|eth\.|llama|ankr|drpc|merkle|infura|alchemy|cloudflare|1rpc)/i.test(u) && init?.method === 'POST') return again(() => realFetch(RPC, { ...init, signal: AbortSignal.timeout(180_000) }), 'the fork');
+  // every JSON-RPC call goes to the fork, whatever its host: a node the pattern below does not name (eth-mainnet.public.blastapi.io) answered from the live chain, whose pool had traded since the fork block
+  if (init?.method === 'POST' && (/"jsonrpc"/.test(String(init.body || '')) || /^https?:\/\/[^/]*(rpc|node|gateway|eth\.|llama|ankr|drpc|merkle|infura|alchemy|cloudflare|1rpc)/i.test(u))) return (await cachedLogs(init)) || again(() => realFetch(RPC, { ...init, signal: AbortSignal.timeout(180_000) }), 'the fork');
   return again(() => realFetch(url, init), new URL(u).host);
 };
 
@@ -232,6 +261,28 @@ const ETH = 10n ** 16n;
     ok(!s2.error && await depositStatus(r.built.depositId) === 2n && c.value === ETH && BigInt(await rpcA('eth_getBalance', [TIPTO, 'latest'])) === b0,
       `one transaction deposits and settles it with no tip: the ${fmtTac(r.built.amountOut)} TAC note is in the pool (${s2.error ? s2.error.message : `${BigInt(s2.rc.gasUsed)} gas`}; value ${c.value})`);
   }
+}
+
+// ── 6. the pool moved while the swap was proved, and the swap is handed a way to build again (submitWrapSwap's `rebuild`, which the page passes): it settles on the reserves now,
+// spending the deposit that was waiting, where section 4 (given none) gives up and settles the deposit as a plain wrap ──
+{
+  const index = await ux.nextWrapIndex({ walletPriv: priv, ticker: 'cETH' }), fee = BigInt(await ux.quoteOpFee('cETH', 'route'));
+  const args = { walletPriv: priv, toTicker: 'cTAC', amountWei: ETH, feeBps, fee, index };
+  const built = await ux.buildWrapSwap(args);
+  await send(FROM, WRAP_TIP, '0xfc24c435' + built.commit.slice(2).padStart(64, '0') + ETH.toString(16).padStart(64, '0') + TIPTO.slice(2).toLowerCase().padStart(64, '0'), hex(ETH + 10n ** 14n));
+  // another key's swap trades the pool first (the same page object, so the log scan is not made again for it)
+  const b = await ux.proveWrapSwap({ walletPriv: crypto.getRandomValues(new Uint8Array(32)), toTicker: 'cTAC', amountWei: ETH, feeBps, ahead: true, waitOpts: wait });
+  await sendCall(ux.wrapSettleCall({ built: b.built, proven: b.proven }));
+  const now = await ux.poolReserves(built.pid);
+  ok(BigInt(now.reserveA) !== built.reserveA || BigInt(now.reserveB) !== built.reserveB, 'another swap trades the pool after this one was built: the reserves its proof pins are gone');
+  let again = null;
+  const r = await ux.submitWrapSwap({ walletPriv: priv, built, rebuild: async () => (again = await ux.buildWrapSwap(args)), waitOpts: wait }).catch((e) => ({ error: e }));
+  ok(!r.error && !!again && String(again.depositId).toLowerCase() === String(built.depositId).toLowerCase() && await depositStatus(built.depositId) === 2n,
+    `the pool refused the first swap, it was built again on the reserves now, and it settles, spending the same deposit (${r.error ? r.error.message : 'settled'}; ${log.slice(-1)[0] || ''})`);
+  ok(!!again && again.amountOut > 0n && again.amountOut < built.amountOut && r.amountOut === again.amountOut,
+    `the answer is what the swap that settled pays, ${fmtTac(again?.amountOut)} TAC, less than the ${fmtTac(built.amountOut)} the first quote said`);
+  const got = (await notesOf(priv, ux, tac)).filter((n) => BigInt(n.value) === again?.amountOut);
+  ok(got.length >= 1, `a private ${fmtTac(again?.amountOut)} TAC note is the key's`);
 }
 
 if (fails) console.error(log.join('\n'));

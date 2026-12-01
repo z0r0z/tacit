@@ -3,15 +3,15 @@
 // check the page makes, sending the price records an action needs with it (through the router, or as one bundle where the wallet takes one) or
 // recording them first. A host keeps the state object `S` with it, draws what the engine says, and gives it its wallet and its formatters: `ui`
 // shapes the few bits of a plan or a line that carry markup (an icon, a ratio's zone, the button that adds TAC), `hooks` is told what changed.
-import * as M from '/vault/math.js?cb=ac1ed53e';
+import * as M from '/vault/math.js?cb=57814eee';
 import { makeReader, staticCalls, parseStatic, dynamicCalls, parseDynamic, timestampCall, refusal, decString, SEL, wordAt, addrWord,
-  encDeposit, encWithdraw, encBorrow, encRepay, encCancel, encApprove, encPermit, encMulticall } from '/vault/chain.js?cb=2846737a';
-import { RECORD_GAS, PER_TX, GAS_ROOM, encBatch, MULTICALL3 } from '/vault/feed.js?cb=4ca779bc';
-import { simulateBundle, sendBundle, batchSupport, readMixed } from '/vault/batch.js?cb=91c83890';
+  encDeposit, encWithdraw, encBorrow, encRepay, encCancel, encApprove, encPermit, encMulticall } from '/vault/chain.js?cb=d6944a3e';
+import { RECORD_GAS, PER_TX, GAS_ROOM, encBatch, MULTICALL3 } from '/vault/feed.js?cb=bd584ab8';
+import { simulateBundle, sendBundle, batchSupport, readMixed } from '/vault/batch.js?cb=4beda57b';
 import { ROUTER_SEL, encRouterRecords, encRouterBorrow, encRouterWithdraw, encRouterDeposit, encRouterRepay, encRouterPermitSynth, borrowTyped, withdrawTyped } from '/vault/router.js?cb=21df6509';
 
 export const KIND = { usd: { name: 'TAC Dollar', sym: 'TACD', dp: 2, price: (t) => `$${t}` }, eth: { name: 'TAC Ether', sym: 'TACE', dp: 4, price: (t) => `${t} ETH` } };
-export const BATCH_MAX = 12;
+export const BATCH_MAX = 10;  // records riding with an action, under the 128 KB a transaction may carry
 export class StopWaiting extends Error { constructor() { super('Stopped waiting. If your wallet still shows the request, reject it there, then try again.'); } }
 
 // S: the host's state (busy, the batch and router facts, the chain's clock); VS: the vaults ({ key, addr, hint }); ROUTER: the vault router or null;
@@ -132,6 +132,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (t === 'deposit') {
       const bal = d.tacBal ?? 0n; P.max = bal; P.maxText = who() ? `Balance ${tac(bal)} · Max` : '';
       if (who() && d.tacBal === 0n) P.hint = `This wallet holds no TAC. ${ui.buy}`;
+      else if (who() && m.debt === 0n && x.room != null && x.room < x.s.minDebt) P.hint = `Nothing can be borrowed against a deposit yet: ${syn(x, x.room)} ${sym} is left, under the smallest debt (${syn(x, x.s.minDebt)} ${sym}).`;
       if (none) { P.cta = 'Enter an amount'; return P; }
       if (amt > bal) { P.cta = 'Not enough TAC'; return P; }
       P.ok = true; P.cta = 'Deposit TAC'; P.amount = amt;
@@ -148,7 +149,14 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
         if (!x.stale && f && !f.ready && f.missing) { P.record = f.missing; P.cta = `Record ${f.missing} price${f.missing === 1 ? '' : 's'} to open borrowing`; P.hint = recordHint(f.missing, viaOf(x.V) ? BATCH_MAX : 0, 'your borrow'); return P; }
         P.cta = 'Borrowing is paused'; P.hint = 'Borrowing waits until prices are recorded.'; return P;
       }
-      if (none) { P.cta = 'Enter an amount'; return P; }
+      if (x.room != null && x.room < x.s.minDebt) {
+        P.cta = 'Borrowing unavailable';
+        P.hint = x.room === 0n
+          ? `Current capacity is fully used. New borrowing resumes when at least ${syn(x, x.s.minDebt)} ${sym} is available.`
+          : `${syn(x, x.room)} ${sym} is available; a new position needs at least ${syn(x, x.s.minDebt)} ${sym}.`;
+        return P;
+      }
+      if (none) { P.cta = 'Enter an amount'; P.hint = 'The TAC it needs is added from your wallet in the same step.'; return P; }
       const held = d.tacBal ?? 0n, check = (collateral) => M.checkBorrow({ amount: amt, collateral, debt: m.debt, pB: d.pB, mint: x.s.mint, feeBps: d.feeBps, room: x.room, minDebt: x.s.minDebt });
       let c = check(m.collateral), add = 0n;
       P.cta = `Borrow ${sym}`;
@@ -179,14 +187,15 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (t === 'repay') {
       const bal = d.synBal ?? 0n; P.max = x.rep.max; P.maxText = who() ? `You hold ${syn(x, bal)} · Max` : '';
       if (m.debt === 0n) { P.cta = 'Nothing to repay'; return P; }
-      if (bal < m.debt) P.hint = `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe.`;
+      const shortOf = `Your debt includes the borrow fee.${ui.market ? ` ${ui.market(x.V.key, sym)}` : ''}${ui.closeLink?.(x.V.key) || ''}`;
+      if (bal < m.debt) P.hint = `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe. ${shortOf}`;
       if (none) { P.cta = 'Enter an amount'; return P; }
       const c = M.checkRepay({ amount: amt, debt: m.debt, balance: bal, minDebt: x.s.minDebt });
       P.cta = c.all ? `Repay all ${sym}` : `Repay ${sym}`;
       if (!c.ok) {
         P.err = true;
-        if (c.why === 'balance') P.hint = bal < m.debt ? `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe.${x.rep.max > 0n ? ` You can repay up to ${syn(x, x.rep.max)}.` : ''}` : `You hold ${syn(x, bal)} ${sym}.`;
-        else P.hint = `Debt left must be zero or at least ${syn(x, x.s.minDebt)} ${sym}. Repay ${m.debt > x.s.minDebt ? `up to ${syn(x, M.floorTo(m.debt - x.s.minDebt, x.k.dp))}, or ` : ''}all ${syn(x, m.debt)}.`;
+        if (c.why === 'balance') P.hint = bal < m.debt ? `You hold ${syn(x, bal)} of the ${syn(x, m.debt)} ${sym} you owe.${x.rep.max > 0n ? ` You can repay up to ${syn(x, x.rep.max)}.` : ''} ${shortOf}` : `You hold ${syn(x, bal)} ${sym}.`;
+        else P.hint = M.minDebtHint({ debt: m.debt, balance: bal, minDebt: x.s.minDebt, dp: x.k.dp, sym });
         if (c.why === 'balance') P.cta = 'Not enough ' + sym;
         return P;
       }
@@ -204,11 +213,14 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
       P.cta = 'Withdrawing is paused'; P.hint = 'With a debt, withdrawing waits until prices are recorded.'; return P;
     }
     if (m.collateral === 0n) { P.cta = 'Nothing to withdraw'; return P; }
-    if (none) { P.cta = 'Enter an amount'; return P; }
+    // a 0 beside Max says nothing: when the debt holds every TAC the tab says so (and what frees it, and where the fee's worth of the synth is sold) without a number typed
+    const bal = d.synBal ?? 0n;
+    const held = m.debt > 0n && x.wmax === 0n ? M.lockedHint({ collateral: m.collateral, debt: m.debt, balance: bal, minDebt: x.s.minDebt, pB: d.pB, mint: x.s.mint, mintText: mint, dp: x.k.dp, sym }) + (bal < m.debt && ui.market ? ` ${ui.market(x.V.key, sym)}${ui.closeLink?.(x.V.key) || ''}` : '') : '';
+    if (none) { P.cta = 'Enter an amount'; P.hint = held; return P; }
     P.cta = 'Withdraw TAC';
     if (amt > x.wmax) {
       P.err = true;
-      P.hint = m.debt === 0n ? `You have ${tac(m.collateral)} TAC in the vault.` : x.wmax > 0n ? `You can withdraw up to ${tac(x.wmax)} TAC and stay at ${mint}.` : `Every TAC here is needed to keep the vault at ${mint}. Repay some ${sym} first.`;
+      P.hint = m.debt === 0n ? `You have ${tac(m.collateral)} TAC in the vault.` : x.wmax > 0n ? `You can withdraw up to ${tac(x.wmax)} TAC and stay at ${mint}.` : held;
       return P;
     }
     P.ok = true; P.all = m.debt === 0n && amt >= m.collateral; P.amount = P.all ? M.MAX_UINT : amt;
@@ -376,8 +388,8 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     const stopped = new Promise((_, no) => { hold.stop = () => no(new StopWaiting()); });
     return Promise.race([send(), stopped]).finally(() => { clearTimeout(hint); hold.stop = null; });
   }
-  const askWallet = (send, round) => waitWallet(send, () => setFeed(`Waiting for your wallet to confirm batch ${round}. Open it to answer, or <button class="linkbtn" type="button" data-feed-stop>stop waiting</button>.`), F);
-  const askTicket = (send) => waitWallet(send, () => say(`Waiting for your wallet. Open it to answer, or ${ui.stop}.`), S);
+  const askWallet = (send, round) => waitWallet(send, () => setFeed(`Waiting for your wallet to confirm batch ${round}. Open it to answer. No popup? Reconnect your wallet, or <button class="linkbtn" type="button" data-feed-stop>stop waiting</button>.`), F);
+  const askTicket = (send) => waitWallet(send, () => say(`Waiting for your wallet. Open it to answer. No popup? Reconnect your wallet, or ${ui.stop}.`), S);
   async function verifiedRecords(part, recs, note) {
     const pack = () => encBatch(recs.map((r) => ({ to: r.to, data: r.data })));
     let data = pack(), sim = await simulate(MULTICALL3, data, W.account);
@@ -429,7 +441,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (!V || !canAct() || S.busy || F.busy || PREP.busy || now() - PREP.failedAt < 60) return;
     const x = derive(V), st = feedOf(V);
     if (!x || !st || st.ready || x.stale || !st.missing || st.missing > BATCH_MAX) return;
-    if (!(viaOf(V) && needs(x, t)) && !lapsed(x)) return;
+    if (!(viaOf(V) && (needs(x, t) || (t === 'deposit' && x.me.debt === 0n))) && !lapsed(x)) return;
     const have = postOf(V), key = missingKey(st);
     if (have && have.key === key) return;
     if (PREP.last && PREP.last.key === key && now() - PREP.last.at < 60) return;
@@ -446,9 +458,11 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
       PREP.last = { key: missingKey(st), at: now() };
       if (!st.missing || st.missing > BATCH_MAX) { V.post = null; return false; }
       const part = feed.nextBatch(st, BATCH_MAX), keyOf = (v, k) => `${v.oracle}:${k}`;
-      const kept = new Map((V.post?.recs || []).map((r) => [`${r.to}:${r.k}`, r]));
+      // A record names the venue it is for (`venue`, when it is sent through another oracle) or is sent to it.
+      const recKey = (r) => `${r.venue || r.to}:${r.k}`;
+      const kept = new Map((V.post?.recs || []).map((r) => [recKey(r), r]));
       const fresh = part.filter(([v, k]) => !kept.has(keyOf(v, k)));
-      (fresh.length ? await feed.build(fresh) : []).forEach((r) => kept.set(`${r.to}:${r.k}`, r));
+      (fresh.length ? await feed.build(fresh) : []).forEach((r) => kept.set(recKey(r), r));
       const recs = part.map(([v, k]) => kept.get(keyOf(v, k)));
       const checked = await verifiedRecords(part, recs, () => {});
       if (!checked) { console.warn('price records: others recorded some while this was built'); return false; }
@@ -468,7 +482,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     } finally { PREP.busy = false; }
   }
   const NO_BATCH = new Set([4200, 5700, 5710, 5740, 5750, 5760, -32601]);
-  const stopped = (e) => (e?.code === 4001 || /user (rejected|denied)|rejected the request|request rejected|denied (transaction|message)/i.test(e?.message || '') ? new UserStopped() : e);
+  const stopped = (e) => (e?.code === 4001 || /user (rejected|denied)|rejected the request|request rejected|denied (transaction|message)/i.test(e?.message || '') ? new UserStopped(!!e?.quick) : e);
   async function signTyped(from, typed) {
     if (String(W.account || '').toLowerCase() !== from.toLowerCase()) throw new Error('The wallet’s account changed. Nothing was sent; review it again.');
     await wallet.ensureMainnet();
@@ -483,7 +497,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (String(W.account || '').toLowerCase() !== from.toLowerCase()) throw new Error('The wallet’s account changed. Nothing was sent; review it again.');
     await wallet.ensureMainnet();
     try { return await sendBundle(W.prov, from, calls); } catch (e) {
-      if (stopped(e) instanceof UserStopped) throw new UserStopped();
+      if (stopped(e) instanceof UserStopped) throw stopped(e);
       if (NO_BATCH.has(e?.code)) { S.batchOk = false; for (const v of VS) v.post = null; throw new Error('Your wallet could not send these together. Nothing was sent: record the prices first, then try again.'); }
       throw e;
     }
@@ -502,6 +516,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     if (F.busy) return;
     if (!W.account) { await hooks.connect(); return; }
     F.busy = true; F.ticket = !!what; hooks.feed();
+    let read = false;
     try {
       for (let round = 1; round <= 12; round++) {
         const V = V0, st = await feed.read(V.addr);
@@ -521,7 +536,7 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
         if (rc.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing more was sent.`);
         setFeed(`Batch ${round} recorded ${txLink(hash)}.`);
       }
-      F.busy = false; await loadFeed();
+      F.busy = false; await loadFeed(); read = true;
       const left = feedOf(V0)?.missing;
       if (feedOf(V0)?.ready) { setFeed('The price feed is up to date.'); if (what) { F.ticket = false; say(`The prices are recorded: check the amount for ${what}, then press the button.`); hooks.focusAmount(); } }
       else if (leave && left <= leave) {
@@ -532,11 +547,17 @@ export function makeVaultEngine({ S, VS, ROUTER, rpc, feed, wallet, W, who, canA
     } catch (e) {
       F.busy = false;
       setFeed(errText(e), !(e instanceof UserStopped || e instanceof StopWaiting));
-    } finally { F.busy = false; F.ticket = false; await loadFeed(); hooks.refresh(); }
+    } finally {
+      F.busy = false; F.ticket = false;
+      // the feed was just read on the way out of a finished run; only a run that stopped early reads it here
+      if (read) hooks.feed(); else await loadFeed();
+      hooks.refresh();
+    }
   }
   return {
     load, derive, readable, setFeed, busyNote, lapsedCure, postOf, lapsed, needs, planOf, run, loadFeed, pokeFeed, prepare, maybePrepare, checkRouter, detectBatch,
     feedOf, oracleOf, viaOf, viaPending, F, PREP, VENUE, recordHint, gasEth, tac, syn, pctOf, feeText, priceText, chainNow, chainDeadline, now,
+    simulate, withAccess, askTicket, sendAsBundle, failText, errText,           // what vault/close.js sends with
     get ethCall() { return ethCall; }, get batch() { return batch; },
   };
 }

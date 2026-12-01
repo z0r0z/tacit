@@ -4,6 +4,7 @@ import { makeBtcShieldedPool } from '../btc-shielded-pool.js';
 import { makeBtcPoolZap } from '../btc-pool-zap.js';
 import { makePoolClient } from '../btc-pool-client.js';
 import { poolRecipient } from '../pool-recipient.js';
+import { addrView } from '../address-view.js';
 
 export const FAUCET_URL = (globalThis.__SATS_FAUCET_URL__ || 'https://tacit-sats-faucet.onrender.com').replace(/\/$/, '');
 export const WORKER_BASE = (globalThis.__TACIT_WORKER_BASE__ || 'https://api.tacit.finance').replace(/\/$/, '');
@@ -39,6 +40,25 @@ export function poolWalletFor(priv, network = 'signet') {
   return pool.walletFromSeed(hmac(sha256, priv, te.encode('tacit-btc-pool-seed-v1')), network);
 }
 
+// The pool wallet of the key that is open (its view, nullifier and spend keys), made once for as long as that key stays open. Making it is about fifteen milliseconds (two secp256k1 and two
+// BabyJub multiplications), the panels asked for it on every render (the pending view reads the address) and every action, and the note scan keeps what it read for each wallet object
+// (btc-pool-client.js scanMine), so a wallet made again each time was scanned again each time. It is held against the identity of the key's own array (`ctx.wallet.priv`) and public key
+// (`ctx.wallet.pub`), which the wallet replaces on every unlock and key switch and drops on lock, so a different key is a different wallet; and it is let go when there is no key, when the
+// array has been zeroed under it, and at once on any change of the open key (`.drop()`, which the panels call from onWallet), so the keys it holds do not outlive the key's being open.
+export function poolWalletHolder(ctx, networkOf) {
+  let held = null;
+  const get = () => {
+    const w = ctx.wallet, priv = w && w.priv;
+    if (!priv || !priv.length || priv.every((b) => b === 0)) { held = null; return null; }
+    const net = networkOf();
+    if (held && held.priv === priv && held.pub === w.pub && held.net === net) return held.pw;
+    held = { priv, pub: w.pub, net, pw: poolWalletFor(priv, net) };
+    return held.pw;
+  };
+  get.drop = () => { held = null; };
+  return get;
+}
+
 const outpointBytes = (txid, vout) => {
   const b = new Uint8Array(36);
   b.set(hexToBytes(txid).reverse(), 0);
@@ -46,22 +66,26 @@ const outpointBytes = (txid, vout) => {
   return b;
 };
 
+// null when every explorer asked has no such thing: one that has not heard of a transaction (it has dropped it from its mempool, or has not been told) says 404 while
+// another still holds it, so a 404 is only believed once the others agree, and an explorer that does not answer leaves the question open (a throw).
 async function esplora(tacit, p) {
-  let last = null;
+  let last = null, asked = 0, missing = 0;
   for (const base of [tacit.NET.api, tacit.NET.api2]) {
     if (!base) continue;
+    asked++;
     try {
-      const r = await fetch(base + p);
-      if (r.status === 404) return null;
+      const r = await fetch(base + p, { signal: AbortSignal.timeout?.(10_000) });   // a stalled explorer falls through to the next
+      if (r.status === 404) { missing++; continue; }
       if (r.ok) return await r.json();
       last = new Error(`${p}: HTTP ${r.status}`);
     } catch (e) { last = e; }
   }
+  if (asked && missing === asked) return null;
   throw last || new Error(`${p}: no explorer to ask`);
 }
 
 export async function fetchFaucet(url = FAUCET_URL) {
-  const r = await fetch(`${url}/faucet/status`, { cache: 'no-store' });
+  const r = await fetch(`${url}/faucet/status`, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`faucet: HTTP ${r.status}`);
   return r.json();
 }
@@ -107,7 +131,7 @@ async function onChainNote(tacit, assetId, txid, vout, amount, blinding) {
   const xy = pool.commitXY(amount, blinding);
   const C = secp.ProjectivePoint.fromHex(bytesToHex(pd.commitment)).toAffine();
   if (BigInt(xy.cx) !== C.x || BigInt(xy.cy) !== C.y) throw new Error(`opening does not match ${txid}:${vout}`);
-  return { Cx: xy.cx, Cy: xy.cy, value: tx.vout[vout].value };
+  return { Cx: xy.cx, Cy: xy.cy, value: tx.vout[vout].value, spk: String(tx.vout[vout].scriptpubkey || '').toLowerCase() };
 }
 
 export async function broadcastCarrier(tacit, { payload, inputs = [], outputs, feeTier = null }) {
@@ -152,7 +176,8 @@ export async function broadcastCarrier(tacit, { payload, inputs = [], outputs, f
     outputs,
   };
   const prevouts = [{ value: commitValue, script: commitSpk }, ...inputs.map((i) => ({ value: i.value, script: i.script }))];
-  inputs.forEach((i, j) => { revealTx.inputs[1 + j].witness = i.witness || tacit.signP2wpkhInput(revealTx, 1 + j, i.value); });
+  // an input brings its witness (a pre-signed sale), its own signer (a key other than the wallet's), or is the wallet's to sign
+  inputs.forEach((i, j) => { revealTx.inputs[1 + j].witness = i.witness || (i.sign ? i.sign(revealTx, 1 + j) : tacit.signP2wpkhInput(revealTx, 1 + j, i.value)); });
   revealTx.inputs[0].witness = tacit.signTaprootScriptPathInput(revealTx, prevouts, envelopeScript, cb);
   const revealTxid = tacit.txid(revealTx);
 
@@ -174,21 +199,32 @@ function forgetCommit(tacit, commitTxid) {
   } catch {}
 }
 
+// The note is looked for unspent where it is being spent (the explorer counts a spend still waiting for a block): a list read minutes ago, or a spend from another
+// tab or device, can name a note a payment took, and the reveal that spends it would be refused after the commit transaction went, leaving its sats set aside.
+// A note the explorer cannot say anything about goes on, as buyAndShield's lot does.
+export async function requireUnspent(tacit, note) {
+  const sp = await esplora(tacit, `/tx/${note.txid}/outspend/${note.vout}`).catch(() => null);
+  if (sp?.spent) throw Object.assign(new Error('That note was spent already, so nothing was sent. The list is read again: pick the note to shield.'), { said: true, spent: true });
+}
+
 export async function shieldNote(tacit, { note, poolWallet, say = () => {} }) {
   const amount = BigInt(note.amount), blinding = BigInt('0x' + note.blinding);
   const c = await onChainNote(tacit, note.assetId, note.txid, note.vout, amount, blinding);
+  await requireUnspent(tacit, note);                            // (before a proof is made for it)
   const sh = pool.buildShieldEnvelope({
     asset: '0x' + note.assetId,
     inputs: [{ txid: note.txid, vout: note.vout, Cx: c.Cx, Cy: c.Cy, value: amount, blinding }],
     recipientAddress: poolWallet.addressString, network: poolWallet.network,
   });
   const { payload } = await proveHere(sh, say);
+  await requireUnspent(tacit, note);                            // (and again before anything goes out: the proof takes a while)
   say('sending…');
   const r = await broadcastCarrier(tacit, {
     payload,
     inputs: [{ txid: note.txid, vout: note.vout, value: c.value, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
     outputs: [{ value: tacit.DUST, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
   });
+  markShield(poolWallet, r.revealTxid, note.assetId, sh.total);
   return { ...r, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
 }
 
@@ -219,6 +255,7 @@ export async function buyAndShield(tacit, { status, sale, poolWallet, say = () =
       { value: Number(sale.min_price_sats), script: hexToBytes(sale.seller_payout_script) },
     ],
   });
+  markShield(poolWallet, r.revealTxid, assetId, sh.total);
   return { ...r, sale, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
 }
 
@@ -228,6 +265,8 @@ function poolNoteRecord(note, txid) {
 }
 
 const mb = (n) => (n / 1e6).toFixed(1);
+// The proof is made on the device: about 15 seconds on a quiet one, minutes on a busy or slow one (a canary on a loaded laptop took 212 s), so after half a minute the line stops promising 15.
+export const proveLine = (sec) => (sec <= 30 ? `Proving on your device (~15 s)… ${sec} s` : `Proving on your device… ${sec} s. A busy device can take a few minutes; keep this tab open.`);
 export async function proveHere(built, say = () => {}) {
   const total = await poolClient.artifactBytes();
   const got = new Map();
@@ -246,8 +285,8 @@ export async function proveHere(built, say = () => {}) {
         if (stage === 'loading') { say('Preparing the prover…'); return; }
         if (stage !== 'proving') return;
         t0 = Date.now();
-        say('Proving on your device (~15 s)… 0 s');
-        timer = setInterval(() => say(`Proving on your device (~15 s)… ${Math.round((Date.now() - t0) / 1000)} s`), 500);
+        say(proveLine(0));
+        timer = setInterval(() => say(proveLine(Math.round((Date.now() - t0) / 1000))), 500);
       },
     });
   } finally {
@@ -266,31 +305,157 @@ export async function poolNotes(poolWallet, asset) {
 
 const PENDING_KEY = 'tacit-pool-pending-v1', PENDING_MS = 6 * 3600e3;
 const MAY_STILL_MS = 30 * 60e3;
+// A shield is kept longer than the change of a payment: Bitcoin can take hours to confirm one, and the pool lists it three blocks after that. It goes when the pool lists it, when Bitcoin has
+// dropped it, or after SHIELD_MS; one whose block the pool has read and which it did not take (`st: 'refused'`) stays as a notice, not as TAC on its way.
+const SHIELD_MS = 3 * 86400e3, REFUSED_MS = 30 * 86400e3;
+const keptFor = (x) => (x.shield ? (x.st === 'refused' ? REFUSED_MS : SHIELD_MS) : PENDING_MS);
 const nfKey = (nf) => String(nf).replace(/^0x/, '').toLowerCase();
 function pendingRead() {
   let v = null;
   try { v = typeof localStorage === 'undefined' ? null : JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'); } catch {}
   const out = { spent: {}, change: {} }, now = Date.now();
   for (const [k, x] of Object.entries(v?.spent || {})) if (now < (x.until ?? x.at + PENDING_MS)) out.spent[k] = x;
-  for (const [k, x] of Object.entries(v?.change || {})) if (now - x.at < PENDING_MS) out.change[k] = x;
+  for (const [k, x] of Object.entries(v?.change || {})) if (now - x.at < keptFor(x)) out.change[k] = x;
   return out;
 }
 const ownerTag = (poolWallet) => (poolWallet?.addressString ? String(poolWallet.addressString).slice(-16) : null);
-function pendingMark(notes, txid, change, asset, out = 0n, owner = null, { pay = false, hold = null } = {}) {
+function pendingMark(notes, txid, change, asset, out = 0n, owner = null, { pay = false, hold = null, shield = false } = {}) {
   const p = pendingRead(), at = Date.now();
   for (const n of notes) if (n.nf) p.spent[nfKey(n.nf)] = { at, txid, ...(hold ? { until: at + hold } : {}) };
-  if (txid && (change > 0n || out > 0n)) p.change[txid] = { at, v: change.toString(), ...(out > 0n ? { [pay ? 'pay' : 'out']: out.toString() } : {}), asset: String(asset).replace(/^0x/, '').toLowerCase(), ...(owner ? { owner } : {}) };
+  if (txid && (change > 0n || out > 0n)) p.change[txid] = { at, v: change.toString(), ...(out > 0n ? { [pay ? 'pay' : 'out']: out.toString() } : {}), asset: String(asset).replace(/^0x/, '').toLowerCase(), ...(owner ? { owner } : {}), ...(shield ? { shield: true } : {}) };
   try { if (typeof localStorage !== 'undefined') localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {}
+}
+// A shield joins the pool with its block. Until then the note it spent is gone from the public list and the pool's list has nothing of it, so the amount
+// is kept as settling (pendingView) until that list holds a note of the shield's own transaction: the balance can say where the TAC is.
+function markShield(poolWallet, revealTxid, asset, total) { pendingMark([], revealTxid, BigInt(total), asset, 0n, ownerTag(poolWallet), { shield: true }); }
+function pendingDrop(txid) {
+  const p = pendingRead();
+  if (!(txid in p.change)) return;
+  delete p.change[txid];
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {}
+}
+// What the last look found out about a kept record (a shield's place on its way to the pool: `st`, its block `h`, its confirmations `conf`).
+function pendingNote(txid, patch) {
+  const p = pendingRead();
+  if (!(txid in p.change)) return;
+  p.change[txid] = { ...p.change[txid], ...patch };
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch {}
+}
+// What this browser kept is not the whole story: a shield made on another device, or before this browser kept one, is waiting too, and one this browser kept may
+// have been dropped or replaced since. The wallet's Bitcoin address says which: its transactions in the mempool that carry a shield, the amount read by opening
+// their output notes under the pool wallet (as the pool's own list is read), are kept as joining; a kept shield that is in no block and no longer in the mempool is
+// let go, after a short grace for an explorer that has not heard of it yet. One look at a time per wallet, and not again within 15 seconds.
+const T_BTC_SHIELD = 0x6c, SHIELD_GRACE_MS = 90e3, SHIELD_LOOK_MS = 15e3;
+const shieldLooks = new Map();
+export function syncPendingShields(tacit, poolWallet, { address = null, force = false } = {}) {
+  const addr = address || tacit.wallet.address(), key = `${addr}|${ownerTag(poolWallet)}`, kept = shieldLooks.get(key);
+  if (!force && kept && Date.now() - kept.at < SHIELD_LOOK_MS) return kept.p;
+  const p = lookPendingShields(tacit, poolWallet, addr);
+  shieldLooks.set(key, { at: Date.now(), p });
+  p.catch(() => { if (shieldLooks.get(key)?.p === p) shieldLooks.delete(key); });
+  return p;
+}
+async function lookPendingShields(tacit, poolWallet, addr) {
+  const waiting = await esplora(tacit, `/address/${addr}/txs/mempool`), owner = ownerTag(poolWallet), inMempool = new Set();
+  for (const tx of Array.isArray(waiting) ? waiting : []) {
+    const env = tacit.txOutputEnvelope(tx);
+    if (!env || env.opcode !== T_BTC_SHIELD) continue;
+    let sh;
+    try { sh = pool.parseShield(env.payload); } catch { continue; }
+    inMempool.add(tx.txid);
+    const total = pool.scan(poolWallet, sh.outputs.map((o, j) => ({ ...o, leafIndex: j }))).reduce((t, x) => t + BigInt(x.value), 0n);
+    if (total > 0n && !(tx.txid in pendingRead().change)) pendingMark([], tx.txid, total, sh.asset, 0n, owner, { shield: true });
+  }
+  const now = Date.now(), client = poolClientFor(poolWallet.network);
+  let chain = null;   // the chain's tip and the pool replay's status, asked once for all the kept shields
+  for (const [txid, c] of Object.entries(pendingRead().change)) {
+    if (!c.shield || (c.owner && owner && c.owner !== owner)) continue;
+    if (c.st === 'refused') {
+      // (one kept before the replay said why, or while it could not: asked again, at most every ten minutes)
+      if (c.reason === undefined && c.none === undefined && now - (c.askedAt || 0) > 10 * 60e3) {
+        const v = await poolVerdict(client, txid);
+        pendingNote(txid, v?.taken ? { st: 'reading' } : { askedAt: now, ...(v ? { reason: v.reason, none: v.none } : {}) });
+      }
+      continue;
+    }
+    if (inMempool.has(txid)) { if (c.st !== 'mempool') pendingNote(txid, { st: 'mempool', conf: 0 }); continue; }
+    if (now - c.at < SHIELD_GRACE_MS) continue;
+    const tx = await esplora(tacit, `/tx/${txid}`).catch(() => undefined);
+    if (tx === null) { pendingDrop(txid); continue; }                 // null: no explorer knows such a transaction
+    if (!tx) continue;                                                // none answered: what was kept stays
+    if (!tx.status?.confirmed) { pendingNote(txid, { st: 'mempool', conf: 0 }); continue; }
+    chain ||= await chainLook(tacit, client);
+    pendingNote(txid, await shieldStage(client, txid, tx.status.block_height, chain));
+  }
+}
+async function chainLook(tacit, client) {
+  const [tip, rs] = await Promise.all([esplora(tacit, '/blocks/tip/height').catch(() => null), client.status().catch(() => null)]);
+  return { tip: Number.isInteger(tip) ? tip : null, rs };
+}
+// Where a shield that is in a block is on its way to the pool's list. The replay counts a block once it has `need` confirmations (3 on mainnet), so a shield mined in block h is
+// listed when the replay has read h. A shield whose block it has read, and whose notes the list does not hold, was not taken by the pool: nothing else keeps a note out of the list.
+export const SHIELD_CONFS = 3;
+async function shieldStage(client, txid, height, { tip, rs }) {
+  const h = Number.isInteger(height) ? height : null, need = Number(rs?.confirmations) > 0 ? Number(rs.confirmations) : SHIELD_CONFS;
+  const at = { h, conf: h != null && tip != null ? Math.max(1, tip - h + 1) : null, need, chk: Date.now() };
+  if (rs?.halted) return { ...at, st: 'paused' };
+  if (h == null || rs?.height == null || rs.height < h) return { ...at, st: at.conf != null && at.conf >= need ? 'behind' : 'confirming' };
+  // (asked twice, the second time with the list read afresh: the list this page holds may be a few seconds old, and a read that fails says nothing against the shield)
+  if (await client.feedHas(txid).catch(() => true) || await client.feedHas(txid, { fresh: true }).catch(() => true)) return { ...at, st: 'reading' };
+  // Not listed. The replay says what it made of the shield's envelope: taken after all (its notes are in the list now), or refused and why, or that the transaction held no pool
+  // envelope. A replay that does not answer (an older one has no such route) leaves only that the list holds nothing of it.
+  const v = await poolVerdict(client, txid);
+  if (v?.taken) return { ...at, st: 'reading' };
+  return { ...at, st: 'refused', askedAt: Date.now(), ...(v ? { reason: v.reason, none: v.none } : {}) };
+}
+// -> { taken: true } | { taken: false, reason } | { taken: false, none: true } | null when the replay does not answer
+async function poolVerdict(client, txid) {
+  const v = await client.envelope?.(txid).catch(() => null);
+  if (!v || !Array.isArray(v.envelopes)) return null;
+  const own = v.envelopes.find((e) => e.opcode === T_BTC_SHIELD) || v.envelopes[0] || null;
+  if (own?.accepted) return { taken: true };
+  return own ? { taken: false, reason: String(own.reason || '') } : { taken: false, none: true };
+}
+// The replay's reason for a refused shield, in plain words (empty when it is not known). The reasons are the ones the replay logs; one this does not know is shown as it was given.
+export function shieldWhy({ reason, none } = {}) {
+  if (none) return 'The pool found no shield in that transaction.';
+  const r = String(reason || '');
+  if (!r) return '';
+  if (/not a valid note of the asset/.test(r)) return 'The pool did not accept the TAC note it spent as a valid note of this asset: it checks a note’s whole history.';
+  if (/must ride vin\[0\]/.test(r)) return 'The shield was not the first input of its transaction.';
+  if (/non-canonical envelope/.test(r)) return 'The shield’s data was not in the form the pool reads.';
+  if (/too few inputs/.test(r)) return 'The transaction did not spend the note the shield named.';
+  if (/kernel signature|boundary does not verify|proof does not verify|excess is infinity|curve point/.test(r)) return 'The shield’s proof did not verify.';
+  if (/tree is full/.test(r)) return 'The pool’s note tree is full.';
+  return `The pool’s reason: ${r.slice(0, 160)}.`;
+}
+const SHIELD_STAGE = { mempool: 0, confirming: 1, behind: 2, paused: 2, reading: 3 };
+const spell = (ms) => (ms < 90 * 60e3 ? `${Math.max(1, Math.round(ms / 60e3))} min` : `${Math.round(ms / 3600e3)} h`);
+// One clause for the shields waiting for their block (pendingView's `shields`), said of the one furthest from the pool: "+12 TAC joining, <clause>".
+export function shieldLine(shields, now = Date.now()) {
+  if (!shields?.length) return '';
+  const w = shields.reduce((a, b) => ((SHIELD_STAGE[b.st] ?? -1) < (SHIELD_STAGE[a.st] ?? -1) ? b : a));
+  switch (w.st) {
+    case 'mempool': return now - w.at > 2 * 3600e3 ? `still unconfirmed in Bitcoin after ${spell(now - w.at)}, usually a low fee (it confirms or drops out, and the TAC comes back if it drops)` : 'waiting for Bitcoin to confirm it';
+    case 'confirming': return w.conf != null ? `confirmed in Bitcoin, ${Math.min(w.conf, w.need)} of ${w.need} confirmations` : `confirmed in Bitcoin, counts after ${w.need} confirmations`;
+    case 'behind': return 'confirmed in Bitcoin, the pool is catching up to it';
+    case 'paused': return 'confirmed in Bitcoin, the pool is paused and takes it when it is back';
+    case 'reading': return 'in the pool, being read';
+    default: return `counts after ${w.need ?? SHIELD_CONFS} Bitcoin confirmations`;
+  }
 }
 export function pendingView(notes, asset, poolWallet = null) {
   const p = pendingRead(), seen = new Set(notes.map((n) => n.txid)), owner = ownerTag(poolWallet);
   const live = notes.filter((n) => !n.spent && !(n.nf && p.spent[nfKey(n.nf)]));
   let settling = 0n, leaving = 0n, paying = 0n;
+  const shields = [], refused = [];   // the shields waiting, each with where it is; the ones the pool did not take
   for (const [txid, c] of Object.entries(p.change)) {
     if (seen.has(txid) || (asset && !eqAsset(c.asset, asset)) || (owner && c.owner && c.owner !== owner)) continue;
+    if (c.shield && c.st === 'refused') { refused.push({ txid, v: BigInt(c.v), h: c.h ?? null, at: c.at, reason: c.reason || null, why: shieldWhy(c) }); continue; }
     settling += BigInt(c.v); leaving += BigInt(c.out || 0); paying += BigInt(c.pay || 0);
+    if (c.shield) shields.push({ txid, v: BigInt(c.v), st: c.st || null, conf: c.conf ?? null, need: c.need ?? SHIELD_CONFS, h: c.h ?? null, at: c.at });
   }
-  return { live, settling, leaving, paying };
+  return { live, settling, leaving, paying, shields, refused };
 }
 const spentElsewhere = (m) => /nullifier|conflict|replayed|already spent|double/i.test(String(m || ''));
 const relayDeclined = (msg) => Object.assign(new Error(msg), { said: true, relayDeclined: true });
@@ -313,6 +478,8 @@ export async function payPrivately(tacit, { poolWallet, to, amount, asset, ancho
   const q = fee != null ? await askQuote().catch(() => new Promise((r) => setTimeout(r, 1500)).then(askQuote).catch(() => null)) : null;
   const cap = maxFee ?? (fee != null ? (BigInt(fee) * 5n) / 4n : null);
   if (q && cap != null && BigInt(q.fee) > BigInt(cap)) throw Object.assign(new Error('The relay’s fee changed.'), { feeMoved: BigInt(q.fee) });
+  // the fee output pays the relay's own pool address, as its info names it
+  if (q && String(q.address) !== String(info?.address)) throw relayDeclined('The relay can’t take this one right now. Nothing was sent.');
   const pay = deductFee ? amount - (q ? BigInt(q.fee) : 0n) : amount;
   if (pay <= 0n) throw Object.assign(new Error('The relay’s fee is more than this payment.'), { feeOver: q ? BigInt(q.fee) : 0n });
   say('finding your notes…');
@@ -502,7 +669,7 @@ export const makerQuoteSats = (sats, makerUrl) => faucetCall(`${String(makerUrl)
 async function findMakerFill(makerUrl, quoteId, say) {
   for (let i = 0; i < 12; i++) {
     say('checking with the maker…');
-    const st = await fetch(`${String(makerUrl).replace(/\/$/, '')}/maker/status`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const st = await fetch(`${String(makerUrl).replace(/\/$/, '')}/maker/status`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const hit = st?.recent_fills?.find((x) => x.quoteId === quoteId);
     if (hit) return { txid: hit.txid, sats: hit.sats, commitTxid: null };
     await new Promise((res) => setTimeout(res, 10_000));
@@ -713,6 +880,34 @@ function saleHold(poolWallet, counter) {
     localStorage.setItem(SALE_KEYS_KEY, JSON.stringify({ ...v, [tag]: mine }));
   } catch {}
 }
+function saleRelease(poolWallet, counter) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const v = JSON.parse(localStorage.getItem(SALE_KEYS_KEY) || 'null') || {}, tag = ownerTag(poolWallet), mine = { ...(v[tag] || {}) };
+    if (!(counter in mine)) return;
+    delete mine[counter];
+    localStorage.setItem(SALE_KEYS_KEY, JSON.stringify({ ...v, [tag]: mine }));
+  } catch {}
+}
+
+// One sale key's coins, each pool exit at it opened from the wallet's notes. An output the read could not open (a transaction
+// that did not load, or an exit whose fee note it cannot read) goes to `unread`: the screen says it was not read, never
+// "nothing there".
+async function readSaleKey(tacit, poolWallet, notes, assetHex, addresses, k, unread) {
+  const found = [];
+  for (const u of (await esplora(tacit, `/address/${k.address}/utxo`)) || []) {
+    const tx = await tacit.getTx(u.txid).catch(() => null);
+    if (!tx) { unread.push({ txid: u.txid, vout: u.vout }); continue; }
+    const env = tacit.txOutputEnvelope(tx);
+    if (!env || env.opcode !== 0x6d) continue;
+    let o;
+    try { o = pool.recoverExit(poolWallet, env.payload, notes, { addresses }); } catch { unread.push({ txid: u.txid, vout: u.vout }); continue; }
+    if (o.exitVout !== u.vout) continue;
+    tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(o.value), BigInt(o.blinding));
+    found.push({ txid: u.txid, vout: u.vout, value: BigInt(o.value), blinding: BigInt(o.blinding), confirmed: !!u.status?.confirmed });
+  }
+  return { ...k, notes: found };
+}
 
 export async function saleKeys(tacit, poolWallet, notes, asset, { addresses = [] } = {}) {
   const assetHex = strip0x(asset), held = saleHeld(poolWallet);
@@ -720,9 +915,10 @@ export async function saleKeys(tacit, poolWallet, notes, asset, { addresses = []
     const i = await esplora(tacit, `/address/${addr}`);
     return !!i && [i.chain_stats, i.mempool_stats].some((x) => x?.tx_count > 0);
   };
-  const keys = [];
-  let quiet = 0, free = null;
-  for (let c = 0; quiet < SALE_GAP || free == null; c++) {
+  const keys = [], unread = [];
+  const read = async (k) => { keys.push(await readSaleKey(tacit, poolWallet, notes, assetHex, addresses, k, unread)); };
+  let quiet = 0, free = null, c = 0;
+  for (; quiet < SALE_GAP || free == null; c++) {
     const k = saleKey(poolWallet, c);
     if (!(await used(k.address))) {
       if (await used(p2trAddress(pool.deriveExitKey(poolWallet, c, 'p2tr').scriptPubKey, poolWallet.network))) { quiet = 0; continue; }
@@ -731,20 +927,95 @@ export async function saleKeys(tacit, poolWallet, notes, asset, { addresses = []
       continue;
     }
     quiet = 0;
-    const found = [];
-    for (const u of (await esplora(tacit, `/address/${k.address}/utxo`)) || []) {
-      const tx = await tacit.getTx(u.txid).catch(() => null);
-      const env = tx ? tacit.txOutputEnvelope(tx) : null;
-      if (!env || env.opcode !== 0x6d) continue;
-      let o;
-      try { o = pool.recoverExit(poolWallet, env.payload, notes, { addresses }); } catch { continue; }
-      if (o.exitVout !== u.vout) continue;
-      tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(o.value), BigInt(o.blinding));
-      found.push({ txid: u.txid, vout: u.vout, value: BigInt(o.value), confirmed: !!u.status?.confirmed });
-    }
-    keys.push({ ...k, notes: found });
+    await read(k);
   }
-  return { keys, free };
+  // a take-out past that run of unused keys is found from the wallet's own spends instead
+  for (const far of await spentToSaleKeys(tacit, poolWallet, notes)) if (far >= c) await read(saleKey(poolWallet, far));
+  return { keys, free, unread };
+}
+
+// The TAC this wallet has taken out for sale, read only at the sale keys its own spends paid: a page that already holds the
+// wallet's notes shows it for the cost of those spends' transactions, with no walk over the keys.
+export async function saleKeysFromSpends(tacit, poolWallet, notes, asset, { addresses = [] } = {}) {
+  const assetHex = strip0x(asset), keys = [], unread = [];
+  for (const c of await spentToSaleKeys(tacit, poolWallet, notes)) keys.push(await readSaleKey(tacit, poolWallet, notes, assetHex, addresses, saleKey(poolWallet, c), unread));
+  return { keys, unread };
+}
+
+const SALE_FAR = 256;                    // how far into the sale keys a take-out found from a spend is looked for
+const saleScripts = new Map();           // pool address → its sale keys' scripts derived so far, by counter
+
+// The sale keys this wallet's own pool spends paid. Every spend sends its change, or a zero note in its place, to the
+// wallet's internal address, so the transactions behind its internal notes are its spends, and an exit in one of them to a
+// sale key is a take-out. The walk over the keys ends at six unused ones in a row, but a try the relay may still post, or
+// one whose page closed mid-proof, keeps its key aside for a day, so unused keys can come before one that was used: found
+// this way, a used key is read however far on it is.
+async function spentToSaleKeys(tacit, poolWallet, notes) {
+  const own = tacit.wallet?.pub ? bytesToHex(tacit.p2wpkhScript(tacit.wallet.pub)) : null;
+  const want = new Set();
+  for (const txid of new Set(notes.filter((n) => n?.internal && n.txid).map((n) => strip0x(n.txid)))) {
+    const tx = await tacit.getTx(txid).catch(() => null);
+    if (!tx) throw new Error(`Could not read the pool spend ${txid.slice(0, 8)}…`);   // a failed read, never "nothing there"
+    const env = tacit.txOutputEnvelope(tx);
+    if (!env || env.opcode !== 0x6d) continue;
+    let sp;
+    try { sp = pool.parseSpend(env.payload); } catch { try { sp = pool.parseSpend(env.payload, { full: true }); } catch { continue; } }
+    const spk = String(tx.vout?.[sp.exit?.exitVout]?.scriptpubkey || '').toLowerCase();
+    if (/^0014[0-9a-f]{40}$/.test(spk) && spk !== own) want.add(spk);
+  }
+  return [...(await saleCounters(poolWallet, want)).values()];
+}
+
+// Which of the scripts in `want` pay this wallet's sale keys, as script → counter, looked for up to SALE_FAR keys.
+async function saleCounters(poolWallet, want) {
+  const left = new Set(want), out = new Map();
+  let s = saleScripts.get(poolWallet.addressString);
+  if (left.size && !s) saleScripts.set(poolWallet.addressString, (s = []));
+  for (let c = 0; left.size && c < SALE_FAR; c++) {
+    if (c === s.length) {
+      if (c % 32 === 31) await new Promise((r) => setTimeout(r, 0));   // the page stays responsive while keys are worked out
+      s.push(saleKey(poolWallet, c).scriptPubKey);
+    }
+    if (left.delete(s[c])) out.set(s[c], c);
+  }
+  return out;
+}
+
+// This wallet's own history in the pool, newest first: each transaction behind its notes (spent ones too) and the change it
+// made to the shielded balance. A transaction with no change note of the wallet's brought TAC in, a shield or a payment to it;
+// one with a change note is the wallet's own spend, whose spent notes its nullifiers name: withdrawn, taken out for sale, sent,
+// or notes combined. A carrier the relay paid for (an input from `relayFund`) holds one more output, the relay's fee.
+export async function poolHistory(tacit, poolWallet, notes, { relayFund = null } = {}) {
+  const byTx = new Map(), byNf = new Map();
+  for (const n of notes || []) {
+    if (n?.nf) byNf.set(strip0x(n.nf), n);
+    if (!n?.txid) continue;
+    const t = strip0x(n.txid);
+    if (!byTx.has(t)) byTx.set(t, []);
+    byTx.get(t).push(n);
+  }
+  const own = tacit.wallet?.pub ? bytesToHex(tacit.p2wpkhScript(tacit.wallet.pub)) : null;
+  const sum = (ns) => ns.reduce((t, n) => t + BigInt(n.value), 0n);
+  const rows = [];
+  for (const [txid, ns] of byTx) {
+    const tx = await tacit.getTx(txid).catch(() => null);
+    const env = tx ? tacit.txOutputEnvelope(tx) : null;
+    const row = { txid, height: ns[0].height ?? tx?.status?.block_height ?? null, time: tx?.status?.block_time ?? null };
+    if (!ns.some((n) => n.internal)) { rows.push({ ...row, kind: env?.opcode === 0x6c ? 'shielded' : 'received', delta: sum(ns) }); continue; }
+    let sp = null;
+    if (env?.opcode === 0x6d) { try { sp = pool.parseSpend(env.payload); } catch { try { sp = pool.parseSpend(env.payload, { full: true }); } catch {} } }
+    if (!sp) { rows.push({ ...row, kind: 'unread', delta: null }); continue; }
+    const delta = sum(ns) - sum(sp.nullifiers.map((nf) => byNf.get(strip0x(nf))).filter(Boolean));
+    if (sp.exit) {
+      const o = tx.vout?.[sp.exit.exitVout] || {}, spk = String(o.scriptpubkey || '').toLowerCase();
+      const sale = /^0014[0-9a-f]{40}$/.test(spk) && spk !== own && (await saleCounters(poolWallet, [spk])).size > 0;
+      rows.push({ ...row, kind: own && spk === own ? 'withdrawn-home' : sale ? 'for-sale' : 'withdrawn', delta, to: o.scriptpubkey_address || null });
+      continue;
+    }
+    const relayed = !!relayFund && (tx.vin || []).some((i) => i.prevout?.scriptpubkey_address === relayFund);
+    rows.push({ ...row, kind: sp.outputs.length - ns.length - (relayed ? 1 : 0) > 0 ? 'sent' : 'combined', delta });
+  }
+  return rows.sort((a, b) => (b.height ?? Infinity) - (a.height ?? Infinity));
 }
 
 export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor = null, maxFee = null, say = () => {}, inputs = null, requoted = false }) {
@@ -755,13 +1026,15 @@ export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anc
   if (listed == null) throw relayDeclined(NOT_NOW);
   const askQuote = () => client.quote({ asset: '0x' + assetHex, exitScriptPubKey: key.scriptPubKey });
   const q = await askQuote().catch(() => new Promise((r) => setTimeout(r, 1500)).then(askQuote).catch(() => null));
-  if (!q || !Number.isInteger(q.exitVout)) throw relayDeclined(NOT_NOW);
+  if (!q || !Number.isInteger(q.exitVout) || String(q.address) !== String(info.address)) throw relayDeclined(NOT_NOW);
   const fee = BigInt(q.fee);
   if (fee > (maxFee ?? (BigInt(listed) * 5n) / 4n)) throw Object.assign(new Error('The relay’s fee changed.'), { feeMoved: fee });
   say('finding your notes…');
   const a = await prepare(poolWallet, assetHex, amount + fee, anchor, inputs);
   if (a.wait) return { wait: a.wait, tip: a.tip };
   saleHold(poolWallet, key.counter);
+  // a try that sent nothing gives its key back, so the next take-out uses it and the keys stay in order; any other end keeps it
+  const gaveBack = (e) => { saleRelease(poolWallet, key.counter); return e; };
   const self = { address: poolWallet.internalAddress, network: poolWallet.network };
   const change = a.total - amount - fee;
   const outputs = [{ address: q.address, value: fee }];
@@ -771,8 +1044,16 @@ export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anc
     asset: '0x' + assetHex, hAnchor: a.hAnchor, root: a.root, inputs: a.notes, wallet: poolWallet, bind: q.bind, outputs,
     exit: { exitVout, scriptPubKey: '0x' + key.scriptPubKey, value: amount },
   });
+  // a submit with no answer, or a server error, may be one the relay took: its notes are set aside as when it has not posted yet, and the error says so
+  const unsure = (e) => {
+    if (e?.status >= 400 && e?.status < 500) return gaveBack(e);
+    if (e?.status === 503 && e?.body?.error) return gaveBack(e);               // the relay's own refusal (busy, behind, carrier full), said before it took anything
+    pendingMark(a.notes, null, 0n, assetHex, 0n, ownerTag(poolWallet), { hold: MAY_STILL_MS });
+    return relayDeclined('The relay did not answer, and it may still take this payment. Nothing else was sent; check your balance before paying again.');
+  };
+  const prove = (b) => proveHere(b, say).catch((e) => { throw gaveBack(e); });
   let built = build(q.exitVout);
-  let { payloadHex } = await proveHere(built, say);
+  let { payloadHex } = await prove(built);
   say('Handing it to the relay…');
   let sub;
   try { sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId }); }
@@ -781,10 +1062,10 @@ export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anc
       say('The relay’s quote ran out while the proof was made; asking for a new one…');
       return exitToSaleKey(tacit, { poolWallet, amount, asset, key, anchor: a.hAnchor, maxFee, say, inputs: a.notes, requoted: true });
     }
-    if (e?.status !== 409 || !Number.isInteger(e?.body?.exitVout)) throw e;
+    if (e?.status !== 409 || !Number.isInteger(e?.body?.exitVout)) throw unsure(e);
     built = build(e.body.exitVout);
-    ({ payloadHex } = await proveHere(built, say));
-    sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId });
+    ({ payloadHex } = await prove(built));
+    try { sub = await client.submit({ payload: payloadHex, quoteId: q.quoteId }); } catch (e2) { throw unsure(e2); }
   }
   const exitVout = built.exit.exitVout;
   for (let i = 0; i < 60; i++) {
@@ -796,8 +1077,8 @@ export async function exitToSaleKey(tacit, { poolWallet, amount, asset, key, anc
       return { revealTxid: carrier, exitVout, amount, fee };
     }
     if (st && (['dropped', 'rejected'].includes(st.state) || spentElsewhere(st.state))) {
-      if (spentElsewhere(st.reason || st.state)) throw new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.');
-      throw new Error(`The relay could not post it (${st.reason || st.state}). Nothing was sent.`);
+      if (spentElsewhere(st.reason || st.state)) throw gaveBack(new Error('Those notes are already being spent by another payment. Wait for it to settle, then try again.'));
+      throw gaveBack(new Error(`The relay could not post it (${st.reason || st.state}). Nothing was sent.`));
     }
     say('Waiting for the relay’s batch…');
     await new Promise((r) => setTimeout(r, 5000));
@@ -818,6 +1099,37 @@ export async function listFromSaleKey(tacit, { key, note, sats, expiry, payoutSc
     tacit.wallet.priv = keep.priv; tacit.wallet.pub = keep.pub;
     try { tacit.invalidateHoldingsCache?.(); } catch {}
   }
+}
+
+// TAC taken out to a sale key and not sold goes back into the pool: a shield of the sale key's note to this wallet's pool address. The
+// sale key signs only its own input (SIGHASH_ALL, its bytes wiped after); the carrier is this wallet's to fund and sign, as for any
+// shield. `note` is a saleKeys note ({ txid, vout, value, blinding }) and `key` the sale key holding it. A key that does not hold the
+// note on chain is refused before anything is proved or sent, so no commit is left waiting on a reveal Bitcoin would refuse.
+export async function shieldFromSaleKey(tacit, { key, note, asset, poolWallet, say = () => {} }) {
+  const assetHex = strip0x(asset), amount = BigInt(note.value), blinding = BigInt(note.blinding);
+  const salePub = hexToBytes(key.pub);
+  const c = await onChainNote(tacit, assetHex, note.txid, note.vout, amount, blinding);
+  if (c.spk !== bytesToHex(tacit.p2wpkhScript(salePub))) throw Object.assign(new Error('That TAC is not at this sale key, so nothing was sent.'), { said: true });
+  await requireUnspent(tacit, note);                            // (before a proof is made for it)
+  const sh = pool.buildShieldEnvelope({
+    asset: '0x' + assetHex,
+    inputs: [{ txid: note.txid, vout: note.vout, Cx: c.Cx, Cy: c.Cy, value: amount, blinding }],
+    recipientAddress: poolWallet.addressString, network: poolWallet.network,
+  });
+  const { payload } = await proveHere(sh, say);
+  await requireUnspent(tacit, note);                            // (and again before anything goes out: the proof takes a while)
+  say('sending…');
+  const sign = (tx, idx) => {
+    const priv = hexToBytes(key.priv);
+    try { return tacit.signP2wpkhInputWithKey(tx, idx, c.value, priv, salePub); } finally { priv.fill(0); }
+  };
+  const r = await broadcastCarrier(tacit, {
+    payload,
+    inputs: [{ txid: note.txid, vout: note.vout, value: c.value, script: tacit.p2wpkhScript(salePub), sign }],
+    outputs: [{ value: tacit.DUST, script: tacit.p2wpkhScript(tacit.wallet.pub) }],
+  });
+  markShield(poolWallet, r.revealTxid, assetHex, sh.total);   // (as for any shield: the TAC is at no sale key now and not yet in the pool's list)
+  return { ...r, poolNote: poolNoteRecord(sh.note, r.revealTxid) };
 }
 
 export async function saleQuote(sats, { asset = TAC_ASSET_MAINNET, network = 'mainnet', under = 0.02, decimals = 8, fast = false } = {}) {
@@ -903,6 +1215,8 @@ const STAGE = {
 
 const FEE_ALLOWANCE = 2500;
 
+// an address drawn as a node: all its characters stay in the page (find, copy), and a tap opens it
+const addrNode = (a, n, head) => { const t = document.createElement('template'); t.innerHTML = addrView(a, n, head); return t.content; };
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v); }
@@ -940,7 +1254,7 @@ export function mount(root, ctx) {
   const log = ctx.log || (() => {});
   const explorer = tacit.NET?.explorer || 'https://mempool.space/signet';
   const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || `${txid.slice(0, 10)}…`);
-  const poolWallet = () => (ctx.wallet?.priv ? poolWalletFor(ctx.wallet.priv, network) : null);
+  const poolWallet = poolWalletHolder(ctx, () => network);
   const n = (x) => Number(x).toLocaleString('en-US');
 
   let who = null;
@@ -1211,7 +1525,7 @@ export function mount(root, ctx) {
     if (ph === 'locked') { put(S.body, el('div', {}, ABOUT.receive)); return; }
     if (running === 'receive') return;
     const pw = poolWallet();
-    const addr = pw ? el('div', { class: 'small' }, 'Your pool address: ', el('code', {}, pw.addressString.slice(0, 20) + '…' + pw.addressString.slice(-8)), ' ',
+    const addr = pw ? el('div', { class: 'small' }, 'Your pool address: ', el('code', {}, addrNode(pw.addressString, 8, 20)), ' ',
       el('a', { href: '#', onclick: (e) => { e.preventDefault(); navigator.clipboard?.writeText(pw.addressString); log('Pool address copied.'); } }, 'copy')) : null;
     const got = (state.received || []).slice(-5).reverse().map((x) => el('div', {}, `${fmt(x.value)} ${ticker()} received in `, txLink(x.txid), ` (block ${x.height}).`));
     put(S.body, addr, ...got, balanceLine(),
@@ -1336,6 +1650,7 @@ export function mount(root, ctx) {
   ctx.onWallet?.((d) => {
     const changed = d.pubHex !== who?.pubHex;
     who = d;
+    if (changed || !d.unlocked) poolWallet.drop();
     if (changed) { state = load(); for (const k of Object.keys(errs)) errs[k] = null; }
     if (!running) render();
   });
@@ -1361,7 +1676,7 @@ export function mountMainnet(root, ctx) {
   const log = ctx.log || (() => {});
   const explorer = tacit.NET?.explorer || 'https://mempool.space';
   const txLink = (txid, label) => el('a', { href: `${explorer}/tx/${txid}`, target: '_blank', rel: 'noopener noreferrer' }, label || `${txid.slice(0, 10)}…`);
-  const poolWallet = () => (ctx.wallet?.priv ? poolWalletFor(ctx.wallet.priv, 'mainnet') : null);
+  const poolWallet = poolWalletHolder(ctx, () => 'mainnet');
   let sel = livePoolAssets()[0] || MAINNET_POOL_ASSETS[0];
   const asset = () => sel.id;
 
@@ -1391,7 +1706,8 @@ export function mountMainnet(root, ctx) {
       const h = await tacit.scanHoldings();
       if (who?.pubHex !== owner) return;
       const entry = h instanceof Map ? h.get(asset()) : null;
-      pub = { loading: false, utxos: entry?.utxos || [], decimals: Number.isInteger(entry?.decimals) ? entry.decimals : sel.decimals };
+      // a pool asset's places are fixed (sel); a scan that has not read the asset's etch yet holds it at 0
+      pub = { loading: false, utxos: entry?.utxos || [], decimals: sel.decimals };
     } catch (e) { if (who?.pubHex !== owner) return; pub = { ...pub, loading: false }; errs.load = ctx.errMsg ? ctx.errMsg(e) : String(e?.message || e); }
     render();
   }
@@ -1405,8 +1721,10 @@ export function mountMainnet(root, ctx) {
     render();
   }
 
+  const relayKey = () => '0x' + String(asset()).replace(/^0x/, '').toLowerCase();
+  const relayFee = () => { const f = relay.fees?.[relayKey()]; return /^\d+$/.test(String(f ?? '')) ? BigInt(f) : null; };
   async function checkRelay() {
-    try { relay = { checked: true, live: !!(await poolClientFor('mainnet').relayInfo()) }; }
+    try { const info = await poolClientFor('mainnet').relayInfo(); relay = { checked: true, live: !!info, fees: info?.fees || {} }; }
     catch { relay = { checked: true, live: false }; }
     render();
   }
@@ -1445,7 +1763,10 @@ export function mountMainnet(root, ctx) {
     if (!pub.utxos.length) await loadPublic();
     if (!pub.utxos.length) throw new Error(`No ${sel.ticker} to shield yet.`);
     const val = (u) => (typeof u.amount === 'bigint' ? u.amount : BigInt(u.amount));
-    const biggest = [...pub.utxos].sort((a, b) => (val(b) > val(a) ? 1 : val(b) < val(a) ? -1 : 0))[0];
+    // a note paid to a one-time address is signed by its own key, not this wallet's: it is moved in the classic app first
+    const shieldable = pub.utxos.filter((u) => !u.stealthTweakedSk);
+    if (!shieldable.length) throw new Error(`Your ${sel.ticker} here was paid to a one-time address and needs moving in the classic app first.`);
+    const biggest = [...shieldable].sort((a, b) => (val(b) > val(a) ? 1 : val(b) < val(a) ? -1 : 0))[0];
     const note = {
       assetId: asset(), txid: biggest.utxo.txid, vout: biggest.utxo.vout,
       amount: val(biggest).toString(), blinding: blindingHex(biggest.blinding),
@@ -1468,7 +1789,14 @@ export function mountMainnet(root, ctx) {
     const value = parseTacUnits(payAmtField.value, pub.decimals);
     if (value <= 0n) throw new Error('Enter an amount above zero.');
     payStatus.textContent = '';
-    const r = await payPrivately(tacit, { poolWallet: pw, to, amount: value, asset: asset(), anchor, say: (m) => { payStatus.textContent = m; }, askSelf: askSelfIn(payStatus) });
+    // the relay's fee is the one shown above: a quote above it is shown and asked for again
+    const shown = relayFee();
+    const r = await payPrivately(tacit, { poolWallet: pw, to, amount: value, asset: asset(), anchor, maxFee: shown ?? 0n, say: (m) => { payStatus.textContent = m; }, askSelf: askSelfIn(payStatus) })
+      .catch((e) => {
+        if (e?.feeMoved == null) throw e;
+        relay = { ...relay, fees: { ...relay.fees, [relayKey()]: e.feeMoved.toString() } };
+        throw new Error(`The relay’s fee is ${fmt(e.feeMoved)} ${sel.ticker}. Nothing was sent. Press again to pay with it.`);
+      });
     if (r.wait) { pending.pay = { ...r }; return; }
     lastPay = { txid: r.revealTxid, to: to.slice(0, 16) + '…', value: value.toString(), relayed: r.relayed };
     toField.value = ''; payAmtField.value = '';
@@ -1522,7 +1850,7 @@ export function mountMainnet(root, ctx) {
 
     items.push(el('p', { class: 'note' },
       !relay.checked ? 'Checking the gasless relay…'
-        : relay.live ? 'The gasless relay is live: payments and exits can ride it fee-free.'
+        : relay.live ? `The gasless relay is live: a private payment through it pays the relay’s fee${relayFee() != null ? ` of ${fmt(relayFee())} ${sel.ticker}` : ''} from your notes, and no Bitcoin fee.`
         : 'Gasless relay: coming soon. Shielding, payments and exits all work now — each pays its own Bitcoin network fee.'));
 
     if (!who?.connected) {
@@ -1561,7 +1889,7 @@ export function mountMainnet(root, ctx) {
 
     items.push(el('p', { class: 'eyebrow sub-h' }, 'Receive'));
     const pw = poolWallet();
-    if (pw) items.push(el('div', { class: 'small' }, 'Your pool address: ', el('code', {}, pw.addressString.slice(0, 20) + '…' + pw.addressString.slice(-8)), ' ',
+    if (pw) items.push(el('div', { class: 'small' }, 'Your pool address: ', el('code', {}, addrNode(pw.addressString, 8, 20)), ' ',
       el('a', { href: '#', onclick: (e) => { e.preventDefault(); navigator.clipboard?.writeText(pw.addressString); log('Pool address copied.'); } }, 'copy')));
     items.push(el('div', { class: 'row' }, button('Scan the pool', () => run('receive', loadShielded))));
     items.push(errLine('receive'));
@@ -1581,6 +1909,7 @@ export function mountMainnet(root, ctx) {
   ctx.onWallet?.((d) => {
     const changed = d.pubHex !== who?.pubHex;
     who = d;
+    if (changed || !d.unlocked) poolWallet.drop();
     if (changed) { pub = { loading: false, utxos: [], decimals: pub.decimals }; shielded = { loading: false, notes: null }; lastShield = lastPay = lastExit = null; }
     if (who?.connected && who?.unlocked) { loadPublic(); loadShielded(); }
     render();

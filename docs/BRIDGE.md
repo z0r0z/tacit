@@ -1,6 +1,6 @@
 # The Tacit bridge
 
-TAC, tETH and cBTC move between Bitcoin and Ethereum by proof. Each chain's state is proven to the other
+TAC, tETH, cBTC, cUSD and USDT move between Bitcoin and Ethereum by proof. Each chain's state is proven to the other
 in zero knowledge, and a bridge waits for a proof, never for a signature. No multisig, federation or
 attestor set signs a bridge message. Nothing on Bitcoin had to change for it: it runs on Bitcoin and
 Ethereum mainnet today.
@@ -23,8 +23,8 @@ Every bridge is three moves:
 | **Prove** | Once 24 blocks deep, the burn is folded into Bitcoin's proof, and the pool verifies it. | Once Ethereum finalizes it, the cross-out is proven inside Bitcoin's proof. |
 | **Mint** | The pool mints a fresh note of the same value, privately, once per burn. | A Bitcoin transaction mints a fresh note of the same value, once, as a proven member of the cross-outs. |
 
-The amount is not published on either chain. Whoever makes the mint's proof sees it, and today that is
-Tacit's prover.
+The amount is not published on either chain. Whoever makes the mint's proof sees it: Tacit's relay by
+default, or the holder's own prover account.
 
 ## One format, two chains
 
@@ -88,7 +88,7 @@ no permission, and you pay only the network fee:
 3. **Submit it.** `attestBitcoinStateProven(publicValues, proof)` accepts any valid proof over the pool's
    current state, from any wallet. Then `POST /reflection/landed`, and the API adopts the batch.
 
-[Community ops](https://tacit.finance/weld/keeper/) does the first and the last from your own wallet, and
+[tacit prove](https://tacit.finance/prove/#tab=bitcoin) does the first and the last from your own wallet, and
 [`tools/community-runner.mjs`](../tools/community-runner.mjs) does them on a loop from your own machine
 ([COMMUNITY-OPS.md](./COMMUNITY-OPS.md)). To
 check the deployment itself, run [`tools/verify-live.mjs`](./VERIFY-LIVE.md) and rebuild the programs from
@@ -143,6 +143,8 @@ Bitcoin → Ethereum waits for 24 Bitcoin confirmations (about four hours) and t
 lands on Ethereum about every half hour. Ethereum → Bitcoin waits for Ethereum to finalize (about 13
 minutes), then for the next proof to cover the burn, then for the Bitcoin step to confirm: a few hours in
 all. A two-step TAC bridge waits for the proof after the move and after the burn, usually within a day.
+The burn is signed with the holder's key, so the app sends it while it is open with the wallet; a moved
+note waits at its burn address until then, and can be moved back.
 [tacit.finance/bridge](https://tacit.finance/bridge/) shows the live cadence and follows every bridge a
 browser has under way.
 
@@ -152,23 +154,37 @@ browser has under way.
 | --- | --- | --- |
 | TAC | Burn on Bitcoin, minted privately in the pool once proven | Cross-out from the pool, minted on Bitcoin once proven |
 | tETH | Burn on Bitcoin, minted back in the pool once proven | Cross-out from the pool |
-| cBTC | Lock BTC at your own key's output, with a wstETH bond behind it; the pool mints cBTC 1:1 once the lock is proven. Borrow cUSD against it. | Will be burned on Bitcoin to redeem a lock |
+| cBTC | Lock BTC at your own key's output, with a wstETH bond behind it; the pool mints cBTC for the locked value, less a fee, once the lock is proven. Borrow cUSD against it. A cBTC note on Bitcoin comes back as tETH does. | Cross-out from the pool; on Bitcoin, a cBTC note redeems a lock (`T_CBTC_REDEEM`) |
+| cUSD | Burn on Bitcoin, minted back in the pool once proven | Cross-out from the pool |
+| USDT | Burn on Bitcoin, minted back in the pool once proven | Cross-out from the pool, from private USDT (cUSDT) |
 
-### Limits and costs, while the bridge is new
+USDT is an Ethereum token the pool holds in escrow, so it keeps its six decimals and has no Bitcoin etch: it crosses under the id of its registration
+in the pool, a hash of the chain and the token that no Bitcoin etch can produce, so the only USDT notes on Bitcoin are ones a cross-out made, each backed
+by the USDT still in the pool's escrow. The pool's registry refuses to give an escrowed token a Bitcoin-side id of its own, and does not need to: a note
+that comes back names the same id and resolves to the escrow directly. The USDT in a wallet is made private in the pool first (Permit2: one approval for
+exactly the amount and one signature), and is taken out again to an Ethereum address once it is back.
+
+### Limits and costs
+
+No cap either way: one bridge carries as much as a single note holds. A bridge to Bitcoin has a minimum, so it is more than its fees.
 
 | | To Bitcoin | Back from Bitcoin |
 | --- | --- | --- |
-| TAC | 20 to 1,000 TAC a bridge | up to 1,000 TAC, a note goes whole |
-| tETH | 0.001 to 0.5 tETH a bridge | up to 0.5 tETH, a note goes whole |
+| TAC | at least 20 TAC a bridge | a note goes whole |
+| tETH | at least 0.001 tETH a bridge | a note goes whole |
+| cBTC | at least 0.00001 cBTC a bridge | a note goes whole |
+| cUSD | at least 10 cUSD a bridge | a note goes whole |
+| USDT | at least 2 USDT a bridge | a note goes whole |
 
 A TAC note going back in two steps carries up to 255 transfers of history.
 
 | What a bridge costs | To Bitcoin | Back from Bitcoin |
 | --- | --- | --- |
-| Relay fee | Taken out of the note: the relay's floor for the asset at today's gas (about 0.0005 tETH, 4 TAC). The note must be worth more than it. | None: Tacit covers the Ethereum mint for now |
+| Relay fee | Taken out of the note: the relay's floor for the asset (1.5 TAC for TAC; for the others it follows gas). The note must be worth more than it. | None: Tacit covers the Ethereum mint |
 | Bitcoin fee | About 900 to 1,200 sats at 1 to 2 sat/vB (a 180 vB reveal, a 154 vB commit, and the 546-sat output the note sits on), paid from the key's own Bitcoin address, which needs one free coin of about twice that when the Bitcoin step is sent, a few hours after the burn. A bridge can start without it: the app asks for the sats when the step is due, and the burn waits until they are there | About 1,000 sats at 1 to 2 sat/vB (two transactions, each at least 500), paid from the same address |
 
-[tacit.finance/bridge](https://tacit.finance/bridge/) shows what each way costs at the live rates. The limits are in
+[tacit.finance/bridge](https://tacit.finance/bridge/) shows what each way costs at the live rates. A USDT bridge must exceed its relay fee, which follows gas (about 3 USDT at 1.7 gwei, under 1 when gas is cheap; the way back is free, and a withdraw pays it again, about 2.5 USDT at 1.7 gwei). Its
+Bitcoin steps are paid separately in sats (about 1,000 to 1,500 each, around a dollar). So the least that crosses moves with gas: 2 USDT is the form's floor, and when gas is high a bridge needs more than that to clear its fee. The limits are in
 [`crossout-ux.js`](../dapp/crossout-ux.js) and [`burndep-ux.js`](../dapp/burndep-ux.js); `tests/bridge-track.test.mjs`
 holds the page's copy of them, and of the sizes behind the costs, to those files.
 
@@ -191,7 +207,7 @@ browser has no record of from the key's own Bitcoin address, or from the burn's 
 For TAC it also starts a bridge from Bitcoin to Ethereum: it lists the TAC at the key's Bitcoin address with why a note
 cannot go, checks the one picked and prices it against the coins the key has free for fees, asks for the same
 acknowledgement, and sends the burn (one Bitcoin transaction) or, for a note the reflection does not yet track, the move
-that comes first; a note in an older form is first sent to the key's own address, and a note over 1,000 TAC is split.
+that comes first; a note in an older form is first sent to the key's own address.
 With several notes it also offers Merge notes (the tracked notes packed within the limit, each pack sent to the key's own
 address in one transaction) and Bridge all (the older notes sent first, a burn for each tracked note, a move then a burn for
 a note the proof does not track yet), planned by the same rules as the front page, with the fee quoted first and, for Bridge
@@ -199,6 +215,12 @@ all, the same acknowledgement. A note sent first or merged is bridged from this 
 has seen it (the front page lists it under Getting ready too). Bridging a note for the holder when it is ready, minting to
 someone else's address or as public TAC, proving a burn or a mint yourself, and paying the mint from a wallet are on the
 front page; a press the relay will not take links there.
+
+cBTC and cUSD have the same two ways on the Borrow sheet's Bitcoin tab (`#borrow/bitcoin/cbtc`, `#borrow/bitcoin/cusd`, each with `/back`).
+
+USDT has a sheet of its own (`#usdt`) with three tabs: **Make private** (USDT from the wallet into the pool), **Withdraw** (private USDT out to the wallet) and
+**Bitcoin** (`#usdt/bitcoin/out`, `#usdt/bitcoin/back`: the bridge forms, as for cUSD and cBTC). The front page's Bridge tab takes USDT from the wallet, making it
+private first when the key holds too little, and brings it back from Bitcoin.
 
 ### Following a bridge
 
@@ -212,8 +234,8 @@ asked for).
 
 ## On mainnet
 
-The ERC-20 supply of TAC (~2.5M) was all minted by the pool from TAC proven to have left Bitcoin. TAC has
-made the whole round trip, each leg a settled transaction:
+Every TAC ERC-20 on Ethereum was minted by the pool from TAC proven to have left Bitcoin. TAC has made the
+whole round trip, each leg a settled transaction:
 
 1. Out of the pool: [`0xc7bfc7ce…3c29a8f`](https://etherscan.io/tx/0xc7bfc7cec938e59c5d256d1c44c2aea5269eb7c237ac018878f21b2a93c29a8f)
 2. Minted on Bitcoin: [`aaa68792…97bcf2`](https://mempool.space/tx/aaa687924435ef64f056aa83beb7fabef4f57087f315655b52c596f83897bcf2)

@@ -1,4 +1,5 @@
 import { sha256, keccak_256 } from './vendor/tacit-deps.min.js';
+import { ETH_NODES, ETH_LOG_NODES } from './eth-nodes.js';
 
 const SEPOLIA_RPCS = [
   'https://ethereum-sepolia-rpc.publicnode.com',
@@ -6,11 +7,7 @@ const SEPOLIA_RPCS = [
   'https://sepolia.drpc.org',
   'https://sepolia.gateway.tenderly.co',
 ];
-const MAINNET_RPCS = [
-  'https://mainnet.gateway.tenderly.co',
-  'https://eth.drpc.org',
-  'https://1rpc.io/eth',
-];
+const MAINNET_RPCS = ETH_NODES;
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 const ZROUTER = '0x000000000000FB114709235f1ccBFfb925F600e4';
 const TAC_ASSET_ID = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -40,7 +37,7 @@ function _concat(...parts) {
   return out;
 }
 
-function nativeEvmAssetId(chainId, underlying = '0x0000000000000000000000000000000000000000') {
+export function nativeEvmAssetId(chainId, underlying = '0x0000000000000000000000000000000000000000') {
   const tag = new TextEncoder().encode('tacit-evm-token-v1');
   const b = new Uint8Array(46);
   b.set(tag, 0);
@@ -124,8 +121,14 @@ const MAINNET_FARM = {
     { pid: 1, pair: 'cETH/cUSD', poolId: '0x5925c0c2954c5b11bedd20e444f0cb22f3827f6197814f97d193e7a44e909da7', lpAsset: '0xd608b0c3806e782cc213e2d52245c3c2fbef455a10410a1f5ccc61ba45262571', feeBps: 30, allocPoint: 30, lockSeconds: 0 },
     { pid: 2, pair: 'cETH/cBTC', poolId: '0x8359cd1f812e3a9040129e186e1477f60f2188bad1bd6a56e5506b22bf5cd331', lpAsset: '0x0a0cce175bc483945822c8de3d3926e813269f5e1bbe1f9c853e09ed48b68254', feeBps: 30, allocPoint: 20, lockSeconds: 0 },
   ],
+  // Standalone farms: a FarmController per pool with its own wTAC treasury and rate (confidential-farm-program.js), deployed
+  // from the ops deployer at salt-pool vanity addresses; their stream never touches the launch farm's.
+  standalone: [
+    { pair: 'SPX/TAC', poolId: '0x5d7a58efb396f266f8bd36364e86448ceab4f3d69c8aa54133a1a0cf38b5a842', lpAsset: '0x6aeed821ff89a3e1416a4e1ae85965dfc1a30478f98a9bd7fadd45ed527d2725', feeBps: 30, controller: '0x000000000000917d198a89a23de930db25a47066' },
+    { pair: 'SPX/cETH', poolId: '0xe2686416a328f6bb44fdea23c821916de148d3d73ab00d38cc25e55ff5047d4a', lpAsset: '0x302984ec4f357aed29e6e2be3533ccd72c1e4766e42484f332b3855926af9ad7', feeBps: 30, controller: '0x000000000000bc710a42716bf0e4a9186d833b9b' },
+  ],
 };
-const MAINNET_FARM_CONTROLLERS = Object.fromEntries(MAINNET_FARM.pools.map((p) => [p.poolId, MAINNET_FARM.manager]));
+const MAINNET_FARM_CONTROLLERS = Object.fromEntries([...MAINNET_FARM.pools.map((p) => [p.poolId, MAINNET_FARM.manager]), ...MAINNET_FARM.standalone.map((f) => [f.poolId, f.controller])]);
 
 export const CONFIDENTIAL_DEPLOYMENTS = {
   signet: {
@@ -163,7 +166,11 @@ export const CONFIDENTIAL_DEPLOYMENTS = {
     zRouter: ZROUTER,
     deployBlock: 0,
     rpcs: MAINNET_RPCS,
+    logRpcs: ETH_LOG_NODES,
     relayBase: 'https://api.tacit.finance',
+    // Other relays running the same API (docs/RUN-A-RELAY.md), tried in order while relayBase is not proving
+    // and sending. Each is an https origin; adding one here also adds it to the pages' connect-src (tests/relay-list.test.mjs checks).
+    relays: [],
     evmNetwork: 'mainnet',
     externalErc20: EXTERNAL_ERC20_MAINNET,
     assets: [
@@ -392,20 +399,22 @@ export async function copyToClipboard(text, btn) {
 
 
 const _PROTECTED_OUTPOINTS_KEY = 'tacit-protected-outpoints-v1';
-let _protectedOutpoints = null;
+// Read from storage each time: a lock made on another page or in another tab is seen here, and a write adds to what is there.
+// Where storage cannot be read, what this page set is kept in memory.
+let _protectedOutpoints = new Map();
 const _outpointKey = (txid, vout) => `${String(txid).replace(/^0x/, '').toLowerCase()}:${vout | 0}`;
 function _loadProtectedOutpoints() {
-  if (_protectedOutpoints) return _protectedOutpoints;
-  _protectedOutpoints = new Map();
   try {
-    const raw = JSON.parse(localStorage.getItem(_PROTECTED_OUTPOINTS_KEY) || '{}');
-    if (Array.isArray(raw)) for (const k of raw) _protectedOutpoints.set(String(k), '0');
-    else if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) _protectedOutpoints.set(String(k), String(v ?? '0'));
+    const raw = JSON.parse(localStorage.getItem(_PROTECTED_OUTPOINTS_KEY) || '{}'), m = new Map();
+    if (Array.isArray(raw)) for (const k of raw) m.set(String(k), '0');
+    else if (raw && typeof raw === 'object') for (const [k, v] of Object.entries(raw)) m.set(String(k), String(v ?? '0'));
+    _protectedOutpoints = m;
   } catch { }
   return _protectedOutpoints;
 }
-function _saveProtectedOutpoints() {
-  try { localStorage.setItem(_PROTECTED_OUTPOINTS_KEY, JSON.stringify(Object.fromEntries(_loadProtectedOutpoints()))); } catch {}
+function _saveProtectedOutpoints(m) {
+  _protectedOutpoints = m;
+  try { localStorage.setItem(_PROTECTED_OUTPOINTS_KEY, JSON.stringify(Object.fromEntries(m))); } catch {}
 }
 export function isProtectedOutpoint(txid, vout) {
   return _loadProtectedOutpoints().has(_outpointKey(txid, vout));
@@ -415,11 +424,12 @@ export function protectOutpoint(txid, vout, vBtc = 0) {
   const k = _outpointKey(txid, vout);
   const sats = BigInt(vBtc || 0);
   m.set(k, (sats > 0n ? sats : BigInt(m.get(k) || 0)).toString());
-  _saveProtectedOutpoints();
+  _saveProtectedOutpoints(m);
 }
 export function unprotectOutpoint(txid, vout) {
-  if (!_loadProtectedOutpoints().delete(_outpointKey(txid, vout))) return;
-  _saveProtectedOutpoints();
+  const m = _loadProtectedOutpoints();
+  if (!m.delete(_outpointKey(txid, vout))) return;
+  _saveProtectedOutpoints(m);
 }
 export function listProtectedOutpoints() { return [..._loadProtectedOutpoints().keys()]; }
 export function listReservedLocks() {

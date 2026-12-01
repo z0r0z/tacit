@@ -6,6 +6,8 @@
 //                                            pool; a chain id and a name (1-tac) is another pool on the same chain, here the TAC pool
 //   EVM_POOL_<KNOB>_<chainId>                a chain's own value of any keeper knob (EVM_POOL_RPC_URL_8453, EVM_POOL_KEEPER_PRIV_8453,
 //                                            EVM_POOL_START_BLOCK_8453 …); without one, the plain EVM_POOL_<KNOB> applies to every chain
+//                                            EVM_POOL_KEEPER_L1_FEE_<chainId>=op on an OP-stack chain adds its L1 data fee to every cost
+//                                            the keeper prices (src/lib/evm-pool-keeper-l1.js); unset elsewhere
 //   EVM_POOL_<KNOB>_<CHAINID>_<NAME>         a named pool's own value (EVM_POOL_ADDR_1_TAC); over its chain's, which it otherwise takes
 //                                            (nodes, fees) except for what is the pool's alone: its addresses, first block, store, seed,
 //                                            key and price feed. A named pool that cannot start is left out; the others run on
@@ -39,6 +41,7 @@ import { dirname, join } from 'node:path';
 import { privateKeyToAccount } from 'viem/accounts';
 import { poolAsset } from '../../dapp/evm-pool-zk.js';
 import { loadKeeperConfig, checkKeeperSigner } from './lib/evm-pool-keeper-config.js';
+import { clientKey } from './lib/token-bucket.js';
 import { openKeeperStore } from './lib/evm-pool-keeper-store.js';
 import { makeKeeperChain } from './lib/evm-pool-keeper-chain.js';
 import { makeLeafSync, makeFactsSync } from './lib/evm-pool-keeper-leaves.js';
@@ -51,6 +54,7 @@ import { makeRateFeed, parseRateFeed } from './lib/evm-pool-keeper-rates.js';
 import { makeTokenPoolDiscovery } from './lib/evm-pool-token-discovery.js';
 import { makeGasBudget, budgeted } from './lib/evm-pool-gas-budget.js';
 import { createIntakeHandler, IntakeError } from './lib/evm-pool-keeper-intake.js';
+import { makeServiceGateway } from './lib/evm-pool-keeper-sealed.js';
 import { makeTokenPools, keeperIdOf, SERVED, CHAIN_ID as TOKEN_POOLS_CHAIN, TOKEN_POOL_CHAINS } from '../../dapp/evm-pool-tokens.js';
 import { keccak_256 } from '../../dapp/vendor/tacit-deps.min.js';
 import { safeErr } from './lib/safe-err.js';
@@ -195,6 +199,7 @@ async function main() {
   const zk = await loadZk();
   const provers = new Map(); // one per distinct (wasm, zkey, vk), shared by the pools that use it
   const keepers = new Map();
+  const keeperAccounts = [];      // each keeper's own account, read by GET /sealed/key when it vouches for the gateway key
   const pools = new Map();    // chainId:pool → id, so two keepers never watch one pool
   const running = [];
   const chainPool = isChainPool;
@@ -212,6 +217,7 @@ async function main() {
     const account = privateKeyToAccount(cfg.keeperKey.startsWith('0x') ? cfg.keeperKey : `0x${cfg.keeperKey}`);
     checkKeeperSigner(cfg, account.address);
     cfg.keeperAddress = account.address;
+    keeperAccounts.push(account);
     const chain = await makeKeeperChain({ cfg, account, log: clog });
     if (chain.chainId !== chainId) throw new Error(`keeper ${id}: its node is on chain ${chain.chainId}, not ${chainId}`);
     // a pool served on request spends at most a day's allowance of gas: a send past it is refused before it is signed
@@ -234,7 +240,7 @@ async function main() {
       catch (e) { clog(`seed from ${env.EVM_POOL_SEED_FEED} not taken: ${safeErr(e)}`); }
     }
     const leafSync = makeLeafSync({ store, chain, zk, startBlock: cfg.startBlock, confirmations: cfg.confirmations, logChunk: cfg.logChunk, log: clog });
-    const pipeline = cfg.pipeline ? makePipeline({ chain, verify: prover.verify, assetField, baseTree: () => leafSync.sync(), maxDepth: cfg.pipelineDepth, log: clog }) : null;
+    const pipeline = cfg.pipeline ? makePipeline({ chain, verify: prover.verify, assetField, baseTree: () => leafSync.sync(), maxDepth: cfg.pipelineDepth, reserveMs: cfg.reserveSecs * 1000, log: clog }) : null;
     const keeper = createKeeper({ store, chain, prover, zk, assetField, leafSync, pipeline, cfg, log: clog });
     const assetKey = chain.asset.toLowerCase();
     if (!cfg.minFees.has(assetKey) && !cfg.rates.has(assetKey) && !rates) clog(`warning: no EVM_POOL_KEEPER_MIN_FEES, _TOKEN_RATES or _RATE_FEED entry for the pool asset ${assetKey}; deposits will be skipped`);
@@ -316,7 +322,7 @@ async function main() {
   }, 60_000).unref();
 
   const port = Number(process.env.PORT || 10000);
-  createServer((req, res) => {
+  const serve = (req, res) => {
     const url = req.url || '/';
     const [path, query = ''] = url.split('?');
     if (path === '/token-pools' || path === '/token-pools/') {
@@ -326,7 +332,7 @@ async function main() {
       if (req.method === 'GET') { const c = new URLSearchParams(query).get('chainId'); const api = apiOf(c); return api ? json(res, 200, api.list()) : none(c); }
       if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
       if (!tokenApis.size) return none(null);
-      const who = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      const who = clientKey(req);                                  // not the client's own X-Forwarded-For, which it can change on every call
       if (!askedOk(who)) return json(res, 429, { error: 'rate limited' });
       let body = '';
       req.on('data', (c) => { body += c; if (body.length > 1024) req.destroy(); });
@@ -355,7 +361,37 @@ async function main() {
     if (!r) { res.writeHead(404, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); return res.end(JSON.stringify({ error: 'no such chain' })); }
     req.url = r.path;
     return keepers.get(r.id).handler(req, res);
-  }).listen(port, () => log(`listening on ${port}: keepers ${running.join(', ')} (unprefixed routes are ${running[0]}'s)`));
+  };
+
+  // The private route for the whole service (docs/EVM-POOL.md "Private route"): one gateway key in the base environment and one POST /sealed
+  // that carries any pool's routes, so a wallet's burst of reads for every pool is one envelope.
+  const sealed = process.env.EVM_POOL_KEEPER_GATEWAY_KEY ? makeServiceGateway({
+    secret: process.env.EVM_POOL_KEEPER_GATEWAY_KEY, isolate: true, serve, json, log, accounts: keeperAccounts,
+    forwarders: String(process.env.EVM_POOL_KEEPER_FORWARDERS || '').split(',').map((a) => a.trim()).filter(Boolean),
+    ratePerMin: Number(process.env.EVM_POOL_KEEPER_RATE_PER_MIN || 20),
+  }) : null;
+  // A request that throws, or whose handler rejects, is answered 500 and logged: it never reaches the process, which every chain's keeper shares.
+  const failed = (res) => (e) => {
+    log(`request failed: ${safeErr(e)}`);
+    try { if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end('{"error":"internal error"}'); } catch { /* the socket is gone */ }
+  };
+  createServer((req, res) => {
+    try { Promise.resolve(sealed?.(req, res) ? undefined : serve(req, res)).catch(failed(res)); } catch (e) { failed(res)(e); }
+  })
+    .listen(port, () => log(`listening on ${port}: keepers ${running.join(', ')} (unprefixed routes are ${running[0]}'s)${sealed ? '; the private route is on at POST /sealed' : ''}`));
+
+  // The private route over Nostr (docs/PRIVATE-ROUTE-NOSTR.md), off until EVM_POOL_KEEPER_NOSTR_RELAYS names the relays (wss://…,wss://…): the keeper
+  // hears sealed requests on them and answers there, through the same gateway POST /sealed reaches.
+  if (sealed && process.env.EVM_POOL_KEEPER_NOSTR_RELAYS) {
+    const relays = process.env.EVM_POOL_KEEPER_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));
+    try {
+      const { WebSocket } = await import('ws');
+      const { makeNostrRoad } = await import('./lib/evm-pool-keeper-nostr.js');
+      const road = makeNostrRoad({ take: sealed, kidHex: sealed.key.kid, relays, WS: WebSocket, log, minBits: Number(process.env.EVM_POOL_KEEPER_NOSTR_BITS || 12) }).start();
+      log(`private route over Nostr: ${relays.length} relays, key id ${sealed.key.kid}`);
+      setInterval(() => { const s = road.stats(); if (s.heard) log(`nostr road: heard ${s.heard}, answered ${s.answered}, dropped ${s.dropped}, too large ${s.tooBig}, on ${s.relays.length}/${relays.length} relays`); }, 600_000).unref();
+    } catch (e) { log(`private route over Nostr did not start: ${safeErr(e)}`); }
+  }
 
   for (const id of running) runKeeper(keepers.get(id));
 

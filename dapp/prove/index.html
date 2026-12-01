@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://127.0.0.1:47815 https://tacit-helpdesk.onrender.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://tacit-points.onrender.com https://tacit-node-gw.onrender.com https://ethereum-rpc.publicnode.com https://eth.drpc.org https://1rpc.io https://mainnet.gateway.tenderly.co https://mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://rpc.flashbots.net https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>tacit prove</title>
+<meta name="description" content="Every block is private transactions, proved on someone's computer. Prove one and earn TAC.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="tacit">
+<link rel="canonical" href="https://tacit.finance/prove/">
+<meta property="og:url" content="https://tacit.finance/prove/">
+<meta property="og:title" content="tacit prove">
+<meta property="og:description" content="Every block is private transactions, proved on someone's computer. Prove one and earn TAC.">
+<meta property="og:image" content="https://tacit.finance/tacit-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="preconnect" href="https://api.tacit.finance" crossorigin>
+<!-- preload-roots: /prove/app.js -->
+<!-- preload:begin -->
+<link rel="modulepreload" href="/prove/app.js?cb=72485657">
+<link rel="modulepreload" href="/relay-route.js?cb=6a45a703">
+<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
+<link rel="modulepreload" href="/evm-pool-relays.js">
+<link rel="modulepreload" href="/community-prove.js?cb=e2a65259">
+<link rel="modulepreload" href="/prove/view.js?cb=f0f73815">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
+<link rel="modulepreload" href="/prove/tabmine.js?cb=0a6eb274">
+<link rel="modulepreload" href="/prove/saltcore.js?cb=4167306b">
+<link rel="modulepreload" href="/prove/review.js?cb=23bfbd4a">
+<link rel="modulepreload" href="/prove/chain.js?cb=a14bed01">
+<!-- preload:end -->
+<style>
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
+
+:root {
+  --paper: #E8E0CC; --card: #F2EBD4; --field: #FAF6EA;
+  --ink: #1A1A1A; --mute: #625C4F;
+  --hair: rgba(26,26,26,.12); --hair-2: rgba(26,26,26,.28);
+  --orange: #f7931a; --ok: #0a7234; --warn: #9a4a00; --err: #b8341d;
+  --scrim: rgba(26,26,26,.36); --lift: 0 22px 44px -28px rgba(26,26,26,.45);
+  --sheet-shadow: 0 40px 90px -40px rgba(0,0,0,.6);
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  --tap: 44px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #15130E; --card: #1F1C15; --field: #191711;
+    --ink: #EDE5CF; --mute: #A39B85;
+    --hair: rgba(237,229,207,.12); --hair-2: rgba(237,229,207,.28);
+    --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c;
+    --scrim: rgba(0,0,0,.6); --lift: 0 22px 44px -28px rgba(0,0,0,.9);
+    --sheet-shadow: 0 40px 90px -40px rgba(0,0,0,.6);
+    color-scheme: dark;
+  }
+}
+:root { --red: var(--err); --amber: var(--warn); --green: var(--ok); }
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body {
+  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: hidden;
+  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
+  padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
+}
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+button, select, input { font: inherit; color: inherit; letter-spacing: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.num { font-variant-numeric: tabular-nums; }
+.mute { color: var(--mute); }
+.err { color: var(--err); }
+.ok { color: var(--ok); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tk { width: 28px; height: 28px; display: block; flex: none; border-radius: 50%; }
+.tk.xs { width: 14px; height: 14px; }
+.kv b .tk { display: inline-block; vertical-align: -3px; margin-right: 6px; }
+
+.shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; flex: none; }
+.brand b { font: italic 400 30px/1 var(--serif); letter-spacing: -.01em; }
+.brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+
+/* The stage: a dark screen set in the page, the network as it is this minute. Inside it the page's own tokens are the dark set, so everything drawn there
+   (the blocks, the names, the labels) reads on it with the rules it already has; the command boxes below are the same kind of screen. */
+.net, pre.cmd {
+  --paper: #100f0b; --card: #1c1a14; --field: #17150f; --ink: #EDE5CF; --mute: #A39B85;
+  --hair: rgba(237,229,207,.12); --hair-2: rgba(237,229,207,.28);
+  --ok: #8fcf9a; --warn: #f7931a; --err: #f08a6c; --red: #f08a6c; --amber: #f7931a; --green: #8fcf9a;
+  color: var(--ink); color-scheme: dark;
+}
+.net { position: relative; isolation: isolate; overflow: hidden; overflow: clip; margin: 8px 0 0; padding: 30px 30px 14px; border: 1px solid var(--hair); border-radius: 24px;
+  background: var(--paper) radial-gradient(rgba(237,229,207,.055) 1px, transparent 1px) 0 0 / 24px 24px; }
+/* a warm light behind the tip, the one place the orange is not a mark */
+.net::before { content: ''; position: absolute; z-index: -1; left: -12%; top: -45%; width: 62%; height: 110%; background: radial-gradient(closest-side, rgba(247,147,26,.14), transparent); pointer-events: none; }
+.net-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px 28px; }
+.net-h { min-width: 0; }
+.net h1 { font: 400 clamp(38px, 5.6vw, 60px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; display: flex; align-items: center; gap: .22em; }
+.net h1 .tk { width: .62em; height: .62em; margin-top: .04em; }
+.net h1 em { font-style: italic; }
+.net .sub { margin: 12px 0 0; max-width: 30em; font: 400 clamp(17px, 2vw, 20px)/1.3 var(--serif); letter-spacing: -.005em; color: color-mix(in srgb, var(--ink) 74%, var(--mute)); text-wrap: balance; }
+/* the one loud thing on the stage: where to begin */
+.net-join { flex: none; display: inline-flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 22px; border: 0; border-radius: 14px; cursor: pointer;
+  font: 500 14px/1.2 var(--mono); color: var(--paper); background: var(--ink); transition: box-shadow .15s, transform .15s; }
+.net-join small { font: 400 12px/1.2 var(--mono); opacity: .72; }
+.net-join small:empty { display: none; }
+.net-join i { font-style: normal; transition: transform .2s; }
+@media (hover: hover) { .net-join:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 26%, transparent); } .net-join:hover i { transform: translateY(2px); } }
+.net-join:active { transform: scale(.98); }
+.net-join:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
+/* what is happening now, in a sentence; its dot beats each time the chain is read */
+.net-say { display: flex; align-items: center; gap: 12px; margin: 26px 0 0; min-height: 30px; font: 400 clamp(19px, 2.4vw, 24px)/1.25 var(--serif); letter-spacing: -.005em; }
+.net-say > span:last-child { min-width: 0; }
+.net-say .who { margin: 0 2px; font: 500 13px/1 var(--mono); letter-spacing: -.01em; vertical-align: .14em; }
+.net-say b { font-weight: 400; color: var(--orange); }
+.net-beat { position: relative; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--hair-2); transition: background-color .3s; }
+.net-say[data-s="quiet"] .net-beat { background: var(--ok); }
+.net-say[data-s="busy"] .net-beat, .net-say[data-s="landed"] .net-beat { background: var(--orange); }
+.net-beat::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 1px solid currentColor; opacity: 0; }
+.net-say[data-s="quiet"] .net-beat::after { color: var(--ok); } .net-say[data-s="busy"] .net-beat::after, .net-say[data-s="landed"] .net-beat::after { color: var(--orange); }
+.net-beat.ping::after { animation: ping 1.5s ease-out; }
+@keyframes ping { from { opacity: .8; transform: scale(.45); } to { opacity: 0; transform: scale(1.5); } }
+
+/* the page */
+.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
+#desk, #phone { border-color: var(--hair-2); box-shadow: var(--lift); }
+@media (max-width: 480px) { .panel { padding: 18px 14px; } }
+.eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 12px; }
+.eyebrow .who { letter-spacing: 0; text-transform: none; font-size: 11.5px; }
+.note { font-size: 12.5px; color: var(--mute); margin: 12px 0 0; }
+.note a { color: var(--ink); }
+.kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--mute); padding: 5px 0; }
+.kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
+.kv b small { display: block; font-size: 11.5px; color: var(--mute); }
+.rows { margin: 12px 0 0; border-top: 1px solid var(--hair); padding-top: 8px; }
+.rows.flat { margin-top: 0; border-top: 0; padding-top: 0; }
+.empty { margin: 0; font-size: 13px; color: var(--mute); }
+
+.linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
+.hint { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); }
+.checkpoint code { font: inherit; color: var(--ink, inherit); }
+.hint:empty { display: none; }
+.btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 16px; padding: 10px 16px; font-weight: 500; text-decoration: none;
+  color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
+@media (hover: hover) { .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
+.btn:active:not(:disabled) { transform: scale(.99); }
+/* a button that cannot be pressed yet stays readable: a quiet bar, not a faded one */
+.btn:disabled { color: color-mix(in srgb, var(--ink) 70%, var(--card)); background: color-mix(in srgb, var(--ink) 6%, transparent); border-color: var(--hair-2); cursor: not-allowed; }
+.btn.ghost { color: var(--ink); background: transparent; border-color: var(--hair-2); border-radius: 12px; min-height: 44px; margin-top: 0; }
+.btn.ghost:disabled { color: color-mix(in srgb, var(--ink) 55%, var(--card)); border-color: var(--hair); }   /* a quiet button that cannot be pressed looks it */
+@media (hover: hover) { .btn.ghost:hover:not(:disabled) { border-color: var(--ink); box-shadow: none; } }
+.steps button { border-radius: 8px; }   /* the small − and + beside a count */
+/* the small switch in a row of figures (the GPU's Off, Half, Full) is the page's soft track with a raised pill, at the height it had */
+.kv .seg { gap: 2px; padding: 2px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.kv .seg button { min-height: 24px; padding: 3px 10px; border-radius: 8px; transition: background .15s, color .15s; }
+.kv .seg button[aria-pressed="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+/* the node's button is the page's one loud thing only when it is asking for something (Start); Pause is a quiet one */
+#go.ghost { min-height: 52px; margin-top: 16px; }
+.status { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; }
+.status:empty { margin-top: 0; }
+.status a { color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* the network */
+.lbl { display: block; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.net-top { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 38px; margin: 20px 0 0; }
+.tip b { display: block; margin-top: 2px; font: 400 clamp(56px, 8.4vw, 96px)/.88 var(--serif); letter-spacing: -.035em; }
+.tip b.bump { animation: bump .9s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes bump { 25% { transform: translateY(-7px); color: var(--orange); } }
+.stat { padding-bottom: 6px; }
+.stat b { display: block; font: 500 20px/1.3 var(--mono); transition: color .3s; }
+/* a figure that has just changed says so for a moment */
+.stat b.tick { animation: tick .9s ease-out; }
+@keyframes tick { 0%, 30% { color: var(--orange); } }
+/* proofs being made: the figure is lit while there are any */
+.stat.hot b { color: var(--orange); }
+.stat.hot .lbl::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--orange); vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite; }
+/* narrower than the tip and the five figures take on one line: the tip over the figures, five across, then three, then two */
+@media (max-width: 900px) {
+  .net-top { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 12px; align-items: start; }
+  .net-top .tip { grid-column: 1 / -1; }
+  .stat { padding-bottom: 0; }
+}
+@media (max-width: 760px) { .net-top { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .net-top { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+  .stat b { font-size: 18px; }
+}
+.crowd { margin: 20px 0 0; padding: 16px 0 0; border-top: 1px solid var(--hair); }
+/* who is at work, and how fast they grind between proofs */
+.crowd-h { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; margin: 0; min-height: 18px; }
+/* its height is the same with three nodes or ninety: app.js draws them at the size that fits (--px), so nothing under the stage moves as the crowd fills */
+.crowd-row { --rows: 2; --gap: 6px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--gap); margin: 7px -3px -3px; padding: 3px; height: calc(var(--rows) * 28px + (var(--rows) - 1) * var(--gap) + 6px); overflow: hidden; }   /* 3px of room all round, for a face's ring */
+@media (max-width: 900px) { .crowd-row { --rows: 3; } }
+.crowd .pod { position: relative; display: block; animation: hop 1.8s steps(1) infinite; animation-delay: calc(var(--i) * -.23s); }
+.crowd .pod .inv { border-radius: 5px; }
+.crowd .pod.me .inv { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a node whose proof landed in the last few minutes: a ring (thin enough that two side by side keep apart), and a quicker step */
+.crowd .pod.hot { animation-duration: .9s; }
+.crowd .pod.hot .inv { box-shadow: 0 0 0 1px var(--paper), 0 0 0 2.5px var(--orange); }
+.sk-pod { width: 28px; height: 28px; border-radius: 5px; background: var(--hair); animation: pulse 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * .09s); }
+.crowd .more-n { display: grid; place-items: center; min-width: var(--px, 28px); height: var(--px, 28px); padding: 0 6px; border: 1px dashed var(--hair-2); border-radius: 5px; font: 500 11px/1 var(--mono); color: var(--mute); }
+@keyframes hop { 50% { transform: translate(2px, -2px); } }
+@keyframes glow { 50% { opacity: .35; transform: scale(.8); } }
+.chain { min-height: 154px; list-style: none; margin: 18px 0 0; padding: 12px 12px 10px 0; display: flex; gap: 14px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
+.chain.end { -webkit-mask-image: none; mask-image: none; }   /* nothing more to scroll to: the last block is not faded */
+.blk { position: relative; flex: none; width: 112px; }
+/* until the blocks are read: the places of a few, drawn faintly */
+.sk-blk { flex: none; width: 112px; }
+.sk-blk::before { content: ''; display: block; width: 70px; height: 70px; border: 1.5px dashed var(--hair-2); opacity: .55; animation: pulse 1.8s ease-in-out infinite; animation-delay: calc(var(--i) * .14s); }
+.sk-blk::after { content: ''; display: block; width: 58px; height: 8px; margin-top: 10px; border-radius: 2px; background: var(--hair); box-shadow: 0 18px 0 var(--hair); }
+.blk + .blk::before { content: ''; position: absolute; left: -14px; top: 34px; width: 14px; border-top: 2px dashed var(--hair-2); }
+.blk button { display: grid; gap: 6px; justify-items: start; padding: 0; background: none; border: 0; cursor: pointer; text-align: left; color: var(--ink); }
+.cube { position: relative; width: 70px; height: 70px; padding: 8px; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 14px; gap: 4px; align-content: start;
+  background: var(--card); border: 1px solid var(--hair-2); box-shadow: 4px 4px 0 var(--hair); transition: transform .2s, box-shadow .2s; }
+.blk button:hover .cube, .blk[aria-current="true"] .cube { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--hair-2); }
+.cube i { background: var(--ink); opacity: .8; }
+.cube i.sp { background: none; border: 1.5px solid var(--ink); opacity: .6; }
+.cube i.dp { background: var(--orange); opacity: .9; }
+.blk.won .cube { border-color: var(--orange); box-shadow: 4px 4px 0 color-mix(in srgb, var(--orange) 35%, transparent); }
+.blk.mine .cube { outline: 2px solid var(--orange); outline-offset: 3px; }
+.blk.new .cube { animation: land .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes land { from { transform: translateY(-36px) rotate(-6deg); opacity: 0; } }
+.blk .h { font: 500 12px/1 var(--mono); }
+.blk .o { font-size: 11px; line-height: 1.35; color: var(--mute); }
+.blk .o .who { flex-wrap: wrap; row-gap: 2px; }
+.blk .t { font-size: 11px; color: var(--mute); }
+.blk .o .k { display: block; color: var(--ink); }
+.blk .o .k-deposit { color: var(--ok); }
+.blk .o .k-batch { color: var(--warn); }
+/* a cross-chain block: Bitcoin's state taken into the pool (and the pool's carried to Bitcoin) */
+.blk .o .k-xc { color: var(--warn); }
+.blk.xc a { display: grid; gap: 6px; justify-items: start; color: var(--ink); text-decoration: none; }
+.blk.xc .cube { display: grid; grid-template-columns: 1fr; grid-auto-rows: 1fr; place-items: center; align-content: stretch; border-color: var(--orange); box-shadow: 4px 4px 0 color-mix(in srgb, var(--orange) 35%, transparent); }
+.blk.xc .glyph { font: 600 28px/1 var(--serif); color: var(--orange); }
+.blk.xc a:hover .cube { transform: translate(-2px, -2px); }
+/* a tacit chain block: the cross-chain tile's shape, in the chain's own colour */
+.blk .o .k-tc { color: var(--green); }
+.blk.xc.tc .cube { border-color: var(--green); box-shadow: 4px 4px 0 color-mix(in srgb, var(--green) 35%, transparent); }
+.blk.xc.tc .glyph { display: grid; place-items: center; color: var(--green); }
+.blk.xc.tc .glyph svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#share { margin-top: 14px; }
+.who { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.who i { width: 12px; height: 12px; flex: none; border-radius: 3px; background: var(--c, var(--hair-2)); }
+.inv { display: block; flex: none; image-rendering: pixelated; border-radius: 3px; }
+@keyframes march { 50% { transform: translateX(1px); } }
+.me { display: inline-flex; align-items: center; gap: 10px; letter-spacing: 0; text-transform: none; font: 500 12px/1 var(--mono); color: var(--ink); }
+.me .inv { border-radius: 6px; animation: march 1.2s steps(1) infinite; }
+.cube.ghost { background: transparent; border: 1.5px dashed var(--hair-2); box-shadow: none; }
+.cube.ghost i { background: var(--orange); opacity: .25; animation: fill 2.4s ease-in-out infinite; }
+.cube.ghost i:nth-child(2) { animation-delay: .8s; }
+.cube.ghost i:nth-child(3) { animation-delay: 1.6s; }
+/* with proofs waiting, the tile shows them: a square for each (up to nine), the ones being proved lit */
+.cube.ghost i.q { opacity: .3; animation: none; }
+.cube.ghost i.on { opacity: 1; animation: glow 1.2s ease-in-out infinite; }
+@keyframes fill { 50% { opacity: .9; } }
+.blk.next { cursor: default; display: grid; gap: 6px; justify-items: start; align-content: start; }
+.blk.next .h { color: var(--warn); }
+/* with proofs being made, the next block's edge is lit */
+.blk.next.busy .cube.ghost { border-color: var(--orange); }
+.state.copied .dot { background: var(--orange); animation: pulse 1.2s ease-in-out infinite; }
+.cube .badge { position: absolute; right: -10px; top: -10px; }
+.cube .badge .inv { border-radius: 4px; box-shadow: 0 0 0 2px var(--paper); }
+.blk.new .badge { animation: abduct 1.1s cubic-bezier(.2, 1.3, .4, 1) both .25s; }
+@keyframes abduct { from { transform: translateY(-40px) scale(.4); opacity: 0; } }
+.blk.gpu .cube { border-color: var(--ink); }
+.detail { margin: 6px 0 0; padding: 14px 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 14px; max-width: 560px; }
+.detail .kv b a { color: var(--ink); }
+
+/* Two stacks: the node with the salts it mines between proofs, and the activity with the GPU card and the code review. Each card keeps its own height
+   (none is stretched to fill a gap); the salts card is the one that takes what the other stack has over, by showing more of its banked addresses. */
+.cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: stretch; margin: 26px 0 0; }
+.col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.col > .salts { display: flex; flex-direction: column; }
+.col > .salts:has(#salt-bank > li:nth-child(6)) { flex: 1 1 auto; }
+.salts h3 { margin-top: 0; }
+@media (max-width: 820px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  /* one column: the node, the activity, the GPU, the salts, the code review */
+  .col { display: contents; }
+  #phone, #desk { order: 1; } .feed { order: 2; } [data-card="gpu"] { order: 3; } .salts { order: 4; } #review { order: 5; }
+}
+
+/* your rig */
+#desk { display: flex; flex-direction: column; }
+#phone .btn { margin-top: 14px; }
+#desk > .hint:last-child { margin-top: auto; padding-top: 12px; }
+#desk .rows + .hint { margin-top: auto; }
+.fld { display: grid; gap: 6px; font-size: 12.5px; color: var(--mute); }
+.fld input { width: 100%; min-height: 48px; padding: 8px 14px; background: var(--field); border: 1px solid var(--hair-2); border-radius: 12px; color: var(--ink); font-size: 13px; transition: border-color .15s; }
+.fld input:focus-visible { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 12%, transparent); }
+.fld input[aria-invalid="true"] { border-color: var(--err); }
+.fld .bad { color: var(--err); font-size: 12px; margin: 0; }
+.fld .bad:empty { display: none; }
+.relay { display: grid; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.relay .btn { margin-top: 0; }
+.state { display: flex; align-items: center; gap: 12px; margin: 20px 0 0; }
+.state .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--hair-2); }
+.state[data-s="waiting"] .dot, .state.tab .dot { background: var(--ok); animation: pulse 2.4s ease-in-out infinite; }
+.state[data-s="proving"] .dot { background: var(--orange); animation: pulse 1.2s ease-in-out infinite; }
+.state h2 { font: 400 clamp(26px, 4.5vw, 34px)/1.05 var(--serif); letter-spacing: -.015em; margin: 0; }
+@keyframes pulse { 50% { opacity: .3; } }
+.win { margin-left: auto; font: 500 15px/1 var(--mono); color: var(--warn); opacity: 0; }
+.win.go { animation: win 2.6s ease-out; }
+@keyframes win { 10% { opacity: 1; transform: translateY(-6px) scale(1.15); } 70% { opacity: 1; transform: none; } }
+.forge { margin: 16px 0 0; }
+.forge ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.forge li { position: relative; height: 8px; border-radius: 4px; background: var(--hair); overflow: hidden; }
+.forge li.done { background: var(--orange); }
+.forge li.now::after { content: ''; position: absolute; inset: 0; width: var(--p, 40%); background: var(--orange); transition: width 1.5s linear; }
+.forge li.now.spin::after { width: 40%; animation: slide 1.6s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+.forge p { margin: 8px 0 0; font-size: 12.5px; color: var(--mute); }
+/* a line to paste in a terminal is shown as one: the stage's dark screen, with a prompt that is not part of what is copied */
+pre.cmd { margin: 16px 0 0; padding: 13px 16px; background: var(--paper); border: 1px solid var(--hair); border-radius: 12px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.cmd code::before { content: '$ '; color: var(--mute); -webkit-user-select: none; user-select: none; }
+.ops pre.cmd code::before { content: none; }
+.wsl pre.cmd code::before { content: '> '; }                       /* that one is typed in PowerShell */
+/* The setup line's kind of computer; Windows adds installing Ubuntu first (#setup[data-os], set by app.js). */
+.os { display: inline-flex; gap: 2px; margin: 16px 0 0; padding: 3px; border-radius: 13px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.os button { min-height: 32px; padding: 6px 14px; background: none; border: 0; border-radius: 10px; cursor: pointer; color: var(--mute); font: 500 12.5px/1 var(--mono); transition: background .15s, color .15s; }
+.os button[aria-pressed="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+@media (hover: hover) { .os button:hover { color: var(--ink); } }
+.os .beta { margin-left: 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
+#setup .wsl { display: none; }
+#setup[data-os="win"][data-first] .wsl { display: block; }
+.step { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 0; font-size: 13px; }
+.step b { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--hair-2); border-radius: 50%; font: 500 11px/1 var(--mono); }
+.pair { display: flex; gap: 8px; margin-top: 12px; }
+.pair pre.cmd { flex: 1; margin: 0; }
+.pair .btn.ghost { flex: none; width: auto; min-width: 88px; min-height: 0; padding: 0 14px; white-space: nowrap; }
+@media (max-width: 420px) { .pair { flex-direction: column; } .pair .btn.ghost { min-height: 44px; } }
+#tab-go, #tab-battery { margin-top: 14px; }
+#setup-more { margin-top: 22px; }
+#copy.ghost { margin-top: 12px; }
+.steps { display: inline-flex; align-items: center; gap: 8px; }
+.steps button { width: 26px; height: 26px; padding: 0; background: none; border: 1px solid var(--hair-2); color: var(--ink); cursor: pointer; font: 500 13px/1 var(--mono); }
+.steps button:hover:not(:disabled) { border-color: var(--ink); }
+.steps button:disabled { opacity: .35; cursor: not-allowed; }
+.seg { display: inline-flex; border: 1px solid var(--hair-2); }
+.seg button { min-height: 26px; padding: 4px 10px; background: none; border: 0; cursor: pointer; color: var(--mute); font: 500 12px/1 var(--mono); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+
+/* the node's jobs: Prove, Relay, Bitcoin */
+.tabs { display: inline-flex; gap: 2px; margin: 26px 0 0; padding: 3px; border-radius: 15px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.tabs button { display: inline-flex; align-items: center; justify-content: center; padding: 8px 20px; min-height: 40px; background: none; border: 0; border-radius: 12px; cursor: pointer; color: var(--mute); font: 500 13px/1 var(--mono); transition: background .15s, color .15s; }
+.tabs button[aria-selected="true"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.tabs button:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@media (pointer: coarse) { .tabs button { min-height: var(--tap); } }
+@media (max-width: 420px) { .tabs { display: flex; } .tabs button { flex: 1; padding: 8px 10px; } }
+.tabs button .tk { width: 16px; height: 16px; margin-right: 8px; }
+@media (hover: hover) { .tabs button:hover { color: var(--ink); } }
+.tab > .cols { margin-top: 18px; }
+.tab.ops > .lede { margin: 18px 0 0; }
+@media (min-width: 900px) {
+  .tab.ops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-items: start; }
+  .tab.ops > .lede, .tab.ops > .asof, .tab.ops > #g-run, .tab.ops > #g-wait { grid-column: 1 / -1; }
+  .tab.ops > #g-wait .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+/* the moved cards (Relay, Bitcoin): their own panels and buttons, kept to these tabs */
+:root { --skel: rgba(26,26,26,.08); --skel-hi: rgba(26,26,26,.02); }
+@media (prefers-color-scheme: dark) { :root { --skel: rgba(237,229,207,.07); --skel-hi: rgba(237,229,207,.15); } }
+.ops .lede { color: var(--mute); font-size: 13px; max-width: 60ch; margin: 0 0 8px; }
+.ops .asof { font-size: 12px; color: var(--mute); margin: 6px 0 0; min-height: 1.6em; }
+.ops section.grp { margin-top: 30px; }
+.ops section.grp > h2 { margin-bottom: 12px; }
+.ops h2 { font: italic 400 26px/1.1 var(--serif); margin: 0; display: flex; align-items: center; gap: 10px; }
+.ops h2 .tk { width: 24px; height: 24px; }
+.ops .tk.sm { width: 16px; height: 16px; }
+.ops .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ops .card { background: var(--card); border: 1px solid var(--hair); border-radius: 14px; padding: 14px 16px 13px; min-width: 0; }
+.ops .card .k { font-size: 12px; color: var(--mute); display: flex; align-items: center; gap: 7px; }
+.ops .card .v { font: 400 26px/1.15 var(--serif); margin: 6px 0 4px; overflow-wrap: anywhere; }
+.ops .card .v small { font: 12px var(--mono); color: var(--mute); margin-left: 4px; }
+.ops .card .m { font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
+.ops .card .m .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--hair-2); }
+.ops .dot.on { background: var(--ok); }
+.ops .dot.warn { background: var(--warn); }
+.ops .card.attn { border-color: var(--warn); }
+.ops .card.attn .m { color: var(--warn); }
+.sk { display: inline-block; width: var(--w, 6ch); max-width: 100%; height: .9em; vertical-align: -.08em; border-radius: 2px;
+  background: linear-gradient(90deg, var(--skel) 0 35%, var(--skel-hi) 50%, var(--skel) 65%) 0 0 / 300% 100%; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.ops .panel { padding: 16px 18px; margin-top: 12px; }
+.ops .panel > .lede { margin: 0 0 4px; }
+.ops .panel > .plan:first-child { margin-top: 0; }
+.ops .plan { font-size: 12.5px; margin-top: 12px; overflow-wrap: anywhere; }
+.ops .plan p { margin: 0; }
+.ops .plan p + p { margin-top: 6px; color: var(--mute); }
+.ops .stp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; list-style: none; margin: 14px 0 0; padding: 0; font-size: 11.5px; color: var(--mute); }
+.ops .stp li { display: inline-flex; align-items: center; gap: 6px; }
+.ops .stp li + li::before { content: ''; width: 14px; height: 1px; margin: 0 8px; background: var(--hair-2); }
+.ops .stp i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--hair-2); flex: none; }
+.ops .stp .done, .ops .stp .now { color: var(--ink); }
+.ops .stp .done i { background: var(--ink); border-color: var(--ink); }
+.ops .stp .now i { background: var(--orange); border-color: var(--orange); animation: pulse 1.6s ease-in-out infinite; }
+.ops .stp .bad { color: var(--err); }
+.ops .stp .bad i { background: var(--err); border-color: var(--err); }
+.ops .btn { margin-top: 18px; }
+.btn[aria-busy="true"] { cursor: progress; }
+.btn[aria-busy="true"]::after { content: ''; width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.link { background: none; border: 0; padding: 6px 2px; margin: -6px -2px; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
+@media (hover: hover) { .link:hover { color: var(--ink); } }
+.ops .status { min-height: 20px; }
+.ops .status:empty { min-height: 0; margin-top: 0; }
+.ops .callout { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; margin-top: 12px; font-size: 12.5px; background: var(--field); border-left: 2px solid var(--orange); border-radius: 0 12px 12px 0; }
+.ops .callout p { margin: 0; color: var(--mute); }
+.ops .callout p b { color: var(--ink); font-weight: 500; }
+.ops .callout a { color: var(--ink); }
+.ops .callout .btn { margin-top: 8px; }
+.ops pre.cmd { margin: 12px 0 0; font: 12px/1.7 var(--mono); border-color: var(--hair); overflow-x: auto; white-space: pre; }
+.ops pre.cmd.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ops .tscroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ops table.batches { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+.ops table.batches th, .ops table.batches td { text-align: right; padding: 5px 0 5px 10px; border-bottom: 1px solid var(--hair); font-weight: 400; white-space: nowrap; }
+.ops table.batches th:first-child, .ops table.batches td:first-child { text-align: left; padding-left: 0; }
+.ops table.batches th { color: var(--mute); font-size: 11px; }
+.ops code { font: inherit; }
+@media (max-width: 560px) { .ops .cards { grid-template-columns: minmax(0, 1fr); } }
+.tab > .ops { margin-top: 30px; }
+#salt-bank-h { margin: 16px 0 0; }
+/* the cards under the node and the feed: GPU, salts */
+.side h3 { font: 400 clamp(22px, 3.6vw, 28px)/1.1 var(--serif); margin: 4px 0 0; }
+.side h3 span { color: var(--warn); }
+.side .btn { margin-top: 12px; }
+.side .hint code { font: inherit; color: var(--ink); }
+.side .pair .btn { margin-top: 0; }
+.side .rows { margin-top: 14px; }
+.side .kv b a, .side .hint a { color: var(--ink); }
+/* The Bitcoin card: the coin and a short name, what a batch pays on its own line, the command, and the detail behind a summary. */
+.side h3.ic { display: flex; align-items: center; gap: 12px; }
+.side h3.ic .tk { width: 30px; height: 30px; }
+.side .pay { margin: 8px 0 0; font: 400 clamp(17px, 2.8vw, 20px)/1.25 var(--serif); color: var(--warn); }
+.side .pay:empty { display: none; }
+.side > .hint { text-wrap: balance; }
+/* The detail kept behind a summary (a card's other GPUs, the node's other numbers, the checkpoint). With nothing in it to show, no summary shows. */
+.more { margin-top: 12px; border-top: 1px solid var(--hair); }
+.more:not(:has(> :not(summary):not([hidden]))) { display: none; }
+.more summary { display: flex; align-items: center; gap: 6px; min-height: 36px; font-size: 12.5px; color: var(--mute); cursor: pointer; list-style: none; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary::before { content: '›'; display: inline-block; width: 10px; font-size: 15px; line-height: 1; transition: transform .2s; }
+.more[open] summary::before { transform: rotate(90deg); }
+@media (hover: hover) { .more summary:hover { color: var(--ink); } }
+.more summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.more .hint { margin-top: 2px; }
+.rows .more { margin-top: 4px; border-top: 0; }
+.more.cp { margin-top: 6px; border-top: 0; }
+/* the checkpoint's line keeps its place until it is read (it is drawn then, where it already stood), so the page under the network does not drop */
+.more.cp:not(:has(> :not(summary):not([hidden]))) { display: block; visibility: hidden; }
+.more.cp summary { min-height: 32px; }
+@media (prefers-reduced-motion: reduce) { .more summary::before { transition: none; } }
+/* each card's own link (/prove/#gpu): app.js puts a Link in its eyebrow or heading, which copies it */
+[data-card] { scroll-margin-top: 16px; }
+[data-card].lit, .panel.lit { animation: lit 2.6s ease-out; border-radius: 18px; }
+@keyframes lit { 0%, 45% { outline: 2px solid var(--orange); outline-offset: 4px; } 100% { outline: 2px solid transparent; outline-offset: 4px; } }
+.card-link { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 4px 6px; margin: -4px -6px -4px auto; border-radius: 6px; color: var(--mute); text-decoration: none;
+  font: 500 11px/1 var(--mono); letter-spacing: 0; text-transform: none; transition: color .15s, background-color .15s; }
+.card-link svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.card-link.done { color: var(--ok); }
+.eyebrow .me { margin-left: auto; }
+.eyebrow .me + .card-link { margin-left: 4px; }
+@media (hover: hover) { .card-link:hover { color: var(--ink); background: var(--hair); } }
+@media (pointer: coarse) { .card-link { padding: 10px; margin: -10px -10px -10px auto; } .eyebrow .me + .card-link { margin-left: 0; } }
+.bank { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.bank li { display: flex; justify-content: space-between; gap: 12px; font: 13px/1.4 var(--mono); }
+.bank li code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank li code b { color: var(--warn); font-weight: 600; }
+.bank li.new { animation: fresh 1.6s ease-out; }
+.bank li { align-items: center; }
+.bank li small { display: flex; align-items: center; white-space: nowrap; }
+/* the banked addresses: five rows and the top of the sixth show, the rest scroll; the foot fades while there is more below */
+.bank.scroll { max-height: 134px; overflow-y: auto; padding-right: 10px; scrollbar-width: thin; scrollbar-color: var(--hair-2) transparent; }
+.bank.scroll.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 30px), transparent); mask-image: linear-gradient(#000 calc(100% - 30px), transparent); }
+.bank.scroll:focus-visible { outline-offset: 4px; border-radius: 4px; }
+.col > .salts:has(#salt-bank > li:nth-child(6)) #salt-bank { flex: 1 1 134px; min-height: 134px; max-height: none; }
+@media (max-width: 820px) { .col > .salts:has(#salt-bank > li:nth-child(6)) { flex: none; } .col > .salts:has(#salt-bank > li:nth-child(6)) #salt-bank { flex: none; min-height: 0; max-height: 134px; } }
+.bank li .dep { color: var(--ok); font: 500 11px/1 var(--mono); margin-right: 10px; text-decoration: none; }
+@media (hover: hover) { .bank li .dep:hover { text-decoration: underline; text-underline-offset: 3px; } }
+#feed-idle { margin: -8px 0 18px; }
+#salt-best-h { margin-top: 16px; }
+#feed-idle a { color: var(--ink); }
+
+/* the wallet chip's short label, the wallet app's pairing sheet, the toasts */
+.chip .narrow { display: none; }
+/* the chip keeps one width whatever it says, so a wallet that reconnects after the page has drawn moves nothing: nor does anything in it, the label being a box
+   of the width of the longest thing it says (its text centered in it), so the dot and the words stay where they were as it changes */
+#wallet { width: calc(14ch + 48px); justify-content: center; }
+#wallet-label { flex: none; min-width: 14ch; text-align: center; }
+@media (max-width: 430px) { #wallet { width: calc(11ch + 42px); } #wallet-label { min-width: 11ch; } }
+@media (max-width: 430px) { .chip .wide { display: none; } .chip .narrow { display: inline; } }
+.chip[aria-busy="true"] { cursor: progress; }
+dialog.sheet { width: min(480px, calc(100vw - 32px)); max-height: min(90vh, 900px); padding: 0; overflow: auto; color: var(--ink); background: var(--card); border: 1px solid var(--hair-2); border-radius: 18px; box-shadow: var(--sheet-shadow); }
+dialog.sheet[open] { animation: rise .22s cubic-bezier(.2,.8,.2,1); }
+dialog.sheet::backdrop { background: rgba(0,0,0,.45); backdrop-filter: blur(2px); }
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+.sheet-in { padding: 24px 24px 28px; }
+.sheet-head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.sheet-head h2 { font: 400 30px/1 var(--serif); letter-spacing: -.01em; margin: 0; }
+.sheet-head h2:focus { outline: none; }
+.x { margin-left: auto; width: var(--tap); height: var(--tap); display: grid; place-items: center; font-size: 22px; line-height: 1; background: none; border: 0; border-radius: 12px; cursor: pointer; color: var(--mute); transition: color .15s, background-color .15s; }
+@media (hover: hover) { .x:hover { color: var(--ink); background: var(--hair); } }
+.lede-s { color: var(--mute); font-size: 13px; margin: 0 0 14px; }
+.wc-qr { width: min(264px, 100%); margin: 6px auto 18px; padding: 14px; background: #fff; border: 1px solid var(--hair); border-radius: 12px; }
+.wc-qr svg { display: block; width: 100%; height: auto; }
+@media (max-width: 560px) { dialog.sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; max-height: 92vh; border-width: 1px 0 0; border-radius: 18px 18px 0 0; } .sheet-in { padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); } }
+.toasts { position: fixed; inset: auto 16px max(16px, env(safe-area-inset-bottom)) 16px; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; overflow: visible; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
+.toasts:not(:popover-open) { display: none; }
+.toast { max-width: 520px; padding: 10px 16px; border-radius: 12px; font-size: 12.5px; color: var(--card); background: var(--ink); pointer-events: auto; box-shadow: var(--lift); animation: rise .2s ease-out; }
+.toast.bad { background: var(--err); color: var(--card); }
+
+/* activity */
+/* the newest proofs as marks along a line of time, the latest at the right (this address's own in the orange); its place is kept while it is read */
+.tape { margin: 0 0 10px; }
+.tape-l { position: relative; height: 22px; border-bottom: 1px solid var(--hair-2); }
+.tape-l i { position: absolute; bottom: 0; width: 2px; height: 13px; margin-left: -1px; border-radius: 1px 1px 0 0; background: var(--ink); opacity: .55; transform-origin: 50% 100%; }
+.tape-l i.gpu { height: 9px; }
+.tape-l i.me { height: 20px; background: var(--orange); opacity: 1; }
+.tape-l i.new { animation: grow .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes grow { from { transform: scaleY(0); } }
+.tape-x { display: flex; justify-content: space-between; gap: 10px; margin: 5px 0 0; min-height: 17px; font-size: 11px; color: var(--mute); }
+.feed > .eyebrow { justify-content: flex-start; }
+.feed > .eyebrow:first-child::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: pulse 2.4s ease-in-out infinite; }
+.feed ol { list-style: none; margin: 0; padding: 0; }
+.feed #feed { min-height: 152px; }
+.feed li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--hair); font-size: 12.5px; }
+#feed, #board { display: grid; column-gap: 14px; }
+#feed { grid-template-columns: minmax(0, 1fr) auto auto; }
+#board { grid-template-columns: auto minmax(0, 1fr) auto; }
+#board .who { white-space: nowrap; }
+#board .work { grid-column: 2; grid-row: 2; font-size: 11px; line-height: 1.3; }
+#board > li > .rk { grid-row: 1; } #board > li > .who { grid-row: 1; } #board > li > b { grid-column: 3; grid-row: 1; }
+#board .spd { grid-column: 3; grid-row: 2; font-size: 11px; white-space: nowrap; }
+#feed > li, #board > li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+#feed > li { align-items: start; line-height: 20px; }
+#feed .by .who { min-height: 20px; }
+#feed > li.empty, #board > li.empty { display: block; }
+#feed > li > :nth-child(n+2), #board > li > :nth-child(n+3) { text-align: right; }
+#board > li > .work { text-align: left; }
+#board .rk { color: var(--mute); }
+#board .gap { grid-column: 1 / -1; display: block; height: 0; padding: 0; border-bottom: 1px dashed var(--hair-2); }
+/* the board follows the card's own width, which is not the screen's: the work line under the name, then beside it, then the speed too */
+.feed { container: feedc / inline-size; }
+@container feedc (min-width: 440px) {
+  #board { grid-template-columns: auto max-content minmax(0, 1fr) auto; }
+  #board .work { grid-column: 3; grid-row: 1; text-align: right; font-size: inherit; }
+  #board .spd { grid-column: 4; grid-row: 2; }
+  #board > li > .rk { grid-column: 1; } #board > li > .who { grid-column: 2; } #board > li > b { grid-column: 4; grid-row: 1; }
+}
+@container feedc (min-width: 560px) { #board { grid-template-columns: auto max-content minmax(0, 1fr) auto auto; } #board .spd { grid-column: 5; grid-row: 1; font-size: inherit; } #board > li > b { grid-column: 4; } }
+.feed li:last-child { border-bottom: 0; }
+.feed li.new { animation: fresh 1.6s ease-out; }
+.feed li.me { box-shadow: inset 2px 0 0 var(--orange); padding-left: 10px; }
+@keyframes fresh { from { background: color-mix(in srgb, var(--orange) 18%, transparent); } }
+.feed li b { font-weight: 500; color: var(--warn); white-space: nowrap; }
+/* what a row earned, as a chip; it reaches a little into the gap beside it, so the row keeps the room it had for its words and stays one line */
+#feed > li > b { justify-self: end; margin: 0 -6px; padding: 1px 7px; border-radius: 999px; }
+#feed > li > b:not(:empty) { background: color-mix(in srgb, var(--orange) 13%, transparent); }
+#board li b { font-weight: 400; color: var(--ink); }
+/* each prover's proofs as a bar behind its row, as long as they are to the leader's (--w, set by app.js) */
+#board > li { position: relative; padding-left: 8px; padding-right: 8px; }
+#board > li::before { content: ''; position: absolute; z-index: 0; left: 0; top: 4px; bottom: 4px; width: var(--w, 0%); border-radius: 7px; background: color-mix(in srgb, var(--orange) 11%, transparent); pointer-events: none; }
+#board > li > * { position: relative; z-index: 1; }
+#board > li:first-child .rk { color: var(--warn); }
+#board > li.me { box-shadow: none; padding-left: 8px; }
+#board > li.me .rk::after { content: ''; display: inline-block; width: 5px; height: 5px; margin-left: 4px; border-radius: 50%; background: var(--orange); vertical-align: 2px; }
+.feed li small { color: var(--mute); white-space: nowrap; }
+.feed li { align-items: center; }
+.feed li .by { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.feed .eyebrow + ol, .feed .tape + ol { margin-bottom: 18px; }
+@media (max-width: 640px) {
+  .net { padding: 22px 16px 8px; border-radius: 20px; }
+  .net-head { align-items: stretch; }
+  .net-join { width: 100%; justify-content: center; flex-wrap: wrap; gap: 2px 10px; padding: 10px 16px; }
+  .net-join span { white-space: nowrap; }
+  /* the sentence may take two lines: its place is kept for both, so the figures under it stay put */
+  .net-say { align-items: flex-start; min-height: 2.5em; margin-top: 20px; }
+  .net-beat { margin-top: .5em; }
+  .net-top { margin-top: 14px; }
+}
+/* A text field under 16px makes iOS zoom the page in when it is focused, and leave it zoomed: on a touch screen they are 16px. */
+@media (pointer: coarse) { .fld input { font-size: 16px; } }
+</style>
+<!-- chrome:head:begin inline -->
+<style>
+/* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
+   into the pages (`npm run build`); a page keeps only its own tokens (--ink --mute --card --hair --hair-2 --orange --mono --spring)
+   and its brand, chips and spacing. Nothing here is a size the page has to agree with: the header's width is read from the header. */
+
+header.top { position: relative; z-index: 30; container: top / inline-size; }
+/* one header on every page, so moving between a section's views (some are the front page, some pages of their own) moves nothing: the same height,
+   and, where the sections are named, the same place for them whatever the page's label beside the mark */
+header.top { padding-top: 22px; padding-bottom: 8px; }
+@container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
+header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+   the sections are the bar at the foot of the window */
+header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
+.sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
+header.top .sn > .sm { margin-left: auto; }
+.sn > a, .sn summary {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; flex: none;
+  height: 40px; min-width: 40px; padding: 0 9px; border-radius: 12px; color: var(--mute);
+  font: 500 12.5px/1 var(--mono); text-decoration: none; list-style: none; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: color .15s, background-color .15s, transform .25s var(--spring, ease);
+}
+/* the look's own rules each sit under the rule they restyle, at the same weight */
+.sn > a, .sn summary { font: 400 14px/1 var(--sans, var(--mono)); }
+.sn summary::-webkit-details-marker { display: none; }
+/* the menu is a <details>: a page's own rules for details and summary (a border, a "+", a margin) are not for it */
+header.top .sm { margin: 0; padding: 0; border: 0; font: inherit; }
+header.top .sm > summary { display: flex; min-height: 0; }
+header.top .sm > summary::before, header.top .sm > summary::after { content: none; }
+.sn svg, .sf svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sn svg.fill, .sf svg.fill { fill: currentColor; stroke: none; }
+.sn > a { display: none; }
+.sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
+@media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
+.sn > a:active, .sn summary:active { transform: scale(.93); }
+.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+@container top (min-width: 540px) { .sn > a { display: inline-flex; } }
+.sn > a[href="/rewards/"], .sn .sm > summary { position: relative; }
+.sn[data-owed] > a[href="/rewards/"]::after, .sn[data-owed] .sm > summary::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
+@container top (min-width: 540px) { .sn[data-owed] .sm > summary::after { display: none; } }
+@container top (max-width: 539px) { .sn[data-owed] > a[href="/rewards/"]::after { display: none; } }
+/* a bridge under way: a dot on the header's Bridge link, or on the menu button where the links are in the menu (chrome.js adds both) */
+.sn .bd { position: absolute; top: 5px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }
+.sn > a > .bd { top: 8px; right: auto; left: 26px; width: 7px; height: 7px; }
+@container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
+/* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
+.sn > a.sa:not([hidden]) { display: inline-flex; }
+.sn > a.sa[hidden] { display: none; }
+.sn > a.sa .n { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--orange); color: #fff; font: 600 10px/16px var(--mono); text-align: center; }
+@container top (min-width: 900px) {
+  .sn > a { padding: 0 13px; }
+  .sn > a span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .sn > a:not(.sa) > svg { display: none; }      /* named, the sections need no glyph (Activity is a glyph alone) */
+  .sn[data-owed] > a[href="/rewards/"]::after, .sn > a > .bd { left: auto; right: 4px; top: 9px; }      /* a dot at the name's corner: the glyph's corner is where the name now is */
+}
+
+/* a very narrow header keeps the mark and the name; the page's label, and the Activity and total chips' room, go first */
+@container top (max-width: 340px) { header.top .brand i { display: none; } }
+@container top (max-width: 539px) { header.top .sn { flex-shrink: 0; } }      /* a phone: the chip shortens before the menu button beside it would run under it */
+
+/* the account chip (and, on the front page, Activity and the total): a quiet outline on the page's own ground, not a block; the dot says whether a wallet is open */
+header.top .chip {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; flex: 0 1 auto; min-width: 0; height: 40px; margin: 0; padding: 0 16px 0 13px;
+  color: var(--ink); background: transparent; border: 1px solid var(--hair-2, var(--hair-strong, var(--hair))); border-radius: 999px;
+  font: 500 12.5px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: border-color .15s, background-color .15s, transform .25s var(--spring, ease);
+}
+header.top .chip { background: var(--card, transparent); border-radius: 10px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top .chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+header.top .chip .dot { width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--hair-2, var(--hair-strong, var(--hair))); flex: none; vertical-align: 0; }
+header.top .chip .dot.on { background: var(--ok); }
+header.top .chip .dot.warn, header.top .chip .dot.live { background: var(--orange); }
+header.top .chip.act { position: relative; width: 40px; padding: 0; color: var(--mute); border-color: transparent; }
+header.top .chip.act { background: transparent; }
+header.top .chip.act[aria-expanded="true"], header.top .chip.act:hover { color: var(--ink); }
+@media (hover: hover) { header.top .chip:hover { border-color: var(--mute); background: var(--hair); } header.top .chip.act:hover { border-color: transparent; } }
+header.top .chip:active { transform: scale(.97); }
+header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+@container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
+@media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
+/* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
+   change: the target reaches past it). */
+@media (pointer: coarse) {
+  a, button, summary, input, select, textarea, label, [role="button"], [role="tab"] { touch-action: manipulation; }
+  button.link, .linkbtn { position: relative; }
+  button.link::after, .linkbtn::after { content: ''; position: absolute; inset: -8px -6px; }
+  /* the mark and name at the header's left are 26-30px tall: the target reaches to the chips' 44 */
+  header.top a.brand { position: relative; }
+  header.top a.brand::after { content: ''; position: absolute; inset: -8px -6px; }
+}
+
+/* the phone's bar: the first four sections and More, fixed to the foot of the window; the footer keeps clear of it */
+.bn { display: none; }
+@media (max-width: 539px) {
+  .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
+  .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+  footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
+  /* what a page pins to the foot of the window stands on the bar (57 px: its padding and a 44 px row), not under it: the buy bar of cBTC, tETH and
+     TAC's market (.stick), and the card's button row, sticky at the foot of a long card */
+  .stick:not([hidden]) { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  body:has(.stick) footer.sf { margin-bottom: calc(137px + env(safe-area-inset-bottom)); }
+  .swc .act { bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
+
+/* a section's head (chrome.js): its name and line, centred, and its views as a row of tabs with the one shown raised */
+.sh { margin: 28px auto 18px; text-align: center; }
+.sh h1 { margin: 0; font: 400 clamp(40px, 6vw, 56px)/1 var(--serif, Georgia, serif); letter-spacing: -.02em; color: var(--ink); }
+.sh h1:focus { outline: none; }
+.sh p { margin: 8px auto 0; max-width: 46em; color: var(--mute); font: 400 13.5px/1.5 var(--mono); }
+.sh-t { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(96px, 1fr); gap: 2px; margin: 18px auto 0; padding: 3px; max-width: 100%; border-radius: 15px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
+.sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+/* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
+.sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
+.sh-t a { position: relative; }
+.sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
+.sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
+.sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+.sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
+@media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
+@media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
+.sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
+.sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
+.sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
+/* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
+.sh p, .sh-t a, .sh-more a, .bn a { font-family: var(--sans, var(--mono)); }
+.sh-t { border-radius: 10px; background: var(--field, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.sh-t a { border-radius: 8px; }
+.sh-t a[aria-current="page"] { background: var(--raise, var(--card)); }
+.sh-t .sh-i { border-radius: 8px; background: var(--raise, var(--card)); }
+/* each page of its own, as the view of its section: its own heading (and the switch the section's tabs now are) gives way to the section's head; everything
+   else the page has stays, its notes, explainers and status lines included, and what belongs to the other view is out of the way */
+/* (the vault is stamped with its section alone, data-sec="borrow", until chrome.js names the side from the address; the page's own rules already keep
+   each side's blocks to that side from the first paint) */
+html[data-sec^="borrow"] .hero :is(h1, nav.via, .sub) { display: none !important; }
+html[data-sec^="borrow"] .hero { padding-top: 0; text-align: center; }      /* what the hero still holds (the explainer, a promo line) sits under the head */
+html[data-sec^="borrow"] .hero .how { margin-inline: auto; text-align: left; } html[data-sec^="borrow"] .hero .how summary { margin-inline: auto; }      /* (opened, it reads left to right) */
+html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-side { display: none !important; }
+:root:has(#pools:target) #sec-head { display: none; }
+/* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
+html[data-sec="rewards/"] #find-h { display: none !important; }
+
+/* the menu: under the header's right edge, whatever the width */
+.sm-p {
+  position: absolute; z-index: 5; top: calc(100% + 8px); right: 0; display: grid; gap: 1px; box-sizing: border-box;
+  width: max-content; min-width: 220px; max-width: calc(100vw - 32px); padding: 6px;
+  background: var(--card); border: 1px solid var(--hair-2, var(--hair)); border-radius: 16px;
+  box-shadow: 0 24px 48px -26px rgba(0,0,0,.5), 0 2px 8px rgba(0,0,0,.06);
+  transform-origin: 100% 0; animation: sm-in .16s ease-out;
+}
+@keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
+.sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
+.sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
+.sm-p a[aria-current="page"] { background: var(--hair); }
+.sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+.sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
+.sm-p .pr { display: flex; }
+@container top (min-width: 540px) { .sm-p .pr { display: none; } }
+@media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
+/* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
+   page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
+   across its foot. Neither is there on a page the script leaves alone, or when the script does not load. */
+canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%; pointer-events: none; }
+:root:has(> body > canvas.gx-field) { background-color: var(--paper, var(--bg)); }
+:root:has(> body > canvas.gx-field) > body { background-color: transparent; }
+.sm-p canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .24; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .sm-p { animation: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
+
+/* a page with little on it still reaches the bottom of the window, so its footer is not left floating under a few lines (a page that sets a height for its own <main> keeps it) */
+:where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
+
+/* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
+   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
+   phone before they would run off the page) */
+footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
+footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
+footer.sf nav a:active { transform: scale(.92); }
+footer.sf svg { width: 18px; height: 18px; }
+footer.sf svg.fill { width: 16px; height: 16px; }
+footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container foot (min-width: 840px) {
+  footer.sf nav a.fw { flex: none; padding: 0 10px; }
+  footer.sf nav a.fw svg { display: none; }
+  footer.sf nav a.fw span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
+}
+@media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
+@media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
+
+/* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
+.sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }
+.sf-x { font: 400 13px/1.4 var(--sans, var(--mono)); }
+.sf-x + footer.sf { margin-top: 12px; }
+.sf-x span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.sf-x a { display: inline-flex; align-items: center; min-height: 32px; color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
+@media (hover: hover) { .sf-x a:hover { color: var(--ink); text-decoration-color: currentColor; } }
+
+/* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
+   its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
+   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
+  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+    --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
+    --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
+  }
+}
+
+/* Graphite's grotesk, for the header, the menu and the footer of every page that wears them (the front page names it in its own head as well, for its first paint), and a
+   local face scaled to its width and line metrics that shows until it arrives; the same for Newsreader, the front page's serif. Measured against each font's own
+   advances. */
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 400 600; font-display: swap; src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2'); }
+:root { --sans: 'Schibsted Grotesk', 'Schibsted Grotesk Fallback', system-ui, sans-serif; }
+@font-face { font-family: 'Schibsted Grotesk Fallback'; src: local('Arial'), local('Helvetica'), local('Liberation Sans'), local('Arimo'); size-adjust: 103.5%; ascent-override: 94.7%; descent-override: 25.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; src: local('Georgia'); size-adjust: 96.1%; ascent-override: 77%; descent-override: 27.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; font-style: italic; src: local('Georgia Italic'), local('Georgia-Italic'); size-adjust: 89.1%; ascent-override: 83.1%; descent-override: 29.2%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('Tinos'); size-adjust: 105%; ascent-override: 70.5%; descent-override: 24.8%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 98.9%; ascent-override: 74.8%; descent-override: 26.3%; line-gap-override: 0%; }
+
+/* A serif scaled to Instrument Serif's width and line metrics (Georgia, Times or Noto Serif, whichever the device has) shows until the font arrives, so the swap moves nothing */
+@font-face { font-family: 'Instrument Serif Fallback'; src: local('Georgia'); size-adjust: 75.8%; ascent-override: 130.6%; descent-override: 40.9%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback'; font-style: italic; src: local('Georgia Italic'), local('Georgia-Italic'); size-adjust: 78.8%; ascent-override: 125.6%; descent-override: 39.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback T'; src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('Tinos'); size-adjust: 83.1%; ascent-override: 119.1%; descent-override: 37.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 87.8%; ascent-override: 112.8%; descent-override: 35.3%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
+@font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
+</style>
+<script src="/chrome.js?cb=1894f0cf" defer></script>
+<!-- chrome:head:end -->
+</head>
+<body>
+<div class="sr" id="live" role="status" aria-live="polite"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <symbol id="tk-tac" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path d="M17.5 7L13 22.5Q13 25 18 24" fill="none" stroke="#f7931a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 11L21 11" stroke="#f7931a" stroke-width="2.4" stroke-linecap="round"/></symbol>
+    <symbol id="tk-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#F7931A"/><path fill="#FFF" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
+    <symbol id="tk-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4L9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="M16.498 20.573l7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="M9 16.22l7.498 4.353v-7.701z"/></g></symbol>
+    <symbol id="c-btc" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><path transform="translate(16 16) scale(.74) translate(-16.3 -16.6)" fill="#f7931a" d="M23.189 14.02c.314-2.096-1.283-3.223-3.465-3.975l.708-2.84-1.728-.43-.69 2.765c-.454-.114-.92-.22-1.385-.326l.695-2.783L15.596 6l-.708 2.839c-.376-.086-.746-.17-1.104-.26l.002-.009-2.384-.595-.46 1.846s1.283.294 1.256.312c.7.175.826.638.805 1.006l-.806 3.235c.048.012.11.03.18.057l-.183-.045-1.13 4.532c-.086.212-.303.531-.793.41.018.025-1.256-.313-1.256-.313l-.858 1.978 2.25.561c.418.105.828.215 1.231.318l-.715 2.872 1.727.43.708-2.84c.472.127.93.245 1.378.357l-.706 2.828 1.728.43.715-2.866c2.948.558 5.164.333 6.097-2.333.752-2.146-.037-3.385-1.588-4.192 1.13-.26 1.98-1.003 2.207-2.538zm-3.95 5.538c-.533 2.147-4.148.986-5.32.695l.95-3.805c1.172.293 4.929.872 4.37 3.11zm.535-5.569c-.487 1.953-3.495.96-4.47.717l.86-3.45c.975.243 4.118.696 3.61 2.733z"/></symbol>
+    <symbol id="c-eth" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#0a0a0a"/><circle cx="16" cy="16" r="13" fill="none" stroke="#f4efe6" stroke-width="2.5"/><g fill="#8ea2f0" transform="translate(16 16) scale(1.05) translate(-16.3 -16)"><path fill-opacity=".7" d="M16.3 7v6.6l5.6 2.5z"/><path d="M16.3 7L10.7 16.1l5.6-2.5z"/><path fill-opacity=".7" d="M16.3 20.4v4.5l5.6-7.8z"/><path d="M16.3 24.9v-4.5l-5.6-3.3z"/><path fill-opacity=".35" d="M16.3 19.4l5.6-3.3-5.6-2.5z"/><path fill-opacity=".7" d="M10.7 16.1l5.6 3.3v-5.8z"/></g></symbol>
+  </defs>
+</svg>
+<div class="shell">
+
+  <header class="top">
+    <a class="brand" href="/" aria-label="tacit prove"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>prove</i></a>
+    <div class="top-r">
+      <!-- chrome:nav:begin -->
+      <nav class="sn" aria-label="Sections">
+          <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+          <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
+          <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
+          <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
+          <details class="sm">
+            <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
+            <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
+            <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
+            <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
+            <hr class="pr">
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
+            <p class="smg">Make</p>
+            <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
+            <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
+            <a href="/prove/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
+            <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            </div>
+          </details>
+        </nav>
+      <!-- chrome:nav:end -->
+      <button class="chip" id="wallet" type="button"><span class="dot" id="wallet-dot"></span><span id="wallet-label"><span class="wide">Connect wallet</span><span class="narrow">Connect</span></span></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- The stage: the network as it is now. A dark screen in the page: the tip, what is happening this minute, the newest blocks and every node at work. -->
+    <section class="net" id="net" aria-labelledby="h">
+      <div class="net-head">
+        <div class="net-h">
+          <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>prove</em></span></h1>
+          <p class="sub">Every block is private transactions, proved on someone's computer. Prove one and earn TAC.</p>
+          <noscript><p class="note">This page needs JavaScript.</p></noscript>
+        </div>
+        <button class="net-join" id="net-join" type="button"><span>Start proving</span><small id="net-join-pay"></small><i aria-hidden="true">↓</i></button>
+      </div>
+      <p class="net-say" id="net-say" data-s=""><span class="net-beat" id="net-beat" aria-hidden="true"></span><span id="net-say-t">Reading the network…</span></p>
+      <div class="net-top num">
+        <div class="tip"><span class="lbl">Block</span><b id="height">—</b></div>
+        <div class="stat"><span class="lbl">Last block</span><b id="last">—</b></div>
+        <div class="stat"><span class="lbl" id="l-wait">Waiting</span><b id="n-wait">—</b></div>
+        <div class="stat" id="s-lease"><span class="lbl" id="l-lease">Proving now</span><b id="n-lease">—</b></div>
+        <div class="stat"><span class="lbl">Provers, 24 h</span><b id="n-provers">—</b></div>
+        <div class="stat"><span class="lbl">Proofs, 24 h</span><b id="n-done">—</b></div>
+      </div>
+      <ol class="chain" id="chain" aria-label="Newest blocks"><li class="sk-blk" style="--i:0" aria-hidden="true"></li><li class="sk-blk" style="--i:1" aria-hidden="true"></li><li class="sk-blk" style="--i:2" aria-hidden="true"></li><li class="sk-blk" style="--i:3" aria-hidden="true"></li><li class="sk-blk" style="--i:4" aria-hidden="true"></li><li class="sk-blk" style="--i:5" aria-hidden="true"></li><li class="sk-blk" style="--i:6" aria-hidden="true"></li><li class="sk-blk" style="--i:7" aria-hidden="true"></li></ol>
+      <div class="detail" id="detail" hidden></div>
+      <div class="crowd" id="crowd"><p class="crowd-h"><span class="lbl" id="crowd-n">Nodes online</span><span class="lbl" id="crowd-r"></span></p><div class="crowd-row" id="crowd-row" data-sk><i class="sk-pod" style="--i:0"></i><i class="sk-pod" style="--i:1"></i><i class="sk-pod" style="--i:2"></i><i class="sk-pod" style="--i:3"></i><i class="sk-pod" style="--i:4"></i><i class="sk-pod" style="--i:5"></i><i class="sk-pod" style="--i:6"></i><i class="sk-pod" style="--i:7"></i><i class="sk-pod" style="--i:8"></i><i class="sk-pod" style="--i:9"></i><i class="sk-pod" style="--i:10"></i><i class="sk-pod" style="--i:11"></i><i class="sk-pod" style="--i:12"></i><i class="sk-pod" style="--i:13"></i><i class="sk-pod" style="--i:14"></i><i class="sk-pod" style="--i:15"></i><i class="sk-pod" style="--i:16"></i><i class="sk-pod" style="--i:17"></i></div></div>
+      <details class="more cp">
+        <summary>Checkpoint</summary>
+        <p class="hint checkpoint" id="checkpoint" hidden></p>
+      </details>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="What a node does">
+      <button type="button" role="tab" id="tb-prove" aria-controls="t-prove" aria-selected="true">Prove</button>
+      <button type="button" role="tab" id="tb-relay" aria-controls="t-relay" aria-selected="false">Relay</button>
+      <button type="button" role="tab" id="tb-bitcoin" aria-controls="t-bitcoin" aria-selected="false"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin</button>
+    </nav>
+
+    <div class="tab" id="t-prove" role="tabpanel" aria-labelledby="tb-prove">
+    <div class="cols board">
+      <div class="col">
+      <section class="panel" id="phone" hidden>
+        <p class="empty">Proving needs a computer: a Mac with Apple silicon, Linux, or Windows. Open this page there.</p>
+        <button class="btn ghost" id="send-page" type="button">Send this page to my computer</button>
+      </section>
+
+      <section class="panel" id="desk" aria-live="polite" data-card="node">
+        <p class="eyebrow"><span>Your node</span><span class="me" id="me"></span></p>
+        <label class="fld" for="addr"><span>Pays to</span><input id="addr" type="text" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" placeholder="0x… the address TAC is paid to" maxlength="64" aria-describedby="addr-bad"><p class="bad" id="addr-bad" role="alert"></p></label>
+        <div class="state" id="state" data-s="none"><span class="dot" aria-hidden="true"></span><h2 id="title">Looking for tacit-prover…</h2><span class="win num" id="win" aria-live="polite"></span></div>
+        <p class="status err" id="blocked" hidden>This browser is stopping the page from reaching tacit-prover on this computer. Allow local network access for tacit.finance in the site settings (the icon left of the address), then reload.</p>
+        <div class="forge" id="forge" hidden><ol><li></li><li></li><li></li><li></li></ol><p class="num" id="stage"></p></div>
+        <button class="btn" id="go" type="button" hidden></button>
+        <button class="btn" id="tab-main" type="button" hidden></button>
+        <p class="hint" id="tab-main-say" hidden></p>
+        <div id="setup" hidden>
+          <p class="eyebrow" id="setup-more" hidden><span>Earn more: prove deposits</span></p>
+          <div class="os" role="group" aria-label="This computer">
+            <button type="button" data-os="unix" aria-pressed="true">Mac or Linux</button>
+            <button type="button" data-os="win" aria-pressed="false">Windows <span class="beta">beta</span></button>
+          </div>
+          <div class="wsl">
+            <p class="step"><b>1</b>Install Ubuntu: in PowerShell as administrator, then restart.</p>
+            <div class="pair"><pre class="cmd"><code>wsl --install</code></pre><button class="btn ghost" id="wsl-copy" type="button">Copy</button></div>
+            <p class="step"><b>2</b>Open Ubuntu from the Start menu and paste this.</p>
+          </div>
+          <pre class="cmd"><code id="cmd"></code></pre>
+          <button class="btn" id="copy" type="button">Copy, then paste in Terminal</button>
+          <p class="hint" id="setup-hint">Once per computer. A Mac with Apple silicon, or Linux.</p>
+        </div>
+        <p class="status" id="say"></p>
+        <div class="rows num">
+          <div class="kv"><span>Pays</span><b id="pays">—</b></div>
+          <div class="kv" id="today-row" hidden><span>Today</span><b id="today">—</b></div>
+          <div class="kv" id="paid-row" hidden><span>Paid so far</span><b id="paid">—</b></div>
+          <details class="more">
+            <summary>More numbers</summary>
+            <div class="kv" id="typ-row" hidden><span>Typical proof</span><b id="typ">—</b></div>
+            <div class="kv" id="pace-row" hidden><span>At this pace</span><b id="pace">—</b></div>
+            <div class="kv" id="saltpot-row" hidden><span>Salts, a day</span><b id="saltpot">—</b></div>
+            <div class="kv" id="pot-row" hidden><span>Prover pot</span><b id="pot">—</b></div>
+            <div class="kv" id="salt-row" hidden><span>Salts today</span><b id="salt">—</b></div>
+            <div class="kv" id="payout-row" hidden><span>Payout</span><b id="payout">—</b></div>
+            <div class="kv" id="run-row" hidden><span>Since the node started</span><b id="run">0</b></div>
+          </details>
+        </div>
+        <p class="hint">When the app's relay is busy, it can prove your own deposits on this node, free, and nothing about them leaves this computer. <a href="/">Make a private deposit</a></p>
+      </section>
+
+      <section class="panel side salts" aria-labelledby="h-salt" data-card="salts">
+        <p class="eyebrow"><span>Between proofs</span></p>
+        <h3 id="h-salt">Mine contract addresses<span id="salt-pay"></span></h3>
+        <p class="hint" id="salt-day">While it waits, your node searches for the addresses Tacit's next contracts deploy to, the ones starting with the most zeros. A proof always comes first.</p>
+        <p class="hint" id="salt-sell">The latest version also finds addresses for <a href="/shop/">the shop</a>, where anyone can buy one with TAC.</p>
+        <button class="btn" id="tab-go" type="button" hidden></button>
+        <p class="hint" id="tab-say" aria-live="polite" hidden></p>
+        <div class="rows num" id="tab-rows" hidden>
+          <div class="kv"><span>This tab</span><b id="tab-rate">—</b></div>
+          <div class="kv" id="tab-cores-row"><span>Cores</span><b class="steps"><button id="tab-less" type="button" aria-label="Use one core fewer">−</button><span id="tab-n"></span><button id="tab-more" type="button" aria-label="Use one core more">+</button></b></div>
+          <div class="kv" id="tab-gpu-row" hidden><span>GPU</span><b class="seg" role="group" aria-label="How hard the GPU works"><button type="button" data-gpu="off" aria-pressed="false">Off</button><button type="button" data-gpu="half" aria-pressed="false">Half</button><button type="button" data-gpu="full" aria-pressed="false">Full</button></b></div>
+          <div class="kv"><span>Counted today</span><b id="tab-today">—</b></div>
+          <div class="kv" id="tab-pace-row" hidden><span>At this pace</span><b id="tab-pace">—</b></div>
+        </div>
+        <button class="btn ghost" id="tab-battery" type="button" hidden>Mine on battery too</button>
+        <p class="eyebrow" id="salt-best-h" hidden></p>
+        <ol id="salt-best" class="bank"></ol>
+        <p class="eyebrow" id="salt-bank-h" hidden></p>
+        <ol id="salt-bank" class="bank scroll" tabindex="0" aria-label="Addresses banked for deploys"></ol>
+        <p class="hint" id="salt-shop">Deployed to one of these addresses: <a href="/shop/">the shop</a>, at <a href="https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code" target="_blank" rel="noopener noreferrer">0x00000000000785882df83d4C…176C</a>. Source verified.</p>
+      </section>
+      </div>
+      <div class="col">
+      <section class="panel feed" aria-label="Activity" data-card="activity">
+        <p class="eyebrow">Just now</p>
+        <div class="tape" id="tape" role="img" aria-label="The newest proofs along a line of time"><div class="tape-l" id="tape-l"></div><p class="tape-x"><span id="tape-a"></span><span id="tape-n"></span><span>now</span></p></div>
+        <ol id="feed"><li class="empty">Nothing yet today.</li></ol>
+        <p class="hint" id="feed-idle" hidden>Quiet right now. <a href="/">A private deposit</a> starts the next proof.</p>
+        <p class="eyebrow">Today's contributors</p>
+        <ol id="board"><li class="empty">Nobody yet. Be first.</li></ol>
+        <p class="hint" id="board-rate" hidden></p>
+        <p class="hint">Pool proofs and GPU jobs are different work. Points, not the number of jobs, determine TAC.</p>
+        <p class="hint" id="board-rule" hidden></p>
+      </section>
+      <section class="panel side" aria-labelledby="h-gpu" data-card="gpu">
+        <p class="eyebrow"><span>NVIDIA GPU</span></p>
+        <h3 id="h-gpu" class="ic"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Prove Bitcoin</h3>
+        <p class="pay" id="btc-pay"></p>
+        <div class="pair"><pre class="cmd"><code id="gpu-cmd">curl -fsSL https://tacit.finance/prove-gpu.sh | sh -s -- 0xYourAddress</code></pre><button class="btn ghost" id="gpu-copy" type="button">Copy</button></div>
+        <p class="hint">Linux, CUDA 12, 24 GB or more. No key, no ETH.</p>
+        <div class="rows num">
+          <div class="kv"><span>GPUs online</span><b id="gpu-n">—</b></div>
+          <div class="kv" id="gpu-me-row" hidden><span>Your GPU</span><b id="gpu-me">—</b></div>
+          <div class="kv"><span>Paid</span><b>each UTC day · <a href="/rewards/">Rewards</a></b></div>
+        </div>
+        <details class="more">
+          <summary>Other cards, and Windows</summary>
+          <p class="hint">Every card races people's presses as they happen, with first pick before Tacit's own GPU. 24 GB or more is an RTX 3090, 4090, 5090, A5000 or bigger, and also takes turns at Bitcoin batches. A 16 to 23 GB card, such as an RTX A4000, 4060 Ti 16 GB, 4080 or 5080, proves deposits. A smaller card gets the regular node, proving on the CPU. Windows (WSL 2) is untested. <code>--status</code> in place of the address checks on it.</p>
+        </details>
+      </section>
+      <section class="panel side" id="review" aria-labelledby="h-review" data-card="review">
+        <p class="eyebrow"><span>While you're away</span></p>
+        <h3 id="h-review">Review Tacit's code</h3>
+        <p class="hint">While this computer is idle and plugged in, a small model on it reviews Tacit's code and checks other nodes' findings. A proof always comes first.</p>
+        <div class="pair" id="review-get" hidden><pre class="cmd"><code id="review-cmd"></code></pre><button class="btn ghost" id="review-copy" type="button">Copy</button></div>
+        <button class="btn" id="review-go" type="button" hidden></button>
+        <p class="hint" id="review-say" aria-live="polite" hidden></p>
+        <div class="rows num">
+          <div class="kv"><span>This computer</span><b id="review-state">—</b></div>
+          <div class="kv" id="review-me-row" hidden><span>Your record</span><b id="review-me">—</b></div>
+          <div class="kv" id="review-pay-row" hidden><span>Pays</span><b id="review-pay">—</b></div>
+          <div class="kv" id="review-day-row" hidden><span>Today</span><b id="review-day">—</b></div>
+          <div class="kv"><span>Reviewers online</span><b id="review-n">—</b></div>
+        </div>
+      </section>
+      </div>
+    </div>
+    </div>
+
+    <div class="tab ops" id="t-relay" role="tabpanel" aria-labelledby="tb-relay" hidden>
+      <p class="lede">Send proved settles to Ethereum from your own wallet. Each one pays its fee to the wallet that sends it.</p>
+  <section class="grp" id="g-board" aria-labelledby="h-board" data-card="send">
+    <h2 id="h-board"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Send a waiting settle</h2>
+    <div class="panel">
+      <div class="plan num" id="board-box"><p><span class="sk" style="--w:22ch"></span></p></div>
+      <button class="btn" id="btn-board" type="button" disabled>Send one</button>
+      <p class="status" id="board-status" role="status"></p>
+    </div>
+  </section>
+  <section class="grp" id="g-auto" aria-labelledby="h-auto" data-card="auto">
+    <h2 id="h-auto"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Send them while this tab is open</h2>
+    <div class="panel">
+      <p class="lede">A relay account kept in this browser sends each settle whose fee covers its gas with 20% to spare. It sends through Flashbots Protect, so a settle another wallet sends first costs nothing.</p>
+      <div class="plan num" id="auto-box"><p><span class="sk" style="--w:22ch"></span></p></div>
+      <button class="btn" id="btn-auto" type="button">Start</button>
+      <p class="status" id="auto-status" role="status"></p>
+    </div>
+  </section>
+  <section class="grp" id="g-run" aria-labelledby="h-run" data-card="runner">
+    <h2 id="h-run"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>Run it on your machine</h2>
+    <div class="panel">
+      <p class="lede">One key advances the relay, lands published proofs and sends the board’s settles for their fees.</p>
+      <pre class="cmd"><code>git clone https://github.com/src-company/tacit
+cd tacit &amp;&amp; npm ci --omit=dev
+RUNNER_KEY=0x… node tools/community-runner.mjs
+node tools/community-runner.mjs mirror   # no key: keeps the board public on Nostr</code></pre>
+      <p class="plan"><a href="https://github.com/src-company/tacit/blob/main/docs/COMMUNITY-OPS.md" target="_blank" rel="noopener noreferrer">Modes and costs</a></p>
+    </div>
+  </section>
+  <section class="grp" id="g-fwd" aria-labelledby="h-fwd" data-card="forward">
+    <h2 id="h-fwd">Carry private requests</h2>
+    <div class="panel">
+      <p class="lede">The pay page seals each request to the EVM pool relay and sends it through a forwarder. A forwarder sees the sender’s address and the size and time of each request, never its content, and keeps nothing. It needs a public https address, no key and no ETH. If every forwarder is down the request goes through Nostr relays; it is never sent directly.</p>
+      <div class="plan num" id="fwd-box"><p><span class="sk" style="--w:22ch"></span></p></div>
+      <pre class="cmd"><code id="fwd-cmd">FORWARD_URL=https://your.host node tools/community-runner.mjs forward
+node tools/private-route-check.mjs --service https://tacit-evm-pool-keepers.onrender.com --gateway … --forwarder https://your.host</code></pre>
+      <p class="plan">Send the address to Tacit to be listed. <a href="https://github.com/src-company/tacit/blob/main/docs/COMMUNITY-OPS.md" target="_blank" rel="noopener noreferrer">How it works</a></p>
+    </div>
+  </section>
+  <section class="grp" id="g-pay" aria-labelledby="h-pay" data-card="pay-relays">
+    <h2 id="h-pay"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Pay relays</h2>
+    <div class="panel">
+      <p class="lede">Relays that send private ETH spends from the pay page, for a fee. Anyone can list one by staking TAC; wallets favor the cheapest they can reach, and reach each one through the private route, so a relay never sees who is asking.</p>
+      <div class="plan num" id="pay-box"><p><span class="sk" style="--w:22ch"></span></p></div>
+      <div id="pay-mine" hidden></div>
+      <p class="status" id="pay-status" role="status"></p>
+      <p class="lede">Run one from your laptop. It needs Node 20 or newer, git, and cloudflared for the tunnel (brew install cloudflared). The command makes the relay its own key and a fresh address to hold the stake, says where to send the stake and a little ETH (send them from a private balance and nothing links the relay to you), starts the relay, opens a tunnel so you need no server, and lists it. A relay earns while it is on, and wallets pass over it while it is off. A machine that already runs a prover can run one too.</p>
+      <div class="pair"><pre class="cmd wrap"><code id="pay-cmd">git clone https://github.com/src-company/tacit
+cd tacit/worker-relay &amp;&amp; npm ci
+node scripts/pay-relay.mjs --tunnel</code></pre><button class="btn ghost" id="pay-copy" type="button">Copy</button></div>
+      <p class="plan">Prefer Tor? Put <code>--onion</code> where <code>--tunnel</code> is (needs <code>tor</code>: brew install tor). The relay then has an .onion address: people on Tor Browser reach it without it ever seeing their address, and your machine's address stays hidden too. Add <code>?tor=1</code> to a page's link once to make it list onion relays.</p>
+      <p class="plan"><a href="https://github.com/src-company/tacit/blob/main/docs/RUN-A-PAY-RELAY.md" target="_blank" rel="noopener noreferrer">Run and list a relay</a> · <a href="https://etherscan.io/address/0x00000000000299F48Fb844626ab96c6A20059a01#code" target="_blank" rel="noopener noreferrer">The registry</a></p>
+    </div>
+  </section>
+    </div>
+
+    <div class="tab ops" id="t-bitcoin" role="tabpanel" aria-labelledby="tb-bitcoin" hidden>
+      <p class="lede">Two permissionless calls keep Bitcoin’s state current on Ethereum: the header relay and the proofs. When one is behind, move it from your own wallet and pay only the network fee.</p>
+      <p class="asof num" id="asof">Reading the relay…</p>
+  <section class="grp" id="g-wait" aria-labelledby="h-wait" data-card="bitcoin">
+    <h2 id="h-wait"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Where things stand</h2>
+    <div class="cards" id="cards-wait"></div>
+  </section>
+  <section class="grp" id="g-advance" aria-labelledby="h-advance" data-card="headers">
+    <h2 id="h-advance"><svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>Advance the header relay</h2>
+    <div class="panel">
+      <p class="lede">Sends Bitcoin’s block headers to <code>BitcoinLightRelay.advanceTip</code>, which checks each one’s proof of work. Up to 40 headers a transaction, each confirmed in your wallet.</p>
+      <div class="plan" id="plan-box"><p><span class="sk" style="--w:30ch"></span></p></div>
+      <button class="btn" id="btn-advance" type="button" disabled>Advance the relay</button>
+      <ol class="stp" id="strip" hidden></ol>
+      <div class="tscroll"><table class="batches num" id="batch-table" hidden><thead><tr><th>Batch</th><th>Blocks</th><th>Status</th></tr></thead><tbody id="batch-rows"></tbody></table></div>
+      <p class="status" id="status" role="status"></p>
+      <div class="callout" id="ancestry-callout" hidden>
+        <p><b>The proofs are more than 2,016 blocks behind the relay.</b> One batch can’t span that gap, so the pool needs a checkpoint closer to the proven block first. Anyone can call <code>advanceReflectionAncestry()</code>: it walks the relay’s chain back up to 2,016 blocks a call. <span id="anc-plan"></span></p>
+        <button class="btn ghost" id="btn-ancestry" type="button">Call advanceReflectionAncestry()</button>
+        <p class="status" id="anc-status" role="status"></p>
+      </div>
+    </div>
+  </section>
+  <section class="grp" id="g-attest" aria-labelledby="h-attest" data-card="attest">
+    <h2 id="h-attest"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>Submit a proof</h2>
+    <div class="panel">
+      <p class="lede">Any wallet can submit a proof that is still waiting: <code>attestBitcoinStateProven</code> takes any valid proof over the pool’s current state.</p>
+      <div class="plan" id="proof-box"><p>Reading the latest proof…</p></div>
+      <button class="btn" id="btn-proof" type="button" disabled>Submit the proof</button>
+      <p class="status" id="proof-status" role="status"></p>
+    </div>
+    <div class="callout">
+      <p>Each proof covers one batch of Bitcoin blocks. <a href="/prove/#gpu">GPUs on this page</a> take turns making them for TAC; with none online, or none back within the hour, Tacit’s prover makes it on the Succinct network, paid in <a href="https://etherscan.io/address/0x6BEF15D938d4E72056AC92Ea4bDD0D76B1C4ad29" target="_blank" rel="noopener">PROVE</a>.</p>
+      <p>Tacit’s prover looks for a new batch every 30 seconds. Anyone can run it on the same public inputs with their own Succinct account: <a href="https://github.com/src-company/tacit/blob/main/worker-relay/src/reflection-folder.js" target="_blank" rel="noopener">reflection-folder.js</a>.</p>
+    </div>
+  </section>
+    </div>
+  </main>
+
+  <!-- chrome:foot:begin -->
+  <footer class="sf">
+    <span>tacit.finance · mainnet</span>
+    <nav aria-label="Elsewhere">
+      <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
+      <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
+      <a class="fw" href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Security</span></a>
+      <a class="fw" href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
+      <a class="fw" href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg><span>Contract</span></a>
+      <a class="fw" href="/weld/stats/" title="Stats" aria-label="Stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg><span>Stats</span></a>
+      <a href="/nodes/" title="Nodes" aria-label="Nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/></svg></a>
+      <a href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
+      <a href="https://ethbeat.org/privacy/projects/tacit-pay" title="Listed on ETHBeat" aria-label="Listed on ETHBeat" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="scale(.03785) translate(0 36.5)"><mask id="eb-cut" maskUnits="userSpaceOnUse" x="0" y="-36.5" width="634" height="634"><path fill="#fff" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/><path fill="#000" d="M253.41 202.969C236.176 199.72 199.917 216.189 189.062 196.247C180.109 179.667 210.884 175.522 220.061 172.945C256.208 162.75 310.037 143.929 346.184 141.24C381.436 138.439 369.797 166.559 347.415 176.978C337.343 181.683 325.928 183.14 316.192 188.629C310.149 221.342 318.227 266.099 319.905 299.709C321.472 332.086 321 362.08 322.347 394.992C323.866 432.098 335.231 492.294 293.633 492.294C252.034 492.294 259.851 428.828 257.999 399.361C255.984 367.32 257.887 217.757 253.41 202.969Z M148.071 279.359C158.436 280.844 229.014 270.225 224.199 292.285C220.132 310.727 163.131 310.927 148.792 319.134C147.668 335.55 148.759 392.688 154.905 406.118C173.918 410.952 215.29 395.48 229.142 413.866C238.258 425.941 214.156 436.451 205.726 438.475C181.765 444.158 117.892 457.181 96.8035 445.367C79.8402 435.853 81.4586 390.265 80.3631 371.585C77.4223 324.051 64.1845 199.571 77.436 159.116C80.4219 149.913 88.946 141.942 96.9131 136.797C116.893 124.1 177.327 111.89 200.192 117.801C205.963 119.248 215.006 124.039 212.837 131.303C207.438 150.023 161.915 146.042 148.826 157.449C139.314 165.909 142.997 264.765 148.071 279.359Z M502.421 243.903C484.11 247.936 466.595 246.062 449.151 248.415C447.249 215.453 455.642 151.844 448.927 125.516C445.57 112.52 432.812 100.421 418.711 104.118C390.062 111.4 389.055 143.889 386.481 167.752C383.236 197.44 384.131 227.129 383.124 256.705C381.781 291.995 369.023 364.144 382.676 395.4C399.239 433.379 438.296 411.645 442.213 366.048C444.115 342.409 445.796 317.216 447.249 292.443C461.122 288.634 474.258 288.634 502.421 288.634C504.91 317.216 498.859 342.384 502.421 363.359C508.128 396.969 548.536 397.319 557.455 366.048C562.929 351.138 569.231 164.055 566.322 135.823C563.972 112.744 565.762 77.2305 537.673 69.1642C519.095 63.7867 504.883 78.3508 501.078 95.6037C498.341 135.823 507.099 222.797 502.421 243.903Z"/></mask><path mask="url(#eb-cut)" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/></g></svg></a>
+      <a href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
+      <a href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+    </nav>
+  </footer>
+  <nav class="bn" aria-label="Sections">
+    <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+    <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+    <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
+  </nav>
+  <!-- chrome:foot:end -->
+</div>
+<dialog class="sheet" id="sheet-wc" aria-labelledby="wc-h">
+  <div class="sheet-in">
+    <div class="sheet-head"><h2 id="wc-h" tabindex="-1" autofocus>Connect a wallet app</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+    <div id="wc-body"></div>
+  </div>
+</dialog>
+
+<div id="toast-container" class="toasts" popover="manual"></div>
+
+<script type="module" src="/prove/app.js?cb=72485657"></script>
+</body>
+</html>

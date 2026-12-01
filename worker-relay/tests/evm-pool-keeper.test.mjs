@@ -8,15 +8,19 @@ import http, { createServer } from 'node:http';
 import { gunzipSync } from 'node:zlib';
 import { keccak_256 } from '../../dapp/vendor/tacit-deps.min.js';
 import { poolAsset } from '../../dapp/evm-pool-zk.js';
-import { encodeAbiParameters, keccak256 as viemKeccak, encodeFunctionData, decodeFunctionData, toHex } from 'viem';
+import { encodeAbiParameters, keccak256 as viemKeccak, encodeFunctionData, decodeFunctionData, toHex, createPublicClient, http as viemHttp } from 'viem';
 import { depositIntent, receiveRho, receiveKeys, callIntent, callIntentJson, callEscrowAddress, v1ZapShieldedNoteCall } from '../../dapp/evm-pool-gateway.js';
 import { ROUTER_ABI, frontFees, makeKeeperChain, readerFor } from '../src/lib/evm-pool-keeper-chain.js';
 import { loadKeeperConfig, checkKeeperSigner, parseTokenMap, RELAY_EOA } from '../src/lib/evm-pool-keeper-config.js';
 import { openKeeperStore } from '../src/lib/evm-pool-keeper-store.js';
-import { makeLeafSync, makeFactsSync, LeafSyncError, ChunkNotKept, FACT_KEYS } from '../src/lib/evm-pool-keeper-leaves.js';
+import { makeLeafSync, makeFactsSync, LeafSyncError, ChunkNotKept, CatchingUp, FACT_KEYS } from '../src/lib/evm-pool-keeper-leaves.js';
 import { createIntakeHandler, parseDepositSubmission, parseWrapSubmission, parseReceiveSubmission, parseRelaySubmission, ipKey } from '../src/lib/evm-pool-keeper-intake.js';
-import { createKeeper, coverCheck, quoteFee, receiveMinOf, receiveFloorOf, subsidyOf, subsidyRoom, absorbed, sweepGasOf, forgetSweepGas } from '../src/lib/evm-pool-keeper-loop.js';
+import { createKeeper, coverCheck, quoteFee, relayMarginOf, receiveMinOf, receiveFloorOf, subsidyOf, subsidyRoom, absorbed, sweepGasOf, forgetSweepGas, reclaimWorth } from '../src/lib/evm-pool-keeper-loop.js';
 import { loadZk } from '../src/lib/evm-pool-keeper-prover.js';
+import { makeForwarder } from '../src/lib/evm-pool-forwarder.js';
+import { makeSealedGateway, makeServiceGateway } from '../src/lib/evm-pool-keeper-sealed.js';
+import { makeTokenBucket, clientKey } from '../src/lib/token-bucket.js';
+import { gatewayKeys, sealRequest, makeSealedFetch } from '../../dapp/sealed-request.js';
 
 const zk = await loadZk();
 let n = 0;
@@ -166,7 +170,7 @@ function mockChain({ log = [] } = {}) {
       return () => { c.balances.set(key(WRAP_TOKEN, box), c.balances.get(key(WRAP_TOKEN, box)) - need); c.fund(WRAP_TOKEN, KEEPER, intent.tip); };
     }
     if (functionName === 'reclaimDeposit' || functionName === 'reclaimWrap') {
-      const [tok, box] = functionName === 'reclaimDeposit' ? [TOKEN, c.boxOf('d', intent)] : [WRAP_TOKEN, c.boxOf('w', intent)];
+      const [tok, box] = functionName === 'reclaimDeposit' ? [t, c.boxOf('d', intent)] : [WRAP_TOKEN, c.boxOf('w', intent)];
       if (T0 + c.elapsed <= Number(intent.deadline)) throw revert('NotExpired');
       const bal = c.balances.get(key(tok, box)) || 0n;
       if (bal === 0n) throw revert('NothingToReclaim');
@@ -432,6 +436,55 @@ await test('the leaf sync names the confirmed tree\'s edge as a catch-up point, 
     await new Promise((r2) => off.listen(0, '127.0.0.1', r2));
     try { assert.equal((await fetch(`http://127.0.0.1:${off.address().port}/evm-pool/keeper/point`)).status, 404, 'no registry named: no point to post'); } finally { off.close(); }
   } finally { server.close(); }
+});
+
+await test('overlapping syncs over one store do not empty it: the keeper tick, the history loop and a relay request each call sync()', async () => {
+  const store = openKeeperStore(':memory:');
+  const chain = mockChain();
+  // A node with latency: every read gives way, so two overlapping runs would both read a chunk before either stored it.
+  const slow = (f) => async (...a) => { await new Promise((r) => setTimeout(r, 3)); return f(...a); };
+  chain.transactLogs = slow(chain.transactLogs); chain.poolState = slow(chain.poolState); chain.blockNumber = slow(chain.blockNumber);
+  const logs = [];
+  const sync = makeLeafSync({ store, chain, zk, startBlock: 0n, confirmations: 2n, logChunk: 3n, log: (m) => logs.push(m) });
+  for (let i = 0; i < 12; i++) chain.foreignTx();
+  const runs = await Promise.all([sync.sync(), sync.sync(), sync.sync()]);
+  for (const r of runs) assert.equal(r.nextIndex, BigInt(chain.leaves.length), 'every caller gets the pool at its head');
+  assert.deepEqual(logs, [], 'no "leaf store inconsistent": nothing was emptied');
+  assert.equal(store.leafCount(), 20, 'the ten confirmed events (blocks 101-110), once each');
+  assert.deepEqual(store.leaves(), chain.leaves.slice(0, 20), 'the same leaves as the chain, in order');
+  // and it goes on: new blocks, overlapping again
+  for (let i = 0; i < 4; i++) chain.foreignTx();
+  const more = await Promise.all([sync.sync(), sync.sync()]);
+  for (const r of more) assert.equal(r.nextIndex, BigInt(chain.leaves.length));
+  assert.deepEqual(logs, []);
+  // a run that fails does not hold up the ones behind it
+  const real = chain.blockNumber; let fail = true;
+  chain.blockNumber = async () => { if (fail) { fail = false; throw new Error('node down'); } return real(); };
+  const [bad, good] = await Promise.allSettled([sync.sync(), sync.sync()]);
+  assert.equal(bad.status, 'rejected'); assert.match(String(bad.reason), /node down/);
+  assert.equal(good.status, 'fulfilled', 'the next caller runs on its own');
+});
+
+await test('a caller that arrives while a long replay runs is told it is catching up at once; a short catch-up still queues', async () => {
+  const store = openKeeperStore(':memory:');
+  const chain = mockChain();
+  const slow = (f) => async (...a) => { await new Promise((r) => setTimeout(r, 4)); return f(...a); };
+  chain.transactLogs = slow(chain.transactLogs); chain.poolState = slow(chain.poolState); chain.blockNumber = slow(chain.blockNumber);
+  const logs = [];
+  const sync = makeLeafSync({ store, chain, zk, startBlock: 0n, confirmations: 2n, logChunk: 2n, log: (m) => logs.push(m) });
+  for (let i = 0; i < 60; i++) chain.foreignTx();                         // 60 blocks behind with a 2-block chunk: a replay (more than 6 chunks)
+  const first = sync.sync();
+  await new Promise((r) => setTimeout(r, 20));                            // the first run has read the head and started
+  const t0 = Date.now();
+  await assert.rejects(sync.sync(), (e) => e instanceof CatchingUp && /blocks behind/.test(e.message), 'refused with CatchingUp');
+  assert.ok(Date.now() - t0 < 20, 'at once, not after the replay');
+  const done = await first;
+  assert.equal(done.nextIndex, BigInt(chain.leaves.length), 'the replay itself went on and finished');
+  assert.deepEqual(logs, [], 'and nothing was emptied');
+  // caught up: two new blocks, and two callers both get an answer (the second queues behind the first)
+  chain.foreignTx(); chain.foreignTx();
+  const [a, b] = await Promise.all([sync.sync(), sync.sync()]);
+  assert.equal(a.nextIndex, BigInt(chain.leaves.length)); assert.equal(b.nextIndex, BigInt(chain.leaves.length));
 });
 
 await test('leaf sync persists confirmed leaves and events, re-reads the tail, and resets on a dropped block', async () => {
@@ -867,6 +920,228 @@ await test('with reclaim on, a past-deadline underfunded box is reclaimed to its
   assert.equal(await s.chain.balanceOf(TOKEN, REFUND), 10n);
 });
 
+// ── what a completed box still holds ──
+
+const reclaims = (s) => s.chain.sent.filter((x) => x.functionName === 'reclaimDeposit');
+// A deposit box funded `extra` above its amount (a swap that paid it over), completed by the keeper: the box keeps `extra`.
+async function completedWithSurplus(s, extra, opts) {
+  const d = await addDeposit(s, opts);
+  s.chain.fund(TOKEN, d.box, 1000n + extra);
+  await s.keeper.tick();
+  assert.equal(s.store.get(d.box).status, 'completed');
+  assert.equal(await s.chain.balanceOf(TOKEN, d.box), extra);
+  return d;
+}
+// A completed deposit box that holds `extra`, without running its completion.
+async function leftover(s, extra, { token = TOKEN, ...opts } = {}) {
+  const d = makeDeposit(opts);
+  const parsed = parseDepositSubmission(d.body, { zk, asset: assetField, now: s.clock.t, cfg: s.cfg });
+  const box = await s.chain.depositBoxOf(parsed.intent);
+  s.add('deposit', parsed, box, token);
+  s.store.update(box, { status: 'completed' });
+  s.chain.fund(token, box, extra);
+  return box;
+}
+
+await test('with reclaim on, what a completed box holds above its amount goes to its refund once its deadline has passed, and only once', async () => {
+  const s = setup({ cfg: { reclaim: true, sweepSurplusSecs: 0 } });
+  const { box } = await completedWithSurplus(s, 700n);
+  s.advance(100);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 0, 'not before the deadline: the router refuses it');
+  s.advance(3600);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1);
+  assert.equal(await s.chain.balanceOf(TOKEN, REFUND), 700n);
+  assert.equal(await s.chain.balanceOf(TOKEN, box), 0n);
+  assert.equal(s.store.get(box).status, 'completed', 'only its leftover moved: the box stays completed');
+  assert.equal(s.store.get(box).note, 'swept');
+  s.advance(100);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1, 'a swept box is not looked at again');
+});
+
+await test('a leftover not worth the send stays, and is marked so it is not looked at again: a token under its minimum fee, ETH under three times the gas', async () => {
+  const s = setup({ cfg: { reclaim: true, sweepSurplusSecs: 0 } });
+  const small = await leftover(s, 5n);                                          // the token's minimum fee is 10
+  const ok = await leftover(s, 450_000n, { token: ETH, nonce: 1n });            // a reclaim estimates at 150,000 gas, 1 wei each: 450,000 is exactly three times
+  const dust = await leftover(s, 449_999n, { token: ETH, nonce: 2n });
+  s.advance(3601);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1);
+  assert.equal(reclaims(s)[0].args[1], ETH);
+  assert.equal(await s.chain.balanceOf(ETH, REFUND), 450_000n);
+  assert.equal(s.store.get(ok).note, 'swept');
+  assert.equal(s.store.get(small).note, 'dust');
+  assert.equal(s.store.get(dust).note, 'dust');
+  assert.equal(await s.chain.balanceOf(TOKEN, small), 5n, 'the leftover is left where it is');
+  s.advance(100);
+  s.chain.gas = 0n;                                                             // gas is free now: they are not weighed again
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1);
+});
+
+await test('the leftover sweep is off unless reclaim is on, looks at most every sweepSurplusSecs, and takes sweepSurplusBatch boxes at a time, oldest deadline first', async () => {
+  const cfg = loadKeeperConfig({ ...baseEnv, EVM_POOL_KEEPER_RECLAIM: '1', EVM_POOL_KEEPER_SURPLUS_SECS: '30', EVM_POOL_KEEPER_SURPLUS_BATCH: '3' });
+  assert.deepEqual([cfg.reclaim, cfg.sweepSurplusSecs, cfg.sweepSurplusBatch], [true, 30, 3]);
+  const dflt = loadKeeperConfig(baseEnv);
+  assert.deepEqual([dflt.reclaim, dflt.sweepSurplusSecs, dflt.sweepSurplusBatch], [false, 600, 10]);
+
+  const off = setup({ cfg: { sweepSurplusSecs: 0 } });
+  await leftover(off, 700n);
+  off.advance(4000);
+  await off.keeper.tick();
+  assert.equal(reclaims(off).length, 0, 'reclaim is off by default');
+
+  const s = setup({ cfg: { reclaim: true, sweepSurplusSecs: 600, sweepSurplusBatch: 1 } });
+  const later = await leftover(s, 700n);                                        // deadline T0 + 3600
+  const first = await leftover(s, 800n, { nonce: 1n, deadline: T0 + 3000 });
+  s.advance(4000);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1, 'one box to a look');
+  assert.equal(s.store.get(first).note, 'swept', 'the one that lapsed first');
+  assert.notEqual(s.store.get(later).note, 'swept');
+  s.advance(100);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 1, 'not again within sweepSurplusSecs');
+  s.advance(600);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 2);
+  assert.equal(s.store.get(later).note, 'swept');
+});
+
+await test('a leftover sweep that finds the box empty, or emptied by another sender, closes it, as does one the router refuses for good; one it still calls early, or one not seen mined, is looked at again without a second send', async () => {
+  const s = setup({ cfg: { reclaim: true, sweepSurplusSecs: 0 } });
+  const none = await leftover(s, 0n, { deadline: T0 + 3000 });
+  const bad = await leftover(s, 500n, { nonce: 4n, deadline: T0 + 3100 });
+  const raced = await leftover(s, 700n, { nonce: 1n, deadline: T0 + 3600 });
+  const early = await leftover(s, 900n, { nonce: 2n, deadline: T0 + 4200 });
+  const slow = await leftover(s, 1100n, { nonce: 3n, deadline: T0 + 4800 });
+  s.advance(3200);
+  s.chain.estimateError = revert('BadIntent');                                  // a revert waiting does not change
+  await s.keeper.tick();
+  s.chain.estimateError = null;
+  assert.equal(reclaims(s).length, 0, 'nothing in one, and the router refuses the other: nothing to send');
+  assert.equal(s.store.get(none).note, 'swept');
+  assert.equal(s.store.get(bad).note, 'refused');
+
+  s.advance(600);
+  s.chain.beforeEstimate = () => { s.chain.fund(TOKEN, raced, -700n); };        // another sender's reclaim lands between the read and the estimate
+  await s.keeper.tick();
+  s.chain.beforeEstimate = null;
+  assert.equal(reclaims(s).length, 0);
+  assert.equal(s.store.get(raced).note, 'swept');
+
+  s.advance(600);
+  s.chain.elapsed -= 400;                                                       // the chain's clock is behind: the router says NotExpired
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 0);
+  assert.notEqual(s.store.get(early).note, 'swept');
+  assert.ok(s.logs.some((m) => m.includes(early) && /surplus not sent yet \(NotExpired\)/.test(m)));
+  s.chain.elapsed += 400;
+  s.advance(600);
+  s.chain.receiptMode = 'pending';                                              // sent, but no receipt yet
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 2, 'the early box and the slow one are sent');
+  assert.notEqual(s.store.get(early).note, 'swept');
+  assert.ok(s.logs.some((m) => /not seen mined yet/.test(m)));
+  s.chain.receiptMode = 'success';
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 2, 'looked at again: the box is empty now, nothing is sent twice');
+  assert.equal(s.store.get(early).note, 'swept');
+  assert.equal(s.store.get(slow).note, 'swept');
+  assert.equal(s.store.get(bad).note, 'refused', 'and the refused one stays so');
+  assert.equal(await s.chain.balanceOf(TOKEN, bad), 500n);
+  assert.equal(await s.chain.balanceOf(TOKEN, REFUND), 2000n);
+});
+
+await test('what a box is worth sending back: ETH at three times the gas of the send, a token at its minimum fee and its price, an unpriced token never', () => {
+  const cfg = mkCfg(), est = 150_000n;
+  assert.equal(reclaimWorth({ bal: 450_000n, token: ETH, est, price: 1n, cfg }), true);
+  assert.equal(reclaimWorth({ bal: 449_999n, token: ETH, est, price: 1n, cfg }), false);
+  assert.equal(reclaimWorth({ bal: 450_000n, token: ETH, est, price: 2n, cfg }), false, 'at twice the gas price it is not');
+  assert.equal(reclaimWorth({ bal: 10n, token: TOKEN, est, price: 1n, cfg }), true, 'the token\'s minimum fee is 10');
+  assert.equal(reclaimWorth({ bal: 9n, token: TOKEN, est, price: 1n, cfg }), false);
+  assert.equal(reclaimWorth({ bal: 10n ** 30n, token: '0x9999999999999999999999999999999999999999', est, price: 1n, cfg }), false, 'a token the keeper has no minimum or price for');
+  const priced = mkCfg({ minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n });
+  assert.equal(reclaimWorth({ bal: 150_000n, token: TOKEN, est, price: 1n, cfg: priced }), true);
+  assert.equal(reclaimWorth({ bal: 149_999n, token: TOKEN, est, price: 1n, cfg: priced }), false, 'a token priced at a wei each: its balance against the gas');
+});
+
+await test('with reclaim on, a box whose balance is not worth sending back is left alone, watched as before, and expires after its grace', async () => {
+  const s = setup({ cfg: { reclaim: true, expireGraceSecs: 100 } });
+  const { box } = await addDeposit(s);
+  s.chain.fund(TOKEN, box, 5n);                                                 // the token's minimum fee is 10
+  s.advance(3601);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 0);
+  assert.equal(s.store.get(box).status, 'pending');
+  assert.equal(s.store.get(box).note, 'too little to send back');
+  s.advance(200);
+  await s.keeper.tick();
+  assert.equal(s.store.get(box).status, 'expired');
+  assert.equal(reclaims(s).length, 0);
+  assert.equal(await s.chain.balanceOf(TOKEN, box), 5n, 'left where it is');
+
+  // an ETH pool's box: worth it from three times the gas of the send, 450,000 wei here
+  const e = setup({ cfg: { reclaim: true } });
+  const d = makeDeposit({ amount: 10n ** 18n });                                // (underfunded: it holds a few hundred thousand wei of the ETH it was to hold)
+  const parsed = parseDepositSubmission(d.body, { zk, asset: assetField, now: e.clock.t, cfg: e.cfg });
+  const ebox = await e.chain.depositBoxOf(parsed.intent);
+  e.add('deposit', parsed, ebox, ETH);
+  e.chain.fund(ETH, ebox, 449_999n);
+  e.advance(3601);
+  await e.keeper.tick();
+  assert.equal(reclaims(e).length, 0);
+  e.chain.fund(ETH, ebox, 1n);
+  e.advance(100);
+  await e.keeper.tick();
+  assert.equal(reclaims(e).length, 1);
+  assert.equal(await e.chain.balanceOf(ETH, REFUND), 450_000n);
+  assert.equal(e.store.get(ebox).status, 'reclaimed');
+});
+
+await test('a box sent back is paid for out of the signer\'s day budget: the sweep subsidy\'s, and none set means no bound', async () => {
+  const s = setup({ cfg: { reclaim: true, sweepSubsidyDaily: 200_000n } });
+  s.chain.address = '0x7777777777777777777777777777777777770001';                // its own signer: the day\'s ledger is shared by the process
+  const a = await addDeposit(s), b = await addDeposit(s, { nonce: 1n });
+  s.chain.fund(TOKEN, a.box, 10n);
+  s.chain.fund(TOKEN, b.box, 10n);
+  s.advance(3601);
+  await s.keeper.tick();                                                        // a reclaim costs 150,000 wei here: one fits in 200,000, the second does not
+  assert.equal(reclaims(s).length, 1);
+  const waiting = [a, b].find((x) => s.store.get(x.box).status === 'pending');
+  assert.match(s.store.get(waiting.box).note, /day's budget/);
+  s.advance(86_401);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 2, 'a day on, the budget is whole again');
+
+  const free = setup({ cfg: { reclaim: true } });
+  free.chain.address = '0x7777777777777777777777777777777777770002';
+  const c = await addDeposit(free), d = await addDeposit(free, { nonce: 1n });
+  free.chain.fund(TOKEN, c.box, 10n);
+  free.chain.fund(TOKEN, d.box, 10n);
+  free.advance(3601);
+  await free.keeper.tick();
+  assert.equal(reclaims(free).length, 2, 'with no budget set there is no bound');
+});
+
+await test('a leftover sent back comes out of the same day budget, and waits for it without being marked', async () => {
+  const s = setup({ cfg: { reclaim: true, sweepSurplusSecs: 0, sweepSubsidyDaily: 200_000n } });
+  s.chain.address = '0x7777777777777777777777777777777777770003';
+  const a = await leftover(s, 700n), b = await leftover(s, 800n, { nonce: 1n });
+  s.advance(3601);
+  await s.keeper.tick();                                                        // 150,000 wei a send: one fits in 200,000
+  assert.equal(reclaims(s).length, 1);
+  const left = [a, b].find((x) => s.store.get(x).note !== 'swept');
+  assert.notEqual(s.store.get(left).note, 'dust');
+  assert.ok(s.logs.some((m) => /surplus waits: the day's budget/.test(m)));
+  s.advance(86_401);
+  await s.keeper.tick();
+  assert.equal(reclaims(s).length, 2, 'a day on, it goes');
+  assert.equal(s.store.get(left).note, 'swept');
+});
+
 await test('a funded box past its deadline is still completed (completion stays open while funded)', async () => {
   const s = setup();
   const { box } = await addDeposit(s);
@@ -950,6 +1225,53 @@ await test('a priced token\'s sweep charges its gas cost, not the relay minimum'
   await s.keeper.tick();
   assert.equal(s.chain.sent.length, 1, 'swept although the 1,000,000 cap is below the relay minimum');
   assert.equal(await s.chain.balanceOf(TOKEN, KEEPER), s.cfg.sweepGas, 'charged its cost (gas at price 1), not the cap');
+});
+
+await test('on a chain with an L1 data fee a sweep charges it too, and a box whose cap does not cover gas plus that fee is left alone', async () => {
+  // gas 600000 at price 1, margin 0, the token at 1:1: a sweep costs 600,000 wei of gas; the chain's L1 data fee adds 5,000,000
+  const over = { minFees: new Map([[TOKEN.toLowerCase(), 10n ** 9n]]), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n };
+  const asks = [];
+  const withL1 = setup({ cfg: over });
+  withL1.chain.l1Fee = async (fn, args) => { asks.push([fn, args !== undefined]); return 5_000_000n; };
+  const big = await addReceive(withL1, 50);
+  withL1.chain.fund(TOKEN, big, 10n ** 10n);   // the 50 bps cap is 50,000,000, far over the cost
+  await withL1.keeper.tick();
+  assert.equal(withL1.chain.sent.length, 1);
+  assert.equal(await withL1.chain.balanceOf(TOKEN, KEEPER), 5_600_000n, 'the fee is the gas plus the L1 data fee');
+  assert.deepEqual(asks.filter(([fn]) => fn === 'sweepReceive'), [['sweepReceive', false], ['sweepReceive', true]], 'a typical sweep is priced before the proof, the exact call after it');
+
+  const small = setup({ cfg: over });
+  small.chain.l1Fee = async () => 5_000_000n;
+  const box = await addReceive(small, 50);
+  small.chain.fund(TOKEN, box, 10n ** 9n);   // the cap is 5,000,000: over the gas alone (600,000), under gas plus the L1 fee (5,600,000)
+  await small.keeper.tick();
+  assert.equal(small.chain.sent.length, 0, 'not swept at a loss');
+  assert.equal(small.prover.calls, 0, 'and no proof is made for it');
+  assert.equal(await small.chain.balanceOf(TOKEN, box), 10n ** 9n, 'the box keeps its balance for its owner to take in');
+
+  const control = setup({ cfg: over });   // the same box on a chain with no L1 fee: swept for the gas alone
+  const cbox = await addReceive(control, 50);
+  control.chain.fund(TOKEN, cbox, 10n ** 9n);
+  await control.keeper.tick();
+  assert.equal(control.chain.sent.length, 1, 'it is the L1 fee that holds the box back');
+  assert.equal(await control.chain.balanceOf(TOKEN, KEEPER), 600_000n);
+});
+
+await test('an L1 data fee the keeper cannot read stops a sweep for now instead of pricing it as free', async () => {
+  const over = { minFees: new Map([[TOKEN.toLowerCase(), 10n ** 9n]]), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n };
+  const s = setup({ cfg: over });
+  s.chain.l1Fee = async () => { throw new Error('oracle unreachable'); };
+  const box = await addReceive(s, 50);
+  s.chain.fund(TOKEN, box, 10n ** 10n);
+  await s.keeper.tick();
+  assert.equal(s.chain.sent.length, 0, 'nothing sent while the cost is unknown');
+  assert.equal(s.prover.calls, 0);
+  assert.equal(await s.chain.balanceOf(TOKEN, box), 10n ** 10n);
+  assert.notEqual(s.store.get(box).status, 'done', 'the box stays watched');
+  s.chain.l1Fee = async () => 5_000_000n;   // the oracle is back
+  s.advance(s.cfg.maxBackoffSecs);
+  await s.keeper.tick();
+  assert.equal(s.chain.sent.length, 1, 'swept once the fee can be read');
 });
 
 await test('a receive box whose capped fee does not cover gas waits for more funds; no proof is made', async () => {
@@ -1051,6 +1373,97 @@ await test('quoteFee: the smallest fee coverCheck accepts', () => {
   assert.ok(coverCheck({ reward: q, token: ETH, gas: 400000n, gasPrice: 10n, cfg }).ok);
   assert.ok(!coverCheck({ reward: q - 1n, token: ETH, gas: 400000n, gasPrice: 10n, cfg }).ok);
   assert.equal(quoteFee({ token: ETH, gas: 1n, gasPrice: 1n, cfg }), 1000n, 'never below the floor');
+});
+
+await test('a relayed send is accepted down to the relay margin while the quote keeps the full margin', () => {
+  const cfg = mkCfg({ minFees: new Map([[ETH, 1000n]]), rates: new Map([[ETH, 10n ** 18n]]) });
+  assert.equal(cfg.marginBps, 2000n);
+  assert.equal(cfg.relayMarginBps, 500n);
+  assert.equal(loadKeeperConfig({ ...baseEnv, EVM_POOL_KEEPER_RELAY_MARGIN_BPS: '0' }).relayMarginBps, 0n);
+  assert.equal(relayMarginOf(cfg), 500n);
+  assert.equal(relayMarginOf(mkCfg({ marginBps: 300n })), 300n, 'never above the quote margin');
+  assert.equal(relayMarginOf({ marginBps: 700n }), 700n, 'unset: the quote margin');
+  const at = (reward, m) => coverCheck({ reward, token: ETH, gas: 400000n, gasPrice: 10n, cfg, marginBps: m }).ok;
+  assert.equal(quoteFee({ token: ETH, gas: 400000n, gasPrice: 10n, cfg }), 4_800_000n);
+  assert.ok(at(4_200_000n, relayMarginOf(cfg)));
+  assert.ok(!at(4_199_999n, relayMarginOf(cfg)));
+  assert.ok(!at(4_200_000n, undefined), 'a check that passes no margin still uses the quote margin');
+  assert.ok(!coverCheck({ reward: 999n, token: ETH, gas: 1n, gasPrice: 0n, cfg, marginBps: 0n }).ok, 'the floor still applies');
+});
+
+await test('HTTP relay: a fee that covers the gas is taken after the price moved, one that does not is refused with the quote', async () => {
+  const cfg = mkCfg({ minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]) });
+  const store = openKeeperStore(':memory:');
+  const chain = mockChain();
+  chain.gas = 10n;
+  const handler = createIntakeHandler({ store, chain, zk, assetField, cfg, now: () => T0, log: () => {} });
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}/evm-pool/keeper`;
+  const post = (path, body) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    // the mock estimates a plain transact at 350000 gas, 3,500,000 wei at price 10: the quote adds 20% (4,200,000), a relay is taken at 5% (3,675,000)
+    let r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 3_674_999n }));
+    assert.equal(r.status, 400);
+    const low = await r.json();
+    assert.match(low.error, /fee too low/);
+    assert.equal(low.needFee, '4200000', 'the fee a page is told to pay is still the quote');
+    r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 3_675_000n }));
+    assert.equal(r.status, 200);
+    assert.match((await r.json()).txHash, /^0x/);
+    assert.equal(await chain.balanceOf(TOKEN, KEEPER), 3_675_000n);
+  } finally { server.close(); }
+});
+
+await test('/quote on a chain with an L1 data fee: the relay, deposit and sweep fees and the smallest box all carry it; an unreadable fee is a 503, not a cheap quote', async () => {
+  const cfg = mkCfg({ ratePerMin: 1000, minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 0n });
+  const ask = async (l1Fee) => {
+    const chain = mockChain();
+    if (l1Fee) chain.l1Fee = l1Fee;
+    const server = createServer(createIntakeHandler({ store: openKeeperStore(':memory:'), chain, zk, assetField, cfg, now: () => T0, log: () => {} }));
+    await new Promise((r) => server.listen(0, r));
+    try { const r = await fetch(`http://127.0.0.1:${server.address().port}/evm-pool/keeper/quote`); return { status: r.status, body: await r.json() }; }
+    finally { server.close(); }
+  };
+  const L1 = 7_000_000n;
+  const plain = (await ask()).body, withL1 = (await ask(async () => L1)).body;
+  // gas price 1, margin 0: relay 450000 gas, deposit 500000, sweep 600000, ETH-style 1:1 price
+  assert.deepEqual([plain.fee, plain.depositFee, plain.sweepFee], ['450000', '500000', '600000']);
+  assert.deepEqual([withL1.fee, withL1.depositFee, withL1.sweepFee], [String(450_000n + L1), String(500_000n + L1), String(600_000n + L1)], 'each is its gas plus the L1 data fee');
+  assert.equal(BigInt(withL1.receiveMin), ((600_000n + L1) * 10_000n + 24n) / 25n, 'the smallest box is the one whose 25 bps cap pays the whole cost');
+  assert.ok(BigInt(withL1.receiveMin) > BigInt(plain.receiveMin) * 10n, 'a box that paid its way without the L1 fee does not with it');
+  const broken = await ask(async () => { throw new Error('oracle unreachable'); });
+  assert.equal(broken.status, 503);
+  assert.match(broken.body.error, /L1 data fee could not be read.*your own wallet/);
+});
+
+await test('HTTP relay on a chain with an L1 data fee: the fee must cover gas plus it, the margin applies to both, and the answer tells what to pay', async () => {
+  const cfg = mkCfg({ minFees: new Map(), rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]) });
+  const store = openKeeperStore(':memory:');
+  const chain = mockChain();
+  chain.gas = 10n;
+  const asked = [];
+  chain.l1Fee = async (fn, args) => { asked.push([fn, args !== undefined]); return 1_000_000n; };
+  const handler = createIntakeHandler({ store, chain, zk, assetField, cfg, now: () => T0, log: () => {} });
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}/evm-pool/keeper`;
+  const post = (path, body) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    // the mock estimates a plain transact at 350000 gas = 3,500,000 wei at price 10, plus 1,000,000 of L1 fee = 4,500,000:
+    // the quote adds 20% (5,400,000), a relay is taken at 5% (4,725,000). Without the L1 fee the same numbers were 4,200,000 and 3,675,000.
+    let r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 4_724_999n }));
+    assert.equal(r.status, 400);
+    const low = await r.json();
+    assert.match(low.error, /fee too low/);
+    assert.equal(low.needFee, '5400000', 'what a page is told to pay carries the L1 data fee');
+    r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 3_675_000n }));
+    assert.equal(r.status, 400, 'the fee that was enough without the L1 fee is not enough with it');
+    r = await post('/relay', relayTx({ ext: -10_000_000n, fee: 4_725_000n }));
+    assert.equal(r.status, 200);
+    assert.equal(await chain.balanceOf(TOKEN, KEEPER), 4_725_000n);
+    assert.ok(asked.some(([fn, exact]) => fn === 'pool.transact' && exact), 'the fee is asked for the exact call being relayed');
+  } finally { server.close(); }
 });
 
 await test('a sweep subsidy lowers the smallest balance a receive box is moved in for, and a floor keeps dust out', async () => {
@@ -1480,6 +1893,89 @@ await test('HTTP relay sends withdrawAndCall and withdrawToV1 through the router
   } finally { server.close(); }
 });
 
+// The error viem raises when a node answers an estimate with `reply`: { error } is a JSON-RPC error, { status } an HTTP failure, { reset } a dropped line.
+async function viemEstimateError(reply) {
+  const node = createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      if (reply.reset) return req.socket.destroy();
+      if (reply.status) { res.writeHead(reply.status); return res.end('no'); }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(b).id, error: reply.error }));
+    });
+  });
+  await new Promise((r) => node.listen(0, r));
+  const client = createPublicClient({ transport: viemHttp(`http://127.0.0.1:${node.address().port}`, { retryCount: 0, timeout: 3000 }) });
+  const intent = { amount: 1n, outLeaf0: 1n, outLeaf1: 2n, memo0Hash: '0x' + '11'.repeat(32), memo1Hash: '0x' + '22'.repeat(32), refund: REFUND, deadline: 1n, nonce: 1n };
+  try { await client.estimateContractGas({ address: ROUTER, abi: ROUTER_ABI, functionName: 'reclaimDeposit', args: [intent, ETH], account: KEEPER }); }
+  catch (e) { return e; }
+  finally { node.closeAllConnections?.(); node.close(); }
+  throw new Error('the stub node was meant to fail the estimate');
+}
+
+await test('a relay whose estimate fails says why: a revert is final and named, a node that did not answer is a try-again', async () => {
+  const cfg = mkCfg({ ratePerMin: 100_000 });
+  const intent = makeCall();
+  const escrow = callEscrowAddress(intent, ROUTER);
+  const timeout = Object.assign(new Error('The request took too long to respond.'), { name: 'TimeoutError' });
+  const tryAgain = /could not check this transaction right now/;
+  const cases = [
+    [timeout, 503, tryAgain],
+    [new Error('HTTP request failed. Status: 429 Too Many Requests'), 503, tryAgain],
+    [revert('BadProof'), 400, /^the transaction reverts: BadProof$/],
+    [new Error('execution reverted'), 400, /^the transaction reverts$/],
+    [revert('StaleRoot'), 409, /StaleRoot/],
+    // as viem shapes what a node says: a JSON-RPC internal error comes back as a ContractFunctionRevertedError too, and is not a revert
+    [await viemEstimateError({ error: { code: 3, message: 'execution reverted: custom error 0xfddb35b3', data: '0xfddb35b3' } }), 400, /^the transaction reverts: NothingToReclaim$/],
+    [await viemEstimateError({ error: { code: 3, message: 'execution reverted', data: '0x' } }), 400, /^the transaction reverts$/],
+    [await viemEstimateError({ error: { code: -32000, message: 'execution reverted' } }), 400, /^the transaction reverts$/],
+    [await viemEstimateError({ error: { code: -32603, message: 'internal error' } }), 503, tryAgain],
+    [await viemEstimateError({ error: { code: -32603, message: 'backend error: failed to get account for 0x44: error sending request for url' } }), 503, tryAgain],
+    [await viemEstimateError({ error: { code: -32005, message: 'rate limit exceeded' } }), 503, tryAgain],
+    [await viemEstimateError({ status: 502 }), 503, tryAgain],
+    [await viemEstimateError({ reset: true }), 503, tryAgain],
+  ];
+  // The two places a relay is checked: straight against the chain (a transaction that inserts nothing, or a keeper with no queue), and at the front of the queue (a call that inserts a note).
+  for (const queued of [false, true]) {
+    const chain = mockChain();
+    const pipeline = queued ? { busy: async () => false, append: async (_tx, send) => send({ simulate: true }), size: () => 0 } : undefined;
+    const server = createServer(createIntakeHandler({ store: openKeeperStore(':memory:'), chain, zk, assetField, pipeline, cfg, now: () => T0 }));
+    await new Promise((r) => server.listen(0, r));
+    const post = (body) => fetch(`http://127.0.0.1:${server.address().port}/evm-pool/keeper/relay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const body = (nf) => { const b = { ...relayTx({ recipient: escrow, leaves: queued ? [11n, 12n] : [0n, 0n] }), call: callIntentJson(intent) }; b.tx.publicInputs[7] = String(nf); return b; };
+    try {
+      for (const [error, status, text] of cases) {
+        chain.estimateError = error;
+        const r = await post(body(900));
+        const j = await r.json();
+        assert.equal(r.status, status, `${queued ? 'queued' : 'direct'}, ${error.message}: ${JSON.stringify(j)}`);
+        assert.match(j.error, text);
+      }
+      assert.equal(chain.sent.length, 0, 'none of the refusals sent anything');
+      chain.estimateError = null;
+      const ok = await post(body(901));
+      assert.equal(ok.status, 200, JSON.stringify(await ok.clone().json()));
+      assert.equal(chain.sent.length, 1, 'and an answering node lets it through');
+    } finally { server.close(); }
+  }
+});
+
+await test('/quote carries what completing a deposit box costs, at the keeper\'s own deposit gas', async () => {
+  const cfg = mkCfg({ ratePerMin: 1000, depositGas: 600_000n, rates: new Map([[TOKEN.toLowerCase(), 10n ** 18n]]), marginBps: 2000n });
+  const chain = mockChain();
+  chain.gas = 50n;
+  const server = createServer(createIntakeHandler({ store: openKeeperStore(':memory:'), chain, zk, assetField, cfg, now: () => T0 }));
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const q = await (await fetch(`http://127.0.0.1:${server.address().port}/evm-pool/keeper/quote`)).json();
+    assert.equal(q.depositGas, '600000');
+    assert.equal(q.depositFee, String(600_000n * 50n * 12n / 10n), 'the gas at the gas price with the 20% margin, in a token worth a wei');
+    assert.equal(q.depositFee, quoteFee({ token: TOKEN, gas: 600_000n, gasPrice: 50n, cfg }).toString());
+    assert.notEqual(q.depositFee, q.fee, 'a relay\'s own fee is for its own gas');
+  } finally { server.close(); }
+});
+
 await test('frontFees: full headroom when the balance covers it, less when it does not, refused below this block', () => {
   const g = 1_000_000n, base = 10n, prio = 1n;
   let f = frontFees({ base, prio, balance: 100_000_000n, gas: g });
@@ -1490,6 +1986,72 @@ await test('frontFees: full headroom when the balance covers it, less when it do
   assert.deepEqual([f.ok, f.maxFeePerGas], [true, 11n], 'exactly this block still sends');
   f = frontFees({ base, prio, balance: 10_999_999n, gas: g });
   assert.deepEqual([f.ok, f.need], [false, 11_000_000n], 'below this block it cannot send at all');
+});
+
+// A stand-in node for the chain's send path: fee reads, a nonce, an estimate that can be made to fail, and the sends it takes.
+const sendNode = (o) => new Promise((res) => {
+  const word = (h) => '0x' + h.replace(/^0x/, '').padStart(64, '0');
+  const srv = createServer((req, rsp) => {
+    let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
+      const one = (x) => {
+        const r = (result) => ({ jsonrpc: '2.0', id: x.id, result });
+        switch (x.method) {
+          case 'eth_chainId': return r('0x1');
+          case 'eth_call': return r(word(POOL));
+          case 'eth_getBlockByNumber': return r({ number: '0x10', hash: '0x' + '12'.repeat(32), parentHash: '0x' + '13'.repeat(32), timestamp: '0x1', baseFeePerGas: toHex(o.base), gasLimit: '0x1c9c380', gasUsed: '0x0', transactions: [] });
+          case 'eth_maxPriorityFeePerGas': return r(toHex(o.tip));
+          case 'eth_gasPrice': return r(toHex(o.gasPrice));
+          case 'eth_getBalance': return r(toHex(10n ** 20n));
+          case 'eth_getTransactionCount': return r('0x5');
+          case 'eth_estimateGas': return o.estimate === 'revert' ? { jsonrpc: '2.0', id: x.id, error: { code: 3, message: 'execution reverted', data: '0x' } }
+            : o.estimate === 'down' ? { jsonrpc: '2.0', id: x.id, error: { code: -32603, message: 'internal error' } } : r('0x5208');
+          case 'eth_sendTransaction': o.sent.push(x.params[0]); return r('0x' + 'ab'.repeat(32));
+          case 'eth_getTransactionReceipt': return r(null);
+          default: return r('0x0');
+        }
+      };
+      const j = JSON.parse(body); rsp.setHeader('content-type', 'application/json'); rsp.end(JSON.stringify(Array.isArray(j) ? j.map(one) : one(j)));
+    });
+  }).listen(0, () => res({ srv, url: `http://127.0.0.1:${srv.address().port}` }));
+});
+
+await test('send fees: the tip is at most what the node\'s gas price implies over the base fee, never what a high tip estimate says', async () => {
+  const o = { base: 10_000_000_000n, tip: 500_000_000_000n, gasPrice: 12_000_000_000n, sent: [] };
+  const A = await sendNode(o);
+  try {
+    const chain = await makeKeeperChain({ cfg: { rpcUrls: [A.url], pool: POOL, router: ROUTER, chainId: 1, sendRpcUrls: [], allowPublicSend: true, minPriorityFee: 50_000_000n, resendSecs: 0 }, account: { address: KEEPER } });
+    let f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 2_000_000_000n, 'the gas price less the base fee');
+    assert.ok(o.base + f.maxPriorityFeePerGas <= await chain.gasPrice(), 'a send pays per gas no more than the price its fee was checked at');
+    o.tip = 1_000_000_000n;
+    f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 1_000_000_000n, 'a lower tip estimate is used as it is');
+    o.tip = 0n; o.gasPrice = o.base;
+    f = await chain.canFront(100_000n);
+    assert.equal(f.maxPriorityFeePerGas, 50_000_000n, 'never under the configured floor');
+  } finally { A.srv.close(); }
+});
+
+await test('a send not mined is simulated again before it is sent again: one that would revert now is not sent, one that cannot be simulated goes to the private endpoints only', async () => {
+  const pubNode = { base: 1_000_000_000n, tip: 1_000_000n, gasPrice: 2_000_000_000n, sent: [] }, privNode = { ...pubNode, sent: [] };
+  const A = await sendNode(pubNode), P = await sendNode(privNode);
+  const PTS = '0x5555555555555555555555555555555555555555';
+  try {
+    const chain = await makeKeeperChain({ cfg: { rpcUrls: [A.url], sendRpcUrls: [P.url], allowPublicSend: true, pool: POOL, router: ROUTER, chainId: 1, minPriorityFee: 0n, resendSecs: 0, pointsAddress: PTS }, account: { address: KEEPER, type: 'json-rpc' } });
+    const args = [5n, 16n, Array.from({ length: 32 }, () => '0x' + '00'.repeat(32))];
+    const hash = await chain.send('checkpoints.post', args, { gas: 300_000n });
+    assert.equal(privNode.sent.length, 1, 'sent to the private endpoint'); assert.equal(pubNode.sent.length, 0);
+    assert.equal(await chain.resend(hash), true);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [2, 1], 'still good: sent again to both');
+    pubNode.estimate = 'down';
+    assert.equal(await chain.resend(hash), true);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [3, 1], 'not simulated: the private endpoint only');
+    pubNode.estimate = 'revert';
+    assert.equal(await chain.resend(hash), false);
+    assert.deepEqual([privNode.sent.length, pubNode.sent.length], [3, 1], 'would revert: not sent again anywhere');
+    pubNode.estimate = undefined;
+    assert.equal(await chain.resend(hash), false, 'and it is forgotten');
+  } finally { A.srv.close(); P.srv.close(); }
 });
 
 await test('a keeper that cannot front a send says so on /quote and /relay (503) instead of taking the job', async () => {
@@ -1529,6 +2091,396 @@ await test('a token pool with no price for its token and no fixed minimum quotes
     const q = await (await fetch(`${base}/quote`)).json();
     assert.ok(BigInt(q.fee) > 0n, `a fee once priced (${q.fee})`);
   } finally { server.close(); }
+});
+
+// ── the private route (dapp/sealed-request.js): sealed requests, a forwarder in front of the keeper ──
+
+const GATEWAY_SECRET = 'a1'.repeat(32);
+const GATEWAY_PUB = Buffer.from(gatewayKeys(GATEWAY_SECRET).pub).toString('hex');
+const listen = (server) => new Promise((r) => server.listen(0, r));
+
+// A keeper's handler behind a real server, and a forwarder in front of it behind another; `sf` is a wallet's sealed fetch through it.
+async function privateRoute({ cfg = {}, fetchImpl } = {}) {
+  const store = openKeeperStore(':memory:');
+  const logs = [];
+  const handler = createIntakeHandler({ store, chain: mockChain(), zk, assetField, cfg: mkCfg({ gatewayKey: GATEWAY_SECRET, ...cfg }), now: () => T0, log: (m) => logs.push(m) });
+  const keeper = createServer(handler);
+  await listen(keeper);
+  const base = `http://127.0.0.1:${keeper.address().port}/evm-pool/keeper`;
+  const forwarded = [];
+  const fwd = createServer(makeForwarder({ gateways: { 1: `${base}/sealed` }, fetchImpl: async (url, init) => { forwarded.push({ headers: init.headers, body: init.body }); return fetch(url, init); } }));
+  await listen(fwd);
+  const fwdUrl = `http://127.0.0.1:${fwd.address().port}`;
+  const sf = makeSealedFetch({ keeper: base, chainId: 1, gateway: GATEWAY_PUB, forwarders: [fwdUrl], fetchImpl, now: () => T0 });
+  return { store, logs, base, fwdUrl, forwarded, sf, close: () => { keeper.close(); fwd.close(); } };
+}
+const jsonInit = (method, body) => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+await test('wallets that ask for /head at once share one read, a failed read is not kept, and a read begun before the queue moved is not shared after', async () => {
+  const chain = mockChain();
+  const real = chain.poolState;
+  const held = [];
+  let fail = false;
+  chain.poolState = async (b) => {
+    await new Promise((r) => held.push(r));
+    if (fail) throw new Error('node down');
+    return real(b);
+  };
+  let size = 0;
+  const pipeline = { size: () => size, head: async () => { const { root, nextIndex } = await chain.poolState(); return { root: String(root), size: String(nextIndex), pending: [], tail: {} }; } };
+  const keeper = createServer(createIntakeHandler({ store: openKeeperStore(':memory:'), chain, zk, assetField, pipeline, cfg: mkCfg({ ratePerMin: 600 }), now: () => T0 }));
+  await listen(keeper);
+  const url = `http://127.0.0.1:${keeper.address().port}/evm-pool/keeper/head`;
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+  try {
+    fail = true;
+    const failed = Array.from({ length: 5 }, () => fetch(url));
+    await settle();
+    assert.equal(held.length, 1, 'five at once, one read');
+    held.shift()();
+    assert.ok((await Promise.all(failed)).every((r) => r.status >= 500), 'all of them see the failure');
+    fail = false;
+    const before = fetch(url);
+    await settle();
+    assert.equal(held.length, 1, 'a failed read is not kept: the next one reads again');
+    size = 1;
+    const after = fetch(url);
+    await settle();
+    assert.equal(held.length, 2, 'a queue that moved does not join the read begun before it');
+    held.shift()();
+    held.shift()();
+    assert.equal((await before).status, 200);
+    assert.equal((await after).status, 200);
+    assert.equal((await fetch(url)).status, 200);
+    assert.equal(held.length, 0, 'the finished read is cached');
+  } finally { keeper.close(); }
+});
+
+await test('the private route is off without a gateway key, a bad key stops the keeper without saying what it was, and /info names the key when on', async () => {
+  assert.equal(loadKeeperConfig(baseEnv).gatewayKey, '');
+  assert.equal(loadKeeperConfig({ ...baseEnv, EVM_POOL_KEEPER_GATEWAY_KEY: '0x' + GATEWAY_SECRET.toUpperCase() }).gatewayKey, GATEWAY_SECRET);
+  for (const bad of ['nope', 'zz'.repeat(32), '00'.repeat(32)]) {
+    assert.throws(() => loadKeeperConfig({ ...baseEnv, EVM_POOL_KEEPER_GATEWAY_KEY: bad }), (e) => /EVM_POOL_KEEPER_GATEWAY_KEY/.test(e.message) && !e.message.includes(bad), bad);
+  }
+  assert.deepEqual(loadKeeperConfig({ ...baseEnv, EVM_POOL_KEEPER_FORWARDERS: '1.1.1.1, 2.2.2.2' }).forwarders, ['1.1.1.1', '2.2.2.2']);
+  assert.deepEqual(loadKeeperConfig(baseEnv).forwarders, []);
+  const off = await privateRoute({ cfg: { gatewayKey: '' } });
+  try {
+    assert.equal((await fetch(`${off.base}/sealed`, { method: 'POST', body: new Uint8Array(4200) })).status, 404);
+    assert.ok(!('sealed' in (await (await fetch(`${off.base}/info`)).json())));
+  } finally { off.close(); }
+  const on = await privateRoute();
+  try {
+    const info = await (await fetch(`${on.base}/info`)).json();
+    assert.equal(info.sealed.key, GATEWAY_PUB);
+    assert.match(info.sealed.kid, /^[0-9a-f]{8}$/);
+    assert.ok(!JSON.stringify(info).includes(GATEWAY_SECRET));
+  } finally { on.close(); }
+});
+
+await test('a sealed request reaches the same handler and gets the answer a direct one would', async () => {
+  const r = await privateRoute();
+  try {
+    assert.deepEqual(await (await r.sf(`${r.base}/info`)).json(), await (await fetch(`${r.base}/info`)).json());
+    const d = makeDeposit();
+    const w = await r.sf(`${r.base}/deposit`, jsonInit('POST', d.body));
+    assert.equal(w.status, 200);
+    const j = await w.json();
+    assert.equal(j.status, 'pending');
+    assert.equal(r.store.pendingCount(), 1);
+    const again = await (await fetch(`${r.base}/deposit`, jsonInit('POST', d.body))).json();
+    assert.equal(again.box, j.box, 'the same box, whichever way it came');
+    assert.equal(r.store.pendingCount(), 1);
+    assert.deepEqual(Object.keys(await (await r.sf(`${r.base}/status/${j.box}`)).json()).sort(), ['box', 'kind', 'reward', 'status']);
+    const junk = await r.sf(`${r.base}/deposit`, { method: 'POST', body: '{"intent":{}}' });
+    assert.equal(junk.status, 400, 'the handler\'s own refusals come back as they are');
+    assert.equal((await r.sf(`${r.base}/events?from=1`)).status, 404, 'a keeper with no feed says so the same way');
+    assert.ok(r.logs.every((m) => !m.includes(d.body.hint.outputs[0].npk)));
+  } finally { r.close(); }
+});
+
+await test('the forwarder is handed nothing readable and passes on nothing of the caller\'s, and a large answer comes back whole', async () => {
+  const viaProxy = (u, init) => fetch(u, { ...init, headers: { ...init.headers, 'x-forwarded-for': '9.9.9.9', 'cf-connecting-ip': '9.9.9.9' } });
+  const r = await privateRoute({ fetchImpl: viaProxy });
+  try {
+    const d = makeDeposit();
+    assert.equal((await r.sf(`${r.base}/deposit`, jsonInit('POST', d.body))).status, 200);
+    const sent = r.forwarded.at(-1);
+    assert.deepEqual(Object.keys(sent.headers), ['content-type'], 'a content type and nothing else is sent on');
+    assert.equal(sent.body.length, 4096 + 70);
+    for (const text of ['deposit', 'outputs', 'intent', d.body.hint.outputs[0].npk.slice(0, 12)]) assert.ok(!Buffer.from(sent.body).includes(Buffer.from(text)), text);
+    // a stored history long enough to be compressed and padded
+    const store = openKeeperStore(':memory:');
+    const chain = mockChain();
+    for (let i = 0; i < 300; i++) chain.foreignTx();
+    const sync = makeLeafSync({ store, chain, zk, startBlock: 0n, confirmations: 0n, logChunk: 50n });
+    await sync.sync();
+    const handler = createIntakeHandler({ store, chain, zk, leafSync: sync, assetField, cfg: mkCfg({ gatewayKey: GATEWAY_SECRET }), now: () => T0 });
+    const keeper = createServer(handler);
+    await listen(keeper);
+    const base = `http://127.0.0.1:${keeper.address().port}/evm-pool/keeper`;
+    try {
+      const sf = makeSealedFetch({ keeper: base, chainId: 1, gateway: GATEWAY_PUB, forwarders: ['http://f.test'], now: () => T0,
+        fetchImpl: (u, init) => fetch(`${base}/sealed`, init) });
+      const direct = await (await fetch(`${base}/events?from=0`)).json();
+      const sealed = await (await sf(`${base}/events?from=0`)).json();
+      assert.ok(direct.events.length >= 300, `${direct.events.length} events`);
+      assert.deepEqual(sealed, direct);
+    } finally { keeper.close(); }
+  } finally { r.close(); }
+});
+
+await test('sealed requests are limited as the sender of the envelope is, and a listed forwarder may send ten times as much', async () => {
+  const codes = async (r, count) => {
+    const out = [];
+    for (let i = 0; i < count; i++) out.push((await r.sf(`${r.base}/wrap`, jsonInit('POST', makeWrap({ nonce: BigInt(i + 100) })))).status);
+    return out;
+  };
+  const plain = await privateRoute({ cfg: { ratePerMin: 4 } });
+  try { assert.ok((await codes(plain, 8)).includes(429), 'every caller behind one forwarder shares its allowance'); } finally { plain.close(); }
+  const listed = await privateRoute({ cfg: { ratePerMin: 4, forwarders: ['127.0.0.1'] } });
+  try { assert.deepEqual(await codes(listed, 8), Array(8).fill(200), 'a forwarder named to the keeper'); } finally { listed.close(); }
+  const direct = await privateRoute({ cfg: { ratePerMin: 4 } });
+  try {
+    let nonce = 900n;
+    const ask = (ip) => fetch(`${direct.base}/wrap`, { ...jsonInit('POST', makeWrap({ nonce: nonce++ })), headers: { 'content-type': 'application/json', 'x-forwarded-for': ip } });
+    const first = []; for (let i = 0; i < 8; i++) first.push((await ask('7.7.7.7')).status);
+    assert.ok(first.includes(429));
+    assert.equal((await ask('8.8.8.8')).status, 200, 'the limit that holds a direct caller is unchanged, and per caller');
+    // an envelope sent from a given address is limited under that address, so one sender cannot spend another's allowance
+    const from = (ip) => makeSealedFetch({ keeper: direct.base, chainId: 1, gateway: GATEWAY_PUB, forwarders: ['http://f.test'], now: () => T0,
+      fetchImpl: (u, init) => fetch(`${direct.base}/sealed`, { ...init, headers: { ...init.headers, 'x-forwarded-for': ip } }) });
+    const sealedCodes = []; for (let i = 0; i < 8; i++) sealedCodes.push((await from('6.6.6.6')(`${direct.base}/wrap`, jsonInit('POST', makeWrap({ nonce: nonce++ })))).status);
+    assert.ok(sealedCodes.includes(429), `${sealedCodes}`);
+    assert.equal((await from('5.5.5.5')(`${direct.base}/wrap`, jsonInit('POST', makeWrap({ nonce: nonce++ })))).status, 200, 'another sender is not held by it');
+  } finally { direct.close(); }
+});
+
+await test('the private route does not carry a reservation or anything a wallet does not use, and says so inside the envelope', async () => {
+  const r = await privateRoute();
+  try {
+    for (const [method, path, body] of [['POST', '/reserve', { outLeaf0: '1', outLeaf1: '2', nfs: [] }], ['POST', '/cancel', { reservation: 'a'.repeat(24) }], ['GET', '/nope', null], ['GET', '/status/zz', null], ['POST', '/info', {}], ['GET', '/sealed', null]]) {
+      const res = await r.sf(`${r.base}${path}`, { method, body: body ? JSON.stringify(body) : undefined });
+      assert.equal(res.status, 403, `${method} ${path}`);
+      assert.match((await res.json()).error, /not carried/);
+    }
+    assert.equal((await r.sf(`${r.base}/${'x'.repeat(600)}`)).status, 403);
+  } finally { r.close(); }
+});
+
+await test('a bad envelope is refused the same way whatever is wrong with it, one seen before is refused, and a large one is turned away', async () => {
+  const r = await privateRoute();
+  try {
+    const post = (bytes) => fetch(`${r.base}/sealed`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes });
+    const get = async (opts = {}) => (await sealRequest(opts.pub || GATEWAY_PUB, { method: 'GET', path: '/info' }, { now: () => opts.at ?? T0 })).bytes;
+    const good = await get();
+    const flipped = Uint8Array.from(good); flipped[1000] ^= 1;
+    const answers = [];
+    for (const bytes of [flipped, await get({ pub: Buffer.from(gatewayKeys('b2'.repeat(32)).pub).toString('hex') }), await get({ at: T0 - 1000 }), new Uint8Array(100), new Uint8Array(0)]) {
+      const res = await post(bytes);
+      const j = await res.json();
+      answers.push([res.status, j.error]);
+      assert.equal(j.t, T0, 'it says what time it has, so a caller whose clock is off can tell');
+    }
+    assert.deepEqual(answers, Array(5).fill([400, 'bad request']));
+    assert.equal((await post(good)).status, 200);
+    assert.equal((await post(good)).status, 400, 'the same envelope twice');
+    assert.equal((await post(new Uint8Array(70000))).status, 413);
+    assert.equal((await fetch(`${r.base}/sealed`)).status, 404, 'only POST');
+  } finally { r.close(); }
+});
+
+await test('the forwarder serves only its chains, limits each caller, and says plainly when the keeper does not answer', async () => {
+  let up = { status: 200, body: new Uint8Array([1, 2, 3]) };
+  const fwd = createServer(makeForwarder({ gateways: { 1: 'http://keeper.test/sealed' }, ratePerMin: 2,
+    fetchImpl: async () => { if (up === null) throw new Error('down'); return new Response(up.body, { status: up.status }); } }));
+  await listen(fwd);
+  const base = `http://127.0.0.1:${fwd.address().port}`;
+  const post = (path, body = new Uint8Array(10), ip = '4.4.4.4') => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-forwarded-for': ip }, body });
+  try {
+    const pre = await fetch(`${base}/f/1`, { method: 'OPTIONS' });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*');
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+    assert.equal((await post('/f/2')).status, 404, 'a chain it does not forward');
+    assert.equal((await fetch(`${base}/f/1`)).status, 404, 'POST only');
+    const ok = await post('/f/1', undefined, '5.5.5.5');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'application/octet-stream');
+    assert.deepEqual([...new Uint8Array(await ok.arrayBuffer())], [1, 2, 3]);
+    assert.equal((await post('/f/1', new Uint8Array(70000), '6.6.6.6')).status, 413);
+    up = { status: 400, body: new Uint8Array(1) };
+    assert.equal((await post('/f/1', undefined, '7.7.7.7')).status, 400);
+    up = { status: 503, body: new Uint8Array(1) };
+    assert.equal((await post('/f/1', undefined, '8.8.8.8')).status, 503);
+    up = null;
+    assert.equal((await post('/f/1', undefined, '9.9.9.9')).status, 502);
+    const limited = [];
+    for (let i = 0; i < 4; i++) limited.push((await post('/f/1', undefined, '3.3.3.3')).status);
+    assert.ok(limited.includes(429), `${limited}`);
+    assert.equal((await post('/f/1', undefined, '2.2.2.2')).status, 502, 'another caller is not held by it');
+  } finally { fwd.close(); }
+});
+
+await test('the gateway\'s memory of envelopes is bounded, and when full it sheds its oldest rather than turn new ones away', async () => {
+  const gateway = makeSealedGateway({ secret: GATEWAY_SECRET, prefix: '/evm-pool/keeper', now: () => T0, maxSeen: 10,
+    handle: async (req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); } });
+  const server = createServer((req, res) => gateway.handle(req, res, (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); }));
+  await listen(server);
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const post = (bytes) => fetch(url, { method: 'POST', body: bytes }).then((r) => r.status);
+  try {
+    const envelopes = await Promise.all(Array.from({ length: 25 }, async () => (await sealRequest(GATEWAY_PUB, { method: 'GET', path: '/info' }, { now: () => T0 })).bytes));
+    const codes = []; for (const e of envelopes) codes.push(await post(e));
+    assert.deepEqual(codes, Array(25).fill(200), 'a full memory never turns a new envelope away');
+    assert.equal(await post(envelopes[24]), 400, 'a recent one is still remembered');
+    assert.equal(await post(envelopes[0]), 200, 'an old one was shed, and a replay of it is answered afresh');
+  } finally { server.close(); }
+});
+
+
+// ── the private route of the multi-keeper service: one POST /sealed for every pool, and a burst of reads in one envelope ──
+
+// The service's handler as the multi-keeper service has it: /<id>/evm-pool/keeper/<route>, each keeper counting the sender by itself.
+function fakeService({ perMin = 1000, big = 0 } = {}) {
+  const seen = [];
+  const limit = new Map();
+  const serve = (req, res) => {
+    const [path, query = ''] = req.url.split('?');
+    const m = /^\/(\d+(?:-[a-z][a-z0-9]*)?)\/evm-pool\/keeper(\/.*)$/.exec(path);
+    const send = (code, body, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
+    if (!m) return send(404, { error: 'no such chain' });
+    const [, id, route] = m;
+    if (!limit.has(id)) limit.set(id, makeTokenBucket({ perMin, burst: perMin }));
+    const ip = clientKey(req);
+    if (!limit.get(id)(ip)) return send(429, { error: 'rate limited' }, { 'Retry-After': '10' });
+    seen.push({ id, route, query, ip, method: req.method });
+    if (big && route === '/events') { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(Buffer.alloc(big, 7 + Number(query.split('=')[1] || 0))); }
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => send(200, { id, route, query, body: body ? JSON.parse(body) : null }));
+  };
+  return { serve, seen };
+}
+const jsonTo = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+
+// A service behind a real server with the service route in front of it, a forwarder in front of that, and a wallet's sealed fetch through it.
+async function serviceRoute({ perMin, big, forwarders = [], ratePerMin = 20, sfOpts = {} } = {}) {
+  const svc = fakeService({ perMin, big });
+  const take = makeServiceGateway({ secret: GATEWAY_SECRET, serve: svc.serve, json: jsonTo, forwarders, ratePerMin, now: () => T0 });
+  const server = createServer((req, res) => (take(req, res) ? undefined : svc.serve(req, res)));
+  await listen(server);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const envelopes = [];
+  const fwd = createServer(makeForwarder({ gateways: { k: `${base}/sealed`, '1-xdac17f958d': `${base}/sealed` }, ratePerMin: 100_000, fetchImpl: async (url, init) => { envelopes.push(init.body.length); return fetch(url, init); } }));
+  await listen(fwd);
+  const fwdUrl = `http://127.0.0.1:${fwd.address().port}`;
+  const sf = makeSealedFetch({ keeper: base, chainId: 'k', gateway: GATEWAY_PUB, forwarders: [fwdUrl], now: () => T0, batchMs: 40, ...sfOpts });
+  return { svc, take, base, fwdUrl, envelopes, sf, close: () => { server.close(); fwd.close(); } };
+}
+
+await test('the service route carries any pool\'s routes, and a burst of reads for a dozen pools is a few envelopes, each answer its keeper\'s own', async () => {
+  const r = await serviceRoute();
+  try {
+    const ids = ['1', '8453', '4663', '1-tac', '1-tacd', '1-xdac17f958d', '1-xa0b86991c6', '8453-x833589fcd6'];
+    const paths = ids.flatMap((id) => [`/${id}/evm-pool/keeper/quote`, `/${id}/evm-pool/keeper/head`]);
+    const answers = await Promise.all(paths.map((p) => r.sf(`${r.base}${p}`).then((x) => x.json())));
+    assert.deepEqual(answers.map((a) => `/${a.id}/evm-pool/keeper${a.route}`), paths, 'each caller has its own pool\'s answer');
+    assert.ok(r.envelopes.length <= 3, `${r.envelopes.length} envelopes for ${paths.length} reads`);
+    assert.ok(r.envelopes.every((n) => n === 4096 + 70), 'each is the smallest size, so a burst does not show its size');
+    // a write is carried too, alone, with its body
+    const w = await r.sf(`${r.base}/1/evm-pool/keeper/receive`, jsonInit('POST', { chainId: 1, npk: '42' }));
+    assert.deepEqual((await w.json()).body, { chainId: 1, npk: '42' });
+    // the keepers saw the forwarder's address and not a caller's
+    assert.equal(new Set(r.svc.seen.map((x) => x.ip)).size, 1);
+  } finally { r.close(); }
+});
+
+await test('what the service route does not carry is refused inside the envelope while the rest of it is answered', async () => {
+  const r = await serviceRoute();
+  try {
+    const status = (p, init) => r.sf(`${r.base}${p}`, init).then((x) => x.status);
+    const results = await Promise.all([
+      status('/1/evm-pool/keeper/quote'),
+      status('/health'),
+      status('/token-pools'),
+      status('/chains'),
+      status('/1/evm-pool/keeper/reserve', jsonInit('POST', {})),
+      status('/1/evm-pool/keeper/cancel', jsonInit('POST', {})),
+      status('/1/evm-pool/keeper/../../health'),
+      status('/1/evm-pool/keeperx/quote'),
+      status('/1/evm-pool/keeper/head'),
+      status('/8453/evm-pool/keeper/status/0x' + 'ab'.repeat(20)),
+    ]);
+    assert.deepEqual(results, [200, 403, 403, 403, 403, 403, 403, 403, 200, 200]);
+    assert.ok(r.svc.seen.every((x) => ['/quote', '/head', `/status/0x${'ab'.repeat(20)}`].includes(x.route)), 'a refused request never reached a keeper');
+  } finally { r.close(); }
+});
+
+await test('each request in an envelope is counted by its keeper as if the sender had made it alone', async () => {
+  const r = await serviceRoute({ perMin: 4 });
+  try {
+    const codes = await Promise.all(Array.from({ length: 8 }, (_, i) => r.sf(`${r.base}/1/evm-pool/keeper/events?from=${i}`).then((x) => x.status)));
+    assert.equal(codes.filter((c) => c === 200).length, 4);
+    assert.equal(codes.filter((c) => c === 429).length, 4);
+    const busy = await r.sf(`${r.base}/1/evm-pool/keeper/head`);
+    assert.equal(busy.status, 429);
+    assert.equal(busy.headers.get('retry-after'), '10', 'a keeper\'s Retry-After comes through');
+    assert.equal((await r.sf(`${r.base}/8453/evm-pool/keeper/head`)).status, 200, 'another keeper counts for itself');
+  } finally { r.close(); }
+});
+
+await test('an envelope is counted against its sender before it is opened, and a listed forwarder may send ten times as much', async () => {
+  const post = (base, bytes) => fetch(`${base}/sealed`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: bytes });
+  const fresh = () => sealRequest(GATEWAY_PUB, { method: 'GET', path: '/1/evm-pool/keeper/head' }, { now: () => T0 }).then((x) => x.bytes);
+  const plain = await serviceRoute({ ratePerMin: 1 });
+  try {
+    const codes = []; for (let i = 0; i < 6; i++) codes.push((await post(plain.base, await fresh())).status);
+    assert.deepEqual(codes, [200, 200, 200, 429, 429, 429], 'a burst of three, then the rate');
+    const refused = await post(plain.base, await fresh());
+    assert.equal(refused.headers.get('retry-after'), '10');
+  } finally { plain.close(); }
+  const listed = await serviceRoute({ ratePerMin: 1, forwarders: ['127.0.0.1'] });
+  try {
+    const codes = []; for (let i = 0; i < 12; i++) codes.push((await post(listed.base, await fresh())).status);
+    assert.ok(codes.every((c) => c === 200), codes.join(','));
+  } finally { listed.close(); }
+});
+
+await test('answers too large to share an envelope are told to come alone, and the sealed fetch asks for each again by itself', async () => {
+  const r = await serviceRoute({ big: 3_500_000 });
+  try {
+    const bodies = await Promise.all([1, 2, 3].map((i) => r.sf(`${r.base}/1/evm-pool/keeper/events?from=${i}`).then(async (x) => ({ status: x.status, body: Buffer.from(await x.arrayBuffer()) }))));
+    for (const [i, b] of bodies.entries()) {
+      assert.equal(b.status, 200, `page ${i + 1}`);
+      assert.equal(b.body.length, 3_500_000);
+      assert.equal(b.body[0], 7 + i + 1, 'and it is its own page');
+    }
+  } finally { r.close(); }
+});
+
+await test('the service route is off without a key, a bad key stops the service without saying what it was, and only POST /sealed is taken', async () => {
+  assert.throws(() => makeServiceGateway({ secret: 'nope-not-a-key', serve: () => {}, json: jsonTo }), (e) => /EVM_POOL_KEEPER_GATEWAY_KEY/.test(e.message) && !e.message.includes('nope'));
+  const r = await serviceRoute();
+  try {
+    assert.equal((await fetch(`${r.base}/sealed`)).status, 404);
+    assert.equal(r.take({ url: '/1/evm-pool/keeper/head', method: 'GET', headers: {} }, {}), false, 'any other path is left to the service');
+    assert.equal((await fetch(`${r.base}/1/evm-pool/keeper/head`)).status, 200, 'and a direct read still works');
+  } finally { r.close(); }
+});
+
+await test('the forwarder names a gateway by an id of its own and has no id that is not its own', async () => {
+  const hits = [];
+  const fwd = createServer(makeForwarder({ gateways: { 1: 'http://one.test/s', k: 'http://k.test/s', '1-xdac17f958d': 'http://pool.test/s' }, fetchImpl: async (url) => { hits.push(url); return new Response(new Uint8Array([1]), { status: 200 }); } }));
+  await listen(fwd);
+  const base = `http://127.0.0.1:${fwd.address().port}`;
+  try {
+    const post = (id) => fetch(`${base}/f/${id}`, { method: 'POST', body: new Uint8Array(10) }).then((x) => x.status);
+    assert.deepEqual([await post('1'), await post('k'), await post('1-xdac17f958d')], [200, 200, 200]);
+    assert.deepEqual(hits, ['http://one.test/s', 'http://k.test/s', 'http://pool.test/s']);
+    for (const id of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'nope', 'k%20', 'a'.repeat(41)]) assert.equal(await post(id), 404, id);
+    assert.equal(hits.length, 3);
+  } finally { fwd.close(); }
 });
 
 console.log(`\n${n} passed`);

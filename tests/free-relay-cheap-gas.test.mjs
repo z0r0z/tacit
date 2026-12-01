@@ -21,8 +21,11 @@ function memKv() {
   return { get: async (k, t) => { const v = m.get(k); return v == null ? null : t === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { m.set(k, String(v)); }, delete: async (k) => { m.delete(k); }, list: async () => ({ keys: [], list_complete: true }), _m: m };
 }
 const day = () => new Date().toISOString().slice(0, 10);
-// A fresh env per case: the gas reading is kept per env, and the counters per KV.
-const fresh = (extra = {}) => { const kv = memKv(); return { kv, env: { CONFIDENTIAL_SETTLE: '1', REGISTRY_KV: kv, CONFIDENTIAL_KV: kv, CONFIDENTIAL_BOX_TOKEN: BOX, PROVE_RL_BURST: '1000', FREE_RELAY_GAS_TTL_MS: '0', ...extra } }; };
+// A fresh env per case: the gas reading is kept per env, and the counters per KV. The PRICE, though, is kept for eight
+// seconds in a map of the worker module's own (no env setting reaches it), so a case that reads one price would otherwise
+// be answered with the previous case's — dear gas from the case above, and every cheap-gas assertion below false. Forget
+// it with the env.
+const fresh = (extra = {}) => { worker._forgetGasPrice(); const kv = memKv(); return { kv, env: { CONFIDENTIAL_SETTLE: '1', REGISTRY_KV: kv, CONFIDENTIAL_KV: kv, CONFIDENTIAL_BOX_TOKEN: BOX, PROVE_RL_BURST: '1000', FREE_RELAY_GAS_TTL_MS: '0', OP_SHAPE_CHECK: '0', ...extra } }; };   // placeholder ops: the shape doors are not under test here
 const fixture = (f) => JSON.parse(readFileSync(new URL(`../contracts/sp1/confidential/fixtures/${f}.json`, import.meta.url), 'utf8'));
 const SHAPED = { cbtcmint: fixture('cbtc_mint_op'), cdpmint: fixture('cdp_mint_op'), cdptopup: fixture('cdp_topup_op') };
 let ip = 0, n = 0;
@@ -139,3 +142,13 @@ test('an op the relay declines to prove gives its settle back', async () => {
 });
 
 test.after(() => { globalThis.fetch = realFetch; });
+
+test('a fast-bridge lock and claim are a class of their own: what else uses up the allowance of "other" does not stop them, and their own allowance holds', async () => {
+  gasWei = gwei(0.2);
+  const { env } = fresh({ FREE_RELAY_CAP_OTHER: '2', FREE_RELAY_CAP_FAST: '3' });
+  assert.deepEqual(await many(env, 'transfer', 3), [200, 200, 429], 'the rest are taken up to their allowance of two');
+  assert.deepEqual(await many(env, 'adaptorlock', 2), [200, 200], 'a lock still goes, whatever the rest used');
+  assert.deepEqual(await many(env, 'adaptorclaim', 2), [200, 429], 'a claim shares the allowance of three with the locks, which then holds');
+  const open = fresh({ FREE_RELAY_CAP_OTHER: '1' });
+  assert.deepEqual(await many(open.env, 'adaptorlock', 4), [200, 200, 200, 200], 'with no allowance set for them only the day\'s total applies');
+});

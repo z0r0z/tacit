@@ -102,6 +102,99 @@ export function addressDayCapsForDay(schedule, day) {
 // What share of an address's day of `activity` counts: all of it up to the limit, then the limit's share of it.
 export const capFactor = (totalWei, limitWei) => (limitWei == null || totalWei <= limitWei ? 1 : Number((limitWei * 1_000_000n) / totalWei) / 1e6);
 
+// The activities whose ETH an address counts only net of what the pool paid that address the same UTC day ("20782:evmpooldeposit"):
+// ETH that comes out of the pool and goes back in is not new ETH put in, and the pool's own payout events name who it paid.
+// An address that deposits 6 ETH and is paid 6 ETH back counts 0; one paid nothing counts what it deposited.
+export function parseNetOfPayouts(raw, log = () => {}) {
+  const out = [];
+  for (const part of entries(raw)) {
+    try {
+      const m = part.match(/^(\d+):(.+)$/);
+      if (!m) throw new Error('expected <day>:<activity>,… or <day>:off');
+      const acts = new Set();
+      if (m[2].trim().toLowerCase() !== 'off') {
+        for (const a of m[2].split(',').map((x) => x.trim()).filter(Boolean)) {
+          if (!/^[a-z0-9_]+$/.test(a)) throw new Error(`"${a}" is not an activity name`);
+          acts.add(a);
+        }
+      }
+      out.push({ fromDay: Number(m[1]), acts });
+    } catch (err) {
+      log(`ignoring POINTS_NET_OF_PAYOUTS entry "${part}": ${err.message}`);
+    }
+  }
+  return bySchedule(out);
+}
+
+// The activities counted net of payouts on `day` (a Set, empty when none).
+export function netOfPayoutsForDay(schedule, day) {
+  let acts = new Set();
+  for (const e of schedule) if (e.fromDay <= day) acts = e.acts;
+  return acts;
+}
+
+// The fee a swap's pool must charge for its ETH to count in full ("20787:500" is 0.05%; a cheaper pool counts in proportion), from a day on;
+// "<day>:off" ends it. Rows already recorded keep the weight they were recorded with.
+export function parseSwapFeeWeight(raw, log = () => {}) {
+  const out = [];
+  for (const part of entries(raw)) {
+    try {
+      const m = part.match(/^(\d+):(off|\d+)$/i);
+      if (!m) throw new Error('expected <day>:<ppm> or <day>:off');
+      const ref = m[2].toLowerCase() === 'off' ? 0 : Number(m[2]);
+      if (ref > 1_000_000) throw new Error('the fee is in millionths, at most 1000000');
+      out.push({ fromDay: Number(m[1]), refPpm: ref });
+    } catch (err) {
+      log(`ignoring POINTS_SWAP_FEE_WEIGHT entry "${part}": ${err.message}`);
+    }
+  }
+  return bySchedule(out);
+}
+
+// The reference fee on `day` (0 when none applies).
+export function swapFeeRefForDay(schedule, day) {
+  let ref = 0;
+  for (const e of schedule) if (e.fromDay <= day) ref = e.refPpm;
+  return ref;
+}
+
+// Addresses whose points no longer count toward a day's split, from a day on ("20785:0xabc…,0xdef…"; entries are separated by ";" and add up).
+export function parseExcludedAddresses(raw, log = () => {}) {
+  const out = [];
+  for (const part of entries(raw)) {
+    try {
+      const m = part.match(/^(\d+):(.+)$/);
+      if (!m) throw new Error('expected <day>:<address>,…');
+      const addrs = new Set();
+      for (const a of m[2].split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error(`"${a}" is not an address`);
+        addrs.add(a.toLowerCase());
+      }
+      if (!addrs.size) throw new Error('no addresses');
+      out.push({ fromDay: Number(m[1]), addrs });
+    } catch (err) {
+      log(`ignoring POINTS_EXCLUDE_ADDRESSES entry "${part}": ${err.message}`);
+    }
+  }
+  return bySchedule(out);
+}
+
+// The addresses left out of `day` (a Set of lowercase addresses, empty when none): every entry whose day has come.
+export function excludedAddressesForDay(schedule, day) {
+  const gone = new Set();
+  for (const e of schedule) if (e.fromDay <= day) for (const a of e.addrs) gone.add(a);
+  return gone;
+}
+
+// What share of an address's day of `activity` counts: no more than the ETH it put in net of what the pool paid it, and no more than its limit.
+export function countedShare(totalWei, { limitWei = null, paidWei = null } = {}) {
+  if (totalWei <= 0n) return 1;
+  let allowed = totalWei;
+  if (paidWei != null) allowed = totalWei > paidWei ? totalWei - paidWei : 0n;
+  if (limitWei != null && limitWei < allowed) allowed = limitWei;
+  return allowed >= totalWei ? 1 : Number((allowed * 1_000_000n) / totalWei) / 1e6;
+}
+
 export function parseCategoryShareCaps(raw, log = () => {}) {
   const out = [];
   for (const part of entries(raw)) {

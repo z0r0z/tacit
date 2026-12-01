@@ -31,7 +31,9 @@ const { makeBtcWallet } = await import('../dapp/bitcoin-taproot-wallet.js');
 // computed once here so the recovery tests can assert against it without re-deriving it inline each time.
 const destXonlyOf = (priv) => bytesToHex(makeBtcWallet({ priv, hrp: 'bc', fetchUtxos: async () => [], broadcastTx: async () => {}, fetchFeeRate: async () => 1 }).wallet.xonly());
 
-const { makeCrossoutUx, CROSSOUT_BETA_CAP_RAW, CROSSOUT_TETH_CAP_RAW, CROSSOUT_TETH_MIN_RAW } = await import('../dapp/crossout-ux.js');
+const { makeCrossoutUx, NOTE_MAX_RAW, CROSSOUT_TETH_MIN_RAW, CROSSOUT_CUSDT_DEC, CROSSOUT_CUSDT_MIN_RAW } = await import('../dapp/crossout-ux.js');
+// No bridge has a cap below what one note holds; the engine still honours a cap an asset is given, which these hand it to test that it does.
+const TETH_CAP = 50_000_000n, CUSDT_CAP = 100_000_000n;
 globalThis.fetch = realFetch;
 
 const pool = makeConfidentialPool({ secp, keccak256: keccak_256, sha256: nobleSha256 });
@@ -189,11 +191,14 @@ function makeUx(world, extra = {}) {
   const [wrongAsset] = ux.eligibleNotes([{ ...NOTE, asset: withHex('ff'.repeat(32)) }]);
   ok(wrongAsset.eligible === false && wrongAsset.reason === 'not TAC', 'a non-TAC note is ineligible');
 
-  const [overCap] = ux.eligibleNotes([{ ...NOTE, value: CROSSOUT_BETA_CAP_RAW + 1n }]);
-  ok(overCap.eligible === false && /1,000 TAC beta limit/.test(overCap.reason), 'a note over the 1,000 TAC cap is ineligible, with the cap named in the reason');
+  ok(NOTE_MAX_RAW === 10n ** 18n, 'the bound is what one note holds');
+  const [big] = ux.eligibleNotes([{ ...NOTE, value: 100_000_000_001n }]);
+  ok(big.eligible === true, 'a note over the old 1,000 TAC cap is eligible: TAC has no cap');
+  const [overCap] = ux.eligibleNotes([{ ...NOTE, value: NOTE_MAX_RAW + 1n }]);
+  ok(overCap.eligible === false && /more than one bridge carries/.test(overCap.reason), 'past what a note holds it is refused, and says so');
 
-  const [atCap] = ux.eligibleNotes([{ ...NOTE, value: CROSSOUT_BETA_CAP_RAW }]);
-  ok(atCap.eligible === true, 'a note exactly at the cap is eligible (cap is inclusive)');
+  const [atCap] = ux.eligibleNotes([{ ...NOTE, value: NOTE_MAX_RAW }]);
+  ok(atCap.eligible === true, 'a note exactly at the bound is eligible (inclusive)');
 
   const [unconfirmed] = ux.eligibleNotes([{ ...NOTE, confirmed: false }]);
   ok(unconfirmed.eligible === false && unconfirmed.reason === 'unconfirmed', 'an unconfirmed note is ineligible');
@@ -204,9 +209,9 @@ function makeUx(world, extra = {}) {
   const world = makeWorld();
   const ux = makeUx(world);
   let threw = false;
-  try { await ux.start({ note: { ...NOTE, value: CROSSOUT_BETA_CAP_RAW + 1n }, walletPriv: WALLET_PRIV }); }
-  catch (e) { threw = /beta cap/.test(e.message); }
-  ok(threw, 'start() refuses a note over the beta cap without settling anything');
+  try { await ux.start({ note: { ...NOTE, value: NOTE_MAX_RAW + 1n }, walletPriv: WALLET_PRIV }); }
+  catch (e) { threw = /more than one bridge carries/.test(e.message); }
+  ok(threw, 'start() refuses a note past what one bridge carries without settling anything');
 }
 
 // ---- full happy path: settled -> covered -> mint-signed -> mint-submitted -> minted ----
@@ -330,6 +335,27 @@ function makeUx(world, extra = {}) {
   ok(covered.stage === 'covered', 'a recovered record advances normally afterward');
 }
 
+// ---- recoverFromEthTx on a bridge Bitcoin has already credited: recorded as done, not signed for a second time ----
+{
+  const world = makeWorld();
+  const ux = makeUx(world);
+  const destXonly = destXonlyOf(WALLET_PRIV);
+  const rDest = deriveCrossoutBlinding(WALLET_PRIV, NOTE.nullifier);
+  const { cx, cy } = pool.commitXY(NOTE.value, rDest);
+  const destCommitment = pool.btcNoteLeaf(ASSET, cx, cy, withHex(destXonly));
+  const settleTxHash = withHex('d1'.repeat(32));
+  world.setEthReceipt(settleTxHash, {
+    blockNumber: '0x' + (77778).toString(16),
+    logs: [buildCrossOutRecordedLog({ claimId: CLAIM_ID, destChain: 1, destCommitment, nullifier: NOTE.nullifier, assetId: ASSET })],
+  });
+  world.setCredit({ decided: true, minted: true, status: 'minted', mintedTxid: 'ab'.repeat(32) });
+  const rec = await ux.recoverFromEthTx(settleTxHash, WALLET_PRIV, { amount: NOTE.value });
+  ok(rec.stage === 'minted' && rec.creditedTxid === 'ab'.repeat(32), 'a bridge the service says is minted is recorded as minted, with its Bitcoin transaction');
+  const before = world.broadcasts ? world.broadcasts.length : 0;
+  await ux.advance(WALLET_PUB, NOTE.nullifier).catch(() => {});
+  ok((world.broadcasts ? world.broadcasts.length : 0) === before, 'and nothing is signed or sent for it again');
+}
+
 // ---- recoverFromEthTx refuses rather than misfiling on any wrong input ----
 {
   const world = makeWorld();
@@ -364,21 +390,21 @@ function makeUx(world, extra = {}) {
 
 // ---- more than one asset: tETH beside TAC, each with its own cap and minimum ----
 const TETH = withHex('3c'.repeat(32));
-const MULTI = { assets: [{ assetId: ASSET, ticker: 'TAC', capRaw: CROSSOUT_BETA_CAP_RAW }, { assetId: TETH, ticker: 'tETH', capRaw: CROSSOUT_TETH_CAP_RAW, minRaw: CROSSOUT_TETH_MIN_RAW }] };
+const MULTI = { assets: [{ assetId: ASSET, ticker: 'TAC' }, { assetId: TETH, ticker: 'tETH', capRaw: TETH_CAP, minRaw: CROSSOUT_TETH_MIN_RAW }] };
 const TNOTE = { nullifier: withHex('7f'.repeat(32)), value: 4_000_000n, blinding: 0x4321n, asset: TETH, confirmed: true };
 {
   const world = makeWorld();
   const ux = makeUx(world, MULTI);
   const [t, tac, other, over, under, atCap, atMin] = ux.eligibleNotes([TNOTE, NOTE, { ...TNOTE, asset: withHex('ff'.repeat(32)) },
-    { ...TNOTE, value: CROSSOUT_TETH_CAP_RAW + 1n }, { ...TNOTE, value: CROSSOUT_TETH_MIN_RAW - 1n }, { ...TNOTE, value: CROSSOUT_TETH_CAP_RAW }, { ...TNOTE, value: CROSSOUT_TETH_MIN_RAW }]);
+    { ...TNOTE, value: TETH_CAP + 1n }, { ...TNOTE, value: CROSSOUT_TETH_MIN_RAW - 1n }, { ...TNOTE, value: TETH_CAP }, { ...TNOTE, value: CROSSOUT_TETH_MIN_RAW }]);
   ok(t.eligible && tac.eligible, 'a tETH note and a TAC note are both eligible when both are configured');
   ok(!other.eligible && other.reason === 'not an asset this bridge takes', 'an asset that is neither is refused, without naming one asset when two are configured');
-  ok(!over.eligible && /over the 0\.5 tETH beta limit/.test(over.reason), 'a tETH note over its own cap is refused, the cap named in tETH');
+  ok(!over.eligible && /carries \(0\.5 tETH\)/.test(over.reason), 'a tETH note over its own cap is refused, the cap named in tETH');
   ok(!under.eligible && /under the 0\.001 tETH minimum/.test(under.reason), 'a tETH note under its minimum is refused');
   ok(atCap.eligible && atMin.eligible, 'both limits are inclusive');
   ok(ux.assets.length === 2 && ux.assetOf(TETH).ticker === 'tETH', 'the configured assets are readable');
   // TAC's cap does not bleed into tETH and the reverse: a TAC note far over tETH's cap is fine.
-  ok(ux.eligibleNotes([{ ...NOTE, value: CROSSOUT_TETH_CAP_RAW * 100n }])[0].eligible, 'a TAC note far over tETH\'s cap is still eligible as TAC');
+  ok(ux.eligibleNotes([{ ...NOTE, value: TETH_CAP * 100n }])[0].eligible, 'a TAC note far over tETH\'s cap is still eligible as TAC');
 }
 
 // ---- start() with a relay fee: the Bitcoin note is the note less the fee, and the record says both ----
@@ -402,12 +428,43 @@ const TNOTE = { nullifier: withHex('7f'.repeat(32)), value: 4_000_000n, blinding
   ok(!stripHex(signed.mint.revealHex).includes('a5'.repeat(32)), 'and not the TAC asset id');
 }
 
+// ---- cUSDT: USDT at its own six decimals, the pool id of its escrow registration (no Bitcoin link), a $2 minimum ----
+const CUSDT = withHex('c5'.repeat(32));
+const USDT_ASSET = { assetId: CUSDT, ticker: 'cUSDT', capRaw: CUSDT_CAP, minRaw: CROSSOUT_CUSDT_MIN_RAW, dec: CROSSOUT_CUSDT_DEC };
+const UNOTE = { nullifier: withHex('6e'.repeat(32)), value: 5_000_000n, blinding: 0x777n, asset: CUSDT, confirmed: true };
+{
+  ok(CROSSOUT_CUSDT_DEC === 6 && CROSSOUT_CUSDT_MIN_RAW === 2_000_000n && CUSDT_CAP === 100_000_000n, 'the minimum is 2 USDT, and a cap it is given reads in six-decimal units');
+  const world = makeWorld();
+  const ux = makeUx(world, { assets: [...MULTI.assets, USDT_ASSET] });
+  const [good, over, under, atCap, atMin] = ux.eligibleNotes([UNOTE, { ...UNOTE, value: CUSDT_CAP + 1n }, { ...UNOTE, value: CROSSOUT_CUSDT_MIN_RAW - 1n },
+    { ...UNOTE, value: CUSDT_CAP }, { ...UNOTE, value: CROSSOUT_CUSDT_MIN_RAW }]);
+  ok(good.eligible, 'a cUSDT note is eligible beside TAC and tETH');
+  ok(!over.eligible && /carries \(100 cUSDT\)/.test(over.reason), 'over the cap, the cap is named in USDT (100, not 1)');
+  ok(!under.eligible && /under the 2 cUSDT minimum/.test(under.reason), 'under the minimum, the minimum is named in USDT (2, not 0.02)');
+  ok(atCap.eligible && atMin.eligible, 'both limits are inclusive');
+  ok(ux.assetOf(CUSDT).dec === 6 && ux.assetOf(TETH).dec === undefined, 'the six-decimal asset carries its decimals; the eight-decimal ones need not');
+  ok(/carries \(0\.5 tETH\)/.test(ux.eligibleNotes([{ ...TNOTE, value: TETH_CAP + 1n }])[0].reason), 'tETH\'s limits still read at eight places');
+
+  // 5 USDT with the relay's fee of 0.5 USDT: 4.5 arrives, the burn carries both, and the signed Bitcoin step names the cUSDT id
+  const rec = await ux.start({ note: UNOTE, walletPriv: WALLET_PRIV, fee: 500_000n });
+  const call = world.crossOutCalls[0];
+  ok(call.amount === 4_500_000n && call.fee === 500_000n, 'crossOut is asked to burn 4.5 USDT to Bitcoin and 0.5 to the relay');
+  ok(rec.source.ticker === 'cUSDT' && rec.source.assetId.toLowerCase() === CUSDT.toLowerCase(), 'the record names cUSDT');
+  world.setEthCovered(true);
+  await ux.advance(WALLET_PUB, UNOTE.nullifier);
+  const signed = await ux.advance(WALLET_PUB, UNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(signed.stage === 'mint-signed' && stripHex(signed.mint.revealHex).includes('c5'.repeat(32)), 'the signed reveal carries the cUSDT id');
+  let m = null;
+  try { await makeUx(makeWorld(), { assets: [...MULTI.assets, USDT_ASSET] }).start({ note: { ...UNOTE, value: CROSSOUT_CUSDT_MIN_RAW - 1n }, walletPriv: WALLET_PRIV }); } catch (e) { m = e.message; }
+  ok(m && /minimum/.test(m), 'start() refuses a bridge under 2 USDT');
+}
+
 // ---- start() refuses what it must before settling anything ----
 {
   const world = makeWorld();
   const ux = makeUx(world, MULTI);
   const refuses = async (args, re, what) => { let m = null; try { await ux.start({ walletPriv: WALLET_PRIV, ...args }); } catch (e) { m = e.message; } ok(m && re.test(m) && world.crossOutCalls.length === 0, what); };
-  await refuses({ note: { ...TNOTE, value: CROSSOUT_TETH_CAP_RAW + 1n } }, /beta cap/, 'start() refuses a tETH note over its cap without calling crossOut');
+  await refuses({ note: { ...TNOTE, value: TETH_CAP + 1n } }, /more than one bridge carries/, 'start() refuses a tETH note over its cap without calling crossOut');
   await refuses({ note: { ...TNOTE, value: CROSSOUT_TETH_MIN_RAW - 1n } }, /minimum/, 'start() refuses one under its minimum');
   await refuses({ note: { ...TNOTE, asset: withHex('ff'.repeat(32)) } }, /cannot be bridged/, 'start() refuses an unknown asset');
   await refuses({ note: TNOTE, fee: TNOTE.value }, /relay fee must be under/, 'start() refuses a fee that takes the whole note');
@@ -1153,6 +1210,276 @@ const TNOTE = { nullifier: withHex('7f'.repeat(32)), value: 4_000_000n, blinding
   const real = Date.now; Date.now = () => real() + 7 * 3600e3;
   try { ok((await ux.cancelIntent(WALLET_PUB, TNOTE.nullifier)) === null && ux.list(WALLET_PUB).length === 0, 'and let go once six hours have passed with no burn found for it'); }
   finally { Date.now = real; }
+}
+
+// ---- a bridge that arrives ready for Ethereum: once its mint confirms and is credited, the minted note is bound where it landed ----
+{
+  const { tacit } = await import('./lib/btc-sim.mjs');
+  const { tacitKit } = await import('../dapp/adaptor-btc-tx.js');
+  const BINDING = withHex('b1'.repeat(32));
+  const world = makeWorld();
+  // the burn commits the note the key opens (the default crossOut blinding), as the live pool does
+  const crossOut = async (args) => {
+    const r = await world.crossOut(args);
+    const { cx, cy } = pool.commitXY(args.amount, deriveCrossoutBlinding(WALLET_PRIV, NOTE.nullifier));
+    return { ...r, crossOuts: [{ ...r.crossOuts[0], cx, cy }] };
+  };
+  const ux = makeUx(world, { crossOut, bindKit: tacitKit(tacit), bindTarget: () => BINDING });
+  const rec0 = await ux.start({ note: NOTE, walletPriv: WALLET_PRIV, ready: true });
+  ok(rec0.ready === true, 'a TAC bridge started ready is marked so');
+  world.setEthCovered(true);
+  await ux.advance(WALLET_PUB, NOTE.nullifier);
+  await ux.advance(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+  const sub = await ux.advance(WALLET_PUB, NOTE.nullifier);
+  world.mineRevealTxid(sub.mint.revealTxid);
+  ok((await ux.advance(WALLET_PUB, NOTE.nullifier)).stage === 'mint-confirmed', 'its mint confirms');
+  world.setCredit({ decided: false, minted: false });
+  const undecided = await ux.advance(WALLET_PUB, NOTE.nullifier);
+  ok(undecided.stage === 'mint-confirmed' && !ux.bindDue(undecided), 'a mint the worker has not credited yet is neither arrived nor due to be bound');
+  world.setCredit({ decided: true, minted: true });
+  const sent = world.broadcasts.length;
+  const arrived = await ux.advance(WALLET_PUB, NOTE.nullifier);
+  ok(arrived.stage === 'minted' && world.broadcasts.length === sent, 'it arrives when credited, with no key and nothing signed, as any bridge does');
+  ok(ux.bindDue(arrived), 'and is then due to be made ready');
+  let threw = null; try { await ux.bindNow(WALLET_PUB, NOTE.nullifier, {}); } catch (e) { threw = e.message; }
+  ok(/needs the wallet key/.test(threw || ''), 'making it ready needs the key');
+  world.setUtxos([]);
+  threw = null; try { await ux.bindNow(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV }); } catch (e) { threw = e; }
+  ok(threw && threw.fundWait && threw.needSats > 0 && ux.list(WALLET_PUB)[0].bindError?.fundWait, 'with no free coin it waits for one, saying how many sats, and keeps that on the record');
+  world.setUtxos([{ txid: '62'.repeat(32), vout: 0, value: 40_000 }]);
+  const done = await ux.bindNow(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(done.stage === 'minted' && done.bind && done.bind.sent === true && !done.bindError && !ux.bindDue(done), 'with the key and a coin, what it minted is bound, and nothing more is due');
+  ok(world.broadcasts.length === sent + 2 && world.broadcasts[sent] === done.bind.commitHex && world.broadcasts[sent + 1] === done.bind.revealHex, 'the bind is sent commit then reveal');
+  const { parseTx } = await import('../worker-relay/src/lib/btc-pool-chain.js');
+  const p = parseTx(hexToBytes(done.bind.revealHex)).tx;
+  ok(p.vin[1].txid === done.mint.revealTxid && p.vin[1].vout === 0 && p.vin[1].witness.length === 1 && p.vin[1].witness[0].length === 64, 'it spends the minted note by key path');
+  const env = tacit.txOutputEnvelope({ vin: p.vin.map((i) => ({ txid: i.txid, vout: i.vout, witness: i.witness.map(bytesToHex) })), vout: p.vout.map((o) => ({ scriptpubkey: bytesToHex(o.scriptPubKey), value: Number(o.value) })) });
+  ok(env.opcode === 0x39 && bytesToHex(env.payload.subarray(1, 33)) === stripHex(BINDING), 'as a bound transfer naming the pool');
+  ok(bytesToHex(p.vout[0].scriptPubKey) === '5120' + stripHex(done.destXonly), 'to the same Taproot address');
+  ok((await ux.bindNow(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV })).bind.txid === done.bind.txid && world.broadcasts.length === sent + 2, 'asked again, it sends nothing more');
+  // a bridge not started ready, or an engine with no codec, is not bound
+  const world2 = makeWorld();
+  const ux2 = makeUx(world2, { crossOut: async (a) => world2.crossOut(a) });
+  ok(!(await ux2.start({ note: NOTE, walletPriv: WALLET_PRIV, ready: true })).ready, 'an engine with no bind codec starts no ready bridge');
+}
+
+// ---- a token the pool escrows, added at run time (tacit.js addBridgedAsset pushes into the engine's own asset list) ----
+{
+  const world = makeWorld();
+  const ux = makeUx(world);
+  const SPX = withHex('45addc633189749428e8fc36ea4ca067fcb4b0c7abc186a095360db10dbe0b48');
+  ok(ux.assetOf(SPX) === null, 'an asset nobody named is not one the bridge takes');
+  const [before] = ux.eligibleNotes([{ ...NOTE, asset: SPX, value: 5_000_000n }]);
+  ok(before.eligible === false && /not an asset this bridge takes|not TAC/.test(before.reason), 'its note is refused before it is named');
+  // named with a cap of 0 (the engine still honours one it is given): nothing new starts
+  const row = { assetId: SPX, ticker: 'SPX', capRaw: 0n, minRaw: 0n, dec: 8 };
+  ux.assets.push({ ...row });
+  const [unpriced] = ux.eligibleNotes([{ ...NOTE, asset: SPX, value: 5_000_000n }]);
+  ok(unpriced.eligible === false && /carries \(0 SPX\)/.test(unpriced.reason), 'named with a cap of 0, no note is eligible');
+  // priced: the engine's copy is updated in place, as addBridgedAsset does
+  Object.assign(ux.assetOf(SPX), { capRaw: 20_000_000_000n, minRaw: 200_000n });
+  const [inRange, tooBig, tooSmall] = ux.eligibleNotes([{ ...NOTE, asset: SPX, value: 5_000_000n }, { ...NOTE, asset: SPX, value: 20_000_000_001n }, { ...NOTE, asset: SPX, value: 199_999n }]);
+  ok(inRange.eligible === true, 'within its limits a note of it is eligible');
+  ok(tooBig.eligible === false && /carries \(200 SPX\)/.test(tooBig.reason), 'over the cap it is refused, the cap shown at the token\'s own 8 decimals');
+  ok(tooSmall.eligible === false && /under the 0\.002 SPX minimum/.test(tooSmall.reason), 'under the minimum it is refused, the minimum shown the same way');
+  // a six-decimal token shows its limits at six decimals
+  const T6 = withHex('11'.repeat(32));
+  ux.assets.push({ assetId: T6, ticker: 'XYZ', capRaw: 100_000_000n, minRaw: 2_000_000n, dec: 6 });
+  const [six] = ux.eligibleNotes([{ ...NOTE, asset: T6, value: 100_000_001n }]);
+  ok(six.eligible === false && /carries \(100 XYZ\)/.test(six.reason), 'a six-decimal token\'s cap reads at six decimals');
+  const [tac] = ux.eligibleNotes([NOTE]);
+  ok(tac.eligible === true, 'TAC is unchanged by the others');
+}
+
+// ---- a token added at run time crosses by the same stages, under its own id, and is held to the limits its price gave ----
+{
+  const RT = withHex('45'.repeat(32));
+  const RNOTE = { nullifier: withHex('5a'.repeat(32)), value: 50_000_000n, blinding: 0x999n, asset: RT, confirmed: true };
+  const world = makeWorld();
+  const ux = makeUx(world, MULTI);
+  ux.assets.push({ assetId: RT, ticker: 'SPX', capRaw: 20_000_000_000n, minRaw: 200_000n, dec: 8 });
+  ok(ux.eligibleNotes([RNOTE])[0].eligible === true, 'a note of it is eligible once it is named with limits');
+  const rec = await ux.start({ note: RNOTE, walletPriv: WALLET_PRIV, fee: 0n });
+  const call = world.crossOutCalls[0];
+  ok(call.amount === 50_000_000n && call.fee === 0n, 'with no relay fee the whole note is burned, nothing left over');
+  ok(rec.source.assetId.toLowerCase() === RT.toLowerCase() && rec.source.ticker === 'SPX' && rec.source.amount === 50_000_000n, 'the record names the token it carries');
+  world.setEthCovered(true);
+  const covered = await ux.advance(WALLET_PUB, RNOTE.nullifier);
+  const signed = await ux.advance(WALLET_PUB, RNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(covered.stage === 'covered' && signed.stage === 'mint-signed', 'it walks the same stages as tETH');
+  ok(stripHex(signed.mint.revealHex).includes('45'.repeat(32)), 'the signed Bitcoin reveal carries the token\'s own asset id');
+  ok(!stripHex(signed.mint.revealHex).includes('a5'.repeat(32)) && !stripHex(signed.mint.revealHex).includes('3c'.repeat(32)), 'and neither TAC\'s nor tETH\'s');
+  // a repriced token: the engine's copy is updated in place and the next note is held to the new cap
+  Object.assign(ux.assetOf(RT), { capRaw: 10_000_000n });
+  ok(ux.eligibleNotes([{ ...RNOTE, nullifier: withHex('5b'.repeat(32)) }])[0].eligible === false, 'after a lower cap a note over it is refused');
+  // a cap of 0 (no price): nothing new starts, but the record already under way still advances (above)
+  Object.assign(ux.assetOf(RT), { capRaw: 0n });
+  let threw = false; try { await ux.start({ note: { ...RNOTE, nullifier: withHex('5c'.repeat(32)) }, walletPriv: WALLET_PRIV, fee: 0n }); } catch { threw = true; }
+  ok(threw, 'with no limit a new crossing is refused at start');
+  ok(ux.list(WALLET_PUB).some((r) => r.source.ticker === 'SPX' && r.stage === 'mint-signed'), 'and the crossing already under way is still there to advance');
+}
+
+// ---- a claim already minted by another pair (another browser's copy of the same bridge) is not minted again ----
+// (seen on mainnet 2026-11-15: a second browser holding a stale 'settling' copy saw the burn settled and sent a second commit; the reflection skips a
+// second mint of a claim, so those sats were spent for nothing)
+{
+  const world = makeWorld();
+  world.setUtxos([{ txid: FUND_TXID, vout: 0, value: 200_000 }]);
+  const ux = makeUx(world, MULTI);
+  await ux.start({ note: TNOTE, walletPriv: WALLET_PRIV, fee: 0n });
+  world.setEthCovered(true);
+  const covered = await ux.advance(WALLET_PUB, TNOTE.nullifier);
+  ok(covered.stage === 'covered', 'a copy of the bridge reaches covered');
+  world.setCredit({ decided: true, minted: false, status: 'minted', mintedTxid: 'cd'.repeat(32) });
+  const done = await ux.advance(WALLET_PUB, TNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(done.stage === 'minted' && done.mintedElsewhere === true && done.creditedTxid === 'cd'.repeat(32) && !done.mint, 'at the Bitcoin step a claim the worker has as minted by another pair is marked minted, with nothing signed');
+  ok(world.broadcasts.length === 0, 'and nothing is sent to Bitcoin');
+  ok(/claim=/.test(new URLSearchParams(world.creditQuery()).toString()) && world.creditQuery().txid === '00'.repeat(32), 'the worker is asked about the claim, not a txid of its own');
+}
+{
+  // a pair already signed (the copy got that far) is not broadcast either
+  const world = makeWorld();
+  world.setUtxos([{ txid: FUND_TXID, vout: 0, value: 200_000 }]);
+  const ux = makeUx(world, MULTI);
+  await ux.start({ note: TNOTE, walletPriv: WALLET_PRIV, fee: 0n });
+  world.setEthCovered(true);
+  await ux.advance(WALLET_PUB, TNOTE.nullifier);
+  world.setCredit({ decided: false, minted: false });
+  const signed = await ux.advance(WALLET_PUB, TNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(signed.stage === 'mint-signed', 'with no mint recorded the copy signs its pair');
+  world.setCredit({ decided: true, minted: false, status: 'minted', mintedTxid: 'ef'.repeat(32) });
+  const done = await ux.advance(WALLET_PUB, TNOTE.nullifier);
+  ok(done.stage === 'minted' && done.mintedElsewhere === true && world.broadcasts.length === 0, 'a signed pair whose claim another pair minted is not broadcast');
+  // its own pair being the recorded one is not "elsewhere": the stages after follow it as before
+  const world2 = makeWorld();
+  world2.setUtxos([{ txid: FUND_TXID, vout: 0, value: 200_000 }]);
+  const ux2 = makeUx(world2, MULTI);
+  await ux2.start({ note: TNOTE, walletPriv: WALLET_PRIV, fee: 0n });
+  world2.setEthCovered(true);
+  await ux2.advance(WALLET_PUB, TNOTE.nullifier);
+  world2.setCredit({ decided: false, minted: false });
+  const own = await ux2.advance(WALLET_PUB, TNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  world2.setCredit({ decided: false, minted: false, status: 'minted', mintedTxid: own.mint.revealTxid });
+  const sent = await ux2.advance(WALLET_PUB, TNOTE.nullifier);
+  ok(sent.stage === 'mint-submitted' && !sent.mintedElsewhere && world2.broadcasts.length === 2, 'a record whose own reveal is the recorded mint goes on as before');
+}
+// a worker that cannot answer does not stop the Bitcoin step (as before)
+{
+  const world = makeWorld();
+  world.setUtxos([{ txid: FUND_TXID, vout: 0, value: 200_000 }]);
+  const ux = makeUx(world, MULTI);
+  await ux.start({ note: TNOTE, walletPriv: WALLET_PRIV, fee: 0n });
+  world.setEthCovered(true);
+  await ux.advance(WALLET_PUB, TNOTE.nullifier);
+  world.setCreditDown(true);
+  const signed = await ux.advance(WALLET_PUB, TNOTE.nullifier, { walletPriv: WALLET_PRIV });
+  ok(signed.stage === 'mint-signed', 'with the worker down the copy still signs its pair');
+}
+
+// ---- Tacit's relay sends the Bitcoin step: the page asks, waits on it, and sends it itself when the relay declines or never starts ----
+{
+  const relayWorld = ({ ready = true, status = 'queued', reason = null } = {}) => {
+    const world = makeWorld(), base = world.fetchImpl, asks = [];
+    const st = { ready, status, reason };
+    world.fetchImpl = async (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname.endsWith('/crossout/relay/info')) return { ok: true, json: async () => ({ enabled: true, ready: st.ready }) };
+      if (u.pathname.endsWith('/crossout/relay') && init && init.method === 'POST') { asks.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ status: 'queued' }) }; }
+      if (u.pathname.endsWith('/crossout/relay')) return { ok: true, json: async () => ({ status: st.status, reason: st.reason, revealTxid: st.status === 'sent' ? 'ab'.repeat(32) : null }) };
+      return base(url, init);
+    };
+    return { world, asks, st };
+  };
+  const walk = async (ux, world) => {
+    await ux.start({ note: NOTE, walletPriv: WALLET_PRIV });
+    await ux.advance(WALLET_PUB, NOTE.nullifier);           // settled: asks the relay
+    world.setEthCovered(true);
+    return ux.advance(WALLET_PUB, NOTE.nullifier);          // covered
+  };
+
+  // ready: the page asks once, with the claim's own fields, and does not send the step itself while the relay has it
+  {
+    const { world, asks, st } = relayWorld();
+    let t = 1_000_000;
+    const ux = makeUx(world, { clock: () => t });
+    const covered = await walk(ux, world);
+    ok(asks.length === 1 && asks[0].claimId === covered.settle.claimId && stripHex(asks[0].destXonly) === stripHex(covered.destXonly) && asks[0].cx === covered.settle.cx && asks[0].ethBlock === covered.settle.ethBlock,
+      'relay: once the burn is settled the page asks the relay, with the claim, its commitment, its key and its block');
+    ok(covered.relay && covered.relay.status === 'queued', 'relay: the ask is kept on the record');
+    const held = await ux.advance(WALLET_PUB, NOTE.nullifier);
+    ok(held.stage === 'covered' && world.broadcasts.length === 0 && asks.length === 1, 'relay: while the relay has it, the page sends nothing, needs no key, and does not ask again');
+    st.status = 'sent';
+    t += 6 * 3600e3;
+    const inFlight = await ux.advance(WALLET_PUB, NOTE.nullifier);
+    ok(inFlight.stage === 'covered' && world.broadcasts.length === 0 && inFlight.relay.status === 'sent' && inFlight.relay.revealTxid === 'ab'.repeat(32), 'relay: a step the relay has sent is waited on past the grace, never sent twice');
+    world.setCredit({ decided: true, minted: false, status: 'minted', mintedTxid: 'ab'.repeat(32) });
+    const minted = await ux.advance(WALLET_PUB, NOTE.nullifier);
+    ok(minted.stage === 'minted' && minted.creditedTxid === 'ab'.repeat(32), 'relay: once credited, the bridge is minted with the relay\'s reveal');
+  }
+  // sent but never credited: after 12 hours the page sends its own step
+  {
+    const { world, st } = relayWorld();
+    const base = world.fetchImpl;
+    world.fetchImpl = async (url, init) => {
+      const u = new URL(url, 'http://x');
+      if (u.pathname.endsWith('/crossout/relay') && !(init && init.method === 'POST') && st.status === 'sent') return { ok: true, json: async () => ({ status: 'sent', revealTxid: 'ab'.repeat(32), sentAt: sentAtV }) };
+      return base(url, init);
+    };
+    let t = 9_000_000, sentAtV = t + 3600e3;
+    const ux = makeUx(world, { clock: () => t });
+    await walk(ux, world);
+    st.status = 'sent';
+    t += 4 * 3600e3;
+    const held = await ux.advance(WALLET_PUB, NOTE.nullifier);
+    ok(held.stage === 'covered' && held.relay.sentAt === sentAtV && world.broadcasts.length === 0, 'relay: a sent step within twelve hours of being sent is waited on');
+    t += 10 * 3600e3;
+    const own = await ux.advance(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+    ok(own.stage === 'mint-signed', 'relay: a step sent twelve hours ago that never credited is the page\'s to send');
+  }
+  // declined: the page sends it from the holder's own sats
+  {
+    const { world, st } = relayWorld();
+    const ux = makeUx(world);
+    await walk(ux, world);
+    st.status = 'declined'; st.reason = 'budget';
+    const own = await ux.advance(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+    ok(own.stage === 'mint-signed' && own.relay.status === 'declined' && own.relay.reason === 'budget', 'relay: a step the relay declines is signed by the page from the holder\'s own coin');
+  }
+  // asked but never started: after the grace the page sends it
+  {
+    const { world } = relayWorld();
+    let t = 5_000_000;
+    const ux = makeUx(world, { clock: () => t });
+    await walk(ux, world);
+    t += 2 * 3600e3;
+    let threw = false;
+    try { await ux.advance(WALLET_PUB, NOTE.nullifier); } catch { threw = true; }
+    ok(!threw && world.broadcasts.length === 0, 'relay: within three hours of the proof an unstarted ask is still waited on');
+    t += 2 * 3600e3;
+    const own = await ux.advance(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+    ok(own.stage === 'mint-signed', 'relay: past the grace, an ask the relay never started is the page\'s to send');
+  }
+  // not ready: no ask, and the page's path is today's
+  {
+    const { world, asks } = relayWorld({ ready: false });
+    const ux = makeUx(world);
+    const covered = await walk(ux, world);
+    ok(asks.length === 0 && !covered.relay, 'relay: a relay that is not ready is not asked');
+    const own = await ux.advance(WALLET_PUB, NOTE.nullifier, { walletPriv: WALLET_PRIV });
+    ok(own.stage === 'mint-signed', 'relay: and the page signs the step as before');
+  }
+  // preflight: with the relay ready, no coin is asked for
+  {
+    const { world } = relayWorld();
+    world.setUtxos([]);
+    const ux = makeUx(world);
+    const pf = await ux.preflight({ walletPriv: WALLET_PRIV });
+    ok(pf.relay.ready === true && !pf.warnings.some((w) => w.name === 'funding'), 'relay: preflight asks for no coin when the relay pays the step');
+    const off = relayWorld({ ready: false });
+    off.world.setUtxos([]);
+    const pf2 = await makeUx(off.world).preflight({ walletPriv: WALLET_PRIV });
+    ok(pf2.relay.ready === false && pf2.warnings.some((w) => w.name === 'funding'), 'relay: without it, the coin is asked for as before');
+  }
 }
 
 console.log(`\n${n} crossout-ux checks passed${failures ? `, ${failures} FAILED` : ''}`);

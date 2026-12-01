@@ -24,6 +24,9 @@ test('board proving needs the switch on and the last credit reading at its floor
   assert.equal(boardProving({ enabled: true, credit: { wei: 39n * PROVE, at: 1 }, minWei }), false, 'under the floor');
   assert.equal(boardProving({ enabled: true, credit: null, minWei }), false, 'nothing read yet');
   assert.equal(boardProving({ enabled: false, credit: { wei: 100n * PROVE, at: 1 }, minWei }), false, 'switched off');
+  assert.equal(boardProving({ enabled: true, credit: null, minWei, ownProver: true }), true, 'the prover board makes the proofs: no credit needed');
+  assert.equal(boardProving({ enabled: true, credit: { wei: 0n, at: 1 }, minWei, ownProver: true }), true, 'nor any credit left');
+  assert.equal(boardProving({ enabled: false, credit: null, minWei, ownProver: true }), false, 'still off when switched off');
 });
 
 test('the notes are public: nothing about gas, credit or balances, and each reads as what it is', () => {
@@ -124,7 +127,7 @@ test('the settle loop sends board proofs while paused, claims nothing, and says 
   assert.ok(at('await openCycle()') < at('if (paused) return false;'), 'sending from the open board (gas, not PROVE) runs while paused');
   assert.ok(at('if (paused) return false;') < at('await batchCycle()') && at('if (paused) return false;') < at('await confidentialJob('), 'nothing is claimed while paused');
   assert.ok(at('await pauseOn(e);') < at('error: `prove failed: ${safeErr(e)}`'), 'the pause (and its note) comes before the failed ack');
-  assert.match(src, /if \(!worked\) \{ if \(!standing\) await heartbeatIdle\(/, 'an idle beat never hides the standing note');
+  assert.match(src, /if \(!worked\) \{ if \(!standing\) await sendBeatIdle\(/, 'an idle beat never hides the standing note');
   assert.match(src, /async function settleOne\(j\) \{\n\s*if \(pause\.paused\(\)\)/, 'a batch member claimed before the pause is not proved');
 });
 

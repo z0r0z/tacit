@@ -1,9 +1,12 @@
-import { MULTICALL3, TAC_POOL_ASSET_ID, CETH_POOL_ASSET_ID, _internal } from '/evm-trade-venues.js?cb=5a940508';
+import { MULTICALL3, TAC_POOL_ASSET_ID, CETH_POOL_ASSET_ID, _internal } from '/evm-trade-venues.js?cb=9aac0fac';
 import { keccak_256 } from '/vendor/tacit-deps.min.js';
-import { ethCall, rpc, wordAt, word, strip } from '/trade/util.js?cb=dcf3a4f2';
-import { POOL, heldHistory } from '/teth/read.js?cb=f00ab10f';
+import { ETH_LOG_NODES } from '/eth-nodes.js';
+import { ethCall, rpc, wordAt, word, strip } from '/trade/util.js?cb=9c8b4133';
+import { POOL, heldHistory } from '/teth/read.js?cb=3784b81d';
+import { ENGINE, SPAN, filterFor, withTimes, eventsOf } from '/cbtc/events.js?cb=c1f0389c';
+import { BASE } from '/cbtc/history-base.js?cb=e10ff809';
 
-export const ENGINE = '0x000000003f608BDdF0ca45934003ffb9DbDF70DB';
+export { ENGINE };
 export const WSTETH = '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0';
 export const CBTC_ID = '0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8';
 export const CUSD_ID = '0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d';
@@ -81,20 +84,41 @@ export function farmApr(row, program, { ethUsd, tacEth }) {
   return bondedUsd > 0 ? (row.farm.perDay * 365 * tacEth * ethUsd) / bondedUsd * 100 : null;
 }
 
-const TOPIC = { posted: '0x0c008a699968f2a24063b7eb14d9239b2430c502fda280245345c78cbc47b7c1', minted: '0x232c7d098ca44092999087e6ee530a2171f95f9ecb1caa363f6dcf448fb7dd57',
-  closed: '0xc0ede5b75ee32986e50a2a39fa32dbf5e8eff1c91a46cd127591edebd91b4db9', liquidated: '0x28d08a2db16236ca56b1223ba30ba49824b860a3e7eb8c5a1c1224697aa3ebd1' };
-const FROM_BLOCK = 25998000, ARCHIVE = ['https://mainnet.gateway.tenderly.co'];
+// The engine's events are written down up to a settled block (history-base.js); the page reads the blocks after it, in ranges every node that serves old
+// logs takes, three at a time, each kept in its place. What was read up to a few blocks under the head is kept, so a later read starts there, and a range
+// that failed is read again next time without the ones before it.
+const SETTLE = 12;
+const kept = { to: BASE.block, logs: [] };
+let tailP = null;
+const blockTime = async (b) => Number(BigInt((await rpc('eth_getBlockByNumber', [b, false], ETH_LOG_NODES)).timestamp));
+async function readTail() {
+  const head = Number(BigInt(await rpc('eth_blockNumber', [], ETH_LOG_NODES))), from = kept.to + 1, spans = [];
+  for (let f = from; f <= head; f += SPAN) spans.push([f, Math.min(f + SPAN - 1, head)]);
+  const out = new Array(spans.length).fill(null);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(3, spans.length) }, async () => {
+    for (let j = next++; j < spans.length; j = next++) { try { out[j] = await rpc('eth_getLogs', [filterFor(...spans[j])], ETH_LOG_NODES); } catch { /* read again next time */ } }
+  }));
+  let ok = 0; while (ok < spans.length && out[ok]) ok++;
+  const logs = await withTimes(out.slice(0, ok).flat(), blockTime);
+  const to = ok ? Math.min(spans[ok - 1][1], head - SETTLE) : kept.to, at = (l) => Number(BigInt(l.blockNumber));
+  if (to > kept.to) { kept.logs.push(...logs.filter((l) => at(l) <= to)); kept.to = to; }
+  if (ok < spans.length) throw new Error('some blocks could not be read');
+  return eventsOf([...kept.logs, ...logs.filter((l) => at(l) > kept.to)]);
+}
+const tailEvents = () => (tailP ||= readTail().finally(() => { tailP = null; }));
+// `partial` is set when the newest events could not be read: the history stops where the written-down part does, and `live` (read for the locks it knows) may miss a lock.
 export async function readHistory({ locked, out }) {
-  const logs = await rpc('eth_getLogs', [{ address: ENGINE, topics: [Object.values(TOPIC)], fromBlock: '0x' + FROM_BLOCK.toString(16), toBlock: 'latest' }], ARCHIVE);
-  const sorted = logs.map((l) => ({ ...l, b: Number(BigInt(l.blockNumber)), i: Number(BigInt(l.logIndex)), t: l.blockTimestamp ? Number(BigInt(l.blockTimestamp)) : null })).sort((a, b) => a.b - b.b || a.i - b.i);
-  if (sorted.some((l) => !l.t)) throw new Error('the node gave no block times');
-  const amount = (l) => BigInt(l.data.slice(0, 66));
-  const loans = sorted.flatMap((l) => (l.topics[0] === TOPIC.minted ? [[l.t, amount(l)]] : l.topics[0] === TOPIC.closed || l.topics[0] === TOPIC.liquidated ? [[l.t, -amount(l)]] : []));
+  let tail = { posted: [], loans: [] }, partial = false;
+  try { tail = await tailEvents(); } catch { partial = true; }
   const first = new Map();
-  for (const l of sorted) if (l.topics[0] === TOPIC.posted && !first.has(l.topics[1])) first.set(l.topics[1], l.t);
+  for (const [t, op] of [...BASE.posted, ...tail.posted]) if (!first.has(op)) first.set(op, t);
+  const loans = [...BASE.loans, ...tail.loans].map(([t, v]) => [t, BigInt(v)]);
   const ops = [...first.keys()], reads = [];
   const per = [{ to: POOL, sel: SEL.cbtcLockVBtc }, { to: POOL, sel: SEL.lockSpent }, { to: POOL, sel: SEL.lockRedeemed }, { to: POOL, sel: SEL.cbtcMinted }, { to: ENGINE, sel: SEL.escrowTotal }];
-  for (let i = 0; i < ops.length; i += 20) reads.push(...await batch(ops.slice(i, i + 20).flatMap((o) => per.map((x) => ({ to: x.to, data: x.sel + strip(o) })))));
+  const chunks = [];
+  for (let i = 0; i < ops.length; i += 20) chunks.push(ops.slice(i, i + 20));
+  for (const r of await Promise.all(chunks.map((c) => batch(c.flatMap((o) => per.map((x) => ({ to: x.to, data: x.sel + strip(o) }))))))) reads.push(...r);
   const w = (k) => (reads[k] ? wordAt(reads[k], 0) : 0n);
   const live = { locked: 0n, locks: 0, minted: 0n, mints: 0, bond: 0n, bonds: 0 };
   const locks = ops.flatMap((o, i) => {
@@ -105,19 +129,20 @@ export async function readHistory({ locked, out }) {
     const bond = w(5 * i + 4); if (bond > 0n) { live.bond += bond; live.bonds++; }
     return [[first.get(o), v]];
   }).sort((x, y) => x[0] - y[0]);
-  return { locked: heldHistory(locks, locked), out: heldHistory(loans, out), live };
+  return { locked: heldHistory(locks, locked), out: heldHistory(loans, out), live, partial };
 }
 
 export const lockStep = (l) => (l.minted ? 'minted' : !l.bonded ? 'post its bond' : !l.recorded ? 'waiting for its proof' : 'ready to mint');
 export async function readLocks({ ux, priv, hist }) {
-  const all = await hist.locks(priv);
-  const states = await Promise.all(all.map((l) => ux.cbtcLockState(l.lockTxid, l.lockVout)));
-  const live = all.filter((_, i) => !states[i].spent && !states[i].redeemed);
-  if (!live.length) return [];
+  const all = (await hist.locks(priv)).filter((l) => !l.spentBy);                // a lock whose output Bitcoin has spent is gone, before the pool records it
+  if (!all.length) return [];
   const op = (l) => strip(ux.pool.outpointKey('0x' + l.lockTxid.match(/../g).reverse().join(''), l.lockVout));
-  const r = await batch(live.flatMap((l) => [{ to: POOL, data: SEL.cbtcLockVBtc + op(l) }, { to: ENGINE, data: SEL.escrowSufficient + op(l) + word(l.vBtc) }, { to: POOL, data: SEL.cbtcMinted + op(l) }]));
+  // one batch for every lock: what the pool records of it, whether it is spent or redeemed (those are left out), its bond and its mint
+  const r = await batch(all.flatMap((l) => [{ to: POOL, data: SEL.cbtcLockVBtc + op(l) }, { to: POOL, data: SEL.lockSpent + op(l) }, { to: POOL, data: SEL.lockRedeemed + op(l) },
+    { to: ENGINE, data: SEL.escrowSufficient + op(l) + word(l.vBtc) }, { to: POOL, data: SEL.cbtcMinted + op(l) }, { to: ENGINE, data: SEL.escrowTotal + op(l) }]));
   const w = (i) => (r[i] ? wordAt(r[i], 0) : 0n);
-  return live.map((l, i) => ({ ...l, sats: BigInt(l.vBtc), recorded: w(3 * i) === BigInt(l.vBtc), bonded: w(3 * i + 1) === 1n, minted: w(3 * i + 2) === 1n }));
+  // `bond` is what is posted (null when it could not be read): a lock short of its bond may still hold one, which is taken back before the lock
+  return all.flatMap((l, i) => (w(6 * i + 1) !== 0n || w(6 * i + 2) !== 0n ? [] : [{ ...l, sats: BigInt(l.vBtc), recorded: w(6 * i) === BigInt(l.vBtc), bonded: w(6 * i + 3) === 1n, minted: w(6 * i + 4) === 1n, bond: r[6 * i + 5] ? wordAt(r[6 * i + 5], 0) : null }]));
 }
 export async function readLoans({ ux, priv }) {
   const cdp = await ux.recoverCdpPositions({ walletPriv: priv });

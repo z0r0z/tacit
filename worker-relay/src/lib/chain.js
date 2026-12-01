@@ -1,25 +1,33 @@
 // viem clients + the minimal ABIs the relay calls on-chain.
 
-import { createPublicClient, createWalletClient, http, fallback, getAddress } from 'viem';
+import { createPublicClient, createWalletClient, custom, fallback, http, getAddress } from 'viem';
 import { mainnet } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { CFG, ADDR } from './config.js';
-
-// Reads fall through the configured endpoints in order: a single provider going slow or rate-limiting
-// otherwise aborts the whole cycle, and for reflection that discards an already-paid proof.
-const transport = CFG.rpcUrls.length > 1
-  ? fallback(CFG.rpcUrls.map((url) => http(url)))
-  : http(CFG.rpcUrl);
-// Settle txs go out via a PRIVATE endpoint (Flashbots Protect) so the proof never hits the public mempool —
-// otherwise a searcher copies it, lands it first as msg.sender to steal the bound fee, and reverts our tx.
-// Receipts are still polled on publicClient (the tx is private only until it's mined).
-const settleTransport = CFG.settleRpcUrl ? http(CFG.settleRpcUrl) : transport;
+import { makeBaseFeeHistory } from './base-fee-history.js';
+import { makeFailover } from './rpc-failover.js';
 
 // Chain object: default to mainnet; for other chainIds viem still works with an
 // explicit id override via the transport (the pool addresses drive correctness, not chain metadata).
 const chain = CFG.chainId === 1 ? mainnet : { ...mainnet, id: CFG.chainId };
 
+// Reads go down the configured endpoints in order: a single provider going slow or rate-limiting
+// otherwise aborts the whole cycle, and for reflection that discards an already-paid proof. An endpoint that is over its
+// quota, rate limited or down is put aside for a while (and said in the log, host only) rather than asked first on every
+// call; lib/rpc-failover.js has the rules. Each endpoint is asked once with an 8 s timeout: the failover is the retry.
+export const rpcFailover = makeFailover(
+  CFG.rpcUrls.map((url) => ({ url, request: http(url, { timeout: 8_000, retryCount: 0 })({ chain }).request })),
+  { log: (line) => console.warn(line) },
+);
+const transport = custom({ request: rpcFailover.request }, { retryCount: 1 });
+// Settle txs go out via a PRIVATE endpoint (Flashbots Protect) so the proof never hits the public mempool —
+// otherwise a searcher copies it, lands it first as msg.sender to steal the bound fee, and reverts our tx.
+// Receipts are still polled on publicClient (the tx is private only until it's mined).
+const settleTransport = CFG.settleRpcUrl ? http(CFG.settleRpcUrl) : transport;
+
 export const publicClient = createPublicClient({ chain, transport });
+// The last day's base fees, read once and shared by the stages of one process (lib/gas-pace.js measures a price against them).
+export const baseFeeHistory = makeBaseFeeHistory(publicClient);
 
 // The live gas price in gwei when it is above MAX_GAS_GWEI, else null (also null when the guard is off or the price
 // cannot be read, so a flaky RPC never stalls a lane).
@@ -57,7 +65,9 @@ export const settleWallet = walletFor(CFG.settleKey || CFG.relayKey, settleTrans
 // The same signer over each configured private endpoint, tried in order: one relay refusing a submission
 // (stale validator, outage) would otherwise waste a proof the relay has already paid for.
 export const settleWallets = [
-  ...(CFG.settleRpcUrls || []).map((url) => ({ url, wallet: walletFor(CFG.settleKey || CFG.relayKey, http(url)) })),
+  // retryCount 0: viem's default asks a failing endpoint three more times with a short delay, which a rate-limited endpoint counts as four requests; the settle relay's
+  // rounds (and its one backoff retry for a rate limit) are the retries.
+  ...(CFG.settleRpcUrls || []).map((url) => ({ url, wallet: walletFor(CFG.settleKey || CFG.relayKey, http(url, { retryCount: 0, timeout: 10_000 })) })),
   ...(CFG.settleAllowPublic ? [{ url: `${CFG.rpcUrl} (PUBLIC)`, wallet: walletFor(CFG.settleKey || CFG.relayKey, transport) }] : []),
 ].filter((e) => e.wallet);
 
@@ -226,8 +236,16 @@ export const PROVE = getAddress(ADDR.prove);
 export const ZQUOTER = getAddress(ADDR.zQuoter);
 export const ZROUTER = getAddress(ADDR.zRouter);
 
-export async function readPool(fn, args = []) {
-  return publicClient.readContract({ address: POOL, abi: POOL_ABI, functionName: fn, args });
+// `at` reads at a past state ({ blockNumber } or { blockTag }); left out, the latest.
+export async function readPool(fn, args = [], at = {}) {
+  return publicClient.readContract({ address: POOL, abi: POOL_ABI, functionName: fn, args, ...at });
+}
+// The pool's cross-out and consume counts, the two an attest must match (at `at`, else the latest), or null when they cannot be read.
+export async function readPoolCounts(at = {}) {
+  try {
+    const [crossOuts, consumed] = await Promise.all([readPool('attestedCrossOutCount', [], at), readPool('attestedBitcoinConsumedCount', [], at)]);
+    return { crossOuts: BigInt(crossOuts), consumed: BigInt(consumed) };
+  } catch { return null; }
 }
 
 // The digest the pool has attested up to — the reflection-folder's idempotency check (skip a batch that

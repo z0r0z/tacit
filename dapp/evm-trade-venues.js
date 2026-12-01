@@ -14,6 +14,7 @@ export const PRECISION_POLICY = '0x00000045fc7b570Be4d71F67219508ebD295EC6D';
 export const PRECISION_GUARD = '0x00000057B53fB5feEdedaf7066e1f1C7002b1961';
 export const PRECISION_POOL = '0x0155358241411dB868BA714aE7c83A27087e3D6E';
 export const TACIT_AMM = '0x00000000E36C7EC997CC59DCda9E03673B448119';
+export const CONF_ROUTER = '0x000000005dA3E3B73726af3c774Deeb9472D4992';
 export const TACIT_AMM_TIERS = [30, 5, 100, 1];
 export const TACIT_AMM_UNIT_SCALE = 10n ** 10n;
 export const BOARD_V2 = '0x000000dA7bb4B2A9E3e80e9A4D4157E26CA6189b';
@@ -56,6 +57,7 @@ const SEL = {
   quoteV4: '61d65dee',
   tacitQuote: '3bc1414a',
   tacitSwap: 'cfdf9dcc',
+  confSwapPermit: '53c87456',
   buildBestSwap: 'e7798987',
   boardCandidates: '5f452988',
   allowance: 'dd62ed3e',
@@ -183,25 +185,26 @@ function encZRouterMulticall(calls) {
   return '0x' + SEL.zMulticall + word(32) + word(n) + head + tail;
 }
 
-async function quotePrecision({ ethCall, dir, amountIn, account, block, trust = null }) {
+async function quotePrecision({ ethCall, dir, amountIn, account, block, trust = null, hint = PRECISION_POOL }) {
   if (amountIn <= 0n) return null;
   const tokenIn = dir === 'ETH_TO_TAC' ? ZERO_ADDR : TAC_ERC20;
   const tokenOut = dir === 'ETH_TO_TAC' ? TAC_ERC20 : ZERO_ADDR;
   const [c0, c1] = ZERO_ADDR.toLowerCase() < TAC_ERC20.toLowerCase() ? [ZERO_ADDR, TAC_ERC20] : [TAC_ERC20, ZERO_ADDR];
-  const [bestRaw] = await batch(ethCall, [{ to: PRECISION_LENS, data: encQuoteBest({ c0, c1, sender: account, tokenIn, amountIn }) }], block);
+  const poolCalls = (pool) => [
+    { to: PRECISION_LENS, data: encEffFee({ pool, sender: account, tokenIn, amountIn }) },
+    { to: PRECISION_POLICY, data: encRoutable([pool]) },
+  ];
+  const guess = hint && !trust ? poolCalls(hint) : [];
+  const [bestRaw, ...early] = await batch(ethCall, [{ to: PRECISION_LENS, data: encQuoteBest({ c0, c1, sender: account, tokenIn, amountIn }) }, ...guess], block);
   const best = decQuoteBest(bestRaw);
   if (!best) return null;
   if (trust && trust.pool === best.pool) return { venue: VENUES.PRECISION, amountIn, amountOut: best.amountOut, feeBps: trust.feeBps, pool: best.pool, tokenIn, tokenOut };
-  const [feeRaw, routableRaw] = await batch(ethCall, [
-    { to: PRECISION_LENS, data: encEffFee({ pool: best.pool, sender: account, tokenIn, amountIn }) },
-    { to: PRECISION_POLICY, data: encRoutable([best.pool]) },
-  ], block);
+  const [feeRaw, routableRaw] = guess.length && String(best.pool).toLowerCase() === String(hint).toLowerCase() ? early : await batch(ethCall, poolCalls(best.pool), block);
   if (!decRoutableAll(routableRaw, 1)) return null;
   const feeBps = feeRaw ? decWord(feeRaw, 0) : 0n;
   return { venue: VENUES.PRECISION, amountIn, amountOut: best.amountOut, feeBps, pool: best.pool, tokenIn, tokenOut };
 }
 
-// The legs of a Precision swap, for a caller that goes on to add legs of its own (the swap page's sell for any token pays this swap's ETH to zRouter).
 function precisionSwapLegs({ quote, account, to = account, minOut, deadline, keccak256, permit }) {
   const { tokenIn, tokenOut, pool, amountIn } = quote;
   const routeData = encPrecisionRoute({ tokenIn, tokenOut, amountIn, minOut, to, pools: [pool] });
@@ -244,14 +247,24 @@ async function quoteTacitAmm({ ethCall, dir, amountIn, block }) {
   return { venue: VENUES.TACIT_AMM, amountIn: aligned, dustIn: amountIn - aligned, amountOut: best.amountOut, feeBps: best.feeBps, assetIn, assetOut };
 }
 
-function buildTacitAmmSwap({ quote, dir, account, to = account, minOut, deadline }) {
+function encConfRouterSwapPermit({ tokenIn, tokenOut, feeBps, amountIn, minOut, deadline, to, v, r, s }) {
+  return '0x' + SEL.confSwapPermit + addrWord(tokenIn) + addrWord(tokenOut) + word(feeBps) + word(amountIn) + word(minOut) + word(deadline) + addrWord(to) + word(v) + bytes32Word(r) + bytes32Word(s);
+}
+
+function buildTacitAmmSwap({ quote, dir, account, to = account, minOut, deadline, permit = null }) {
   const { assetIn, assetOut, feeBps, amountIn } = quote;
   if (dir === 'ETH_TO_TAC') {
     const swapData = encTacitSwap({ assetIn, assetOut, feeBps, amountIn, minOut, deadline, to });
     const leg = encSnwap({ tokenIn: ZERO_ADDR, amountIn, recipient: to, tokenOut: TAC_ERC20, minOut, executor: TACIT_AMM, data: swapData });
     return { to: ZROUTER, data: encZRouterMulticall([leg]), value: amountIn, approval: null };
   }
-  return { to: TACIT_AMM, data: encTacitSwap({ assetIn, assetOut, feeBps, amountIn, minOut, deadline, to }), value: 0n, approval: { token: TAC_ERC20, spender: TACIT_AMM, amount: amountIn } };
+  if (permit) {
+    if (permit.deadline != null && BigInt(permit.deadline) !== BigInt(deadline)) throw new Error('build: the permit and the swap must expire together');
+    if (permit.value != null && BigInt(permit.value) !== BigInt(amountIn)) throw new Error('build: the permit must be for the amount sold');
+    if (String(to).toLowerCase() === CONF_ROUTER.toLowerCase()) throw new Error('build: the output cannot be paid to the router');
+    return { to: CONF_ROUTER, data: encConfRouterSwapPermit({ tokenIn: TAC_ERC20, tokenOut: ZERO_ADDR, feeBps, amountIn, minOut, deadline, to, v: permit.v, r: permit.r, s: permit.s }), value: 0n, approval: null };
+  }
+  return { to: TACIT_AMM, data: encTacitSwap({ assetIn, assetOut, feeBps, amountIn, minOut, deadline, to }), value: 0n, approval: { token: TAC_ERC20, spender: TACIT_AMM, amount: amountIn, permitSpender: CONF_ROUTER } };
 }
 
 const NO_ROUTE_SELECTOR = '6586e129';
@@ -274,7 +287,7 @@ function decBuildBestSwap(raw) {
   return { amountOut, callData, amountLimit, msgValue, feeBps: decWord(h, 1) };
 }
 
-async function quoteZQuoter({ ethCall, dir, amountIn, account, slippageBps = 100, deadline, gas = '0x5F5E100' }) {
+async function quoteZQuoter({ ethCall, dir, amountIn, account, slippageBps = 100, deadline = BigInt(Math.floor(Date.now() / 1000) + 1800), gas = '0x5F5E100' }) {
   const tokenIn = dir === 'ETH_TO_TAC' ? ZERO_ADDR : TAC_ERC20;
   const tokenOut = dir === 'ETH_TO_TAC' ? TAC_ERC20 : ZERO_ADDR;
   const data = encBuildBestSwap({ to: account || ZERO_ADDR, exactOut: false, tokenIn, tokenOut, amount: amountIn, slippageBps, deadline });
@@ -352,6 +365,7 @@ async function quoteV4Pools({ ethCall, dir, amountIn, block, pools = V4_TAC_POOL
 }
 
 const SPLIT_COARSE_BPS = 500n, SPLIT_FINE_BPS = 100n;
+export const SPLIT_REFINE_ABOVE = 2n * 10n ** 18n;
 
 async function gridOutputs({ ethCall, dir, account, shares, amountIn, feeBps, block }) {
   const tokenIn = dir === 'ETH_TO_TAC' ? ZERO_ADDR : TAC_ERC20;
@@ -377,7 +391,7 @@ async function gridOutputs({ ethCall, dir, account, shares, amountIn, feeBps, bl
   });
 }
 
-async function quoteSplit({ ethCall, dir, amountIn, account, block = 'latest', singles = null }) {
+async function quoteSplit({ ethCall, dir, amountIn, account, block = 'latest', singles = null, refineAbove = 0n }) {
   if (amountIn <= 0n) return null;
   const coarse = [];
   for (let s = 0n; s <= 10000n; s += SPLIT_COARSE_BPS) coarse.push(s);
@@ -394,7 +408,7 @@ async function quoteSplit({ ethCall, dir, amountIn, account, block = 'latest', s
   if (!top) return null;
   const lo = top.shareBps > SPLIT_COARSE_BPS ? top.shareBps - SPLIT_COARSE_BPS : 0n, hi = top.shareBps + SPLIT_COARSE_BPS < 10000n ? top.shareBps + SPLIT_COARSE_BPS : 10000n;
   const fine = [];
-  for (let s = lo; s <= hi; s += SPLIT_FINE_BPS) if (s % SPLIT_COARSE_BPS !== 0n) fine.push(s);
+  if ((dir === 'ETH_TO_TAC' ? amountIn : top.total) >= refineAbove) for (let s = lo; s <= hi; s += SPLIT_FINE_BPS) if (s % SPLIT_COARSE_BPS !== 0n) fine.push(s);
   const [p, rows2] = await Promise.all([precision, fine.length ? gridOutputs({ ethCall, dir, account, shares: fine, amountIn, feeBps, block }) : []]);
   if (!p) return null;
   const single = p.amountOut >= t.amountOut ? p : t;
@@ -449,11 +463,13 @@ async function simulateTx({ ethCall, tx, from, block = 'latest' }) {
   } catch (error) { return { ok: false, error }; }
 }
 
-export const SPLIT_EXTRA_GAS = Object.freeze({ ETH_TO_TAC: 110000n, TAC_TO_ETH: 141000n });
-export function splitWorth({ dir, split, amountIn, gasPrice = null, minGainBps = 30 }) {
-  if (!split || split.gain <= 0n) return false;
-  if (gasPrice == null) return split.gainBps >= minGainBps;
-  const gainEth = dir === 'TAC_TO_ETH' ? split.gain : (split.gain * amountIn) / split.single.amountOut;
+export const SPLIT_EXTRA_GAS = Object.freeze({ ETH_TO_TAC: 116000n, TAC_TO_ETH: 190000n });
+export function splitWorth({ dir, split, amountIn, gasPrice = null, minGainBps = 30, over = null }) {
+  if (!split) return false;
+  const base = BigInt((over || split.single).amountOut), gain = over ? BigInt(split.amountOut) - base : split.gain;
+  if (gain <= 0n) return false;
+  if (gasPrice == null) return (over ? Number((gain * 10000n) / base) : split.gainBps) >= minGainBps;
+  const gainEth = dir === 'TAC_TO_ETH' ? gain : (gain * amountIn) / base;
   return gainEth * 10n > SPLIT_EXTRA_GAS[dir] * BigInt(gasPrice) * 12n;
 }
 
@@ -503,21 +519,26 @@ export function makeEvmTradeVenues({ ethCall, keccak256 } = {}) {
       if (typeof keccak256 !== 'function' && quote.tokenIn !== ZERO_ADDR) throw new Error('build: keccak256 required for a TAC-in Precision route');
       return buildPrecisionSwap({ quote, account, to, minOut, deadline: dl, keccak256, permit: quote.tokenIn === ZERO_ADDR ? null : permit });
     }
-    if (quote.venue === VENUES.TACIT_AMM) return buildTacitAmmSwap({ quote, dir, account, to, minOut, deadline: dl });
+    if (quote.venue === VENUES.TACIT_AMM) return buildTacitAmmSwap({ quote, dir, account, to, minOut, deadline: dl, permit });
     if (quote.venue === VENUES.ZQUOTER) {
       if (String(to).toLowerCase() !== String(account).toLowerCase()) throw new Error('build: a zQuoter route is quoted for one recipient');
+      // the route's own floor is read from its calldata: it is sent only when it pays at least `minOut`
+      const tokenIn = dir === 'ETH_TO_TAC' ? ZERO_ADDR : TAC_ERC20, tokenOut = dir === 'ETH_TO_TAC' ? TAC_ERC20 : ZERO_ADDR;
+      const why = checkZRouterCall(quote.callData, { to: account, tokenIn, tokenOut, exactOut: false, amount: quote.amountIn, maxIn: quote.amountIn, minOut });
+      if (why) throw new Error(`build: the zQuoter route does not fit this swap (${why})`);
       return buildZQuoterSwap({ quote });
     }
     throw new Error(`build: unknown venue ${quote.venue}`);
   }
 
-  async function route({ dir, amountIn, account, gasPrice = null, block = 'latest', preferPrecision = dir === 'ETH_TO_TAC' }) {
+  async function route({ dir, amountIn, account, gasPrice = null, block = 'latest', preferPrecision = dir === 'ETH_TO_TAC', refineAbove = SPLIT_REFINE_ABOVE }) {
     const acct = account || undefined;
     const singles = { precision: quotePrecision({ ethCall, dir, amountIn, account: acct, block }).catch(() => null), tacitAmm: quoteTacitAmm({ ethCall, dir, amountIn, block }).catch(() => null) };
     const [r, split] = await Promise.all([
       quoteAll({ dir, amountIn, account: acct, block, includeZQuoter: false, includeBoards: false, includeV4: false, quotes: singles }),
-      quoteSplit({ ethCall, dir, amountIn, account: acct, block, singles }).catch(() => null),
+      quoteSplit({ ethCall, dir, amountIn, account: acct, block, singles, refineAbove }).catch(() => null),
     ]);
+    gasPrice = await Promise.resolve(gasPrice).catch(() => null);
     if (!r.best) return { r, single: null, split: null, pick: null };
     const prec = (r.ranked || []).find((x) => x.venue === VENUES.PRECISION);
     const single = preferPrecision && prec && BigInt(prec.amountOut) * 100n >= BigInt(r.best.amountOut) * 99n ? prec : r.best;
@@ -569,6 +590,7 @@ export function makeEvmTradeVenues({ ethCall, keccak256 } = {}) {
     plan,
     quoteSplit: (args) => quoteSplit({ ethCall, ...args }),
     buildSplit: (args) => buildSplit({ keccak256, ...args }),
+    splitWorth,
     precisionLegs: (args) => precisionSwapLegs({ keccak256, ...args }),
     simulate: (args) => simulateTx({ ethCall, ...args }),
     quotePrecision: (args) => quotePrecision({ ethCall, ...args }),

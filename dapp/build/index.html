@@ -6,13 +6,13 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit build</title>
-<meta name="description" content="Build on Tacit V1: the Tacit pool on Ethereum, its bridge to Bitcoin, cBTC and cUSD, farms and the TAC ERC-20. Plain ES modules, one public API, no keys to request.">
+<meta name="description" content="Build on Tacit: shield, swap, send, earn, withdraw, bridge to Bitcoin and borrow from your own code. Plain ES modules, a public API with no keys, immutable contracts.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="tacit">
 <link rel="canonical" href="https://tacit.finance/build/">
 <meta property="og:url" content="https://tacit.finance/build/">
 <meta property="og:title" content="tacit build">
-<meta property="og:description" content="The Tacit pool on Ethereum, its bridge to Bitcoin and the TAC ERC-20: every path, its rules and the mainnet transactions behind it.">
+<meta property="og:description" content="Everything the tacit.finance app does, from your own code: the DeFi pool, the Pay pool, the Bitcoin bridge and TAC.">
 <meta property="og:image" content="https://tacit.finance/tacit-card.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
@@ -69,45 +69,55 @@ button { font: inherit; color: inherit; letter-spacing: inherit; }
 .brand i { font-style: normal; font-size: 12px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 
 /* the head */
-.hero { padding: 26px 0 18px; }
-.hero h1 { font: 400 clamp(40px, 7vw, 72px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; display: flex; align-items: center; gap: .2em; }
-.hero h1 .tk { width: .62em; height: .62em; margin-top: .04em; }
+.hero { padding: 30px 0 8px; }
+.hero h1 { font: 400 clamp(40px, 7vw, 72px)/.95 var(--serif); letter-spacing: -.025em; margin: 0; text-wrap: balance; }
 .hero h1 em { font-style: italic; }
-.hero .sub { margin: 12px 0 0; color: var(--mute); font-size: 13px; max-width: 70ch; }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 22px 0 0; background: var(--card); border: 1px solid var(--hair); }
-.facts > div { padding: 14px 18px; display: grid; gap: 4px; align-content: start; min-width: 0; }
-.facts > div + div { border-left: 1px solid var(--hair); }
-.facts span { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.facts b { font-weight: 400; font-size: 12.5px; overflow-wrap: anywhere; }
-@media (max-width: 760px) { .facts { grid-template-columns: minmax(0, 1fr); } .facts > div + div { border-left: 0; border-top: 1px solid var(--hair); } }
+.hero .sub { margin: 14px 0 0; color: var(--mute); font-size: 13.5px; max-width: 62ch; }
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; font-size: 12px; }
+.facts li { display: inline-flex; gap: 8px; align-items: baseline; padding: 5px 10px; background: var(--card); border: 1px solid var(--hair); max-width: 100%; }
+.facts span { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); flex: none; }
+.facts b { font-weight: 400; overflow-wrap: anywhere; }
+
+/* the two pools */
+.pools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 26px 0 0; }
+.pool { display: grid; grid-template-rows: auto auto 1fr auto; gap: 10px; padding: 18px 20px; background: var(--card); border: 1px solid var(--hair-2); min-width: 0; }
+.pool .k { margin: 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.pool h2 { margin: 0; font: 400 32px/1 var(--serif); letter-spacing: -.015em; }
+.pool h2 em { font-style: italic; }
+.pool dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 12.5px; align-content: start; }
+.pool dt { color: var(--mute); }
+.pool dd { margin: 0; overflow-wrap: anywhere; }
+.pool .go { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.pools-note { margin: 10px 0 0; font-size: 12px; color: var(--mute); }
+@media (max-width: 760px) { .pools { grid-template-columns: minmax(0, 1fr); } }
 
 /* the page: contents beside one reading column */
-.doc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; margin-top: 30px; }
+.doc { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 40px; margin-top: 40px; }
 .toc { position: sticky; top: 16px; align-self: start; max-height: calc(100vh - 32px); overflow-y: auto; font-size: 12.5px; padding-bottom: 12px; }
-.toc p { margin: 14px 0 6px; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.toc p { margin: 14px 0 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .toc p:first-child { margin-top: 0; }
 .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.toc a { display: flex; gap: 8px; padding: 3px 0 3px 10px; color: var(--mute); text-decoration: none; border-left: 1px solid var(--hair); }
-.toc a .n { color: var(--mute); opacity: .7; font-variant-numeric: tabular-nums; }
+.toc a { display: block; padding: 3px 0 3px 10px; color: var(--mute); text-decoration: none; border-left: 1px solid var(--hair); }
 .toc a:hover { color: var(--ink); }
 .toc a.on { color: var(--ink); border-left-color: var(--ink); }
 @media (max-width: 900px) {
   .doc { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .toc { position: static; max-height: none; padding: 14px 16px; background: var(--card); border: 1px solid var(--hair); }
-  .toc ol { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-  .toc a { border-left: 0; padding: 4px 0; }
+  .toc { position: static; max-height: none; padding: 12px 14px; margin-bottom: 30px; background: var(--card); border: 1px solid var(--hair); }
+  .toc p { display: none; }
+  .toc { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .toc ol { display: contents; }
+  .toc a { border-left: 0; padding: 2px 0; }
 }
 
 article { min-width: 0; }
 .part { padding: 0 0 34px; margin: 0 0 34px; border-bottom: 1px solid var(--hair); scroll-margin-top: 16px; }
 .part:last-child { border-bottom: 0; }
-.kick { margin: 0 0 6px; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.part h2 { font: 400 clamp(30px, 4.4vw, 40px)/1.02 var(--serif); letter-spacing: -.015em; margin: 0 0 6px; text-wrap: balance; }
+.kick { margin: 0 0 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.part h2 { font: 400 clamp(30px, 4.4vw, 40px)/1.02 var(--serif); letter-spacing: -.015em; margin: 0 0 14px; text-wrap: balance; }
 .part h2 em { font-style: italic; }
 .part h3 { font: 400 24px/1.1 var(--serif); letter-spacing: -.01em; margin: 26px 0 8px; text-wrap: balance; }
-.lead { margin: 0 0 16px; color: var(--mute); font-size: 12.5px; overflow-wrap: anywhere; }
-.part p { margin: 0 0 12px; max-width: 74ch; }
-.part ul, .part ol.steps { margin: 0 0 14px; padding-left: 18px; max-width: 74ch; display: grid; gap: 6px; }
+.part p { margin: 0 0 12px; max-width: 72ch; }
+.part ul, .part ol.steps { margin: 0 0 14px; padding-left: 18px; max-width: 72ch; display: grid; gap: 6px; }
 .part li::marker { color: var(--mute); }
 .part b, .part strong { font-weight: 500; }
 code { font: inherit; font-size: .95em; padding: 0 .3em; background: var(--field); border: 1px solid var(--hair); overflow-wrap: anywhere; }
@@ -115,19 +125,22 @@ code { font: inherit; font-size: .95em; padding: 0 .3em; background: var(--field
 .code { position: relative; margin: 4px 0 16px; }
 .code pre { margin: 0; padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.6; background: var(--field); border: 1px solid var(--hair-2); }
 .code pre code { padding: 0; background: none; border: 0; overflow-wrap: normal; font-size: inherit; }
+.code pre .c { color: var(--mute); }
 .code .cp { position: absolute; top: 6px; right: 6px; padding: 3px 9px; font-size: 11px; color: var(--mute); background: var(--card); border: 1px solid var(--hair-2); cursor: pointer; }
 .code .cp:hover { color: var(--ink); border-color: var(--ink); }
 
 .tbl { overflow-x: auto; margin: 4px 0 16px; border: 1px solid var(--hair); background: var(--card); }
 .tbl table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.tbl caption { caption-side: top; text-align: left; padding: 10px 12px 2px; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.tbl th { text-align: left; font-weight: 400; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); padding: 8px 12px; border-bottom: 1px solid var(--hair-2); }
+.tbl th { text-align: left; font-weight: 400; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); padding: 8px 12px; border-bottom: 1px solid var(--hair-2); }
 .tbl td { padding: 8px 12px; border-top: 1px solid var(--hair); vertical-align: top; }
 .tbl td.h { font-size: 11.5px; word-break: break-all; font-variant-numeric: tabular-nums; }
+.tbl td.t { white-space: nowrap; }
+.tbl td.t a { text-decoration: none; }
+.tbl td.t a:hover { text-decoration: underline; }
 .tbl code { font-size: .92em; }
 
-.box { max-width: 74ch; margin: 6px 0 16px; padding: 12px 16px; background: var(--card); border: 1px solid var(--hair); border-left: 2px solid var(--warn); }
-.box > b:first-child { display: block; margin-bottom: 4px; font-size: 10.5px; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
+.box { max-width: 72ch; margin: 6px 0 16px; padding: 12px 16px; background: var(--card); border: 1px solid var(--hair); border-left: 2px solid var(--warn); }
+.box > b:first-child { display: block; margin-bottom: 4px; font-size: 11px; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--warn); }
 .box ul { margin: 0; }
 .box p:last-child { margin-bottom: 0; }
 
@@ -135,15 +148,22 @@ code { font: inherit; font-size: .95em; padding: 0 .3em; background: var(--field
 .flow span { padding: 4px 9px; background: var(--card); border: 1px solid var(--hair-2); }
 .flow i { font-style: normal; color: var(--mute); }
 
-.proof { max-width: 74ch; margin: 14px 0 0; padding-top: 10px; font-size: 12.5px; color: var(--mute); border-top: 1px dashed var(--hair-2); }
-.proof .chip { display: inline-block; margin-right: 8px; padding: 0 7px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ok); border: 1px solid currentColor; }
-.proof a { color: var(--ink); }
+details.ref { margin: 0 0 8px; background: var(--card); border: 1px solid var(--hair); }
+details.ref > summary { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 14px; cursor: pointer; list-style: none; }
+details.ref > summary::-webkit-details-marker { display: none; }
+details.ref > summary::after { content: '+'; color: var(--mute); }
+details.ref[open] > summary::after { content: '−'; }
+details.ref > summary b { font: 400 21px/1.1 var(--serif); }
+details.ref > summary span { font-size: 12px; color: var(--mute); margin-left: auto; text-align: right; }
+details.ref > .in { padding: 0 14px 12px; }
+details.ref .tbl { background: var(--field); }
+details.ref p { font-size: 13px; }
 
-.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 74ch; }
+.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 72ch; margin-top: 18px; }
 .more a { display: grid; gap: 2px; padding: 12px 14px; text-decoration: none; background: var(--card); border: 1px solid var(--hair-2); }
 .more a span { font-size: 12px; color: var(--mute); }
 @media (hover: hover) { .more a:hover { border-color: var(--ink); } }
-@media (max-width: 560px) { .more { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .more { grid-template-columns: minmax(0, 1fr); } details.ref > summary span { display: none; } }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
@@ -154,16 +174,25 @@ code { font: inherit; font-size: .95em; padding: 0 .3em; background: var(--field
    and its brand, chips and spacing. Nothing here is a size the page has to agree with: the header's width is read from the header. */
 
 header.top { position: relative; z-index: 30; container: top / inline-size; }
+/* one header on every page, so moving between a section's views (some are the front page, some pages of their own) moves nothing: the same height,
+   and, where the sections are named, the same place for them whatever the page's label beside the mark */
+header.top { padding-top: 22px; padding-bottom: 8px; }
+@container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* page links: six in the header (icons, then icons and names as the header gets wide), the rest in the menu; on a phone all of them are there */
-.sn { display: flex; align-items: center; gap: 2px; }
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+   the sections are the bar at the foot of the window */
+header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
+.sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
+header.top .sn > .sm { margin-left: auto; }
 .sn > a, .sn summary {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; flex: none;
   height: 40px; min-width: 40px; padding: 0 9px; border-radius: 12px; color: var(--mute);
   font: 500 12.5px/1 var(--mono); text-decoration: none; list-style: none; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
   transition: color .15s, background-color .15s, transform .25s var(--spring, ease);
 }
+/* the look's own rules each sit under the rule they restyle, at the same weight */
+.sn > a, .sn summary { font: 400 14px/1 var(--sans, var(--mono)); }
 .sn summary::-webkit-details-marker { display: none; }
 /* the menu is a <details>: a page's own rules for details and summary (a border, a "+", a margin) are not for it */
 header.top .sm { margin: 0; padding: 0; border: 0; font: inherit; }
@@ -174,6 +203,8 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
 .sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
@@ -188,14 +219,18 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 @container top (min-width: 540px) { .sn .sm > summary > .bd { display: none; } }
 /* the Activity link chrome.js adds on a page without its own chip: at every width, once there is something in it, with the count still going */
 .sn > a.sa:not([hidden]) { display: inline-flex; }
+.sn > a.sa[hidden] { display: none; }
 .sn > a.sa .n { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--orange); color: #fff; font: 600 10px/16px var(--mono); text-align: center; }
 @container top (min-width: 900px) {
-  .sn > a { padding: 0 13px 0 11px; }
+  .sn > a { padding: 0 13px; }
   .sn > a span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .sn > a:not(.sa) > svg { display: none; }      /* named, the sections need no glyph (Activity is a glyph alone) */
+  .sn[data-owed] > a[href="/rewards/"]::after, .sn > a > .bd { left: auto; right: 4px; top: 9px; }      /* a dot at the name's corner: the glyph's corner is where the name now is */
 }
 
 /* a very narrow header keeps the mark and the name; the page's label, and the Activity and total chips' room, go first */
 @container top (max-width: 340px) { header.top .brand i { display: none; } }
+@container top (max-width: 539px) { header.top .sn { flex-shrink: 0; } }      /* a phone: the chip shortens before the menu button beside it would run under it */
 
 /* the account chip (and, on the front page, Activity and the total): a quiet outline on the page's own ground, not a block; the dot says whether a wallet is open */
 header.top .chip {
@@ -204,17 +239,120 @@ header.top .chip {
   font: 500 12.5px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: border-color .15s, background-color .15s, transform .25s var(--spring, ease);
 }
+header.top .chip { background: var(--card, transparent); border-radius: 10px; font: 500 14px/1 var(--sans, var(--mono)); }
 header.top .chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 header.top .chip .dot { width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--hair-2, var(--hair-strong, var(--hair))); flex: none; vertical-align: 0; }
 header.top .chip .dot.on { background: var(--ok); }
 header.top .chip .dot.warn, header.top .chip .dot.live { background: var(--orange); }
 header.top .chip.act { position: relative; width: 40px; padding: 0; color: var(--mute); border-color: transparent; }
+header.top .chip.act { background: transparent; }
 header.top .chip.act[aria-expanded="true"], header.top .chip.act:hover { color: var(--ink); }
 @media (hover: hover) { header.top .chip:hover { border-color: var(--mute); background: var(--hair); } header.top .chip.act:hover { border-color: transparent; } }
 header.top .chip:active { transform: scale(.97); }
 header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 @container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
 @media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
+/* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
+   change: the target reaches past it). */
+@media (pointer: coarse) {
+  a, button, summary, input, select, textarea, label, [role="button"], [role="tab"] { touch-action: manipulation; }
+  button.link, .linkbtn { position: relative; }
+  button.link::after, .linkbtn::after { content: ''; position: absolute; inset: -8px -6px; }
+  /* the mark and name at the header's left are 26-30px tall: the target reaches to the chips' 44 */
+  header.top a.brand { position: relative; }
+  header.top a.brand::after { content: ''; position: absolute; inset: -8px -6px; }
+}
+
+/* the phone's bar: the first four sections and More, fixed to the foot of the window; the footer keeps clear of it */
+.bn { display: none; }
+@media (max-width: 539px) {
+  .bn { position: fixed; z-index: 29; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
+  .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+  footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
+  /* what a page pins to the foot of the window stands on the bar (57 px: its padding and a 44 px row), not under it: the buy bar of cBTC, tETH and
+     TAC's market (.stick), and the card's button row, sticky at the foot of a long card */
+  .stick:not([hidden]) { bottom: calc(57px + env(safe-area-inset-bottom)); }
+  body:has(.stick) footer.sf { margin-bottom: calc(137px + env(safe-area-inset-bottom)); }
+  .swc .act { bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
+
+/* a section's head (chrome.js): its name and line, centred, and its views as a row of tabs with the one shown raised */
+.sh { margin: 28px auto 18px; text-align: center; }
+.sh h1 { margin: 0; font: 400 clamp(40px, 6vw, 56px)/1 var(--serif, Georgia, serif); letter-spacing: -.02em; color: var(--ink); }
+.sh h1:focus { outline: none; }
+.sh p { margin: 8px auto 0; max-width: 46em; color: var(--mute); font: 400 13.5px/1.5 var(--mono); }
+.sh-t { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(96px, 1fr); gap: 2px; margin: 18px auto 0; padding: 3px; max-width: 100%; border-radius: 15px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
+.sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
+/* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
+.sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
+.sh-t a { position: relative; }
+.sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
+.sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
+.sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
+.sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
+@media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
+@media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
+.sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.sh-more li + li { border-top: 1px solid var(--hair); }
+.sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
+.sh-more a svg { grid-column: 1; grid-row: 1 / span 2; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--mute); } .sh-more a svg.fill { fill: currentColor; stroke: none; }
+.sh-more a b { grid-column: 2; font-weight: 500; } .sh-more a small { grid-column: 2; font-size: 12px; color: var(--mute); } .sh-more a i { grid-column: 3; grid-row: 1 / span 2; font-style: normal; color: var(--mute); }
+/* in Graphite the sections' words are set in the grotesk, as the header's are; a page that has no --sans keeps its own face */
+.sh p, .sh-t a, .sh-more a, .bn a { font-family: var(--sans, var(--mono)); }
+.sh-t { border-radius: 10px; background: var(--field, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.sh-t a { border-radius: 8px; }
+.sh-t a[aria-current="page"] { background: var(--raise, var(--card)); }
+.sh-t .sh-i { border-radius: 8px; background: var(--raise, var(--card)); }
+/* each page of its own, as the view of its section: its own heading (and the switch the section's tabs now are) gives way to the section's head; everything
+   else the page has stays, its notes, explainers and status lines included, and what belongs to the other view is out of the way */
+/* (the vault is stamped with its section alone, data-sec="borrow", until chrome.js names the side from the address; the page's own rules already keep
+   each side's blocks to that side from the first paint) */
+html[data-sec^="borrow"] .hero :is(h1, nav.via, .sub) { display: none !important; }
+html[data-sec^="borrow"] .hero { padding-top: 0; text-align: center; }      /* what the hero still holds (the explainer, a promo line) sits under the head */
+html[data-sec^="borrow"] .hero .how { margin-inline: auto; text-align: left; } html[data-sec^="borrow"] .hero .how summary { margin-inline: auto; }      /* (opened, it reads left to right) */
+html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-side { display: none !important; }
+:root:has(#pools:target) #sec-head { display: none; }
+/* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
+:root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
+html[data-sec="rewards/"] #find-h { display: none !important; }
 
 /* the menu: under the header's right edge, whatever the width */
 .sm-p {
@@ -226,31 +364,81 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 }
 @keyframes sm-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
+.sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
 .sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
 .sm-p a[aria-current="page"] { background: var(--hair); }
 .sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
+/* The glyph layer (glyphs.js). The field is fixed behind a page, so it is there wherever the page is scrolled to. It is behind everything, so a
+   page's ground has to be on <html> for it to be seen: <body> keeps its own pattern and gives up only its colour. The menu's panel has Tacit's mark struck
+   across its foot. Neither is there on a page the script leaves alone, or when the script does not load. */
+canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%; pointer-events: none; }
+:root:has(> body > canvas.gx-field) { background-color: var(--paper, var(--bg)); }
+:root:has(> body > canvas.gx-field) > body { background-color: transparent; }
+.sm-p canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .24; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .sm-p { animation: none; } .sn > a, .sn summary, header.top .chip { transition: none; } }
 
-/* the footer: where it is said to be, then the places outside the app, as icons that say their name on hover and to a screen reader */
-footer.sf { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
-footer.sf nav { display: flex; align-items: center; margin: 0 -10px 0 auto; }
-footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 40px; height: 40px; border-radius: 12px; color: var(--mute); transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
+/* a page with little on it still reaches the bottom of the window, so its footer is not left floating under a few lines (a page that sets a height for its own <main> keeps it) */
+:where(.shell > main) { min-height: calc(100vh - 300px); min-height: calc(100svh - 300px); }
+
+/* the footer: where it is said to be, then the places outside the app. In a wide footer the protocol's own (paper, build, security, source, contract, stats) are words and the
+   places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
+   phone before they would run off the page) */
+footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
+footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
+footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
+footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
 footer.sf svg { width: 18px; height: 18px; }
 footer.sf svg.fill { width: 16px; height: 16px; }
+footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@container foot (min-width: 840px) {
+  footer.sf nav a.fw { flex: none; padding: 0 10px; }
+  footer.sf nav a.fw svg { display: none; }
+  footer.sf nav a.fw span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
+}
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
 @media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */
 .sf-x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; margin-top: 48px; color: var(--mute); font: 400 12px/1.4 var(--mono); }
+.sf-x { font: 400 13px/1.4 var(--sans, var(--mono)); }
 .sf-x + footer.sf { margin-top: 12px; }
 .sf-x span { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
 .sf-x a { display: inline-flex; align-items: center; min-height: 32px; color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
 @media (hover: hover) { .sf-x a:hover { color: var(--ink); text-decoration-color: currentColor; } }
+
+/* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
+   its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
+   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
+   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+:root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+  --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
+  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
+    --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
+    --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
+  }
+}
+
+/* Graphite's grotesk, for the header, the menu and the footer of every page that wears them (the front page names it in its own head as well, for its first paint), and a
+   local face scaled to its width and line metrics that shows until it arrives; the same for Newsreader, the front page's serif. Measured against each font's own
+   advances. */
+@font-face { font-family: 'Schibsted Grotesk'; font-weight: 400 600; font-display: swap; src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2'); }
+:root { --sans: 'Schibsted Grotesk', 'Schibsted Grotesk Fallback', system-ui, sans-serif; }
+@font-face { font-family: 'Schibsted Grotesk Fallback'; src: local('Arial'), local('Helvetica'), local('Liberation Sans'), local('Arimo'); size-adjust: 103.5%; ascent-override: 94.7%; descent-override: 25.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; src: local('Georgia'); size-adjust: 96.1%; ascent-override: 77%; descent-override: 27.1%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback'; font-style: italic; src: local('Georgia Italic'), local('Georgia-Italic'); size-adjust: 89.1%; ascent-override: 83.1%; descent-override: 29.2%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; src: local('Times New Roman'), local('TimesNewRomanPSMT'), local('Liberation Serif'), local('Tinos'); size-adjust: 105%; ascent-override: 70.5%; descent-override: 24.8%; line-gap-override: 0%; }
+@font-face { font-family: 'Newsreader Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 98.9%; ascent-override: 74.8%; descent-override: 26.3%; line-gap-override: 0%; }
 
 /* A serif scaled to Instrument Serif's width and line metrics (Georgia, Times or Noto Serif, whichever the device has) shows until the font arrives, so the swap moves nothing */
 @font-face { font-family: 'Instrument Serif Fallback'; src: local('Georgia'); size-adjust: 75.8%; ascent-override: 130.6%; descent-override: 40.9%; line-gap-override: 0%; }
@@ -260,7 +448,7 @@ footer.sf svg.fill { width: 16px; height: 16px; }
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=73051f76" defer></script>
+<script src="/chrome.js?cb=1894f0cf" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -278,28 +466,34 @@ footer.sf svg.fill { width: 16px; height: 16px; }
     <a class="brand" href="/" aria-label="tacit build"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>tacit</b><i>build</i></a>
     <div class="top-r">
       <!-- chrome:nav:begin -->
-      <nav class="sn" aria-label="Pages">
-          <a href="/assets/" title="Assets"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>Assets</span></a>
-          <a href="/pay/" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg><span>Pay</span></a>
+      <nav class="sn" aria-label="Sections">
+          <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+          <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
-            <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
+            <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
-            <a class="pr" href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg>Assets</a>
-            <a class="pr" href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay</a>
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
             <hr class="pr">
-            <a href="/bridge/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></svg>Bridges</a>
-            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Shielded TAC</a>
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
+            <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
+            <p class="smg">Make</p>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
+            <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
+            <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
-            <hr>
-            <a href="/weld/stats/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg>Stats</a>
-            <a href="/build/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg>Build</a>
-            <a href="/weld/keeper/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16.5 5.3a3 3 0 0 1 0 5.6"/><path d="M18 14.2c1.8.7 3 2.6 3 5.8"/></svg>Community ops</a>
-            <a href="/classic.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/></svg>Classic app</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
             </div>
           </details>
         </nav>
@@ -309,45 +503,64 @@ footer.sf svg.fill { width: 16px; height: 16px; }
 
   <main>
     <section class="hero" aria-labelledby="h">
-      <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>build</em></span></h1>
-      <p class="sub">Build on Tacit V1: the Tacit pool on Ethereum, its bridge to Bitcoin, cBTC and cUSD, the TAC vaults, TAC for gas and proofs, farms and the TAC ERC-20. Plain ES modules with no build step, and a public API with no keys. Each path lists the rules that matter and the mainnet transactions behind it.</p>
-      <div class="facts">
-        <div><span>Confidential pool</span><b>0x000000000Ed1eabD231Be41d93b719056F7febFC</b></div>
-        <div><span>Relay and reflection API</span><b>https://api.tacit.finance</b></div>
-        <div><span>Source</span><b><a href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">github.com/src-company/tacit</a></b></div>
+      <h1 id="h">Build on <em>tacit</em></h1>
+      <p class="sub">Everything the app does, from your own code: shield, swap, send, earn, withdraw, bridge to Bitcoin and borrow. Plain ES modules, a public API with no keys, immutable contracts.</p>
+      <ul class="facts">
+        <li><span>API</span><b>https://api.tacit.finance</b></li>
+        <li><span>Source</span><b><a href="https://github.com/src-company/tacit" target="_blank" rel="noopener noreferrer">github.com/src-company/tacit</a></b></li>
+        <li><span>Template</span><b><a href="https://github.com/src-company/tacit/blob/main/docs/dapp-template/index.html" target="_blank" rel="noopener noreferrer">docs/dapp-template</a></b></li>
+        <li><span>Tacit chain</span><b><a href="/docs/chain/">tacit.finance/docs/chain</a></b></li>
+        <li><span>BTC ⇄ ETH</span><b><a href="/docs/btc/">tacit.finance/docs/btc</a></b></li>
+      </ul>
+
+      <div class="pools">
+        <section class="pool" aria-labelledby="p-defi">
+          <p class="k">For DeFi</p>
+          <h2 id="p-defi">The DeFi <em>pool</em></h2>
+          <dl>
+            <dt>Does</dt><dd>Swap, farm, borrow, send, bridge to Bitcoin</dd>
+            <dt>Chain</dt><dd>Ethereum</dd>
+            <dt>Assets</dt><dd>tETH, TAC, cBTC, cUSD, USDC, USDT and any registered ERC-20</dd>
+            <dt>Proofs</dt><dd>One SP1 proof per op, by the relay, a community prover or you</dd>
+            <dt>Module</dt><dd><code>dapp/confidential-pool-ux.js</code></dd>
+            <dt>Pool</dt><dd>0x000000000Ed1eabD231Be41d93b719056F7febFC</dd>
+          </dl>
+          <div class="go"><a href="#start">Start here</a><a href="https://github.com/src-company/tacit/blob/main/docs/BUILD-A-TACIT-DAPP.md" target="_blank" rel="noopener noreferrer">Full guide ↗</a></div>
+        </section>
+        <section class="pool" aria-labelledby="p-pay">
+          <p class="k">For payments</p>
+          <h2 id="p-pay">The Pay <em>pool</em></h2>
+          <dl>
+            <dt>Does</dt><dd>Shield, pay anyone privately, withdraw, deposit addresses</dd>
+            <dt>Chains</dt><dd><svg class="tk inl" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum, <svg class="tk inl" aria-hidden="true"><use href="#c-base"/></svg>Base, <svg class="tk inl" aria-hidden="true"><use href="#c-rh"/></svg>Robinhood Chain</dd>
+            <dt>Assets</dt><dd>ETH; on Ethereum also USDC, USDT, TAC, TACD and TACE</dd>
+            <dt>Proofs</dt><dd>Made on the user’s own device</dd>
+            <dt>Module</dt><dd><code>/evm-pool/tacit-evm-pool-wallet.js</code></dd>
+            <dt>Pool</dt><dd>0x000000c2A20657CE25f2Ba99737933D031AFBEE9</dd>
+          </dl>
+          <div class="go"><a href="#pay">Read more</a><a href="https://github.com/src-company/tacit/blob/main/docs/EVM-POOL.md" target="_blank" rel="noopener noreferrer">Full guide ↗</a></div>
+        </section>
       </div>
+      <p class="pools-note">The two pools share nothing on chain. Moving between them is a public withdraw from one and a shield into the other.</p>
     </section>
 
     <div class="doc">
       <nav class="toc" aria-label="On this page">
-        <p>Begin</p>
+        <p>DeFi pool</p>
         <ol>
-          <li><a href="#start">Start here</a></li>
-          <li><a href="#model">The model</a></li>
+          <li><a href="#start">Start</a></li>
+          <li><a href="#tabs">The app in code</a></li>
+          <li><a href="#shield">Shield, send, withdraw</a></li>
+          <li><a href="#amm">Swap and earn</a></li>
+          <li><a href="#bridge">Bridge</a></li>
+          <li><a href="#borrow">Borrow</a></li>
         </ol>
-        <p>Paths</p>
+        <p>Everything else</p>
         <ol>
-          <li><a href="#eth"><span class="n">01</span>ETH and tokens</a></li>
-          <li><a href="#amm"><span class="n">02</span>Trading</a></li>
-          <li><a href="#bridge"><span class="n">03</span>Bridge</a></li>
-          <li><a href="#cbtc"><span class="n">04</span>cBTC and cUSD</a></li>
-          <li><a href="#farms"><span class="n">05</span>Farms</a></li>
-          <li><a href="#tac"><span class="n">06</span>TAC ERC-20</a></li>
-          <li><a href="#airdrop"><span class="n">07</span>TAC airdrop</a></li>
-          <li><a href="#key"><span class="n">08</span>One key, two chains</a></li>
-        </ol>
-        <p>Reference</p>
-        <ol>
-          <li><a href="#api">Relay API</a></li>
-          <li><a href="#proving">Proving and fees</a></li>
-          <li><a href="#trust">Trust and verify</a></li>
-          <li><a href="#addresses">Addresses and ids</a></li>
-          <li><a href="#vaults">TAC vaults</a></li>
-          <li><a href="#tacpay">TAC for gas and proofs</a></li>
-          <li><a href="#tokens">Token discovery</a></li>
-          <li><a href="#errors">When something breaks</a></li>
-          <li><a href="#gotchas">Gotchas</a></li>
-          <li><a href="#more">Further reading</a></li>
+          <li><a href="#pay">Pay pool</a></li>
+          <li><a href="#api">Proving and API</a></li>
+          <li><a href="#tac">List TAC</a></li>
+          <li><a href="#ref">Reference</a></li>
         </ol>
       </nav>
 
@@ -355,546 +568,298 @@ footer.sf svg.fill { width: 16px; height: 16px; }
 
 <!-- ─────────────── Start ─────────────── -->
 <section class="part" id="start">
-  <p class="kick">Begin</p>
+  <p class="kick">DeFi pool</p>
   <h2>Start <em>here</em></h2>
-  <p class="lead">one SDK object · one public API · a template that runs as-is</p>
-  <p>Import the pool module from <code>dapp/</code> in the repository and you have the read path, every op builder and the relay client. Nothing needs a build step, a framework or a backend. <a href="https://github.com/src-company/tacit/blob/main/docs/dapp-template/index.html" target="_blank" rel="noopener noreferrer">docs/dapp-template/index.html</a> is a one-file starting point that opens in a browser and runs.</p>
+  <p>Import the pool module and you have balances, every op and the relay client. No build step, framework or backend.</p>
   <div class="code"><pre><code>import { makeConfidentialPoolUx } from './dapp/confidential-pool-ux.js';
 import * as secp from '@noble/secp256k1';
 import { keccak_256 as keccak256 } from '@noble/hashes/sha3';
 import { sha256 } from '@noble/hashes/sha256';
 
 const tacit = makeConfidentialPoolUx({ secp, keccak256, sha256, network: 'mainnet' });
-const acct  = tacit.account(walletPriv);            // the derived Ethereum account: { address, priv }
-const me    = tacit.identity(walletPriv);           // the confidential identity: { priv, pubHex, owner, secret }
+const acct  = tacit.account(walletPriv);    <span class="c">// the Ethereum account that sends deposits</span>
+const me    = tacit.identity(walletPriv);   <span class="c">// { priv, pubHex, owner, secret }</span>
 const { notes, byAsset } = await tacit.balance(walletPriv);</code></pre></div>
+
+  <h3>The key</h3>
+  <p>The app derives one secp256k1 key from a fixed message the user signs once: <code>identityMessage({ netName })</code> in <code>identity-message.js</code>, then <code>prfBytesToScalar(sha256(signature))</code> with <code>v</code> folded to 27 or 28. The same wallet always gives the same key, so there is nothing to back up. <a href="/kit/tacit-address-kit.js">tacit-address-kit.js</a> does the derivation and the <code>tacit1…</code> address in one module with no dependencies.</p>
+  <div class="box">
+    <b>The signature is the key</b>
+    <p>Whoever has it controls the user’s funds, and every Tacit app asks for the same text. Never send, log or store it, and zero it once the key is derived.</p>
+  </div>
 
   <h3>Before your first op</h3>
   <ul>
-    <li><b>One secp256k1 key is the identity.</b> <code>tacit.account(walletPriv)</code> is the Ethereum account that sends your deposits and self-submitted settles. It is not the plain address of the same key. Fund it with a little ETH once; relayed ops need none.</li>
-    <li><b>Everything comes back from the key.</b> <code>tacit.recover({ walletPriv })</code> finds notes, farm and CDP positions, cBTC and stealth locks from chain data alone. Save the few records it cannot re-derive, such as a CDP position’s secrets, before you submit.</li>
-    <li><b>Rescan before a spend.</b> The pool accepts every root it has ever had, so a membership path never expires. An op carries one <code>spendRoot</code>, so take every input’s path from the same scan.</li>
-    <li><b>One key per process.</b> A scan returns every note sealed to the key, including notes another process made.</li>
-    <li><b>A first integration:</b> wrap, settle the wrap, send to yourself, unwrap. That covers a deposit, a proof, a spend and an exit.</li>
+    <li><b>Balances are notes.</b> Each holds an asset and an amount behind a commitment. Spending one publishes a nullifier, so it cannot be spent twice. Every op except a deposit is one <code>settle()</code> with a proof.</li>
+    <li><b>Amounts are 8-decimal units, not wei.</b> ETH, TAC, cBTC and cUSD scale by <code>1e10</code>; an amount must divide exactly.</li>
+    <li><b>Everything comes back from the key.</b> <code>tacit.recover({ walletPriv })</code> finds notes, farm and loan positions from chain data. A position opened under a key you generated yourself, not one derived from the wallet key, must be saved before you submit it.</li>
+    <li><b>One key per process</b>, and rescan before a spend so every input comes from the same scan.</li>
+    <li><b>A good first loop:</b> shield, send to yourself, withdraw. That covers a deposit, a proof, a spend and an exit.</li>
   </ul>
+</section>
 
+<!-- ─────────────── Tabs ─────────────── -->
+<section class="part" id="tabs">
+  <p class="kick">DeFi pool</p>
+  <h2>The app <em>in code</em></h2>
+  <p>Each tab of the <a href="/">tacit.finance</a> tile is a few SDK calls. Relayed ops need no ETH: the relay fee comes out of the op.</p>
   <div class="tbl"><table>
-    <caption>Every op, its SDK call and its relay type</caption>
-    <tr><th>Op</th><th>SDK call</th><th>Relay type</th><th>How it lands</th><th>Path</th></tr>
-    <tr><td>Deposit ETH or a token</td><td><code>wrap</code>, then <code>submitWrapSettle</code></td><td><code>wrap</code></td><td>The deposit is your own transaction; its settle is relayed free</td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Deposit and split at once</td><td><code>wrapAndSend</code></td><td><code>wraptransfer</code></td><td>The relay proves; you send the router transaction</td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Send to yourself, split, merge</td><td><code>transfer</code></td><td><code>transfer</code></td><td>Relayed, fee at or above the floor</td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Pay someone else</td><td><code>stealthSend</code>, <code>stealthClaim</code>, <code>stealthRefund</code></td><td><code>stealthlock</code>, <code>stealthclaim</code>, <code>stealthrefund</code></td><td>Relayed</td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Exit to an address</td><td><code>unwrap</code>, <code>sendUnwrap</code></td><td><code>unwrap</code>, <code>sendunwrap</code></td><td>Relayed, fee at or above the floor</td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Exit to Base or Robinhood Chain</td><td>exit builders in <code>confidential-router.js</code></td><td><code>unwrap</code>, then <code>activateExit</code></td><td>A relayed unwrap and a permissionless activation, or one <code>exitAndExecute</code></td><td><a href="#eth">01</a></td></tr>
-    <tr><td>Swap or route</td><td><code>route</code>, <code>quoteRoute</code></td><td><code>route</code></td><td>Relayed</td><td><a href="#amm">02</a></td></tr>
-    <tr><td>Add or remove liquidity</td><td><code>lpAdd</code>, <code>lpRemove</code></td><td><code>lp</code>, <code>lpremove</code></td><td>Relayed; founding a pool is self-submitted</td><td><a href="#amm">02</a></td></tr>
-    <tr><td>Bitcoin to Ethereum</td><td><code>bridgeBurnToPool</code>, then <code>bridgeMint</code></td><td><code>bridgemint</code></td><td>A Bitcoin burn, then a relayed mint (free at fee 0)</td><td><a href="#bridge">03</a></td></tr>
-    <tr><td>Ethereum to Bitcoin</td><td><code>crossOut</code>, then <code>completeCrossOutOnBitcoin</code></td><td><code>bridgeburn</code></td><td>A relayed burn, then a Bitcoin commit and reveal</td><td><a href="#bridge">03</a></td></tr>
-    <tr><td>Spend a Bitcoin-homed note on Ethereum</td><td><code>fastlaneExit</code></td><td><code>fastlane</code></td><td>Self-submitted by default</td><td><a href="#bridge">03</a></td></tr>
-    <tr><td>Lock BTC, mint cBTC</td><td><code>cbtc-lock.js</code>, <code>CbtcEscrowHelper</code>, <code>mintCbtc</code></td><td><code>cbtcmint</code></td><td>Relayed, free</td><td><a href="#cbtc">04</a></td></tr>
-    <tr><td>Borrow and repay cUSD</td><td><code>defiActions(walletPriv).openCdp</code>, <code>closeCdp</code>, <code>topupCdp</code></td><td><code>cdpmint</code>, <code>cdpclose</code>, <code>cdptopup</code></td><td>Relayed</td><td><a href="#cbtc">04</a></td></tr>
-    <tr><td>Farm</td><td><code>lpBond</code>, <code>farmBond</code>, <code>farmHarvest</code>, <code>farmUnbond</code>, <code>farmRedeem</code></td><td><code>lpbond</code>, <code>farmbond</code>, <code>farmharvest</code>, <code>farmunbond</code></td><td>Relayed; <code>lpBond</code> is self-submitted</td><td><a href="#farms">05</a></td></tr>
+    <tr><th>Tab</th><th>SDK calls</th><th>How it lands</th></tr>
+    <tr><td class="t"><a href="#shield">Shield</a></td><td><code>wrap</code> then <code>submitWrapSettle</code>, or <code>wrapAndSend</code></td><td>Your deposit, then a relayed proof</td></tr>
+    <tr><td class="t"><a href="#amm">Swap</a></td><td><code>quoteRoute</code>, <code>route</code></td><td>Relayed</td></tr>
+    <tr><td class="t"><a href="#shield">Send</a></td><td><code>stealthSend</code> to someone, <code>transfer</code> to yourself</td><td>Relayed</td></tr>
+    <tr><td class="t"><a href="#amm">Earn</a></td><td><code>lpBond</code>, <code>farmHarvest</code>, <code>farmUnbond</code>, <code>farmRedeem</code></td><td><code>lpBond</code> from your account, the rest relayed</td></tr>
+    <tr><td class="t"><a href="#shield">Withdraw</a></td><td><code>unwrap</code>, <code>sendUnwrap</code></td><td>Relayed</td></tr>
+    <tr><td class="t"><a href="#bridge">Bridge</a></td><td><code>bridgeBurnToPool</code> then <code>bridgeMint</code>; <code>crossOut</code>; <code>fastlaneExit</code></td><td>A Bitcoin transaction and a relayed settle</td></tr>
+    <tr><td class="t"><a href="#borrow">Borrow</a></td><td><code>mintCbtc</code>, <code>defiActions(walletPriv).openCdp</code>; TAC vaults via <code>TacVaultRouter</code></td><td>Relayed, or one transaction</td></tr>
   </table></div>
 </section>
 
-<!-- ─────────────── Model ─────────────── -->
-<section class="part" id="model">
-  <p class="kick">Begin</p>
-  <h2>The <em>model</em></h2>
-  <p class="lead">one settle function · one immutable program key</p>
-  <ul>
-    <li>Your balance is a set of <b>notes</b>. A note is <code>(asset, value, blinding, owner)</code>; only its Pedersen commitment <code>C = value·H + blinding·G</code> is public.</li>
-    <li>The pool stores <b>leaves</b>, <code>keccak(assetId ‖ Cx ‖ Cy ‖ owner)</code>, in an append-only Merkle tree.</li>
-    <li>Spending a note publishes a <b>nullifier</b>, never the leaf. A second spend reverts.</li>
-    <li>Every change goes through <code>ConfidentialPool.settle(publicValues, proofBytes, memos)</code>, which verifies one SP1 Groth16 proof against the pool’s immutable <code>PROGRAM_VKEY</code>. <code>wrap()</code> is the one exception: a plain payable call that escrows funds.</li>
-    <li>A <b>memo</b> per created leaf carries the note’s opening, encrypted to its owner. Notes a wallet mints for itself also re-derive from its key.</li>
-    <li>The <b>relay</b> proves and settles an op for a relay fee paid out of that op. It never receives the wallet key or a note’s blinding.</li>
-  </ul>
-  <p>The pool has no proxy, no upgrade path, no pause switch and no key over escrow, exits or payouts. It is the root of the V1 lineage. Its lineage steward, the ops multisig, can deploy a successor once; that closes this pool to new value while every exit stays open. <code>pool.successor()</code> reads zero.</p>
-
-  <h3>Four things that surprise everyone</h3>
-  <ul>
-    <li><b>You cannot send a note straight to someone else.</b> A note’s owner is <code>keccak(nk ‖ dom)</code>, a hash, so a note minted to another person’s key could never be spent. Pay others with a stealth lock that they claim.</li>
-    <li><b>Values are 8-decimal in-system units, not wei.</b> The value is <code>amount / unitScale</code> and must divide exactly; ETH, TAC, cBTC and cUSD use <code>1e10</code>.</li>
-    <li><b>Bitcoin value arrives two ways.</b> A bridge burn is minted once on Ethereum, or a note bound to this pool is spent directly in the fast lane. Both wait for reflection, which folds a Bitcoin block once it is 24 blocks deep, about four hours.</li>
-    <li><b>A wrap is two steps.</b> The deposit is a plain transaction; a proof turns it into a note.</li>
-  </ul>
-</section>
-
-<!-- ─────────────── 01 ETH ─────────────── -->
-<section class="part" id="eth">
-  <p class="kick">Path 01</p>
-  <h2>ETH and tokens · <em>wrap, send, exit</em></h2>
-  <p class="lead">ETH 0x3cba71e1…6f34 · any registered ERC-20 · no Bitcoin involved</p>
-  <div class="code"><pre><code>// 1. deposit: your own transaction, no proof
-const w = await tacit.wrap({ walletPriv, amountWei: 10n ** 16n, ticker: 'cETH' });
-// 2. turn the deposit into a note: one relayed proof, once the wrap is mined
+<!-- ─────────────── Shield ─────────────── -->
+<section class="part" id="shield">
+  <p class="kick">DeFi pool</p>
+  <h2>Shield, send, <em>withdraw</em></h2>
+  <div class="code"><pre><code><span class="c">// Shield: a plain deposit, then one relayed proof once it is mined</span>
+const w = await tacit.wrap({ walletPriv, amountWei: 10n ** 16n, ticker: 'cETH' });   <span class="c">// tETH in the app</span>
 await tacit.submitWrapSettle({ built: w });
 
-// send to yourself (split or merge), pay someone else, exit
+<span class="c">// Send: to yourself (split or merge), or to someone's tacit1… address</span>
 const fee = await tacit.quoteTransferFee(5_000_000n, 'cETH');
 await tacit.transfer({ walletPriv, notes, recipientPubHex: me.pubHex, amount: 5_000_000n, fee });
 await tacit.stealthSend({ walletPriv, notes, recipientPubHex, amount: 5_000_000n });
+
+<span class="c">// Withdraw</span>
 await tacit.unwrap({ note: notes[0], walletPriv, recipient: '0x…' });</code></pre></div>
   <ul>
-    <li><b>Record the wrap index.</b> <code>tacit.wrap</code> takes the next unused index. If the settle step fails, <code>buildWrap</code> with the same index rebuilds the same deposit. The escrow has no deadline, and wrapping again would deposit twice.</li>
-    <li><b>One transaction.</b> <code>wrapAndSend</code> wraps and settles together and splits the deposit into an amount and change. To pay the relay inside a plain deposit, send it through <code>WrapTipForwarder</code> with the tip <code>GET /confidential/quote</code> recommends.</li>
-    <li><b>Paying someone else.</b> <code>stealthSend</code> locks to a one-time key derived from their <code>tacit1…</code> address, and they claim it. The sender can refund after the lock’s deadline, about 90 days by default. A <code>.wei</code>, <code>.gwei</code> or <code>.eth</code> name can carry that address in its <code>finance.tacit</code> text record; <code>confidential-names.js</code> resolves and publishes it.</li>
-    <li><b>Exiting.</b> <code>unwrap</code> pays a whole note out; <code>sendUnwrap</code> pays an exact amount and keeps the change private. Confirm an exit by the recipient’s balance or the settle receipt, not by the relay’s status. The pool has no <code>withdraw()</code> and no <code>receive()</code>. An exit is the <code>unwrap</code> op, a proof that <code>settle</code> applies. A direct call or a plain transfer to the pool address reverts and moves nothing.</li>
+    <li><b>Keep the wrap index.</b> If the proof step fails, <code>buildWrap</code> with the same index rebuilds the same deposit. A deposit never expires; wrapping again would deposit twice.</li>
+    <li><b>Paying someone</b> locks to a one-time key from their <code>tacit1…</code> address, and they claim it. The sender can refund after about 90 days. A <code>.wei</code> or <code>.eth</code> name can carry the address in its <code>finance.tacit</code> text record (<code>confidential-names.js</code>).</li>
+    <li><b>Withdrawing.</b> <code>unwrap</code> pays a whole note out; <code>sendUnwrap</code> pays an exact amount and keeps the change private. The pool has no <code>withdraw()</code>: a plain call or transfer to it reverts. Confirm by the recipient’s balance.</li>
+    <li><b>Straight to Base or Robinhood Chain.</b> <code>ConfidentialRouter.exitAndExecute</code> withdraws into the L2 bridge in one transaction (about 2,000,000 gas).</li>
   </ul>
-
-  <h3>Exiting straight to Base or Robinhood Chain</h3>
-  <p><code>ConfidentialRouter</code> unwraps into a deterministic escrow (<code>escrowAddressFor(recipe)</code>) and makes the L2 deposit from it. <code>exitAndExecute(recipe, publicValues, proofBytes, memos)</code> does it in one transaction you send. Otherwise a relayed unwrap funds the escrow and anyone calls <code>activateExit(recipe)</code>. <code>reclaimExit</code> returns the funds if the deposit never fires. Base uses <code>L1StandardBridge</code>. Robinhood Chain, an Arbitrum Orbit chain, uses a retryable ticket.</p>
-  <div class="box">
-    <b>Two rules for the L2 exit</b>
-    <ul>
-      <li>Arbitrum aliases contract callers: use <code>createRetryableTicket</code> naming the recipient, and check <code>eth_getCode</code> on any refund address.</li>
-      <li><code>exitAndExecute</code> needs about 2,000,000 gas and <code>activateExit</code> 800,000 to 1,000,000. Cap a dry run at the limit you will send.</li>
-    </ul>
-  </div>
-  <p class="proof"><span class="chip">mainnet</span>relayed send-and-unwrap in <a href="https://etherscan.io/tx/0xa08346db67a1c9af16e86017b5521d0c3b9c43564d610a6512273986f9a06ad8" target="_blank" rel="noopener noreferrer">cETH</a> and <a href="https://etherscan.io/tx/0xabd3d77f99771e811145ea447d85c1297cb5a82694d05887414d8f1f6fbca01f" target="_blank" rel="noopener noreferrer">cUSDT</a> · a relayed <a href="https://etherscan.io/tx/0x3b3ed2b0c44bd2d2e67286d5cb02e6358471be4d2a7697ff0fd6434d3bdd6b61" target="_blank" rel="noopener noreferrer">wrap settle</a>, <a href="https://etherscan.io/tx/0x4ef6f32437d277c51fb5dbddc553c22064bf238353a7f1d9604dcd4bcbccec46" target="_blank" rel="noopener noreferrer">transfer</a> and <a href="https://etherscan.io/tx/0x9906c6084910fce9a76230be1a603e664ab4343b63383084fdd2338cac2be2de" target="_blank" rel="noopener noreferrer">unwrap</a> · <a href="https://etherscan.io/tx/0x0f0f3c9b8cad82b3c1c60f3469d771a90d49a9889ef431113f086c2d1c453491" target="_blank" rel="noopener noreferrer">wrap-and-send</a> · stealth <a href="https://etherscan.io/tx/0x754176046fdafdd5f3ffc49a7435634f0346296ed188f8ecb73f52f376bec01e" target="_blank" rel="noopener noreferrer">lock</a> and <a href="https://etherscan.io/tx/0x318cb8acdd2b300ae92e541279a11a969daccaa7737cd5e7ce53834a3069c03c" target="_blank" rel="noopener noreferrer">claim</a></p>
 </section>
 
-<!-- ─────────────── 02 AMM ─────────────── -->
+<!-- ─────────────── Swap and earn ─────────────── -->
 <section class="part" id="amm">
-  <p class="kick">Path 02</p>
-  <h2>Trading <em>and liquidity</em></h2>
-  <p class="lead">one (asset pair, fee tier) is one pool · public reserves · public or private trades · anyone can found one</p>
-  <h3 id="amm-doors">One pool, two doors</h3>
-  <p>A pool&rsquo;s reserves and its share total live in one place, <code>pools(poolId)</code>. A swap or a liquidity position can reach them in the clear, as an ordinary transaction with no proof, or privately, as a note and a proof. Both move the same reserves, so liquidity is never split.</p>
-  <div class="tbl"><table>
-    <caption>The same pool, two ways in</caption>
-    <tr><th></th><th>Public</th><th>Private</th></tr>
-    <tr><td>Call</td><td><code>TacitPublicAmm.swapPublic</code>, from any wallet or contract</td><td>A settle that carries <code>OP_SWAP</code> or <code>OP_SWAP_ROUTE</code></td></tr>
-    <tr><td>Proof</td><td>None</td><td>One SP1 proof</td></tr>
-    <tr><td>Lands</td><td>In your transaction</td><td>When the proof is settled</td></tr>
-    <tr><td>In and out</td><td>Tokens or ETH, to any address</td><td>Notes</td></tr>
-    <tr><td>Visible</td><td>The sender and the amounts</td><td>The reserve change, not whose notes</td></tr>
-    <tr><td>Combines with</td><td>Any other call in the same transaction</td><td>The ops in the same proof, a route of up to four pools</td></tr>
-  </table></div>
-  <ul>
-    <li><b>Public swaps wait for nothing.</b> The swap clears against the live reserves inside its own transaction, so it can sit in one all-or-nothing transaction with other calls: a route through another pool, an order split across two pools, or one of <code>ConfidentialRouter</code>&rsquo;s zaps (<code>zapETHIntoLP</code>, <code>zapTokenIntoShieldedLP</code>, <code>zapETHIntoFarm</code>).</li>
-    <li><b>Private swaps clear at the live reserves.</b> The proof names the reserves it was built against, and the pool takes it only while they are still the live ones. If another trade lands first, the settle is refused, nothing is spent, and the app builds a fresh quote. A private swap hides which note was spent and who holds the output. A lone one still moves the reserves by its own amounts.</li>
-    <li><b>One liquidity.</b> Public shares (<code>lpShares</code>) and LP-share notes count in the same <code>totalShares</code>. <code>shieldShares</code> turns a public position into a note in place, and <code>OP_LP_ADD</code> and <code>OP_WRAP_LP</code> open one privately.</li>
-    <li><b>Yield.</b> On a pool without a protocol-fee switch, a swap&rsquo;s fee stays in the reserves, so each share&rsquo;s claim grows with every swap, public or private. A private position earns from public trading and the reverse, and can bond into a farm to earn TAC.</li>
-    <li><b>Bitcoin in the same pool.</b> cBTC (locked BTC), TAC and other Tacit tokens, ETH (tETH) and any registered ERC-20 are notes of one format. Bitcoin moves in and out by proof, never by a signer (<a href="#bridge">03</a>); ETH and tokens wrap and unwrap (<a href="#eth">01</a>).</li>
-  </ul>
-  <h3 id="amm-code">Private swaps and liquidity in code</h3>
-  <div class="code"><pre><code>const poolId = tacit.routePoolId(assetA, assetB, 30);
-const res    = await tacit.poolReserves(poolId);     // null if never founded
-const q      = await tacit.quoteRoute({ asset0: assetA, amountIn, path: [{ assetNext: assetB, feeBps: 30 }] });
-await tacit.route({ walletPriv, inNote, amountIn, path: [{ assetNext: assetB, feeBps: 30 }], minOut });
+  <p class="kick">DeFi pool</p>
+  <h2>Swap <em>and earn</em></h2>
+  <p>Each asset pair and fee tier is one pool with public reserves. A trade reaches them privately, as notes and a proof, or in public through <code>TacitPublicAmm</code> with no proof. Both move the same reserves, so liquidity is never split, and a swap’s fee stays in the reserves for the LPs.</p>
+  <div class="code"><pre><code>const path = [{ assetNext: assetB, feeBps: 30 }];
+const fee = await tacit.quoteOpFee(tacit.poolTickerOf(assetA), 'route');   <span class="c">// the relay fee, in the input asset</span>
+const q = await tacit.quoteRoute({ asset0: assetA, amountIn, path, fee });  <span class="c">// null if a pool on the path is not founded</span>
+await tacit.route({ walletPriv, inNote, amountIn, path, fee, minOut: q.amountOut * 995n / 1000n });
 
-const add = await tacit.quoteLpAdd({ assetA, assetB, feeBps: 30, amountA });
-await tacit.lpAdd({ walletPriv, aNote, bNote, feeBps: 30, fee: add.fee });
-await tacit.lpRemove({ walletPriv, assetA, assetB, feeBps: 30, shareNote, fee: null });</code></pre></div>
+<span class="c">// Earn: add liquidity and bond it to a farm in one settle</span>
+await tacit.lpBond({ walletPriv, controller: tacit.cfg.farm.manager, aNote, bNote, feeBps: 30, selfRelay: true });
+const [pos] = await tacit.farmPositions({ walletPriv });
+await tacit.farmHarvest({ walletPriv, position: pos });   <span class="c">// before unbonding</span>
+await tacit.farmUnbond({ walletPriv, position: pos });</code></pre></div>
   <ul>
-    <li><b>Whole notes.</b> A route spends its input note whole, up to four hops in one settle, and <code>lpRemove</code> burns a whole share note. Split with <code>transfer</code> first to use part of one.</li>
-    <li><b>Founding.</b> The first add goes through <code>createPairAndSettle</code> from your own account (<code>lpAdd</code> with <code>selfRelay: true</code>). A relayed first add reverts <code>PoolNotInit</code>. The founding amounts set the price, and 1,000 shares stay locked for good.</li>
-    <li><b>In ratio.</b> After founding, add the amount <code>quoteLpAdd</code> returns. An off-ratio add donates the difference to existing LPs.</li>
-    <li><b>Finding a pool.</b> There is no registry or creation event. Compute the id and read <code>pools(poolId)</code>. The dapp probes the 30, 5, 100 and 1 bps tiers.</li>
+    <li><b>Any amount.</b> A route spends <code>amountIn</code> from one note, through up to four pools in one settle; the rest of the note comes back as change in the same proof.</li>
+    <li><b>A private swap clears at the reserves it was proved against.</b> If another trade lands first, it is refused, nothing is spent, and you quote again.</li>
+    <li><b>Finding a pool.</b> There is no registry: compute <code>tacit.routePoolId(a, b, feeBps)</code> and read <code>pools(poolId)</code>. The app checks the 30, 5, 100 and 1 bps tiers.</li>
+    <li><b>Founding a pool</b> is sent from your own account (<code>lpAdd</code> with <code>selfRelay: true</code>), and sets the price.</li>
+    <li><b>Farms</b> pay wTAC, which redeems one for one for TAC (<code>farmRedeem</code>). Read the live pools, weights and rate from <code>GET /farm/program</code>: they change, so don’t hardcode them. Harvest before you unbond; unbonding forfeits what was not harvested.</li>
+    <li id="amm-doors"><b>Aggregators</b> use <code>TacitPublicAmm.quoteSwap</code> and <code>swapPublic</code>, or <code>ConfidentialRouter</code>’s permit and Permit2 entry points. Amounts must be multiples of <code>1e10</code>.</li>
   </ul>
-  <h3>The public face: TacitPublicAmm</h3>
-  <p><code>TacitPublicAmm</code> trades the same reserves with plain ERC-20s and ETH, with no proof and no relay. <code>quoteSwap(assetIn, assetOut, feeBps, amountIn)</code> returns exactly what <code>swapPublic(assetIn, assetOut, feeBps, amountIn, minAmountOut, deadline, to)</code> pays, and amounts must be multiples of <code>1e10</code>. <code>ConfidentialRouter</code> adds permit and Permit2 entry points: <code>swapPublicWithPermit</code>, <code>swapPublicExactIn</code>, <code>swapPublicPathWithPermit2</code>, <code>swapPublicETHPath</code>, <code>addLiquidityPublicWithPermit2</code> and <code>addLiquidityPublicETHWithPermit2</code>. This is where an aggregator plugs in.</p>
-  <div class="tbl"><table>
-    <caption>Pools with standing liquidity · 30 bps · the farm pools</caption>
-    <tr><th>Pair</th><th>Pool id</th><th>LP-share asset id</th></tr>
-    <tr><td>TAC / cETH</td><td class="h">0x248497bf6f943cd2b39a04bf5841056c58dfd7ef196188cb4f0ac1fd11dc7c00</td><td class="h">0x17c56713a7e4a5d679a71def3ff9fa186f1556ef757b0ee6b7a3ed8c9249ef99</td></tr>
-    <tr><td>cETH / cUSD</td><td class="h">0x5925c0c2954c5b11bedd20e444f0cb22f3827f6197814f97d193e7a44e909da7</td><td class="h">0xd608b0c3806e782cc213e2d52245c3c2fbef455a10410a1f5ccc61ba45262571</td></tr>
-    <tr><td>cETH / cBTC</td><td class="h">0x8359cd1f812e3a9040129e186e1477f60f2188bad1bd6a56e5506b22bf5cd331</td><td class="h">0x0a0cce175bc483945822c8de3d3926e813269f5e1bbe1f9c853e09ed48b68254</td></tr>
-  </table></div>
-  <p class="proof"><span class="chip">mainnet</span>TAC/cETH <a href="https://etherscan.io/tx/0x6b3ea6a7b209362d6ffa49cb2571e3a37f21c85d00a5e2fbae2d4d8c41b7600a" target="_blank" rel="noopener noreferrer">founding</a> · relayed <a href="https://etherscan.io/tx/0x6668e24bb326c28b0ebe074edf169a9eca2af6c552579862a311a1f4b1e3800e" target="_blank" rel="noopener noreferrer">swap</a>, <a href="https://etherscan.io/tx/0x9954f8e573be8825fe404c5db08a16ec9346384249a283e1b17c4ad54d947857" target="_blank" rel="noopener noreferrer">LP add</a> and <a href="https://etherscan.io/tx/0x9a0cf9a8ebbf779689c88d68b8d8d7d4dfabc7cc7cf7964ce44d531c609472ef" target="_blank" rel="noopener noreferrer">LP remove</a> · a <a href="https://etherscan.io/tx/0xb4d0ab3b4f04b39e09017afe123e1c07d79ed5e65fe1b30a59fa6b4c32ea4fd7" target="_blank" rel="noopener noreferrer">two-hop route</a>, cETH → TAC → cUSDT, in one settle</p>
 </section>
 
-<!-- ─────────────── 03 Bridge ─────────────── -->
+<!-- ─────────────── Bridge ─────────────── -->
 <section class="part" id="bridge">
-  <p class="kick">Path 03</p>
-  <h2>Bridge · <em>Bitcoin and Ethereum</em></h2>
-  <p class="lead">TAC, tETH, cBTC and cUSD ride one bridge · REFLECTION_CONFIRMATIONS = 24</p>
-  <p>Every canonical asset bridges the same way; only the asset id differs. tETH is native ETH under its Bitcoin-side id, so a bridged tETH note and a wrapped cETH note are one asset. <code>GET /reflection/status</code> shows the Bitcoin height reflection has attested.</p>
+  <p class="kick">DeFi pool</p>
+  <h2>Bridge <em>to Bitcoin and back</em></h2>
+  <p>TAC, tETH, cBTC, cUSD and USDT cross the same way; only the asset id differs. No signer holds anything: each side proves the other’s state. A Bitcoin block counts once it is 24 blocks deep, about four hours, so say so in your interface.</p>
 
   <h3>Bitcoin to Ethereum</h3>
-  <div class="flow"><span>Bitcoin: bridge burn (0x2B)</span><i>→</i><span>reflection folds it</span><i>→</i><span>settle: OP_BRIDGE_MINT</span><i>→</i><span>note on Ethereum</span></div>
-  <div class="code"><pre><code>const b = await tacit.bridgeBurnToPool({
-  prims, note: { txid, vout, sats, asset, value, blinding }, notePriv,
-  fee: 0n,                                     // or a ladder fee taken from the minted note
-  dest: { owner: destOwner },
-  deriveDestBlinding: (nu) => deriveBridgeMintBlinding({ privkey: priv, nullifier: nu }),
-  isSpendable: (u) => isPlainSats(u),
-});
-// once reflection has folded b's block:
-await tacit.bridgeMint({ ...b.mintArgs, recovery });</code></pre></div>
+  <div class="flow"><span>burn on Bitcoin</span><i>→</i><span>24 blocks</span><i>→</i><span>mint on Ethereum</span></div>
+  <div class="code"><pre><code><span class="c">// deriveBridgeMintBlinding: bridge-mint-recovery.js, so the minted note comes back from the key</span>
+const b = await tacit.bridgeBurnToPool({ prims, note, notePriv, fee: 0n, dest: { owner },
+  deriveDestBlinding: (nu) => deriveBridgeMintBlinding({ privkey: walletPriv, nullifier: nu }),
+  isSpendable: (u) => isPlainSats(u) });
+<span class="c">// once the burn is 24 blocks deep</span>
+await tacit.bridgeMint.bridgeMint({ ...b.mintArgs, recovery });</code></pre></div>
   <ul>
-    <li><b>The burn</b> is a standard commit and reveal that any node relays. Derive the destination blinding with <code>deriveBridgeMintBlinding</code> (<code>bridge-mint-recovery.js</code>) so the minted note comes back from the key.</li>
-    <li><b>The mint</b> is relayed and can pay its relay fee from the minted note. At fee 0 it relays within the free daily budget, so a holder with no ETH can finish.</li>
-    <li><b>Check the note first.</b> A note is tracked when its history is inside reflection’s tree; <code>GET /reflection/note-witness?leaf=</code> finds it. A note whose history reflection never folded bridges by a burn-deposit instead. That takes a provenance bundle registered at <code>POST /reflection/burndep</code> and a burn that goes straight to a miner because it is non-standard (<code>makeBurnDepositBroadcaster</code> submits it to MARA Slipstream). A standard burn of an untracked note folds nothing.</li>
+    <li>A mint at fee 0 is relayed free, so a holder with no ETH can finish.</li>
+    <li>Check the note first: <code>GET /reflection/note-witness?leaf=</code> finds it if it can bridge.</li>
   </ul>
-  <p class="proof"><span class="chip">mainnet</span>1,000,000 TAC by burn-deposit, <a href="https://mempool.space/tx/d5d5bb73c7214acee52032fadf169a8cfb5714764e11b720db75e9ed328c5008" target="_blank" rel="noopener noreferrer">burn</a> → <a href="https://etherscan.io/tx/0xe49e6ccaaf8969f1951321b128b047d1517bf40555e297de5b9161bc56daca0a" target="_blank" rel="noopener noreferrer">mint</a> · a tracked TAC note, <a href="https://mempool.space/tx/7320b6b654726ba99489bcf47f3d31dcf8a87040241def827b5fccd8836b0fbb" target="_blank" rel="noopener noreferrer">burn</a> → <a href="https://etherscan.io/tx/0x0f0793f61e57a0eb40ef551ef516e9a33ba0f270343abedf4ea014aa006465bb" target="_blank" rel="noopener noreferrer">mint</a> · a bound tETH note, <a href="https://mempool.space/tx/b30eed8b32b71db5bd7e9eaa7ce390e572c2e7d610680713d5527cde6f6f0dfd" target="_blank" rel="noopener noreferrer">burn</a> → <a href="https://etherscan.io/tx/0x25582ac7a64f5be42673c2bdd577dc59d1eba9bc07a9ffd5b981b0bb7dd80299" target="_blank" rel="noopener noreferrer">mint</a></p>
 
   <h3>Ethereum to Bitcoin</h3>
-  <div class="flow"><span>settle: OP_BRIDGE_BURN</span><i>→</i><span>Bitcoin: T_CROSSOUT_MINT (0x65)</span><i>→</i><span>reflection folds it</span><i>→</i><span>note on Bitcoin</span></div>
+  <div class="flow"><span>burn on Ethereum</span><i>→</i><span>block covered</span><i>→</i><span>mint on Bitcoin</span></div>
   <div class="code"><pre><code>const r = await tacit.crossOut({ walletPriv, notes, amount, destOwner, destChain: 1 });
-// r carries the claim id read back from CrossOutRecorded (claimIdVerified) and the settle's block
-await broadcast.completeCrossOutOnBitcoin({ ...r, ...r.crossOuts[0] });   // dapp/crossout-broadcast.js</code></pre></div>
-  <ul>
-    <li><b>Exact amount.</b> The notes must sum to exactly <code>amount + fee</code>. A bridge burn has no change output. <code>destOwner</code> is the recipient’s x-only Taproot key.</li>
-    <li><b>Wait for coverage.</b> <code>completeCrossOutOnBitcoin</code> broadcasts only once <code>GET /reflection/eth-state/covers</code> says the settle’s block is covered, and only with a verified claim id. <code>tools/build-crossout-mint.mjs</code> builds the same pair for review by hand.</li>
-    <li><b>Credit.</b> <code>GET /crossout/minted?asset=&amp;claim=&amp;txid=</code> reports whether a mint was credited.</li>
-  </ul>
+await broadcast.completeCrossOutOnBitcoin({ ...r, ...r.crossOuts[0], block: r.ethBlock });   <span class="c">// crossout-broadcast.js</span></code></pre></div>
   <div class="box">
-    <b>A wrong cross-out mint fails silently</b>
+    <b>A wrong Bitcoin mint fails silently</b>
     <ul>
-      <li>The reveal’s output 0 must be a P2TR output paying <code>destOwner</code>. Anything else is not a member, and nothing reverts.</li>
-      <li>Build from the claim id the pool emitted, never from a prediction.</li>
-      <li>The guest checks a mint once, when it scans it, so a mint broadcast before its block is covered never folds.</li>
+      <li>The notes must sum to exactly <code>amount + fee</code>; <code>destOwner</code> is the recipient’s x-only Taproot key.</li>
+      <li>Broadcast only after <code>GET /reflection/eth-state/covers</code> says the burn’s block is covered, built from the claim id the pool emitted. <code>completeCrossOutOnBitcoin</code> does both checks.</li>
+      <li>Output 0 must pay <code>destOwner</code> as P2TR. <code>GET /crossout/minted</code> confirms the credit.</li>
     </ul>
   </div>
-  <p class="proof"><span class="chip">mainnet</span>a TAC <a href="https://etherscan.io/tx/0xc7bfc7cec938e59c5d256d1c44c2aea5269eb7c237ac018878f21b2a93c29a8f" target="_blank" rel="noopener noreferrer">cross-out</a> → <a href="https://mempool.space/tx/aaa687924435ef64f056aa83beb7fabef4f57087f315655b52c596f83897bcf2" target="_blank" rel="noopener noreferrer">mint on Bitcoin</a>, and back to Ethereum by the tracked burn above</p>
 
   <h3>The fast lane</h3>
-  <p>Once reflected, a Bitcoin note bound to this pool (<code>T_CXFER_BOUND</code>, 0x39, carrying the pool’s chain binding) can be spent on Ethereum directly, with no burn and mint: <code>tacit.fastlaneExit</code>. The settle proves the note’s membership in the attested Bitcoin tree, its absence from the reflected spent set and a BIP-340 signature by its key. It records the spend, so the note cannot also be spent on Bitcoin. <code>buildTacMigration</code> (<code>burn-deposit-bitcoin.js</code>) moves a reflected note into the bound form in one Bitcoin transaction.</p>
-  <p class="proof"><span class="chip">mainnet</span>250,000 TAC <a href="https://etherscan.io/tx/0x548d52cbae38d8e60c278ec919e6cbe8bdb5a370d36a04fe5ca0e64940fd0c84" target="_blank" rel="noopener noreferrer">spent in the fast lane</a>, then <a href="https://etherscan.io/tx/0xad9e30e35b2dd175ee1dc8e1c4b4a5c676d76e9994c198added36bb13ed6fae3" target="_blank" rel="noopener noreferrer">unwrapped</a> to an ERC-20 balance · a tETH <a href="https://etherscan.io/tx/0x9811b18ea2f2cbb75a4b79fea6736dc3c83c05741ffbfbf818c2604856b3865f" target="_blank" rel="noopener noreferrer">fast-lane spend</a></p>
-
-  <h3>Notes on Bitcoin</h3>
-  <ul>
-    <li>Split or merge a Bitcoin note with a confidential transfer (<code>T_CXFER</code>). Each output needs its own P2TR key, which becomes that note’s spend key.</li>
-    <li>A note that came through reflection nullifies under <code>btc_note_leaf(asset, cx, cy, authKey)</code>, keyed by its own Taproot key. A burn that declares the wrong nullifier never folds, so check it against the note’s live key before broadcasting.</li>
-  </ul>
+  <p>A Bitcoin note bound to this pool can be spent on Ethereum directly, with no burn and mint: <code>tacit.fastlaneExit</code>. The spend is recorded, so the note cannot also be spent on Bitcoin. <code>buildTacMigration</code> (<code>burn-deposit-bitcoin.js</code>) binds a TAC note in one Bitcoin transaction.</p>
 </section>
 
-<!-- ─────────────── 04 cBTC ─────────────── -->
-<section class="part" id="cbtc">
-  <p class="kick">Path 04</p>
-  <h2>cBTC <em>and cUSD</em></h2>
-  <p class="lead">cBTC 0x62a20d98…79c8 · cUSD 0x8f4490dd…679d · minted against self-custody Bitcoin</p>
+<!-- ─────────────── Borrow ─────────────── -->
+<section class="part" id="borrow">
+  <p class="kick">DeFi pool</p>
+  <h2>Borrow <em>without selling</em></h2>
+  <h3>cBTC and cUSD, against Bitcoin</h3>
   <ol class="steps">
-    <li><b>Lock.</b> Send BTC to a self-custody output whose transaction carries the lock envelope (<code>T_CBTC_LOCK</code>, <code>cbtc-lock.js</code>). Pick the funding input first: the cBTC note’s blinding derives from your key and that funding outpoint, which is how recovery finds it.</li>
-    <li><b>Escrow.</b> Post a bond of wstETH worth <code>requiredEscrow(vBtc)</code>, 1.5 times the lock today, through <code>CbtcEscrowHelper</code>: <code>postEscrowWithETH(outpoint)</code> stakes raw ETH (about 320,000 gas), <code>postEscrowWithPermit</code> uses a wstETH permit, and <code>reclaimEscrow</code> returns your share. Anyone may fund a lock.</li>
-    <li><b>Wait</b> for reflection to fold the lock; <code>pool.cbtcLockVBtc(outpoint)</code> then reads its value.</li>
-    <li><b>Mint.</b> <code>tacit.mintCbtc({ walletPriv, outpoint, vBtc, blinding })</code>, relayed and free. The note is a bearer note. A lock mints once; a second mint reverts <code>CbtcLockMismatch</code>.</li>
+    <li><b>Lock</b> BTC in a self-custody output carrying the lock envelope (<code>cbtc-lock.js</code>). Pick the funding input first: the note’s blinding derives from it.</li>
+    <li><b>Escrow</b> wstETH worth 1.5 times the lock through <code>CbtcEscrowHelper.postEscrowWithETH(outpoint)</code>.</li>
+    <li><b>Mint</b> cBTC once the lock is 24 blocks deep: <code>tacit.mintCbtc({ walletPriv, outpoint, vBtc, blinding })</code>, relayed and free.</li>
+    <li><b>Borrow</b> cUSD with <code>tacit.defiActions(walletPriv).openCdp</code>: 150% collateral to mint, liquidation below 130%. Mint at fee 0. Derive the position’s keys from the wallet key as <code>btc-borrow.js</code> does, so <code>recover</code> finds the loan.</li>
   </ol>
-  <h3>Borrowing cUSD</h3>
-  <p>Open a position with <code>tacit.defiActions(walletPriv).openCdp</code>. A mint needs 150% collateral, and a position can be liquidated below 130%. cUSD has 8 decimals.</p>
+  <h3>TACD and TACE, against TAC</h3>
+  <p>Two vaults take TAC as collateral: one lends TACD, a dollar, the other TACE, an ether. <code>TacVaultRouter</code> moves TAC in with a permit and borrows in one transaction. Read a vault with <code>totalDebt()</code>, <code>debtCeiling()</code> and <code>vaults(owner)</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
+</section>
+
+<!-- ─────────────── Pay pool ─────────────── -->
+<section class="part" id="pay">
+  <p class="kick">Pay pool</p>
+  <h2>Private payments, <em>proved on device</em></h2>
+  <p>A smaller pool with one fixed circuit, for holding and paying privately. One transaction can shield, pay someone with change, withdraw and pay a relayer. The user’s device makes every proof, so nothing private leaves it. Its trusted setup closed after 176 public contributions. It runs <a href="/pay/eth/">tacit.finance/pay/eth</a> and the front page’s “Pay anyone”.</p>
   <ul>
-    <li><b>Rate snapshot.</b> Pass the engine’s live <code>rate()</code>, which is <code>1e27</code> while the stability fee is dormant. A value outside <code>[RAY, rate()]</code> reverts <code>BadSnapshot</code>.</li>
-    <li><b>Save the position secrets first.</b> The position owner key, the debt blinding and the debt note’s <code>nk</code> exist nowhere else.</li>
-    <li><b>Mint at fee 0.</b> A relay fee taken from the debt note leaves you less cUSD than the position owes, so <code>openCdp</code> refuses one unless you pass <code>acknowledgeFeeShortfall: true</code>.</li>
-    <li><b>Close</b> by burning debt notes worth at least the debt (an excess is burned, not refunded), with the position’s path from <code>tacit.cdpPositionTree()</code> and a fresh blinding and <code>nk</code> for each released leg.</li>
+    <li><b>Drop-in wallet.</b> <code>https://tacit.finance/evm-pool/tacit-evm-pool-wallet.js</code> is the whole wallet as one ES module with no imports: keys, scanning, proving and sending. It is served with <code>Access-Control-Allow-Origin: *</code> and checks the proving files against pinned hashes.</li>
+    <li><b>Same addresses on every chain:</b> pool <code>0x000000c2A20657CE25f2Ba99737933D031AFBEE9</code>, router <code>0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5</code>, token zap <code>0x0000008EbBF2323f95c4fBc18254f3D65C53998c</code>. MegaETH has the pool and router too (no zap), and the drop-in wallet works there.</li>
+    <li><b>Fast first load.</b> An on-chain checkpoint registry lets a new wallet start from a recent tree instead of the deploy block, then read older history in the background.</li>
+    <li><b>Relayers</b> send a withdraw for a fee in the pool’s own asset, so a withdrawal needs no gas.</li>
   </ul>
-  <p>The public ERC-20 forms, tacBTC and tacUSD, come from unwrapping a note, and a mint and an unwrap can share one settle. <code>ConfidentialRouter.zapETHToCanonicalCdpMint</code> buys collateral through zRouter, wraps it and settles your CDP-mint proof in one transaction. <code>CbtcEscrowHelper.postEscrowWithETHAndSettle</code> posts the escrow and settles a self-proved cBTC mint and CDP open together.</p>
-  <p class="proof"><span class="chip">mainnet</span>a 2,000-sat <a href="https://mempool.space/tx/ea26635173bdfbda06e90eaaec686ba8a499416ebf3f36f8d89d61baafe8e399" target="_blank" rel="noopener noreferrer">lock</a> · its <a href="https://etherscan.io/tx/0x0ec9326b15fb159bd88417354bb1a19c741efb657b6926247e10345386b7d49b" target="_blank" rel="noopener noreferrer">escrow</a> · a relayed <a href="https://etherscan.io/tx/0xf03ab46da94602ee6d3383ca9ab8228ace324bdeff01128d8d0fbb984e76cee1" target="_blank" rel="noopener noreferrer">cBTC mint</a> · CDP <a href="https://etherscan.io/tx/0xb4a1f32d80ff1cd413d58023811eaafa8aed3388d3fa82741f52f06afa7d4908" target="_blank" rel="noopener noreferrer">open</a> and <a href="https://etherscan.io/tx/0x23851ea3ec4c0434940a1120505b0efe1878023e3d6faac9cea41ad14e44232e" target="_blank" rel="noopener noreferrer">close</a></p>
+  <p><a href="https://github.com/src-company/tacit/blob/main/docs/EVM-POOL.md" target="_blank" rel="noopener noreferrer">EVM-POOL.md</a> has the token pools, keepers, deposit addresses and payment links.</p>
 </section>
 
-<!-- ─────────────── 05 Farms ─────────────── -->
-<section class="part" id="farms">
-  <p class="kick">Path 05</p>
-  <h2>Farms · <em>earn TAC</em></h2>
-  <p class="lead">FarmManager 0x000031C47Cb61faB1CE2790a69625FABB71EDE24 · reward wTAC · epoch 1 ends 2026-12-19</p>
-  <p>The three pools above earn TAC while their LP shares are bonded: TAC/cETH (weight 50), cETH/cUSD (30) and cETH/cBTC (20). Epoch 1 streams 99,700 TAC over 90 days, to unix <code>1797712559</code>. Rewards are wTAC notes, and each wTAC redeems for one TAC. Read the live program from <code>GET /farm/program?network=mainnet</code> or <code>tacit.farmProgram()</code>, and its checks from <code>GET /farm/health</code>. Weights are governed, so read them instead of hardcoding them.</p>
-  <div class="code"><pre><code>await tacit.lpBond({ walletPriv, controller: farm.manager, aNote, bNote, feeBps: 30, selfRelay: true });
-const positions = await tacit.farmPositions({ walletPriv });
-await tacit.farmHarvest({ walletPriv, position: positions[0] });   // harvest first
-await tacit.farmUnbond({ walletPriv, position: positions[0] });</code></pre></div>
-  <ul>
-    <li><b>One step in.</b> <code>lpBond</code> adds liquidity and bonds in one settle. It has no fee leg, so send it with <code>selfRelay: true</code>. <code>farmBond</code> bonds an LP note you already hold.</li>
-    <li><b>Recovery.</b> The position key derives from your wallet key and the bonded note, so <code>farmPositions</code> finds it again.</li>
-    <li><b>Harvest before you unbond.</b> A harvest re-stamps the position, and unbonding forfeits whatever was not harvested.</li>
-    <li><b>Redeeming.</b> Unwrap the wTAC note, then call <code>WrappedTac.withdraw(amount, to)</code> for TAC. <code>farmRedeem</code> drives both steps.</li>
-    <li><b>Governance.</b> The ops multisig re-weights through a 7-day public queue, at most ±25% per change and one change per 30 days. The rate can only be kept or raised, and the end only moved later. It cannot touch a position.</li>
-  </ul>
-  <p class="proof"><span class="chip">mainnet</span>one-step <a href="https://etherscan.io/tx/0x1db736a739ffdda1f2cffb685a5caba2ebfcfb454094b66e6e9dbf2db67f414c" target="_blank" rel="noopener noreferrer">add and bond</a> · <a href="https://etherscan.io/tx/0xb9a500a2d49e255e3192cac65d51a7f04952049af4a7eadcadc255f8a9b75a85" target="_blank" rel="noopener noreferrer">harvest</a> · <a href="https://etherscan.io/tx/0xaa3f122ed9bce60d085af458486a10b8c229a22623e69b40fb91f6a842a45a07" target="_blank" rel="noopener noreferrer">unbond</a> · a reward redeemed: <a href="https://etherscan.io/tx/0xe41ba5f064eddbb0a3548bce63e1240487908796f32f8620b402b3d6228e2a70" target="_blank" rel="noopener noreferrer">unwrap</a>, <a href="https://etherscan.io/tx/0x2e4e056d355bf73b076ee8af67ea7ce771b531c7516275307e71ec82a7c87d34" target="_blank" rel="noopener noreferrer">withdraw</a></p>
-</section>
-
-<!-- ─────────────── 06 TAC ─────────────── -->
-<section class="part" id="tac">
-  <p class="kick">Path 06</p>
-  <h2>TAC ERC-20 · <em>list it in DeFi</em></h2>
-  <p class="lead">0xA1313eb9f3A445606D9583bcAc3ebeB56a858279 · 18 decimals · minted only by the pool</p>
-  <p>This path is for a DEX, an aggregator, a lending market, a wallet or a market-data site. TAC was etched once on Bitcoin with a supply of 21,000,000 and no mint authority. Its public form on Ethereum is a <code>CanonicalBridgedERC20</code> that only the Tacit pool can mint, and only against TAC that came from Bitcoin. <a href="/verify.html">Verify TAC</a> checks the etch, the token’s code and wiring, its supply and wTAC’s backing in your own browser.</p>
-  <div class="tbl"><table>
-    <caption>Identify it by these reads, never by name</caption>
-    <tr><th>Read</th><th>Returns</th><th>Meaning</th></tr>
-    <tr><td><code>token.MINTER()</code></td><td class="h">0x000000000Ed1eabD231Be41d93b719056F7febFC</td><td>The pool, the only account that can mint or burn. Immutable.</td></tr>
-    <tr><td><code>token.ASSET_ID()</code></td><td class="h">0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b</td><td>The Bitcoin etch’s asset id.</td></tr>
-    <tr><td><code>pool.canonicalTokenFor(ASSET_ID)</code></td><td class="h">0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</td><td>The pool names this token as TAC’s public form.</td></tr>
-    <tr><td><code>symbol()</code>, <code>decimals()</code></td><td class="h">TAC, 18</td><td>8 decimals on Bitcoin, scaled by <code>1e10</code>.</td></tr>
-    <tr><td><code>name()</code></td><td class="h">Tacit Token</td><td>Shared by every token the pool mints, so it identifies nothing.</td></tr>
-    <tr><td><code>contractURI()</code></td><td class="h">ipfs://f0155122039c809872b0d5fff4072c357afe39fe46d1e0edc68e3a578c7e94de138d81231</td><td>EIP-7572 metadata, its hash fixed by the etch. Logo: <a href="/brand/logo.svg">tacit.finance/brand/logo.svg</a>.</td></tr>
-  </table></div>
-  <ul>
-    <li><b>The supply is 21,000,000, fixed on Bitcoin.</b> <code>totalSupply()</code> is only the part public on Ethereum, never more than the etch. It rises when TAC leaves the pool (an exit, or a public swap paid out in TAC) and falls when TAC goes back in (a wrap, or a public swap paid with TAC). On a market-data site, show a maximum supply of 21,000,000.</li>
-    <li><b>Amounts.</b> Transfers take any amount; the pool and <code>TacitPublicAmm</code> take only whole multiples of <code>1e10</code>.</li>
-    <li><b>Nothing non-standard.</b> No transfer fee, rebasing, hooks, pause, blacklist or owner. EIP-2612 <code>permit</code> uses the name <code>Tacit Token</code> and version <code>1</code>. The canonical Permit2 holds a standing maximum allowance from every holder, so a Permit2 flow needs no approval transaction.</li>
-    <li><b>Quote and route.</b> TAC/ETH trades on the Precision pool (0.30%) and on the Tacit pool through <code>TacitPublicAmm</code> at the 30 bps tier. ETH goes in as <code>msg.value</code>. TAC going in needs an <code>approve</code> to <code>TacitPublicAmm</code>. <a href="https://github.com/src-company/tacit/blob/main/dapp/evm-trade-venues.js" target="_blank" rel="noopener noreferrer">evm-trade-venues.js</a> has the addresses, quotes and calldata for every venue.</li>
-    <li><b>A pool’s spot price is not an oracle.</b> One trade can move either pool. Collateral needs a price that is costly to move, such as a time-weighted average over enough liquidity.</li>
-    <li><b>wTAC is a separate token</b> that escrows farm rewards. List TAC, not wTAC.</li>
-    <li><b>Watch <code>successor()</code> on the pool.</b> A successor pool would mint its own canonical TAC at another address. This token keeps working and can still be wrapped into this pool and crossed to Bitcoin.</li>
-  </ul>
-  <div class="code"><pre><code>const AMM = '0x00000000E36C7EC997CC59DCda9E03673B448119';
-const TAC = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
-const ETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
-const abi = [{ type: 'function', name: 'quoteSwap', stateMutability: 'view',
-  inputs: [{ type: 'bytes32' }, { type: 'bytes32' }, { type: 'uint32' }, { type: 'uint256' }],
-  outputs: [{ type: 'uint256' }] }];
-// TAC out for 0.01 ETH in
-const out = await client.readContract({ address: AMM, abi, functionName: 'quoteSwap', args: [ETH, TAC, 30, 10n ** 16n] });</code></pre></div>
-</section>
-
-<!-- ─────────────── 07 Airdrop ─────────────── -->
-<section class="part" id="airdrop">
-  <p class="kick">Path 07</p>
-  <h2>TAC <em>airdrop</em></h2>
-  <p class="lead">TacAirdrop 0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8 · 8,652 recipients · claim by 2026-12-20 21:50 UTC</p>
-  <p>The airdrop is a Merkle claim of public TAC. <code>claim(index, account, amount, proof)</code> can be sent by anyone and always pays <code>account</code>, so a wallet can pay the network fee without being able to redirect the TAC. <code>claimTo</code> and <code>claimAndShield</code> need the eligible account itself.</p>
-  <div class="code"><pre><code>const s = await tacit.tacAirdrop.status(address);   // fetches the proof, checks it against the root, reads the contract
-// s.amountTac, s.claimByISO, s.reason: show 'error' as "could not check", never as "not eligible"</code></pre></div>
-  <ul>
-    <li><b>Offer <code>claim</code> and <code>claimTo</code>.</b> The shield route’s final settle has not been run for this contract, so the client builds it only with <code>allowUnproven: true</code>.</li>
-    <li><b>People check and claim at <a href="/rewards/">tacit.finance/rewards</a></b>: look up any address or .eth, .wei or .gwei name, claim from the account itself (to itself or to another address), then farm the TAC.</li>
-    <li><b>Proof files</b> are at <code>tacit.finance/airdrop/v1/proofs/&lt;xx&gt;.json</code>. tacit.finance sends no CORS header, so a page on another origin reads the commit-pinned mirrors in <code>PUBLIC_PROOF_HOSTS</code>.</li>
-    <li><b>The guardian</b>, the ops multisig, can pause claims and sweep the balance. It cannot change the root, the token or the deadline.</li>
-  </ul>
-</section>
-
-<!-- ─────────────── 08 Key ─────────────── -->
-<section class="part" id="key">
-  <p class="kick">Path 08</p>
-  <h2>One key, <em>two chains</em></h2>
-  <p class="lead">a Tacit key from the wallet a user already has, with nothing to back up</p>
-  <p>Every Tacit key is a secp256k1 key, so one key has both an Ethereum and a Bitcoin address. Tacit apps derive it from one fixed message the user signs: <code>identityMessage({ netName })</code> in <code>identity-message.js</code>. The key is <code>prfBytesToScalar(sha256(signature))</code> over the 65-byte signature, with <code>v</code> folded to 27 or 28. An EOA’s signature is deterministic, so reconnecting the same wallet gives the same key. Contract wallets are refused. A Bitcoin wallet can sign the same message instead; the app then signs twice and requires identical output. <a href="/kit/tacit-address-kit.js">tacit.finance/kit/tacit-address-kit.js</a> does the derivation and builds the <code>tacit1…</code> address in one dependency-free module.</p>
-  <div class="box">
-    <b>The signature is the key</b>
-    <p>Anyone who gets it controls all of the user’s Tacit funds. Every Tacit app uses the same text, so a wallet cannot warn about the site. Ask for it only in an app the user trusts. Never send, log or store it, and zero it once the key is derived.</p>
-  </div>
-</section>
-
-<!-- ─────────────── API ─────────────── -->
+<!-- ─────────────── Proving and API ─────────────── -->
 <section class="part" id="api">
-  <p class="kick">Reference</p>
-  <h2>Relay <em>API</em></h2>
-  <p class="lead">https://api.tacit.finance · public · no key</p>
+  <p class="kick">Everything else</p>
+  <h2>Proving <em>and the API</em></h2>
+  <p>Every DeFi-pool op except a deposit needs a proof. You choose who makes it and who sends it:</p>
+  <ol class="steps">
+    <li><b>Hosted, the default.</b> The relay proves and sends <code>settle()</code>, paid from the op.</li>
+    <li><b>Proof only.</b> <code>selfRelay: true</code> on an SDK call takes the proof and sends <code>settle()</code> from your account.</li>
+    <li><b>Your own prover.</b> <code>self-prover.js</code> with your own Succinct account: the op goes to the prover network, not the relay’s queue. A page uploads it through the API’s <code>/prover/upload</code>, which forwards the bytes and keeps nothing.</li>
+  </ol>
+  <p id="tacpay">Anyone with a GPU can prove for others and earn TAC at <a href="/prove/">tacit.finance/prove</a>. A wallet with no ETH can pay gas in TAC: it signs one order and <a href="https://etherscan.io/address/0x000000197E8f0B64463B2010e568fF42090Af88d" target="_blank" rel="noopener noreferrer">TacitGasRelay</a> runs it (<code>gas-relay.js</code>).</p>
+  <p><b>What the relay sees:</b> the op you hand it, never your key or a note’s blinding. It can prove that op or decline it; it cannot redirect an output or raise the fee.</p>
   <div class="tbl"><table>
     <tr><th>Endpoint</th><th>What it does</th></tr>
-    <tr><td><code>POST /confidential/submit</code></td><td><code>{ type, op, memos, mode? }</code> → <code>{ jobId }</code>. The default mode proves and sends the settle; <code>'prove'</code> returns the proof for you to send; <code>'preproven'</code> puts your own proof on the open board.</td></tr>
-    <tr><td><code>GET /confidential/status?id=</code></td><td><code>pending</code> → <code>proving</code> → <code>settled</code> or <code>failed</code>; a prove job ends at <code>proven</code> with <code>publicValues</code>, <code>proof</code> and the <code>memos</code> settle must carry. A <code>failed</code> with <code>broadcastHashes</code> may still land.</td></tr>
-    <tr><td><code>GET /confidential/relay</code></td><td>Where the relay stands: <code>ok</code>, <code>busy</code>, <code>held</code>, <code>paused</code> or <code>down</code>.</td></tr>
-    <tr><td><code>GET /confidential/open</code>, <code>POST /confidential/landed</code></td><td>The open board of proofs any sender can settle, and closing a job you settled yourself.</td></tr>
-    <tr><td><code>GET /confidential/quote?asset=</code></td><td>The relay fee floor (in-system units) and the recommended tip for a tipped wrap.</td></tr>
-    <tr><td><code>GET /confidential/index</code></td><td>The pool’s event stream and the stealth lock set behind one cursor, for recovery without a scanner.</td></tr>
-    <tr><td><code>GET /reflection/status</code></td><td>The Bitcoin height reflection has attested, the tip and the lag.</td></tr>
-    <tr><td><code>GET /reflection/dump</code>, <code>/reflection/note-witness</code></td><td>The reflected note tree and bridge-burn set, and one note’s path.</td></tr>
-    <tr><td><code>GET /reflection/eth-state/covers?block=</code></td><td>Whether an Ethereum block is covered, before a cross-out mint is broadcast.</td></tr>
-    <tr><td><code>GET /crossout/minted</code></td><td>Whether a cross-out mint was credited.</td></tr>
-    <tr><td><code>GET /farm/program</code>, <code>/farm/health</code></td><td>The farms’ schedule and a solvency verdict, read from the chain.</td></tr>
+    <tr><td><code>POST /confidential/submit</code></td><td><code>{ type, op, memos, mode? }</code> → <code>{ jobId }</code></td></tr>
+    <tr><td><code>GET /confidential/status?id=</code></td><td><code>pending</code> → <code>proving</code> → <code>settled</code> (a prove-only job stops at <code>proven</code>), or <code>failed</code></td></tr>
+    <tr><td><code>GET /confidential/quote?asset=</code></td><td>The relay fee floor; quote with <code>tacit.quoteOpFee</code></td></tr>
+    <tr><td><code>GET /confidential/relay</code></td><td>Whether the relay is up and proving</td></tr>
+    <tr><td><code>GET /confidential/index</code></td><td>The pool’s events behind one cursor, for recovery without a scanner</td></tr>
+    <tr><td><code>GET /reflection/status</code></td><td>The Bitcoin height the pool has attested</td></tr>
+    <tr><td><code>GET /farm/program</code></td><td>Farm pools, weights and rates, read from chain</td></tr>
+    <tr><td><code>POST /gas/order</code></td><td>Post a signed pay-gas-in-TAC order</td></tr>
   </table></div>
-  <p>Submits are rate-limited per IP. Free settles share a daily budget (<code>429 free_budget</code>) and prove-only jobs share a daily prove budget (<code>429 prove_budget</code>). Past either, attach a relay fee or prove with your own account. While the relay keeps its prover credit for the bridge, a free prove-only job is refused (<code>503 prove_reserved</code>, with a <code>hint</code> naming the way on). Exits are held last, and a relayed settle is not affected. Requests are capped at 1 MiB.</p>
+  <p>Submits are rate-limited per IP. Ops with no fee (a deposit’s proof, a cBTC mint, a zero-fee bridge mint) share a free daily budget; past it, add a fee.</p>
 </section>
 
-<!-- ─────────────── Proving ─────────────── -->
-<section class="part" id="proving">
-  <p class="kick">Reference</p>
-  <h2>Proving <em>and fees</em></h2>
-  <p class="lead">every op except wrap() needs an SP1 proof · you choose who proves and who sends</p>
-  <ol class="steps">
-    <li><b>Hosted, the default.</b> The relay proves on the Succinct network and sends <code>settle()</code>; <code>confidential-relay.js</code> polls the job for you.</li>
-    <li><b>Proof only.</b> <code>mode: 'prove'</code> returns the proof and you send <code>settle()</code> (<code>tacit.submitSettle</code>). <code>selfRelay: true</code> on an SDK call does both.</li>
-    <li><b>Your own prover.</b> Prove with your own Succinct account (<code>self-prover.js</code>, <a href="https://github.com/src-company/tacit/blob/main/docs/OPEN-RELAYER.md" target="_blank" rel="noopener noreferrer">OPEN-RELAYER.md</a>), and the witness never reaches the relay.</li>
-  </ol>
-  <div class="box">
-    <b>Fees</b>
-    <ul>
-      <li>The relay fee is paid in the op’s own asset, from fee legs inside the op. The relay prices cETH, cUSDC, cUSDT, cUSD, cBTC and cTAC.</li>
-      <li>An op with a fee leg must clear the floor from <code>GET /confidential/quote</code>. Quote with <code>tacit.quoteTransferFee</code> or <code>tacit.quoteOpFee</code>. The program takes only fees on its two-significant-digit ladder.</li>
-      <li>Ops with no fee relay free within a daily budget: stealth and adaptor locks, <code>wrap</code>, <code>cbtcmint</code>, <code>farmbond</code>, <code>cdptopup</code> and a zero-fee <code>bridgemint</code>.</li>
-      <li>Pool founding and <code>lpBond</code> are sent from your own account.</li>
-    </ul>
-  </div>
-  <p><b>What the relay sees.</b> The witness of the op you hand it: the spent notes’ commitments, owners, paths and nullifier keys, the outputs, the public legs, the authorizing signature or kernel and the sealed memos. Never your wallet key or a note’s blinding. It can prove the op you authorized or decline it; it cannot redirect an output or raise the fee. For a swap it also sees the amounts.</p>
+<!-- ─────────────── TAC ─────────────── -->
+<section class="part" id="tac">
+  <p class="kick">Everything else</p>
+  <h2>List <em>TAC</em></h2>
+  <p>For a DEX, aggregator, lending market, wallet or market-data site. TAC was etched once on Bitcoin, 21,000,000 with no mint authority. On Ethereum it is an ERC-20 at <code>0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</code> that only the pool can mint, and only against TAC from Bitcoin. <a href="/verify.html">Verify TAC</a> checks all of it in your browser.</p>
   <div class="tbl"><table>
-    <caption>Relay types</caption>
-    <tr><th>Group</th><th>Type</th></tr>
-    <tr><td>Deposit and send</td><td><code>wrap</code>, <code>transfer</code>, <code>batchtransfer</code>, <code>wraptransfer</code></td></tr>
-    <tr><td>Exit</td><td><code>unwrap</code>, <code>sendunwrap</code></td></tr>
-    <tr><td>Trading and liquidity</td><td><code>swap</code>, <code>route</code>, <code>lp</code>, <code>lpremove</code>, <code>lpbond</code>, <code>otc</code>, <code>bid</code>, <code>wrapswap</code>, <code>wraplp</code></td></tr>
-    <tr><td>Bridge</td><td><code>bridgemint</code>, <code>bridgestealthmint</code>, <code>bridgeburn</code>, <code>fastlane</code></td></tr>
-    <tr><td>Credit</td><td><code>cdpmint</code>, <code>cdpclose</code>, <code>cdpliquidate</code>, <code>cdptopup</code>, <code>wrapcdpmint</code>, <code>cbtcmint</code></td></tr>
-    <tr><td>Payments, farms, adaptor</td><td><code>stealthlock</code>, <code>stealthlockbatch</code>, <code>stealthclaim</code>, <code>stealthrefund</code>, <code>farmbond</code>, <code>farmharvest</code>, <code>farmunbond</code>, <code>adaptorlock</code>, <code>adaptorclaim</code>, <code>adaptorrefund</code></td></tr>
+    <tr><th>Read</th><th>Returns</th></tr>
+    <tr><td><code>MINTER()</code></td><td class="h">0x000000000Ed1eabD231Be41d93b719056F7febFC, the pool</td></tr>
+    <tr><td><code>ASSET_ID()</code></td><td class="h">0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b</td></tr>
+    <tr><td><code>symbol()</code>, <code>decimals()</code></td><td>TAC, 18</td></tr>
+    <tr><td><code>contractURI()</code></td><td>EIP-7572 metadata; logo at <a href="/brand/logo.svg">/brand/logo.svg</a></td></tr>
   </table></div>
-</section>
-
-<!-- ─────────────── Trust ─────────────── -->
-<section class="part" id="trust">
-  <p class="kick">Reference</p>
-  <h2>Trust <em>and verify</em></h2>
-  <p class="lead">what Tacit hosts is a convenience, not an authority</p>
-  <p>Nothing Tacit runs decides whether an op is valid. A proof verifies against the pool’s immutable program key or the settle reverts, and reflection data counts only if it reaches the root the pool attested.</p>
-  <div class="tbl"><table>
-    <tr><th>Layer</th><th>Hosted</th><th>Run it yourself</th></tr>
-    <tr><td>Proving and sending</td><td><code>POST /confidential/submit</code></td><td>Your own Succinct account, then <code>settle()</code> from any address</td></tr>
-    <tr><td>Reflection data</td><td><code>/reflection/dump</code>, <code>/reflection/note-witness</code></td><td>Replay the fold over public Bitcoin blocks; a path that misses the attested root is refused anyway</td></tr>
-    <tr><td>Indexes</td><td><code>/confidential/index</code></td><td>Rebuild from the pool’s logs; <code>scanLockLeaves</code> with <code>strict: true</code> checks the result against the pool</td></tr>
-  </table></div>
-  <p><a href="/verify.html">Verify TAC</a> checks TAC’s etch and supply and the ERC-20’s code and wiring from your browser. <code>node tools/verify-live.mjs</code> checks the pool’s code, program keys and roles. You can also check TAC’s fixed supply with nothing installed:</p>
-  <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/src-company/tacit/main/scripts/verify-tac-supply-standalone.mjs | node --input-type=module</code></pre></div>
-</section>
-
-<!-- ─────────────── Addresses ─────────────── -->
-<section class="part" id="addresses">
-  <p class="kick">Reference</p>
-  <h2>Addresses <em>and ids</em></h2>
-  <p class="lead">Ethereum mainnet · deploy block 25998736 · source of truth contracts/deployments/1-createx.json</p>
-  <div class="tbl"><table>
-    <tr><th>Contract</th><th>Address</th></tr>
-    <tr><td>ConfidentialPool</td><td class="h">0x000000000Ed1eabD231Be41d93b719056F7febFC</td></tr>
-    <tr><td>CollateralEngine</td><td class="h">0x000000003f608BDdF0ca45934003ffb9DbDF70DB</td></tr>
-    <tr><td>ConfidentialRouter</td><td class="h">0x000000005dA3E3B73726af3c774Deeb9472D4992</td></tr>
-    <tr><td>TacitRelayer</td><td class="h">0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3</td></tr>
-    <tr><td>TacitPublicAmm</td><td class="h">0x00000000E36C7EC997CC59DCda9E03673B448119</td></tr>
-    <tr><td>CanonicalAssetFactory</td><td class="h">0x0000000042c2D57499Df64BAF81bfA2C6E100535</td></tr>
-    <tr><td>BtcCallExecutor</td><td class="h">0x00000000Df8263Ac5810C53B31AaE20ee53C247f</td></tr>
-    <tr><td>EthCallOutbox</td><td class="h">0x00000000a26a6E291972666a9687741dBa11Af46</td></tr>
-    <tr><td>CbtcEscrowHelper</td><td class="h">0x000000008eCD09f922C9FbbDD9ACA5aE8F0beBfA</td></tr>
-    <tr><td>WrapTipForwarder</td><td class="h">0x000000D218B03db5837943b0b05DeA2965AE956e</td></tr>
-    <tr><td>WrapTokenTipForwarder</td><td class="h">0x0000007b1d93d72f698A861aA86Ac675D6AF7216</td></tr>
-    <tr><td>SettleTipForwarder</td><td class="h">0x0000008353ee6Dea1236544938C546E27010416D</td></tr>
-    <tr><td>FarmManager</td><td class="h">0x000031C47Cb61faB1CE2790a69625FABB71EDE24</td></tr>
-    <tr><td>WrappedTac (wTAC)</td><td class="h">0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf</td></tr>
-    <tr><td>TacFarmFunder</td><td class="h">0x7fc40b13c7a99a1d2c41f8b5382978363d18525a</td></tr>
-    <tr><td>TacAirdrop</td><td class="h">0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8</td></tr>
-    <tr><td>Bitcoin header relay</td><td class="h">0x20A6ddc2C6E620c6248B5A34E85996516FDd19D0</td></tr>
-    <tr><td>SP1 verifier (Groth16)</td><td class="h">0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2</td></tr>
-    <tr><td>Ops multisig (engine owner, lineage steward)</td><td class="h">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</td></tr>
-    <tr><td>zRouter</td><td class="h">0x000000000000FB114709235f1ccBFfb925F600e4</td></tr>
-    <tr><td>Permit2</td><td class="h">0x000000000022D473030F116dDEE9F6B43aC78BA3</td></tr>
-    <tr><td>Program vkey (settle)</td><td class="h">0x006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3</td></tr>
-    <tr><td>Bitcoin reflection vkey</td><td class="h">0x00bb158ba04f18a100f998af0e3b074b5368771f22b8b6e4fd1d66823a074bc5</td></tr>
-    <tr><td>Ethereum reflection vkey</td><td class="h">0x00ca817124b59c05eb6f2731d48a6d7145dc4aff06510e0ba710a7312f6aea72</td></tr>
-  </table></div>
-  <div class="tbl"><table>
-    <tr><th>Asset</th><th>Pool asset id</th><th>Public ERC-20</th></tr>
-    <tr><td>TAC</td><td class="h">0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b</td><td class="h">0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</td></tr>
-    <tr><td>ETH (cETH, tETH)</td><td class="h">0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34</td><td>native ETH</td></tr>
-    <tr><td>cBTC</td><td class="h">0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8</td><td class="h">tacBTC 0xdf1d99148bEb7a9AFf1d95C49B3d22b7ed90D696</td></tr>
-    <tr><td>cUSD</td><td class="h">0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d</td><td class="h">tacUSD 0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564</td></tr>
-    <tr><td>wTAC</td><td class="h">0x1097c9e552ae4fce2a8c416b93403953fa445a5f2cdae8ced36d9a78cfe40832</td><td class="h">0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf</td></tr>
-    <tr><td>TACD</td><td class="h">0x9cb6a17c0a61a40fa936296e9ec2b428e2a3b7c70cdb76ed25c6937124a3cc11</td><td class="h">0xA0f6B02561C8ef08335B69aD25e022C0B342147C</td></tr>
-    <tr><td>TACE</td><td class="h">0xda4acdbe7c276dd82c39c3fd470aa1d18d562504b678cfa5a8144c8afddd5db4</td><td class="h">0x9DE27883C5Dc9Db47BE12E595D59b8f1aBEC8570</td></tr>
-  </table></div>
-  <div class="tbl"><table>
-    <caption>The public ERC-20s and what each one is</caption>
-    <tr><th>Token</th><th>Address</th><th>What it is</th></tr>
-    <tr><td>tacBTC</td><td class="h">0xdf1d99148bEb7a9AFf1d95C49B3d22b7ed90D696</td><td>cBTC in public.</td></tr>
-    <tr><td>tacUSD</td><td class="h">0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564</td><td>cUSD in public.</td></tr>
-    <tr><td>TACD</td><td class="h">0xA0f6B02561C8ef08335B69aD25e022C0B342147C</td><td>A dollar borrowed against TAC.</td></tr>
-    <tr><td>TACE</td><td class="h">0x9DE27883C5Dc9Db47BE12E595D59b8f1aBEC8570</td><td>Ether borrowed against TAC.</td></tr>
-  </table></div>
-  <p>Resolve a pool-minted token with <code>canonicalTokenFor(assetId)</code> rather than caching it. The chain binding a burn or mint targets is <code>keccak256(chainId ‖ poolAddress)</code>. Private ETH on <svg class="tk inl" aria-hidden="true"><use href="#c-eth"/></svg>Ethereum, <svg class="tk inl" aria-hidden="true"><use href="#c-base"/></svg>Base and <svg class="tk inl" aria-hidden="true"><use href="#c-rh"/></svg>Robinhood Chain uses a separate, smaller pool, described in <a href="https://github.com/src-company/tacit/blob/main/docs/EVM-POOL.md" target="_blank" rel="noopener noreferrer">EVM-POOL.md</a>.</p>
-</section>
-
-<!-- ─────────────── TAC vaults ─────────────── -->
-<section class="part" id="vaults">
-  <p class="kick">Reference</p>
-  <h2>TAC <em>vaults</em></h2>
-  <p class="lead">borrow TACD or TACE against TAC · source of truth contracts/deployments/tac-vaults.json and dapp/vault/deployments.js</p>
-  <p>Each vault takes TAC as collateral and lends its own token: the dollar vault lends TACD, the ether vault TACE. The router makes the oracle’s price records, moves TAC in with a permit and borrows on a signature in one transaction; it has no owner or settings. Read a vault’s totals with <code>totalDebt()</code> and <code>debtCeiling()</code>, an account with <code>vaults(owner)</code>, and its tokens with <code>TAC()</code> and <code>SYNTH()</code>. The app is <a href="/vault/">tacit.finance/vault</a>.</p>
-  <div class="tbl"><table>
-    <tr><th>Contract</th><th>Address</th></tr>
-    <tr><td>Dollar vault (TacVault)</td><td class="h"><a href="https://etherscan.io/address/0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F" target="_blank" rel="noopener noreferrer">0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F</a></td></tr>
-    <tr><td>Ether vault (TacVault)</td><td class="h"><a href="https://etherscan.io/address/0x00000047bFC8cF504967049D9Cf9E1FD9651ED80" target="_blank" rel="noopener noreferrer">0x00000047bFC8cF504967049D9Cf9E1FD9651ED80</a></td></tr>
-    <tr><td>TacVaultRouter</td><td class="h"><a href="https://etherscan.io/address/0x000000F9ab49650502BeC910D13b4717F0082598" target="_blank" rel="noopener noreferrer">0x000000F9ab49650502BeC910D13b4717F0082598</a></td></tr>
-    <tr><td>TACD (the dollar vault’s token)</td><td class="h"><a href="https://etherscan.io/token/0xA0f6B02561C8ef08335B69aD25e022C0B342147C" target="_blank" rel="noopener noreferrer">0xA0f6B02561C8ef08335B69aD25e022C0B342147C</a></td></tr>
-    <tr><td>TACE (the ether vault’s token)</td><td class="h"><a href="https://etherscan.io/token/0x9DE27883C5Dc9Db47BE12E595D59b8f1aBEC8570" target="_blank" rel="noopener noreferrer">0x9DE27883C5Dc9Db47BE12E595D59b8f1aBEC8570</a></td></tr>
-  </table></div>
-</section>
-
-<!-- ─────────────── TAC for gas and proofs ─────────────── -->
-<section class="part" id="tacpay">
-  <p class="kick">Reference</p>
-  <h2>TAC for <em>gas and proofs</em></h2>
-  <p class="lead">sign one order · a solver or prover is paid in TAC · both contracts are immutable</p>
-  <p><b>Gas in TAC.</b> A wallet with no ETH swaps a token or enters a pool by signing one EIP-712 order (<code>dapp/gas-relay.js</code>: <code>buildOrder</code>, <code>orderTypedData</code>). The order authorizes exactly one call, bound by hash, once. <a href="https://etherscan.io/address/0x000000197E8f0B64463B2010e568fF42090Af88d" target="_blank" rel="noopener noreferrer">TacitGasRelay</a> pulls the input and the fee with the wallet’s permit (ERC-2612 for TAC and USDC, Permit2 for other tokens), makes the call, pays the output to <code>recipient</code> and pays the sender its fee in TAC or the token spent; if any step fails the whole order reverts and the wallet pays nothing. Post it with <code>submitOrder(post, order)</code>, which calls <code>POST /gas/order</code>. <code>feeFor</code> sizes the fee and <code>needsRelay</code> says when the wallet’s ETH is short. The contract can call only the targets it was deployed with: zRouter, the ETH, TAC, TACD, TACE, USDC and USDT pool routers and ConfidentialRouter.</p>
-  <p><b>Proofs in TAC.</b> A holder who wants a private wrap proved fast signs an Intent in TAC: a floor, a maximum and a ramp between them (<code>dapp/proof-market.js</code>: <code>buildIntent</code>, <code>signIntent</code>, <code>signTacPermit</code>, <code>priceAt</code>). A Tank (<code>buildTank</code>, <code>signTank</code>) is a session key with a cap and a per-order maximum, so later orders sign silently. Post an order with <code>buildOrder</code> to <code>POST /market/order</code>. A prover claims it on <a href="https://etherscan.io/address/0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609" target="_blank" rel="noopener noreferrer">ProofMarket</a> and fulfils it with the proof: the pool settles and the TAC is pulled in the same transaction, so a prover is paid only for a proof the pool accepts. Today the orders are wraps (<code>wrapPublicValues</code>).</p>
-  <div class="box">
-    <b>Running one</b>
-    <ul>
-    <li>Run a prover with <code>node tools/community-runner.mjs prove</code> or <code>tools/proof-market-solver.mjs</code>, and see <a href="/weld/keeper/">community ops</a>.</li>
-    <li><code>pool.settle</code> is permissionless, so a prover should submit privately: a copier in the mempool can settle the same proof first.</li>
-    <li>Both boards list orders at <code>/gas/orders</code> and <code>/market/orders</code> on the public API.</li>
-    </ul>
-  </div>
-</section>
-
-<!-- ─────────────── Tokens ─────────────── -->
-<section class="part" id="tokens">
-  <p class="kick">Reference</p>
-  <h2>Token <em>discovery</em></h2>
-  <p class="lead">token.list.wei · registry 0x0000006013dF75A31678B786061C2B54bf531524</p>
-  <p>Tacit’s assets are listed on token.list.wei, a general on-chain token registry. A listing with <code>standard = 2</code> is an ERC-20 on this chain, and its id is its address. A listing with <code>standard = 5</code> is a Tacit pool asset keyed by asset id, with no <code>balanceOf</code>. Show it apart from plain ERC-20s. Pair a pool asset with its ERC-20 through <code>canonicalTokenFor(assetId)</code>. <code>get(id)</code> returns a listing with a ready-to-use logo, and <code>rankedIds()</code> with <code>summariesPaged(start, count)</code> pages the whole registry.</p>
-  <div class="tbl"><table>
-    <tr><th>Asset</th><th>Standard</th><th>Registry id</th></tr>
-    <tr><td>TAC</td><td>ERC-20</td><td class="h">its address, 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</td></tr>
-    <tr><td>TAC on Bitcoin</td><td>Tacit</td><td class="h">0xe64b4fb0dbc77241a053efc73e6e9fa65d5d15c48f4e018aa9d8fb0957086ae8</td></tr>
-    <tr><td>tacBTC</td><td>ERC-20</td><td class="h">its address, 0xdf1d99148bEb7a9AFf1d95C49B3d22b7ed90D696</td></tr>
-    <tr><td>cBTC</td><td>Tacit</td><td class="h">0xa9d7ca4197eb3dc35a62ef673a9c4837230d7fe5221bc7feb5aa7982c1e8ce2a</td></tr>
-    <tr><td>tacUSD</td><td>ERC-20</td><td class="h">its address, 0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564</td></tr>
-    <tr><td>cUSD</td><td>Tacit</td><td class="h">0x8dc05a802122ff446cef63c6dbf02a192ae895e645eefd07dedb97af991355a2</td></tr>
-    <tr><td>tETH</td><td>Tacit</td><td class="h">0x948570f2afcf67e3163f741ac52f4e78ec944c4aa56f2a03032910a9a9c35692</td></tr>
-  </table></div>
-</section>
-
-<!-- ─────────────── Errors ─────────────── -->
-<section class="part" id="errors">
-  <p class="kick">Reference</p>
-  <h2>When something <em>breaks</em></h2>
-  <p class="lead">a failed proof costs the relay, not you · a settle applies completely or reverts</p>
-  <div class="tbl"><table>
-    <tr><th>Selector</th><th>Error</th><th>What it means</th></tr>
-    <tr><td class="h">0x9c63840c</td><td><code>AmountNotAligned</code></td><td>The amount is not a multiple of the asset’s <code>unitScale</code>.</td></tr>
-    <tr><td class="h">0xad2fa98e</td><td><code>DepositExists</code></td><td>This asset, amount and wrap index is already a deposit; take the next index.</td></tr>
-    <tr><td class="h">0x070d817c</td><td><code>DepositNotPending</code></td><td>The wrap is not mined yet, or its deposit was already consumed.</td></tr>
-    <tr><td class="h">0x8c520116</td><td><code>UnknownRoot</code></td><td>The spend root was never a root of this pool: a witness from another pool or an incomplete scan. Rescan.</td></tr>
-    <tr><td class="h">0xb115d857</td><td><code>NullifierAlreadySpent</code></td><td>An input note is already spent.</td></tr>
-    <tr><td class="h">0x2763eb74</td><td><code>MemoLeafMismatch</code></td><td>The memos do not match the leaves the proof committed to, in count or order. An empty memo is <code>0x</code>, not <code>0x00</code>.</td></tr>
-    <tr><td class="h">0x7fcdd1f4</td><td><code>ProofInvalid</code></td><td>The proof does not verify against the program key, usually a prover built from the wrong program.</td></tr>
-    <tr><td class="h">0x5f946d18</td><td><code>PoolNotInit</code></td><td>A first liquidity add went through <code>settle()</code>; found the pool with <code>createPairAndSettle</code>.</td></tr>
-    <tr><td class="h">0xafff2f20</td><td><code>CbtcLockMismatch</code></td><td>The lock does not match, is already minted, spent or redeemed, or its escrow is short.</td></tr>
-    <tr><td class="h">0x610f890f</td><td><code>BadSnapshot</code></td><td>A CDP mint’s <code>rateSnapshot</code> is outside <code>[RAY, rate()]</code>.</td></tr>
-    <tr><td class="h">0x8199f5f3</td><td><code>SlippageExceeded</code></td><td>A public swap or liquidity call paid less than its minimum.</td></tr>
-    <tr><td class="h">0x55a09618</td><td><code>ConsumedCountStale</code></td><td>A cross-out or fast-lane spend landed after a reflection proof was built; rebuild it.</td></tr>
-  </table></div>
-  <p>Farm errors: <code>OverClaim</code> (a harvest claimed more than accrued; read <code>pending</code> at build time), <code>NoLivePosition</code> (wrong receipt, or already unbonded) and <code>WrongStakeAsset</code> (not a farmed LP-share asset). A relay refusal at submit means a relay fee below the floor or a full queue, and a <code>413</code> means a body over 1 MiB.</p>
-</section>
-
-<!-- ─────────────── Gotchas ─────────────── -->
-<section class="part" id="gotchas">
-  <p class="kick">Reference</p>
-  <h2><em>Gotchas</em></h2>
   <ul>
-    <li><b>Output 0 is the cross-out note.</b> A Bitcoin mint reveal pays the declared key as a P2TR output at output 0, or it never folds.</li>
-    <li><b>Wait for coverage.</b> Broadcast a cross-out mint only after <code>/reflection/eth-state/covers</code> says yes, built from the claim id the pool emitted.</li>
-    <li><b>The nullifier follows the note’s history.</b> A reflected Bitcoin note nullifies under <code>btc_note_leaf</code> with its own Taproot key.</li>
-    <li><b>Four hours of depth.</b> Nothing within 24 blocks of the Bitcoin tip is folded. Say so in the interface, not only in a retry loop.</li>
-    <li><b>Whole notes.</b> A route and an LP removal spend their input whole.</li>
-    <li><b>One key per process.</b> Two processes on one key pick each other’s notes as inputs.</li>
-    <li><b>Send from your own account.</b> Never sign from a key the relay or a keeper uses. Two senders on one nonce sequence stall each other.</li>
-    <li><b>Confirm exits by balance.</b> An <code>unwrap</code> can report <code>settled</code> from the relay’s acknowledgement. The recipient’s balance is the proof.</li>
+    <li><b>Show a maximum supply of 21,000,000.</b> <code>totalSupply()</code> is only the part public on Ethereum.</li>
+    <li><b>A plain ERC-20:</b> no fee on transfer, rebasing, pause, blacklist or owner. EIP-2612 <code>permit</code> (name <code>Tacit Token</code>, version <code>1</code>), and Permit2 needs no approval.</li>
+    <li><b>Where it trades:</b> the Precision TAC/ETH pool, and the pool’s 30 bps tier through <code>TacitPublicAmm</code>. <a href="https://github.com/src-company/tacit/blob/main/dapp/evm-trade-venues.js" target="_blank" rel="noopener noreferrer">evm-trade-venues.js</a> has quotes and calldata for both. A spot price is not an oracle.</li>
+    <li><b>List TAC, not wTAC.</b> wTAC only carries farm rewards.</li>
+    <li><b>The airdrop</b> claims until 2026-12-20 at <a href="/rewards/">tacit.finance/rewards</a>; <code>tacit.tacAirdrop.status(address)</code> checks one address.</li>
   </ul>
 </section>
 
-<!-- ─────────────── More ─────────────── -->
-<section class="part" id="more">
-  <p class="kick">Reference</p>
-  <h2>Further <em>reading</em></h2>
+<!-- ─────────────── Reference ─────────────── -->
+<section class="part" id="ref">
+  <p class="kick">Everything else</p>
+  <h2><em>Reference</em></h2>
+
+  <details class="ref">
+    <summary><b>Contracts</b><span>Ethereum mainnet</span></summary>
+    <div class="in">
+      <div class="tbl"><table>
+        <tr><th>Contract</th><th>Address</th></tr>
+        <tr><td>ConfidentialPool</td><td class="h">0x000000000Ed1eabD231Be41d93b719056F7febFC</td></tr>
+        <tr><td>ConfidentialRouter</td><td class="h">0x000000005dA3E3B73726af3c774Deeb9472D4992</td></tr>
+        <tr><td>TacitPublicAmm</td><td class="h">0x00000000E36C7EC997CC59DCda9E03673B448119</td></tr>
+        <tr><td>CollateralEngine</td><td class="h">0x000000003f608BDdF0ca45934003ffb9DbDF70DB</td></tr>
+        <tr><td>CbtcEscrowHelper</td><td class="h">0x000000008eCD09f922C9FbbDD9ACA5aE8F0beBfA</td></tr>
+        <tr><td>FarmManager</td><td class="h">0x000031C47Cb61faB1CE2790a69625FABB71EDE24</td></tr>
+        <tr><td>WrapTipForwarder</td><td class="h">0x000000D218B03db5837943b0b05DeA2965AE956e</td></tr>
+        <tr><td>TacVault (TACD)</td><td class="h">0x00000087ac9ed3E1Bd443E00FBe18B4EdcAEeb1F</td></tr>
+        <tr><td>TacVault (TACE)</td><td class="h">0x00000047bFC8cF504967049D9Cf9E1FD9651ED80</td></tr>
+        <tr><td>TacVaultRouter</td><td class="h">0x000000F9ab49650502BeC910D13b4717F0082598</td></tr>
+        <tr><td>TacitGasRelay</td><td class="h">0x000000197E8f0B64463B2010e568fF42090Af88d</td></tr>
+        <tr><td>ProofMarket</td><td class="h">0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609</td></tr>
+        <tr><td>TacAirdrop</td><td class="h">0x4b4cb98D0C836c2783Ac46f0078b904dab533AE8</td></tr>
+        <tr><td>TacitBlocks (Tacit chain)</td><td class="h">0x00000000000A9147fFd8d41D152d730cA5F84E6c</td></tr>
+        <tr><td>TacitSeats (Tacit chain)</td><td class="h">0x00000000001F703eAE70De3B528213E4802790Fb</td></tr>
+        <tr><td>Bitcoin header relay</td><td class="h">0x20A6ddc2C6E620c6248B5A34E85996516FDd19D0</td></tr>
+        <tr><td>SP1 verifier (Groth16)</td><td class="h">0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2</td></tr>
+        <tr><td>Ops multisig</td><td class="h">0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2</td></tr>
+        <tr><td>Program vkey (settle)</td><td class="h">0x006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3</td></tr>
+      </table></div>
+      <p>The full list, with deploy blocks, is in <a href="https://github.com/src-company/tacit/blob/main/docs/DEPLOYMENTS.md" target="_blank" rel="noopener noreferrer">DEPLOYMENTS.md</a>. The Tacit chain’s wallet module is <code>dapp/tacit-chain-client.js</code> and its spec is <a href="https://github.com/src-company/tacit/blob/main/docs/TACIT-BLOCKS.md" target="_blank" rel="noopener noreferrer">TACIT-BLOCKS.md</a>.</p>
+    </div>
+  </details>
+
+  <details class="ref">
+    <summary><b>Assets</b><span>pool ids and public ERC-20s</span></summary>
+    <div class="in">
+      <div class="tbl"><table>
+        <tr><th>Asset</th><th>Pool asset id</th><th>Public ERC-20</th></tr>
+        <tr><td>TAC</td><td class="h">0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b</td><td class="h">TAC 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</td></tr>
+        <tr><td>tETH</td><td class="h">0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34</td><td>native ETH</td></tr>
+        <tr><td>cBTC</td><td class="h">0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8</td><td class="h">tacBTC 0xdf1d99148bEb7a9AFf1d95C49B3d22b7ed90D696</td></tr>
+        <tr><td>cUSD</td><td class="h">0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d</td><td class="h">tacUSD 0x23cACFFAc2674514A6d4F6cD420B4cc2aC921564</td></tr>
+        <tr><td>wTAC</td><td class="h">0x1097c9e552ae4fce2a8c416b93403953fa445a5f2cdae8ced36d9a78cfe40832</td><td class="h">0x2018139a8FDd3666855BE3315C7683b4D6aB7AEf</td></tr>
+        <tr><td>TACD</td><td class="h">0x9cb6a17c0a61a40fa936296e9ec2b428e2a3b7c70cdb76ed25c6937124a3cc11</td><td class="h">0xA0f6B02561C8ef08335B69aD25e022C0B342147C</td></tr>
+        <tr><td>TACE</td><td class="h">0xda4acdbe7c276dd82c39c3fd470aa1d18d562504b678cfa5a8144c8afddd5db4</td><td class="h">0x9DE27883C5Dc9Db47BE12E595D59b8f1aBEC8570</td></tr>
+      </table></div>
+      <p>Resolve a pool-minted token with <code>canonicalTokenFor(assetId)</code> rather than caching it. TAC, tETH, cBTC and cUSD are also listed by pool asset id on the token.list.wei registry (<code>0x0000006013dF75A31678B786061C2B54bf531524</code>): a listing whose standard is <code>Tacit</code> is a pool asset, not an ERC-20.</p>
+    </div>
+  </details>
+
+  <details class="ref">
+    <summary><b>Errors</b><span>what a revert means</span></summary>
+    <div class="in">
+      <div class="tbl"><table>
+        <tr><th>Error</th><th>What it means</th></tr>
+        <tr><td><code>AmountNotAligned</code></td><td>Not a multiple of the asset’s <code>unitScale</code>.</td></tr>
+        <tr><td><code>DepositExists</code></td><td>That wrap index is taken; use the next one.</td></tr>
+        <tr><td><code>DepositNotPending</code></td><td>The deposit is not mined yet, or already used.</td></tr>
+        <tr><td><code>UnknownRoot</code></td><td>The scan is incomplete or from another pool. Rescan.</td></tr>
+        <tr><td><code>NullifierAlreadySpent</code></td><td>An input note is already spent.</td></tr>
+        <tr><td><code>MemoLeafMismatch</code></td><td>Memos don’t match the new notes in count or order. An empty memo is <code>0x</code>.</td></tr>
+        <tr><td><code>ProofInvalid</code></td><td>The proof was made for another program.</td></tr>
+        <tr><td><code>PoolNotInit</code></td><td>A first liquidity add was relayed; found the pool from your account.</td></tr>
+        <tr><td><code>CbtcLockMismatch</code></td><td>The lock is already minted or spent, or its escrow is short.</td></tr>
+        <tr><td><code>SlippageExceeded</code></td><td>A public swap paid less than its minimum.</td></tr>
+        <tr><td><code>ConsumedCountStale</code></td><td>A bridge spend landed after the proof was built; rebuild it.</td></tr>
+      </table></div>
+    </div>
+  </details>
+
+  <details class="ref">
+    <summary><b>Verify it yourself</b><span>nothing hosted is trusted</span></summary>
+    <div class="in">
+      <p>A proof verifies against the pool’s immutable program key or the settle reverts, so nothing Tacit hosts decides what is valid. The pool has no proxy, upgrade, pause or key over funds. You can prove with your own account, rebuild the index from the pool’s logs, and replay the Bitcoin fold from public blocks. To check TAC’s fixed supply with nothing installed:</p>
+      <div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/src-company/tacit/main/scripts/verify-tac-supply-standalone.mjs | node --input-type=module</code></pre></div>
+    </div>
+  </details>
+
   <div class="more">
-    <a href="https://github.com/src-company/tacit/blob/main/docs/BUILD-A-TACIT-DAPP.md" target="_blank" rel="noopener noreferrer">Build a Tacit dapp<span>The full walkthrough, every flow with its code</span></a>
+    <a href="https://github.com/src-company/tacit/blob/main/docs/BUILD-A-TACIT-DAPP.md" target="_blank" rel="noopener noreferrer">Build a Tacit dapp<span>Every DeFi-pool flow with its code</span></a>
+    <a href="https://github.com/src-company/tacit/blob/main/docs/EVM-POOL.md" target="_blank" rel="noopener noreferrer">Pay pool guide<span>The device-proved pool on every chain</span></a>
     <a href="https://github.com/src-company/tacit/blob/main/docs/INTEGRATOR-PLAYBOOK.md" target="_blank" rel="noopener noreferrer">Integrator playbook<span>An integration that adds no trust</span></a>
-    <a href="https://github.com/src-company/tacit/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">Specification<span>Envelopes, pool ops and reflection</span></a>
-    <a href="https://github.com/src-company/tacit/blob/main/docs/RECOVERY.md" target="_blank" rel="noopener noreferrer">Recovery<span>What a wallet recovers from its key</span></a>
-    <a href="https://github.com/src-company/tacit/blob/main/docs/AMM.md" target="_blank" rel="noopener noreferrer">The pool&rsquo;s AMM<span>Public and private swaps and liquidity on one set of reserves</span></a>
-    <a href="https://github.com/src-company/tacit/blob/main/docs/FARMS.md" target="_blank" rel="noopener noreferrer">Farms<span>Cards, flows, monitoring and governance bounds</span></a>
-    <a href="https://github.com/src-company/tacit/blob/main/docs/TAC.md" target="_blank" rel="noopener noreferrer">TAC<span>Trading, holding and governance</span></a>
-    <a href="/verify.html">Verify TAC<span>The etch and the ERC-20, checked in your browser</span></a>
+    <a href="https://github.com/src-company/tacit/blob/main/SPEC.md" target="_blank" rel="noopener noreferrer">Specification<span>Envelopes, ops and the bridge</span></a>
+    <a href="/verify.html">Verify TAC<span>The etch and the ERC-20, in your browser</span></a>
     <a href="/tacit-v1.pdf">Whitepaper<span>Tacit V1</span></a>
   </div>
 </section>
@@ -912,15 +877,26 @@ const out = await client.readContract({ address: AMM, abi, functionName: 'quoteS
   <footer class="sf">
     <span>tacit.finance · mainnet</span>
     <nav aria-label="Elsewhere">
-      <a href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></a>
-      <a href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></a>
-      <a href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
-      <a href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg></a>
+      <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
+      <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
+      <a class="fw" href="https://github.com/src-company/tacit/blob/main/SECURITY.md" title="Security" aria-label="Security" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Security</span></a>
+      <a class="fw" href="https://github.com/src-company/tacit" title="Source" aria-label="Source" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg><span>Source</span></a>
+      <a class="fw" href="https://etherscan.io/address/0x000000000Ed1eabD231Be41d93b719056F7febFC" title="Pool contract" aria-label="Pool contract" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></svg><span>Contract</span></a>
+      <a class="fw" href="/weld/stats/" title="Stats" aria-label="Stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/></svg><span>Stats</span></a>
+      <a href="/nodes/" title="Nodes" aria-label="Nodes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/></svg></a>
       <a href="https://defillama.com/protocol/tacit" title="DefiLlama" aria-label="DefiLlama" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="translate(2.2 1) scale(.34375)"><path d="M17.62 51.872 17.21 64H5.786a5.8 5.8 0 0 1-4.09-1.691A5.77 5.77 0 0 1 0 58.23v-2.58a42.7 42.7 0 0 0 17.62-3.78"/><path d="M14.08 20.449a1.46 1.46 0 0 1-.121 1.149 1.46 1.46 0 0 1-.938.677 1.43 1.43 0 0 1-1.137-.234l-3.618-2.605a.973.973 0 0 1 .976-1.675l4.067 1.821a1.43 1.43 0 0 1 .772.867m0 23.74a1.42 1.42 0 0 1-.776.861l-4.067 1.826a.98.98 0 0 1-1.267-.39.97.97 0 0 1 .29-1.29l3.619-2.6a1.434 1.434 0 0 1 1.997.322c.029.039.053.083.078.122a1.46 1.46 0 0 1 .122 1.149M6.752 33.72 5.2 33.19a1.19 1.19 0 0 1-.804-1.12 1.18 1.18 0 0 1 .804-1.12l1.552-.531a1.75 1.75 0 0 1 1.892.49 1.742 1.742 0 0 1-.769 2.81 1.77 1.77 0 0 1-1.123 0M24.763 0H15.79a15.73 15.73 0 0 1-4.625 11.134A15.82 15.82 0 0 1 0 15.75v39.9a42.7 42.7 0 0 0 17.62-3.779l.698-20.623c-1.235-.609-2.118-2.226-2.118-4.114 0-2.128 1.113-3.896 2.582-4.295.2-1.28.655-2.509 1.338-3.612a2.13 2.13 0 0 1-1.567-1.013c-1.328-1.947-3.12-3.944-4.492-7.172a1.71 1.71 0 0 1 .186-1.728.855.855 0 0 1 1.303-.063c2.124 2.006 4.677 2.604 6.089 4.528q.155-.36.405-.663a2.96 2.96 0 0 1 3.496-.915 3 3 0 0 1 1.089-1.559 3.028 3.028 0 0 1 4.706 1.56 2.8 2.8 0 0 1 2.03-.098A42.2 42.2 0 0 1 39.372 3.5 32 32 0 0 0 24.763 0"/><path d="m51.668 33.185-1.557.53a1.75 1.75 0 0 1-2.197-1.097 1.74 1.74 0 0 1 1.074-2.204 1.77 1.77 0 0 1 1.123 0l1.557.531a1.19 1.19 0 0 1 .804 1.12 1.18 1.18 0 0 1-.804 1.12m-3.286 13.282a.976.976 0 0 1-1.245.404l-4.067-1.826a1.42 1.42 0 0 1-.722-1.87l.073-.14a1.42 1.42 0 0 1 1.425-.704c.186.025.366.087.528.182l.122.078 3.618 2.6a.973.973 0 0 1 .273 1.276m-6.093-26.019a1.43 1.43 0 0 1 .776-.862l4.067-1.82a.98.98 0 0 1 1.247.397.97.97 0 0 1-.27 1.277l-3.618 2.605a1.44 1.44 0 0 1-2.002-.336l-.068-.107a1.43 1.43 0 0 1-.132-1.154m-.161-15.356A32 32 0 0 0 39.37 3.5a42.2 42.2 0 0 0-6.006 8.603 3.05 3.05 0 0 1 1.465 1.013q.244.305.405.662c1.323-1.806 3.652-2.215 5.693-4.153a1.198 1.198 0 0 1 1.816.112 1.17 1.17 0 0 1 .142 1.217l-.059.136c-1.367 3.165-3.149 5.18-4.467 7.123a2.14 2.14 0 0 1-1.592 1.013 9.6 9.6 0 0 1 1.314 3.613c1.323.36 2.353 1.82 2.548 3.66q.036.316.034.634c0 1.777-.78 3.315-1.909 3.992a1.3 1.3 0 0 1-.21.122v.307l.977 28.852A32.05 32.05 0 0 0 52.163 48.62a31.93 31.93 0 0 0 4.666-16.618 31.9 31.9 0 0 0-3.906-15.325 32 32 0 0 0-10.79-11.585"/><path d="M15.79 0a15.73 15.73 0 0 1-4.626 11.134A15.82 15.82 0 0 1 0 15.75V5.77A5.77 5.77 0 0 1 1.696 1.69 5.8 5.8 0 0 1 5.786 0z"/><path d="M34.535 30.187a1.91 1.91 0 0 1-.107 2.03c-1.392 2.025-3.34 3.564-5.82 3.564h-.527c-2.144-.185-4.395-1.582-5.786-3.262a1.945 1.945 0 0 1-.18-2.206 5.83 5.83 0 0 0 .834-3.004c0-.993-.244-1.971-.713-2.848a1.9 1.9 0 0 1 .108-2.01q.16.212.366.384a2.856 2.856 0 0 0 3.462.049c0 1.105 1.118 2 2.49 2q.187.015.376 0c1.2-.146 2.118-.973 2.118-1.976a2.86 2.86 0 0 0 3.51-.073l.138-.122a1.94 1.94 0 0 1-.181 1.631 5.8 5.8 0 0 0-.82 2.985 6 6 0 0 0 .732 2.872m8.197-20.463a1 1 0 0 0-.268-.263 1.2 1.2 0 0 0-1.528.151c-2.041 1.947-4.394 2.347-5.693 4.153a3.2 3.2 0 0 0-.405-.662 3.05 3.05 0 0 0-1.465-1.013 2.8 2.8 0 0 0-2.031.098 3 3 0 0 0-1.09-1.56 3.028 3.028 0 0 0-4.705 1.56 2.966 2.966 0 0 0-3.496.915q-.25.302-.405.662c-1.411-1.923-3.965-2.522-6.089-4.528a.85.85 0 0 0-1.206-.063.7.7 0 0 0-.117.126 1.71 1.71 0 0 0-.185 1.729c1.372 3.228 3.163 5.214 4.492 7.171a2.13 2.13 0 0 0 1.586 1.013 9.7 9.7 0 0 0-1.337 3.613c-1.465.399-2.583 2.166-2.583 4.294 0 1.889.883 3.505 2.119 4.114l-.698 20.624L17.218 64h7.547a32 32 0 0 0 14.608-3.5l.171-.093-.971-28.852v-.307q.11-.051.21-.122c1.127-.677 1.909-2.215 1.909-3.992q0-.318-.035-.633c-.195-1.84-1.225-3.301-2.548-3.661a9.5 9.5 0 0 0-1.338-3.613 2.15 2.15 0 0 0 1.592-1.013c1.318-1.947 3.1-3.958 4.467-7.122l.059-.137a1.17 1.17 0 0 0-.142-1.217" fill-opacity="0.3"/><path d="m31.334 27.854-1.626 1.49c-.14.131-.24.3-.288.486-.107.429-.317 1.271-.488 2.07a.49.49 0 0 1-.488.37.49.49 0 0 1-.489-.37l-.517-2.07a.97.97 0 0 0-.288-.487l-1.626-1.49a.486.486 0 0 1 0-.686.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .488.273.485.485 0 0 1-.112.565m2.441-.546a5.8 5.8 0 0 1 .85-2.965 1.94 1.94 0 0 0 .156-1.611l-.112.102a2.86 2.86 0 0 1-3.486.03c0 .992-.908 1.83-2.12 1.966q-.187.015-.375 0c-1.372 0-2.49-.896-2.49-2.001a2.856 2.856 0 0 1-3.486-.03 2.3 2.3 0 0 1-.366-.384 1.9 1.9 0 0 0-.108 2.011 6 6 0 0 1 .713 2.882 5.8 5.8 0 0 1-.81 2.975 1.94 1.94 0 0 0-.255 1.13c.033.395.137.788.388 1.094 1.4 1.68 3.69 3.059 5.833 3.244h.527c2.48 0 4.428-1.539 5.82-3.564a1.91 1.91 0 0 0 .083-2.001 6 6 0 0 1-.732-2.873" fill-rule="evenodd" fill-opacity="0.3"/><path d="m31.337 27.854-1.626 1.49c-.14.131-.24.3-.288.486a64 64 0 0 0-.488 2.07.486.486 0 0 1-.488.37.49.49 0 0 1-.488-.37l-.518-2.07a.97.97 0 0 0-.288-.486l-1.626-1.49a.486.486 0 0 1 0-.687.49.49 0 0 1 .415-.15l2.441.33h.132l.19-.024 2.251-.307a.49.49 0 0 1 .489.273.485.485 0 0 1-.113.565" fill-rule="evenodd"/></g></svg></a>
+      <a href="https://ethbeat.org/privacy/projects/tacit-pay" title="Listed on ETHBeat" aria-label="Listed on ETHBeat" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><g transform="scale(.03785) translate(0 36.5)"><mask id="eb-cut" maskUnits="userSpaceOnUse" x="0" y="-36.5" width="634" height="634"><path fill="#fff" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/><path fill="#000" d="M253.41 202.969C236.176 199.72 199.917 216.189 189.062 196.247C180.109 179.667 210.884 175.522 220.061 172.945C256.208 162.75 310.037 143.929 346.184 141.24C381.436 138.439 369.797 166.559 347.415 176.978C337.343 181.683 325.928 183.14 316.192 188.629C310.149 221.342 318.227 266.099 319.905 299.709C321.472 332.086 321 362.08 322.347 394.992C323.866 432.098 335.231 492.294 293.633 492.294C252.034 492.294 259.851 428.828 257.999 399.361C255.984 367.32 257.887 217.757 253.41 202.969Z M148.071 279.359C158.436 280.844 229.014 270.225 224.199 292.285C220.132 310.727 163.131 310.927 148.792 319.134C147.668 335.55 148.759 392.688 154.905 406.118C173.918 410.952 215.29 395.48 229.142 413.866C238.258 425.941 214.156 436.451 205.726 438.475C181.765 444.158 117.892 457.181 96.8035 445.367C79.8402 435.853 81.4586 390.265 80.3631 371.585C77.4223 324.051 64.1845 199.571 77.436 159.116C80.4219 149.913 88.946 141.942 96.9131 136.797C116.893 124.1 177.327 111.89 200.192 117.801C205.963 119.248 215.006 124.039 212.837 131.303C207.438 150.023 161.915 146.042 148.826 157.449C139.314 165.909 142.997 264.765 148.071 279.359Z M502.421 243.903C484.11 247.936 466.595 246.062 449.151 248.415C447.249 215.453 455.642 151.844 448.927 125.516C445.57 112.52 432.812 100.421 418.711 104.118C390.062 111.4 389.055 143.889 386.481 167.752C383.236 197.44 384.131 227.129 383.124 256.705C381.781 291.995 369.023 364.144 382.676 395.4C399.239 433.379 438.296 411.645 442.213 366.048C444.115 342.409 445.796 317.216 447.249 292.443C461.122 288.634 474.258 288.634 502.421 288.634C504.91 317.216 498.859 342.384 502.421 363.359C508.128 396.969 548.536 397.319 557.455 366.048C562.929 351.138 569.231 164.055 566.322 135.823C563.972 112.744 565.762 77.2305 537.673 69.1642C519.095 63.7867 504.883 78.3508 501.078 95.6037C498.341 135.823 507.099 222.797 502.421 243.903Z"/></mask><path mask="url(#eb-cut)" d="M307.096 560.329C215.105 476.865 24.6334 315.428 2.25121 198.915C-19.4595 86.099 120.653 13.5025 216.336 34.6765C272.292 47.112 272.18 64.9251 307.655 97.5263C315.489 89.572 320.525 79.4892 327.911 71.1988C353.763 42.2947 388.903 18.3199 426.169 7.34079C533.156 -24.0281 640.926 48.2323 633.651 165.081C627.944 255.379 414.183 471.709 414.183 471.709C384.863 499.605 343.019 545.205 307.096 560.329Z"/></g></svg></a>
       <a href="https://x.com/tacitfi" title="@tacitfi on X" aria-label="@tacitfi on X" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></a>
       <a href="https://discord.gg/VxYx9XSBrM" title="Tacit Discord community" aria-label="Tacit Discord community" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" class="fill" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
     </nav>
   </footer>
+  <nav class="bn" aria-label="Sections">
+    <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
+    <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+    <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
+  </nav>
   <!-- chrome:foot:end -->
 </div>
 <script type="module" src="/build/app.js?cb=2a32b670"></script>

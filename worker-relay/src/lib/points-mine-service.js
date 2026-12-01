@@ -10,7 +10,11 @@
 // distributor's funding would stop covering the regular pot, and while the API cannot be read; what waits is credited later, never
 // dropped. Each paid day keeps the terms and the tally it was paid from, with its hash (/mine/day/<n>).
 //
-// deps: store, cfg { schedule (lib/points-lp.js parseLpSchedule: daily, and cap as the most TAC one point earns), feedUrl, pocketWei,
+// More than one feed (the proof pool's and the prover board's, GET /prover/board/credits, which credits community proofs the relay took)
+// is one tally: each address's points summed across them, every feed read for the day before any of it is paid. Each feed caps an
+// address's day on its own, so an address that proves for both may earn both caps.
+//
+// deps: store, cfg { schedule (lib/points-lp.js parseLpSchedule: daily, and cap as the most TAC one point earns), feedUrl (a URL, or a list), pocketWei,
 // endSec, reserveDays? }, fetchJson(url) -> the parsed body (throws unless the API answered 200), fundingInputs() -> { heldWei,
 // claimedWei, nextDay } | null, budgetFor(day), graceSecs, nowSec, log.
 import { fundingStatus } from './points-funding.js';
@@ -42,6 +46,16 @@ export function readTally(body, day) {
   }).filter((m) => m.points > 0).sort((a, b) => (a.miner < b.miner ? -1 : 1));
 }
 
+// Tallies from several feeds as one: each address once, its proofs and points summed.
+export function mergeTallies(tallies) {
+  const by = new Map();
+  for (const m of tallies.flat()) {
+    const have = by.get(m.miner);
+    by.set(m.miner, have ? { miner: m.miner, proofs: have.proofs + m.proofs, points: have.points + m.points } : { ...m });
+  }
+  return [...by.values()].sort((a, b) => (a.miner < b.miner ? -1 : 1));
+}
+
 // The day's amount shared by points, no point paid more than `capWeiPerPoint`: lib/points-lp.js allocateLpDay with a point where it has
 // a dollar, so it is rounded down and the campaign never pays more in a day than it says.
 export function allocateMineDay({ tally, dailyWei, capWeiPerPoint }) {
@@ -49,28 +63,32 @@ export function allocateMineDay({ tally, dailyWei, capWeiPerPoint }) {
 }
 
 export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, graceSecs = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {} }) {
-  const enabled = !!cfg.feedUrl && cfg.pocketWei > 0n && cfg.endSec > 0 && (cfg.schedule ?? []).length > 0;
+  // cfg.campaign: another campaign of the same shape (the ceremony's) keeps its own credit ids, tables and name
+  const NS = { name: 'mine', prefix: CREDIT_PREFIX, table: 'pm', ...(cfg.campaign || {}) };
+  if (!/^[a-z]{2,8}:$/.test(NS.prefix) || !/^[a-z]{2,8}$/.test(NS.table)) throw new Error('bad campaign prefix or table');
+  const feeds = [].concat(cfg.feedUrl || []).filter(Boolean);
+  const enabled = feeds.length > 0 && cfg.pocketWei > 0n && cfg.endSec > 0 && (cfg.schedule ?? []).length > 0;
   const reserveDays = cfg.reserveDays ?? 2;
   const db = store.db;
   if (enabled) {
     db.exec(`
-      CREATE TABLE IF NOT EXISTS pm_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS pm_days (day INTEGER PRIMARY KEY, paid_at INTEGER NOT NULL, wei TEXT NOT NULL, sha256 TEXT NOT NULL, json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ${NS.table}_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ${NS.table}_days (day INTEGER PRIMARY KEY, paid_at INTEGER NOT NULL, wei TEXT NOT NULL, sha256 TEXT NOT NULL, json TEXT NOT NULL);
     `);
   }
   const stmts = new Map();
   const q = (sql) => { if (!stmts.has(sql)) stmts.set(sql, db.prepare(sql)); return stmts.get(sql); };
-  const getMeta = (k) => q('SELECT v FROM pm_meta WHERE k = ?').get(k)?.v ?? null;
-  const setMeta = (k, v) => q('INSERT INTO pm_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, String(v));
+  const getMeta = (k) => q(`SELECT v FROM ${NS.table}_meta WHERE k = ?`).get(k)?.v ?? null;
+  const setMeta = (k, v) => q(`INSERT INTO ${NS.table}_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).run(k, String(v));
   let lastHold = '';
   const said = (why, text) => { if (why !== lastHold) { lastHold = why; log(`mining credits wait: ${why} (${text})`); } };
 
   // The day's credits, the mark that it is paid and its record go in together, and only while the pocket covers them.
   const applyAll = db.transaction((credits, day, t, record) => {
     const total = credits.reduce((s, c) => s + c.wei, 0n);
-    if (store.creditedWithPrefix(CREDIT_PREFIX) + total > cfg.pocketWei) throw new Hold('pocket');
+    if (store.creditedWithPrefix(NS.prefix) + total > cfg.pocketWei) throw new Hold('pocket');
     for (const c of credits) store.applyAdjustment({ id: c.id, address: c.address, wei: c.wei });
-    q('INSERT INTO pm_days (day, paid_at, wei, sha256, json) VALUES (?, ?, ?, ?, ?)').run(day, t, String(total), hashRecord(record), JSON.stringify(record));
+    q(`INSERT INTO ${NS.table}_days (day, paid_at, wei, sha256, json) VALUES (?, ?, ?, ?, ?)`).run(day, t, String(total), hashRecord(record), JSON.stringify(record));
     return total;
   });
   async function holdFor(wei, t) {
@@ -78,28 +96,31 @@ export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, gr
     const ledger = store.allRewards().reduce((s, r) => s + BigInt(r.cumulativeWei), 0n);
     const need = inputs ? reserveFor({ reserveDays, nextDay: inputs.nextDay, budgetFor }) : reserveDays;
     return holdReason({
-      wei, creditedWei: store.creditedWithPrefix(CREDIT_PREFIX), pocketWei: cfg.pocketWei, nowSec: t, endSec: cfg.endSec, reserveDays: need,
+      wei, creditedWei: store.creditedWithPrefix(NS.prefix), pocketWei: cfg.pocketWei, nowSec: t, endSec: cfg.endSec, reserveDays: need,
       status: (extra) => (inputs ? fundingStatus({ heldWei: inputs.heldWei, claimedWei: inputs.claimedWei, ledgerWei: ledger + extra, budgetFor, nextDay: inputs.nextDay, graceSecs }) : null),
     });
   }
 
   // Days in order, each once it is over: a day that cannot be read or paid yet holds the ones after it.
   async function settle() {
-    const lastPaid = q('SELECT MAX(day) AS d FROM pm_days').get()?.d;
+    const lastPaid = q(`SELECT MAX(day) AS d FROM ${NS.table}_days`).get()?.d;
     let day = lastPaid == null ? Math.max(dayOf(Number(getMeta('enabled_at') ?? nowSec())), cfg.schedule[0].fromDay) : lastPaid + 1;
     const t = nowSec();
     for (; dayIsDone(day, t, graceSecs); day++) {
       const terms = lpTermsForDay(cfg.schedule, day);
       let tally = [];
       if (terms) {
-        try { tally = readTally(await fetchJson(`${cfg.feedUrl}?day=${day}`), day); }
+        // The day's own pot in points (its daily amount over the most a point earns) goes to every feed: the salt pool shares what the day's proofs
+        // leave of the pot, and must take this day's, not the terms in force when the day is read (a change of the daily amount lands on the day after).
+        const pot = terms.capWeiPerUsdDay > 0n ? terms.dailyWei / terms.capWeiPerUsdDay : 0n, potQuery = pot > 0n && pot < 1_000_000_000n ? `&pot=${pot}` : '';
+        try { const all = []; for (const f of feeds) all.push(readTally(await fetchJson(`${f}?day=${day}${potQuery}`), day)); tally = mergeTallies(all); }
         catch (err) { said('feed', `day ${day}: ${short(err)}`); return; }
       }
       const credits = terms
-        ? allocateMineDay({ tally, dailyWei: terms.dailyWei, capWeiPerPoint: terms.capWeiPerUsdDay }).map((a) => ({ id: dayId(day, a.address), address: a.address, wei: a.wei }))
+        ? allocateMineDay({ tally, dailyWei: terms.dailyWei, capWeiPerPoint: terms.capWeiPerUsdDay }).map((a) => ({ id: `${NS.prefix}day:${day}:${String(a.address).toLowerCase()}`, address: a.address, wei: a.wei }))
         : [];
       const record = {
-        v: RECORD_VERSION, campaign: 'mine', day, feed: cfg.feedUrl,
+        v: RECORD_VERSION, campaign: NS.name, day, feed: cfg.feedUrl,
         terms: terms ? { dailyWei: String(terms.dailyWei), capWeiPerPoint: String(terms.capWeiPerUsdDay) } : null,
         tally, credits: credits.map((c) => ({ id: c.id, address: c.address, wei: String(c.wei) })),
       };
@@ -123,25 +144,25 @@ export function createMine({ store, cfg, fetchJson, fundingInputs, budgetFor, gr
 
   // ── what a page shows ──
 
-  const likePrefix = CREDIT_PREFIX.replace(/[\\%_]/g, (c) => '\\' + c);
+  const likePrefix = NS.prefix.replace(/[\\%_]/g, (c) => '\\' + c);
   const sumFor = (address) => db.prepare(`SELECT wei FROM reward_adjustments WHERE id LIKE ? ESCAPE '\\' AND address = ?`).all(`${likePrefix}%`, address).reduce((s, r) => s + BigInt(r.wei), 0n);
   function dayRecord(day) {
-    const r = enabled && Number.isInteger(day) ? q('SELECT sha256, json FROM pm_days WHERE day = ?').get(day) : null;
+    const r = enabled && Number.isInteger(day) ? q(`SELECT sha256, json FROM ${NS.table}_days WHERE day = ?`).get(day) : null;
     return r ? { sha256: r.sha256, record: JSON.parse(r.json) } : null;
   }
   function view({ address = null } = {}) {
     if (!enabled) return { enabled: false };
-    const day = dayOf(nowSec()), credited = store.creditedWithPrefix(CREDIT_PREFIX);
+    const day = dayOf(nowSec()), credited = store.creditedWithPrefix(NS.prefix);
     const termsOut = (e) => (!e ? null : e.off ? { fromDay: e.fromDay, off: true } : { fromDay: e.fromDay, dailyWei: String(e.dailyWei), capWeiPerPoint: String(e.capWeiPerUsdDay) });
     const me = address ? String(address).toLowerCase() : null;
     return {
       enabled: true, endSec: cfg.endSec, feed: cfg.feedUrl,
       pocket: { totalWei: String(cfg.pocketWei), creditedWei: String(credited), remainingWei: String(cfg.pocketWei > credited ? cfg.pocketWei - credited : 0n) },
       terms: termsOut(lpTermsForDay(cfg.schedule, day)), next: termsOut(nextLpTerms(cfg.schedule, day)),
-      lastPaidDay: q('SELECT MAX(day) AS d FROM pm_days').get()?.d ?? null,
+      lastPaidDay: q(`SELECT MAX(day) AS d FROM ${NS.table}_days`).get()?.d ?? null,
       ...(me && ADDR.test(me) ? { account: { address: me, creditedWei: String(sumFor(me)) } } : {}),
     };
   }
 
-  return { enabled, name: 'mine', cycle, settle, view, dayRecord, endSec: cfg.endSec, pocketWei: cfg.pocketWei, credited: () => store.creditedWithPrefix(CREDIT_PREFIX) };
+  return { enabled, name: NS.name, cycle, settle, view, dayRecord, endSec: cfg.endSec, pocketWei: cfg.pocketWei, credited: () => store.creditedWithPrefix(NS.prefix) };
 }

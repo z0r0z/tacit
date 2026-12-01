@@ -61,7 +61,26 @@ const workerModule = (await import('../worker/src/index.js')).default;
 
 const env = buildEnv(driver);
 const ctxFactory = createCtxFactory();
-const server = createTacitServer({ workerModule, env, driver, ctxFactory });
+// The team's private pidgin, from secret files on this service if they are there (never from this repository): server/netspek-host.mjs. env.netspek is null when they are not.
+env.netspek = await (await import('./netspek-host.mjs')).loadNetspek(process.env.NETSPEK_DIR || '/etc/secrets');
+// The private route for the relay's API (server/sealed-api.mjs), off until RELAY_API_GATEWAY_KEY is set; RELAY_API_FORWARDERS names the forwarders whose caller tokens it believes.
+const sealed = process.env.RELAY_API_GATEWAY_KEY
+  ? (await import('./sealed-api.mjs')).makeApiSealed({ env, secret: process.env.RELAY_API_GATEWAY_KEY, forwarders: String(process.env.RELAY_API_FORWARDERS || '').split(','), log: (m) => console.log(`[tacit-api] ${m}`) })
+  : null;
+if (sealed) console.log('[tacit-api] the private route for the relay API is on at POST /sealed');
+const server = createTacitServer({ workerModule, env, driver, ctxFactory, sealed });
+// The same gateway over public Nostr relays, for when no forwarder answers a page (docs/PRIVATE-ROUTE-NOSTR.md): off until RELAY_API_NOSTR_RELAYS names them (wss://…,wss://…).
+if (sealed && process.env.RELAY_API_NOSTR_RELAYS) {
+  const relays = process.env.RELAY_API_NOSTR_RELAYS.split(',').map((x) => x.trim()).filter((x) => /^wss:\/\//.test(x));
+  try {
+    if (typeof WebSocket !== 'function') throw new Error('this Node has no WebSocket');
+    const { gatewayKeys } = await import('../dapp/sealed-request.js');
+    const { bytesToHex } = await import('../dapp/vendor/tacit-deps.min.js');
+    const { makeNostrRoad } = await import('../worker-relay/src/lib/evm-pool-keeper-nostr.js');
+    makeNostrRoad({ take: (rq, rs) => sealed(rq, rs, server.handle), kidHex: bytesToHex(gatewayKeys(process.env.RELAY_API_GATEWAY_KEY).kid), relays, WS: WebSocket, minBits: Number(process.env.RELAY_API_NOSTR_BITS || 12), log: (m) => console.log(`[tacit-api] ${m}`) }).start();
+    console.log(`[tacit-api] the private route for the relay API is on over Nostr: ${relays.length} relays`);
+  } catch (e) { console.log(`[tacit-api] the Nostr road did not start: ${String(e?.message || e).slice(0, 120)}`); }
+}
 const cron = process.env.CRON_DISABLED === '1'
   ? null
   : startCron({ workerModule, env, driver, ctxFactory });
@@ -77,6 +96,21 @@ server.memGuard = memGuard;
 // Late-wired for the same reason srv.memGuard is: worker/src/index.js only ever sees `env`, never `srv`,
 // and a pre-request memory check (handleReflectionJob) needs it there.
 env.memGuard = memGuard;
+// Chain-TAC governance votes (worker/src/gov-chain.js) are Halo2 spend proofs: checked here against the chain's pinned spend key, in process through the
+// same wasm the wallets prove with. Built on the first vote, so a service that never sees one never loads it.
+let chainVerifier = null;
+env.chainSpendVerify = async ({ proof, publics }) => {
+  chainVerifier ||= (async () => {
+    const { makeBtcPoolVerifier } = await import('../worker-relay/src/lib/btc-pool-verify.js');
+    const v = makeBtcPoolVerifier({ network: 'mainnet', log: (m) => console.log(`[tacit-api] ${m}`) });
+    if (!v.enabled) throw new Error(v.reason);
+    await v.ready();
+    return v;
+  })();
+  let v;
+  try { v = await chainVerifier; } catch (e) { chainVerifier = null; throw e; }
+  return v.verify({ proof, publics });
+};
 if (process.env.DATABASE_URL) {
   const { runReflectionJob } = await import('./reflection-job-thread.mjs');
   env.assembleReflectionJobOffThread = runReflectionJob;

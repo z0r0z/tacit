@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { keccak_256 } from '../node_modules/@noble/hashes/sha3.js';
 import * as secp from '../node_modules/@noble/secp256k1/index.js';
 import { hmac } from '../node_modules/@noble/hashes/hmac.js';
@@ -99,8 +100,50 @@ test('fetchEvents: scans that ask at the same moment share one walk of the histo
   assert.deepEqual(got.map((g) => g.length), [0, 0, 0]);
   const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
   assert.equal(full.length, 1, 'the history is walked once, not once for each scan that asked');
-  assert.equal(reads.length, 3, 'the two that waited read only what the first did not');
+  assert.ok(reads.length >= 1 && reads.length <= 3, `the two that waited read at most what the first did not (${reads.length} reads)`);   // a waiter whose read is already covered by the one before it reads nothing
   for (const r of reads.filter((x) => !full.includes(x))) assert.equal(r.fromBlock, '0x' + (head - 63).toString(16), 'the last 64 blocks');
+});
+
+test('fetchEvents: a scan that waited, and asked for the head the first one read to, takes its answer and reads nothing more', async () => {
+  const head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + head.toString(16) }) };
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  assert.equal(reads.length, 1, `one walk of the history for four scans at the same head, and no re-read of the last 64 blocks for the ones that waited (${reads.length} reads)`);
+  // a scan that asks after that read finished, and is not one that waited, still looks at the chain: the last 64 blocks, as ever
+  await ux.fetchEvents();
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].fromBlock, '0x' + (head - 63).toString(16));
+});
+
+test('fetchEvents: a scan that waited but asked for a newer head than the first one read to reads the blocks after it again', async () => {
+  let head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + (head++).toString(16) }) };   // every ask for the head finds a newer one
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
+  assert.equal(full.length, 1, 'the history is still walked once');
+  const tails = reads.filter((r) => !full.includes(r));
+  assert.ok(tails.length >= 1, `a scan whose head is newer than the finished read's looks at the chain for the blocks after it (${reads.length} reads)`);
+  for (const r of tails) assert.ok(parseInt(r.toBlock, 16) > Number(DEPLOY_BLOCK) + 1000, 'and reads up to its own head');
 });
 
 // A chain of LeavesInserted logs (one leaf each, empty memos) at the given block offsets from the deploy block, served
@@ -407,9 +450,43 @@ function relayRpcMock(seen, submitStatus = 'proven', receiptStatus = '0x1') {
   };
 }
 
-test('transfer selfRelay: box proves (mode=prove) then broadcasts settle from the user EOA', async () => {
+// A relay's proof carries the op's output leaves in its public values (the pool's PublicValues.leaves, which it emits as LeavesInserted):
+// the answer a relay gives for the op it was sent. `honestLeaves` makes the mocked relay answer so; `pvWithLeaves` is that encoding.
+const w32pv = (n) => BigInt(n).toString(16).padStart(64, '0');
+const pvWithLeaves = (leaves) => '0x' + w32pv(32) + w32pv(0).repeat(4) + w32pv(160) + w32pv(leaves.length) + leaves.map((l) => String(l).replace(/^0x/, '').padStart(64, '0')).join('');
+function honestLeaves(ux, leavesOf = (spec) => spec.leaves || []) {
+  const real = ux.relay.prove;
+  ux.relay.prove = async (spec, w) => { const p = await real(spec, w); return p && p.publicValues ? { ...p, publicValues: pvWithLeaves(leavesOf(spec)) } : p; };
+  return ux;
+}
+
+test('transfer selfRelay: a proof whose public values do not carry the op\'s leaves is not sent from the account', async () => {
   const seen = {};
   const ux = makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen, 'proven') });
+  const walletPriv = '0x' + '66'.repeat(32);
+  const { note, recipientPubHex } = transferFixture(ux, walletPriv);
+  honestLeaves(ux, (spec) => ['0x' + '77'.repeat(32), ...spec.leaves.slice().reverse()]);
+  const r = await ux.transfer({ walletPriv, notes: [note], recipientPubHex, amount: 40000n, selfRelay: true });
+  assert.equal(seen.broadcast, true, 'every leaf of the op is there (others beside it too): sent');
+  assert.match(r.txHash, /^0x[0-9a-f]{64}$/);
+  for (const other of [(spec) => spec.leaves.slice(1), () => ['0x' + '77'.repeat(32)], () => []]) {
+    const seen2 = {};
+    const ux2 = makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen2, 'proven') });
+    const f = transferFixture(ux2, walletPriv);
+    honestLeaves(ux2, other);
+    await assert.rejects(ux2.transfer({ walletPriv, notes: [f.note], recipientPubHex: f.recipientPubHex, amount: 40000n, selfRelay: true }), (e) => e.code === 'wrong_proof' && /nothing was sent/.test(e.message));
+    assert.equal(seen2.broadcast, undefined, 'nothing broadcast');
+  }
+  const seen3 = {};
+  const ux3 = makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen3, 'proven') });
+  const f3 = transferFixture(ux3, walletPriv);
+  await assert.rejects(ux3.transfer({ walletPriv, notes: [f3.note], recipientPubHex: f3.recipientPubHex, amount: 40000n, selfRelay: true }), (e) => e.code === 'wrong_proof');
+  assert.equal(seen3.broadcast, undefined, 'public values that do not read as the pool\'s are not sent either');
+});
+
+test('transfer selfRelay: box proves (mode=prove) then broadcasts settle from the user EOA', async () => {
+  const seen = {};
+  const ux = honestLeaves(makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen, 'proven') }));
   const walletPriv = '0x' + '66'.repeat(32);
   const { note, recipientPubHex } = transferFixture(ux, walletPriv);
   const r = await ux.transfer({ walletPriv, notes: [note], recipientPubHex, amount: 40000n, selfRelay: true });
@@ -421,7 +498,7 @@ test('transfer selfRelay: box proves (mode=prove) then broadcasts settle from th
 
 test('transfer selfRelay: a settle that reverts on chain is an error, not a success with a hash', async () => {
   const seen = {};
-  const ux = makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen, 'proven', '0x0') });
+  const ux = honestLeaves(makeConfidentialPoolUx({ ...deps, fetchImpl: relayRpcMock(seen, 'proven', '0x0') }));
   const walletPriv = '0x' + '66'.repeat(32);
   const { note, recipientPubHex } = transferFixture(ux, walletPriv);
   await assert.rejects(
@@ -900,7 +977,14 @@ test('route: minted notes use a fresh per-note nk, never the identity owner', as
   const inNote = { ...w.note, leafIndex, path: tree.rootAndPath(leafIndex).path, root: tree.root() };
   const other = ux.assets.find((a) => a.ticker !== 'cETH' && a.ticker !== 'TAC').assetId;
   const path = [{ assetNext: other, feeBps: 30 }];
-  await assert.rejects(ux.route({ walletPriv, inNote, amountIn: BigInt(inNote.value) / 2n, path, minOut: 0n }), /partial-spend change/);
+  // a swap from a larger note is one route with a change leg (it used to be refused as a partial spend): both outputs are sealed to the wallet, and
+  // neither is minted to the identity owner
+  await ux.route({ walletPriv, inNote, amountIn: BigInt(inNote.value) / 2n, path, minOut: 0n });
+  const partial = captured.at(-1);
+  assert.equal(partial.memos.length, 2, 'partial-spend route: the routed output and the change, each sealed');
+  assert.equal(partial.op.change.length, 1, 'one change leg');
+  assert.notEqual(String(partial.op.out.owner).toLowerCase(), id.owner.toLowerCase(), 'the routed output is not minted to the identity owner');
+  assert.notEqual(String(partial.op.change[0].owner).toLowerCase(), id.owner.toLowerCase(), 'nor is the change');
   await ux.route({ walletPriv, inNote, amountIn: BigInt(inNote.value), path, minOut: 0n });
   const sub = captured.at(-1);
   assert.equal(sub.memos.length, 1, 'whole-note route: one routed output, sealed');
@@ -909,6 +993,501 @@ test('route: minted notes use a fresh per-note nk, never the identity owner', as
   const opened = ux.indexer._memo.openMemo(walletPriv, ux.pool.leaf(other, out.cx, out.cy, out.owner), sub.memos[0]);
   assert.ok(opened, 'the output memo opens for the wallet');
   assert.equal(String(ux.pool.nkToOwner(opened.secret)).toLowerCase(), String(out.owner).toLowerCase(), 'the sealed nk owns the output leaf');
+});
+
+// A route's proof binds the pool's reserves as they stood at build time, and the pool refuses it unless they are still exact at settle. A trade landing
+// while the relay proves ends that job for good with the note unspent: route() builds it again on the reserves now (bounded by the holder's least), and
+// only when the chain shows the pool did move, so a refusal for any other reason is still the error it was.
+function movingPool({ moves = 1, fail = 'Execution reverted for an unknown reason.', failFirst = 1, stay = false, stall = false } = {}) {
+  const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+  const captured = [], seen = { reads: 0 };
+  let reserveB = 10_000_000n;
+  const fetchImpl = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    let obj;
+    if (String(url).includes('/confidential/submit')) {
+      captured.push(body);
+      const n = captured.length;
+      if (!stay && n <= moves) reserveB -= 500_000n; // a trade lands while this one is being proved
+      obj = { jobId: 'j' + n, status: 'pending' };
+    } else if (String(url).includes('/confidential/status')) {
+      const n = Number(new URL(String(url)).searchParams.get('id').slice(1));
+      obj = stall ? { jobId: 'j' + n, status: 'pending' } : n <= failFirst ? { jobId: 'j' + n, status: 'failed', error: fail } : { jobId: 'j' + n, status: 'settled' };
+    } else {
+      seen.reads++;
+      obj = { result: body && body.method === 'eth_call' ? '0x' + [1n, 0n, 0n, 10_000_000n, reserveB, 30n, 10_000_000n].map(w).join('') : '0x0' };
+    }
+    return { ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) };
+  };
+  return { captured, seen, fetchImpl };
+}
+async function routeFixture(mock) {
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const walletPriv = '0x' + '7a'.repeat(32);
+  const w = ux.buildWrap({ walletPriv, amountWei: '10000000000000000', ticker: 'cETH', index: 0 });
+  const tree = new ux.pool.Tree();
+  const leafIndex = tree.insert(w.leaf);
+  const inNote = { ...w.note, leafIndex, path: tree.rootAndPath(leafIndex).path, root: tree.root() };
+  const other = ux.assets.find((a) => a.ticker !== 'cETH' && a.ticker !== 'TAC').assetId;
+  const path = [{ assetNext: other, feeBps: 30 }];
+  const waitOpts = { intervalMs: 0, sleep: async () => {} };
+  const first = await ux.quoteRoute({ asset0: inNote.asset, amountIn: BigInt(inNote.value), path });
+  return { ux, walletPriv, inNote, path, waitOpts, first, args: { walletPriv, inNote, amountIn: BigInt(inNote.value), path, waitOpts } };
+}
+
+test('route: a settle the pool refused after it moved is built again on the reserves now', async () => {
+  const mock = movingPool({ moves: 1 });
+  const { ux, args, first } = await routeFixture(mock);
+  const r = await ux.route({ ...args, minOut: 0n });
+  assert.equal(mock.captured.length, 2, 'the same swap was sent twice: the refused build and the one on the new reserves');
+  const [a, b] = mock.captured.map((c) => c.op.hops[0]);
+  assert.notEqual(String(a.reserveBPre), String(b.reserveBPre), 'the second build binds the reserves the pool holds now');
+  assert.equal(String(b.reserveBPre), '9500000');
+  assert.ok(r.amountOut < first.amountOut, 'the result says what the swap on the new reserves pays');
+  assert.equal(BigInt(mock.captured[1].op.amountOut), r.amountOut);
+});
+
+test('route: a refusal while the pool has not moved is the error it was', async () => {
+  const mock = movingPool({ moves: 0 });
+  const { ux, args } = await routeFixture(mock);
+  await assert.rejects(ux.route({ ...args, minOut: 0n }), /^Error: settle failed: Execution reverted for an unknown reason\.$/);
+  assert.equal(mock.captured.length, 1, 'nothing was sent again');
+});
+
+test('route: a broadcast that may still land, or a wait that ran out, is never sent again', async () => {
+  const pendingTx = 'Execution reverted for an unknown reason. — broadcast and possibly still pending: 0x' + 'ab'.repeat(32);
+  const a = movingPool({ moves: 1, fail: pendingTx });
+  const fa = await routeFixture(a);
+  await assert.rejects(fa.ux.route({ ...fa.args, minOut: 0n }), /settle failed.*possibly still pending/);
+  assert.equal(a.captured.length, 1, 'a broadcast that may still land');
+  const b = movingPool({ moves: 1, stall: true });
+  const fb = await routeFixture(b);
+  await assert.rejects(fb.ux.route({ ...fb.args, waitOpts: { ...fb.waitOpts, timeoutMs: 30 }, minOut: 0n }), /settle timed out/);
+  assert.equal(b.captured.length, 1, 'a wait that ran out');
+});
+
+test('route: the relay naming the revert is enough to build again, even when the reserves read the same', async () => {
+  // the revert named after a settle, and the relay's refusal before it proves (worker-relay/src/lib/reserves-precheck.js), word for word
+  for (const fail of ['Execution reverted for an unknown reason. (0x29b3c833)', 'swap not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)']) {
+    const mock = movingPool({ moves: 0, fail });
+    const { ux, args } = await routeFixture(mock);
+    await ux.route({ ...args, minOut: 0n });
+    assert.equal(mock.captured.length, 2, fail);
+  }
+});
+
+test('route: a price that fell past the least the holder takes stops the second build', async () => {
+  const mock = movingPool({ moves: 1 });
+  const { ux, args, first } = await routeFixture(mock);
+  await assert.rejects(ux.route({ ...args, minOut: first.amountOut }), (e) => e.moved === true && /price moved past what was quoted/.test(e.message));
+  assert.equal(mock.captured.length, 1, 'no second proof was asked for');
+});
+
+test('route: a pool that keeps moving is built again four times, then said plainly', async () => {
+  const mock = movingPool({ moves: 9, failFirst: 9 });
+  const { ux, args } = await routeFixture(mock);
+  await assert.rejects(ux.route({ ...args, minOut: 0n }), (e) => e.moved === true && e.said === true && /pool kept moving/.test(e.message));
+  assert.equal(mock.captured.length, 5, 'the first build and four more');
+});
+
+// The same for a wrap-swap: the swap proved against the pool's reserves and the deposit it spends. A settle the pool refused because it moved leaves the deposit waiting in the pool,
+// so the swap is built again on the reserves now (spending that same deposit), bounded by the holder's least. A caller that gives no `rebuild` gets the error as it was.
+async function wrapFixture(mock) {
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const walletPriv = '0x' + '7b'.repeat(32);
+  const toAsset = ux.assets.find((a) => a.ticker !== 'cETH' && a.ticker !== 'TAC').assetId;
+  const args = { walletPriv, toAsset, amountWei: '10000000000000000', feeBps: 30, fee: 0n, index: 2 };
+  const waitOpts = { intervalMs: 0, sleep: async () => {} };
+  const build = (extra = {}) => ux.buildWrapSwap({ ...args, minOut: 0n, ...extra });
+  return { ux, args, build, waitOpts, walletPriv };
+}
+
+test('wrap-swap: a settle the pool refused after it moved is built again on the reserves now, spending the same deposit', async () => {
+  const mock = movingPool({ moves: 1 });
+  const { ux, build, waitOpts, walletPriv } = await wrapFixture(mock);
+  const first = await build();
+  let again = null;
+  const r = await ux.submitWrapSwap({ walletPriv, built: first, rebuild: async () => (again = await build()), waitOpts });
+  assert.equal(mock.captured.length, 2, 'the refused build and the one on the new reserves');
+  const [a, b] = mock.captured.map((c) => c.op);
+  assert.equal(a.reserveBPre, '10000000');
+  assert.equal(b.reserveBPre, '9500000', 'the second build binds the reserves the pool holds now');
+  assert.deepEqual(b.depositIds, a.depositIds, 'it spends the deposit the first one did');
+  assert.ok(again.amountOut > 0n && again.amountOut < first.amountOut, 'on the lower reserves it pays less');
+  assert.equal(r.amountOut, again.amountOut, 'the answer says what the swap that was sent pays, not what the first one would have');
+});
+
+test('wrap-swap: wrapSwap builds again by itself', async () => {
+  const mock = movingPool({ moves: 1 });
+  const { ux, args, waitOpts } = await wrapFixture(mock);
+  await ux.wrapSwap({ ...args, fromTicker: 'cETH', minOut: 0n, waitOpts });
+  assert.equal(mock.captured.length, 2);
+});
+
+test('wrap-swap: a refusal while the pool has not moved, or with no way to build again, is the error it was', async () => {
+  const still = movingPool({ moves: 0 });
+  const f1 = await wrapFixture(still);
+  await assert.rejects(f1.ux.submitWrapSwap({ walletPriv: f1.walletPriv, built: await f1.build(), rebuild: () => f1.build(), waitOpts: f1.waitOpts }), /^Error: settle failed: Execution reverted for an unknown reason\.$/);
+  assert.equal(still.captured.length, 1, 'the pool had not moved');
+  const moved = movingPool({ moves: 1 });
+  const f2 = await wrapFixture(moved);
+  await assert.rejects(f2.ux.submitWrapSwap({ walletPriv: f2.walletPriv, built: await f2.build(), waitOpts: f2.waitOpts }), /settle failed/);
+  assert.equal(moved.captured.length, 1, 'no rebuild was given');
+});
+
+test('wrap-swap: a broadcast that may still land, or a wait that ran out, is never sent again', async () => {
+  const a = movingPool({ moves: 1, fail: 'Execution reverted for an unknown reason. — broadcast and possibly still pending: 0x' + 'ab'.repeat(32) });
+  const fa = await wrapFixture(a);
+  await assert.rejects(fa.ux.submitWrapSwap({ walletPriv: fa.walletPriv, built: await fa.build(), rebuild: () => fa.build(), waitOpts: fa.waitOpts }), /possibly still pending/);
+  assert.equal(a.captured.length, 1, 'a broadcast that may still land');
+  const b = movingPool({ moves: 1, stall: true });
+  const fb = await wrapFixture(b);
+  await assert.rejects(fb.ux.submitWrapSwap({ walletPriv: fb.walletPriv, built: await fb.build(), rebuild: () => fb.build(), waitOpts: { ...fb.waitOpts, timeoutMs: 30 } }), /settle timed out/);
+  assert.equal(b.captured.length, 1, 'a wait that ran out');
+});
+
+test('wrap-swap: the relay naming the revert is enough to build again, whether it came after a settle or before a proof', async () => {
+  for (const fail of ['Execution reverted for an unknown reason. (0x29b3c833)', 'swap not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)']) {
+    const mock = movingPool({ moves: 0, fail });
+    const { ux, build, waitOpts, walletPriv } = await wrapFixture(mock);
+    await ux.submitWrapSwap({ walletPriv, built: await build(), rebuild: () => build(), waitOpts });
+    assert.equal(mock.captured.length, 2, fail);
+  }
+});
+
+test('wrap-swap: a price that fell past the least the holder takes stops the second build', async () => {
+  const mock = movingPool({ moves: 1 });
+  const { ux, build, waitOpts, walletPriv } = await wrapFixture(mock);
+  const first = await build();
+  await assert.rejects(ux.submitWrapSwap({ walletPriv, built: await build({ minOut: first.amountOut }), rebuild: () => build({ minOut: first.amountOut }), waitOpts }), (e) => e.moved === true && e.said === true && /price moved past what was quoted/.test(e.message));
+  assert.equal(mock.captured.length, 1, 'no second proof was asked for');
+});
+
+test('wrap-swap: a pool that keeps moving is built again four times, then said plainly without claiming nothing was spent', async () => {
+  const mock = movingPool({ moves: 9, failFirst: 9 });
+  const { ux, build, waitOpts, walletPriv } = await wrapFixture(mock);
+  await assert.rejects(ux.submitWrapSwap({ walletPriv, built: await build(), rebuild: () => build(), waitOpts }), (e) => e.moved === true && e.said === true && e.poolMoving === true && /pool kept moving/.test(e.message) && !/Nothing was spent/.test(e.message));
+  assert.equal(mock.captured.length, 5, 'the first build and four more');
+});
+
+// How hard a swap the pool moved under is chased depends on what the refusal cost: before any proof (the relay's check) it cost the relay nothing and the holder some seconds, so it is tried again promptly
+// and several times; after the proof it cost about a minute, so fewer times. A page is told each time, so the wait has words.
+const GATE = 'swap not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)';
+const BOARD = 'route: the pool refused this op as it stands (PoolReserveMismatch 0x29b3c833); it was not proved again and nothing was spent';
+const settle = (text) => Object.assign(new Error(`settle failed: ${text}`));
+
+test('retry policy: a refusal before any proof is tried again six times, each after a pause, and says so each time', async () => {
+  const { ux } = await routeFixture(movingPool());
+  const said = [], slept = [], again = ux.swapRetry({ onAgain: (x) => said.push(x), sleep: async (ms) => { slept.push(ms); } });
+  for (let i = 1; i <= 6; i++) assert.equal(await again(settle(GATE)), true, `retry ${i}`);
+  assert.equal(await again(settle(GATE)), false, 'the seventh is the end');
+  assert.deepEqual(slept, [1500, 1500, 1500, 1500, 1500, 1500], 'a pause for the chain to move on, before each');
+  assert.deepEqual(said.map((x) => [x.cheap, x.attempt]), [[true, 1], [true, 2], [true, 3], [true, 4], [true, 5], [true, 6]]);
+});
+
+test('retry policy: a refusal after the proof, which cost a minute, is tried again four times with no pause; the two kinds are counted apart', async () => {
+  const { ux } = await routeFixture(movingPool());
+  const said = [], slept = [], again = ux.swapRetry({ onAgain: (x) => said.push(x), sleep: async (ms) => { slept.push(ms); } });
+  for (let i = 1; i <= 4; i++) assert.equal(await again(settle(BOARD)), true, `retry ${i}`);
+  assert.equal(await again(settle(BOARD)), false, 'the fifth is the end');
+  assert.deepEqual(slept, [], 'no pause: the proof already took its time');
+  assert.deepEqual(said.map((x) => x.cheap), [false, false, false, false]);
+  for (let i = 0; i < 6; i++) assert.equal(await again(settle(GATE)), true, 'the cheap count is its own');
+  assert.equal(await again(settle(GATE)), false);
+});
+
+test('retry policy: a swap is not chased past the budget, whatever tries are left; a page that cannot say it never stops one', async () => {
+  const { ux } = await routeFixture(movingPool());
+  let t = 0;
+  const again = ux.swapRetry({ sleep: async () => {} }, () => t);
+  assert.equal(await again(settle(GATE)), true);
+  t = 479_999;
+  assert.equal(await again(settle(GATE)), true, 'inside eight minutes of the first refusal');
+  t = 480_001;
+  assert.equal(await again(settle(GATE)), false, 'past eight minutes of the first refusal');
+  const noisy = ux.swapRetry({ onAgain: () => { throw new Error('the page broke'); }, sleep: async () => {} });
+  assert.equal(await noisy(settle(GATE)), true, 'a throwing page callback does not stop the retry');
+  assert.equal(await ux.swapRetry({})(settle(GATE)).catch(() => 'threw'), true, 'no callback, no sleep given: the real pause is used');
+});
+
+test('retry policy: the budget runs from the first refusal, so a long wait in the relay\'s queue before it does not use it up', async () => {
+  const { ux } = await routeFixture(movingPool());
+  let t = 0;
+  const again = ux.swapRetry({ sleep: async () => {} }, () => t);
+  t = 900_000;                                                    // fifteen minutes in the queue, then the relay refuses
+  assert.equal(await again(settle(GATE)), true, 'the first refusal is always chased');
+  t = 900_000 + 300_000;                                          // another queue wait of five minutes, refused again
+  assert.equal(await again(settle(GATE)), true);
+  t = 900_000 + 480_001;
+  assert.equal(await again(settle(GATE)), false);
+});
+
+// Liquidity the pool moved under is built again on the pool as it is now, as a swap is. The relay's check names an add (or a removal) in its own words, the pool's refusal after a proof names the revert.
+const ADD_GATE = 'liquidity add not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)';
+const REMOVE_GATE = 'liquidity removal not proved: the pool moved after this was built, so it was not proved and nothing was spent (0x29b3c833)';
+async function wrapLpFixture(mock) {
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const walletPriv = '0x' + '77'.repeat(32);
+  const other = ux.assets.find((a) => a.ticker !== 'cETH' && a.ticker !== 'TAC').ticker;
+  const waitOpts = { intervalMs: 0, sleep: async () => {} };
+  const args = { walletPriv, aTicker: 'cETH', bTicker: other, aAmountWei: '1000000000000000', bAmountWei: '1000000000000000', aIndex: 3, bIndex: 1, maxDonationBps: 10000, waitOpts };
+  return { ux, args };
+}
+
+test('wrapLp: an add the relay refused before any proof because the pool moved is built again on the reserves now', async () => {
+  const mock = movingPool({ moves: 1, fail: ADD_GATE });
+  const { ux, args } = await wrapLpFixture(mock);
+  const said = [];
+  const r = await ux.wrapLp({ ...args, waitOpts: { ...args.waitOpts, onAgain: (x) => said.push(x.cheap) } });
+  assert.equal(mock.captured.length, 2, 'the refused add and the one on the new reserves');
+  assert.equal(String(mock.captured[0].op.reserveBPre), '10000000');
+  assert.equal(String(mock.captured[1].op.reserveBPre), '9500000', 'the second build binds the reserves the pool holds now');
+  assert.deepEqual(said, [true], 'the page was told, once, that it was a cheap refusal');
+  assert.ok(r.dShares > 0n);
+});
+
+test('wrapLp: a refusal that does not name the moved pool is the error it was, and nothing is sent again', async () => {
+  const mock = movingPool({ moves: 1, fail: 'Execution reverted for an unknown reason.' });
+  const { ux, args } = await wrapLpFixture(mock);
+  await assert.rejects(ux.wrapLp(args), /settle failed: Execution reverted for an unknown reason\./);
+  assert.equal(mock.captured.length, 1);
+});
+
+test('wrapLp: a pool that keeps moving ends it after the tries, in words about liquidity, and says nothing was spent', async () => {
+  const mock = movingPool({ moves: 99, failFirst: 99, fail: ADD_GATE });
+  const { ux, args } = await wrapLpFixture(mock);
+  await assert.rejects(ux.wrapLp(args), (e) => /^The pool kept moving while your liquidity was proved, so it did not go through\. Nothing was spent/.test(e.message) && e.poolMoving === true && e.said === true);
+  assert.equal(mock.captured.length, 7, 'the first and six more');
+});
+
+test('lpBond: a bond the pool refused after its proof is built again, four times at most', async () => {
+  const BOARD_REFUSAL = 'lpbond: the pool refused this op as it stands (PoolReserveMismatch 0x29b3c833); it was not proved again and nothing was spent';
+  const mock = movingPool({ moves: 99, failFirst: 99, fail: `settle failed: ${BOARD_REFUSAL}` });
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const walletPriv = '0x' + 'c4'.repeat(32), id = ux.identity(walletPriv), pool = ux.pool;
+  const assetLow = '0x0a' + 'a'.repeat(62), assetHigh = '0x' + 'b0'.repeat(32);
+  const tree = new pool.Tree();
+  const mk = (asset, idx) => {
+    const dn = pool.deriveNote(id.priv, asset, idx);
+    const blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0');
+    const owner = pool.nkToOwner(dn.secret);
+    const c = pool.commitXY(1000n, blinding);
+    const leafIndex = tree.insert(pool.leaf(asset, c.cx, c.cy, owner));
+    return { asset, value: '1000', ...c, owner, secret: dn.secret, blinding, leafIndex };
+  };
+  const aNote = mk(assetLow, 0), bNote = mk(assetHigh, 1);
+  for (const n of [aNote, bNote]) { n.path = tree.rootAndPath(n.leafIndex).path; n.root = tree.root(); }
+  await assert.rejects(ux.lpBond({ walletPriv, controller: '0x' + 'fa'.repeat(20), aNote, bNote, feeBps: 30, maxDonationBps: 10000, waitOpts: { intervalMs: 0, sleep: async () => {} } }), /The pool kept moving while your liquidity was proved/);
+  assert.equal(mock.captured.length, 5, 'the first and four more: a refusal after a proof costs a minute, so it is chased less than one before (six)');
+});
+
+function liquidityNotes(ux, walletPriv) {
+  const id = ux.identity(walletPriv), pool = ux.pool;
+  const assetLow = '0x0a' + 'a'.repeat(62), assetHigh = '0x' + 'b0'.repeat(32);
+  const tree = new pool.Tree();
+  const mk = (asset, idx, value = 1000n) => {
+    const dn = pool.deriveNote(id.priv, asset, idx);
+    const blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0');
+    const owner = pool.nkToOwner(dn.secret);
+    const c = pool.commitXY(value, blinding);
+    const leafIndex = tree.insert(pool.leaf(asset, c.cx, c.cy, owner));
+    return { asset, value: String(value), ...c, owner, secret: dn.secret, blinding, leafIndex };
+  };
+  return { assetLow, assetHigh, tree, mk, seal: (notes) => { for (const n of notes) { n.path = tree.rootAndPath(n.leafIndex).path; n.root = tree.root(); } return notes; } };
+}
+
+test('lpAdd: an add from notes the relay refused because the pool moved is built again on the reserves now', async () => {
+  const mock = movingPool({ moves: 1, fail: ADD_GATE });
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const walletPriv = '0x' + 'c5'.repeat(32), n = liquidityNotes(ux, walletPriv);
+  const [aNote, bNote] = n.seal([n.mk(n.assetLow, 0), n.mk(n.assetHigh, 1)]);
+  const r = await ux.lpAdd({ walletPriv, aNote, bNote, feeBps: 30, maxDonationBps: 10000, waitOpts: { intervalMs: 0, sleep: async () => {} } });
+  assert.equal(mock.captured.length, 2);
+  assert.equal(String(mock.captured[0].op.reserveBPre), '10000000');
+  assert.equal(String(mock.captured[1].op.reserveBPre), '9500000');
+  assert.ok(r);
+});
+
+test('lpRemove: a removal the relay refused because the pool moved is built again on the shares and reserves now', async () => {
+  const mock = movingPool({ moves: 1, fail: REMOVE_GATE });
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const { makeConfidentialLp } = await import('../dapp/confidential-lp.js');
+  const walletPriv = '0x' + 'c6'.repeat(32), n = liquidityNotes(ux, walletPriv), feeBps = 30;
+  const lp = makeConfidentialLp({ keccak256: keccak_256, pool: ux.pool });
+  const lpAsset = lp.lpShareId(lp.poolId(n.assetLow, n.assetHigh, feeBps));
+  const note = n.seal([n.mk(lpAsset, 0, 1000n)])[0];
+  const r = await ux.lpRemove({ walletPriv, assetA: n.assetLow, assetB: n.assetHigh, feeBps, shareNote: note, fee: 0n, waitOpts: { intervalMs: 0, sleep: async () => {} } });
+  assert.equal(mock.captured.length, 2, 'the refused removal and the one on the pool now');
+  assert.equal(String(mock.captured[0].op.reserveBPre), '10000000');
+  assert.equal(String(mock.captured[1].op.reserveBPre), '9500000', 'the second build takes its share of the pool as it stands');
+  assert.ok(BigInt(mock.captured[1].op.dB) < BigInt(mock.captured[0].op.dB), 'and so takes less of the leg that fell');
+  assert.ok(r.dB > 0n);
+});
+
+// A job the pool moved under while it still waits UNCLAIMED in the relay's queue is built again at once (waitOpts.whileQueued, read every queuedCheckMs while 'pending'), not after the relay has taken it, refused it
+// and the holder has been told. Nothing was asked of the relay, so it is counted apart and allowed more often.
+function queuedPool({ movesAfterPolls = 2, stayPending = true, settleAfter = 0, moveShares = false } = {}) {
+  const w = (n) => BigInt(n).toString(16).padStart(64, '0');
+  const captured = [], polls = {};
+  let reserveB = 10_000_000n, shares = 10_000_000n;
+  const fetchImpl = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    let obj;
+    if (String(url).includes('/confidential/submit')) { captured.push(body); obj = { jobId: 'j' + captured.length, status: 'pending' }; }
+    else if (String(url).includes('/confidential/status')) {
+      const id = new URL(String(url)).searchParams.get('id'), n = Number(id.slice(1));
+      polls[id] = (polls[id] || 0) + 1;
+      if (n === 1 && polls[id] >= movesAfterPolls) { if (moveShares) shares = 10_100_000n; else reserveB = 9_500_000n; }       // a trade (or another add) lands while the first one is still waiting its turn
+      obj = n === 1 && (stayPending || polls[id] < settleAfter) ? { jobId: id, status: 'pending' } : { jobId: id, status: 'settled' };   // (settleAfter: waits that many polls, then settles, so a pool that moves meanwhile is seen from the queue)
+    } else obj = { result: body && body.method === 'eth_call' ? '0x' + [1n, 0n, 0n, 10_000_000n, reserveB, 30n, shares].map(w).join('') : '0x0' };
+    return { ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) };
+  };
+  return { captured, polls, fetchImpl };
+}
+
+test('retry policy: a swap that went stale while queued is built again at once, counted apart and allowed twelve times, and uses none of the others', async () => {
+  const { ux } = await routeFixture(movingPool());
+  const said = [], slept = [], again = ux.swapRetry({ onAgain: (x) => said.push(x), sleep: async (ms) => { slept.push(ms); } });
+  const stale = () => Object.assign(new Error('not proved: the pool moved while this waited for the relay to take it, so nothing was spent (0x29b3c833)'), { staleQueued: true });
+  for (let i = 1; i <= 12; i++) assert.equal(await again(stale()), true, `rebuild ${i}`);
+  assert.equal(await again(stale()), false, 'the thirteenth is the end');
+  assert.deepEqual(slept, [], 'no pause: the relay was asked for nothing');
+  assert.ok(said.every((x) => x.cheap === true), 'it is told as a cheap one');
+  for (let i = 0; i < 6; i++) assert.equal(await again(settle(GATE)), true, 'the six before a proof are still all there');
+  for (let i = 0; i < 4; i++) assert.equal(await again(settle(BOARD)), true, 'and the four after one');
+});
+
+test('relay.waitForSettle: asks whileQueued only while the job waits unclaimed, at its own pace, and a check that cannot be made never ends the wait', async () => {
+  const seq = ['pending', 'pending', 'pending', 'proving', 'proving', 'settled'];
+  let i = 0;
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: async (url) => {
+    const obj = String(url).includes('/confidential/status') ? { jobId: 'j1', status: seq[Math.min(i++, seq.length - 1)], txHash: '0x' + 'ab'.repeat(32) } : { result: '0x0' };
+    return { ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) };
+  } });
+  const asked = [];
+  await ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async (st) => { asked.push(st.status); if (asked.length === 2) throw new Error('node down'); return false; } });
+  assert.deepEqual(asked, ['pending', 'pending', 'pending'], 'asked at every poll while pending, never once the relay had it (proving, proving)');
+  i = 0;
+  await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => i >= 2 }), (e) => e.staleQueued === true && e.jobId === 'j1' && /^not proved: the pool moved while this waited/.test(e.message) && /0x29b3c833\)$/.test(e.message));
+  i = 0; const left = [];
+  await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => true, onLeft: (id) => left.push(id) }), (e) => e.staleQueued === true);
+  assert.deepEqual(left, ['j1'], 'the job walked away from is named, so the page stops holding its notes for it');
+  i = 0; let gone = 0;
+  await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => true, onLeft: () => { gone++; throw new Error('page gone'); } }), (e) => e.staleQueued === true);
+  assert.equal(gone, 1, 'an onLeft that throws never changes how the wait ends');
+  i = 0; let n = 0;
+  await ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, whileQueued: async () => { n++; return true; } });
+  assert.equal(n, 0, 'with the default pace (six seconds) a quick wait is not asked at all');
+});
+
+test('route: a swap whose pool moved while it waited unclaimed is built again on the reserves now, before the relay ever takes it', async () => {
+  const mock = queuedPool({ movesAfterPolls: 2 });
+  const { ux, args } = await routeFixture(mock);
+  const said = [];
+  const r = await ux.route({ ...args, minOut: 0n, waitOpts: { ...args.waitOpts, queuedCheckMs: 0, onAgain: (x) => said.push([x.cheap, x.attempt]) } });
+  assert.equal(mock.captured.length, 2, 'the first build and the one on the new reserves');
+  assert.equal(String(mock.captured[0].op.hops[0].reserveBPre), '10000000');
+  assert.equal(String(mock.captured[1].op.hops[0].reserveBPre), '9500000', 'the second build binds the reserves the pool holds now');
+  assert.ok((mock.polls.j1 || 0) <= 3, `the first job was left after a poll or two (${mock.polls.j1}), not waited out`);
+  assert.deepEqual(said, [[true, 1]]);
+  assert.ok(r.amountOut > 0n);
+});
+
+test('route: a pool that stays put while the swap waits is not built again', async () => {
+  const mock = queuedPool({ movesAfterPolls: 99, stayPending: false, settleAfter: 4 });      // pending for a few polls, so the check does run, and the pool holds still
+  const { ux, args } = await routeFixture(mock);
+  await ux.route({ ...args, minOut: 0n, waitOpts: { ...args.waitOpts, queuedCheckMs: 0 } });
+  assert.equal(mock.captured.length, 1);
+});
+
+test('wrap-swap and wrapLp: the same, for a deposit swap and an add', async () => {
+  const wrapMock = queuedPool({ movesAfterPolls: 2 });
+  const f = await wrapFixture(wrapMock);
+  await f.ux.submitWrapSwap({ walletPriv: f.walletPriv, built: await f.build(), rebuild: () => f.build(), waitOpts: { ...f.waitOpts, queuedCheckMs: 0 } });
+  assert.equal(wrapMock.captured.length, 2, 'the wrap-swap was built again while it waited');
+  assert.equal(String(wrapMock.captured[1].op.reserveBPre), '9500000');
+  const noRebuild = queuedPool({ movesAfterPolls: 2, stayPending: false, settleAfter: 5 });
+  const g = await wrapFixture(noRebuild);
+  await g.ux.submitWrapSwap({ walletPriv: g.walletPriv, built: await g.build(), waitOpts: { ...g.waitOpts, queuedCheckMs: 0 } });
+  assert.equal(noRebuild.captured.length, 1, 'with nothing to build it again with, the wait is not cut short');
+  const lpMock = queuedPool({ movesAfterPolls: 2 });
+  const { ux, args } = await wrapLpFixture(lpMock);
+  await ux.wrapLp({ ...args, waitOpts: { ...args.waitOpts, queuedCheckMs: 0 } });
+  assert.equal(lpMock.captured.length, 2, 'the add was built again while it waited');
+  assert.equal(String(lpMock.captured[1].op.reserveBPre), '9500000');
+});
+
+test('lpAdd, lpBond and lpRemove: built again while they wait unclaimed when the pool moved, and left alone when it did not', async () => {
+  const { makeConfidentialLp } = await import('../dapp/confidential-lp.js');
+  for (const move of [true, false]) {
+    const after = move ? 2 : 99;
+    // an add from notes
+    const addMock = queuedPool({ movesAfterPolls: after, stayPending: move, settleAfter: 4 });
+    const uxA = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: addMock.fetchImpl });
+    const nA = liquidityNotes(uxA, '0x' + 'c7'.repeat(32));
+    const [aNote, bNote] = nA.seal([nA.mk(nA.assetLow, 0), nA.mk(nA.assetHigh, 1)]);
+    await uxA.lpAdd({ walletPriv: '0x' + 'c7'.repeat(32), aNote, bNote, feeBps: 30, maxDonationBps: 10000, waitOpts: { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0 } });
+    assert.equal(addMock.captured.length, move ? 2 : 1, `lpAdd, pool ${move ? 'moved' : 'still'}`);
+    // a bond
+    const bondMock = queuedPool({ movesAfterPolls: after, stayPending: move, settleAfter: 4 });
+    const uxB = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: bondMock.fetchImpl });
+    const nB = liquidityNotes(uxB, '0xc8'.padEnd(66, 'c8'));
+    const [a2, b2] = nB.seal([nB.mk(nB.assetLow, 0), nB.mk(nB.assetHigh, 1)]);
+    await uxB.lpBond({ walletPriv: '0xc8'.padEnd(66, 'c8'), controller: '0x' + 'fa'.repeat(20), aNote: a2, bNote: b2, feeBps: 30, maxDonationBps: 10000, waitOpts: { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0 } });
+    assert.equal(bondMock.captured.length, move ? 2 : 1, `lpBond, pool ${move ? 'moved' : 'still'}`);
+    // a removal
+    const rmMock = queuedPool({ movesAfterPolls: after, stayPending: move, settleAfter: 4 });
+    const uxR = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: rmMock.fetchImpl });
+    const nR = liquidityNotes(uxR, '0x' + 'c9'.repeat(32));
+    const lp = makeConfidentialLp({ keccak256: keccak_256, pool: uxR.pool });
+    const note = nR.seal([nR.mk(lp.lpShareId(lp.poolId(nR.assetLow, nR.assetHigh, 30)), 0, 1000n)])[0];
+    await uxR.lpRemove({ walletPriv: '0x' + 'c9'.repeat(32), assetA: nR.assetLow, assetB: nR.assetHigh, feeBps: 30, shareNote: note, fee: 0n, waitOpts: { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0 } });
+    assert.equal(rmMock.captured.length, move ? 2 : 1, `lpRemove, pool ${move ? 'moved' : 'still'}`);
+  }
+});
+
+test('lpAdd and wrapLp: an add also goes stale when only the pool\'s share total moved while it waited, so it is built again', async () => {
+  const mock = queuedPool({ movesAfterPolls: 2, moveShares: true });
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: mock.fetchImpl });
+  const n = liquidityNotes(ux, '0x' + 'ca'.repeat(32));
+  const [aNote, bNote] = n.seal([n.mk(n.assetLow, 0), n.mk(n.assetHigh, 1)]);
+  await ux.lpAdd({ walletPriv: '0x' + 'ca'.repeat(32), aNote, bNote, feeBps: 30, maxDonationBps: 10000, waitOpts: { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0 } });
+  assert.equal(mock.captured.length, 2, 'the add was built again');
+  assert.equal(String(mock.captured[0].op.sharesPre), '10000000');
+  assert.equal(String(mock.captured[1].op.sharesPre), '10100000', 'on the share total the pool holds now');
+  const w = queuedPool({ movesAfterPolls: 2, moveShares: true });
+  const f = await wrapLpFixture(w);
+  await f.ux.wrapLp({ ...f.args, waitOpts: { ...f.args.waitOpts, queuedCheckMs: 0 } });
+  assert.equal(w.captured.length, 2);
+  assert.equal(String(w.captured[1].op.sharesPre), '10100000');
+});
+
+test('route: refused before any proof again and again, it is built again each time and goes through on the sixth', async () => {
+  const mock = movingPool({ moves: 5, failFirst: 5, fail: GATE });
+  const { ux, args, waitOpts } = await routeFixture(mock);
+  const said = [], slept = [];
+  const r = await ux.route({ ...args, minOut: 0n, waitOpts: { ...waitOpts, onAgain: (x) => said.push(x.attempt), sleep: async (ms) => { slept.push(ms); } } });
+  assert.equal(mock.captured.length, 6, 'the first build and five more');
+  assert.deepEqual(said, [1, 2, 3, 4, 5], 'the page was told each time');
+  assert.equal(slept.filter((ms) => ms === 1500).length, 5);
+  assert.ok(r.amountOut > 0n);
+});
+
+test('route: refused before any proof more than six times, it stops there and says the pool is busy', async () => {
+  const mock = movingPool({ moves: 99, failFirst: 99, fail: GATE });
+  const { ux, args, waitOpts } = await routeFixture(mock);
+  await assert.rejects(ux.route({ ...args, minOut: 0n, waitOpts: { ...waitOpts } }), (e) => e.poolMoving === true && e.moved === true && /pool kept moving/.test(e.message) && /Nothing was spent/.test(e.message));
+  assert.equal(mock.captured.length, 7, 'the first build and six more');
+});
+
+test('wrap-swap: refused before any proof again and again, it is built again each time and goes through on the sixth', async () => {
+  const mock = movingPool({ moves: 5, failFirst: 5, fail: GATE });
+  const { ux, build, waitOpts, walletPriv } = await wrapFixture(mock);
+  const said = [];
+  const r = await ux.submitWrapSwap({ walletPriv, built: await build(), rebuild: () => build(), waitOpts: { ...waitOpts, onAgain: (x) => said.push(x.attempt) } });
+  assert.equal(mock.captured.length, 6);
+  assert.deepEqual(said, [1, 2, 3, 4, 5]);
+  assert.ok(r.amountOut > 0n);
 });
 
 test('crossOut: a destination owner is required for every destination chain', async () => {
@@ -1021,14 +1600,15 @@ test('self-settled wrap: proved by the relay, sent by the caller with the memos 
   } });
   const walletPriv = '0x' + '6c'.repeat(32), waitOpts = { intervalMs: 0, sleep: async () => {} };
   const selfSettle = async (x) => { sent.push(x); return { txHash: '0x' + 'dd'.repeat(32) }; };
+  honestLeaves(ux);
   first = ux.buildWrap({ walletPriv, amountWei: '1000000000000000', ticker: 'cETH', index: 4 });
   const again = ux.buildWrap({ walletPriv, amountWei: '1000000000000000', ticker: 'cETH', index: 4 });
 
   proofMemos = first.memos;
   const r = await ux.submitWrapSettle({ built: again, waitOpts, depositTx: '0x' + 'ee'.repeat(32), selfSettle });
   assert.equal(subs[0].mode, 'prove', 'the relay is asked for a proof only');
-  assert.ok(!('depositTx' in subs[0]), 'nothing for the relay to be paid by');
-  assert.deepEqual(sent[0], { jobId: 'p', publicValues: '0x01', proof: '0x02', memos: first.memos }, 'the job it settles, and the memos the proof commits to, not a fresh seal');
+  assert.equal(subs[0].depositTx, '0x' + 'ee'.repeat(32), 'the deposit transaction goes with the proof request: submitWrapSettle sends it when it has one (the caller still sends the settle itself)');
+  assert.deepEqual(sent[0], { jobId: 'p', publicValues: pvWithLeaves([again.leaf]), proof: '0x02', memos: first.memos }, 'the job it settles, and the memos the proof commits to, not a fresh seal');
   assert.equal(r.status, 'settled');
   assert.equal(r.txHash, '0x' + 'dd'.repeat(32));
   assert.equal(r.memoCheck.ok, true);
@@ -1070,6 +1650,7 @@ test('self-settled exit: no fee, the whole amount to the recipient, proved only 
   } });
   const walletPriv = '0x' + '5f'.repeat(32), recipient = '0x' + '12'.repeat(20), waitOpts = { intervalMs: 0, sleep: async () => {} };
   const selfSettle = async (x) => { state.sent.push(x); return { txHash: '0x' + 'ab'.repeat(32) }; };
+  honestLeaves(ux);
   const { note } = transferFixture(ux, walletPriv);
   const amount = BigInt(note.value) / 2n;
   const r = await ux.sendUnwrap({ note, walletPriv, recipient, amount, waitOpts, selfSettle });
@@ -1245,6 +1826,7 @@ test('fastlane exit: authenticated transfer witness (bound leaf, non-membership,
       : { result: body && body.method === 'eth_gasPrice' ? '0x3b9aca00' : body && body.method === 'eth_sendRawTransaction' ? '0x' + 'cd'.repeat(32) : body && body.method === 'eth_getTransactionReceipt' ? { blockNumber: '0x1', status: '0x1' } : '0x0' };
     return { ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) };
   } });
+  honestLeaves(ux);
   const pool = ux.pool;
   const walletPriv = '0x' + '5b'.repeat(32);
   const asset = ux.assets[0].assetId;
@@ -1423,17 +2005,17 @@ test('balance: a full scan counts the wallet account\'s public TAC toward the ho
   const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl });
   const key = '0x' + '33'.repeat(32);
   assert.equal(ux.holderFeeBps(), 30n);
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.ok(calls > 0, 'read the TAC balance');
   assert.equal(ux.holderFeeBps(), 20n, '5,000 TAC on the account -> the 1,000 tier');
   tacWei = 50n * 10n ** 18n;
   await ux.balance(key, { cbtc: false, bridge: false, fromBlock: 1 });
   assert.equal(ux.holderFeeBps(), 20n, 'a windowed scan leaves the tier alone');
   failCall = true;
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.equal(ux.holderFeeBps(), 20n, 'a failed read keeps the last reading');
   failCall = false;
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.equal(ux.holderFeeBps(), 30n, 'below 100 TAC -> the standard rate');
 });
 
@@ -1454,10 +2036,10 @@ test('balance: a connected wallet\'s public TAC also counts toward the holder ra
   const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl });
   try {
     setExternalTacHolders(() => [EXT, 'not-an-address']);
-    await ux.balance('0x' + '44'.repeat(32), { cbtc: false, bridge: false });
+    await ux.balance('0x' + '44'.repeat(32), { cbtc: false });
     assert.equal(ux.holderFeeBps(), 20n, '1,500 TAC in the connected wallet -> the 1,000 tier');
     setExternalTacHolders(() => { throw new Error('wallet gone'); });
-    await ux.balance('0x' + '44'.repeat(32), { cbtc: false, bridge: false });
+    await ux.balance('0x' + '44'.repeat(32), { cbtc: false });
     assert.equal(ux.holderFeeBps(), 30n, 'no connected wallet -> only the account\'s own TAC counts');
   } finally { setExternalTacHolders(() => []); }
 });
@@ -1481,4 +2063,198 @@ test('two notes spent together: paths from different scans are replaced by one f
   await assert.rejects(ux.sameRoot(priv, A, { leaf: '0xcc', root: '0x03' }, { scan }), /not in a fresh scan/, 'a note the scan does not list is refused plainly');
   const byCoords = await ux.sameRoot(priv, { cx: '0x1', cy: '0x2', root: '0x09' }, B, { scan });
   assert.equal(byCoords[0].root, '0x02', 'a note without its leaf is matched by its commitment');
+});
+
+// A pool whose shares belong to a standalone farm (the SPX pairs) bonds into THAT farm's controller, whichever controller the caller names:
+// the launch manager takes none of those shares, and a settle sent to it reverts (WrongStakeAsset) after the proof has been made and paid for.
+test('buildLpBondOp: an SPX pair bonds into its own farm, never the launch manager; a standalone farm named for another pool is refused', async () => {
+  const { sha256: nsha } = await import('../node_modules/@noble/hashes/sha2.js');
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' }) });
+  const farm = getConfidentialDeployment('mainnet').farm;
+  const erc20Id = (token) => { const b = new Uint8Array(46); b.set(new TextEncoder().encode('tacit-evm-token-v1')); new DataView(b.buffer).setBigUint64(18, 1n); b.set(Uint8Array.from(Buffer.from(token.replace(/^0x/, ''), 'hex')), 26); return '0x' + Buffer.from(nsha(b)).toString('hex'); };
+  const SPX = erc20Id('0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c');
+  const other = { 'SPX/TAC': ux.assetByTicker.cTAC.assetId, 'SPX/cETH': ux.assetByTicker.cETH.assetId };
+  const walletPriv = '0x' + 'c5'.repeat(32), id = ux.identity(walletPriv), pool = ux.pool;
+  assert.equal(farm.standalone.length, 2);
+  for (const f of farm.standalone) {
+    // the dapp's own derivations land on the farm's configured pool and share asset
+    const [lo, hi] = BigInt(SPX) < BigInt(other[f.pair]) ? [SPX, other[f.pair]] : [other[f.pair], SPX];
+    const pid = pool.evmPoolId(lo, hi, f.feeBps);
+    assert.equal(pid.toLowerCase(), f.poolId.toLowerCase(), `${f.pair}: the pool id the dapp derives is the configured one`);
+    assert.equal(pool.evmLpShareId(pid).toLowerCase(), f.lpAsset.toLowerCase(), `${f.pair}: so is its share asset`);
+    const tree = new pool.Tree();
+    const mk = (asset, idx) => {
+      const dn = pool.deriveNote(id.priv, asset, idx), blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0'), owner = pool.nkToOwner(dn.secret), c = pool.commitXY(1000n, blinding);
+      return { asset, value: '1000', ...c, owner, secret: dn.secret, blinding, leafIndex: tree.insert(pool.leaf(asset, c.cx, c.cy, owner)) };
+    };
+    const a = mk(lo, 0), b = mk(hi, 1);
+    for (const n of [a, b]) { n.path = tree.rootAndPath(n.leafIndex).path; n.root = tree.root(); }
+    const args = { walletPriv, aNote: a, bNote: b, feeBps: f.feeBps, reserveAPre: 10000n, reserveBPre: 10000n, sharesPre: 10000n };
+    for (const named of [farm.manager, f.controller]) {
+      const built = ux.buildLpBondOp({ ...args, controller: named });
+      assert.equal(String(built.op.controller).toLowerCase(), f.controller.toLowerCase(), `${f.pair}: bonded into its own farm even when ${named === farm.manager ? 'the manager' : 'its own controller'} is named`);
+      assert.equal(built.controller.toLowerCase(), f.controller.toLowerCase());
+      assert.equal(built.lpAsset.toLowerCase(), f.lpAsset.toLowerCase());
+    }
+    // the other SPX farm's controller, named for this pool's notes, is the same override (this pool's own farm wins)
+    const otherFarm = farm.standalone.find((x) => x !== f);
+    assert.equal(String(ux.buildLpBondOp({ ...args, controller: otherFarm.controller }).op.controller).toLowerCase(), f.controller.toLowerCase());
+  }
+  // a launch pool still goes to whatever controller is named (the manager), and a standalone farm named for a pool that is not its own is refused
+  const tree = new pool.Tree(), assetLow = '0x0a' + 'a'.repeat(62), assetHigh = '0x' + 'b0'.repeat(32);
+  const mk = (asset, idx) => {
+    const dn = pool.deriveNote(id.priv, asset, idx), blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0'), owner = pool.nkToOwner(dn.secret), c = pool.commitXY(1000n, blinding);
+    return { asset, value: '1000', ...c, owner, secret: dn.secret, blinding, leafIndex: tree.insert(pool.leaf(asset, c.cx, c.cy, owner)) };
+  };
+  const a = mk(assetLow, 0), b = mk(assetHigh, 1);
+  for (const n of [a, b]) { n.path = tree.rootAndPath(n.leafIndex).path; n.root = tree.root(); }
+  const launch = { walletPriv, aNote: a, bNote: b, feeBps: 30, reserveAPre: 10000n, reserveBPre: 10000n, sharesPre: 10000n };
+  assert.equal(String(ux.buildLpBondOp({ ...launch, controller: farm.manager }).op.controller).toLowerCase(), farm.manager.toLowerCase(), 'a launch pool bonds into the manager');
+  assert.throws(() => ux.buildLpBondOp({ ...launch, controller: farm.standalone[0].controller }), /takes a different pool/, 'an SPX farm named for another pool is refused before any proof');
+});
+
+// A position opened with lpBond into a stand-alone farm leaves no event and no LP note, so the page keeps a record of it (lpBond does, for every page).
+test('lpBondRecord: the record kept for a stand-alone position reproduces its receipt leaf and its owner key', async () => {
+  const { sha256: nsha } = await import('../node_modules/@noble/hashes/sha2.js');
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' }) });
+  const farm = getConfidentialDeployment('mainnet').farm, f = farm.standalone[0], pool = ux.pool;
+  const b32 = new Uint8Array(46); b32.set(new TextEncoder().encode('tacit-evm-token-v1')); new DataView(b32.buffer).setBigUint64(18, 1n); b32.set(Uint8Array.from(Buffer.from('e0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 'hex')), 26);
+  const SPX = '0x' + Buffer.from(nsha(b32)).toString('hex'), TAC = ux.assetByTicker.cTAC.assetId;
+  const [lo, hi] = BigInt(SPX) < BigInt(TAC) ? [SPX, TAC] : [TAC, SPX];
+  const walletPriv = '0x' + 'c6'.repeat(32), id = ux.identity(walletPriv), tree = new pool.Tree();
+  const mk = (asset, idx) => {
+    const dn = pool.deriveNote(id.priv, asset, idx), blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0'), owner = pool.nkToOwner(dn.secret), c = pool.commitXY(1000n, blinding);
+    return { asset, value: '1000', ...c, owner, secret: dn.secret, blinding, leafIndex: tree.insert(pool.leaf(asset, c.cx, c.cy, owner)) };
+  };
+  const a = mk(lo, 0), b = mk(hi, 1);
+  for (const n of [a, b]) { n.path = tree.rootAndPath(n.leafIndex).path; n.root = tree.root(); }
+  const built = ux.buildLpBondOp({ walletPriv, controller: farm.manager, aNote: a, bNote: b, feeBps: f.feeBps, reserveAPre: 10000n, reserveBPre: 10000n, sharesPre: 10000n });
+  assert.equal(built.controller.toLowerCase(), f.controller.toLowerCase());
+  const rec = ux.lpBondRecord({ walletPriv, controller: built.controller, lpAsset: built.lpAsset, anchorLeaf: built.anchorLeaf, shares: built.dShares, receiptLeaf: built.receiptLeaf });
+  assert.equal(rec.receiptLeaf, built.receiptLeaf);
+  assert.equal(rec.shares, String(built.dShares));
+  assert.equal(pool.farmReceiptLeaf('0x' + '00'.repeat(12) + f.controller.slice(2).toLowerCase(), rec.lpAsset, BigInt(rec.shares), rec.owner, rec.nonce).toLowerCase(), rec.receiptLeaf.toLowerCase(), 'owner, nonce and shares give the receipt leaf the pool holds');
+  const xOnly = '0x' + Buffer.from(secp.getPublicKey(Uint8Array.from(Buffer.from(rec.ownerPriv.slice(2), 'hex')), true).subarray(1)).toString('hex');
+  assert.equal(xOnly, rec.owner, 'ownerPriv is the key of the receipt owner');
+});
+
+test('keepFarmPosition: tried again while the position cannot be seen yet, stopped by a record that cannot be right, and never throws', async () => {
+  const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' }) });
+  const rec = { receiptLeaf: '0x' + '11'.repeat(32) }, nap = async () => {}, flush = () => new Promise((r) => setTimeout(r, 25));
+  let calls = 0, opts;
+  const settling = async (_r, o) => { calls++; opts = o; if (calls < 3) throw new Error('farm-import: the receipt leaf is not in the pool tree'); };
+  assert.equal(await ux.keepFarmPosition(rec, { walletPriv: 'w', importer: settling, sleep: nap }), true);
+  assert.equal(calls, 3, 'tried again until the settle was visible');
+  assert.equal(opts.own, true, 'a record the page made itself is marked as its own (it is not an imported one)');
+  let wrong = 0;
+  assert.equal(await ux.keepFarmPosition(rec, { walletPriv: 'w', importer: async () => { wrong++; throw new Error('farm-import: the record is for a different farm'); }, sleep: nap }), false);
+  assert.equal(wrong, 1, 'a record that cannot be right is not tried again');
+  let never = 0;
+  assert.equal(await ux.keepFarmPosition(rec, { walletPriv: 'w', importer: async () => { never++; throw new Error('farm-import: the farm does not hold this position live (already unbonded?)'); }, sleep: nap, quick: 3, later: 2 }), false);
+  await flush();
+  assert.equal(never, 3 + 2, 'the quick tries, then the quiet ones');
+  let only = 0;
+  assert.equal(await ux.keepFarmPosition(rec, { walletPriv: 'w', importer: async () => { only++; throw new Error('network'); }, sleep: nap, quick: 0, later: 2 }), false);
+  await flush();
+  assert.equal(only, 2, 'quick: 0 waits for nothing and tries only in the background');
+  await assert.doesNotReject(ux.keepFarmPosition(rec, { walletPriv: 'w', importer: async () => { throw 'a string'; }, sleep: nap, quick: 1, background: false }));
+});
+
+
+// ── positions opened into a stand-alone farm before a page kept a record of them are found from the settle that opened each ──
+const SOLO_PV = readFileSync(new URL('./fixtures/solo-bond-public-values.hex', import.meta.url), 'utf8').trim();   // the public values of a real SPX/TAC join on mainnet
+const soloStub = async () => ({ ok: true, status: 200, json: async () => ({}), text: async () => '{}' });
+const soloUx = () => makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl: soloStub });
+// a settle(bytes,bytes,bytes[]) call carrying public values, as a transaction's input
+const settleInput = (pvHex) => {
+  const word = (n) => BigInt(n).toString(16).padStart(64, '0'), padTo = (h) => h + '0'.repeat((64 - (h.length % 64)) % 64);
+  const bytes = (h) => word(h.length / 2) + padTo(h), pv = pvHex.replace(/^0x/, ''), proof = '00';
+  const offProof = 96 + 32 + padTo(pv).length / 2, offMemos = offProof + 32 + padTo(proof).length / 2;
+  return '0x717fd7f2' + word(96) + word(offProof) + word(offMemos) + bytes(pv) + bytes(proof) + word(0);
+};
+// the real public values with the first cdpMints entry's shares, receipt leaf and owner replaced (the layout is the one decodeCdpFields reads)
+const withMint = (pvHex, { shares, receipt, owner }) => {
+  let s = pvHex.replace(/^0x/, '');
+  const base = Number(BigInt('0x' + s.slice(0, 64))), at = (o) => (base + o) * 2, u = (o) => BigInt('0x' + s.slice(at(o), at(o) + 64));
+  const arr = Number(u(22 * 32)), el = arr + 32 + Number(u(arr + 32)), legs = el + Number(u(el + 5 * 32));
+  const put = (o, hex) => { const i = at(o); s = s.slice(0, i) + hex.replace(/^0x/, '').padStart(64, '0') + s.slice(i + 64); };
+  put(legs + 64, BigInt(shares).toString(16)); put(el + 128, receipt); put(el + 192, owner);
+  return '0x' + s;
+};
+
+test('decodeCdpMints: a real SPX/TAC join on mainnet reads as one receipt bond into its stand-alone farm, with its shares and receipt leaf', async () => {
+  const ux = soloUx(), f = getConfidentialDeployment('mainnet').farm.standalone[0];
+  const mints = ux.decodeCdpMints('0x' + SOLO_PV);
+  assert.equal(mints.length, 1);
+  const m = mints[0];
+  assert.equal(m.controller.toLowerCase(), f.controller.toLowerCase());
+  assert.equal(m.positionLeaf, '0x' + '00'.repeat(31) + '01', 'the receipt sentinel');
+  assert.equal(m.debtValue, 0n, 'a bond, not a harvest');
+  assert.equal(m.legs.length, 1);
+  assert.equal(m.legs[0].asset.toLowerCase(), f.lpAsset.toLowerCase());
+  assert.equal(m.legs[0].value, 59478039n);
+  assert.equal(m.rateSnapshot.toLowerCase(), '0x34228afedbd6b6ad9f52957c999cc4ac551a61eadc694f89353cc80858535967', 'the receipt leaf');
+  assert.match(m.owner, /^0xb467f2ea/i);
+  const { makeConfidentialLockScan } = await import('../dapp/confidential-lock-scan.js');
+  const fields = makeConfidentialLockScan({ pool: ux.pool }).decodePublicValuesLockFields('0x' + SOLO_PV);
+  assert.ok(fields.leaves.some((l) => l.toLowerCase() === m.rateSnapshot.toLowerCase()), 'the receipt leaf is one of the leaves that settle inserted');
+});
+
+test('recoverSoloFarmPositions: a position opened before any record was kept is found from its settle, only for the wallet whose key re-derives it', async () => {
+  const { sha256: nsha } = await import('../node_modules/@noble/hashes/sha2.js');
+  const ux = soloUx(), pool = ux.pool, farm = getConfidentialDeployment('mainnet').farm, f = farm.standalone[0];
+  const b = new Uint8Array(46); b.set(new TextEncoder().encode('tacit-evm-token-v1')); new DataView(b.buffer).setBigUint64(18, 1n); b.set(Uint8Array.from(Buffer.from('e0f63a424a4439cbe457d80e4f4b51ad25b2c56c', 'hex')), 26);
+  const SPX = '0x' + Buffer.from(nsha(b)).toString('hex'), TAC = ux.assetByTicker.cTAC.assetId;
+  const lc = (x) => String(x).toLowerCase();
+  const wallet = (seed) => {
+    const walletPriv = '0x' + seed.repeat(32), id = ux.identity(walletPriv), mk = (asset, idx) => {
+      const dn = pool.deriveNote(id.priv, asset, idx), blinding = '0x' + BigInt(dn.blinding).toString(16).padStart(64, '0'), owner = pool.nkToOwner(dn.secret), c = pool.commitXY(1000n, blinding);
+      const leaf = pool.leaf(asset, c.cx, c.cy, owner);
+      return { asset, value: 1000n, ...c, owner, secret: dn.secret, blinding, leaf, nullifier: pool.nativeNu(owner, dn.secret, leaf) };
+    };
+    const [lo, hi] = BigInt(SPX) < BigInt(TAC) ? [SPX, TAC] : [TAC, SPX], a = mk(lo, 0), c = mk(hi, 1);
+    return { walletPriv, id, a, b: c, st: { id, owned: [a, c], spent: new Set([lc(a.nullifier), lc(c.nullifier)]) } };
+  };
+  const mine = wallet('c7'), other = wallet('c8');
+  const keys = ux.lpBondPosition({ walletPriv: mine.walletPriv, controller: f.controller, lpAsset: f.lpAsset, anchorLeaf: mine.a.leaf });
+  const receipt = pool.farmReceiptLeaf('0x' + '00'.repeat(12) + f.controller.slice(2).toLowerCase(), f.lpAsset, 777n, keys.owner, keys.nonce);
+  const input = settleInput(withMint('0x' + SOLO_PV, { shares: 777n, receipt, owner: keys.owner }));
+  const H = '0x' + 'ab'.repeat(32), events = (w) => [{ type: 'NullifiersSpent', nullifiers: [w.a.nullifier, w.b.nullifier], txHash: H }];
+  const run = async (w, over = {}) => {
+    const fetched = [], imported = [], checked = over.checked || new Set();
+    const kept = await ux.recoverSoloFarmPositions({ walletPriv: w.walletPriv, st: w.st, events: over.events || events(w), checked,
+      getTxInput: async (h) => { fetched.push(h); return input; }, importer: over.importer || (async (rec, o) => { imported.push({ rec, o }); }) });
+    return { kept, fetched, imported, checked };
+  };
+
+  const r1 = await run(mine);
+  assert.deepEqual(r1.kept, [receipt.toLowerCase()]);
+  assert.equal(r1.fetched.length, 1);
+  const { rec, o } = r1.imported[0];
+  assert.equal(rec.receiptLeaf.toLowerCase(), receipt.toLowerCase());
+  assert.equal(rec.lpAsset.toLowerCase(), f.lpAsset.toLowerCase());
+  assert.equal(rec.shares, '777');
+  assert.equal(rec.owner, keys.owner); assert.equal(rec.nonce, keys.nonce); assert.equal(rec.ownerPriv, keys.ownerPriv);
+  assert.equal(rec.controller.toLowerCase(), f.controller.toLowerCase());
+  assert.equal(o.own, true, 'a record the page re-derived is its own, not an imported one');
+  const again = await run(mine, { checked: r1.checked });
+  assert.equal(again.fetched.length, 0, 'a settle already read is not fetched again');
+
+  const r2 = await run(other);
+  assert.equal(r2.fetched.length, 1);
+  assert.deepEqual(r2.kept, [], 'another wallet\'s key does not re-derive this receipt, so nothing is kept for it');
+  assert.equal(r2.imported.length, 0);
+
+  const closed = await run(mine, { importer: async () => { throw new Error('farm-import: the farm does not hold this position live (already unbonded?)'); } });
+  assert.deepEqual(closed.kept, []);
+  assert.equal((await run(mine, { checked: closed.checked })).fetched.length, 0, 'a closed position is not looked for again');
+
+  const early = await run(mine, { importer: async () => { throw new Error('farm-import: the receipt leaf is not in the pool tree'); } });
+  assert.deepEqual(early.kept, []);
+  assert.equal((await run(mine, { checked: early.checked })).fetched.length, 1, 'a settle whose leaf is not visible yet is looked at again');
+
+  const none = await run(mine, { events: [] });
+  assert.equal(none.fetched.length, 0, 'no spending transaction is known for the wallet\'s notes: nothing is fetched');
+  const unrelated = wallet('c9'); unrelated.a.asset = '0x' + '0a'.repeat(32); unrelated.b.asset = '0x' + '0b'.repeat(32);
+  assert.equal((await run(unrelated)).fetched.length, 0, 'two notes that are not the two sides of a stand-alone farm\'s pool: nothing is fetched');
 });

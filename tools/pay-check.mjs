@@ -22,10 +22,10 @@
 //          by its recipient
 //   lookfor LOCAL=1 POOL_STUB=1, transfer index and Bitcoin explorers stubbed: the shielded TAC balance's refresh also looks through the
 //          asset's transfer index for payments to the key, says what came of it, and counts the transfers it could not read
-//   firstrun no network: a first visit with no wallet leads with a new passkey wallet, a failed way in is said beside the options, and
+//   firstrun no network: a first visit sees the front page's ways in in its order, a failed way in is said beside the options, and
 //          every module a page preloads is fetched once
-//   wc     no network: WalletConnect on /pay, /pay/eth and /tac over a stand-in for its bundle (tests/wc-fake.mjs): with no wallet in the browser a new wallet still
-//          leads and the Ethereum wallet option names WalletConnect, a wallet app opens the key with two signatures (the page says "Approve in your wallet" while each waits),
+//   wc     no network: WalletConnect on /pay, /pay/eth and /tac over a stand-in for its bundle (tests/wc-fake.mjs): with no wallet in the browser the ways in are the front page's and
+//          the Ethereum wallet option names WalletConnect, a wallet app opens the key with two signatures (the page says "Approve in your wallet" while each waits),
 //          a reload opens it again through the kept session, Disconnect ends the session and locks the key
 //   saved  no network: the key saved in this browser, behind a passphrase, opens on /pay/ and /pay/eth/ through the passphrase
 //          dialog (Escape closes it quietly, a wrong passphrase asks again)
@@ -48,6 +48,8 @@ const ONLY = new Set((process.argv[2] || 'live,hub,firstrun,wc,saved,fork,anyone
 const SHOTS = process.env.SHOTS || null;
 const WEB = 21000 + Math.floor(Math.random() * 2000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// the ways into a Tacit wallet on a first visit, in the front page's order (signIn() in index.html)
+const WAYS_IN = 'Ethereum wallet · Bitcoin wallet · Passkey · No wallet yet? Create one';
 let failed = 0;
 const ok = (c, m) => { console.log(`${c ? '  ✓' : '  ✗'} ${m}`); if (!c) failed++; };
 
@@ -518,12 +520,12 @@ try {
         await p.click('#wallet'); await p.waitForSelector('#sheet-wallet[open] .opt');
         const order = await p.$$eval('#sheet-wallet .opt .opt-t', (x) => x.map((e) => e.textContent.trim()));
         if (!wallet) {
-          ok(order[0] === 'Create a wallet' && order.includes('Open a passkey wallet'), `${path}: with no wallet in the browser, a new wallet leads: ${order.join(' · ')}`);
+          ok(order.join(' · ') === WAYS_IN, `${path}: with no wallet in the browser the ways in are the front page's, in its order: ${order.join(' · ')}`);
           await p.click('#sheet-wallet [data-in="btc"]');
           await p.waitForSelector('#sheet-wallet .opts-err:not([hidden])');
           ok(/No Bitcoin wallet found/.test(await p.textContent('#sheet-wallet .opts-err')) && !(await p.$('.toast')), `${path}: the missing wallet is said beside the options, not in a toast`);
         } else {
-          ok(!order.includes('Create a wallet'), `${path}: with a wallet in the browser the order is the usual one: ${order.join(' · ')}`);
+          ok(order.join(' · ') === WAYS_IN, `${path}: with a wallet in the browser the order is the same: ${order.join(' · ')}`);
           await p.click('#sheet-wallet [data-in="eth"]');
           await p.waitForSelector('#sheet-wallet .opts-err:not([hidden])');
           ok(/Cancelled in your wallet/.test(await p.textContent('#sheet-wallet .opts-err')), `${path}: a refused signature is said beside the options`);
@@ -557,7 +559,7 @@ try {
       await p.click(chip); await p.waitForSelector(`${sheet}[open] .opt`);
       const order = await p.$$eval(`${sheet} .opt .opt-t`, (x) => x.map((e) => e.textContent.trim()));
       const eth = await p.$eval(`${sheet} [data-in="eth"] .opt-m`, (e) => e.textContent);
-      ok(order[0] === 'Create a wallet' && /WalletConnect/.test(eth), `${path}: with no wallet in the browser a new wallet still leads, and the Ethereum wallet option names WalletConnect (${order.join(' · ')})`);
+      ok(order.join(' · ') === WAYS_IN && /WalletConnect/.test(eth), `${path}: with no wallet in the browser the ways in are the front page's, and the Ethereum wallet option names WalletConnect (${order.join(' · ')})`);
       await p.click(`${sheet} [data-in="eth"]`);
       await p.waitForSelector('#sheet-wc[open] .wc-qr svg');
       ok(/Connect a wallet app/.test(await p.textContent('#wc-h')) && /Copy link/.test(await p.textContent('#wc-body')), `${path}: the pairing sheet shows a code and a link to copy`);
@@ -791,7 +793,7 @@ try {
     // is routed to the fork.
     const F = {
       ethereum: { id: 1, name: 'Ethereum', key: 'ethereum', other: 8453, row: 1, rpc: process.env.ETH_RPC || 'https://mainnet.gateway.tenderly.co', url: 'https://ethereum-rpc.publicnode.com', hosts: /ethereum-rpc\.publicnode\.com|mainnet\.gateway\.tenderly\.co|eth\.drpc\.org|rpc\.flashbots\.net|1rpc\.io/ },
-      base: { id: 8453, name: 'Base', key: 'base', other: 1, row: 2, rpc: process.env.BASE_RPC || 'https://mainnet.base.org', url: 'https://mainnet.base.org', hosts: /mainnet\.base\.org|base\.drpc\.org/ },
+      base: { id: 8453, name: 'Base', key: 'base', other: 1, row: 2, rpc: process.env.BASE_RPC || 'https://mainnet.base.org', url: 'https://mainnet.base.org', hosts: /mainnet\.base\.org|base-rpc\.publicnode\.com|base\.drpc\.org/ },
       robinhood: { id: 4663, name: 'Robinhood Chain', key: 'robinhood', other: 8453, row: 3, rpc: process.env.RH_RPC || 'https://rpc.mainnet.chain.robinhood.com', url: 'https://rpc.mainnet.chain.robinhood.com', hosts: /rpc\.mainnet\.chain\.robinhood\.com|robinhood\.drpc\.org/ },
     }[process.env.CHAIN || 'base'];
     console.log(`fork (${F.name})`);
@@ -901,7 +903,7 @@ try {
       .catch(async (e) => { console.log('    ' + (await p.textContent('#recover-body')).replace(/\s+/g, ' ')); throw e; });
     const rows = await p.$$eval('.rows li', (x) => x.map((e) => e.textContent.replace(/\s+/g, ' ').trim()));
     console.log('    ' + rows.join('\n    '));
-    ok(rows.some((r) => /^Deposited ?\+0\.01 ETH/.test(r)) && rows.some((r) => /^Sent privately ?−0\.004 ETH.*kept 0\.006/.test(r)) && rows.some((r) => /^Withdrew to 0x3333…3333 ?−0\.002 ETH.*kept 0\.004/.test(r)), 'rebuilt history names the deposit, the private payment and the withdrawal');
+    ok(rows.some((r) => /^Deposited ?\+0\.01 ETH/.test(r)) && rows.some((r) => /^Sent privately ?−0\.004 ETH.*kept 0\.006/.test(r)) && rows.some((r) => /^Withdrew to 0x3{40} ?−0\.002 ETH.*kept 0\.004/.test(r)), 'rebuilt history names the deposit, the private payment and the withdrawal');
     // The balance is read again beside the history; the two agree once both are in.
     await p.waitForFunction((n) => /matches/.test(document.querySelector(`.chainsum li:nth-child(${n})`)?.textContent || ''), F.row, { timeout: 180e3 }).catch(() => {});
     ok(/matches/.test(await p.$eval(`.chainsum li:nth-child(${F.row})`, (e) => e.textContent)), 'rebuilt balance matches');
@@ -1163,7 +1165,7 @@ try {
     const TX_SIG = '(uint256[2],uint256[2][2],uint256[2],uint256[11],address,int256,address,uint256,bytes,bytes)';
     const transactData = (t) => calldata(`transact${TX_SIG}`, TX_TYPES, [t.pA.map(B), t.pB.map((r) => r.map(B)), t.pC.map(B), t.publicInputs.map(B), t.recipient, BigInt.asUintN(256, B(t.extAmount)), t.relayer, B(t.fee), t.memo0, t.memo1]);
     const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', POOLU = '0xCAf6BE2e337AEcAB4a4eA183452f78800fD1616D', RELAYER = '0xfA2afbaB631C7Eda7CeA6AE1440605C504E322Ec';
-    const PORT = WEB + 5, ANVIL = `http://127.0.0.1:${PORT}`, hosts = /mainnet\.base\.org|base\.gateway\.tenderly\.co|base\.drpc\.org|base\.rpc\.blxrbdn\.com/;
+    const PORT = WEB + 5, ANVIL = `http://127.0.0.1:${PORT}`, hosts = /mainnet\.base\.org|base-rpc\.publicnode\.com|base\.gateway\.tenderly\.co|base\.drpc\.org|base\.rpc\.blxrbdn\.com/;
     // forked from a node that answers 5,000-block log reads (mainnet.base.org limits them when busy)
     const anvil = spawn('anvil', ['--port', String(PORT), '--fork-url', process.env.BASE_RPC || 'https://base-rpc.publicnode.com', '--chain-id', '8453', '--silent', '--no-rate-limit'], { stdio: 'ignore' });
     process.on('exit', () => anvil.kill('SIGKILL'));
@@ -1424,7 +1426,7 @@ try {
       await r.p.fill('#gift-to', CAROL);
       await r.p.click('#gift-take');
       await r.p.waitForFunction(() => /Sent to 0x/.test(document.querySelector('#gift').textContent) || document.querySelector('#gift-status .err'), null, { timeout: 900e3 });
-      ok(/Sent to 0x6666…6666/.test(await r.p.textContent('#gift')), `taken by a keyless recipient, relayed: ${await text(r.p, '#gift-status') || (await text(r.p, '#gift')).slice(0, 100)}`);
+      ok(/Sent to 0x6{40}/.test(await r.p.textContent('#gift')), `taken by a keyless recipient, relayed: ${await text(r.p, '#gift-status') || (await text(r.p, '#gift')).slice(0, 100)}`);
       { const got = await balOf(CAROL) - carol0; ok(got > 29n * 10n ** 14n && got <= 31n * 10n ** 14n, `they got what was sent, the relay’s fee having ridden in the link: ${Number(got) / 1e18} ETH`); }
       await r.p.goto(link1.replace(/^https?:\/\/[^/]+/, new URL(URL_).origin));
       await r.p.waitForFunction(() => /Empty/.test(document.querySelector('#gift').textContent), null, { timeout: 300e3 });

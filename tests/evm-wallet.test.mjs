@@ -86,14 +86,17 @@ A.refuse.clear();
 await evm.deriveIdentity({ pick });
 ok('a wallet chosen before stays chosen after a failed sign-in with it', picks === p1);
 
-// A sign-in for a known account that the wallet is not on is refused before it signs, and keeps nothing.
+// A sign-in for a known account goes to the wallet that already shows the site that account: there is nothing to ask.
 evm.deselectProvider();
 choice = 'B';
-await assert.rejects(evm.deriveIdentity({ pick, expect: idA.address }), /Switch your wallet/);
 const p2 = picks;
-choice = 'A';
-await evm.deriveIdentity({ pick, expect: idA.address });
-ok('a sign-in refused for the wrong account asks which wallet again', picks === p2 + 1 && reach() === 'A');
+const idA2 = await evm.deriveIdentity({ pick, expect: idA.address });
+ok('a sign-in for a known account goes to the wallet that holds it, without asking which', picks === p2 && idA2.provider === A.provider && idA2.priv === idA.priv && reach() === 'A');
+// An account no wallet shows: the wallet used last is tried, then the person is asked, and a wallet on another account is refused before it signs.
+evm.deselectProvider();
+const signed = () => A.calls.concat(B.calls).filter((m) => m === 'personal_sign').length, s0 = signed();
+await assert.rejects(evm.deriveIdentity({ pick, expect: '0x' + 'ee'.repeat(20) }), /Switch your wallet/);
+ok('for an account no wallet is on the person is asked which wallet, and a wallet on another account signs nothing', picks === p2 + 1 && signed() === s0 && reach() === 'A');
 
 // The wallet connected last is remembered by which wallet it is, and the next page connects it again with no prompt.
 ok('the wallet a sign-in used last is the one recorded, by name and not by account', store.get('tacit-trade-wallet') === 'test.a');
@@ -249,5 +252,195 @@ heard.length = 0; M.emit([A2]);
 ok('and it is not heard after', heard.length === 0);
 storage('some-other-key', null);
 ok('another record changing in storage is nothing to it', restored === 1);
+
+// A sign-in is not held up before the wallet is asked to sign
+const C = wallet('C', '33'.repeat(32));
+const pickC = async (l) => l.find((w) => w.name === 'C').uuid;
+const steps = [];
+const first = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+const baseC = C.calls.length;
+const stuck = new Promise(() => {});
+const getCode = C.provider.request;
+C.provider.request = (r) => (r.method === 'eth_getCode' ? (C.calls.push('eth_getCode'), stuck) : getCode(r));
+C.allowed = true;
+const t3 = Date.now();
+const idC = await first.deriveIdentity({ pick: pickC, onStep: (s) => steps.push(s) });
+const callsC = C.calls.slice(baseC);
+ok('the account the site may already read is taken with no request that could prompt', callsC[0] === 'eth_accounts' && !callsC.includes('eth_requestAccounts'));
+ok('the first sign-in signs twice, and says so at each step', callsC.filter((m) => m === 'personal_sign').length === 2 && steps.join() === 'account,sign,confirm');
+ok('a wallet whose node never answers the code read is waited for only a moment, then asked to sign', callsC.includes('eth_getCode') && Date.now() - t3 < 4000 && idC.address === strip(C.addr));
+
+C.provider.request = getCode;
+steps.length = 0;
+const baseC2 = C.calls.length;
+const again2 = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+const idC2 = await again2.deriveIdentity({ pick: pickC, onStep: (s) => steps.push(s) });
+const callsC2 = C.calls.slice(baseC2);
+ok('an account that opened its key here is signed for at once: its code is not read, and it signs once', callsC2.join() === 'eth_accounts,personal_sign' && steps.join() === 'account,sign');
+ok('and it opens the same key', idC2.priv === idC.priv && idC2.pubHex === idC.pubHex);
+
+C.allowed = false;
+const baseC3 = C.calls.length;
+await makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' }).deriveIdentity({ pick: pickC });
+ok('a wallet that has not allowed the site is asked, as ever', C.calls.slice(baseC3).slice(0, 2).join() === 'eth_accounts,eth_requestAccounts');
+
+// The code read is not in front of the prompt: a slow node costs the sign-in a moment at most, and a contract is still refused
+const slowCode = (w, ms, code = '0x') => { const base = w.provider.request; w.provider.request = async (r) => { if (r.method !== 'eth_getCode') return base(r); w.calls.push('eth_getCode'); w.codeAskedAt = Date.now(); await new Promise((d) => setTimeout(d, ms)); return code; }; return () => { w.provider.request = base; }; };
+const E = wallet('E', '55'.repeat(32));
+const pickE = async (l) => l.find((w) => w.name === 'E').uuid;
+E.allowed = true;
+const undoE = slowCode(E, 900);
+const baseE = E.calls.length, tE = Date.now();
+let signedAt = 0;
+const askE = E.provider.request;
+E.provider.request = (r) => { if (r.method === 'personal_sign' && !signedAt) signedAt = Date.now(); return askE(r); };
+const idE = await makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' }).deriveIdentity({ pick: pickE });
+ok('a code read that takes most of a second does not hold the first prompt back', signedAt - tE < 600 && idE.address === strip(E.addr));
+ok('and it was still read (before the sign-in finished), once', E.calls.slice(baseE).filter((m) => m === 'eth_getCode').length === 1);
+E.provider.request = askE; undoE();
+
+const F = wallet('F', '66'.repeat(32));
+const pickF = async (l) => l.find((w) => w.name === 'F').uuid;
+F.allowed = true;
+slowCode(F, 700, '0x6080604052');
+const baseF = F.calls.length;
+await assert.rejects(makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' }).deriveIdentity({ pick: pickF }), /Smart-contract wallets/);
+ok('a contract wallet whose node was slow is still refused, after one signature and before a second is asked', F.calls.slice(baseF).filter((m) => m === 'personal_sign').length === 1);
+
+// warm: the code read is started while the sheet is read, and the sign-in takes it from there
+const G = wallet('G', '77'.repeat(32));
+const pickG = async (l) => l.find((w) => w.name === 'G').uuid;
+const warmed = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+await warmed.warm();
+ok('warming a wallet that is not in use asks nothing', G.calls.length === 0);
+await warmed.connect({ pick: pickG });
+const baseG = G.calls.length;
+await warmed.warm();
+await new Promise((d) => setTimeout(d, 20));
+ok('warming reads the accounts (which cannot prompt) and starts the code read, nothing that could prompt', G.calls.slice(baseG).join() === 'eth_accounts,eth_getCode');
+const baseG2 = G.calls.length;
+await warmed.warm();
+ok('warming again reads the code no more', G.calls.slice(baseG2).join() === 'eth_accounts');
+const stepsG = [];
+await warmed.deriveIdentity({ pick: pickG, onStep: (s) => stepsG.push(s) });
+ok('the sign-in after it does not read the code again, and signs twice as the first sign-in does', G.calls.slice(baseG2).filter((m) => m === 'eth_getCode').length === 0 && G.calls.filter((m) => m === 'personal_sign').length === 2 && stepsG.join() === 'account,sign,confirm');
+
+const throwing = wallet('D', '44'.repeat(32));
+throwing.provider.request = async () => { throw new Error('wallet is not ready'); };
+await assert.rejects(makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' }).deriveIdentity({ pick: async (l) => l.find((w) => w.name === 'D').uuid, onStep: () => { throw new Error('a listener must not break it'); } }), /wallet is not ready/);
+ok('a wallet that errs gives its own error, even with a step listener that throws', true);
+
+// ── A browser with one wallet: nothing to choose ─────────────────────────────────────────────────────────────────────────────────────────
+// The page announces WalletConnect itself, so one browser wallet used to mean a "Choose a wallet" question with two answers. A sign-in now
+// goes to the browser's wallet, says which one that is, and WalletConnect is asked for by name.
+globalThis.window = new EventTarget();                                           // another browser: only what is announced from here on
+store.clear();
+const H = wallet('Solo', '88'.repeat(32));
+const wc2 = { isWalletConnect: true, calls: [], on() {}, async request({ method }) { wc2.calls.push(method); if (method === 'eth_accounts') return []; if (method === 'eth_requestAccounts') throw new Error('The pairing was closed.'); throw new Error('unexpected ' + method); } };
+window.addEventListener('eip6963:requestProvider', () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: { info: { uuid: 'uuid-wc2', name: 'WalletConnect', icon: '', rdns: 'com.walletconnect' }, provider: wc2 } })));
+const solo = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+let asked = 0;
+const never = async () => { asked++; return null; };
+ok('the one wallet in the browser is named, and WalletConnect is offered beside it', solo.soleWallet()?.name === 'Solo' && solo.soleWallet().named && solo.canPair() && solo.listProviders().length === 2);
+const stepsH = [];
+const idH = await solo.deriveIdentity({ pick: never, onStep: (s, i) => stepsH.push(i?.of ? `${s}/${i.of}` : s) });
+ok('a first sign-in goes to it with no question', asked === 0 && idH.provider === H.provider && wc2.calls.length === 0);
+ok('and says each thing the wallet is asked: to connect, to sign, to sign again', stepsH.join() === 'account,connect,sign/2,confirm/2');
+stepsH.length = 0;
+solo.deselectProvider();
+await solo.deriveIdentity({ pick: never, expect: idH.address, onStep: (s, i) => stepsH.push(i?.of ? `${s}/${i.of}` : s) });
+ok('the sign-in after it is one signature, and still no question', asked === 0 && stepsH.join() === 'account,sign/1');
+solo.deselectProvider();
+const wcBase = wc2.calls.length;
+await assert.rejects(solo.deriveIdentity({ pick: never, wc: true }), /pairing was closed/);
+ok('WalletConnect asked for by name goes to WalletConnect, whatever else is in the browser', asked === 0 && wc2.calls.slice(wcBase).join() === 'eth_accounts,eth_requestAccounts');
+await solo.deriveIdentity({ pick: never, expect: idH.address });
+const inUse = wc2.calls.length;
+await assert.rejects(solo.deriveIdentity({ pick: never, wc: true }), /pairing was closed/);
+ok('also while another wallet is in use, which stays in use when the pairing is refused', wc2.calls.length === inUse + 2 && solo.soleWallet()?.name === 'Solo');
+await solo.connect({ pick: async (l) => { asked++; return l.find((w) => w.name === 'Solo').uuid; } });
+ok('a plain connect goes to the wallet in use', asked === 0);
+const plain = makeEvmWallet({});
+await plain.connect({ pick: async (l) => { asked++; return l.find((w) => w.name === 'Solo').uuid; } });
+ok('and with none in use a plain connect still asks: only a sign-in, which can offer WalletConnect beside it, skips the question', asked === 1);
+
+// Two wallets in the browser: a first sign-in asks, a wallet remembered for the account does not.
+const I = wallet('Second', '99'.repeat(32));
+const two = makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+ok('with two wallets there is no one wallet to name', two.soleWallet() === null && !two.canPair());
+let asked2 = 0;
+const idI = await two.deriveIdentity({ pick: async (l) => { asked2++; return l.find((w) => w.name === 'Second').uuid; } });
+ok('a first sign-in asks which', asked2 === 1 && idI.provider === I.provider);
+two.deselectProvider();
+H.allowed = false; I.allowed = false;                                            // both locked: neither shows the site an account
+const lockedI = I.calls.length;
+await two.deriveIdentity({ pick: async () => { asked2++; return null; }, expect: idI.address });
+ok('a locked wallet that opened this account before is the one asked to connect, with no question', asked2 === 1 && I.calls.slice(lockedI).join() === 'eth_accounts,eth_accounts,eth_requestAccounts,personal_sign');
+
+// WalletConnect is asked which account it holds only when it is the wallet used last: asking loads its whole library and opens its relay connection.
+{
+  const before = wc2.calls.length;
+  H.allowed = true; I.allowed = false;                                           // the Solo wallet shows the site the account it opened before
+  store.set('tacit-trade-wallet', 'test.solo');
+  solo.deselectProvider();
+  await solo.deriveIdentity({ pick: never, expect: idH.address });
+  ok('a sign-in for a known account does not ask a WalletConnect that was never used which account it holds', wc2.calls.length === before);
+  const had = store.get('tacit-trade-wallet');
+  store.set('tacit-trade-wallet', 'com.walletconnect');
+  solo.deselectProvider();
+  await solo.deriveIdentity({ pick: never, expect: idH.address });
+  ok('and does ask it when it is the wallet used last', wc2.calls.slice(before).includes('eth_accounts'));
+  if (had == null) store.delete('tacit-trade-wallet'); else store.set('tacit-trade-wallet', had);
+  solo.deselectProvider();
+}
+
+// Cancel: the wallet's own request cannot be taken back, but a cancelled sign-in asks for nothing more and opens nothing.
+{
+  const heldWallet = (name, privHex, holdAt) => {
+    const w = wallet(name, privHex);
+    let n = 0, release;
+    w.gate = new Promise((r) => { release = r; }); w.release = release;
+    const orig = w.provider.request;
+    w.provider.request = async (a) => { if (a.method === 'personal_sign' && ++n === holdAt) { w.held = true; await w.gate; } return orig.call(w.provider, a); };
+    return w;
+  };
+  const pickOf = (name) => async (list) => list.find((x) => x.name === name)?.uuid;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rig = () => makeEvmWallet({ secp, sha256, keccak256: keccak_256, bytesToHex, hexToBytes, prfBytesToScalar, netName: 'mainnet' });
+
+  // cancelled while the first signature is pending: the confirming signature is never asked for, and nothing is opened or remembered
+  const C1 = heldWallet('Cancel1', 'a1'.repeat(32), 1);
+  const ev1 = rig(), ac1 = new AbortController();
+  const run1 = ev1.deriveIdentity({ pick: pickOf('Cancel1'), signal: ac1.signal });
+  const out1 = assert.rejects(run1, (e) => e.code === 4001 && /Cancelled/.test(e.message));
+  await sleep(40);
+  ok('the first signature is asked for', C1.held === true);
+  ac1.abort(); C1.release();
+  await out1;
+  ok('cancelled while the first signature is pending, it is not asked a second time', C1.calls.filter((c) => c === 'personal_sign').length === 1);
+  ok('and opens and remembers nothing', !store.has('tacit-eth-identity-anchor:' + C1.addr) && store.get('tacit-trade-wallet') !== 'test.cancel1');
+
+  // cancelled while the confirming signature is pending: what the first one gave is wiped and nothing is opened
+  const C2 = heldWallet('Cancel2', 'a2'.repeat(32), 2);
+  const ev2 = rig(), ac2 = new AbortController(), steps2 = [];
+  const run2 = ev2.deriveIdentity({ pick: pickOf('Cancel2'), signal: ac2.signal, onStep: (x) => steps2.push(x) });
+  const out2 = assert.rejects(run2, (e) => e.code === 4001);
+  for (let i = 0; i < 40 && !C2.held; i++) await sleep(25);
+  ok('the second signature is asked for after the first', C2.held === true && steps2.includes('confirm'));
+  ac2.abort(); C2.release();
+  await out2;
+  ok('cancelled while it is pending, nothing is opened or remembered', !store.has('tacit-eth-identity-anchor:' + C2.addr));
+
+  // aborted before anything is asked: the wallet is not touched
+  const C3 = wallet('Cancel3', 'a3'.repeat(32));
+  const ac3 = new AbortController(); ac3.abort();
+  await assert.rejects(rig().deriveIdentity({ pick: pickOf('Cancel3'), signal: ac3.signal }), (e) => e.code === 4001);
+  ok('a sign-in cancelled before it began asks the wallet nothing', C3.calls.length === 0);
+
+  // and a sign-in that is not cancelled is as it was
+  const C4 = wallet('Cancel4', 'a4'.repeat(32));
+  const id4 = await rig().deriveIdentity({ pick: pickOf('Cancel4'), signal: new AbortController().signal });
+  ok('one that is not cancelled still opens', id4.address === C4.addr.slice(2) && store.has('tacit-eth-identity-anchor:' + C4.addr.slice(2)));
+}
 
 console.log(`\n${pass} passed, 0 failed`);

@@ -24,11 +24,13 @@ import { getAddress, isAddress, encodeFunctionData, parseAbi } from 'viem';
 import { depositIntent, callIntent, callEscrowAddress } from '../../../dapp/evm-pool-gateway.js';
 import { P_FR } from '../../../dapp/btc-pool-zk.js';
 import { ETH } from './evm-pool-keeper-config.js';
-import { coverCheck, quoteFee, receiveMinOf, subsidyRoom, sweepGasOf } from './evm-pool-keeper-loop.js';
+import { coverCheck, l1Of, quoteFee, receiveMinOf, relayMarginOf, subsidyRoom, sweepGasOf } from './evm-pool-keeper-loop.js';
 import { PipelineError } from './evm-pool-keeper-pipeline.js';
 import { revertName as defaultRevertName } from './evm-pool-keeper-chain.js';
 import { safeErr } from './safe-err.js';
 import { ipKey, clientKey } from './token-bucket.js';
+import { makeSealedGateway } from './evm-pool-keeper-sealed.js';
+import { makeRpcPassthrough, MAX_BODY as RPC_BODY } from './evm-pool-keeper-rpc.js';
 
 const POST_ABI = parseAbi(['function post(uint256 size, uint256 blockNumber, bytes32[32] filled)']);
 const VMAX = 1n << 120n;
@@ -37,9 +39,15 @@ const ZERO32 = '0x' + '0'.repeat(64);
 const PREFIX = '/evm-pool/keeper';
 
 export class IntakeError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, retryAfter) { super(message); this.status = status; if (retryAfter) this.retryAfter = retryAfter; }
 }
 const bad = (m) => new IntakeError(400, m);
+// The L1 data fee of a send (0 on a chain without one). One that cannot be read refuses the request: a quote or a fee check that guessed zero
+// would sell the send below what it costs.
+const l1For = async (chain, functionName, args) => {
+  try { return await l1Of(chain, functionName, args); }
+  catch { throw new IntakeError(503, "the relay can't price this send right now: the L1 data fee could not be read; try again in a few minutes. Sending it from your own wallet also works, and shows your address as the sender"); }
+};
 
 function uint(x, name, max = U256) {
   let v;
@@ -157,7 +165,9 @@ export function parseCallIntent(j, { now, cfg }) {
   if (outTokens.length !== minOuts.length || outTokens.length > MAX_CALLS) throw bad('call.outTokens and call.minOuts must match in length');
   const anyAddr = (x, name) => { if (typeof x !== 'string' || !isAddress(x)) throw bad(`${name} must be an address`); return getAddress(x); };
   const d = uint(c.deadline, 'call.deadline', 1n << 64n);
+  const margin = cfg?.minCallDeadlineSecs ?? 120;
   if (d <= BigInt(now)) throw bad('call.deadline has passed');
+  if (d < BigInt(now + margin)) throw bad(`call.deadline must be at least ${margin}s away`);
   try {
     return callIntent({
       calls: c.calls.map((k, i) => {
@@ -247,7 +257,7 @@ export function hintArgs(j) {
 export function makeRateLimiter({ perMin = 20, burst = 10, maxClients = 10_000, now = () => Date.now() } = {}) {
   const buckets = new Map();
   const fill = (b, t) => { b.tokens = Math.min(burst, b.tokens + ((t - b.at) * perMin) / 60_000); b.at = t; };
-  return (key) => {
+  const check = (key) => {
     const t = now();
     let b = buckets.get(key);
     if (!b) {
@@ -261,6 +271,13 @@ export function makeRateLimiter({ perMin = 20, burst = 10, maxClients = 10_000, 
     b.tokens -= 1;
     return true;
   };
+  // Whole seconds until this client has a token again, so a 429 can say how long to wait.
+  check.retryAfter = (key) => {
+    const b = buckets.get(key);
+    if (!b) return 1;
+    return Math.max(1, Math.ceil(((1 - b.tokens) * 60_000) / perMin / 1000));
+  };
+  return check;
 }
 
 export { ipKey };
@@ -291,14 +308,24 @@ export function createIntakeHandler({
   revertName = defaultRevertName, leafSync = null, pipeline = null,
   onDue = () => {},   // called when a box is registered or asked about again: the keeper's loop looks at once instead of at its next poll
 }) {
-  const limited = makeRateLimiter({ perMin: cfg.ratePerMin, burst: Math.max(1, Math.min(10, cfg.ratePerMin)) });
+  // A forwarder (an address in cfg.forwarders) carries many callers, so it may send ten times as much as one.
+  const v4 = (k) => String(k).replace(/^::ffff:/, '');
+  const forwarders = new Set((cfg.forwarders || []).map((a) => v4(ipKey(a))));
+  const allowance = (perMin, burst) => {
+    const one = makeRateLimiter({ perMin, burst }), many = makeRateLimiter({ perMin: perMin * 10, burst: burst * 10 });
+    const check = (key) => (forwarders.has(v4(key)) ? many(key) : one(key));
+    check.retryAfter = (key) => (forwarders.has(v4(key)) ? many : one).retryAfter(key);
+    return check;
+  };
+  const limited = allowance(cfg.ratePerMin, Math.max(1, Math.min(30, cfg.ratePerMin)));
   // Reads a wallet makes around every spend (head, quote, events) have their own, larger allowance.
-  const readLimited = makeRateLimiter({ perMin: cfg.ratePerMin * 6, burst: Math.max(1, Math.min(30, cfg.ratePerMin * 3)) });
-  // /head is cached for a second, and until the queue changes, so many wallets polling it cost a few reads.
-  let headCache = null;
-  async function headNow() {
-    const size = pipeline ? pipeline.size() : 0;
-    if (headCache && Date.now() - headCache.at < 1000 && headCache.size === size) return headCache.value;
+  const readLimited = allowance(cfg.ratePerMin * 6, Math.max(1, Math.min(30, cfg.ratePerMin * 3)));
+  let gateway = null;   // the private route's, made on first use
+  let rpcPass = null;   // the chain reads it carries (evm-pool-keeper-rpc.js), made on first use
+  // /head is cached for a second, and until the queue changes, so many wallets polling it cost a few reads. Those that ask while
+  // a read is under way share it.
+  let headCache = null, headRead = null;
+  async function readHead(size) {
     let value;
     if (pipeline) value = await pipeline.head();
     else {
@@ -309,10 +336,28 @@ export function createIntakeHandler({
     headCache = { at: Date.now(), size, value };
     return value;
   }
+  async function headNow() {
+    const size = pipeline ? pipeline.size() : 0;
+    if (headCache && Date.now() - headCache.at < 1000 && headCache.size === size) return headCache.value;
+    if (headRead?.size === size) return headRead.value;
+    const read = { size, value: readHead(size).finally(() => { if (headRead === read) headRead = null; }) };
+    headRead = read;
+    return read.value;
+  }
   const view = (r) => (r.kind === 'receive'
     ? { box: r.box, kind: r.kind, status: r.status === 'pending' ? 'watching' : r.status, ...(r.note ? { note: r.note } : {}) }
     : { box: r.box, kind: r.kind, status: r.status, reward: r.reward, ...(r.tx_hash ? { txHash: r.tx_hash } : {}) });
   const STALE = new Set(['StaleRoot', 'WrongInsertionIndex']);
+  // What a failed estimate means: the call reverts (named when it is an error the pool has), or the node said nothing of it (a timeout, a rate limit, a dropped
+  // line, a JSON-RPC "internal error"), which is a try-again and not "the transaction reverts", a refusal that reads as final. viem reports an internal error from
+  // the node as a ContractFunctionRevertedError too, so a revert is told by the node's own execution-reverted answer, not by that class.
+  const estimateFailure = (e) => {
+    const name = revertName(e);
+    if (STALE.has(name)) return Object.assign(new IntakeError(409, `${name}: re-prove against the pool's current root`), { stale: true });
+    const reverted = !!name || !!e?.walk?.((x) => x?.name === 'ExecutionRevertedError') || /execution reverted/i.test(String(e?.shortMessage || e?.message || ''));
+    if (!reverted) return new IntakeError(503, 'the relay could not check this transaction right now: its node could not be reached. Nothing was sent; try again in a moment');
+    return bad(name ? `the transaction reverts: ${name}` : 'the transaction reverts');
+  };
 
   async function accept(kind, body) {
     const t = now();
@@ -372,6 +417,13 @@ export function createIntakeHandler({
     return keys;
   };
   const busyKeys = (keys, t) => keys.some((k) => (inflight.get(k) ?? 0) > t);
+  // Why a send must wait: these notes are being relayed already (the wallet waits for them to show spent), or another wallet's send holds the
+  // slot this one was proved for (the wallet proves again against the root now: nothing of its own is on its way).
+  const conflict = (keys, t) => {
+    if (keys.some((k) => k.startsWith('nf:') && (inflight.get(k) ?? 0) > t)) return Object.assign(new IntakeError(409, 'this spend is already being relayed'), { stale: true });
+    if (busyKeys(keys, t)) return Object.assign(new IntakeError(409, "StaleRoot: another relay is taking this slot; re-prove against the pool's current root"), { stale: true });
+    return null;
+  };
 
   // A keeper that cannot front a send says so up front, so a wallet sends it itself instead of proving for a relay
   // that would fail. Its own fees refill it once it is running.
@@ -427,14 +479,19 @@ export function createIntakeHandler({
     const asset = chain.asset.toLowerCase();
     if (!cfg.rates.has(asset) && !cfg.minFees.has(asset)) throw new IntakeError(503, "the relay can't price its fee in this token right now; try again in a few minutes. Sending it from your own wallet also works, and shows your address as the sender");
     const price = await gasPrice();
+    // the L1 data fee, on a chain that charges one: each quote below is for a typical call of its kind
+    const [l1Relay, l1Sweep, l1Deposit] = await Promise.all([l1For(chain, 'pool.transact'), l1For(chain, 'sweepReceive'), l1For(chain, 'completeDeposit')]);
     // a pool with a day's allowance of gas (one served on request) quotes nothing it could not send today
-    if (chain.gasBudget && chain.gasBudget.left() < gas * price) throw new IntakeError(503, "the relay has used today's gas for this pool; try again tomorrow. Sending it from your own wallet also works, and shows your address as the sender");
+    if (chain.gasBudget && chain.gasBudget.left() < gas * price + l1Relay) throw new IntakeError(503, "the relay has used today's gas for this pool; try again tomorrow. Sending it from your own wallet also works, and shows your address as the sender");
     await mustFront((gas * 13n) / 10n);
-    const q = quoteFee({ token: chain.asset, gas, gasPrice: price, cfg });
+    const q = quoteFee({ token: chain.asset, gas, gasPrice: price, cfg, l1: l1Relay });
     // What collecting a receive box costs now, and the smallest balance whose 0.25% cap pays for it.
-    const sweep = quoteFee({ token: chain.asset, gas: sweepGasOf({ chain, cfg }), gasPrice: price, cfg, floor: !cfg.rates.has(chain.asset.toLowerCase()) });
+    const sweep = quoteFee({ token: chain.asset, gas: sweepGasOf({ chain, cfg }), gasPrice: price, cfg, floor: !cfg.rates.has(chain.asset.toLowerCase()), l1: l1Sweep });
+    // what completing a deposit box costs, at the gas this keeper prices one at (its setting, not a page's guess): the least fee its box may carry
+    const depositFee = quoteFee({ token: chain.asset, gas: cfg.depositGas, gasPrice: price, cfg, l1: l1Deposit });
     return {
       chainId: chain.chainId, pool: chain.pool, relayer: chain.address, asset: chain.asset, fee: q.toString(), gas: gas.toString(),
+      depositGas: cfg.depositGas.toString(), depositFee: depositFee.toString(),
       sweepFee: sweep.toString(), receiveMin: receiveMinOf({ token: chain.asset, sweepFee: sweep, cfg, room: await subsidyRoom({ chain, cfg, at: now() }) }).toString(),
     };
   }
@@ -459,15 +516,11 @@ export function createIntakeHandler({
     let est = cfg.relayGas;
     if (!plain) {
       try { est = await chain.estimate(functionName, sendArgs); }
-      catch (e) {
-        const name = revertName(e);
-        if (STALE.has(name)) throw Object.assign(new IntakeError(409, `${name}: re-prove against the pool's current root`), { stale: true });
-        throw bad(name ? `the transaction reverts: ${name}` : 'the transaction reverts');
-      }
+      catch (e) { throw estimateFailure(e); }
     }
-    const price = await gasPrice();
-    const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg });
-    if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg }).toString() });
+    const price = await gasPrice(), l1 = await l1For(chain, functionName, sendArgs);
+    const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg, marginBps: relayMarginOf(cfg), l1 });
+    if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg, l1 }).toString() });
     await mustFront(cov.gas);
     if (cfg.dryRun) return { dryRun: true, gas: est.toString() };
     const send = async ({ simulate }) => {
@@ -505,22 +558,18 @@ export function createIntakeHandler({
   async function relayChecked({ args, fee, functionName, sendArgs }, { queued = false } = {}) {
     const keys = relayKeys(args);
     const t0 = Date.now();
-    if (busyKeys(keys, t0)) throw Object.assign(new IntakeError(409, 'this spend is already being relayed'), { stale: true });
+    { const c = conflict(keys, t0); if (c) throw c; }
     let est = cfg.relayGas;
     if (!queued) {
       try { est = await chain.estimate(functionName, sendArgs); }
-      catch (e) {
-        const name = revertName(e);
-        if (STALE.has(name)) throw Object.assign(new IntakeError(409, `${name}: re-prove against the pool's current root`), { stale: true });
-        throw bad(name ? `the transaction reverts: ${name}` : 'the transaction reverts');
-      }
+      catch (e) { throw estimateFailure(e); }
     }
-    const price = await gasPrice();
-    const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg });
-    if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg }).toString() });
+    const price = await gasPrice(), l1 = await l1For(chain, functionName, sendArgs);
+    const cov = coverCheck({ reward: fee, token: chain.asset, gas: est, gasPrice: price, cfg, marginBps: relayMarginOf(cfg), l1 });
+    if (!cov.ok) throw Object.assign(bad(`fee too low: ${cov.reason}`), { needFee: quoteFee({ token: chain.asset, gas: est, gasPrice: price, cfg, l1 }).toString() });
     await mustFront(cov.gas);
     if (cfg.dryRun) return { dryRun: true, gas: est.toString() };
-    if (busyKeys(keys, Date.now())) throw Object.assign(new IntakeError(409, 'this spend is already being relayed'), { stale: true });
+    { const c = conflict(keys, Date.now()); if (c) throw c; }
     const hold = Date.now() + cfg.receiptWaitSecs * 1000;
     for (const k of keys) inflight.set(k, hold);
     let hash;
@@ -540,11 +589,18 @@ export function createIntakeHandler({
   }
 
   return async function handle(req, res) {
-    const url = new URL(req.url, 'http://localhost');
+    // a request line that is no URL (`//`, `/\`) is answered, not thrown: an async handler that throws here ends the service
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+      return res.end('{"error":"bad request"}');
+    }
     const p = url.pathname.replace(/\/$/, '');
-    const send = (code, body) => {
+    const sealed = () => (gateway ||= makeSealedGateway({ secret: cfg.gatewayKey, handle, prefix: PREFIX, now }));
+    const tooFast = (l, r) => new IntakeError(429, 'rate limited: too many requests from this address, wait and ask again (a batch of spends should be paced)', l.retryAfter(clientKey(r)));
+    const send = (code, body, retryAfter) => {
       const text = JSON.stringify(body);
-      const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': '10' } : {}) };
+      const headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', ...(code === 429 ? { 'Retry-After': String(retryAfter || 10) } : {}) };
       // A history page is megabytes of repeated JSON: sent compressed to a client that takes it (a fresh browser reads dozens of them).
       if (text.length > 2048 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
         return gzip(text, (err, z) => {
@@ -567,11 +623,17 @@ export function createIntakeHandler({
         return send(200, {
           chainId: chain.chainId, pool: chain.pool, router: chain.router, asset: chain.asset, keeper: chain.address,
           wraps: !!chain.v1 && chain.v1.toLowerCase() !== ETH, relay: cfg.relay, minReceiveFeeBps: cfg.minReceiveFeeBps,
+          ...(cfg.gatewayKey ? { sealed: sealed().key } : {}),
         });
+      }
+      if (p === `${PREFIX}/sealed` && req.method === 'POST') {
+        if (!cfg.gatewayKey) return send(404, { error: 'no private route' });
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
+        return await sealed().handle(req, res, send);
       }
       if (p === `${PREFIX}/events` && req.method === 'GET') {
         if (!leafSync) return send(404, { error: 'no event feed' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const from = url.searchParams.get('from') ?? '0';
         if (!/^\d{1,12}$/.test(from)) throw bad('from must be a block number');
         // ?facts=1 adds each event's public facts (recipient, amount, fee, sender, target, block time) so far, and the block
@@ -582,35 +644,35 @@ export function createIntakeHandler({
       }
       if (p === `${PREFIX}/totals` && req.method === 'GET') {
         if (!leafSync?.totals) return send(404, { error: 'no totals' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const t = leafSync.totals();
         return t ? send(200, { chainId: chain.chainId, pool: chain.pool, ...t }) : send(503, { error: 'the stored history does not have every amount yet' });
       }
       if (p === `${PREFIX}/point` && req.method === 'GET') {
         if (!leafSync?.point || !cfg.pointsAddress) return send(404, { error: 'no catch-up registry' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const pt = leafSync.point();
         if (!pt) return send(503, { error: 'the stored history has not been read yet' });
         const data = encodeFunctionData({ abi: POST_ABI, functionName: 'post', args: [BigInt(pt.size), BigInt(pt.block), pt.filled] });
         return send(200, { chainId: chain.chainId, pool: chain.pool, registry: getAddress(cfg.pointsAddress), ...pt, data });
       }
       if (p === `${PREFIX}/head` && req.method === 'GET') {
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         return send(200, { chainId: chain.chainId, pool: chain.pool, ...(await headNow()) });
       }
       if (p === `${PREFIX}/quote` && req.method === 'GET') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         return send(200, await quote(url.searchParams.get('gas')));
       }
       if (p === `${PREFIX}/reserve` && req.method === 'POST') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await reserve(await readJson(req, cfg.maxBody), clientKey(req)));
       }
       if (p === `${PREFIX}/cancel` && req.method === 'POST') {
         if (!pipeline) return send(404, { error: 'this keeper does not queue' });
-        if (!readLimited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
         const b = obj(await readJson(req, cfg.maxBody), 'body');
         if (typeof b.reservation !== 'string' || !/^[0-9a-f]{24}$/.test(b.reservation)) throw bad('reservation must be a reservation id');
         await pipeline.cancel(b.reservation);
@@ -618,15 +680,21 @@ export function createIntakeHandler({
       }
       if (p === `${PREFIX}/relay` && req.method === 'POST') {
         if (!cfg.relay) return send(404, { error: 'relaying is off' });
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await relay(await readJson(req, cfg.maxBody)));
       }
+      if (p === `${PREFIX}/rpc` && req.method === 'POST') {
+        if (!chain.rpcRequest) return send(404, { error: 'no chain reads here' });
+        if (!readLimited(clientKey(req))) throw tooFast(readLimited, req);
+        const out = await (rpcPass ||= makeRpcPassthrough({ request: chain.rpcRequest, chainId: chain.chainId })).handle(await readJson(req, RPC_BODY), clientKey(req));
+        return send(out.status, out.body);
+      }
       if (p === `${PREFIX}/receive` && req.method === 'POST') {
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         return send(200, await accept('receive', await readJson(req, cfg.maxBody)));
       }
       if ((p === `${PREFIX}/deposit` || p === `${PREFIX}/wrap`) && req.method === 'POST') {
-        if (!limited(clientKey(req))) throw new IntakeError(429, 'rate limited');
+        if (!limited(clientKey(req))) throw tooFast(limited, req);
         const body = await readJson(req, cfg.maxBody);
         return send(200, await accept(p.endsWith('/deposit') ? 'deposit' : 'wrap', body));
       }
@@ -639,7 +707,7 @@ export function createIntakeHandler({
       if (e instanceof IntakeError) {
         // A refused relay says why in the log (no address or IP), so a refusal a wallet reports can be traced.
         if (/\/relay$/.test(p) && e.status !== 429) log(`relay refused ${e.status}: ${e.message}${e.needFee ? ` (needs ${e.needFee})` : ''}`);
-        return send(e.status, { error: e.message, ...(e.stale ? { stale: true } : {}), ...(e.needFee ? { needFee: e.needFee } : {}) });
+        return send(e.status, { error: e.message, ...(e.stale ? { stale: true } : {}), ...(e.needFee ? { needFee: e.needFee } : {}) }, e.retryAfter);
       }
       log(`intake error: ${safeErr(e)}`);
       return send(500, { error: 'internal error' });

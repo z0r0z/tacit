@@ -14,49 +14,60 @@
 
 import { CFG, ADDR } from './lib/config.js';
 import { withNonceRetry } from './lib/nonce-retry.js';
-import { publicClient, relayWallet, HEADER_RELAY, RELAY_ABI, gasAboveCap } from './lib/chain.js';
+import { publicClient, relayWallet, HEADER_RELAY, RELAY_ABI, baseFeeHistory } from './lib/chain.js';
 import { planHeaderAdvance } from './lib/header-plan.js';
 import { cbtcLockDemand } from './lib/reflection-demand.js';
+import { noteLockDemand } from './lib/attest-demand.js';
+import { makeNoteWaitsReader, noteWaitNeed } from './lib/note-waits.js';
 import { tipFor, TIP_HISTORY_BLOCKS, TIP_PERCENTILE } from './lib/gas-tip.js';
 import { tipLadder, sendPatient, raised } from './lib/patient-send.js';
-import { baseFeeWait, headerTimeSec } from './lib/base-fee-wait.js';
+import { baseFeeWait } from './lib/base-fee-wait.js';
+import { headerPace, headerHoldText, nextBaseFee } from './lib/gas-pace.js';
+import { makeQuietLog } from './lib/quiet-log.js';
+import { attestFundsNeed } from './lib/attest-fees.js';
+import { affordableHeaders, headerBatchNeed, exceedsAllowance } from './lib/header-fits.js';
+import { makeEsploraReader } from './lib/esplora-reader.js';
+import { makeExplorerChain } from './lib/explorer-chain.js';
+import { pointSnapshot, POINTER, WNS_ABI } from './lib/snapshot-pointer.js';
+import { keccak256 as viemKeccak } from 'viem';
 
 const log = (...a) => console.log(`[header ${new Date().toISOString()}]`, ...a);
+// The waits below are on purpose and last hours: each is said once, then every ten minutes while it stays the same (lib/quiet-log.js).
+const say = makeQuietLog(log);
+const sayNotes = makeQuietLog(log);
+const readNoteWaits = makeNoteWaitsReader({ workerBase: () => CFG.workerBase, network: () => CFG.network, boxToken: () => CFG.boxToken });
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const ESPLORAS = CFG.btcEsplora.split(',').map((s) => s.trim()).filter(Boolean);
 
-async function esplora(path) {
-  let err;
-  for (let a = 0; a < ESPLORAS.length * 3; a++) {
-    const base = ESPLORAS[a % ESPLORAS.length];
-    try { const r = await fetch(base + path); if (!r.ok) throw new Error(`${r.status}`); return (await r.text()).trim(); }
-    catch (e) { err = e; await sleep(0.5 * (a + 1)); }
-  }
-  throw new Error(`esplora ${path}: ${err?.message}`);
-}
-const btcTip = async () => parseInt(await esplora('/blocks/tip/height'), 10);
-async function headerHex(h) {
-  const hash = await esplora(`/block-height/${h}`);
-  const hdr = await esplora(`/block/${hash}/header`);
-  if (!/^[0-9a-fA-F]{160}$/.test(hdr)) throw new Error(`bad header @${h} (${hdr.slice(0, 16)}…)`);
-  return hdr;
-}
+// One pass over the explorers that are not resting, the last good one first; one that rate-limits is left alone for what it asks (lib/esplora-reader.js).
+// Over it, the chain as the feeder needs it, asked for as seldom as it can be: the tip kept 90 s, buried blocks kept for good, headers ten to a request
+// (lib/explorer-chain.js). The public explorers limit a shared address by how often it asks.
+const explorer = makeEsploraReader(ESPLORAS, { log: (m) => say('explorer-rest', m) });
+const chain = makeExplorerChain(explorer, { tipTtlMs: CFG.btcTipTtlSecs * 1000, log: (m) => say('explorer-page', m) });
+const btcTip = () => chain.tip();
 // A ready batch holds for a cheaper block, for a bounded time (lib/base-fee-wait.js). HEADER_BASEFEE_WAIT=0 turns it off.
 const BASEFEE_WAIT = process.env.HEADER_BASEFEE_WAIT !== '0';
 const BASEFEE_BLOCKS = Number(process.env.HEADER_BASEFEE_BLOCKS || 1000);
 const BASEFEE_PERCENTILE = Number(process.env.HEADER_BASEFEE_PERCENTILE || 40);
 const BASEFEE_RATIO = Number(process.env.HEADER_BASEFEE_RATIO || 1);
 const BASEFEE_MAX_WAIT_SEC = Number(process.env.HEADER_BASEFEE_MAX_WAIT_MIN || 120) * 60;
-// `readyHeight`: the header whose arrival made this a full batch; its own time says how long the batch has been ready.
-async function baseFeeGate(readyHeight) {
-  const [hist, hdr] = await Promise.all([
-    publicClient.getFeeHistory({ blockCount: BASEFEE_BLOCKS, rewardPercentiles: [50] }),
-    headerHex(readyHeight),
-  ]);
-  const fees = hist.baseFeePerGas || [], nextBase = fees.length ? fees[fees.length - 1] : null, t = headerTimeSec(hdr);
-  const readyAgeSec = t == null ? NaN : Date.now() / 1000 - t;
-  return { ...baseFeeWait({ history: fees.slice(0, -1), nextBase, readyAgeSec, maxWaitSec: BASEFEE_MAX_WAIT_SEC, percentile: BASEFEE_PERCENTILE, ratio: BASEFEE_RATIO }), nextBase, readyAgeSec };
+// The norm is the shared last-day history (lib/base-fee-history.js), `price` the next block's base fee. How long the batch has been ready is
+// counted, not read: the header that completed the minimum batch arrived (pending - minimum) Bitcoin blocks ago, ten minutes each.
+// (It was read from that header's own timestamp, two explorer calls a cycle, and whenever the explorer rate-limited the batch went
+// through unheld: 'base-fee check unavailable (esplora ... 429) — not waiting'.) A batch under the minimum is the cheap-gas one and
+// is not held here.
+function baseFeeGate({ history, price, pending }) {
+  const fees = Array.isArray(history) ? history.slice(-BASEFEE_BLOCKS).map((v) => BigInt(Math.round(v * 1e9))) : [];
+  const readyAgeSec = pending >= Math.max(1, CFG.headerMinBatch) ? (pending - Math.max(1, CFG.headerMinBatch)) * 600 : NaN;
+  const nextBase = BigInt(Math.round(price * 1e9));
+  return { ...baseFeeWait({ history: fees, nextBase, readyAgeSec, maxWaitSec: BASEFEE_MAX_WAIT_SEC, percentile: BASEFEE_PERCENTILE, ratio: BASEFEE_RATIO }), nextBase, readyAgeSec };
 }
+// How patient the feeder is with gas (lib/gas-pace.js).
+const HEADER_PACE = {
+  ceilGwei: CFG.headerMaxGasGwei, followPct: CFG.headerFollowPct, cheapGwei: CFG.headerCheapGwei, cheapPct: CFG.headerCheapPct,
+  minBatch: CFG.headerMinBatch, minCheap: CFG.headerCheapMinBatch, maxWaitMin: CFG.headerMaxWaitMin, staleBlocks: CFG.headerMaxStaleBlocks,
+  spikeGwei: CFG.paceSpikeGwei, spikeMult: CFG.paceSpikeMult,
+};
 const relayTip = async () => Number(await publicClient.readContract({ address: HEADER_RELAY, abi: RELAY_ABI, functionName: 'tipHeight' }));
 const relayTipHash = async () => publicClient.readContract({ address: HEADER_RELAY, abi: RELAY_ABI, functionName: 'tip' });
 const relayParent = async (h) => publicClient.readContract({ address: HEADER_RELAY, abi: RELAY_ABI, functionName: 'blockParent', args: [h] });
@@ -117,7 +128,7 @@ async function resumeHeight(rtip, btip) {
     tipHeight: rtip,
     tipHash: await relayTipHash(),
     parentOf: relayParent,
-    explorerHashAt: (h) => esplora(`/block-height/${h}`),
+    explorerHashAt: (h) => chain.hashAt(h),
     isKnown: relayKnows,
     maxHeight: btip - 2,
     alertDepth: CFG.headerReorgDepth,
@@ -152,11 +163,28 @@ const TIP_FLOOR_RATE_WEI = BigInt(process.env.HEADER_TIP_FLOOR_WEI || '1000000')
 const TIP_WAIT_MS = Number(process.env.HEADER_TIP_WAIT_MS || 90_000);
 const GAS_PER_HEADER = 180_000n;
 const SETTLE_RESERVE_GAS = CFG.settleFundsGas;   // settle-relay's fee cap: 3x base
-const ATTEST_RESERVE_GAS = CFG.attestGasBudget;  // reflection's fee cap: 2x base
+const ATTEST_RESERVE_GAS = CFG.attestGasBudget;  // what an attest needs held (lib/attest-fees.js)
+// The fee cap of the first offer, as a multiple of the base fee: a node asks the wallet to hold gas x cap, so a lower cap lets a thin wallet
+// send a bigger batch. A base fee that rises past it before the batch is taken is met by the raise below, which refreshes the cap to twice
+// the base fee after TIP_WAIT_MS. (It was twice the base fee from the first send.)
+const FEE_CAP_PCT = BigInt(Math.round(Number(process.env.HEADER_FEE_CAP_MULT || 1.5) * 100));
 const eth = (wei) => (Number(wei) / 1e18).toFixed(4);
 // One percentile's column of an eth_feeHistory reward table (each row holds the requested percentiles, in order).
 const rewardColumn = (hist, k) => (hist && Array.isArray(hist.reward) ? hist.reward.map((r) => (Array.isArray(r) ? r[k] : null)) : null);
-async function submitAdvance(from, to) {
+// What the wallet holds against what sending `n` headers at `price` (gwei) will cost, for the line the feeder writes while it waits: a wait
+// that ends in a send the wallet cannot make is a stall, and the line is where whoever tops it up reads how much. '' when it cannot be read.
+async function fundsNote(n, price) {
+  try {
+    const have = await publicClient.getBalance({ address: relayWallet.account.address });
+    const need = BigInt(n) * GAS_PER_HEADER * BigInt(Math.round(price * 1e9));
+    return `; the relay wallet holds ${eth(have)} ETH and sending them costs about ${eth(need)} ETH${have < need ? ' (a top-up before then keeps the relay from falling further behind)' : ''}`;
+  } catch { return ''; }
+}
+// The wallet cannot pay for one header after what an attest keeps back. Not a fault: the cycle says so (once in ten minutes) and waits for a top-up.
+class FundsShort extends Error { constructor(m) { super(m); this.name = 'FundsShort'; } }
+// `notes`: lines for the log that explain why this send goes (the dip gate, the bound), written only once the wallet is known to pay for it, so a
+// short wallet's attempts, three minutes apart, are not each a page of lines. `ctx`: where the relay and Bitcoin stand.
+async function submitAdvance(from, to, { notes = [], ctx = '' } = {}) {
   const [blk, feeHist, have] = await Promise.all([
     publicClient.getBlock({ blockTag: 'latest' }),
     publicClient.getFeeHistory({ blockCount: TIP_HISTORY_BLOCKS, rewardPercentiles: [PATIENT_PERCENTILE, TIP_PERCENTILE] }).catch(() => null),
@@ -171,23 +199,41 @@ async function submitAdvance(from, to) {
   const patient = cheap > market ? market : cheap;
   const tips = tipLadder({ patient: patient < TIP_FLOOR_RATE_WEI ? TIP_FLOOR_RATE_WEI : patient, market, capWei: TIP_CAP_WEI });
   const maxPriorityFeePerGas = tips[0];
-  const maxFeePerGas = (blk.baseFeePerGas ?? 0n) * 2n + maxPriorityFeePerGas;
+  const maxFeePerGas = ((blk.baseFeePerGas ?? 0n) * FEE_CAP_PCT) / 100n + maxPriorityFeePerGas;
   const base = blk.baseFeePerGas ?? 0n;
   const settlesHere = !CFG.settleAddress || CFG.settleAddress.toLowerCase() === relayWallet.account.address.toLowerCase();
-  const reserve = (settlesHere ? SETTLE_RESERVE_GAS * (base * 3n + maxPriorityFeePerGas) : 0n) + ATTEST_RESERVE_GAS * (base * 2n + maxPriorityFeePerGas);
+  const reserve = (settlesHere ? SETTLE_RESERVE_GAS * (base * 3n + maxPriorityFeePerGas) : 0n) + attestFundsNeed({ gas: ATTEST_RESERVE_GAS, base, tip: maxPriorityFeePerGas });
   const budget = have > reserve ? have - reserve : 0n;
-  const headers = [];
-  for (let h = from; h <= to; h++) headers.push(await headerHex(h));
+  const kept = settlesHere ? 'settles and attests' : 'attests';
+  const short = () => new FundsShort(`relay wallet holds ${eth(have)} ETH and keeps ${eth(reserve)} for ${kept}; one header costs about ${eth(headerBatchNeed(1, maxFeePerGas))} ETH at today's gas — waiting for a top-up`);
+  // How many headers the wallet pays for is read from the model first, before any header is fetched or any gas estimated: a node will not estimate a
+  // batch the sender cannot pay for ('gas required exceeds allowance'), so cutting the batch after the estimate failed every attempt of a thin wallet,
+  // with all the batch's headers fetched first (lib/header-fits.js).
+  const fits0 = affordableHeaders({ budget, maxFeePerGas, max: to - from + 1 });
+  if (fits0 < 1) throw short();
+  if (fits0 < to - from + 1) { log(`relay wallet holds ${eth(have)} ETH (${eth(reserve)} kept for ${kept}), enough for ${fits0} of ${to - from + 1} headers at today's gas`); to = from + fits0 - 1; }
+  for (const n of notes) log(n);
+  log(`advancing relay ${from}..${to}${ctx ? ` (${ctx})` : ''}`);
+  const headers = await chain.headers(from, to);
   for (;;) {
     const advanceCall = { address: HEADER_RELAY, abi: RELAY_ABI, functionName: 'advanceTip', args: [`0x${headers.slice(0, to - from + 1).join('')}`] };
-    const gas = ((await publicClient.estimateContractGas({ ...advanceCall, account: relayWallet.account })) * 125n) / 100n;
+    let estimate;
+    try { estimate = await publicClient.estimateContractGas({ ...advanceCall, account: relayWallet.account }); }
+    catch (e) {
+      // The model said the batch is paid for and the node disagrees (it prices the estimate on the whole balance at its own gas price): half the batch.
+      if (!exceedsAllowance(e)) throw e;
+      if (to <= from) throw short();
+      to = from + Math.max(1, Math.floor((to - from + 1) / 2)) - 1;
+      log(`the node will not estimate that batch for this wallet — trying ${to - from + 1} header${to > from ? 's' : ''}`);
+      continue;
+    }
+    const gas = (estimate * 125n) / 100n;
     const need = gas * maxFeePerGas;
     if (need > budget) {
       // Gas is close to linear in the header count; one header of margin covers the fixed part.
       const n = to - from + 1;
       const fits = Math.floor((n * Number(budget)) / Number(need)) - 1;
-      const kept = settlesHere ? 'settles and attests' : 'attests';
-      if (fits < 1) throw new Error(`relay wallet holds ${eth(have)} ETH and keeps ${eth(reserve)} for ${kept}; one header costs ${eth(need / BigInt(n))} ETH at today's gas: top it up`);
+      if (fits < 1) throw short();
       log(`relay wallet holds ${eth(have)} ETH (${eth(reserve)} kept for ${kept}), enough for ${fits} of ${n} headers at today's gas — advancing to ${from + fits - 1}`);
       to = from + fits - 1;
       continue;
@@ -224,14 +270,26 @@ async function submitAdvance(from, to) {
 // endpoint isn't available — the cycle then follows the explorer tip instead of pacing.
 async function reflectionAttested() {
   try {
-    const r = await fetch(`${CFG.workerBase}/reflection/state?network=${CFG.network}`, { headers: { authorization: `Bearer ${CFG.boxToken}` } });
+    const r = await fetch(`${CFG.workerBase}/reflection/state?network=${CFG.network}`, { headers: { authorization: `Bearer ${CFG.boxToken}` }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok) return null;
     const j = await r.json();
     return Number.isFinite(Number(j.attestedHeight)) ? Number(j.attestedHeight) | 0 : null;
   } catch { return null; }
 }
 
+// A Bitcoin explorer that answers every source in turn with a rate limit (HTTP 429) is a wait, not a fault. The lane doubles a failing stage's
+// interval, up to half an hour, for a limit that is gone in a minute: on 2026-10-30 one 429 at the restart put the feeder 6 minutes out, and
+// the same limit had already let a batch through unheld before the dip gate stopped reading explorer timestamps.
+const isExplorerError = (e) => /^esplora /.test(String(e?.message || e));
 async function cycle() {
+  try { return await cycleOnce(); }
+  catch (e) {
+    if (!isExplorerError(e)) throw e;
+    say('explorer', `the Bitcoin explorers did not answer (${String(e.message).slice(0, 90)}) — trying again in a few minutes`);
+    return false;
+  }
+}
+async function cycleOnce() {
   const [rtip, btip, refl] = await Promise.all([relayTip(), btcTip(), reflectionAttested()]);
   // Pace against reflection: keep the relay within headerLead of reflection's attested height, so each attest
   // pays a short ancestor walk rather than one proportional to an unbounded lead. The pace is only a cost cap.
@@ -251,7 +309,16 @@ async function cycle() {
   // advanceTip derives each header's difficulty target from its OWN branch (blockTarget[prev] +
   // epochStartTs[prev]), not a single global per-epoch value set by a separate call — so it crosses a
   // difficulty-epoch boundary transparently within one submission. No special-casing needed here.
-  const dear = await gasAboveCap(CFG.headerMaxGasGwei);
+  // What gas is and what it has been: the next block's base fee against the last day's (lib/gas-pace.js). The bar a batch waits for is
+  // HEADER_MAX_GAS_GWEI, or the last day's 30th percentile once that is higher, so gas settling above the ceiling for good does not
+  // freeze the relay until its 24-hour bound; the oldest header goes after HEADER_MAX_WAIT_MIN at any price short of a spike. A price
+  // or a history that cannot be read leaves the fixed numbers, and a price that cannot be read at all is not a reason to wait.
+  const pending = to - base;
+  const [history, blkNow] = await Promise.all([baseFeeHistory().catch(() => null), publicClient.getBlock({ blockTag: 'latest' }).catch(() => null)]);
+  const nextBase = nextBaseFee(blkNow);
+  const price = nextBase != null ? Number(nextBase) / 1e9 : await publicClient.getGasPrice().then((w) => Number(w) / 1e9).catch(() => null);
+  const pace = price == null ? null : headerPace({ price, pending, history, params: HEADER_PACE });
+  const dear = pace?.dear ? price : null;
   // A user waiting on the reflection (a bonded cBTC lock not recorded yet) outranks waiting for cheap gas, up to a
   // ceiling, once the wait is real: a lock cannot be folded before it has its confirmations (about four hours), so
   // until the oldest such bond is DEMAND_GRACE_BLOCKS old the relay keeps to cheap gas and loses nothing by it.
@@ -260,44 +327,100 @@ async function cycle() {
     .catch((e) => { log(`demand check unavailable (${String(e.message).slice(0, 80)})`); return null; });
   const gwei = dear || null;
   const ripe = !!demand?.waiting && demand.oldestAgeBlocks >= CFG.demandGraceBlocks;
-  const urgent = ripe && !(gwei && gwei > CFG.demandMaxGasGwei);
+  if (demand) noteLockDemand({ waiting: demand.waiting, ripe });
+  // A note whose page waits on its block (lib/note-waits.js) is the same sign, and needs no grace: it is asked for once its transaction
+  // is in a block, so the headers that take it to its confirmations are wanted from then on.
+  const need = noteWaitNeed({ waits: await readNoteWaits(), attested: refl, relayTip: rtip, confirmations: CFG.reflectionConfirmations });
+  const overCeiling = !!(gwei && gwei > CFG.demandMaxGasGwei);
+  const notesUrgent = need.headers && !overCeiling;
+  if (need.headers) sayNotes(`notes:${need.waiting}:${notesUrgent}`, `${need.waiting} note(s) wait on the reflection (the lowest at Bitcoin block ${need.lowest}) — ${notesUrgent ? 'advancing now' : `gas ${gwei.toFixed(2)} gwei is above the ${CFG.demandMaxGasGwei} gwei ceiling, waiting`}`);
+  const urgent = (ripe && !overCeiling) || notesUrgent;
   if (demand?.waiting) {
     const why = !ripe ? `bonded ${Math.round((demand.oldestAgeBlocks * 12) / 60)} min ago, before it can have its confirmations — keeping to cheap gas for now`
       : urgent ? 'advancing now' : `gas ${gwei.toFixed(2)} gwei is above the ${CFG.demandMaxGasGwei} gwei ceiling, waiting`;
     log(`${demand.waiting} bonded cBTC lock(s) waiting on the reflection — ${why}`);
   }
   // A header costs about the same gas alone or in a batch (~177k each; a batch saves only the transaction's own overhead), so the
-  // batch minimum is a saving worth its delay only while gas is dear. Under HEADER_CHEAP_GWEI the relay advances every
-  // HEADER_CHEAP_MIN_BATCH headers, so the tip, and the bridge and reflection that wait on it, stay close to Bitcoin for a few
-  // cents a day more.
-  const nowGwei = await publicClient.getGasPrice().then((w) => Number(w) / 1e9).catch(() => null);
-  const cheap = nowGwei != null && nowGwei < CFG.headerCheapGwei;
-  const minBatch = urgent ? 1 : cheap ? Math.min(CFG.headerMinBatch, CFG.headerCheapMinBatch) : CFG.headerMinBatch;
+  // batch minimum is a saving worth its delay only while gas is dear. While gas is cheap (under HEADER_CHEAP_GWEI, or the last day's
+  // HEADER_CHEAP_PCT percentile when that is higher) the relay advances every HEADER_CHEAP_MIN_BATCH headers, so the tip, and the
+  // bridge and reflection that wait on it, stay close to Bitcoin for a few cents a day more.
+  const cheap = !!pace?.cheap;
+  const minBatch = urgent ? 1 : pace ? pace.minBatch : CFG.headerMinBatch;
   const plan = planHeaderAdvance({
     base, to, minBatch, maxStale: CFG.headerMaxStaleBlocks, maxBatch: CFG.headerMaxBatch,
-    gasDear: urgent ? false : !!dear, restore: depth > 0,
+    gasDear: urgent ? false : !!dear, restore: depth > 0, force: !urgent && !!pace?.force,
   });
   if (plan.action === 'wait') {
-    if (plan.reason === 'gas') log(`gas ${dear.toFixed(3)} gwei is above HEADER_MAX_GAS_GWEI=${CFG.headerMaxGasGwei} — waiting`);
-    else log(`batching: ${plan.pending} of ${minBatch} headers pending${cheap ? ` (gas ${nowGwei.toFixed(3)} gwei: the cheap-gas batch)` : ''} — waiting (tip=${rtip} btc=${btip})`);
+    if (plan.reason === 'gas') {
+      // the balance is read only when the line is due (every ten minutes), not each cycle
+      if (say.due('gas')) say('gas', `${headerHoldText({ price, pending: plan.pending, pace, params: HEADER_PACE })}${await fundsNote(Math.min(plan.pending, CFG.headerMaxBatch), price)} (tip=${rtip} btc=${btip})`);
+    } else say(`batching:${cheap}`, `batching: ${plan.pending} of ${minBatch} headers pending${cheap ? ` (gas ${price.toFixed(3)} gwei: the cheap-gas batch)` : ''} — waiting (tip=${rtip} btc=${btip})`);
     return false;
   }
   // Nobody waits on this batch to the minute (a user who does is 'urgent', above), so a ready batch holds for a cheaper block,
   // for at most HEADER_BASEFEE_MAX_WAIT_MIN. Not when the relay is at its staleness bound or restoring the canonical chain.
-  if (BASEFEE_WAIT && !plan.forced && !urgent && depth === 0) {
-    const gate = await baseFeeGate(base + Math.max(1, CFG.headerMinBatch)).catch((e) => { log(`base-fee check unavailable (${String(e.message).slice(0, 80)}) — not waiting`); return null; });
-    if (gate?.wait) {
+  const notes = [];     // why this send goes, logged by submitAdvance once the wallet is known to pay for it
+  if (BASEFEE_WAIT && !plan.forced && !urgent && depth === 0 && price != null) {
+    const gate = baseFeeGate({ history, price, pending });
+    if (gate.wait) {
       const g = (w) => (Number(w) / 1e9).toFixed(3);
-      log(`base fee ${g(gate.nextBase)} gwei is above the ${g(gate.ref)} gwei the last ${BASEFEE_BLOCKS} blocks usually paid; the batch has been ready ${Math.round(gate.readyAgeSec / 60)} min, waiting up to ${Math.round(BASEFEE_MAX_WAIT_SEC / 60)} min for a cheaper block`);
+      say('basefee', `base fee ${g(gate.nextBase)} gwei is above the ${g(gate.ref)} gwei the last ${BASEFEE_BLOCKS} blocks usually paid; the batch has been ready ${Math.round(gate.readyAgeSec / 60)} min, waiting up to ${Math.round(BASEFEE_MAX_WAIT_SEC / 60)} min for a cheaper block`);
       return false;
     }
-    if (gate && gate.ref != null) log(`base fee ${(Number(gate.nextBase) / 1e9).toFixed(3)} gwei (${gate.why}; recent norm ${(Number(gate.ref) / 1e9).toFixed(3)} gwei)`);
+    if (gate.ref != null) notes.push(`base fee ${(Number(gate.nextBase) / 1e9).toFixed(3)} gwei (${gate.why}; recent norm ${(Number(gate.ref) / 1e9).toFixed(3)} gwei)`);
   }
-  if (plan.forced && dear) log(`gas ${dear.toFixed(3)} gwei is above HEADER_MAX_GAS_GWEI=${CFG.headerMaxGasGwei} but the relay is at its staleness bound — advancing`);
-  log(`advancing relay ${plan.from}..${plan.to} (btc=${btip} refl=${refl ?? '?'} lead-cap=${paceCap})`);
-  const { txHash: tx, to: reached } = await submitAdvance(plan.from, plan.to);
-  log(`relay advanced to ${reached} tx=${tx}`);
+  if (plan.forced && dear) notes.push(`gas ${dear.toFixed(3)} gwei is over the ${pace.bars.ceil.toFixed(3)} gwei bar but ${pace.stale ? `the relay is at its staleness bound (${CFG.headerMaxStaleBlocks} headers)` : `the oldest header has waited its ${CFG.headerMaxWaitMin} minutes and gas is no spike (under ${pace.bars.spike.toFixed(2)} gwei)`} — advancing`);
+  let sent;
+  try { sent = await submitAdvance(plan.from, plan.to, { notes, ctx: `btc=${btip} refl=${refl ?? '?'} lead-cap=${paceCap}` }); }
+  catch (e) {
+    // a wallet that cannot pay for a header is waiting for a top-up, said once in ten minutes, not a cycle error every three
+    if (e?.name === 'FundsShort') { say('funds', `${e.message} (tip=${rtip} btc=${btip})`); return false; }
+    throw e;
+  }
+  say.reset();
+  log(`relay advanced to ${sent.to} tx=${sent.txHash}`);
   return true;
+}
+
+// The tacit chain's next header on Ethereum (contracts/src/TacitHeaders.sol), from the same wallet, every TACIT_HEADERS_EVERY_SECS while
+// gas is cheap. Simulated first, so a header with nothing new (Unchanged) or one already in this block (SameBlock) costs nothing.
+const HEADERS_ABI = [{ type: 'function', name: 'append', stateMutability: 'nonpayable', inputs: [], outputs: [{ type: 'bytes32' }] }];
+let headedAt = 0;
+async function tacitHeaderStep() {
+  if (!CFG.tacitHeaders || Date.now() - headedAt < CFG.tacitHeadersEverySecs * 1000) return;
+  try {
+    const blk = await publicClient.getBlock({ blockTag: 'latest' });
+    const gwei = Number(nextBaseFee(blk) ?? blk.baseFeePerGas) / 1e9;
+    if (!(gwei <= CFG.snapshotPointerMaxGwei)) return;
+    headedAt = Date.now();
+    try { await publicClient.simulateContract({ address: CFG.tacitHeaders, abi: HEADERS_ABI, functionName: 'append', account: relayWallet.account }); }
+    catch (e) { log('tacit header: nothing new to append'); return; }
+    const hash = await withNonceRetry('tacit header', () => relayWallet.writeContract({ address: CFG.tacitHeaders, abi: HEADERS_ABI, functionName: 'append' }), { log });
+    log(`tacit header appended tx=${hash}`);
+  } catch (e) { log('tacit header step:', String(e.message || e).slice(0, 160)); }
+}
+
+// snapshot.tacit.wei, after the headers (lib/snapshot-pointer.js): a GET and a read each time, a send about once a day while gas is cheap.
+let pointedAt = 0;
+async function pointerStep() {
+  if (!CFG.snapshotPointer || Date.now() - pointedAt < 30 * 60_000) return;
+  pointedAt = Date.now();
+  try {
+    const r = await pointSnapshot({
+      apiBase: CFG.workerBase, maxGasGwei: CFG.snapshotPointerMaxGwei,
+      readText: () => publicClient.readContract({ address: POINTER.wns, abi: WNS_ABI, functionName: 'text', args: [POINTER.tokenId, POINTER.key] }),
+      getStorageAt: (slot) => publicClient.getStorageAt({ address: ADDR.pool, slot }).then((v) => v || '0x0'),
+      keccak256: (b) => Buffer.from(viemKeccak(b).slice(2), 'hex'),
+      gasGwei: () => publicClient.getBlock({ blockTag: 'latest' }).then((b) => Number(nextBaseFee(b) ?? b.baseFeePerGas) / 1e9).catch(() => null),
+      setText: (value) => withNonceRetry('snapshot record', async () => {
+        const hash = await relayWallet.writeContract({ address: POINTER.wns, abi: WNS_ABI, functionName: 'setText', args: [POINTER.tokenId, POINTER.key, value] });
+        await publicClient.waitForTransactionReceipt({ hash, timeout: 180_000 });
+        return hash;
+      }, { log }),
+    });
+    if (r.status === 'set') log(`snapshot.tacit.wei now names ${r.value} tx=${r.txHash}`);
+    else if (r.status === 'refused') log(`snapshot record not moved: ${r.why}`);
+  } catch (e) { log('snapshot record step:', String(e.message || e).slice(0, 160)); }
 }
 
 async function main() {
@@ -311,15 +434,19 @@ async function main() {
       catch (e) { log('cycle error — exiting cron run:', e.message); break; }
       if (!worked) { log('relay caught up to pace — cron run done'); break; }
     }
+    await pointerStep();
+    await tacitHeaderStep();
     return;
   }
   for (;;) {
     try { await cycle(); } catch (e) { log('cycle error (continuing):', e.message); }
+    await pointerStep();
+    await tacitHeaderStep();
     await sleep(CFG.reflectionPollSecs);
   }
 }
 
-export { cycle as headerCycle };
+export { cycle as headerCycle, pointerStep as snapshotPointerStep, tacitHeaderStep };
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch((e) => { console.error('fatal', e); process.exit(1); });
 }

@@ -2,17 +2,31 @@
 // stays warm (the recursion programs and the Groth16 key are loaded once), takes a program input the page built with
 // dapp/sp1-stdin.js, and returns the Groth16 proof the pool verifies. Listens on 127.0.0.1 only.
 //
-//   tacit-prover [serve]          GET /health, POST /prove {stdin}, GET /job?id= (its stage and an ETA while it proves)
+//   tacit-prover [serve]          GET /health, POST /prove {stdin}, GET /job?id= (its stage and an ETA while it proves),
+//                                 GET /mine, POST /mine {miner?, on} (tacit.finance/prove/ starts and pauses mining)
+//                                 GET /helpdesk, POST /helpdesk {on, api?} (lend idle time to the community help desk, helpdesk.rs)
+//                                 GET /ceremony, POST /ceremony {on} (while mining, one contribution to the Tacit Praxis ceremony, ceremony.rs)
 //   tacit-prover prove <stdin>    one proof to <stdin>.proof.json
 //   tacit-prover check            every faster path against the code it replaces, then exit
 //   tacit-prover install          start at login and stay ready (launchd on macOS, a systemd user unit on Linux)
 //   tacit-prover uninstall        stop that
 //   tacit-prover mine 0xADDR      prove wraps people asked to have ready (the API's proof pool) for TAC points to 0xADDR
 //
-// Env: TACIT_PROVER_PORT (47815), TACIT_PROVER_ORIGINS (comma list, default tacit.finance + localhost:8080),
+// While mining, a few cores that a proof is not using grind deploy salts for TAC points too (salt.rs, gentle.rs): a proof always comes first, and the grinding runs at
+// the lowest priority and only on the charger.
+// With the help desk switched on (helpdesk.rs), an idle, plugged-in computer also answers the community help desk's questions
+// with a small local model; the model is stopped the moment a proof starts or waits.
+//
+// Env: TACIT_PROVER_PORT (47815), TACIT_PROVER_ORIGINS (comma list, default tacit.finance and www.tacit.finance; a local page
+// under development adds its own),
 // TACIT_PROVER_DIR (~/.tacit-prover: finished proofs), TACIT_METAL=0 (CPU leaf hashing), TACIT_MINE=0xADDR (serve mines the
 // proof pool while it has nothing of its own to prove), TACIT_POOL_API (https://api.tacit.finance), and the SDK's
-// SP1_WORKER_NUM_*_WORKERS (one per stage by default below 16 GB of RAM).
+// SP1_WORKER_NUM_*_WORKERS (one per stage by default below 16 GB of RAM), TACIT_SALT_THREADS (cores that grind salts; a quarter by default, 0 is off), TACIT_SALT_BATTERY=1 (grind on battery too: by default it waits for the charger), TACIT_SALT_PRIORITY=normal (grind at normal priority: by default the lowest, so the person's own work comes first).
+mod ceremony;
+mod gentle;
+mod helpdesk;
+mod hw;
+mod salt;
 use sha2::{Digest, Sha256};
 use sp1_sdk::{blocking::{ProveRequest, Prover, ProverClient}, Elf, HashableKey, ProvingKey, SP1Stdin};
 use std::collections::{HashMap, VecDeque};
@@ -26,6 +40,8 @@ const ELF: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../elf/c
 // The live pool's PROGRAM_VKEY: a guest that derives anything else is refused at start.
 const POOL_VKEY: &str = "0x006cd47fd23937a6d247696cace28c22d2c6a8280447e6ac45a3571de232d6e3";
 const MAX_INPUT: usize = 1 << 20;
+// Proofs waiting at once from this machine's pages: one proof takes minutes, so more would only wait.
+const MAX_QUEUED: usize = 8;
 
 #[derive(Clone, Default)]
 struct Job {
@@ -41,6 +57,7 @@ struct Job {
 struct State {
     jobs: HashMap<String, Job>,
     queue: VecDeque<(String, SP1Stdin)>,
+    kick: bool,
 }
 
 fn main() {
@@ -80,9 +97,14 @@ fn main() {
                 std::process::exit(2);
             }
             eprintln!("tacit-prover: mining the proof pool for {miner}");
+            std::env::set_var("TACIT_MINE", &miner);
+            salt::start();
             loop {
-                if !pool::mine_one(&client, &pk, &miner) {
-                    std::thread::sleep(std::time::Duration::from_secs(60));
+                salt::PROVING.store(true, std::sync::atomic::Ordering::Relaxed);
+                let mined = pool::mine_one(&client, &pk, &miner);
+                salt::PROVING.store(false, std::sync::atomic::Ordering::Relaxed);
+                if !mined {
+                    std::thread::sleep(std::time::Duration::from_secs(10));
                 }
             }
         }
@@ -195,9 +217,31 @@ mod pool {
     pub fn is_address(a: &str) -> bool {
         a.len() == 42 && a.starts_with("0x") && a[2..].chars().all(|c| c.is_ascii_hexdigit())
     }
-    pub fn miner() -> Option<String> {
+    pub fn env_miner() -> Option<String> {
         std::env::var("TACIT_MINE").ok().filter(|a| is_address(a))
     }
+    // What the page last set (POST /mine, kept in mine.json) decides; with nothing set, TACIT_MINE does.
+    pub fn setting() -> Option<Value> {
+        serde_json::from_slice(&std::fs::read(store_dir().join("mine.json")).ok()?).ok()
+    }
+    pub fn miner() -> Option<String> {
+        match setting() {
+            Some(s) => s["on"].as_bool().filter(|on| *on).and(s["miner"].as_str()).filter(|a| is_address(a)).map(str::to_string),
+            None => env_miner(),
+        }
+    }
+    pub fn set(miner: Option<&str>, on: bool) -> Result<Value, String> {
+        let miner = miner.map(str::to_string).or_else(|| setting().and_then(|s| s["miner"].as_str().map(str::to_string))).or_else(env_miner);
+        let Some(miner) = miner.filter(|a| is_address(a)) else { return Err("an address (0x and 40 hex digits) is needed to mine".into()) };
+        let v = json!({ "miner": miner, "on": on });
+        let _ = std::fs::create_dir_all(store_dir());
+        std::fs::write(store_dir().join("mine.json"), v.to_string()).map_err(|e| e.to_string())?;
+        Ok(v)
+    }
+
+    // The pool job being proved now and what this run has proved, for GET /mine.
+    pub static NOW: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    pub static DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     fn api() -> String {
         std::env::var("TACIT_POOL_API").unwrap_or_else(|_| "https://api.tacit.finance".into()).trim_end_matches('/').to_string()
     }
@@ -240,29 +284,33 @@ mod pool {
         let (Some(id), Some(token), Some(stdin)) = (lease["id"].as_str(), lease["lease"].as_str(), lease["stdin"].as_str()) else { return false };
         let _ = std::fs::create_dir_all(store_dir());
         let _ = std::fs::write(held(), json!({ "id": id, "lease": token }).to_string());
-        let Some(input) = hex::decode(stdin.trim_start_matches("0x")).ok().and_then(|b| super::read_stdin(&b)) else {
+        let Some(input) = hex::decode(stdin.trim_start_matches("0x")).ok().filter(|b| b.len() <= super::MAX_INPUT).and_then(|b| super::read_stdin(&b)) else {
             eprintln!("tacit-prover: pool job {id} has an input this prover cannot read; handed back");
             hand_back(&http, id, token, "an input this prover cannot read");
             return true;
         };
         eprintln!("tacit-prover: proving pool job {id} for {miner}");
         let mut job = Job::default();
+        *NOW.lock().unwrap() = Some((id.to_string(), std::time::Instant::now()));
         run(client, pk, input, &mut job);
+        *NOW.lock().unwrap() = None;
         if job.status != "done" {
             eprintln!("tacit-prover: pool job {id} {}: {}; handed back", job.status, job.error);
             hand_back(&http, id, token, &job.error);
             return true;
         }
-        // The API asks Ethereum's verifier before it takes a proof: while no node answers it keeps the lease, so the proof is sent
-        // again a few times before it is left to run out.
+        // The API asks Ethereum's verifier before it takes a proof: while no node answers, or this place has sent too many just now (429,
+        // after its retryAfter), it keeps the lease, so the proof is sent again a few times before it is left to run out.
         let body = json!({ "id": id, "lease": token, "publicValues": job.public_values, "proof": job.proof });
         for _ in 0..6 {
             match post(&http, "submit", &body) {
                 Some((200, v)) => {
+                    DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     eprintln!("tacit-prover: pool job {id} proved in {:.0} s, {} points to {miner}", job.secs, v["points"]);
                     break;
                 }
                 Some((503, _)) | None => std::thread::sleep(Duration::from_secs(30)),
+                Some((429, v)) => std::thread::sleep(Duration::from_secs(v["retryAfter"].as_u64().unwrap_or(20).clamp(1, 120))),
                 Some((_, v)) => {
                     eprintln!("tacit-prover: pool job {id} not taken: {}", v["error"].as_str().or(v["code"].as_str()).unwrap_or("no reason given"));
                     break;
@@ -350,6 +398,10 @@ fn service(on: bool) -> Result<String, String> {
     let sh = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).status().map(|s| s.success()).unwrap_or(false);
     let log = store_dir().join("daemon.log");
     let _ = std::fs::create_dir_all(store_dir());
+    // Installing for an address mines for it, whatever the page set before.
+    if on && pool::env_miner().is_some() {
+        let _ = std::fs::remove_file(store_dir().join("mine.json"));
+    }
     if cfg!(target_os = "macos") {
         let uid = String::from_utf8(std::process::Command::new("id").arg("-u").output().map_err(|e| e.to_string())?.stdout).unwrap_or_default();
         let domain = format!("gui/{}", uid.trim());
@@ -366,7 +418,7 @@ fn service(on: bool) -> Result<String, String> {
              <key>ProgramArguments</key><array><string>{}</string><string>serve</string></array>\
              <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>{}\
              <key>StandardOutPath</key><string>{}</string><key>StandardErrorPath</key><string>{}</string></dict></plist>\n",
-            exe.display(), pool::miner().map(|m| format!("<key>EnvironmentVariables</key><dict><key>TACIT_MINE</key><string>{m}</string></dict>")).unwrap_or_default(),
+            exe.display(), pool::env_miner().map(|m| format!("<key>EnvironmentVariables</key><dict><key>TACIT_MINE</key><string>{m}</string></dict>")).unwrap_or_default(),
             log.display(), log.display())).map_err(|e| e.to_string())?;
         if !sh("launchctl", &["bootstrap", &domain, &plist.to_string_lossy()]) {
             return Err(format!("launchctl could not load {}", plist.display()));
@@ -380,7 +432,7 @@ fn service(on: bool) -> Result<String, String> {
             return Ok("tacit-prover no longer starts at login".into());
         }
         let _ = std::fs::create_dir_all(unit.parent().unwrap());
-        let mine = pool::miner().map(|m| format!("Environment=TACIT_MINE={m}\n")).unwrap_or_default();
+        let mine = pool::env_miner().map(|m| format!("Environment=TACIT_MINE={m}\n")).unwrap_or_default();
         std::fs::write(&unit, format!("[Unit]\nDescription=tacit-prover\n\n[Service]\nExecStart={} serve\n{mine}Restart=always\n\n[Install]\nWantedBy=default.target\n", exe.display()))
             .map_err(|e| e.to_string())?;
         if !(sh("systemctl", &["--user", "daemon-reload"]) && sh("systemctl", &["--user", "enable", "--now", "tacit-prover"])) {
@@ -399,7 +451,7 @@ fn store_dir() -> PathBuf {
 fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey: String) {
     let port: u16 = std::env::var("TACIT_PROVER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47815);
     let origins: Vec<String> = std::env::var("TACIT_PROVER_ORIGINS")
-        .unwrap_or_else(|_| "https://tacit.finance,https://www.tacit.finance,http://localhost:8080,http://127.0.0.1:8080".into())
+        .unwrap_or_else(|_| "https://tacit.finance,https://www.tacit.finance".into())
         .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let dir = store_dir().join("proofs");
     let _ = std::fs::create_dir_all(&dir);
@@ -421,7 +473,32 @@ fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey:
             });
         }
     }
-    let state = Arc::new((Mutex::new(State { jobs, queue: VecDeque::new() }), Condvar::new()));
+    let state = Arc::new((Mutex::new(State { jobs, queue: VecDeque::new(), kick: false }), Condvar::new()));
+    salt::start();
+    // The help desk lends idle time only while no proof is running or waiting, and gives the memory back the moment one is.
+    {
+        let st = state.clone();
+        helpdesk::start(helpdesk::Ctx {
+            dir: store_dir(),
+            miner: Box::new(pool::miner),
+            busy: Arc::new(move || salt::PROVING.load(std::sync::atomic::Ordering::Relaxed) || !st.0.lock().unwrap().queue.is_empty()),
+        });
+    }
+
+    // While mining, one turn is taken from the proof pool for the ceremony (ceremony.rs): the owner's own proofs still come first.
+    {
+        let st1 = state.clone();
+        ceremony::start(ceremony::Ctx {
+            dir: store_dir(),
+            miner: Box::new(pool::miner),
+            owner_busy: Arc::new(move || {
+                let s = st1.0.lock().unwrap();
+                !s.queue.is_empty() || s.jobs.values().any(|j| j.status == "proving")
+            }),
+            pool_busy: Arc::new(|| pool::NOW.lock().unwrap().is_some()),
+            ram: ram_bytes(),
+        });
+    }
 
     // One proof at a time: a second would double the memory and halve each one's speed.
     {
@@ -430,17 +507,22 @@ fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey:
             let (id, stdin) = {
                 let (m, cv) = &*state;
                 let mut s = m.lock().unwrap();
-                // With TACIT_MINE set, a minute with nothing of its own to prove is spent on the proof pool, one job at a time; a
-                // proof asked for meanwhile waits for that one to finish.
-                let mut idle = 0;
+                // While mining, ten seconds with nothing of its own to prove are spent asking the proof pool for a job, one at a time,
+                // and the next job is asked for as soon as one is proved; a proof asked for meanwhile waits for that one to finish.
+                // Mining switched on from the page starts at once.
+                let mut mined = false;
                 while s.queue.is_empty() {
-                    let (g, t) = cv.wait_timeout(s, std::time::Duration::from_secs(60)).unwrap();
+                    let wait = if mined || std::mem::take(&mut s.kick) { 1 } else { 10 };
+                    let (g, t) = cv.wait_timeout(s, std::time::Duration::from_secs(wait)).unwrap();
                     s = g;
-                    idle = if t.timed_out() { idle + 1 } else { 0 };
-                    if idle > 0 && s.queue.is_empty() {
-                        if let Some(miner) = pool::miner() {
+                    let kick = std::mem::take(&mut s.kick);
+                    mined = false;
+                    if (t.timed_out() || kick) && s.queue.is_empty() {
+                        if let Some(miner) = pool::miner().filter(|_| !ceremony::wants_turn()) {
                             drop(s);
-                            pool::mine_one(&client, &pk, &miner);
+                            salt::PROVING.store(true, std::sync::atomic::Ordering::Relaxed);
+                            mined = pool::mine_one(&client, &pk, &miner);
+                            salt::PROVING.store(false, std::sync::atomic::Ordering::Relaxed);
                             s = m.lock().unwrap();
                         }
                     }
@@ -453,7 +535,9 @@ fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey:
                 (id, stdin)
             };
             let mut job = Job { status: "proving", started: Some(Instant::now()), ..Default::default() };
+            salt::PROVING.store(true, std::sync::atomic::Ordering::Relaxed);
             run(&client, &pk, stdin, &mut job);
+            salt::PROVING.store(false, std::sync::atomic::Ordering::Relaxed);
             if job.status == "done" {
                 let _ = std::fs::write(dir.join(format!("{id}.json")), job_json(&job).to_string());
             }
@@ -465,6 +549,9 @@ fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey:
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind");
     eprintln!("tacit-prover: listening on 127.0.0.1:{port}");
     for conn in listener.incoming().flatten() {
+        // A request that stalls (a header never finished, a body shorter than it said) is dropped rather than held for ever.
+        let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let _ = conn.set_write_timeout(Some(std::time::Duration::from_secs(10)));
         let state = state.clone();
         let origins = origins.clone();
         let vkey = vkey.clone();
@@ -474,25 +561,42 @@ fn serve(client: sp1_sdk::blocking::CpuProver, pk: sp1_sdk::SP1ProvingKey, vkey:
     }
 }
 
+// A request line or header of at most this many bytes, and at most this many headers: enough for any browser, and a request
+// that sends more is refused rather than read without end.
+const MAX_LINE: u64 = 8 * 1024;
+const MAX_HEADERS: usize = 64;
+
 fn handle(mut conn: TcpStream, state: &Arc<(Mutex<State>, Condvar)>, origins: &[String], vkey: &str) -> std::io::Result<()> {
     let mut r = BufReader::new(conn.try_clone()?);
     let mut line = String::new();
-    r.read_line(&mut line)?;
+    (&mut r).take(MAX_LINE).read_line(&mut line)?;
     let mut parts = line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
-    let (mut origin, mut len) = (String::new(), 0usize);
+    let (mut origin, mut host, mut len) = (String::new(), String::new(), 0usize);
+    let mut headers = 0usize;
     loop {
         let mut h = String::new();
-        if r.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
+        if (&mut r).take(MAX_LINE).read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
             break;
+        }
+        headers += 1;
+        if headers > MAX_HEADERS || !h.ends_with('\n') {
+            return conn.write_all(b"HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         }
         if let Some((k, v)) = h.split_once(':') {
             match k.trim().to_ascii_lowercase().as_str() {
                 "origin" => origin = v.trim().to_string(),
+                "host" => host = v.trim().to_ascii_lowercase(),
                 "content-length" => len = v.trim().parse().unwrap_or(0),
                 _ => {}
             }
         }
+    }
+    // Only a request addressed to this machine by name is answered: a page on another site that has its name pointed at 127.0.0.1
+    // (DNS rebinding) sends its own name as Host, and its same-site reads carry no Origin.
+    let port = conn.local_addr().map(|a| a.port()).unwrap_or(0);
+    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+        return conn.write_all(b"HTTP/1.1 421 Misdirected Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     }
     // A page may use the prover only from an allowed origin; programs on this machine can reach 127.0.0.1 anyway.
     let allowed = origin.is_empty() || origins.iter().any(|o| o == &origin);
@@ -520,7 +624,7 @@ fn handle(mut conn: TcpStream, state: &Arc<(Mutex<State>, Condvar)>, origins: &[
     match (method.as_str(), path) {
         ("GET", "/health") => {
             let s = state.0.lock().unwrap();
-            let busy = s.jobs.values().any(|j| j.status == "proving");
+            let busy = s.jobs.values().any(|j| j.status == "proving") || pool::NOW.lock().unwrap().is_some();
             let gpu = tacit_leafhash::device();
             reply(&mut conn, "200 OK", serde_json::json!({"ok": true, "vkey": vkey, "busy": busy, "queued": s.queue.len(), "gpu": gpu}).to_string())
         }
@@ -540,6 +644,9 @@ fn handle(mut conn: TcpStream, state: &Arc<(Mutex<State>, Condvar)>, origins: &[
             let mut s = m.lock().unwrap();
             // The same input asked for again (a page reloaded mid-proof) is the same job.
             let again = s.jobs.get(&id).is_some_and(|j| j.status != "failed");
+            if !again && s.queue.len() >= MAX_QUEUED {
+                return reply(&mut conn, "503 Service Unavailable", r#"{"error":"the prover has as many proofs waiting as it takes; ask again shortly"}"#.into());
+            }
             if !again {
                 s.jobs.insert(id.clone(), Job { status: "queued", ..Default::default() });
                 s.queue.push_back((id.clone(), stdin));
@@ -559,8 +666,70 @@ fn handle(mut conn: TcpStream, state: &Arc<(Mutex<State>, Condvar)>, origins: &[
                 }
             }
         }
+        // Mining as the page sees it: the address, on or off, the pool job being proved (its stage and an ETA) and how many
+        // this run has proved. POST {miner?, on} switches it, kept across restarts.
+        ("GET", "/mine") => reply(&mut conn, "200 OK", mine_json().to_string()),
+        ("POST", "/mine") => {
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let Some(on) = v["on"].as_bool() else {
+                return reply(&mut conn, "400 Bad Request", r#"{"error":"on must be true or false"}"#.into());
+            };
+            if let Err(e) = pool::set(v["miner"].as_str(), on) {
+                return reply(&mut conn, "400 Bad Request", serde_json::json!({ "error": e }).to_string());
+            }
+            if on {
+                let (m, cv) = &**state;
+                m.lock().unwrap().kick = true;
+                cv.notify_one();
+            }
+            reply(&mut conn, "200 OK", mine_json().to_string())
+        }
+        // The community help desk: on or off, where its API is, whether the model is installed and running, how many answers this
+        // run has given, and how far a fetch of the model has got. POST {on, api?} switches it, kept across restarts; on fetches the model if it is not here, off stops that.
+        ("GET", "/helpdesk") => reply(&mut conn, "200 OK", helpdesk::status(&store_dir(), pool::miner()).to_string()),
+        ("POST", "/helpdesk") => {
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let Some(on) = v["on"].as_bool() else {
+                return reply(&mut conn, "400 Bad Request", r#"{"error":"on must be true or false"}"#.into());
+            };
+            if let Err(e) = helpdesk::set(&store_dir(), on, v["api"].as_str()) {
+                return reply(&mut conn, "400 Bad Request", serde_json::json!({ "error": e }).to_string());
+            }
+            // switched on without the model and llama-server on this computer: they are fetched now (helpdesk.rs), and the job starts once they are here;
+            // switched off while they are being fetched: the fetch stops
+            if on { helpdesk::fetch_start(&store_dir()); } else { helpdesk::fetch_stop(); }
+            reply(&mut conn, "200 OK", helpdesk::status(&store_dir(), pool::miner()).to_string())
+        }
+        // The ceremony: on or off (on by default while mining), what it is doing, and the receipt once this machine has contributed.
+        ("GET", "/ceremony") => reply(&mut conn, "200 OK", ceremony::status(&store_dir()).to_string()),
+        ("POST", "/ceremony") => {
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let Some(on) = v["on"].as_bool() else {
+                return reply(&mut conn, "400 Bad Request", r#"{"error":"on must be true or false"}"#.into());
+            };
+            if let Err(e) = ceremony::set(&store_dir(), on) {
+                return reply(&mut conn, "400 Bad Request", serde_json::json!({ "error": e }).to_string());
+            }
+            reply(&mut conn, "200 OK", ceremony::status(&store_dir()).to_string())
+        }
         _ => reply(&mut conn, "404 Not Found", r#"{"error":"not found"}"#.into()),
     }
+}
+
+fn mine_json() -> serde_json::Value {
+    let set = pool::setting();
+    let miner = set.as_ref().and_then(|s| s["miner"].as_str().map(str::to_string)).or_else(pool::env_miner);
+    let job = pool::NOW.lock().unwrap().clone().map(|(id, t)| {
+        let mut o = serde_json::json!({ "id": id, "secs": t.elapsed().as_secs_f64().round() });
+        if let Some((stage, eta)) = progress::now(&store_dir()) {
+            o["stage"] = stage.into();
+            if let Some(eta) = eta {
+                o["eta"] = eta.round().into();
+            }
+        }
+        o
+    });
+    serde_json::json!({ "miner": miner, "on": pool::miner().is_some(), "job": job, "proved": pool::DONE.load(std::sync::atomic::Ordering::Relaxed), "salt": salt::status() })
 }
 
 // The GPU leaf hash against SP1's own outer hasher on random rows of several widths, with timings.

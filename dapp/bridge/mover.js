@@ -2,22 +2,23 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=88028d84';
-import { makeTacitSession } from '/tacit-session.js?cb=a2d34bb2';
-import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery } from '/bridge-tick.js?cb=db96a3a9';
-import { ROUTES } from '/bridge/track.js?cb=b952f96e';
-import { parseUnits } from '/trade/util.js?cb=dcf3a4f2';
-import { forgetUx } from '/trade/poolux.js?cb=ac4a1175';
-import { relayWords } from '/relay-outcome.js?cb=26298b8e';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=62e53b1d';
+import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
+import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
+import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=3e7db86f';
+import { parseUnits } from '/trade/util.js?cb=9c8b4133';
+import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
+import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=4904d96f';
 
-const TACIT_URL = '/tacit.js?cb=0bd37721';
-const PLAN_KEY = 'tacit-lite-bridge-plan-v1', SELF_PROVE = 'tacit-lite-prove-self-v1:';
+const TACIT_URL = '/tacit.js?cb=fbe4ccce';
+const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const memory = { get: read, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is a convenience */ } } };
 // Bitcoin's history for an address: mempool.space, then Blockstream (both are in this page's connect-src)
-const EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 async function esplora(path) {
   let last = null;
   for (const base of EXPLORERS) {
@@ -25,21 +26,20 @@ async function esplora(path) {
   }
   throw new Error(`Bitcoin explorers are unreachable (${last?.message || 'network'})`);
 }
-const BURN_SENT = ['burn-submitted', 'burn-mined', 'registered', 'folded', 'minted'];
 
 // `repaint()` reads the journals again; `say(text, front)` writes the status line (`front`: the text ends with the way to the front page).
 export function mountMover({ pick, repaint = () => {}, say = () => {}, onState = () => {} } = {}) {
-  const key = makeKeySession({ moved: (why) => { lockNow(); say(why); } });
+  const key = makeKeySession({ moved: (why) => { lockNow(); say(why); }, busy: () => busy, ways: { btc: btcWay(), btcSeen } });
   const TS = makeTacitSession({ url: TACIT_URL, key: () => (key.unlocked ? { pubHex: key.key.pubHex, priv: bytesToHex(key.priv()) } : null), secp, bytesToHex, hexToBytes });
-  let timer = null, busy = false, pressing = false, last = 0, loadSaid = false;     // pressing: a press is running (the tick waits for it, so a ready step is not taken by itself meanwhile)
+  let timer = null, busy = false, pressing = false, last = 0, loadSaid = false;     // busy: a pass is running (a press runs beside it: the engines lease each bridge, and a mint's wait for the relay lasts minutes); pressing: a press is running (the tick waits for it, so a ready step is not taken by itself meanwhile)
   const rechecked = {};                                                              // when a burn whose claim was not matched was last looked at again (stepOut waits ten minutes)
 
-  const journaledIn = (pub) => { try { return /"stage":"(?!minted"|reclaimed")/.test(localStorage.getItem(`tacit-burndep-bridge-v1:mainnet:${pub}`) || ''); } catch { return false; } };
+  const journaledIn = (pub) => { try { return /"stage":"(?!minted"|reclaimed")/.test(localStorage.getItem(`${IN_PREFIX}${pub}`) || ''); } catch { return false; } };
   const planOf = (pub) => (rec) => read(PLAN_KEY)?.[pub]?.[rec.id] || null;
 
   // One pass: the way in for the open key, the way out for every key with a journal here (only the Bitcoin step needs the open key).
   async function tick(force = false) {
-    if (busy || !key.unlocked || (!force && Date.now() - last < EVERY - 1000)) return;
+    if (busy || pressing || !key.unlocked || (!force && Date.now() - last < EVERY - 1000)) return;
     busy = true; last = Date.now();
     const pub = key.key.pubHex;
     try {
@@ -82,7 +82,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
     try {
       say('Checking the burn and rebuilding the bridge…');
       const T = await TS.load();
-      await T.crossoutUx().recoverFromEthTx('0x' + h, key.priv(), { amount: v });
+      await T.crossoutUx().recoverFromEthTx('0x' + h, key.priv(), { amountOf: (dec) => parseUnits(amountText || '', dec) || null });
       say('✓ Found it. It shows under Your bridges.'); last = 0; tick(true);
       return true;
     } catch (e) { say(txt(e)); return false; } finally { repaint(); }
@@ -100,11 +100,16 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
   // The key locked: out of the session first (so the page, told next, sees it closed), then the pass stopped and the pool module's copies of it dropped.
   function lockNow() { key.lock(); forgetUx(); stop(); }
 
-  // The key opened here, then the pass running while the page is open. A second press locks the key again.
+  // The pass running while the page is open, with the key this tab already holds (opened on another page of the site) or one opened here.
+  // A second press, while it runs, locks the key again.
   async function toggle() {
-    if (key.unlocked) { lockNow(); say(''); return false; }
-    try { await signInSheet(key, { pick, why: 'Open your Tacit wallet to move your bridges on from this page. This page never stores the key.' }); }
-    catch (e) { if (e?.unlockCancelled) return false; say(String(e?.message || e)); return false; }
+    if (timer) { lockNow(); say(''); return false; }
+    await Promise.race([key.ready(), new Promise((r) => setTimeout(r, 3000))]);
+    if (!key.unlocked) {
+      try { await signInSheet(key, { pick, first: btcSeen() ? 'btc' : 'eth', why: 'Open your Tacit wallet to move your bridges on from this page. It stays open in this tab only, until you close it, lock it, or leave the site idle for 30 minutes.' }); }
+      catch (e) { if (e?.unlockCancelled) return false; say(String(e?.message || e)); return false; }
+    }
+    if (!key.unlocked) return false;
     start();
     return true;
   }
@@ -122,7 +127,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
     const ux = T.bridgeUx(), id = row.id, rec = ux.list(pub).find((r) => r.id === id);
     if (!rec) return say('That bridge is not in this browser’s record any more. Reload the page.');
     const priv = () => key.priv();
-    if (kind === 'mint' && read(SELF_PROVE + pub) === true) return say('You prove your own mints, which the front page does.', true);
+    if (kind === 'mint' && read(SELF_PROVE + pub) === true) return say('You prove your own mints, which the front page does.', row.href || true);
     if (kind === 'burn') {
       say('Signing the burn and sending it to a miner…');
       let after = await TS.withKey(() => ux.advance(pub, id, { walletPriv: priv(), go: true }), pub);
@@ -160,13 +165,18 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
       return say(after.stage === 'rburn-mined' ? 'Looking again: it is waiting for Bitcoin’s proof on Ethereum to record the burn.' : 'Checked.');
     }
     if (kind === 'cancel') {
-      if (!confirmed(id)) { if (!armed(id)) drop = { id, at: Date.now() }; say('Cancelling drops this bridge from this page once Bitcoin is asked again and has neither of its transactions; what it holds stays where it is. Press “Yes, cancel it” to go ahead.'); return; }
+      if (!confirmed(id)) { if (!armed(id)) drop = { id, at: Date.now() }; say('Cancelling drops this bridge from this page once Bitcoin is asked again and has neither of its transactions; what it holds stays where it is. If its TAC was already spent by another bridge, Cancel also sends the bitcoin its first transaction held back to your address. Press “Yes, cancel it” to go ahead.'); return; }
       drop = null;
       say('Asking Bitcoin for its transactions once more…');
-      const txid = rec.burn?.txid || rec.migrate?.revealTxid, after = await ux.cancelSigned(pub, id);
+      const txid = rec.burn?.txid || rec.migrate?.revealTxid, after = await TS.withKey(() => ux.cancelSigned(pub, id, { walletPriv: priv() }), pub);
+      if (after?.gaveUp) {
+        const sats = (n) => `${Number(n).toLocaleString('en-US')} sats`;
+        return say(`Cancelled. This bridge could never finish: its TAC was already spent by another bridge${after.spent?.by ? ` (${after.spent.by})` : ''}. ${after.swept ? `The ${sats(after.swept.sats)} its first transaction held are on their way back to your Bitcoin address (${after.swept.txid}). They show there once it confirms.`
+          : after.moved ? `The bitcoin its first transaction held was already moved (${after.moved}).` : `Its first transaction held only ${sats(after.held)}, too little to be worth moving.`}`);
+      }
       return say(after ? 'Bitcoin has this bridge’s transaction, so it was not cancelled: it goes on from its row.' : `Cancelled. What it held is where it was.${txid ? ` Its transaction id, should it ever show on Bitcoin: ${txid}` : ''}`);
     }
-    say('That press is on the front page.', true);
+    say('That press is on the front page.', row.href || true);
   }
 
   async function pressOut(T, pub, row, kind) {
@@ -182,7 +192,10 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
       drop = null;
     }
     let cur = rec;
-    if (kind === 'recheck') cur = await ux.recoverFromEthTx('0x' + String(rec.settle.txHash).replace(/^0x/, ''), priv(), { amount: BigInt(rec.source.amount ?? rec.source.value) });
+    if (kind === 'recheck') {
+      if (!rec.settle?.txHash) return say('This bridge has no Ethereum transaction on record yet. “Can’t see a bridge?” finds it from its burn.');
+      cur = await ux.recoverFromEthTx('0x' + String(rec.settle.txHash).replace(/^0x/, ''), priv(), { amount: BigInt(rec.source.amount ?? rec.source.value) });
+    }
     if (kind === 'resign') cur = await ux.resign(pub, id);
     if (kind === 'retry') cur = await ux.retryRejected(pub, id);
     say(kind === 'force' ? 'Sending it to Bitcoin at today’s fee…' : kind === 'retry' ? 'Sending the Bitcoin step again…' : 'Checking…');
@@ -194,18 +207,19 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
     const pub = key.key.pubHex;
     if (!row) return;
     if (row.pub && row.pub !== pub) return say('That bridge belongs to another Tacit key. Open that one to move it on.');
-    if (busy) return say('Checking your bridges: press again in a moment.');
-    busy = true; pressing = true;
+    if (pressing) return say('The last press is still running: press again when it is done.');
+    pressing = true;
     try {
       const T = await TS.load();
       await (row.dir === 'out' ? pressOut : pressIn)(T, pub, row, kind);
     } catch (e) {
       const f = e?.fundWait ? `Still no free coin of ${Number(e.needSats).toLocaleString('en-US')} sats on this key’s Bitcoin address. This goes on by itself once it is there.`
-        : /another tab/i.test(txt(e)) ? 'This bridge is being moved on in another tab. Wait for it there, or close that tab and try again.' : null;
+        : /another tab/i.test(txt(e)) ? 'This bridge is being moved on in another tab. Wait for it there, or close that tab and try again.'
+        : /in this page right now/i.test(txt(e)) ? 'This page is moving this bridge on right now. Its row says where it stands.' : null;
       const w = relayWords(e);
-      say(f || w?.text || txt(e), !!w?.front);
-    } finally { busy = false; pressing = false; repaint(); }
+      say(f || w?.text || txt(e), w?.front ? row.href || true : false);
+    } finally { pressing = false; repaint(); }
   }
 
-  return { toggle, press, tick, find, findOut, armed, get pressing() { return pressing; }, get open() { return key.unlocked; }, get pub() { return key.key?.pubHex || null; } };
+  return { toggle, press, tick, find, findOut, armed, get pressing() { return pressing; }, get open() { return key.unlocked; }, get running() { return !!timer; }, get pub() { return key.key?.pubHex || null; } };
 }

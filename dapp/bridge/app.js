@@ -1,12 +1,24 @@
-// The bridge page: one tile to pick an asset and a way, the bridges this browser has under way, and the two proofs they wait on.
-// Below it, the walk-through of how each way is proven. A bridge is started on the front page (its sheets are linked); this page
-// reads the journals (track.js) and the chains, and moves a bridge on only once the holder opens the key here (mover.js).
-import { ROUTES, readBridges, liveLine, nextOf, fmtAmount, limitLine, limitsSaid, ethSpan, costLine } from '/bridge/track.js?cb=b952f96e';
+import { bridgeRoute, bridgeLimitEntry, readRuntime, runtimeIcon, runtimeSymbol, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
+import { ROUTES, addBridgeAsset, readBridges, liveLine, nextOf, fmtAmount, limitLine, limitsSaid, ethSpan, costLine } from '/bridge/track.js?cb=3e7db86f';
 import { bodyType } from '/rpc-body.js';
-{ const fq = document.getElementById('fq-lim'); if (fq) fq.textContent = limitsSaid(); }   // the FAQ's limits, from the table the page enforces
+import { isAddr, norm, shortAddr, tokenHash, parseTokenHash, readToken, tokenRoute, safeSymbol } from '/bridge/token-pick.js?cb=72a4ae9a';
+import { floorFromBlocks, priorityRate } from '/fee-floor.js?cb=5d6104ed';
+{ const fq = document.getElementById('fq-lim'); if (fq) fq.textContent = limitsSaid(); }
+// The tile's picker is the assets this page explains. A token the front page met and kept (dapp/bridge/runtime.js) is not one of them, but a crossing
+// of it reads by its name, in its mark, with its steps and the limit it started under, not as TAC (the tracker's fallback).
+const TABS = Object.keys(ROUTES);
+try {
+  const host = document.getElementById('tk-usdt')?.parentNode;
+  for (const e of readRuntime(localStorage)) {
+    if (!addBridgeAsset({ key: e.key, id: e.id, route: bridgeRoute({ ticker: safeSymbol(e.ticker, e.addr), icon: runtimeIcon(e.addr), dp: e.dp, dec: e.dec, addr: e.addr }), limits: bridgeLimitEntry(NO_LIMITS) })) continue;   // a limit an older visit saved is not one any more
+    if (host && !document.getElementById(runtimeIcon(e.addr))) host.append(runtimeSymbol(document, e));
+  }
+} catch { }
 
 const API = 'https://api.tacit.finance';
-const ESPLORA = 'https://mempool.space/api';
+// Bitcoin reads: mempool.space first; the next explorer is asked beside it when it has not answered in 2.5 s, and the first good answer wins
+// (all are in this page's connect-src; /v1 paths exist only on mempool's software, so Blockstream is left out of those)
+const EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://mempool.emzy.de/api', 'https://blockstream.info/api', 'https://mempool.bitaroo.net/api'];
 const RPC = 'https://ethereum-rpc.publicnode.com';
 const TAC_ERC20 = '0xA1313eb9f3A445606D9583bcAc3ebeB56a858279';
 const $ = (s, r = document) => r.querySelector(s);
@@ -15,13 +27,11 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const int = (n) => Number(n).toLocaleString('en-US');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const within = (ms) => (AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
-// A chain is its mark (the page's sprite has both), and a way is two of them with an arrow; the names stay in the labels.
 const CHAIN = { btc: ['c-btc', 'Bitcoin'], eth: ['c-eth', 'Ethereum'] };
 const mk = (c, size = 'xs') => `<svg class="tk ${size}" aria-hidden="true"><use href="#${CHAIN[c][0]}"/></svg>`;
 const ends = (dir) => (dir === 'in' ? ['btc', 'eth'] : ['eth', 'btc']);
 const wayName = (dir) => ends(dir).map((c) => CHAIN[c][1]).join(' to ');
 const wayInner = (dir, size = 'xs') => { const [a, b] = ends(dir); return `${mk(a, size)}<span aria-hidden="true">→</span>${mk(b, size)}`; };
-// A step that names a chain ('Burned on Bitcoin') shows the chain as its mark; the words stay for a screen reader.
 const STEP = /^(.+?) ((?:on|for|to) (Bitcoin|Ethereum))$/;
 const stepHtml = (s) => { const m = STEP.exec(s); return m ? `${esc(m[1])} <span class="sr">${m[2]}</span>${mk(m[3] === 'Bitcoin' ? 'btc' : 'eth')}` : esc(s); };
 async function getJson(url, ms = 15e3) {
@@ -29,17 +39,33 @@ async function getJson(url, ms = 15e3) {
   if (!r.ok) throw new Error(String(r.status));
   return r.json();
 }
+function esplora(path, ms = 15e3) {
+  // our node serves the recommended fee but not the block list
+  const bases = EXPLORERS.filter((b) => !(path.startsWith('/v1/') && b.includes('blockstream')) && !(path === '/v1/blocks' && b.includes('tacit-node-gw')));
+  return new Promise((resolve, reject) => {
+    let started = 0, failed = 0, over = false, timer = null;
+    const finish = (fn, v) => { over = true; clearTimeout(timer); fn(v); };
+    const ask = () => {
+      if (over || started >= bases.length) return;
+      const base = bases[started++];
+      clearTimeout(timer); timer = setTimeout(ask, 2500);
+      getJson(base + path, ms).then(
+        (v) => { if (!over) finish(resolve, v); },
+        () => { if (over) return; if (++failed >= bases.length) finish(reject, new Error('no Bitcoin explorer answered')); else ask(); },
+      );
+    };
+    ask();
+  });
+}
 const ago = (t) => {
   const s = Math.max(0, (Date.now() - t) / 1e3);
   return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
 };
 
-// ── live: the two proofs, and the TAC that has crossed ──────────────────────────────────────────────────────────────────
 const COST = { satvb: null, relay: {}, ethUsd: null, btcUsd: null, at: 0 };
 const LIVE = { btcAttested: null, btcTip: null, btcTipApi: null, btcConfs: null, ethCovered: null, ethHead: null, burns: null, cadence: null, cadenceAt: 0, txs: new Map(), at: 0 };
 
 async function readProofs() {
-  // each reading is drawn as it arrives, so a slow one holds up only its own figure
   const read = (url, use) => getJson(url).then((v) => { use(v); paintProofs(); }).catch(() => {});
   await Promise.all([
     read(`${API}/reflection/status?network=mainnet`, (s) => {
@@ -48,19 +74,13 @@ async function readProofs() {
       if (Number.isInteger(s.bridgeBurns)) LIVE.burns = s.bridgeBurns;
     }),
     read(`${API}/reflection/eth-state/covers?network=mainnet&block=1`, (c) => { if (Number.isInteger(c.bestBlock)) LIVE.ethCovered = c.bestBlock; }),
-    // Ethereum's own head, to say how far behind it that proof is
     rpc('eth_blockNumber', []).then((h) => { LIVE.ethHead = Number(BigInt(h)); paintProofs(); }).catch(() => {}),
-    // Bitcoin's own tip (the status's tipHeight is the reflection's view of it)
-    read(`${ESPLORA}/blocks/tip/height`, (h) => { if (Number.isInteger(h)) LIVE.btcTip = h; }),
-    // how often a proof of Bitcoin lands on Ethereum: the median gap between the day's attestations. It moves slowly and the
-    // feed is 15 KB, so it is read every ten minutes, not with each minute's figures.
-    // The feed also carries the API's own view of Bitcoin's tip, the stand-in for mempool.space's when that does not answer.
+    esplora('/blocks/tip/height').then((h) => { if (Number.isInteger(h)) LIVE.btcTip = h; paintProofs(); }).catch(() => {}),
     ...(Date.now() - LIVE.cadenceAt > 10 * 60e3 ? [read(`${API}/flow`, (f) => { LIVE.cadenceAt = Date.now(); const m = medianGapMin(f?.events?.attests); if (m) LIVE.cadence = m; if (Number.isInteger(f?.now?.btc)) LIVE.btcTipApi = f.now.btc; })] : []),
   ]);
   LIVE.at = Date.now();
 }
 
-// The median minutes between a list of times (seconds), or null with too few of them.
 function medianGapMin(times) {
   const t = (Array.isArray(times) ? times : []).filter(Number.isFinite).sort((a, b) => a - b);
   if (t.length < 4) return null;
@@ -68,18 +88,11 @@ function medianGapMin(times) {
   return Math.max(1, Math.round(gaps[Math.floor(gaps.length / 2)]));
 }
 
-// How far behind its chain's head each proof is: Bitcoin's in blocks (it is kept `confirmations` deep by design), Ethereum's in time.
-// Bitcoin's tip is the higher of what the two sources last said, so one that stops answering cannot hold it back.
 const btcLag = () => { const tips = [LIVE.btcTip, LIVE.btcTipApi].filter((t) => t != null); return tips.length && LIVE.btcAttested != null ? Math.max(...tips) - LIVE.btcAttested : null; };
 const ethLag = () => (LIVE.ethHead != null && LIVE.ethCovered != null ? Math.max(0, LIVE.ethHead - LIVE.ethCovered) : null);
-// Only a lag well past the usual reads as slow: Bitcoin's by 12 blocks (two hours) over its depth, Ethereum's by 1,800 blocks (six hours),
-// the figure the front page warns at.
 const btcSlow = () => { const l = btcLag(); return l != null && l > (LIVE.btcConfs ?? 24) + 12; };
 const ethSlow = () => { const l = ethLag(); return l != null && l > 1800; };
 
-// What the chosen way waits on, and for about how long: 24 Bitcoin blocks, then the next proof; or Ethereum's finality, the proof that
-// covers the burn, and the Bitcoin step with its confirmations (the front page says 'a few hours' for the whole way). One proof carries
-// both chains, so when it is running late both ways say so.
 function paintWait() {
   const el = $('#bt-wait');
   if (!el) return;
@@ -113,8 +126,6 @@ async function rpc(method, params) {
   return (await r.json()).result;
 }
 
-// What a bridge costs now: Bitcoin's fee rate, the relay's floor for each asset, and the two prices (Chainlink, through the same node as the
-// supply). Read every five minutes; a figure that does not come leaves the line without it.
 const FEEDS = { ethUsd: '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419', btcUsd: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c' };
 async function readCosts() {
   if (Date.now() - COST.at < 5 * 60e3) return;
@@ -122,8 +133,16 @@ async function readCosts() {
   const feed = (k) => rpc('eth_call', [{ to: FEEDS[k], data: '0xfeaf968c' }, 'latest']).then((h) => { const v = Number(BigInt('0x' + h.slice(66, 130))) / 1e8; if (v > 0) COST[k] = v; }).catch(() => {});
   const floor = (asset, k) => getJson(`${API}/confidential/quote?asset=${asset}`).then((q) => { const u = BigInt(q.gasAwareFloorUnits ?? q.staticFloorUnits ?? 0); if (u > 0n) COST.relay[k] = u; }).catch(() => {});
   await Promise.all([
-    getJson(`${ESPLORA}/v1/fees/recommended`).then((f) => { if (Number(f.fastestFee) > 0) COST.satvb = Number(f.fastestFee); }).catch(() => {}),
-    floor('cETH', 'teth'), floor('cTAC', 'tac'), floor('cBTC', 'cbtc'), floor('cUSD', 'cusd'), feed('ethUsd'), feed('btcUsd'),
+    esplora('/v1/fees/recommended').then(async (f) => {
+      if (Number(f.fastestFee) > 0) COST.satvb = Number(f.fastestFee);
+      // the recommended fee stops at 1 sat/vB: when it is at that floor, the blocks and Core's fractional estimate say what the network is really taking (fee-floor.js)
+      if (COST.satvb > 0 && COST.satvb <= 1) {
+        const [est, blocks] = await Promise.all([esplora('/fee-estimates').catch(() => null), esplora('/v1/blocks').catch(() => null)]);
+        const r = priorityRate({ recommended: f, estimates: est, floor: floorFromBlocks(blocks) });
+        if (r != null && r < 1) COST.satvb = r;
+      }
+    }).catch(() => {}),
+    floor('cETH', 'teth'), floor('cTAC', 'tac'), floor('cBTC', 'cbtc'), floor('cUSD', 'cusd'), floor('cUSDT', 'cusdt'), feed('ethUsd'), feed('btcUsd'),
   ]);
   paintTile();
 }
@@ -132,36 +151,63 @@ async function readSupply() {
   try {
     const v = BigInt(await rpc('eth_call', [{ to: TAC_ERC20, data: '0x18160ddd' }, 'latest'])) / 10n ** 18n;
     if (v > 0n) $$('[data-live="supply"]').forEach((e) => { e.textContent = int(v); e.classList.remove('sk'); });
-  } catch { /* the line keeps its placeholder */ }
+  } catch { }
 }
 
-// The Bitcoin transactions of bridges under way, read for their block (a bridge is followed even with no page moving it on).
-// One already in a block keeps it, so it is not asked again.
 async function readTxs(rows) {
   const want = rows.filter((r) => r.btcTx && !r.done && !r.back && !(LIVE.txs.get(r.btcTx) || {}).confirmed).map((r) => r.btcTx).slice(0, 8);
   await Promise.all(want.map(async (id) => {
     try {
-      const s = await getJson(`${ESPLORA}/tx/${id}/status`, 12e3);
+      const s = await esplora(`/tx/${id}/status`, 12e3);
       LIVE.txs.set(id, { confirmed: !!s.confirmed, height: s.block_height ?? null });
-    } catch { /* unknown stays unknown */ }
+    } catch { }
   }));
 }
 
-// ── the tile: an asset, a way, its steps, and the door to the sheet that does it ────────────────────────────────────────────
-const PICK = { asset: 'tac', dir: 'in' };
+const PICK = { asset: 'tac', dir: 'in', token: null };   // token: any ERC-20 named by its address (bridge/token-pick.js), in place of one of the tabs
 
+const hashWay = () => location.hash.replace(/^#/, '').toLowerCase().split('/');
+// A token named in the hash (#0x…, #0x…/out): its tile, with the name read from the token while the address stands in for it
+function openToken(addr, dir) {
+  const kept = readRuntime(localStorage).find((e) => norm(e.addr) === addr);
+  PICK.token = { addr, ticker: kept ? safeSymbol(kept.ticker, addr) : shortAddr(addr), dec: kept?.dec ?? 8, name: '' };
+  PICK.dir = dir;
+  tokenSprite(PICK.token);
+  if (kept) return;
+  readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), addr }).then((tk) => {
+    if (tk && PICK.token?.addr === addr) { PICK.token = tk; tokenSprite(tk); paintTile(); }
+  }, () => {});
+}
+// the sprite <symbol> a token's mark is drawn from (its letter), drawn again when its name is read
+function tokenSprite(tok) {
+  const host = document.getElementById('tk-usdt')?.parentNode, id = runtimeIcon(tok.addr);
+  if (!host) return;
+  const had = document.getElementById(id);
+  if (had && had.dataset.sym === tok.ticker) return;
+  if (had) had.replaceWith();
+  const sym = runtimeSymbol(document, { addr: tok.addr, sym: tok.ticker });
+  sym.dataset.sym = tok.ticker;
+  host.append(sym);
+}
 function readHash() {
-  const [a, d] = location.hash.replace(/^#/, '').toLowerCase().split('/');
-  if (Object.hasOwn(ROUTES, a)) PICK.asset = a;                      // a name that is the object's own, not one it inherits (#constructor)
+  const tk = parseTokenHash(location.hash);
+  if (tk) { openToken(tk.addr, tk.dir); return true; }
+  const [a, d] = hashWay();
+  if (!TABS.includes(a)) return !a;
+  PICK.token = null;
+  PICK.asset = a;
   PICK.dir = d === 'out' && ROUTES[PICK.asset].out ? 'out' : 'in';
+  return true;
 }
 
 function paintTile() {
-  const a = ROUTES[PICK.asset], route = a[PICK.dir];
-  $$('#bt-assets [data-asset]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.asset === PICK.asset)));
+  const tok = PICK.token, a = tok ? tokenRoute(tok, bridgeRoute) : ROUTES[PICK.asset], route = a[PICK.dir];
+  $$('#bt-assets [data-asset]').forEach((b) => b.setAttribute('aria-selected', String(!tok && b.dataset.asset === PICK.asset)));
+  const more = $('#bt-more');
+  if (more) { $('#bt-more-t').textContent = tok ? tok.ticker : 'Another token'; more.classList.toggle('on', !!tok); }
   const t = $('#bt');
   t.dataset.dir = PICK.dir;
-  t.dataset.asset = PICK.asset;
+  t.dataset.asset = tok ? 'token' : PICK.asset;
   $('#bt-flip').disabled = !a.out;
   $('#bt-flip').title = a.out ? 'Switch direction' : `${a.ticker} enters by a lock`;
   $('#bt-from').textContent = PICK.dir === 'in' ? 'Bitcoin' : 'Ethereum';
@@ -169,8 +215,8 @@ function paintTile() {
   $('#bt-from-ic').setAttribute('href', `#${CHAIN[ends(PICK.dir)[0]][0]}`);
   $('#bt-to-ic').setAttribute('href', `#${CHAIN[ends(PICK.dir)[1]][0]}`);
   $$('#bt .bt-tk use').forEach((u) => u.setAttribute('href', `#${a.icon}`));
-  const steps = $('#bt-steps'), key = `${PICK.asset}/${PICK.dir}`;
-  if (steps.dataset.key !== key) {                // drawn again only when the way changes, so its light keeps running
+  const steps = $('#bt-steps'), key = `${tok ? `x${tok.addr}` : PICK.asset}/${PICK.dir}`;
+  if (steps.dataset.key !== key) {
     steps.dataset.key = key;
     steps.innerHTML = route.steps.map((s, i) => `<li style="--i:${i}"><span class="dot" aria-hidden="true"></span>${stepHtml(s)}</li>`).join('');
   }
@@ -180,48 +226,103 @@ function paintTile() {
   const way = $('#bt-way');
   way.innerHTML = wayInner(PICK.dir, 'sm');
   way.setAttribute('aria-label', wayName(PICK.dir));
-  $('.lost a').href = a.in.href;                  // a bridge that cannot be seen is looked for where this asset's sheet is
+  $('.lost a').href = a.in.href;
   paintWait();
-  const lim = limitLine(PICK.asset, PICK.dir);
+  // a token has no minimum of its own (a new one often has no market to price it): it has only to be more than its relay fee
+  const lim = tok ? 'No fixed minimum: the amount only has to be more than its relay fee' : limitLine(PICK.asset, PICK.dir);
   $('#bt-limit').textContent = lim;
   $('#bt-limit').hidden = !lim;
-  const cost = costLine(PICK.asset, PICK.dir, COST);
+  const cost = tok ? '' : costLine(PICK.asset, PICK.dir, COST);
   $('#bt-cost').textContent = cost;
   $('#bt-cost').hidden = !cost;
-  const want = `#${PICK.asset}${PICK.dir === 'out' ? '/out' : ''}`;
-  if (location.hash !== want && !(want === '#tac' && !location.hash)) history.replaceState(null, '', want);
+  const want = tok ? tokenHash(tok.addr, PICK.dir) : `#${PICK.asset}${PICK.dir === 'out' ? '/out' : ''}`, at = hashWay()[0];
+  if ((!at || TABS.includes(at) || parseTokenHash(location.hash)) && location.hash !== want && !(want === '#tac' && !location.hash)) history.replaceState(null, '', want);
+}
+
+// The "Another token" panel: a pasted address, or a token this browser has bridged. The token is read from the chain (its symbol and decimals), the tile becomes its tile, and
+// the button goes to the front page on its bridge.
+function wireTokenPicker() {
+  const btn = $('#bt-more'), pop = $('#bt-pop'), input = $('#bt-addr'), say = $('#bt-addr-say'), mine = $('#bt-mine');
+  if (!btn || !pop || !input || !say) return;
+  const FIRST = say.textContent;
+  const toggle = (open) => { pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); if (open) input.focus(); };
+  btn.addEventListener('click', () => toggle(pop.hidden));
+  pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggle(false); btn.focus(); } });
+  const use = (tk) => {
+    PICK.token = tk; PICK.dir = 'out';
+    tokenSprite(tk); paintTile();
+    say.textContent = `${tk.ticker}${tk.name ? `, ${tk.name}` : ''}: ${tk.dec} decimals. The tile below is for it.`;
+    input.removeAttribute('aria-invalid');
+  };
+  const bad = (m) => { input.setAttribute('aria-invalid', 'true'); say.textContent = m; };
+  let seq = 0, timer = 0;
+  async function choose(v) {
+    const addr = norm(v), my = ++seq;
+    say.textContent = 'Reading the token…';
+    let tk = null;
+    try { tk = await readToken({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), addr }); } catch { }
+    if (my !== seq) return;
+    if (!tk) return bad('That address is not an ERC-20 token on Ethereum. Check it and paste it again.');
+    use(tk);
+  }
+  input.addEventListener('input', () => {
+    clearTimeout(timer); seq++;
+    const v = input.value.trim();
+    input.removeAttribute('aria-invalid');
+    if (!v) { say.textContent = FIRST; return; }
+    if (isAddr(v)) { timer = setTimeout(() => choose(v), 250); return; }
+    if (v.length >= 42) return bad('That is not a token address: it is 0x and then 40 hex characters.');
+    say.textContent = 'Keep typing, or paste the whole address.';
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && isAddr(input.value)) { e.preventDefault(); clearTimeout(timer); choose(input.value.trim()); } });
+  try {
+    const list = readRuntime(localStorage);
+    if (list.length && mine) {
+      mine.hidden = false;
+      for (const e of list) {
+        const li = document.createElement('li'), b = document.createElement('button'), addr = norm(e.addr);
+        b.type = 'button';
+        const tk = { addr, ticker: safeSymbol(e.ticker, addr), dec: e.dec ?? 8, name: '' };
+        tokenSprite(tk);
+        const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), u = document.createElementNS(ns, 'use');
+        svg.setAttribute('class', 'tk'); svg.setAttribute('aria-hidden', 'true'); u.setAttribute('href', `#${runtimeIcon(addr)}`); svg.append(u);
+        const small = document.createElement('small'); small.textContent = shortAddr(addr);
+        b.append(svg, document.createTextNode(`${tk.ticker} `), small);
+        b.addEventListener('click', () => { input.value = addr; use(tk); });
+        li.append(b); mine.append(li);
+      }
+    }
+  } catch { }
 }
 
 function wireTile() {
   $('#bt-assets').addEventListener('click', (e) => {
     const b = e.target.closest('[data-asset]');
     if (!b) return;
+    PICK.token = null;
     PICK.asset = b.dataset.asset;
     if (!ROUTES[PICK.asset].out) PICK.dir = 'in';
     paintTile();
   });
   $('#bt-assets').addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    const keys = Object.keys(ROUTES), i = keys.indexOf(PICK.asset);
-    PICK.asset = keys[(i + (e.key === 'ArrowRight' ? 1 : keys.length - 1)) % keys.length];
+    const i = TABS.indexOf(PICK.asset);
+    PICK.token = null;
+    PICK.asset = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
     if (!ROUTES[PICK.asset].out) PICK.dir = 'in';
     paintTile();
     $(`#bt-assets [data-asset="${PICK.asset}"]`).focus();
   });
   $('#bt-flip').addEventListener('click', () => {
-    if (!ROUTES[PICK.asset].out) return;
+    if (!PICK.token && !ROUTES[PICK.asset].out) return;
     PICK.dir = PICK.dir === 'in' ? 'out' : 'in';
     paintTile();
   });
-  addEventListener('hashchange', () => { readHash(); paintTile(); });
+  addEventListener('hashchange', () => { if (readHash()) paintTile(); });
 }
 
-// ── your bridges: every bridge this browser has under way, from the front page's journals ───────────────────────────────
 let ROWS = [];
-// Moving them on from this page (mover.js, loaded when asked): the presses it can make itself
 let MV = null, MVP = null;
-// What a row waits on its holder for, given the chains' figures; a step the chains say is ready is not put to the holder while the mover has this bridge's key open
-// and is free to take it (it takes nothing while a press of its own runs, a mint's wait for the relay lasting minutes)
 const nxt = (r) => nextOf(r, LIVE, !!(MV?.open && !MV.pressing && r.pub === MV.pub));
 
 function rowHtml(r) {
@@ -229,15 +330,14 @@ function rowHtml(r) {
   const nx = nxt(r), live = liveLine(r, LIVE);
   const to = `<span class="cc" role="img" aria-label="to ${CHAIN[ends(r.dir)[1]][1]}"><span aria-hidden="true">→</span>${mk(ends(r.dir)[1])}</span>`;
   const ticks = r.steps.map((s, i) => `<i class="${i < r.at ? 'y' : i === r.at && !r.done ? 'now' : ''}" title="${esc(s)}"></i>`).join('');
-  // the last step it has done (the bar shows the one it is on)
-  const where = r.done ? (r.paid ? 'Sent' : 'Arrived') : r.back ? 'Moved back to your Bitcoin address' : r.held ? 'Waiting for you' : r.at > 0 ? r.steps[r.at - 1] : 'Started';
-  // with the key open here, a bridge of that key offers its presses (track.js `acts`) as buttons; one that goes on by itself says so
+  const where = r.done ? (r.paid ? 'Sent' : 'Arrived') : r.back ? 'Moved back to your Bitcoin address' : r.moving ? 'Moving back to your Bitcoin address' : r.held ? 'Waiting for you' : r.at > 0 ? r.steps[r.at - 1] : 'Started';
   const mine = MV?.open && r.pub === MV.pub && !r.done && !r.back;
   const btn = (x) => `<button type="button" class="${x.main ? 'mb-due' : 'mb-alt'}" data-mv-act="${x.kind}" data-id="${esc(r.id)}">${esc(MV.armed(r.id) && x.kind === 'cancel' ? 'Yes, cancel it' : MV.armed(r.id) && x.kind === 'force' ? 'Yes, send it now' : x.label)}</button>`;
   const act = mine && r.acts?.length ? r.acts.map(btn).join('')
     : mine && r.dir === 'out' && r.stage === 'covered' && nx.due === 'Send to Bitcoin' ? '<span class="mb-self">Goes on by itself</span>'
     : nx.due
     ? `<a class="mb-due" href="${r.href}">${esc(nx.due)} <span aria-hidden="true">→</span></a>`
+    : r.done && r.dir === 'out' && !r.paid ? `<a class="mb-open" href="/#bitcoin/notes" title="It arrived at your Taproot address. Move it to your Bitcoin address to send it on Bitcoin.">Send or move it <span aria-hidden="true">→</span></a>`
     : r.done || r.back ? '' : nx.self ? '<span class="mb-self">Goes on by itself</span>'
     : `<a class="mb-open" href="${r.href}">Open to move it on <span aria-hidden="true">→</span></a>`;
   const links = [
@@ -245,12 +345,13 @@ function rowHtml(r) {
     r.ethTx ? `<a href="https://etherscan.io/tx/${esc(r.ethTx)}" target="_blank" rel="noopener" title="Ethereum transaction" aria-label="Ethereum transaction">${mk('eth')} tx</a>` : '',
   ].filter(Boolean).join('');
   return `<li class="mb${r.done ? ' done' : ''}${nx.due ? ' due' : ''}" data-dir="${r.dir}">
-    <svg class="tk" aria-hidden="true"><use href="#${a.icon}"/></svg>
+    <svg class="tk" aria-hidden="true"><use href="#${esc(a.icon)}"/></svg>
     <div class="mb-m">
-      <div class="mb-t"><b class="num">${fmtAmount(r.amount, a.dp)} ${a.ticker}</b>${to}<small>${r.since ? ago(r.since) : ''}</small></div>
+      <div class="mb-t"><b class="num">${fmtAmount(r.amount, a.dp, a.dec)} ${esc(a.ticker)}</b>${to}<small>${r.since ? ago(r.since) : ''}</small></div>
       <div class="mb-r" role="img" aria-label="${esc(where)}">${ticks}</div>
       <div class="mb-w"><span>${stepHtml(where)}</span>${live ? `<span class="mb-live">${esc(live)}</span>` : ''}</div>
       ${r.note ? `<p class="mb-n">${esc(r.note)}</p>` : ''}
+      <p class="mb-n mb-said" role="status" data-id="${esc(r.id)}"${SAID?.id === r.id ? '' : ' hidden'}>${SAID?.id === r.id ? saidHtml(SAID) : ''}</p>
     </div>
     <div class="mb-a">${act}${links ? `<span class="mb-x">${links}</span>` : ''}</div>
   </li>`;
@@ -260,9 +361,8 @@ function paintMine() {
   const box = $('#mine');
   box.hidden = ROWS.length === 0;
   const due = ROWS.filter((r) => nxt(r).due).length;
-  document.title = `${due ? `(${due}) ` : ''}${TITLE}`;               // a tab left open says when a bridge needs its holder
+  document.title = `${due ? `(${due}) ` : ''}${TITLE}`;
   if (!ROWS.length) return;
-  // what needs its holder first (the chains' word counts as well as the journal's), then what is on its way, newest first; arrivals last
   const rank = (r) => (nxt(r).due ? 0 : r.done || r.back ? 2 : 1);
   ROWS.sort((a, b) => rank(a) - rank(b) || (b.since || 0) - (a.since || 0));
   const mv = $('#mine-mv');
@@ -273,8 +373,6 @@ function paintMine() {
   paintBell();
 }
 
-// ── a tab left open: told when a bridge needs its holder, and when one arrives ───────────────────────────────────────────
-// Off until asked for (the browser's own permission prompt comes with the press). A change is announced once, never the state a page opens on.
 const TITLE = document.title;
 const BELL = 'tacit-bridge-notify-v1';
 const canBell = () => { try { return 'Notification' in window; } catch { return false; } };
@@ -291,13 +389,13 @@ function notifyChanges() {
   SEEN = now;
 }
 function ping(r, kind) {
-  const a = ROUTES[r.asset] || ROUTES.tac, amt = `${fmtAmount(r.amount, a.dp)} ${a.ticker}`, due = nxt(r).due;
+  const a = ROUTES[r.asset] || ROUTES.tac, amt = `${fmtAmount(r.amount, a.dp, a.dec)} ${a.ticker}`, due = nxt(r).due;
   try {
     const n = new Notification(kind === 'due' ? `${amt} bridge needs you` : r.paid ? `${amt} was sent` : `${amt} has arrived`, {
       body: kind === 'due' ? `${due}: open the app to finish it.` : r.paid ? 'It is with the address you paid, to claim as a private payment.' : r.dir === 'in' ? 'It is private on Ethereum now.' : 'It is on your Bitcoin address.', tag: `${r.dir}:${r.id}`,
     });
     n.onclick = () => { window.focus(); location.href = r.href; n.close(); };
-  } catch { /* a browser that refuses a notification keeps the tab title */ }
+  } catch { }
 }
 function paintBell() {
   const b = $('#mine-bell');
@@ -315,24 +413,29 @@ function wireBell() {
       if (bellOn()) { localStorage.setItem(BELL, '0'); paintBell(); return; }
       if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') { paintBell(); return; }
       localStorage.setItem(BELL, '1');
-    } catch { /* storage or permission blocked: the title still shows it */ }
+    } catch { }
     paintBell();
   });
 }
-// How long ago the chains were last read, so a page left open can be trusted as live.
 function paintAge() {
   const t = $('#mine-t');
   if (t && LIVE.at) t.textContent = `checked ${ago(LIVE.at)}`;
 }
 
+let SAYAT = null, SAID = null;
+const saidHtml = (s) => `${esc(s.text)}${s.front ? ` <a href="${esc(typeof s.front === 'string' ? s.front : '/#bridge')}">Do it on the front page →</a>` : ''}`;
+function paintSaid() {
+  for (const p of $$('#mine-l .mb-said')) { const on = !!SAID && p.dataset.id === SAID.id; p.hidden = !on; p.innerHTML = on ? saidHtml(SAID) : ''; }
+}
 function mineSay(text, front = false) {
-  const el = $('#mine').hidden ? $('#lost-s') : $('#mine-s');           // with no bridge listed there is no list to put it under
+  if (SAYAT && ROWS.some((r) => r.id === SAYAT)) { SAID = text ? { id: SAYAT, text, front } : null; paintSaid(); return; }
+  const el = $('#mine').hidden ? $('#lost-s') : $('#mine-s');
   for (const o of [$('#mine-s'), $('#lost-s')]) if (o && o !== el) { o.hidden = true; o.innerHTML = ''; }
   if (!el) return;
   el.hidden = !text;
-  el.innerHTML = text ? `${esc(text)}${front ? ' <a href="/#bridge">Do it on the front page →</a>' : ''}` : '';
+  el.innerHTML = text ? `${esc(text)}${front ? ` <a href="${esc(typeof front === 'string' ? front : '/#bridge')}">Do it on the front page →</a>` : ''}` : '';
 }
-const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=79669c96').then((m) => {
+const loadMover = () => (MVP ||= import('/bridge/mover.js?cb=a5199567').then((m) => {
   const b = $('#mine-mv');
   MV = m.mountMover({ repaint: () => { readMine.sig = null; readMine(); }, say: mineSay,
     onState: (on) => { if (b) { b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Moving them on here' : 'Move them on here'; } } });
@@ -345,11 +448,10 @@ function wireMove() {
     try { await (await loadMover()).toggle(); } catch { return; }
     readMine.sig = null; readMine();
   });
-  // "Can't see a bridge?": the key opened here, a look through its Bitcoin address now, and the way to find a bridge out from its burn
   $('#lost-a')?.addEventListener('click', async (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
     e.preventDefault();
-    try { const m = await loadMover(); if (!m.open && !(await m.toggle())) return; $('#lost-form').hidden = false; await m.find(true); } catch { /* said on the line */ }
+    try { const m = await loadMover(); if (!m.running && !(await m.toggle())) return; $('#lost-form').hidden = false; await m.find(true); } catch { }
     readMine.sig = null; readMine();
   });
   $('#lf-go')?.addEventListener('click', async () => {
@@ -359,14 +461,17 @@ function wireMove() {
   });
   $('#mine-l').addEventListener('click', (e) => {
     const a = e.target.closest('[data-mv-act]');
-    if (a && MV) MV.press(a.dataset.mvAct, ROWS.find((r) => r.id === a.dataset.id));
+    if (!a || !MV) return;
+    const id = a.dataset.id;
+    SAYAT = id; SAID = null; mineSay('Working on it…');
+    Promise.resolve(MV.press(a.dataset.mvAct, ROWS.find((r) => r.id === id))).finally(() => { if (SAYAT === id) SAYAT = null; });
   });
 }
 
 function readMine() {
   let rows = [];
   try { rows = readBridges(localStorage); } catch { rows = []; }
-  const sig = JSON.stringify(rows.map((r) => [r.id, r.stage, r.due, r.at, nxt(r).due]));
+  const sig = JSON.stringify(rows.map((r) => [r.id, r.stage, r.due, r.at, nxt(r).due, r.note, r.checkNote, (r.acts || []).map((x) => x.kind).join()]));
   const changed = sig !== readMine.sig;
   readMine.sig = sig;
   ROWS = rows;
@@ -374,10 +479,8 @@ function readMine() {
   return changed;
 }
 
-// ── the walk-through: steppers that play when they are seen, and a press picks a step ───────────────────────────────────
 function wireSteppers() {
   for (const fig of $$('[data-stepper]')) {
-    // the list of steps sits beside the drawing, in the same section
     const steps = $$(`.st-l[data-for="${fig.dataset.for}"] [data-step]`, fig.closest('section'));
     const n = steps.length;
     let at = 0, timer = null, held = false;
@@ -399,7 +502,6 @@ function wireSteppers() {
   }
 }
 
-// The note: one commitment format on both chains; a bridge burns one note and mints a fresh one of the same value.
 function wireNote() {
   const fig = $('#note-fig');
   if (!fig) return;
@@ -418,7 +520,6 @@ function wireNote() {
   }
 }
 
-// Burn, prove, mint: one switch turns the drawing and its words to the other way.
 function wireMoves() {
   const fig = $('#mv'), caps = $('.mvc');
   if (!fig) return;
@@ -433,7 +534,6 @@ function wireMoves() {
   set('in');
 }
 
-// Under the hood: one switch shows the way in or the way out, its steps and its drawing.
 function wireHood() {
   const box = $('#hood');
   if (!box) return;
@@ -444,7 +544,6 @@ function wireHood() {
   $$('#hood-dir button').forEach((b) => b.addEventListener('click', () => set(b.dataset.dir)));
 }
 
-// Who checks what: a press on a hop names who checks it.
 function wireChecks() {
   const box = $('#ck');
   if (!box) return;
@@ -463,21 +562,20 @@ function revealOnScroll() {
   els.forEach((e) => io.observe(e));
 }
 
-// The live picture of both chains kept in step, drawn when it comes near.
 function mountLive() {
   const host = $('#live-v');
   if (!host || !('IntersectionObserver' in window)) return;
   const io = new IntersectionObserver((es) => {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
-    import('/weld/flow/viz.js?cb=385547bd').then((m) => m.mountFlow(host, {})).catch(() => { $('#live').hidden = true; });
+    import('/weld/flow/viz.js?cb=8a44ba00').then((m) => m.mountFlow(host, {})).catch(() => { $('#live').hidden = true; });
   }, { rootMargin: '400px' });
   io.observe(host);
 }
 
-// ── start ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 readHash();
 wireTile();
+wireTokenPicker();
 paintTile();
 readMine();
 wireSteppers();
@@ -485,19 +583,16 @@ wireNote();
 wireMoves();
 wireHood();
 wireChecks();
-// On a narrow screen a wide drawing scrolls inside its frame: it opens on its middle, where the proof is.
 const centre = () => $$('.fig.big').forEach((f) => { if (f.scrollWidth > f.clientWidth) f.scrollLeft = (f.scrollWidth - f.clientWidth) / 2; });
 centre();
 addEventListener('resize', centre);
-// Motion runs only where it can be seen. The tile, the proof lines, the bridges list and each drawing run their animations (CSS and
-// SVG) while they are in view in a visible tab, and hold still otherwise; a reader who asks for less motion gets none of it.
 function gateMotion() {
   document.documentElement.classList.add('m');
   const els = $$('.fig, #bt, .pf, #mine'), seen = new Map();
   const apply = (el) => {
     const on = !!seen.get(el) && !document.hidden && !reduce;
     el.dataset.run = on ? '1' : '0';
-    for (const s of el.matches('svg') ? [el] : $$('svg', el)) { try { on ? s.unpauseAnimations() : s.pauseAnimations(); } catch { /* not an SVG root */ } }
+    for (const s of el.matches('svg') ? [el] : $$('svg', el)) { try { on ? s.unpauseAnimations() : s.pauseAnimations(); } catch { } }
   };
   if (!('IntersectionObserver' in window)) { els.forEach((el) => { seen.set(el, true); apply(el); }); return; }
   const io = new IntersectionObserver((es) => { for (const e of es) { seen.set(e.target, e.isIntersecting); apply(e.target); } }, { rootMargin: '60px' });
@@ -510,8 +605,7 @@ mountLive();
 
 async function tick() {
   readCosts();
-  await readProofs().catch(() => {});
-  await readTxs(ROWS);
+  await Promise.all([readProofs().catch(() => {}), readTxs(ROWS)]);
   paintMine();
   paintTile();
   paintAge();
@@ -521,7 +615,6 @@ wireMove();
 tick();
 readSupply();
 setInterval(() => { if (!document.hidden) tick(); }, 60e3);
-// The front page writes its journals as it moves a bridge on; another tab's write arrives here at once.
 addEventListener('storage', (e) => { if (!e.key || /^tacit-(burndep|crossout)-bridge-v1:/.test(e.key)) readMine(); });
 setInterval(() => { if (!document.hidden) readMine(); paintAge(); }, 5e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - LIVE.at > 60e3) tick(); });

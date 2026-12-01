@@ -48,7 +48,11 @@ const srv = createServer((req, res) => {
   if (!f.startsWith(DAPP) || !existsSync(f) || statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': types[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
   res.end(readFileSync(f));
-}).listen(0);
+});
+await new Promise((resolve, reject) => {
+  srv.once('error', reject);
+  srv.listen(0, '127.0.0.1', resolve);
+});
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 
 // Installed into the page: a fake ctx whose book and executors each test scripts.
@@ -77,6 +81,8 @@ const SETUP = () => {
     listings: () => W.listings,
     loadListings: async () => { rec('loadListings', {}); },
     loadBids: async () => W.bids,
+    // which lots the bridge tracks, by outpoint, as the wallet library answers it; W.track is { 'txid:vout': 'tracked' | 'untracked' | 'new' }
+    tracking: async (raws) => new Map(raws.map((r) => r.asset_outpoint && `${r.asset_outpoint.txid}:${r.asset_outpoint.vout}`).filter((k) => k && W.track?.[k]).map((k) => [k, W.track[k]])),
     loadStats: async () => ({ trades: [{ ts: now - 60, price_sats: 20000, amount: TAC(100), txid: 'ab'.repeat(32) }] }),
     btcUsd: () => 100000,
     me: () => W.me,
@@ -112,6 +118,7 @@ const SETUP = () => {
     bridged: W.bridgedNotes ? { list: async () => ({ notes: W.bridgedNotes, unread: 0 }), move: async (n, cb) => { rec('move', n.txid); cb?.('commit-start'); cb?.('reveal-start'); if (W.moveFail) throw new Error(W.moveFail); return { reveal_txid: 'cd'.repeat(32) }; } } : undefined,
     prepare: (raws) => rec('prepare', raws.map((r) => r.sale_id || r.intent_id)),
     onLotCheck: (fn) => { W.lotCheck = fn; return () => { if (W.lotCheck === fn) W.lotCheck = null; }; },
+    afterBuyNote: (o) => (W.buyNote ? `<p class="bm-q">Shield it: ${o.got} for ${o.spent} sats</p>` : ''),   // (the page that hosts the sheet may say what to do with what was bought)
     after: {
       bought: async (o) => rec('bought', { amount: String(o.amount), ids: o.ids }),
       sold: async (o) => rec('sold', { amount: String(o.amount), ids: o.ids }),
@@ -127,7 +134,10 @@ const SETUP = () => {
 };
 
 let passed = 0;
-const b = await chromium.launch();
+const systemChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  || (existsSync(systemChrome) ? systemChrome : undefined);
+const b = await chromium.launch(executablePath ? { executablePath } : {});
 async function fresh() {
   const page = await b.newPage({ viewport: { width: 1100, height: 900 } });
   const errs = [];
@@ -158,7 +168,7 @@ const test = async (name, fn) => {
 };
 
 await test('market buy: two listings in one batch, then the seller-confirmed offer; review numbers = what runs', async (page) => {
-  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 50, 10100), W.intent('i1', 10, 2050)]; });
+  await page.evaluate(() => { const W = window.__w; W.buyNote = true; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 50, 10100), W.intent('i1', 10, 2050)]; });
   await mount(page); await settle(page, 300);
   await page.fill('[data-k=amount]', '40000'); await settle(page);
   const q = await page.textContent('[data-k=quote]');
@@ -171,6 +181,7 @@ await test('market buy: two listings in one batch, then the seller-confirmed off
   const done = await waitModal(page, /Bought/);
   await shot(page, 'done-buy');
   assert.match(done, /Bought 160 TAC/);
+  assert.match(done, /Shield it: 16000000000 for 32150 sats/, 'a page that hosts the sheet can say what to do with what was bought, under the receipt');
   const batch = await calls(page, 'takePreauthBatch');
   assert.deepEqual(batch[0].args, ['p1', 'p2']);
   const takes = await calls(page, 'takeAsk');
@@ -180,7 +191,7 @@ await test('market buy: two listings in one batch, then the seller-confirmed off
 });
 
 await test('a taken listing re-routes to the next one inside the confirmed price and budget', async (page) => {
-  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'preauth sale not found — refresh listings' : null); });
+  await page.evaluate(() => { const W = window.__w; W.buyNote = false; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'preauth sale not found — refresh listings' : null); });
   await mount(page); await settle(page, 300);
   await page.fill('[data-k=amount]', '20500'); await settle(page);
   await clickGo(page);
@@ -189,9 +200,24 @@ await test('a taken listing re-routes to the next one inside the confirmed price
   await modalPrimary(page);
   const done = await waitModal(page, /Bought|Nothing/);
   assert.match(done, /Bought 100 TAC/);
+  assert.doesNotMatch(done, /Shield it/, 'a host that says nothing adds nothing');
   assert.match(done, /re-routed/);
   const takes = (await calls(page, 'takeAsk')).map((c) => c.args.id);
   assert.deepEqual(takes, ['p1', 'p2']);
+});
+
+await test('an offer found spent stays out of later quotes while the feed still lists it', async (page) => {
+  await page.evaluate(() => { const W = window.__w; W.buyNote = false; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p2', 100, 20200)]; W.fail.takeAsk = (id) => (id === 'p1' ? 'asset outpoint already spent' : null); });
+  await mount(page); await settle(page, 300);
+  await page.fill('[data-k=amount]', '20500'); await settle(page);
+  await clickGo(page); await modalPrimary(page);
+  assert.match(await waitModal(page, /Bought|Nothing/), /Bought 100 TAC/);
+  assert.deepEqual((await calls(page, 'takeAsk')).map((c) => c.args.id), ['p1', 'p2']);
+  await page.waitForTimeout(650); await page.click('.bm-modal .bm-mfoot .bm-go');
+  await page.evaluate(() => { const W = window.__w; W.listings = [W.preauth('p1', 100, 20000), W.preauth('p4', 100, 20800)]; return window.__ctl.refresh({ force: true }); });
+  await page.fill('[data-k=amount]', '21000'); await settle(page, 400);
+  const quote = await page.evaluate(() => document.querySelector('[data-k=quote]')?.textContent.replace(/\s+/g, ' ') || '');
+  assert.match(quote, /20,800/); assert.doesNotMatch(quote, /20,000/);
 });
 
 await test('a re-route that would break the price limit stops instead', async (page) => {
@@ -262,13 +288,13 @@ await test('limit sell lists in walk-away pieces', async (page) => {
   await page.click('[data-act=side][data-v=sell]');
   await page.click('[data-act=type][data-v=limit]'); await settle(page);
   await page.fill('[data-k=limit-price]', '250');
-  await page.fill('[data-k=amount]', '70'); await settle(page);
+  await page.fill('[data-k=amount]', '750'); await settle(page);
   await clickGo(page); await modalPrimary(page);
   await waitModal(page, /Listed/);
   const l = (await calls(page, 'listForSale'))[0].args;
-  assert.equal(l.k, 7);
-  assert.equal(l.amountBase, '7000000000');
-  assert.equal(l.perLotSats, 2500);
+  assert.equal(l.k, 3);
+  assert.equal(l.amountBase, '75000000000');
+  assert.equal(l.perLotSats, 62500);
 });
 
 await test('the lots of a plan are checked ahead while its review is open, and the buy says how far the check has got', async (page) => {
@@ -611,6 +637,90 @@ await test('a sell that finds only online-only bids and a far bid shows both cho
   assert.ok(await page.$('[data-act=inc-manual-now]'), 'online-only bids can be included');
   assert.ok(await page.$('[data-act=allow-price]'), 'the far bid can be taken explicitly');
   assert.ok(await page.$('[data-act=to-limit]'), 'listing at a price stays on offer');
+});
+
+await test('a sell that passes over better online-only bids says so, names them, and offers them on the spot', async (page) => {
+  await page.evaluate(() => { const W = window.__w; W.bids = [W.bid('auto', 300, 54000, { watchtower: true }), W.bid('top', 888, 176712), W.bid('mid', 2000, 380000)]; });
+  await mount(page); await settle(page, 300);
+  // the book tells the two kinds of bid apart where the bids are
+  assert.equal(await page.$$eval('[data-k=bids] .bm-row.bid.slow', (r) => r.length), 2, 'both online-only bids are marked slow');
+  assert.equal(await page.$$eval('[data-k=bids] .bm-row.bid:not(.slow) .bm-dot.auto', (r) => r.length), 1, 'the auto-settling bid keeps its dot');
+  assert.match(await page.textContent('[data-k=bid-kinds]'), /sells in about a minute.*slow.*only when the bidder is online · can take hours/);
+  await page.click('[data-act=side][data-v=sell]'); await settle(page);
+  await page.fill('[data-k=amount]', '888'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.match(q, /You sell300 TAC of 888/);
+  assert.match(q, /Only 300 of your 888 TAC sells now; 588 TAC stays in your wallet\. 2 bids up to 199\.00 sats\/TAC \(2,888 TAC\) are left out: they sell only when the bidder is online, which can take hours\./);
+  assert.doesNotMatch(q, /has no matching bid/);
+  assert.equal(await page.textContent('[data-k=go]'), 'Review sell of 300 TAC');
+  await page.click('[data-act=inc-manual-now]'); await settle(page);
+  assert.equal(await page.textContent('[data-k=go]'), 'Review sell');
+  const q2 = await page.textContent('[data-k=quote]');
+  assert.match(q2, /You sell888 TAC/);
+  assert.match(q2, /Average price199\.00 sats\/TAC/);
+  assert.match(q2, /Completes when each bidder's wallet settles — some may take hours\./);
+  assert.equal(await page.$('[data-act=inc-manual-now]'), null, 'nothing is left to include');
+});
+
+await test('a lot the bridge does not track is marked in the book, named before a buy, and can be left out', async (page) => {
+  await page.evaluate(() => {
+    const W = window.__w, op = (c, vout) => ({ asset_outpoint: { txid: c.repeat(64), vout, value: 546 } });
+    W.listings = [W.preauth('stay', 100, 19000, op('a', 0)), W.preauth('ok', 100, 20000, op('b', 1)), W.preauth('fresh', 100, 21000, op('c', 0))];
+    W.track = { [`${'a'.repeat(64)}:0`]: 'untracked', [`${'b'.repeat(64)}:1`]: 'tracked', [`${'c'.repeat(64)}:0`]: 'new' };
+  });
+  await mount(page); await settle(page, 400);
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.stay', (r) => r.map((x) => x.textContent).join()), 'no bridge', 'only the untracked lot is marked');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /no bridge.*the bridge to Ethereum does not track this TAC · it may have to stay on Bitcoin/);
+  // a lot made since the bridge last looked is marked as its own thing, so a lot with no mark is one the bridge tracks
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask .bm-tag.young', (r) => r.map((x) => x.textContent).join()), 'not checked', 'the lot the bridge has not reached is marked too');
+  assert.equal(await page.$$eval('[data-k=asks] .bm-row.ask', (rows) => rows.filter((r) => !r.querySelector('.bm-tag.stay, .bm-tag.young')).length), 1, 'and only the tracked lot has no mark');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /not checked.*the bridge has not checked this TAC yet · it cannot say if it will cross/);
+  // a buy that reaches it says so, with the same way to leave it out; and leaving out takes neither kind
+  await page.fill('[data-k=amount]', '60000'); await settle(page);
+  const q0 = await page.textContent('[data-k=quote]');
+  assert.match(q0, /You get300 TAC/);
+  assert.match(q0, /100 TAC of this \(one piece\) is TAC the bridge to Ethereum has not checked yet\. It cannot say whether it will be able to cross\./);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /You get100 TAC/, 'with 60,000 sats and only tracked TAC wanted, neither the untracked lot nor the too-new one is taken');
+  assert.match(await page.textContent('[data-k=ask-kinds]'), /buying only TAC the bridge tracks · undo/);
+  await page.click('[data-act=all-lots]'); await settle(page);
+  await page.fill('[data-k=amount]', '40000'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.match(q, /You get200 TAC/);
+  assert.match(q, /100 TAC of this \(one piece\) is TAC the bridge to Ethereum does not track\. It trades on Bitcoin, and may never be able to cross\./);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  const q2 = await page.textContent('[data-k=quote]');
+  assert.doesNotMatch(q2, /does not track/);
+  assert.match(q2, /Buying only TAC the bridge to Ethereum tracks\./);
+  assert.match(q2, /You get100 TAC/, 'the 40,000 sats now reach the tracked lot alone (the next one is past the budget)');
+  await clickGo(page);
+  await modalPrimary(page);
+  await waitModal(page, /Bought/);
+  assert.deepEqual([...(await calls(page, 'takePreauthBatch')).flatMap((c) => c.args), ...(await calls(page, 'takeAsk')).map((c) => c.args.id)], ['ok'], 'the untracked lot was not bought');
+});
+
+await test('a lot nothing is known of is marked not checked once the bridge\'s list has been read, and its mark is not lost while the list is read again', async (page) => {
+  await page.evaluate(() => {
+    const W = window.__w, op = (c, vout) => ({ asset_outpoint: { txid: c.repeat(64), vout, value: 546 } });
+    W.listings = [W.preauth('stay', 100, 19000, op('a', 0)), W.preauth('unread', 100, 20000, op('b', 1)), W.preauth('ok', 100, 21000, op('c', 0))];
+    W.track = { [`${'a'.repeat(64)}:0`]: 'untracked', [`${'c'.repeat(64)}:0`]: 'tracked' };      // nothing is said of the second
+  });
+  await mount(page); await settle(page, 400);
+  const marks = () => page.$$eval('[data-k=asks] .bm-row.ask', (rows) => rows.map((r) => r.querySelector('.bm-tag.stay, .bm-tag.young')?.textContent || '-').sort().join());
+  assert.equal(await marks(), '-,no bridge,not checked', 'the unread lot is not left looking like a tracked one');
+  // the host has nothing to say for a moment (it is loading the bridge's list again): the marks stand
+  await page.evaluate(() => { window.__w.track = {}; });
+  await page.evaluate(() => window.__ctl.refresh({ force: true })); await settle(page, 400);
+  assert.equal(await marks(), '-,no bridge,not checked', 'a lot that was marked keeps its mark');
+  // with only tracked TAC wanted and none within reach, the way back is in the quote
+  await page.fill('[data-k=amount]', '20000'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /100 TAC of this \(one piece\) is TAC the bridge to Ethereum does not track/);
+  await page.click('[data-act=tracked-only]'); await settle(page);
+  const q = await page.textContent('[data-k=quote]');
+  assert.doesNotMatch(q, /You get/, 'the 20,000 sats reach no tracked lot (it is at 21,000)');
+  assert.match(q, /Buying only TAC the bridge to Ethereum tracks\./, 'and the quote that finds nothing still says why');
+  await page.click('[data-k=quote] [data-act=all-lots]'); await settle(page);
+  assert.match(await page.textContent('[data-k=quote]'), /You get100 TAC/, 'its Include the rest brings the lots back');
 });
 
 await test('a resting order joins the book only where the book is near the last trade', async (page) => {

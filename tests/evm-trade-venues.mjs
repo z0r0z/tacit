@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import {
   ZERO_ADDR, TAC_ERC20, TAC_POOL_ASSET_ID, CETH_POOL_ASSET_ID,
   ZROUTER, ZQUOTER_V2, PRECISION_ROUTE, PRECISION_LENS, PRECISION_POLICY, PRECISION_GUARD,
-  PRECISION_POOL, TACIT_AMM, TACIT_AMM_TIERS, TACIT_AMM_UNIT_SCALE, BOARD_V2, BOARD_V1, BOARD_VIEW,
+  PRECISION_POOL, TACIT_AMM, CONF_ROUTER, TACIT_AMM_TIERS, TACIT_AMM_UNIT_SCALE, BOARD_V2, BOARD_V1, BOARD_VIEW,
   BOARD_SWAP_BOL, MULTICALL3, VENUES, WETH, ZQUOTER_V4, V4_TAC_POOLS,
   makeEvmTradeVenues, zswapDeepLink, encErc20Allowance, encErc20Approve, encErc20BalanceOf, decUint256,
   _internal,
@@ -297,9 +297,9 @@ const B32 = '0x' + 'ab'.repeat(32);
 
   const venues = makeEvmTradeVenues({ ethCall });
   const result = await venues.quoteAll({ dir: 'ETH_TO_TAC', amountIn: 10n ** 16n, account: A1, includeZQuoter: true });
-  // quotePrecision issues two sequential batches (quoteBest, then effFee+routable), quoteTacitAmm, quoteBoards
-  // and the v4 pools one each — 5 Multicall3 round-trips total; zQuoter never goes through one.
-  assert.equal(calls.agg3, 5, 'precision (x2) + tacit-amm + boards + v4 pools batch through Multicall3; zQuoter never does');
+  // quotePrecision is one batch (quoteBest, with effFee+routable for the pool it is expected to name beside it, the pool this mock names), quoteTacitAmm,
+  // quoteBoards and the v4 pools one each — 4 Multicall3 round-trips total; zQuoter never goes through one.
+  assert.equal(calls.agg3, 4, 'precision + tacit-amm + boards + v4 pools batch through Multicall3; zQuoter never does');
   assert.ok(boardTokens.every((t) => t === WETH.slice(2).toLowerCase() || t === TAC_ERC20.slice(2).toLowerCase()), 'the boards are asked about WETH and TAC, never native ETH');
   assert.ok(boardTokens.includes(WETH.slice(2).toLowerCase()), 'WETH is one side of the board query');
   assert.equal(result.v4.length, V4_TAC_POOLS.length);
@@ -400,6 +400,64 @@ const B32 = '0x' + 'ab'.repeat(32);
   assert.equal(tacitTacInBuilt.approval.token.toLowerCase(), TAC_ERC20.toLowerCase());
   assert.equal(tacitTacInBuilt.approval.spender.toLowerCase(), TACIT_AMM.toLowerCase());
   ok('build() sends a TAC-in Tacit AMM swap direct to the AMM (approve first), never through snwap');
+
+  // With the seller's EIP-2612 permit the same sale is one call into the confidential router (bound to the same AMM), which pulls the TAC by the permit.
+  assert.equal(tacitTacInBuilt.approval.permitSpender.toLowerCase(), CONF_ROUTER.toLowerCase(), 'the permit is signed to the router, not the AMM');
+  const dl = 1900000000n, rs = { r: '0x' + '11'.repeat(32), s: '0x' + '22'.repeat(32) };
+  const permit = { value: tacitTacInQuote.amountIn, deadline: dl, v: 27, ...rs };
+  const viaRouter = venues.build({ quote: tacitTacInQuote, dir: 'TAC_TO_ETH', account: A1, slippageBps: 50, deadline: dl, permit });
+  assert.equal(viaRouter.to.toLowerCase(), CONF_ROUTER.toLowerCase());
+  assert.equal(viaRouter.value, 0n);
+  assert.equal(viaRouter.approval, null, 'a permit leaves nothing to approve');
+  const minOutTac = (tacitTacInQuote.amountOut * 9950n) / 10000n;
+  assert.equal(viaRouter.data.toLowerCase(), cast('calldata', 'swapPublicWithPermit(address,address,uint32,uint256,uint256,uint64,address,uint8,bytes32,bytes32)',
+    TAC_ERC20, ZERO_ADDR, '30', tacitTacInQuote.amountIn.toString(), minOutTac.toString(), dl.toString(), A1, '27', rs.r, rs.s).toLowerCase());
+  assert.equal(viaRouter.data.slice(0, 10), '0x53c87456');
+  assert.throws(() => venues.build({ quote: tacitTacInQuote, dir: 'TAC_TO_ETH', account: A1, deadline: dl, permit: { ...permit, deadline: dl + 1n } }), /expire together/, 'a permit that outlives the swap is refused');
+  assert.throws(() => venues.build({ quote: tacitTacInQuote, dir: 'TAC_TO_ETH', account: A1, deadline: dl, permit: { ...permit, value: permit.value - 1n } }), /amount sold/, 'a permit for another amount is refused');
+  assert.throws(() => venues.build({ quote: tacitTacInQuote, dir: 'TAC_TO_ETH', account: A1, to: CONF_ROUTER, deadline: dl, permit }), /router/, 'the router never receives the output');
+  ok('build() with a permit sends a TAC-in Tacit AMM swap through the confidential router (swapPublicWithPermit, no approval), pinned to cast, and refuses a permit that does not match the sale');
+}
+
+// ── quoteZQuoter with no deadline (the trade tile asks it that way) ──
+{
+  // The call must reach the node: without a default deadline the calldata could not be encoded, the probe was always an 'error', and the tile's
+  // "zQuoter quotes more" nudge never fired. Its calldata carries a deadline half an hour out unless one is named.
+  const seen = [];
+  const noRoute = async (to, data, block, opts) => { seen.push({ to, data, opts }); throw Object.assign(new Error('execution reverted'), { data: '0x6586e129' }); };
+  const v = makeEvmTradeVenues({ ethCall: noRoute });
+  const t0 = Math.floor(Date.now() / 1000);
+  const q = await v.quoteZQuoter({ dir: 'ETH_TO_TAC', amountIn: 10n ** 17n, account: '0x' + '11'.repeat(20) });
+  assert.equal(q.status, 'no-route', 'asked with no deadline, it reaches the node and reads its answer');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].to.toLowerCase(), ZQUOTER_V2.toLowerCase());
+  const dlWord = BigInt('0x' + seen[0].data.slice(10).slice(6 * 64, 7 * 64));
+  assert.ok(dlWord >= BigInt(t0 + 1800) && dlWord <= BigInt(Math.floor(Date.now() / 1000) + 1800), 'the default deadline is half an hour from now');
+  await v.quoteZQuoter({ dir: 'TAC_TO_ETH', amountIn: 5n * 10n ** 18n, deadline: 1234567890n });
+  assert.equal(BigInt('0x' + seen[1].data.slice(10).slice(6 * 64, 7 * 64)), 1234567890n, 'a deadline that is named goes through as it is');
+  // a node error that is not "no route" is an error, not a silent none
+  const down = makeEvmTradeVenues({ ethCall: async () => { throw new Error('node down'); } });
+  assert.equal((await down.quoteZQuoter({ dir: 'ETH_TO_TAC', amountIn: 10n ** 17n })).status, 'error');
+  ok('quoteZQuoter needs no deadline from its caller: the tile\'s probe reaches the node (status no-route, not error) with a default half an hour out');
+}
+
+// ── build() of a zQuoter route reads the floor in its calldata ──
+{
+  const v = makeEvmTradeVenues({ ethCall: async () => { throw new Error('no node'); } });
+  const A1z = '0x' + '11'.repeat(20), pad = (a) => String(a).replace(/^0x/, '').toLowerCase().padStart(64, '0'), wordN = (x) => BigInt(x).toString(16).padStart(64, '0');
+  const swapV2 = (to, tin, tout, amt, lim, dl) => '0x6e0a4f98' + [pad(to), wordN(0), pad(tin), pad(tout), wordN(amt), wordN(lim), wordN(dl)].join('');
+  const amountIn = 10n ** 17n, amountOut = 1000n * 10n ** 18n, limit = (amountOut * 99n) / 100n, dl = 1900000000n;
+  const quote = { venue: VENUES.ZQUOTER, status: 'ok', amountIn, amountOut, feeBps: 30n, callData: swapV2(A1z, ZERO_ADDR, TAC_ERC20, amountIn, limit, dl), msgValue: amountIn };
+  const built = v.build({ quote, dir: 'ETH_TO_TAC', account: A1z, minOut: limit });
+  assert.equal(built.to.toLowerCase(), ZROUTER.toLowerCase());
+  assert.equal(built.data, quote.callData, 'a route whose floor meets the reviewed minimum is sent as quoted');
+  assert.equal(built.value, amountIn);
+  assert.equal(v.build({ quote, dir: 'ETH_TO_TAC', account: A1z, minOut: limit - 1n }).data, quote.callData, 'a lower reviewed minimum also takes it');
+  assert.throws(() => v.build({ quote, dir: 'ETH_TO_TAC', account: A1z, minOut: limit + 1n }), /zQuoter route does not fit/, 'a floor under the reviewed minimum is not sent');
+  assert.throws(() => v.build({ quote, dir: 'ETH_TO_TAC', account: A1z, slippageBps: 50 }), /zQuoter route does not fit/, 'nor under the default 0.5%');
+  const other = { ...quote, callData: swapV2('0x' + '22'.repeat(20), ZERO_ADDR, TAC_ERC20, amountIn, limit, dl) };
+  assert.throws(() => v.build({ quote: other, dir: 'ETH_TO_TAC', account: A1z, minOut: limit }), /zQuoter route does not fit/, 'a route paying another address is not sent');
+  ok('build() sends a zQuoter route only when its own floor pays at least the reviewed minimum, to the account, for the amount quoted');
 }
 
 console.log(`\n${n} evm-trade-venues checks passed`);

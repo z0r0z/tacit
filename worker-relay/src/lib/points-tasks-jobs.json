@@ -529,6 +529,144 @@
           "maxWei": "280000000000000000000"
         }
       ]
+    },
+    {
+      "id": "fast-bridge-test",
+      "chainId": 1,
+      "opensAt": 1793664000,
+      "steps": [
+        {
+          "id": "02-bridger",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [
+            "0x3c10ea00504a3410597d2b4a86f2b0f58202ffe0e496294bbe34d45c5d217c45"
+          ],
+          "minWei": "2000000000000000000000",
+          "maxWei": "2000000000000000000000"
+        },
+        {
+          "id": "03-bridger-second",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [
+            "0x4b01d65d4810207efb5fe09bbbd275689d7da80c7c7b35ceb88143e74ee31fe9"
+          ],
+          "minWei": "700000000000000000000",
+          "maxWei": "700000000000000000000"
+        }
+      ]
+    },
+    {
+      "id": "usdt-bridge-test",
+      "chainId": 1,
+      "opensAt": 1793894979,
+      "steps": [
+        {
+          "id": "01-tester",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [
+            "0x4b4d15c3e6b7b5d599ef243f2650d8cff2ca2a9fb4989c1f21513085c5b9eb83"
+          ],
+          "minWei": "250000000000000000000",
+          "maxWei": "250000000000000000000"
+        },
+        {
+          "id": "02-tester-second",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [
+            "0xe4e8d25c641d5df47397d3b6589864a13568db78fe93a2de370f8eefee266bd3"
+          ],
+          "minWei": "250000000000000000000",
+          "maxWei": "250000000000000000000"
+        },
+        {
+          "id": "03-tester-third",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [],
+          "minWei": "250000000000000000000",
+          "maxWei": "250000000000000000000"
+        },
+        {
+          "id": "04-tester-fourth",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [
+            "0x9f30faaf9ba73f673cc364218a608f5316b7c0f41ff5703329aeafd028277fd2"
+          ],
+          "minWei": "250000000000000000000",
+          "maxWei": "250000000000000000000"
+        }
+      ]
+    },
+    {
+      "id": "coingecko-listing",
+      "chainId": 1,
+      "opensAt": 1794997564,
+      "steps": [
+        {
+          "id": "01-filer",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [],
+          "minWei": "100000000000000000000",
+          "maxWei": "100000000000000000000",
+          "evidence": {
+            "text": true,
+            "pattern": "^CL[0-9]{3,}$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coingecko-supply",
+      "chainId": 1,
+      "opensAt": 1795341746,
+      "steps": [
+        {
+          "id": "01-filer",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [],
+          "minWei": "32000000000000000000",
+          "maxWei": "32000000000000000000",
+          "evidence": {
+            "text": true,
+            "pattern": "^SU[0-9]{3,}$"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stuck-tac",
+      "chainId": 1,
+      "opensAt": 1795552685,
+      "steps": [
+        {
+          "id": "01-entry",
+          "kind": "review",
+          "to": "0x0000000000000000000000000000000000000000",
+          "gas": 22000,
+          "approved": [],
+          "minWei": "300000000000000000000",
+          "maxWei": "300000000000000000000",
+          "evidence": {
+            "text": true,
+            "pattern": "^PR[0-9]{1,6}$"
+          }
+        }
+      ]
     }
   ]
 }

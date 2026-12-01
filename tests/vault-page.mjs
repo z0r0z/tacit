@@ -10,6 +10,7 @@
 //      This needs contracts/lib (solady); in a git worktree, which has none: ln -s <main checkout>/contracts/lib contracts/lib
 //   2. run it (needs anvil and cast on PATH, and playwright-core):
 //        VAULT_OUT=<forge out dir> PLAYWRIGHT=/Users/z/zFi/node_modules/playwright-core node tests/vault-page.mjs        (SHOTS=dir saves screenshots)
+//      Set CHROME_EXECUTABLE when Playwright's bundled Chromium is unavailable.
 //
 // VAULT_OUT holds the compiled TacVault, the test mocks (contracts/test/TacVaultMocks.sol) and FixedFeed; it defaults to contracts/out. If an artifact
 // is missing, or is there without bytecode (output left by an older build of the repo), the test says "skipped" and why, and stops with status 0; rebuild
@@ -30,6 +31,7 @@ if (absent.length) { console.log(`skipped: ${OUT} has no compiled ${absent.join(
 if (stale.length) { console.log(`skipped: ${OUT} is stale, ${stale.join(', ')} has no bytecode; rebuild: ${BUILD}`); process.exit(0); }
 const PW = process.env.PLAYWRIGHT || (existsSync('/Users/z/zFi/node_modules/playwright-core') ? '/Users/z/zFi/node_modules/playwright-core' : 'playwright-core');
 const { chromium } = createRequire(import.meta.url)(PW);
+const CHROME_EXECUTABLE = process.env.CHROME_EXECUTABLE || undefined;
 const PORT = Number(process.env.ANVIL_PORT) || 21000 + Math.floor(Math.random() * 1000), WEB = Number(process.env.WEB_PORT) || PORT + 1, ANVIL = `http://127.0.0.1:${PORT}`;
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
@@ -104,7 +106,7 @@ const vaultOf = (v, who) => { const [c, d, a] = view(v, 'vaults(address)(uint256
 const snap = async () => (await rpcA('eth_getBlockByNumber', ['latest', false])).timestamp;
 
 // ── the page ──
-const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'eth.drpc.org', 'rpc.mevblocker.io', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io', 'eth.rpc.blxrbdn.com', '1.rpc.thirdweb.com', '1rpc.io', 'mainnet.gateway.tenderly.co'];
+const RPC_HOSTS = ['ethereum-rpc.publicnode.com', 'eth.drpc.org', 'rpc.mevblocker.io', 'eth-mainnet.public.blastapi.io', 'ethereum-json-rpc.stakely.io', 'eth.rpc.blxrbdn.com', '1rpc.io', 'eth-mainnet.nodereal.io', 'tacit-node-gw.onrender.com', '1.rpc.thirdweb.com'];
 // `batch`: a wallet that is a smart account and sends several calls as one transaction (EIP-5792): its account is given BatchRun's code (a 7702-style delegation), so each call
 // comes from the account, as it would from a real one.
 const BATCH_RUN_HEX = /BATCH_RUN = '(0x[0-9a-f]+)'/.exec(readFileSync(join(DAPP, 'vault/batch.js'), 'utf8'))[1];
@@ -147,7 +149,7 @@ const hashFor = (extra = '') => `#vusd=${USD}&veth=${ETH}&t=deposit${extra}`;
 // `hold`: { re, gate }: a call whose body matches `re` waits for the promise `gate` before it is answered (a slow node, or a router not yet asked).
 // `rpcLog`: an array that gets the body of every request the page sends to a node, from the first.
 async function openPage({ viewport = { width: 1280, height: 900 }, who = null, noTyped = false, batch = false, hash = hashFor(), host = '127.0.0.1', scheme = 'light', args = [], bare = false, limited = [], hold = null, lp = null, rpcLog = null } = {}) {
-  const browser = await chromium.launch({ args });
+  const browser = await chromium.launch({ args, executablePath: CHROME_EXECUTABLE });
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   if (bare) await ctx.route('**/vault/deployments.js*', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: 'export const DEPLOYMENTS = Object.freeze({ chainId: 1, vaults: Object.freeze([]) });' }));
   await ctx.route('https://tacit-points.onrender.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(lp ?? { enabled: false }) }));
@@ -253,13 +255,13 @@ try {
   const p = r.page;
   await until(p, () => /250,000\s*TACD/.test(document.querySelector('#board')?.textContent || ''));
   const cap = await text(p, '#board');
-  ok(/Borrowing is open on both vaults/.test(cap) && /Room to borrow\s*250,000 TACD\s*100 TACE/.test(cap) && /Borrowed so far\s*0 TACD\s*0 TACE/.test(cap) && /Fee\s*1%\s*1%/.test(cap) && /Smallest debt\s*100 TACD\s*0\.04 TACE/.test(cap), `the status board says both are open, with the room (the depth's 5% less the debt), the smallest debt, the fee and what is borrowed: ${cap.slice(0, 200)}`);
+  ok(/New borrowing is available/.test(cap) && /Room to borrow\s*250,000 TACD\s*100 TACE/.test(cap) && /Borrowed so far\s*0 TACD\s*0 TACE/.test(cap) && /Fee\s*1%\s*1%/.test(cap) && /Smallest debt\s*100 TACD\s*0\.04 TACE/.test(cap), `the status board says both are open, with the room (the depth's 5% less the debt), the smallest debt, the fee and what is borrowed: ${cap.slice(0, 200)}`);
   ok(!/Pools’ depth|TAC price|Collateral ratio/.test(cap) && (await text(p, '#board [data-more]')) === 'More figures', 'the further figures wait behind More figures');
   await p.click('#board [data-more]');
   const more = await text(p, '#board');
   ok(/Pools’ depth\s*5,000,000 TACD.*2,000 TACE/.test(more) && /Share of depth lent\s*5%\s*5%/.test(more) && /Borrow \/ liquidate at\s*350% · 200%\s*350% · 200%/.test(more) && /TAC deposited\s*0 TAC\s*0 TAC/.test(more), 'and give the pools\' depth, the share of it lent, the TAC deposited and the ratios');
   ok(/TAC price\s*\$0\.25\s*0\.0001 ETH/.test(more) && /ETH\/USD price\s*\d+ (min|s|h)[^—]*—/.test(more) && (await text(p, '#board [data-more]')) === 'Fewer figures', 'the TAC price now in each vault\'s token, and how old the dollar feed is (TAC Ether has none)');
-  ok(await p.evaluate(() => localStorage.getItem('tacit-vault-more')) === '1', 'the choice is kept in this browser');
+  ok(await p.evaluate(() => localStorage.getItem('tacit-vault-details-v2')) === '1', 'the choice is kept in this browser');
   ok(await p.title() === 'tacit borrow' && /read (just now|\d+ s ago)/.test(await text(p, '#board .eyebrow')) && !!(await p.$('#board [data-refresh]')), 'the tab\'s title is the page\'s name, and the board says when it was read, with a Refresh');
   ok((await p.$$eval('#pick button', (b) => b.map((x) => x.textContent))).join('|') === 'TAC DollarTACD|TAC EtherTACE', 'two vaults to pick: TAC Dollar and TAC Ether');
   ok(/Connect a wallet to see your vault/.test(await text(p, '#pos')) && /Connect wallet/.test(await text(p, '#go')), 'with no wallet the position asks for one and the button connects');
@@ -273,7 +275,7 @@ try {
   // ── the nodes first in line are rate limited: the page reads from the one left, and its content policy allows every node it asks ──
   r = await openPage({ limited: RPC_HOSTS.slice(0, -1) });
   await until(r.page, () => /250,000\s*TACD/.test(document.querySelector('#board')?.textContent || ''));
-  ok(/Borrowing is open on both vaults/.test(await text(r.page, '#board')), 'with every node but the last saying it is rate limited the page still reads both vaults');
+  ok(/New borrowing is available/.test(await text(r.page, '#board')), 'with every node but the last saying it is rate limited the page still reads both vaults');
   ok(r.errors.filter((e) => !/status of 429/.test(e)).length === 0 && r.blocked.length === 0, `and asked each of them without the content policy refusing any (${[...r.errors, ...r.blocked].join(' | ').slice(0, 200)})`);
   await closeAll(r);
 
@@ -282,7 +284,7 @@ try {
   r = await openPage();
   await until(r.page, () => /Could not read the prices/.test(document.querySelector('#board')?.textContent || ''));
   const pb = await text(r.page, '#board');
-  ok(/Borrowing is not open yet/.test(pb) && /Borrowing\s*Not open.*Not open/.test(pb) && /Room to borrow\s*—\s*—/.test(pb) && !/error|revert/i.test(pb), 'with no price the board says borrowing is not open and that prices cannot be read, calmly, with no room shown');
+  ok(/New borrowing is unavailable/.test(pb) && /Borrowing\s*Not open.*Not open/.test(pb) && /Room to borrow\s*—\s*—/.test(pb) && !/error|revert/i.test(pb), 'with no price the board says borrowing is unavailable and that prices cannot be read, calmly, with no room shown');
   ok(r.errors.length === 0, 'and logs no error');
   await shot(r.page, 'paused');
   await closeAll(r);
@@ -291,16 +293,16 @@ try {
   // ── thin: the room is under the smallest debt ──
   send('deployer', ORACLE, 'setDepth(uint256)', String(E18 / 2n));                                       // 0.5 ETH deep: the room is 0.025 ETH, under each vault's smallest debt
   r = await openPage();
-  await until(r.page, () => /under the smallest debt/.test(document.querySelector('#board')?.textContent || ''));
+  await until(r.page, () => /a new position needs at least/.test(document.querySelector('#board')?.textContent || ''));
   const tb = await text(r.page, '#board');
-  ok(/Borrowing is not open yet/.test(tb) && /Room to borrow\s*62\.5 TACD\s*0\.025 TACE/.test(tb) && /TAC Dollar: Room \(62\.5 TACD\) is under the smallest debt \(100 TACD\)/.test(tb) && /TAC Ether: Room \(0\.025 TACE\) is under the smallest debt \(0\.04 TACE\)/.test(tb), `a room under the smallest debt is said with both figures, and the vault is not open (${tb.slice(0, 160)})`);
+  ok(/New borrowing is unavailable/.test(tb) && /Room to borrow\s*62\.5 TACD\s*0\.025 TACE/.test(tb) && /TAC Dollar: 62\.5 TACD is available; a new position needs at least 100 TACD/.test(tb) && /TAC Ether: 0\.025 TACE is available; a new position needs at least 0\.04 TACE/.test(tb), `room under the minimum is explained as available capacity, and the vault is unavailable (${tb.slice(0, 160)})`);
   ok((await r.page.$eval('#board .needs a[href="/rewards/#farm"]', (a) => a.textContent)) === 'Add liquidity →' && await r.page.title() === 'tacit borrow', 'the way to more room is the TAC pools, and the tab\'s title stays the page\'s name');
   // an announced change to the share of depth lent opens it: the board says what the room becomes and from when
   send('owner', USD, 'queueParam(uint8,uint256)', '0', '1000'); send('owner', ETH, 'queueParam(uint8,uint256)', '0', '1000');
   await r.page.reload();
-  await until(r.page, () => /borrowing opens from/.test(document.querySelector('#board')?.textContent || ''), null, 30000);
+  await until(r.page, () => /The announced change makes 125 TACD available from/.test(document.querySelector('#board')?.textContent || ''), null, 30000);
   const ta = await text(r.page, '#board');
-  ok(/The announced change makes the room 125 TACD \(smallest debt 100 TACD\): borrowing opens from \d+ \w+ \d+:\d+ UTC/.test(ta) && /makes the room 0\.05 TACE \(smallest debt 0\.04 TACE\): borrowing opens from/.test(ta), `an announced change that opens it says the room it makes and from when (${ta.replace(/\s+/g, ' ').slice(120, 330)})`);
+  ok(/The announced change makes 125 TACD available from \d+ \w+ \d+:\d+ UTC/.test(ta) && /makes 0\.05 TACE available from/.test(ta), `an announced change that opens it says the room it makes and from when (${ta.replace(/\s+/g, ' ').slice(120, 330)})`);
   send('owner', USD, 'cancelParam(uint8)', '0'); send('owner', ETH, 'cancelParam(uint8)', '0');
   send('deployer', ORACLE, 'setDepth(uint256)', String(2000n * E18));
   await closeAll(r);
@@ -335,7 +337,7 @@ try {
   const rows = await text(u, '#info');
   ok(/Fee \(1%\)\s*30 TACD/.test(rows) && /You receive\s*3,000 TACD/.test(rows) && /You owe after\s*3,030 TACD/.test(rows) && /Ratio after\s*825%/.test(rows), `the fee is shown before: ${rows}`);
   ok(await u.$$eval('#info svg use', (a) => a.map((x) => x.getAttribute('href'))).then((h) => h.length >= 3 && h.every((x) => x === '#tk-tacd' || x === '#tk-tac')), 'each amount in the receipt carries its token’s mark');
-  ok(/825%/.test(await text(u, '#after .hb-val')) && /Open/.test(await text(u, '#tk-h')) && await u.$eval('#after .hb', (e) => e.getAttribute('aria-hidden') === 'true' && !e.hasAttribute('role')), 'the ticket says the vault is open, and draws the health bar for where the borrow would leave it (825%, the same as its row), once, for the eye');
+  ok(/825%/.test(await text(u, '#after .hb-val')) && /open/i.test(await text(u, '#tk-h')) && await u.$eval('#after .hb', (e) => e.getAttribute('aria-hidden') === 'true' && !e.hasAttribute('role')), 'the ticket says the vault is open, and draws the health bar for where the borrow would leave it (825%, the same as its row), once, for the eye');
   await typed(u, '8000');
   ok(/^Deposit [\d,.]+ TAC and borrow$/.test(await text(u, '#go')) && /You receive\s*8,000 TACD/.test(await text(u, '#info')) && /Ratio after\s*[4-9]\d\d%/.test(await text(u, '#info')), `over what the vault's own TAC allows it offers the deposit that makes it work, enough to stay at 400% (${(await text(u, '#info')).slice(0, 120)})`);
   await typed(u, '50');
@@ -404,7 +406,7 @@ try {
   // ── repay: short of the fee, then all ──
   await tab(u, 'repay');
   const dueNow = vaultOf(USD, 'user').d;                                                                // 3,030
-  ok(/You hold 3,000 of the 3,030 TACD you owe\./.test(await text(u, '#hint')), 'the fee came out of what was lent, so the page says "You hold 3,000 of the 3,030 you owe" and nothing more');
+  ok(/You hold 3,000 of the 3,030 TACD you owe\. Your debt includes the borrow fee\./.test(await text(u, '#hint')) && !!(await u.$('#hint [data-to-pools]')), 'the fee came out of what was lent, so the page says "You hold 3,000 of the 3,030 you owe", that the debt includes the fee, and where the rest is sold');
   await typed(u, '3030');
   ok(/Not enough TACD/.test(await text(u, '#go')) && await u.$eval('#go', (b) => b.disabled), 'repaying all of it needs the fee: the button says so');
   await typed(u, '1000');
@@ -413,7 +415,7 @@ try {
   await untilText(u, '#status', /Repaid\. You owe 2,030 TACD/, 60000);
   ok(W.signs === 1 && W.sends.length === 1 && vaultOf(USD, 'user').d === 2030n * E18, `a part-repayment uses the synth's permit and one transaction (${W.signs} signed, ${W.sends.length} sent)`);
   await typed(u, '1950');
-  ok(/Debt left must be zero or at least 100 TACD\. Repay up to 1,930, or all 2,030\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out');
+  ok(/Debt left must be zero or at least 100 TACD\. You hold 2,000 of the 2,030 TACD you owe, so closing it takes 30 more\. Or repay up to 1,930 now\./.test(await text(u, '#hint')), 'a repayment that would leave less than the minimum is refused with the way out: the wallet holds 2,000 of the 2,030 owed, so the page says how much more closing takes');
   // the fee, from the fee address
   await rpcA('anvil_impersonateAccount', [FEE_TO]); await rpcA('anvil_setBalance', [FEE_TO, '0x56bc75e2d63100000']);
   await rpcA('eth_sendTransaction', [{ from: FEE_TO, to: SYN.usd, data: '0xa9059cbb' + ACC.user.a.slice(2).toLowerCase().padStart(64, '0') + (30n * E18).toString(16).padStart(64, '0') }]);
@@ -442,10 +444,25 @@ try {
   await typed(u, String(Number(cast('from-wei', String(Wd))) + 1000));
   ok(/You can withdraw up to [\d,.]+ TAC and stay at 350%\./.test(await text(u, '#hint')) && await u.$eval('#go', (b) => b.disabled), 'asking for more says how much is allowed');
   await u.fill('#amt', '');
+  // the debt holds every TAC (TAC's price fell, so 100,000 TAC are worth $1,250 against 3,030 owed): Max reads 0, and the tab says why, what repaying takes out and what closing needs, before anything is typed
+  setPrice(P0 / 20n);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+  await tab(u, 'withdraw');
+  await untilText(u, '#bal', /Up to 0 · Max/);
+  const locked = await text(u, '#hint');
+  ok(/^The 3,030 TACD you owe holds all your TAC: the vault has to stay at 350%\. Repay up to 2,930 TACD to take out 72,000 TAC now\. To close it you need 30 more TACD; the debt includes the borrow fee\. /.test(locked) && !!(await u.$('#hint [data-to-pools]')) && !(await u.$eval('#hint', (h) => h.classList.contains('err'))), `with Max at 0 the tab says why before anything is typed, and what the wallet's TACD can take out (${locked.slice(0, 120)}…)`);
+  await typed(u, '1');
+  ok(await text(u, '#hint') === locked && await u.$eval('#hint', (h) => h.classList.contains('err')) && await u.$eval('#go', (b) => b.disabled), 'asking for some says the same, as the reason it cannot go');
+  await u.fill('#amt', '');
+  const snapId = await rpcA('evm_snapshot');
+  send('user', SYN.usd, 'approve(address,uint256)', USD, String(MAXU)); send('user', USD, 'repay(address,uint256)', ACC.user.a, String(2930n * E18));
+  ok(!reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18))) && reverts(() => asCall('user', USD, 'withdraw(uint256)', String(72000n * E18 + 1n))), 'and it is true: after repaying the 2,930 it names the vault takes 72,000 TAC out and refuses one wei more');
+  await rpcA('evm_revert', [snapId]); setPrice(P0);
+  await u.reload(); await until(u, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
 
   // ── paused with a position open: repaying and depositing go on, borrowing and withdrawing wait ──
   send('deployer', ORACLE, 'setBroken(bool)', 'true');
-  await u.reload(); await until(u, () => /Borrowing is not open yet/.test(document.querySelector('#board')?.textContent || ''));
+  await u.reload(); await until(u, () => /New borrowing is unavailable/.test(document.querySelector('#board')?.textContent || ''));
   await tab(u, 'borrow');
   ok(/Borrowing is paused/.test(await text(u, '#go')) && await u.$eval('#go', (b) => b.disabled), 'paused: the borrow button says borrowing is paused');
   await tab(u, 'withdraw');
@@ -623,7 +640,7 @@ try {
   K.stall = true; K.sends.length = 0;
   await tab(k, 'deposit'); await typed(k, '5');
   await k.click('#go');
-  await untilText(k, '#status', /Waiting for your wallet\. Open it to answer, or stop waiting/, 40000);
+  await untilText(k, '#status', /Waiting for your wallet\. Open it to answer\..*stop waiting/, 40000);
   ok(await k.$eval('#go', (b) => b.disabled), 'a wallet that has not answered: the page says so after a while, and nothing else can be sent meanwhile');
   await k.click('#status [data-stop]');
   await untilText(k, '#status', /Stopped waiting\./, 20000);
@@ -712,9 +729,9 @@ try {
     await until(r.page, () => /Mint|TACD|Room to borrow/.test(document.querySelector('#board')?.textContent || '') && !document.querySelector('#board').classList.contains('loading'));
     await sleep(1500);
     const waitBoard = await text(r.page, '#board');
-    ok(/Checking whether borrowing is open/.test(waitBoard) && /Borrowing\s*Checking\s*Checking/.test(waitBoard) && !/Borrowing\s*Not open|not open yet\./.test(waitBoard) && !/Borrowing is not open/.test(waitBoard) && await r.page.$eval('#board .verdict', (e) => e.classList.contains('wait')), 'while the router is being asked, the board says it is checking, and never that borrowing is closed');
+    ok(/Checking borrowing capacity/.test(waitBoard) && /Borrowing\s*Checking\s*Checking/.test(waitBoard) && !/Borrowing\s*Not open|not open yet\./.test(waitBoard) && !/New borrowing is unavailable/.test(waitBoard) && await r.page.$eval('#board .verdict', (e) => e.classList.contains('wait')), 'while the router is being asked, the board says it is checking, and never that borrowing is closed');
     release();
-    await until(r.page, () => /Borrowing is open on/.test(document.querySelector('#board')?.textContent || ''));
+    await until(r.page, () => /New borrowing is available/.test(document.querySelector('#board')?.textContent || ''));
     ok(/The last 6 prices are recorded with your transaction/.test(await text(r.page, '#board')), 'and once the router answers, it is open, with the six prices to go with the transaction');
     await closeAll(r);
     r = await openPage({ who: 'bob', batch: true, hash: `#vusd=${VC}&veth=${VD}&router=${RT}` });
@@ -723,7 +740,7 @@ try {
     await ready(bb, /^Deposit [\d,.]+ TAC and borrow$/);
     ok(/Price records\s*6 included/.test(await text(bb, '#info')) && Number(await bb.inputValue('#amt')) > 0, 'the ticket reads the vault as it will be once the records are in: the amount is filled, and it says six records are included');
     const board1 = await text(bb, '#board');
-    ok(/Borrowing is open/.test(board1) && /The last 6 prices are recorded with your transaction/.test(board1) && /Room to borrow\s*[\d,.]+ TACD\s*[\d,.]+ TACE/.test(board1), 'and the board calls borrowing open, says the six prices go with the transaction, and shows the room of both vaults as it will be');
+    ok(/New borrowing is available/.test(board1) && /The last 6 prices are recorded with your transaction/.test(board1) && /Room to borrow\s*[\d,.]+ TACD\s*[\d,.]+ TACE/.test(board1), 'and the board calls borrowing available, says the six prices go with the transaction, and shows the room of both vaults as it will be');
     ok(await bb.$eval('#feed', (e) => e.hidden), 'with no separate price panel offering a step of its own');
     await shot(bb, 'records-bundle');
     const sg = BL.signs; BL.sends.length = 0;
@@ -782,24 +799,24 @@ try {
     // 5. more than one batch can carry (20 missing): the ticket's button records the older ones in its own transaction, then the last ones go with the borrow
     await rpcA('anvil_mine', ['0x15e']);                                                                 // seven more intervals of each venue
     n = await arm();
-    ok(n > 12, `more records are missing than one batch carries: ${n}`);
+    ok(n > 10, `more records are missing than one batch carries: ${n}`);
     mintTac(ACC.owner.a, 50_000n * E18);
     r = await openPage({ who: 'owner', batch: true, hash: hashC(`&router=${RT}`) });
     const oo = r.page, OL = r.walletLog;
     await connect(oo);
     await untilText(oo, '#go', new RegExp(`^Record ${n} prices to open borrowing$`), 60000);
     await sleep(1500);
-    ok((await text(oo, '#info')) === '' && new RegExp(`Borrowing is not open yet`).test(await text(oo, '#board')) && new RegExp(`waits for ${n} prices`).test(await text(oo, '#board')), 'with that many missing nothing is prepared in the background, and the board says borrowing waits for them');
-    // 16 records to a confirmation (the per-transaction gas cap allows about 17); the ticket counts only the ones before the borrow, which carries the last 12
-    const confsTicket = Math.ceil((n - 12) / 16), confsFeed = Math.ceil(n / 16);
+    ok((await text(oo, '#info')) === '' && new RegExp(`Checking borrowing capacity`).test(await text(oo, '#board')) && new RegExp(`waits for ${n} prices`).test(await text(oo, '#board')), 'with that many missing nothing is prepared in the background, and the board says borrowing waits for them');
+    // 10 records to a confirmation (a transaction carries at most 128 KB, a record 9-11 KB); the ticket counts only the ones before the borrow, which carries the last 10
+    const confsTicket = Math.ceil((n - 10) / 10), confsFeed = Math.ceil(n / 10);
     const hint = await text(oo, '#hint'), feedTxt = await text(oo, '#feed');
-    ok(new RegExp(`Takes ${confsTicket} wallet confirmations?`).test(hint) && /The last 12 then go with your borrow/.test(hint) && new RegExp(`Takes ${confsFeed} wallet confirmations?`).test(feedTxt) && (await oo.$$('#feed .mt b')).length === 2,
-      `the button says how many confirmations come before the borrow (${confsTicket}) and that the last 12 go with it, the price feed how many all ${n} take (${confsFeed}), and each venue has its meter (${hint})`);
+    ok(new RegExp(`Takes ${confsTicket} wallet confirmations?`).test(hint) && /The last 10 then go with your borrow/.test(hint) && new RegExp(`Takes ${confsFeed} wallet confirmations?`).test(feedTxt) && (await oo.$$('#feed .mt b')).length === 2,
+      `the button says how many confirmations come before the borrow (${confsTicket}) and that the last 10 go with it, the price feed how many all ${n} take (${confsFeed}), and each venue has its meter (${hint})`);
     OL.sends.length = 0;
     await oo.click('#go');
     await untilText(oo, '#go', /^Deposit [\d,.]+ TAC and borrow$/, 240000);
     const left = await pending(), shown = Number(/Price records\s*(\d+) included/.exec(await text(oo, '#info'))?.[1]);
-    ok(OL.sends.length === 1 && shown === left && left > 0 && left <= 12, `the button recorded the older ones in one transaction and left ${left} for the borrow`);
+    ok(OL.sends.length === 1 && shown === left && left > 0 && left <= 10, `the button recorded the older ones in one transaction and left ${left} for the borrow`);
     ok(new RegExp(`The older prices are recorded\\. The last ${left} go with your borrow`).test(await text(oo, '#status')) && (await oo.evaluate(() => document.activeElement?.id)) === 'amt', `the ticket said what it did and handed back to the amount (${(await text(oo, '#status')).slice(0, 120)})`);
     await oo.click('#go');
     await untilText(oo, '#status', new RegExp(`Recorded ${left} prices with it`), 120000);
@@ -890,6 +907,28 @@ try {
     const poolsOf = (token) => cast('call', PF, 'poolsForTokenSlice(address,uint256,uint256)(address[])', token, '0', '20', '--rpc-url', ANVIL).match(/0x[0-9a-fA-F]{40}/g) || [];
     const isqrt = (n) => { if (n < 2n) return n; let x = 1n << BigInt((n.toString(2).length + 1) >> 1); for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; } };
     const near = (a, b, rel = 1e-6) => Math.abs(Number(a - b)) <= rel * Math.abs(Number(b));
+    // Closing (3b and 7 below): an account of its own, with ETH, and a position nobody else has touched; the oracle as it stands, to be put back
+    const fresh = async (name) => {
+      const [k] = JSON.parse(cast('wallet', 'new', '--json'));
+      ACC[name] = { a: k.address, k: k.private_key };
+      await rpcA('anvil_setBalance', [k.address, '0x56bc75e2d63100000']);
+      await rpcA('anvil_impersonateAccount', [k.address]);                                             // the stub wallet sends through the node, which sends only for accounts it knows
+      return ACC[name];
+    };
+    const position = (who, key, tac, borrow) => {
+      const v = key === 'usd' ? USD : ETH;
+      mintTac(ACC[who].a, tac);
+      send(who, TAC, 'approve(address,uint256)', v, String(MAXU)); send(who, v, 'deposit(uint256)', String(tac)); send(who, v, 'borrow(uint256,uint256)', String(borrow), '100');
+    };
+    const oracleNow = () => ({ avg: big(ORACLE, 'avg()(uint256)'), short: big(ORACLE, 'short()(uint256)'), current: big(ORACLE, 'current()(uint256)'), last: big(ORACLE, 'lastSample()(uint256)'), depth: big(ORACLE, 'ethDepth()(uint256)') });
+    const oracleSet = (o) => { send('deployer', ORACLE, 'setPrices(uint256,uint256,uint256)', String(o.avg), String(o.short), String(o.current)); send('deployer', ORACLE, 'setLatest(uint256)', String(o.last)); send('deployer', ORACLE, 'setDepth(uint256)', String(o.depth)); };
+    const opened = async (who, extra, o = {}) => {
+      const x = await openPage({ who, hash: hashP(extra), ...o });
+      await connect(x.page); await until(x.page, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+      return x;
+    };
+    const readyGo = (p, re) => until(p, ([src]) => new RegExp(src).test(document.querySelector('#go')?.textContent || ''), [re.source], 30000);
+    const closed = (p) => untilText(p, '#status', /Closed\.|could not|failed|refused|Nothing was sent|Cancelled|This would fail|reverted/, 120000).catch(async (e) => { e.message += `\n  status: ${await text(p, '#status')} | go: ${await text(p, '#go')} | hint: ${(await text(p, '#hint')).slice(0, 200)}`; throw e; });
 
     // The address the factory gives a pool of this token against the test USDC, for a band and a fee (what deployments.js names, which the points service is told).
     const bandPool = (ln, ld, hn, hd, fee) => {
@@ -1004,11 +1043,24 @@ try {
     await until(bp, () => /Yours/.test(document.querySelector('#pools')?.textContent || ''));
     BL.sends.length = 0;
     await bp.click('#pl-rm [data-rm="50"]');
-    await untilText(bp, '#pl-status', /Taken out\./, 120000);
+    ok(BL.sends.length === 0 && /You get about/.test(await text(bp, '#pl-rm-hint')) && (await text(bp, '#pl-rm-go')) === 'Withdraw 50%', 'a chip only chooses the share and shows what comes back; nothing is sent until the Withdraw button');
+    await bp.click('#pl-rm-go');
+    await untilText(bp, '#pl-status', /Withdrawn\./, 120000);
     const S4 = sends(BL), mine2 = big(pool1, 'balanceOf(address)(uint256)', ACC.bob.a);
     ok(S4.length === 1 && S4[0].to === pool1.toLowerCase() && S4[0].data.startsWith('0xe39b0eb5') && mine2 === mine - mine / 2n, `taking half out is one transaction to the pool, and burns half the shares (${mine} → ${mine2})`);
     ok(r.errors.length === 0 && r.blocked.length === 0, `nothing logged or blocked (${[...r.errors, ...r.blocked].join(' | ')})`);
     await closeAll(r);
+
+    // 3b. closing a vault whose token no market sells yet: the debt includes the fee and the wallet holds a little less, so the page says so and offers nothing it cannot do
+    {
+      const o0 = oracleNow(); setPrice(P0); send('deployer', ORACLE, 'setDepth(uint256)', String(2000n * E18));
+      await fresh('c5'); position('c5', 'eth', 5000n * E18, E18 / 10n);
+      r = await opened('c5', '&v=eth&t=close');
+      await until(r.page, () => /No market has TACE yet/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^You hold 0\.1 of the 0\.101 TACE you owe\. No market has TACE yet\. See the market ↓$/.test(await text(r.page, '#hint')) && /^Close vault$/.test(await text(r.page, '#go')) && await r.page.$eval('#go', (b) => b.disabled), 'with no market for the token the Close tab says what the wallet lacks and that no market sells it, and does nothing');
+      await closeAll(r);
+      oracleSet(o0);
+    }
 
     // 4. TACE against ETH, created and seeded in one click: the ETH goes with the transaction, so only TACE needs approving
     r = await openPage({ who: 'user', hash: hashP('&v=eth') });
@@ -1097,14 +1149,116 @@ try {
       await closeAll(r);
 
     }
+
+    // 7. closing a vault in one press: what the debt holds beyond the wallet (the borrow fee) is bought from the market, then all of it is repaid and the TAC comes out
+    {
+      const o0 = oracleNow(); setPrice(P0); send('deployer', ORACLE, 'setDepth(uint256)', String(2000n * E18));
+      const own = (x) => x.errors.filter((e) => !/api\.tacit\.finance\/profile\/pfps|net::ERR_FAILED/.test(e));
+      const usdc = (a) => big(USDC, 'balanceOf(address)(uint256)', a), tac = (a) => big(TAC, 'balanceOf(address)(uint256)', a), tacd = (a) => big(SYN.usd, 'balanceOf(address)(uint256)', a);
+      const pressed = (p) => p.$eval('#acts [data-t="close"]', (b) => b.getAttribute('aria-pressed') === 'true');
+      // a. 300 of the 303 owed, and no USDC to buy the rest with
+      await fresh('c1'); position('c1', 'usd', 5000n * E18, 300n * E18);
+      r = await opened('c1', '&t=close');
+      await readyGo(r.page, /Not enough USDC/);
+      const ci = await text(r.page, '#info'), ch = await text(r.page, '#hint');
+      ok(await pressed(r.page) && await r.page.$eval('#amt-box', (e) => e.hidden) && await r.page.$eval('#chips', (e) => e.hidden), 'with a debt there is a Close tab, and it has no amount to type');
+      ok(/You owe\s*303 TACD/.test(ci) && /In your wallet\s*300 TACD/.test(ci) && /You pay\s*3\.0\d USDC\s*buys 3\.0\d TACD · Peg pool, 0\.05% fee/.test(ci) && /You get back\s*5,000 TAC/.test(ci), `it shows the debt, the wallet, what the market charges for the rest and what comes back (${ci})`);
+      ok(/^Buying the rest takes about 3\.0\d USDC; you hold 0\. Add some, then close\.$/.test(ch) && await r.page.$eval('#go', (b) => b.disabled), 'a wallet with no USDC is told what it needs, and the button waits');
+      await tab(r.page, 'repay');
+      ok(!!(await r.page.$('#hint [data-to-close]')), 'the Repay tab, which says the debt includes the fee, offers to close the vault');
+      await r.page.click('#hint [data-to-close]'); await sleep(100);
+      ok(await pressed(r.page), 'and the offer opens the Close tab');
+      // with TAC at half its price the debt holds all of the TAC (Max reads 0): the Withdraw tab says what repaying the wallet's TACD takes out, and offers it too
+      setPrice(P0 / 2n); await r.page.reload();
+      await until(r.page, () => /Collateral/.test(document.querySelector('#pos')?.textContent || ''), null, 30000);
+      await tab(r.page, 'withdraw');
+      await until(r.page, () => /holds all your TAC/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^The 303 TACD you owe holds all your TAC: the vault has to stay at 350%\. Repay up to 203 TACD to take out 2,200 TAC now\. To close it you need 3 more TACD; the debt includes the borrow fee\./.test(await text(r.page, '#hint')) && !!(await r.page.$('#hint [data-to-close]')), 'the Withdraw tab, where Max reads 0, says what the wallet\'s TACD takes out and offers to close too');
+      await closeAll(r);
+      setPrice(P0);
+      // b. with USDC: approve it, buy, then repay and withdraw (one signature, three transactions)
+      send('deployer', USDC, 'mint(address,uint256)', ACC.c1.a, String(100n * 10n ** 6n));
+      r = await opened('c1', '&t=close');
+      const W1 = r.walletLog;
+      await readyGo(r.page, /Buy TACD and close vault/);
+      ok(/^3 confirmations in your wallet: approve USDC, then buy TACD, then repay and take out your TAC \(and a signature that costs nothing\)\. Any TACD left over stays in your wallet\.$/.test(await text(r.page, '#hint')), 'with USDC it says what the wallet will be asked, step by step');
+      await shot(r.page, 'close-tab');
+      const u0 = usdc(ACC.c1.a), t0 = tac(ACC.c1.a);
+      await r.page.click('#go'); await closed(r.page);
+      const S1 = sends(W1), spent = u0 - usdc(ACC.c1.a), left = tacd(ACC.c1.a), v1 = vaultOf(USD, 'c1');
+      ok(S1.length === 3 && S1[0].to === USDC.toLowerCase() && S1[0].data.startsWith('0x095ea7b3') && S1[1].to === pool1.toLowerCase() && S1[1].data.startsWith('0xa6220b66') && S1[2].to === USD.toLowerCase() && S1[2].data.startsWith('0xac9650d8') && W1.signs === 1, `an approval of the USDC, the purchase from the pool, then one call to the vault with the permit (${S1.map((q) => q.data.slice(0, 10)).join(' ')}, ${W1.signs} signature)`);
+      ok(v1.c === 0n && v1.d === 0n && tac(ACC.c1.a) - t0 === 5000n * E18, 'the vault is empty, the debt is repaid, and all 5,000 TAC are back in the wallet');
+      ok(spent >= 3_000_000n && spent <= 3_020_000n && big(USDC, 'allowance(address,address)(uint256)', ACC.c1.a, pool1) === 0n, `it spent what it said (${spent} of USDC, under 3.02) and the approval was used up exactly`);
+      ok(left > 0n && left < 3n * E18 / 100n, `the margin for a price that moves left a few cents of TACD in the wallet, not a cent more than half a percent of the 3 bought (${left})`);
+      ok(/Closed\. 5,000 TAC is back in your wallet\. 0\.01\d TACD is left over\./.test(await text(r.page, '#status')) && !(await r.page.$('#acts [data-t="close"]')), 'it says so, and with the debt gone the Close tab is gone');
+      ok(own(r).length === 0, `nothing else logged (${own(r).join(' | ')})`);
+      await closeAll(r);
+      // c. a wallet that holds the whole debt buys nothing: one transaction
+      await fresh('c2'); position('c2', 'usd', 5000n * E18, 300n * E18); await mintSyn('usd', ACC.c2.a, 10n * E18);
+      r = await opened('c2', '&t=close');
+      const W2 = r.walletLog;
+      await readyGo(r.page, /^Close vault$/);
+      ok(!/You pay/.test(await text(r.page, '#info')) && /^One confirmation in your wallet: repay and take out your TAC \(and a signature that costs nothing\)\.$/.test(await text(r.page, '#hint')), 'a wallet that holds the debt buys nothing: one confirmation');
+      await r.page.click('#go'); await closed(r.page);
+      const S2 = sends(W2), v2 = vaultOf(USD, 'c2');
+      ok(S2.length === 1 && S2[0].to === USD.toLowerCase() && S2[0].data.startsWith('0xac9650d8') && W2.signs === 1 && v2.c === 0n && v2.d === 0n && tacd(ACC.c2.a) === 7n * E18, 'one call to the vault (the permit, the repayment and the withdrawal), the vault empty, and the 7 TACD it held over the debt still the wallet\'s');
+      ok(/7 TACD is left over/.test(await text(r.page, '#status')), 'and it says how much is left over');
+      await closeAll(r);
+      // d. a wallet that sends batches: the approval, the purchase, the approval, the repayment and the withdrawal as one transaction, with no signature
+      await fresh('c3'); position('c3', 'usd', 5000n * E18, 300n * E18); send('deployer', USDC, 'mint(address,uint256)', ACC.c3.a, String(100n * 10n ** 6n));
+      r = await opened('c3', '&t=close', { batch: true });
+      const W3 = r.walletLog;
+      await until(r.page, () => /^One confirmation: your wallet sends it all together\./.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      await r.page.click('#go'); await closed(r.page);
+      const v3 = vaultOf(USD, 'c3');
+      ok(W3.bundles.length === 1 && W3.bundles[0].calls.length === 5 && W3.sends.length === 0 && W3.signs === 0 && v3.c === 0n && v3.d === 0n, `one batch of five calls, no other transaction and no signature (${W3.bundles.length} batch of ${W3.bundles[0]?.calls.length}, ${W3.sends.length} sent, ${W3.signs} signed)`);
+      await closeAll(r);
+      // e. TACE, whose market is paid in ETH: no approval, the ETH goes with the purchase
+      await fresh('c4'); position('c4', 'eth', 5000n * E18, E18 / 10n);
+      r = await opened('c4', '&v=eth&t=close');
+      const W4 = r.walletLog;
+      await readyGo(r.page, /Buy TACE and close vault/);
+      ok(/^2 confirmations in your wallet: buy TACE, then repay and take out your TAC \(and a signature that costs nothing\)\. Any TACE left over stays in your wallet\.$/.test(await text(r.page, '#hint')) && /You pay\s*0\.001\d* ETH/.test(await text(r.page, '#info')), 'with ETH as the market\'s quote there is no approval to ask for');
+      await r.page.click('#go'); await closed(r.page);
+      const S4 = sends(W4), v4 = vaultOf(ETH, 'c4');
+      ok(S4.length === 2 && S4[0].to === poolsOf(SYN.eth)[0].toLowerCase() && S4[0].data.startsWith('0xa6220b66') && S4[0].value > 5n * 10n ** 14n && S4[0].value < 2n * 10n ** 15n && S4[1].to === ETH.toLowerCase() && S4[1].data.startsWith('0xac9650d8') && v4.c === 0n && v4.d === 0n, `the purchase carries its ETH (${S4[0]?.value}) and the vault call follows; the vault is empty`);
+      await closeAll(r);
+      // f. in an auction: repaying all of it ends the auction, and the TAC comes out in the same transaction
+      await fresh('c6'); position('c6', 'usd', 5000n * E18, 300n * E18); await mintSyn('usd', ACC.c6.a, 10n * E18);
+      setPrice(P0 * 21n / 100n); send('bob', USD, 'liquidate(address)', ACC.c6.a);
+      ok(vaultOf(USD, 'c6').a !== 0n, 'the vault is in an auction');
+      r = await opened('c6', '&t=close');
+      const W6 = r.walletLog;
+      await readyGo(r.page, /^Close vault$/);
+      ok(/It also ends the auction\.$/.test(await text(r.page, '#hint')), 'the tab says closing ends the auction');
+      await r.page.click('#go'); await closed(r.page);
+      const v6 = vaultOf(USD, 'c6');
+      ok(sends(W6).length === 1 && v6.c === 0n && v6.d === 0n && v6.a === 0n, 'one transaction repays it, ends the auction and takes the TAC out');
+      await closeAll(r);
+      setPrice(P0);
+      // g. a market too thin for what is missing: nothing is offered that cannot be done
+      await fresh('c7'); position('c7', 'usd', 40000n * E18, 2000n * E18); send('c7', SYN.usd, 'transfer(address,uint256)', ACC.bob.a, String(2000n * E18));
+      r = await opened('c7', '&t=close');
+      await until(r.page, () => /cannot sell/.test(document.querySelector('#hint')?.textContent || ''), null, 30000);
+      ok(/^You hold 0 of the 2,020 TACD you owe, and the market cannot sell the 2,020 more that closing takes now\. Repay part of it, or close when the market holds more\.$/.test(await text(r.page, '#hint')) && await r.page.$eval('#go', (b) => b.disabled), 'when no market can sell what is missing the tab says so and does nothing');
+      await closeAll(r);
+      oracleSet(o0);
+    }
   }
 
-  // ── the order the page is read in: a phone puts the ticket before the figures, a wide screen keeps it beside them ──
+  // ── the order the page is read in: a phone leads from the vault picker to the ticket, then the position and figures; a wide screen keeps it beside them ──
   for (const [width, phone] of [[390, true], [1280, false]]) {
     const x = await openPage({ viewport: { width, height: 900 }, who: 'user' });
-    await connect(x.page); await until(x.page, () => /Borrowing is open/.test(document.querySelector('#board')?.textContent || ''));
+    await connect(x.page); await until(x.page, () => /New borrowing is available/.test(document.querySelector('#board')?.textContent || ''));
     const at = await x.page.evaluate(() => Object.fromEntries(['#pos', '#ticket', '#board'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [q, { top: r.top + scrollY, left: r.left, right: r.right }]; })));
-    ok(phone ? at['#ticket'].top < at['#board'].top && at['#pos'].top < at['#ticket'].top : at['#ticket'].left >= at['#board'].right, phone ? 'on a phone the vault and the ticket come before the board' : 'on a wide screen the ticket sits beside the board');
+    ok(phone ? at['#ticket'].top < at['#pos'].top && at['#pos'].top < at['#board'].top : at['#ticket'].left >= at['#board'].right, phone ? 'on a phone the ticket comes before the position and the board' : 'on a wide screen the ticket sits beside the board');
+    if (phone) {
+      const priority = await x.page.evaluate(() => {
+        document.querySelector('#pos').classList.add('first');
+        return Object.fromEntries(['#pos', '#ticket'].map((q) => [q, document.querySelector(q).getBoundingClientRect().top + scrollY]));
+      });
+      ok(priority['#pos'] < priority['#ticket'], 'a position at risk keeps its warning and recovery controls before the ticket on a phone');
+    }
     await closeAll(x);
   }
 

@@ -11,6 +11,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { RPC_HOSTS } from './eth-hosts.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
@@ -334,7 +335,7 @@ async function openPage(viewport, { wallet = false, reject = false, hash = '', s
   const ctx = await browser.newContext({ viewport, colorScheme: scheme });
   const log = wallet ? await stubWallet(ctx, { reject }) : null;
   const ok200 = (body) => ({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
-  for (const h of ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co']) await ctx.route(`https://${h}/**`, (r) => {
+  for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, (r) => {
     const q = JSON.parse(r.request().postData() || '{}');
     return r.fulfill(ok200(Array.isArray(q) ? q.map(rpcAnswer) : rpcAnswer(q)));
   });
@@ -377,6 +378,9 @@ async function openPage(viewport, { wallet = false, reject = false, hash = '', s
 const posts = [];                                                                      // what the page (through the pool module) posted to the relay
 const ux = (page) => page.evaluate(() => window.__ux);
 const spnCfg = (page, o) => page.evaluate((x) => { (window.__spn ||= { calls: [], cfg: {} }); Object.assign(window.__spn.cfg, x); }, o);
+// the relay has finished the waiting deposits, and Finish is pressed in the same moment: a read of the balance between the two (the page
+// re-reads it now and then) would take the Finish away before the press
+const finishNow = (page) => page.evaluate(() => { window.__ux.cfg.pending = []; document.querySelector('#finish').click(); });
 const cfg = (page, o) => page.evaluate((x) => { (window.__ux ||= { calls: [], cfg: {} }); Object.assign(window.__ux.cfg, x); }, o);
 const money = (page) => page.evaluate(() => ({ route: document.querySelector('#route')?.textContent.replace(/\s+/g, ' ').trim(), go: document.querySelector('#go').textContent, disabled: document.querySelector('#go').disabled }));
 
@@ -415,8 +419,8 @@ try {
   await p.keyboard.press('Escape');
   // the farms
   const farms = await p.$$eval('.pf', (as) => as.map((a) => ({ href: a.getAttribute('href'), t: a.textContent.replace(/\s+/g, ' ').trim() })));
-  ok(farms.map((f) => f.href).join() === '/#farm/private-0,/#farm/private-1,/#farm/private-2', 'each farm opens on the front page at its own pool');
-  ok(/tETH \/ TAC/.test(farms[0].t) && /554 TAC a day/.test(farms[0].t) && /\d+%/.test(farms[0].t) && /ETH deep/.test(farms[0].t) && /farmed/.test(farms[0].t), `a farm says its pool, what it pays and its APR, its depth and share farmed (${farms[0].t.slice(0, 120)})`);
+  ok(farms.map((f) => f.href).join() === '/#card=earn:ether:p0,/#card=earn:ether:p1,/#card=earn:ether:p2', 'each farm opens on the front page\'s Earn card at its own pool');
+  ok(/tETH \/ TAC/.test(farms[0].t) && /554 TAC a day/.test(farms[0].t) && /\d+%/.test(farms[0].t) && /ETH deep/.test(farms[0].t), `a farm says its pool, what it pays and its APR, and its depth (${farms[0].t.slice(0, 120)})`);
   const stat = await text(p, '#fm-stats');
   ok(/Best APR now/.test(stat) && /1,108 TAC/.test(stat) && /Stream ends/.test(stat), `the farms' figures (${stat.slice(0, 100)})`);
   const aprs = await p.$$eval('.pf .rt', (rs) => rs.map((x) => parseInt(x.firstChild.textContent.replace(/[^\d]/g, '')) || 0));
@@ -453,7 +457,7 @@ try {
   ok(r.errors.length === 0 && r.blocked.length === 0, `no page error and nothing blocked by the CSP (${[...r.errors, ...r.blocked].join(' | ').slice(0, 200)})`);
   // the pool's figures that can be read here
   const calls = r.seen.join(' ');
-  ok(/\/stats\?network=mainnet&view=front/.test(calls) && /\/stats\?network=mainnet&view=eth/.test(calls) && !r.seen.some((x) => /^\/stats\?network=mainnet$/.test(x)), 'the short reading for the head and the pool\'s own (~6 KB) for its history, never the whole 176 KB one');
+  ok(/\/stats\?network=mainnet&view=eth/.test(calls) && !r.seen.some((x) => /^\/stats\?network=mainnet$/.test(x)), 'the pool\'s own reading (~6 KB) for the head and its history, never the whole 176 KB one');
   await p.fill('#amt', '0.5');
   ok((await text(p, '#go')) === 'Connect wallet', 'with no wallet connected the button asks for one');
   await r.browser.close();
@@ -549,14 +553,14 @@ try {
   await until(p, () => document.querySelector('#go').textContent === 'Not enough ETH');
   ok((await money(p)).disabled, 'more than the wallet holds is refused');
   await p.click('#in-bal');
-  await until(p, () => document.querySelector('#amt').value !== '99');
-  ok((await p.inputValue('#amt')) === '4.996', `Max keeps a little back for the network fee (${await p.inputValue('#amt')})`);
+  await until(p, () => document.querySelector('#amt').value === '4.99567121', null, 10000).catch(() => {});      // Max settles once the fee is read
+  ok((await p.inputValue('#amt')) === '4.99567121', `Max keeps the network fee and the relay's tip back (${await p.inputValue('#amt')})`);
   await p.fill('#amt', '0.1');
   await until(p, () => document.querySelector('#go').textContent === 'Sign in to make ETH private');
   await shot(p, 'quote');
   await cfg(p, { indexMs: 300, settleMs: 1500, held: 10000000 });
   await p.click('#go');
-  await p.waitForSelector('.bsheet.top .ways');
+  await p.waitForSelector('.bsheet.top .opts');
   const ways = await text(p, '.bsheet.top');
   ok(/Ethereum wallet/.test(ways) && /Open your Tacit wallet/.test(ways) && !/Bitcoin wallet/.test(ways), 'the key is offered from an Ethereum wallet or a passkey (no Bitcoin wallet: that is tacit.finance\'s)');
   await p.click('.bsheet.top [data-in="eth"]');
@@ -621,9 +625,9 @@ try {
   await cfg(p, { settleMs: 0, indexMs: 0, settleFails: 0, proveRefused: true });
   r.log.reject = true;
   await p.fill('#amt', '0.02');
-  await until(p, () => document.querySelector('#go').textContent === 'Make ETH private' && !document.querySelector('#go').disabled);
+  await until(p, () => document.querySelector('#go').textContent === 'Make ETH private' && !document.querySelector('#go').disabled).catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | go: ${await text(p, '#go')} | status: ${(await text(p, '#status')).slice(0, 200)}`); });
   await p.click('#go');
-  await until(p, () => /Cancelled in your wallet/.test(document.querySelector('#status').textContent));
+  await until(p, () => /Cancelled in your wallet|declined it straight away/.test(document.querySelector('#status').textContent));
   ok(/Nothing was sent/.test(await text(p, '#status')) && (await text(p, '#go')) === 'Make ETH private' && !(await money(p)).disabled && r.log.sends.length === 1, 'a refusal in the wallet sends nothing and leaves the ticket as it was');
   ok(r.log.signs === 2, 'the key was not asked for again');
   r.log.reject = false;
@@ -671,8 +675,7 @@ try {
   await p.click('#mode-seg [data-mode="use"]');
   ok(!!(await p.$eval('#finish', (b) => b.offsetParent !== null)), 'and the Finish is in view from Use tETH too');
   await p.click('#mode-seg [data-mode="get"]');
-  await cfg(p, { pending: [] });
-  await p.click('#finish');
+  await finishNow(p);
   await until(p, () => /They are private now/.test(document.querySelector('#status').textContent), null, 20000);
   await p.fill('#amt', '0.02');
   await until(p, () => document.querySelector('#go').textContent === 'Make ETH private' && !document.querySelector('#go').disabled);
@@ -703,8 +706,7 @@ try {
   await until(p, () => document.querySelector('#finish'), null, 20000);
   ok(/0\.1 ETH is waiting to become private/.test(await text(p, '#waiting')), `a waiting deposit shows with a Finish (${await text(p, '#waiting')})`);
   await p.click('#mode-seg [data-mode="get"]');
-  await cfg(p, { pending: [] });
-  await p.click('#finish');
+  await finishNow(p);
   await until(p, () => /They are private now/.test(document.querySelector('#status').textContent), null, 20000);
   u = await ux(p);
   const lastBuild = [...u.calls].reverse().find((c) => c[0] === 'buildWrap'), lastSub = [...u.calls].reverse().find((c) => c[0] === 'submitWrapSettle');
@@ -783,7 +785,7 @@ try {
   await deposit('0.09');
   await until(p, () => document.querySelector('#retry'), null, 20000);
   sst = await text(p, '#status');
-  ok(/as many proofs as it can for today\. Try again after midnight UTC\. Your deposit is safe and waits to be finished\./.test(sst) && !(await p.$('#self')), `a relay with no proofs left says so and offers no wallet finish (${sst.slice(0, 160)})`);
+  ok(/Today’s relay proofs are taken\. Try again after midnight UTC\. Your deposit is safe and waits to be finished\./.test(sst) && !(await p.$('#self')), `a relay with no proofs left says so and offers no wallet finish (${sst.slice(0, 160)})`);
   ok(/Or prove it with your own credit\./.test(sst) && !!(await p.$('#status #own')), 'where the relay cannot prove, proving with your own credit is offered');
   await p.click('#retry');
   await until(p, () => /Done\./.test(document.querySelector('#status').textContent), null, 20000);
@@ -1314,14 +1316,15 @@ try {
   ok(r.errors.length === 0 && r.blocked.length === 0, `no page error (${[...r.errors, ...r.blocked].join(' | ').slice(0, 160)})`);
   await r.browser.close();
 
-  // proving but not sending at the press: the quote says the wallet sends the settle, and it goes deposit → the relay's proof only → the wallet's settle
+  // proving but not sending at the press: the relay is asked to prove first (the wallet then sends one transaction); it refuses, its proofs for
+  // today being used up, so it goes deposit → the relay's proof only → the wallet's settle
   r = await relayPage({ state: 'held', proving: true, settling: false, board: false, ageSeconds: 20 });
   p = r.page;
   await p.fill('#amt', '0.04');
-  await until(p, () => /then the settle · network fee about/.test(document.querySelector('#route').textContent), null, 20000);
+  await until(p, () => /in one transaction · network fee about/.test(document.querySelector('#route').textContent), null, 20000);
   // The relay only proves, so its tip is the one it asks for a proof alone.
   const heldRoute = await text(p, '#route'), heldTotal = 4n * 10n ** 16n + BigInt(quote.recommendedProveTipWei);
-  ok(heldRoute.includes(`Your wallet sends${f6(heldTotal)} ETH, then the settle · network fee about ${feeTxt} ETH`) && heldRoute.includes('The relay can’t send this one right now, so your wallet sends the settle and pays its network fee.'), `held: the quote adds the settle and its network fee, with the relay's tip for a proof alone (${heldRoute})`);
+  ok(heldRoute.includes(`Your wallet sends${f6(heldTotal)} ETH in one transaction · network fee about ${feeTxt} ETH`) && !heldRoute.includes('can’t send'), `held: the quote is the relay's proof first and one transaction from the wallet, with the relay's tip for a proof alone (${heldRoute})`);
   events.length = 0;
   postsAt = posts.length;
   await p.click('#go'); await signInNow();
@@ -1330,6 +1333,8 @@ try {
   ok(heldTx.length === 2 && heldTx[0].to.toLowerCase() === WRAP_TIP.toLowerCase() && BigInt(heldTx[0].value) === heldTotal && heldTx[1].to.toLowerCase() === POOL.toLowerCase() && heldTx[1].data.includes('ab'.repeat(96)), 'the deposit goes with its tip, then the wallet sends the settle with the relay\'s proof');
   u = await ux(p);
   ok(posts.length === postsAt + 1 && posts.at(-1).mode === 'prove' && count(u, 'submitWrapSettle', (c) => c[4] === 'relay') === 0 && events.map((x) => x[0]).join() === 'send,sim,send', `the relay is asked for a proof only, never the settle, and the settle is tried before it is sent (${posts.slice(postsAt).map((x) => x.mode).join()})`);
+  { const k = u.calls.map((c) => c[0]), pw = k.lastIndexOf('proveWrap'), rel = k.lastIndexOf('releaseWrapIndex');
+    ok(pw >= 0 && rel > pw && lastCall(u, 'releaseWrapIndex')[1] === lastCall(u, 'proveWrap')[3] && k.indexOf('submitWrapSettle', rel) > rel, 'the relay was asked to prove first; refused, the note\'s index went back and the deposit went first'); }
   const heldStepsSeen = await p.$$eval('#steps li', (ls) => ls.map((l) => l.textContent));
   ok(heldStepsSeen.join('|').includes('The relay proves your note|The settle is checked before it is sent|Confirm the settle in your wallet|The settle lands') && /Settled from your wallet/.test(await text(p, '#status')), `the steps say so (${heldStepsSeen.join(' · ')})`);
   // the relay stops proving before the wallet's settle (refused: relay_paused): the holder's own credit is offered, not the wallet

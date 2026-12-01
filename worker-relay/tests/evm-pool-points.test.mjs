@@ -72,8 +72,8 @@ function world() {
   return { store, state, chain, explorer, ctx, cleanup };
 }
 
-function transact(chain, { hash, block, logIndex = 0, extAmount }) {
-  chain.logs.push({ address: POOL, event: 'Transact', transactionHash: hash, blockNumber: block, logIndex, args: { extAmount } });
+function transact(chain, { hash, block, logIndex = 0, extAmount, recipient }) {
+  chain.logs.push({ address: POOL, event: 'Transact', transactionHash: hash, blockNumber: block, logIndex, args: recipient ? { extAmount, recipient } : { extAmount } });
 }
 function boxCompleted(chain, { hash, block, logIndex = 1, box = BOX, completer = KEEPER }) {
   chain.logs.push({ address: ROUTER, event: 'DepositBoxCompleted', transactionHash: hash, blockNumber: block, logIndex, args: { box, completer } });
@@ -284,6 +284,83 @@ await test('explorer down keeps the box pending and credits nobody, then resolve
   w.cleanup();
 });
 
+await test('a box funded by an order of the gas relay credits the order\'s payer, not the settle relay that sent it; hops and a missing event still earn nothing', async () => {
+  const GAS_RELAY = '0x000000197e8f0b64463b2010e568ff42090af88d', ZROUTER = '0x000000000000fb114709235f1ccbfffe47b4b2f4', EXECUTED = '0x533053a5fad9470861fb5df750d47e5f011faa03daba05299fe4bdc65f52d519';
+  const word = (a) => '0x' + '0'.repeat(24) + a.replace(/^0x/, '');
+  const w = world();
+  w.ctx.gasRelay = GAS_RELAY;
+  w.chain.receipts = new Map();
+  w.ctx.client.getTransactionReceipt = async ({ hash }) => { if (w.chain.receiptsDown) throw new Error('node 503'); return w.chain.receipts.get(hash); };
+  const executed = (payer) => ({ logs: [{ address: GAS_RELAY, topics: [EXECUTED, word(payer), word(RELAY), '0x' + '0'.repeat(63) + '7'], data: '0x' }] });
+  // BOB signs an order the settle relay sends: the sale pays ETH into BOX, and the keeper completes it
+  internal(w.explorer, { hash: h(60), block: 150n, index: 4, from: ZROUTER, to: BOX, value: ETH });
+  w.chain.txs.set(h(60), { from: RELAY, to: GAS_RELAY, typeHex: '0x2' });
+  w.chain.receipts.set(h(60), executed(BOB));
+  transact(w.chain, { hash: h(61), block: 400n, logIndex: 3, extAmount: ETH });
+  boxCompleted(w.chain, { hash: h(61), block: 400n, logIndex: 4 });
+  internal(w.explorer, { hash: h(61), block: 400n, index: 2, from: BOX, to: ROUTER, value: ETH });
+  w.chain.txs.set(h(61), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  w.chain.receiptsDown = true;
+  await resolvePendingBoxes(w.ctx);
+  assert.equal(w.state.countPending(8453), 1, 'a receipt the node will not give keeps the box pending, credited to nobody');
+  assert.equal(w.store.countByActivity(EVM_POOL_ACTIVITY), 0);
+  w.chain.receiptsDown = false;
+  await resolvePendingBoxes(w.ctx);
+  assert.equal(w.state.countPending(8453), 0);
+  assert.equal(creditedWei(w.store, BOB), ETH, 'the payer who sold the tokens is credited');
+  assert.equal(rows(w.store, BOB)[0].tx_hash, h(61));
+  assert.equal(rows(w.store, RELAY).length, 0, 'never the settle relay that sent the order');
+  assert.equal(rows(w.store, KEEPER).length, 0);
+  w.cleanup();
+
+  // a transaction to the relay with no Executed event of its own (or one from another contract) names nobody: its sender is the excluded settle relay
+  const x = world();
+  x.ctx.gasRelay = GAS_RELAY;
+  x.ctx.client.getTransactionReceipt = async () => ({ logs: [{ address: ZROUTER, topics: [EXECUTED, word(BOB)], data: '0x' }] });
+  internal(x.explorer, { hash: h(62), block: 150n, index: 4, from: ZROUTER, to: BOX, value: ETH });
+  x.chain.txs.set(h(62), { from: RELAY, to: GAS_RELAY, typeHex: '0x2' });
+  transact(x.chain, { hash: h(63), block: 400n, logIndex: 3, extAmount: ETH });
+  boxCompleted(x.chain, { hash: h(63), block: 400n, logIndex: 4 });
+  internal(x.explorer, { hash: h(63), block: 400n, index: 2, from: BOX, to: ROUTER, value: ETH });
+  x.chain.txs.set(h(63), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(x.ctx);
+  await resolvePendingBoxes(x.ctx);
+  assert.equal(x.state.countPending(8453), 0);
+  assert.equal(x.store.countByActivity(EVM_POOL_ACTIVITY), 0, 'an event from another address does not name a payer');
+  x.cleanup();
+
+  // an order whose call withdrew from V1 into the box is a hop out of Tacit, whoever signed it
+  const y = world();
+  y.ctx.gasRelay = GAS_RELAY;
+  y.ctx.client.getTransactionReceipt = async () => executed(BOB);
+  internal(y.explorer, { hash: h(64), block: 150n, index: 4, from: V1_POOL, to: BOX, value: ETH });
+  y.chain.txs.set(h(64), { from: RELAY, to: GAS_RELAY, typeHex: '0x2' });
+  transact(y.chain, { hash: h(65), block: 400n, logIndex: 3, extAmount: ETH });
+  boxCompleted(y.chain, { hash: h(65), block: 400n, logIndex: 4 });
+  internal(y.explorer, { hash: h(65), block: 400n, index: 2, from: BOX, to: ROUTER, value: ETH });
+  y.chain.txs.set(h(65), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(y.ctx);
+  await resolvePendingBoxes(y.ctx);
+  assert.equal(y.store.countByActivity(EVM_POOL_ACTIVITY), 0, 'funding that is itself out of V1 earns nothing');
+  y.cleanup();
+
+  // a chain with no gas relay set reads the transaction as before, and asks for no receipt
+  const z = world();
+  z.ctx.client.getTransactionReceipt = async () => { throw new Error('a receipt is not read without a gas relay'); };
+  internal(z.explorer, { hash: h(66), block: 150n, index: 4, from: ZROUTER, to: BOX, value: ETH });
+  z.chain.txs.set(h(66), { from: RELAY, to: GAS_RELAY, typeHex: '0x2' });
+  transact(z.chain, { hash: h(67), block: 400n, logIndex: 3, extAmount: ETH });
+  boxCompleted(z.chain, { hash: h(67), block: 400n, logIndex: 4 });
+  internal(z.explorer, { hash: h(67), block: 400n, index: 2, from: BOX, to: ROUTER, value: ETH });
+  z.chain.txs.set(h(67), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(z.ctx);
+  await resolvePendingBoxes(z.ctx);
+  assert.equal(z.state.countPending(8453), 0);
+  assert.equal(z.store.countByActivity(EVM_POOL_ACTIVITY), 0);
+  z.cleanup();
+});
+
 await test('a sweep the explorer never indexed is read from the chain, and ETH bridged from Ethereum credits its Ethereum sender', async () => {
   const w = world();
   const BRIDGE = '0x4200000000000000000000000000000000000010', MESSENGER_ALIAS = '0x977f82a600a1414e583f7f13623f1ac5d58b1c0b';
@@ -435,5 +512,120 @@ await test('a throttle keeps the span and the cursor; only a span cap narrows it
   w.chain.head = 200000n;
   for (let i = 0; i < 6 && w.ctx.spans.get(8453) < 2000; i++) await scanEvmPoolChain(w.ctx);
   assert.equal(w.ctx.spans.get(8453), 2000, 'the span is back at the configured chunk');
+  w.cleanup();
+});
+
+// ETH the pool pays out in the same transaction takes back what a deposit put in (a flash-loaned deposit spent again before the
+// call returns). On Base and Ethereum a helper did exactly that with 79,700 ETH, twice a day, for points.
+await test('a deposit paid out again in the same transaction is credited nothing', async () => {
+  const w = world();
+  transact(w.chain, { hash: h(80), block: 200n, logIndex: 3, extAmount: 79700n * ETH });
+  transact(w.chain, { hash: h(80), block: 200n, logIndex: 4, extAmount: -79700n * ETH });
+  w.chain.txs.set(h(80), { from: ALICE, to: BOB, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(rows(w.store, ALICE).length, 0, 'no row at all');
+  assert.equal(w.store.totalFor(ALICE), null);
+  assert.equal(w.state.loadCursor(8453), 1000n, 'the scan still moves on');
+  w.cleanup();
+});
+
+await test('a part paid out in the same transaction comes off, the rest stays credited', async () => {
+  const w = world();
+  transact(w.chain, { hash: h(81), block: 200n, logIndex: 3, extAmount: 5n * ETH });
+  transact(w.chain, { hash: h(81), block: 200n, logIndex: 4, extAmount: -2n * ETH });
+  w.chain.txs.set(h(81), { from: ALICE, to: POOL, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(creditedWei(w.store, ALICE), 3n * ETH);
+  w.cleanup();
+});
+
+await test('a deposit and a withdrawal in different transactions are both left alone', async () => {
+  const w = world();
+  transact(w.chain, { hash: h(82), block: 200n, extAmount: 5n * ETH });
+  transact(w.chain, { hash: h(83), block: 201n, extAmount: -5n * ETH });
+  w.chain.txs.set(h(82), { from: ALICE, to: POOL, typeHex: '0x2' });
+  w.chain.txs.set(h(83), { from: ALICE, to: POOL, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(creditedWei(w.store, ALICE), 5n * ETH, 'the deposit keeps its full credit');
+  w.cleanup();
+});
+
+await test('a withdrawal on its own credits nothing and breaks nothing', async () => {
+  const w = world();
+  transact(w.chain, { hash: h(84), block: 200n, extAmount: -3n * ETH });
+  w.chain.txs.set(h(84), { from: ALICE, to: POOL, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(rows(w.store, ALICE).length, 0);
+  assert.equal(w.state.loadCursor(8453), 1000n);
+  w.cleanup();
+});
+
+await test('several deposits in one transaction: the payout comes off the earliest first, each row keeps its own key', async () => {
+  const w = world();
+  transact(w.chain, { hash: h(85), block: 200n, logIndex: 2, extAmount: 3n * ETH });
+  transact(w.chain, { hash: h(85), block: 200n, logIndex: 4, extAmount: 4n * ETH });
+  transact(w.chain, { hash: h(85), block: 200n, logIndex: 6, extAmount: -5n * ETH });
+  w.chain.txs.set(h(85), { from: ALICE, to: POOL, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  const r = rows(w.store, ALICE);
+  assert.equal(r.length, 1, 'the first deposit is wholly paid out, so only the second is a row');
+  assert.equal(r[0].amount_wei, String(2n * ETH));
+  assert.equal(r[0].tx_hash, `${h(85)}:4`);
+  w.cleanup();
+});
+
+await test('a box completion paid out again in the same transaction waits for no one', async () => {
+  const w = world();
+  topFunding(w.explorer, { hash: h(86), block: 150n, from: ALICE, value: ETH });
+  transact(w.chain, { hash: h(87), block: 400n, logIndex: 3, extAmount: ETH });
+  boxCompleted(w.chain, { hash: h(87), block: 400n, logIndex: 4 });
+  transact(w.chain, { hash: h(87), block: 400n, logIndex: 5, extAmount: -ETH });
+  w.chain.txs.set(h(86), { from: ALICE, to: BOX, typeHex: '0x2' });
+  w.chain.txs.set(h(87), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(w.state.countPending(8453), 0, 'nothing is held for the explorer');
+  await resolvePendingBoxes(w.ctx);
+  assert.equal(creditedWei(w.store, ALICE), 0n);
+  w.cleanup();
+});
+
+// A withdrawal names who it paid; the scan keeps each one so an address's deposits can be counted net of what the pool paid it that day.
+await test('every withdrawal that names a recipient is kept once, by who it paid', async () => {
+  const w = world();
+  const ZERO = '0x0000000000000000000000000000000000000000';
+  transact(w.chain, { hash: h(90), block: 200n, extAmount: 2n * ETH });
+  w.chain.txs.set(h(90), { from: ALICE, to: POOL, typeHex: '0x2' });
+  transact(w.chain, { hash: h(91), block: 201n, logIndex: 4, extAmount: -2n * ETH, recipient: ALICE });
+  transact(w.chain, { hash: h(92), block: 202n, logIndex: 2, extAmount: -ETH, recipient: BOB });
+  transact(w.chain, { hash: h(92), block: 202n, logIndex: 3, extAmount: -ETH, recipient: BOB });
+  transact(w.chain, { hash: h(93), block: 203n, extAmount: -ETH, recipient: ZERO });   // a transfer inside the pool names no one
+  transact(w.chain, { hash: h(94), block: 204n, extAmount: -ETH });                    // no recipient at all
+  await scanEvmPoolChain(w.ctx);
+  const day = Math.floor(1_700_000_200 / 86400) * 86400;
+  const paid = w.store.dayPayoutsByAddress(day, day + 86400);
+  assert.equal(paid.get(ALICE), 2n * ETH);
+  assert.equal(paid.get(BOB), 2n * ETH, 'two withdrawals in one transaction are two payouts');
+  assert.equal(paid.size, 2, 'a zero recipient and a missing one are not kept');
+  assert.equal(creditedWei(w.store, ALICE), 2n * ETH, 'the deposit itself is still credited here: netting happens when the day is counted');
+  w.state.saveCursor(8453, 99n);   // read the same blocks again
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(w.store.dayPayoutsByAddress(day, day + 86400).get(BOB), 2n * ETH, 'a chunk read again adds nothing');
+  w.cleanup();
+});
+
+await test('a box completion partly paid out in the same transaction credits its funder only what stays', async () => {
+  const w = world();
+  topFunding(w.explorer, { hash: h(88), block: 150n, from: ALICE, value: 3n * ETH });
+  transact(w.chain, { hash: h(89), block: 400n, logIndex: 3, extAmount: 3n * ETH });
+  boxCompleted(w.chain, { hash: h(89), block: 400n, logIndex: 4 });
+  transact(w.chain, { hash: h(89), block: 400n, logIndex: 5, extAmount: -ETH });
+  internal(w.explorer, { hash: h(89), block: 400n, index: 2, from: BOX, to: ROUTER, value: 3n * ETH });
+  w.chain.txs.set(h(88), { from: ALICE, to: BOX, typeHex: '0x2' });
+  w.chain.txs.set(h(89), { from: KEEPER, to: ROUTER, typeHex: '0x2' });
+  await scanEvmPoolChain(w.ctx);
+  assert.equal(w.state.countPending(8453), 1);
+  await resolvePendingBoxes(w.ctx);
+  assert.equal(creditedWei(w.store, ALICE), 2n * ETH, 'the funder is credited for what stayed in the pool, not the 3 ETH deposited');
+  assert.equal(rows(w.store, KEEPER).length, 0);
   w.cleanup();
 });

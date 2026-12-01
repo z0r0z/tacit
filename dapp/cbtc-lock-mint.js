@@ -19,9 +19,12 @@ const SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD036414
 // its own timeout so one unresponsive host can't stall every attempt.
 function makeEsplora(bases = [
   'https://mempool.space/api',
+  'https://tacit-node-gw.onrender.com/btc/api',
   'https://blockstream.info/api',
   'https://mempool.emzy.de/api',
   'https://mempool.bitaroo.net/api',
+  'https://mempool.ninja/api',
+  'https://btcscan.org/api',
 ]) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   async function req(path, opts) {
@@ -30,9 +33,12 @@ function makeEsplora(bases = [
       const base = bases[a % bases.length];
       try {
         const r = await fetch(base + path, { ...opts, signal: AbortSignal.timeout(8000) });
-        if (!r.ok) throw new Error(`${r.status}`);
+        if (!r.ok) {
+          const body = (await r.text().catch(() => '')).slice(0, 300);
+          throw Object.assign(new Error(`${r.status} ${body}`.trim()), { final: /already[- ]known|already[- ]in[- ](block|mempool)|already in utxo set/i.test(body) });
+        }
         return r;
-      } catch (e) { err = e; await sleep(300 * (a + 1)); }
+      } catch (e) { err = e; if (e.final) throw e; await sleep(300 * (a + 1)); }
     }
     throw err;
   }
@@ -51,7 +57,43 @@ function makeEsplora(bases = [
       return txid;
     },
     fetchFeeRate: async (_tier) => { try { const j = await (await req('/fee-estimates')).json(); return Math.max(1, Math.ceil(j['2'] || j['3'] || j['6'] || 5)); } catch { return 5; } },
+    // Whether Bitcoin has a transaction, in a block or a mempool: true from the first mirror that has it, false once a mirror answers
+    // that it does not and none has it; it throws when no mirror answers. The transaction itself is asked for: an explorer answers
+    // its /status and /outspend for one it has never seen as it does for one unconfirmed and unspent.
+    txKnown: async (txid) => {
+      let missing = false, err = null;
+      for (const base of bases) {
+        try {
+          const r = await fetch(`${base}/tx/${txid}`, { signal: AbortSignal.timeout(8000) });
+          if (r.ok) return true;
+          if (r.status === 404) missing = true; else err = new Error(`${r.status}`);
+        } catch (e) { err = e; }
+      }
+      if (missing) return false;
+      throw err || new Error('esplora unavailable');
+    },
+    // The transaction that spends an output (in a block or a mempool), or null while it is unspent.
+    spentBy: async (txid, vout) => { const j = await (await req(`/tx/${txid}/outspend/${vout}`)).json(); return j && j.spent ? j.txid || 'spent' : null; },
   };
+}
+
+// The outpoints a raw transaction spends ({ txid, vout } each, txid in display order).
+export function txInputs(hex) {
+  const b = String(hex).replace(/^0x/i, '');
+  let p = 8;
+  const byte = () => { const v = parseInt(b.substr(p, 2), 16); p += 2; return v; };
+  const le = (n) => { let v = 0; for (let i = 0; i < n; i++) v += byte() * 2 ** (8 * i); return v; };
+  const varint = () => { const f = byte(); return f < 0xfd ? f : le(f === 0xfd ? 2 : f === 0xfe ? 4 : 8); };
+  if (b.substr(p, 4) === '0001') p += 4;
+  const n = varint(), out = [];
+  for (let i = 0; i < n; i++) {
+    const txid = b.substr(p, 64).match(/../g).reverse().join(''); p += 64;
+    const vout = le(4);
+    p += varint() * 2 + 8;
+    out.push({ txid, vout });
+  }
+  if (!out.length || p > b.length) throw new Error('cbtc-lock-mint: could not read the commit transaction');
+  return out;
 }
 
 // Bitcoin's P2PKH dust threshold, and the same floor tacit.js's own sats picker uses. Tacit asset notes,
@@ -66,8 +108,9 @@ const DUST_FLOOR = 546;
 // whatever the address returned, in list order. That is how a lock can silently consume the user's own
 // note outputs: the sats are just spent as fee, and the commitment they carried is destroyed with them.
 //
-// Two gates, both computable without the classifier. The dust band is asset territory by construction and
-// is never a sensible thing to fund a lock from anyway. `exclude` carries anything the caller knows about —
+// Three gates, all computable without the classifier. The dust band is asset territory by construction and
+// is never a sensible thing to fund a lock from anyway. A coin still unconfirmed can be replaced or dropped,
+// and a lock built on it with it. `exclude` carries anything the caller knows about —
 // the defi tab can pass its holdings-derived set, and protected outpoints (a live cBTC lock, which must
 // never be spent: the fold reads a spend as a rug and slashes the escrow with no cure path) belong here too.
 function guardFundingUtxos(fetchUtxos, exclude) {
@@ -75,7 +118,7 @@ function guardFundingUtxos(fetchUtxos, exclude) {
   return async (address) => {
     const utxos = await fetchUtxos(address);
     if (!Array.isArray(utxos)) return utxos;
-    return utxos.filter((u) => (u.value || 0) > DUST_FLOOR && !skip.has(`${u.txid}:${u.vout}`.toLowerCase()));
+    return utxos.filter((u) => (u.value || 0) > DUST_FLOOR && u.status?.confirmed !== false && !skip.has(`${u.txid}:${u.vout}`.toLowerCase()));
   };
 }
 
@@ -121,11 +164,46 @@ export function makeCbtcLockMint({ priv, pool, cbtcAsset, esploraBases, postHint
     selectLockFunding, ownLockScriptPubKey, broadcastCbtcLockTx, postHint, lockVout,
   });
 
+  // Whether a coin the commit spends is now spent by another transaction, so the commit can never be mined.
+  async function commitInputsTaken(commitHex, commitTxid) {
+    for (const { txid, vout } of txInputs(commitHex)) {
+      const by = await esplora.spentBy(txid, vout);
+      if (by && by !== 'spent' && String(by).toLowerCase() !== String(commitTxid).toLowerCase()) return true;
+    }
+    return false;
+  }
+
+  // A lock signed earlier and kept (`onSigned`), sent again where Bitcoin does not have it yet.
+  //   → 'locked' once its reveal is out, 'gone' when its commit can no longer be sent because a coin it spends was spent by another
+  //     transaction, so nothing of it is on Bitcoin. It throws when the network cannot be asked, refuses the commit for any other reason
+  //     (a fee floor, a mirror that does not take transactions), or the reveal does not go out: the caller keeps the lock and tries again.
+  async function finishLock({ commitTxid, commitHex, revealHex, lockTxid }) {
+    if (await esplora.txKnown(lockTxid)) return 'locked';
+    if (!(await esplora.txKnown(commitTxid))) {
+      try { await prims.broadcastWithRetry(commitHex); }
+      catch (e) {
+        const m = String(e?.message || '');
+        if (/^4\d\d\b/.test(m) && !/^429\b/.test(m) && await commitInputsTaken(commitHex, commitTxid)) return 'gone';
+        throw e;
+      }
+    }
+    await prims.broadcastWithRetry(revealHex);
+    return 'locked';
+  }
+
   // ① Lock: broadcast the commit→reveal, return everything ③ mint needs (outpoint = lockTxid‖lockVout).
   //   → { lockTxid, lockVout, vBtc, blinding, anchor }
   return {
     wallet,
     lock: cbtc.buildAndBroadcastCbtcLock,
+    lockOfCommit: cbtc.lockOfCommit,
+    finishLock,
+    txKnown: esplora.txKnown,
+    // what taking a lock back needs (cbtc-redeem.js buildUnlockTx): the wallet's primitives, the lock's spender if it has one, a fee rate, and a send
+    prims,
+    spentBy: esplora.spentBy,
+    feeRate: () => prims.getFeeRate('priority'),
+    send: (hex) => prims.broadcastWithRetry(hex),
     scanCbtc: rec.scanCbtc,           // recover the note from key + chain (the anti-strand check)
     ownLockScriptPubKey,
   };

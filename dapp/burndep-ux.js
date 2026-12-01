@@ -6,10 +6,9 @@ import { makeBridgeMintRecovery } from './bridge-mint-recovery.js';
 import { buildRecoverClaim } from './bridge-recover.js';
 import { makeBridgeBurnBroadcaster } from './bridge-burn-broadcast.js';
 
-export const BURNDEP_BETA_CAP_RAW = 100_000_000_000n;
+// What one note holds (a u64 of units): no bridge back is capped below it.
+export const NOTE_MAX_RAW = 10n ** 18n;
 export const RETURN_FEE_CEILING = 100;
-// The reflection guest folds a burn-deposit whose provenance holds at most 256 transfers; the move to the burn address is one of
-// them, so the note itself may have 255 behind it.
 const MAX_HOPS_BURN_HOME = 256;
 const MAX_HOPS_SOURCE = MAX_HOPS_BURN_HOME - 1;
 const TRACE_WAIT_MAX_S = 60;
@@ -75,7 +74,7 @@ export function makeBurnDepositUx(deps) {
   for (const [k, v] of Object.entries({ workerBase, secp, sha256, keccak256, hmac, pool, bridgeMint, chainBindingHex, tacAssetId, chain })) {
     if (v == null) throw new Error(`burndep-ux: deps.${k} required`);
   }
-  const ASSETS = (assetsIn || [{ assetId: tacAssetId, ticker: 'TAC', capRaw: BURNDEP_BETA_CAP_RAW }]).map((a) => ({ ...a, assetId: withHex(a.assetId), capRaw: BigInt(a.capRaw) }));
+  const ASSETS = (assetsIn || [{ assetId: tacAssetId, ticker: 'TAC' }]).map((a) => ({ ...a, assetId: withHex(a.assetId), capRaw: BigInt(a.capRaw ?? NOTE_MAX_RAW) }));
   const assetOf = (id) => ASSETS.find((a) => lc(stripHex(a.assetId)) === lc(stripHex(id || ''))) || null;
   const storage = storageIn || defaultStorage();
   const cryptoDeps = { secp, keccak256, sha256 };
@@ -108,7 +107,14 @@ export function makeBurnDepositUx(deps) {
     try { const raw = storage.getItem(journalKey(walletPub)); const arr = raw ? deserializeRecord(raw) : []; return Array.isArray(arr) ? arr : []; }
     catch { return []; }
   }
-  function saveAll(walletPub, list) { storage.setItem(journalKey(walletPub), serializeRecord(list)); }
+  function saveAll(walletPub, list) {
+    try { storage.setItem(journalKey(walletPub), serializeRecord(list)); }
+    catch (e) {
+      const slim = list.map((r) => (r.bundle && ['minted', 'reclaimed', 'recovered'].includes(r.stage) ? (({ bundle, ...rest }) => rest)(r) : r));
+      if (slim.every((r, i) => r === list[i])) throw e;
+      storage.setItem(journalKey(walletPub), serializeRecord(slim));
+    }
+  }
   function putRecord(rec) {
     const list = loadAll(rec.walletPub).filter((r) => r.id !== rec.id);
     const saved = { ...rec, updatedAt: now() };
@@ -197,7 +203,7 @@ export function makeBurnDepositUx(deps) {
       const amount = BigInt(h.amount);
       let reason = null;
       if (lc(stripHex(h.assetId)) !== lc(stripHex(tacAssetId))) reason = 'not TAC';
-      else if (amount > BURNDEP_BETA_CAP_RAW) reason = 'over the 1,000 TAC beta limit — send part of it to yourself first to split off a smaller note';
+      else if (amount > NOTE_MAX_RAW) reason = 'more than one bridge carries — send part of it to yourself first to split off a smaller note';
       else if (h.confirmed === false) reason = 'unconfirmed';
       else if (h.stealth && !h.stealthTweakedSk) reason = 'received privately (stealth) — rescan holdings to recover its spend key, then retry';
       else if (isReserved(h.txid, h.vout)) reason = 'already bridging';
@@ -206,16 +212,28 @@ export function makeBurnDepositUx(deps) {
   }
 
   const SPENDS_NOTHING = new Set(['minted', 'reclaimed', 'reclaim-sent', 'recovered', 'recovering', 'not-recorded', 'stopped']);
-  // The move's change (its reveal's vout 1) is what the move set aside to pay the burn's fee (bridgeCost's `later`), so until the
-  // burn is signed it is held for that bridge: another move or send spending it would leave the burn with nothing to pay with.
   const BEFORE_BURN = new Set(['migrate-signed', 'migrate-sent', 'migrate-confirmed', 'traced']);
   const moveChangeOf = (rec) => (rec.migrate && rec.migrate.revealTxid && BEFORE_BURN.has(rec.stage) ? recordId(rec.migrate.revealTxid, 1) : null);
-  // A burn built while its check waits holds its coin for CHECK_HOLD_MS. It is sent only once signed (rec.burn), so a hold past that
-  // is spent by nothing: it holds nothing for anyone else, and its own bridge may pick the coin again.
   const heldBurn = (rec) => (rec && rec.checkWait && rec.checkWait.burn && now() - Number(rec.checkWait.burn.at || 0) < CHECK_HOLD_MS ? rec.checkWait.burn : null);
-  // `except`: a bridge id whose own holds are not counted (that bridge asking whether it may spend a coin itself).
+  // A fast bridge in this browser holds the notes it locks and the plain coins that pay its fees until it ends; a bridge started on the same coin would have
+  // one of the two end in a refusal, so those coins are reserved here as the other bridges' are.
+  const FAST_ENDED = new Set(['done', 'refunded', 'counter-took', 'aborted']);
+  function heldByFast(op) {
+    const len = storage.length;
+    if (typeof len !== 'number' || typeof storage.key !== 'function') return false;
+    for (let i = 0; i < len; i++) {
+      const k = storage.key(i);
+      if (!k || !k.startsWith('tacit-fastbridge-v1:')) continue;
+      let r = null;
+      try { r = JSON.parse(storage.getItem(k)); } catch { continue; }
+      if (!r || r.role !== 'bl' || FAST_ENDED.has(r.phase)) continue;
+      for (const u of [...(r.noteInputs || []), ...(r.feeInputs || [])]) if (u && u.txid != null && recordId(u.txid, u.vout) === op) return true;
+    }
+    return false;
+  }
   function isReserved(txid, vout, except = null) {
     const op = recordId(txid, vout);
+    if (heldByFast(op)) return true;
     for (const rec of allRecordsAnyWallet()) {
       if (except && rec.id === except) continue;
       if (rec.stage === 'reclaim-sent') { const u = rec.reclaim && rec.reclaim.fundingUtxo; if (u && recordId(u.txid, u.vout) === op) return true; continue; }
@@ -246,7 +264,7 @@ export function makeBurnDepositUx(deps) {
   async function preflight({ note, walletPub, onProgress = null }) {
     const out = { steps: [], ok: false };
     const step = (name, ok, detail, more) => { out.steps.push({ name, ok, detail, ...more }); return ok; };
-    if (!step('cap', BigInt(note.amount) <= BURNDEP_BETA_CAP_RAW, `${note.amount} raw units`)) return out;
+    if (!step('cap', BigInt(note.amount) <= NOTE_MAX_RAW, `${note.amount} raw units`)) return out;
 
     let srcTx;
     try { srcTx = await fetchChainJson(`/tx/${stripHex(note.txid)}`); }
@@ -330,15 +348,39 @@ export function makeBurnDepositUx(deps) {
     return out;
   }
 
-  // Whether the reflection tracks each note, read from the state noteForms reads and with no explorer call: 'tracked' (a live output),
-  // 'bound' (a live output bound to a deployment, which a plain transfer is not for), 'new' (made in a block the proof has not reached, or no
-  // known block) or 'untracked' (a block it has passed that left no live output).
   async function noteTracking(notes) {
     const r = await reflected(), out = new Map();
     for (const n of notes || []) {
       const key = outpointOf(n.txid, n.vout), h = Number(n.height);
       out.set(`${n.txid}:${n.vout}`, r.live.has(key) ? (r.liveBound.get(key) ? 'bound' : 'tracked')
         : Number.isInteger(h) && h > 0 && Number.isInteger(r.height) && h <= r.height ? 'untracked' : 'new');
+    }
+    return out;
+  }
+
+  const lineageKept = new Map();
+  async function lineage(notes, { onProgress = null } = {}) {
+    const out = new Map();
+    let r = null;
+    try { r = await reflected(); } catch { }
+    for (const n of notes || []) {
+      const id = `${n.txid}:${n.vout}`, kept = lineageKept.get(recordId(n.txid, n.vout));
+      if (kept) { out.set(id, kept); continue; }
+      const key = outpointOf(n.txid, n.vout);
+      let v;
+      if (r && r.live.has(key) && !r.liveBound.get(key)) v = { state: 'tracked' };
+      else {
+        try { const t = await traceNote({ txid: n.txid, vout: n.vout, assetId: tacAssetId, onProgress }); v = t.hops <= MAX_HOPS_SOURCE ? { state: 'traced', hops: t.hops } : { state: 'long', hops: t.hops, max: MAX_HOPS_SOURCE }; }
+        catch (e) {
+          const m = String((e && e.message) || e), through = unprovableThrough(m), at = /burndep-live-tracer: (?:input )?([0-9a-f]{64})/i.exec(m), long = /provenance exceeded (?:maxDepth \((\d+)\)|\d+ outpoints)/.exec(m);
+          v = e && e.code === 'trace_reading' ? { state: 'unread', reading: true, read: e.read, error: m }
+            : through ? { state: 'unprovable', through, ...(at ? { at: at[1].toLowerCase() } : {}) }
+            : long ? { state: 'long', hops: Number(long[1]) || null, max: MAX_HOPS_SOURCE }
+            : { state: 'unread', error: m };
+        }
+      }
+      if (v.state !== 'unread') lineageKept.set(recordId(n.txid, n.vout), v);
+      out.set(id, v);
     }
     return out;
   }
@@ -354,8 +396,12 @@ export function makeBurnDepositUx(deps) {
     catch (e) { step('source-lookup', false, String(e.message || e)); return out; }
     const vout = srcTx && srcTx.vout && srcTx.vout[note.vout];
     if (!step('source-confirmed', !!(srcTx && srcTx.status && srcTx.status.confirmed), 'the note\'s output is confirmed on Bitcoin')) return out;
-    const owner = '0x' + bytesToHexLocal(typeof walletPub === 'string' ? hexToBytesLocal(stripHex(walletPub)).slice(1) : walletPub.slice(1));
-    if (!step('source-ownership', !!vout && lc(vout.scriptpubkey) === '5120' + stripHex(owner), 'the note\'s output is this key\'s own Taproot output')) return out;
+    // a note the bridge minted sits at the key's own Taproot address; one sent or moved by a bound transfer, at its P2WPKH address (zero auth key)
+    const pubBytes = typeof walletPub === 'string' ? hexToBytesLocal(stripHex(walletPub)) : walletPub;
+    const p2tr = note.p2tr !== false;
+    const owner = p2tr ? '0x' + bytesToHexLocal(pubBytes.slice(1)) : '0x' + '00'.repeat(32);
+    const ownScript = p2tr ? '5120' + stripHex(owner) : lc(bytesToHexLocal(p2wpkhScriptOf(pubBytes)));
+    if (!step('source-ownership', !!vout && lc(vout.scriptpubkey) === ownScript, p2tr ? 'the note\'s output is this key\'s own Taproot output' : 'the note\'s output is this key\'s own address')) return out;
     let live;
     try { live = await isLive(note.txid, note.vout, { fresh: true }); }
     catch (e) { step('reflection', false, String(e.message || e)); return out; }
@@ -364,10 +410,11 @@ export function makeBurnDepositUx(deps) {
     const refl = await reflected();
     if (refl.leaves) {
       const { cx, cy } = pool.commitXY(BigInt(note.amount), BigInt(note.blinding));
-      const bound = refl.liveBound.get(outpointOf(note.txid, note.vout));
-      if (!step('bound', !bound, 'this note is bound to a deployment, which this path does not send back')) return out;
-      const leaf = bridgeMint.sourceLeaf({ sourceClass: 1, asset: a.assetId, cx, cy, owner, chainBinding: withHex(chainBindingHex()) });
+      // a bound note (a bound transfer's output) burns by its bound leaf (class 2), which the mint on Ethereum reconstructs for this pool
+      const sourceClass = refl.liveBound.get(outpointOf(note.txid, note.vout)) ? 2 : 1;
+      const leaf = bridgeMint.sourceLeaf({ sourceClass, asset: a.assetId, cx, cy, owner, chainBinding: withHex(chainBindingHex()) });
       if (!step('old-leaf', refl.leaves.has(lc(leaf)), 'this note is not in the reflected note tree in the form the burn names it by')) return out;
+      out.sourceClass = sourceClass;
     }
     out.path = 'reflected';
     try { out.burnFeeRate = await chain.getFeeRate('priority'); step('fee-estimate', true, `${out.burnFeeRate} sat/vB`); }
@@ -384,8 +431,6 @@ export function makeBurnDepositUx(deps) {
     return putRecord({ ...rec, stage: 'rburn-mined', burnHeight: Number(t.status.block_height), lastError: null, errorCount: 0 });
   }
 
-  // The public part of an API's 202 answer: where the check stands in its line, and once it runs what it is doing (reading the
-  // blocks of the history, so many of so many transactions; building the header chain; verifying every transfer).
   function waitProgress(p) {
     if (!p || (p.state !== 'queued' && p.state !== 'running')) return {};
     const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.round(Number(x)) : 0);
@@ -393,24 +438,17 @@ export function makeBurnDepositUx(deps) {
     return { progress: { state: p.state, ahead: n(p.ahead), runningSec: n(p.runningSec), ...doing } };
   }
 
-  // A history the reflection guest cannot follow back to the etch: some transfer in it spends an output that no transfer made
-  // (a pool or farm action, a shielded-pool exit, TAC that arrived from Ethereum, or a shape the guest refuses). That does not
-  // change with time, unlike a read that failed, so it is told apart: 'pool', 'shielded', 'arrived' or 'other'.
   function unprovableThrough(m) {
     const kind = /classified as '([a-z_]+)'/.exec(m), op = /resolvable leaf \(opcode 0x([0-9a-f]{2})\)/i.exec(m);
     if (kind) return kind[1] === 'crossout_mint' ? 'arrived' : /^(swap|lp_|harvest|protocol_fee|farm)/.test(kind[1]) ? 'pool' : 'other';
-    if (op) return op[1].toLowerCase() === '6c' ? 'shielded' : 'other';
+    if (op) return /^6[cd]$/i.test(op[1]) ? 'shielded' : 'other';
     if (/not produced by a known cxfer and not a supply leaf|non-confidential input at index|atomic settlement whose asset input/.test(m)) return 'other';
     return null;
   }
 
-  // The API reads a long history in parts, a bounded time per request, and keeps what it read: while it answers `pending` this
-  // asks again (reporting how many transfers it has read so far) until the trace is whole, for up to TRACE_TOTAL_MS. A history it
-  // read before comes back at once. The walk stops past the burn-home's limit, so a longer history reads as "more than 256".
   async function traceNote({ txid, vout, assetId, onProgress = null }) {
     const ask = () => callWorker('POST', '/reflection/burndep/trace', { note: { txid: stripHex(txid), vout }, assetId, maxDepth: MAX_HOPS_BURN_HOME });
     const until = now() + TRACE_TOTAL_MS;
-    // A rate limit is waited out once before the API has read anything, and up to three times once it is part way through.
     for (let limited = 0, reading = false; ;) {
       let res;
       try { res = await ask(); }
@@ -421,7 +459,7 @@ export function makeBurnDepositUx(deps) {
       }
       if (res && res.pending) {
         reading = true;
-        if (onProgress) { try { onProgress(Number(res.read) || 0); } catch { /* a closed view */ } }
+        if (onProgress) { try { onProgress(Number(res.read) || 0); } catch { } }
         if (now() > until) {
           throw Object.assign(new Error('burndep-ux: this TAC’s history is long and still being read from Bitcoin; try again in a few minutes'), { code: 'trace_reading', read: Number(res.read) || 0 });
         }
@@ -434,7 +472,7 @@ export function makeBurnDepositUx(deps) {
   }
 
   function bridgeCost({ path, feeRate, coins = [], noteSats = 546, p2tr = false, burnRate = null } = {}) {
-    const r = Number(feeRate), DUST = 546, feeFor = (vb, at = r) => Math.max(500, Math.ceil(vb * at)), commitVb = (n) => 85 + 68 * n;
+    const r = Number(feeRate), DUST = 546, feeFor = (vb, at = r) => Math.max(at < 1 ? 150 : 500, Math.ceil(vb * at)), commitVb = (n) => 85 + 68 * n;
     const vals = (coins || []).map((c) => Number(c && c.value)).filter((v) => v > 0).sort((a, b) => b - a);
     if (path === 'reflected') {
       const revealFee = feeFor(p2tr ? 218 : 228), commitValue = Math.max(DUST, revealFee + DUST - Number(noteSats));
@@ -455,9 +493,6 @@ export function makeBurnDepositUx(deps) {
     const cover = list.filter((u) => Number(u.value) >= need).sort((a, b) => unconfirmed(a) - unconfirmed(b) || Number(a.value) - Number(b.value));
     return cover[0] || list.slice().sort((a, b) => unconfirmed(a) - unconfirmed(b) || Number(b.value) - Number(a.value))[0] || null;
   }
-  // `rec`'s own coins are spent first, its move's change (moveChangeOf) and the coin its last burn held: the wallet's coin list leaves
-  // them out, being held for that bridge. When every free coin is held for this key's other bridges, that is said (code 'held'),
-  // since each of their burns returns change this one can pay with.
   async function pickFundingUtxo(address, need = 0, rec = null) {
     const own = rec ? await ownCoins(rec, address) : [];
     const ownPick = pickFunding(own, need);
@@ -476,7 +511,6 @@ export function makeBurnDepositUx(deps) {
     const kept = rec.checkWait && rec.checkWait.burn && rec.checkWait.burn.fundingUtxo;
     const [change, held] = await Promise.all([
       moveChange(rec, address),
-      // the coin its last burn held, unless another bridge has taken it since (two burns on one coin would leave one stuck)
       kept && !isReserved(kept.txid, kept.vout, rec.id)
         ? fetchChainJson(`/tx/${stripHex(kept.txid)}/outspend/${Number(kept.vout)}`).then((o) => (o && o.spent === false ? { txid: stripHex(kept.txid).toLowerCase(), vout: Number(kept.vout), value: Number(kept.value) } : null), () => null)
         : null,
@@ -492,12 +526,21 @@ export function makeBurnDepositUx(deps) {
     return { txid, vout: 1, value: Number(o.value) };
   }
 
-  async function start({ note, walletPriv, fundingUtxo, feeRate = null }) {
+  async function startingLease(id, run) {
+    if (inFlight.has(id)) throw new Error('burndep-ux: this note is being started in this page right now');
+    if (!tryAcquireLease(id)) throw new Error('burndep-ux: this note is being started in another tab right now');
+    inFlight.add(id);
+    const renew = setInterval(() => { try { storage.setItem(leaseKey(id), JSON.stringify({ owner: sessionId, at: now() })); } catch {} }, Math.max(1000, Math.floor(LEASE_TTL_MS / 3)));
+    try { return await run(); } finally { inFlight.delete(id); clearInterval(renew); releaseLease(id); }
+  }
+  const start = (args) => startingLease(recordId(args.note.txid, args.note.vout), () => startNow(args));
+  async function startNow({ note, walletPriv, fundingUtxo, feeRate = null }) {
     const walletPub = secp.getPublicKey(walletPriv, true);
     const id = recordId(note.txid, note.vout);
     if (getRecord(walletPub, id)) throw new Error('burndep-ux: a bridge already exists for this note');
     if (isReserved(note.txid, note.vout)) throw new Error('burndep-ux: this note is already reserved by another bridge in progress');
-    if (BigInt(note.amount) > BURNDEP_BETA_CAP_RAW) throw new Error('burndep-ux: over the beta cap');
+    await refuseSpentNote(note);
+    if (BigInt(note.amount) > NOTE_MAX_RAW) throw new Error('burndep-ux: more than one bridge carries');
 
     const sourcePriv = note.stealthTweakedSk ? hexToBytesLocal(stripHex(note.stealthTweakedSk)) : null;
     const P = freshPrims(walletPriv);
@@ -521,21 +564,22 @@ export function makeBurnDepositUx(deps) {
         controlBlock: bytesToHexLocal(mig.burnHome.controlBlock), scriptS: bytesToHexLocal(mig.burnHome.scriptS),
       },
     };
+    if (getRecord(walletPub, id)) throw new Error('burndep-ux: a bridge already exists for this note');
     return keptRecord(rec);
   }
 
   let _burner = null;
   const burner = () => _burner || (_burner = makeBridgeBurnBroadcaster({ pool, bridgeMint }));
-  // `recipient` { pubHex, name? } pays someone else: the burn names a stealth lock for their address (OP_BRIDGE_STEALTH_MINT) instead
-  // of a note for this key, and they claim it under their private payments.
-  async function startReflected({ note, walletPriv, feeRate = null, allowHighFee = false, recipient = null }) {
+  const startReflected = (args) => startingLease(recordId(args.note.txid, args.note.vout), () => startReflectedNow(args));
+  async function startReflectedNow({ note, walletPriv, feeRate = null, allowHighFee = false, recipient = null }) {
     const walletPub = secp.getPublicKey(walletPriv, true);
     const id = recordId(note.txid, note.vout);
     if (getRecord(walletPub, id)) throw new Error('burndep-ux: a bridge already exists for this note');
     if (isReserved(note.txid, note.vout)) throw new Error('burndep-ux: this note is already reserved by another bridge in progress');
+    await refuseSpentNote(note);
     const asset = assetOf(note.assetId || tacAssetId);
     if (!asset) throw new Error('burndep-ux: this asset cannot be sent back to Ethereum here');
-    if (BigInt(note.amount) > asset.capRaw) throw new Error('burndep-ux: over the beta cap');
+    if (BigInt(note.amount) > asset.capRaw) throw new Error('burndep-ux: more than one bridge carries');
     if (note.stealthTweakedSk) throw new Error(`burndep-ux: ${PRIVATE_NOTE}`);
     const recipientPub = recipient ? lc(withHex(String(recipient.pubHex))) : null;
     if (recipient) {
@@ -558,7 +602,8 @@ export function makeBurnDepositUx(deps) {
     const built = await burner().buildBridgeBurnTxs({
       prims: P, snapshot, feeRate, fundingUtxos: Array.isArray(safe) ? safe : [safe].filter(Boolean),
       note: { txid: stripHex(note.txid), vout: Number(note.vout), sats: Number(note.sats), asset: asset.assetId, value: BigInt(note.amount), blinding: BigInt(note.blinding), script: p2tr ? '5120' + bytesToHexLocal(walletPub.slice(1)) : bytesToHexLocal(p2wpkhScriptOf(walletPub)) },
-      notePriv: walletPriv, chainBinding: withHex(chainBindingHex()), sourceClass: 1, fee: 0n,
+      // the class (unbound 1, bound 2) is the reflected note's own, read from the snapshot by the planner
+      notePriv: walletPriv, chainBinding: withHex(chainBindingHex()), sourceClass: null, fee: 0n,
       ...(recipient
         ? { stealthDest: (nu, v) => bridgeMint.stealthDestFor({ asset: asset.assetId, lockerScanPriv, nullifier: nu, recipientSpendPub: recipientPub, value: v, deadline: lockDeadline }) }
         : {
@@ -568,6 +613,7 @@ export function makeBurnDepositUx(deps) {
     });
     const p = built.plan;
     const funding = built.commitTx.inputs.map((i) => ({ txid: i.txid, vout: i.vout }));
+    if (getRecord(walletPub, id)) throw new Error('burndep-ux: a bridge already exists for this note');
     return keptRecord({
       id, network, walletPub: bytesToHexLocal(walletPub), path: 'reflected', stage: 'rburn-signed', createdAt: now(),
       source: { txid: stripHex(note.txid).toLowerCase(), vout: Number(note.vout), sats: Number(note.sats), assetId: asset.assetId, ticker: asset.ticker, ...(p2tr ? { p2tr: true } : {}), amount: BigInt(note.amount), blinding: BigInt(note.blinding) },
@@ -582,8 +628,6 @@ export function makeBurnDepositUx(deps) {
     });
   }
 
-  // What the journal keeps of a stealth bridge: public fields only. The ephemeral key, the lock's blinding and the refund key are not
-  // kept; stealthDestFor derives them again from this key, the burn's nullifier, the recipient and the deadline.
   function stealthRecord(sd, recipient) {
     return {
       recipientPub: sd.recipientSpendPub, ...(recipient && recipient.name ? { recipientName: String(recipient.name) } : {}),
@@ -603,8 +647,6 @@ export function makeBurnDepositUx(deps) {
   const ARMABLE = new Set(['rburn-signed', 'rburn-sent', 'rburn-mined', 'rfolded']);
   async function armMint(walletPub, id, { walletPriv }) {
     const rec = getRecord(walletPub, id);
-    // The relay arms only a plain mint (POST /confidential/arm takes type bridgemint), so a bridge that pays a stealth address is minted
-    // from this page once the burn is folded.
     if (!rec || rec.path !== 'reflected' || !rec.mint || rec.stealth || !ARMABLE.has(rec.stage) || typeof bridgeMint.armMint !== 'function') return rec;
     const a = rec.arm;
     if (a && (a.ok || Number(a.tries) >= ARM_TRIES || now() - Number(a.at || 0) < ARM_RETRY_MS)) return rec;
@@ -626,10 +668,7 @@ export function makeBurnDepositUx(deps) {
 
   const inFlight = new Set();
   const WAITS = new Set(['migrate-sent', 'migrate-confirmed', 'traced', 'burn-submitted', 'burn-mined', 'registered', 'rburn-sent', 'rburn-mined', 'recovering', 'reclaim-sent']);
-  const passing = (e) => { const st = Number(e && e.status); return st === 429 || st >= 500 || /failed to fetch|networkerror|load failed|timed? ?out|aborted/i.test(String((e && e.message) || e)); };
-  // A signed burn that a busy or unreachable miner (429, 5xx, no network) did not take is not one the miner refused, so it does not count at the pace of a refusal
-  // ("The miner did not take this burn" and Move back come after three counted failures, and Move back costs two transactions to undo a burn that may be fine):
-  // it counts once in half an hour, so a miner this page cannot reach for about an hour still offers Move back, and a blip of a few minutes does not.
+  const passing = (e) => { const st = Number(e && e.status); return st === 429 || st >= 500 || (e && e.code === 'trace_reading') || /failed to fetch|networkerror|load failed|timed? ?out|aborted|\bAPI (429|5\d\d)\b|rate limited|chain APIs unreachable|rates failed \(5\d\d\)/i.test(String((e && e.message) || e)); };
   const SLOW_COUNT = new Set(['burn-signed']), SLOW_COUNT_MS = 30 * 60 * 1000;
   async function advance(walletPub, id, { walletPriv = null, onProgress = null, selfSettle = null, maxFeeRate = null, go = false } = {}) {
     const rec = getRecord(walletPub, id);
@@ -672,7 +711,9 @@ export function makeBurnDepositUx(deps) {
       }
       return putRecord({ ...rec, stage: 'migrate-confirmed', migrateConfirmedAt: now(), migrateHeight: st.burnBlockHeight });
     },
-    'migrate-confirmed': async (rec) => {
+    'migrate-confirmed': async (rec, { walletPriv } = {}) => {
+      const gone = await movedOn(rec, walletPriv);
+      if (gone !== rec) return gone;
       const tracked = await isLive(rec.burnHome.txid, 0, { fresh: true });
       if (tracked === true) return putRecord({ ...rec, stage: 'stopped', stoppedAt: now(), stoppedWhy: 'tracked' });
       if (tracked === null) return rec;
@@ -682,6 +723,8 @@ export function makeBurnDepositUx(deps) {
       return putRecord({ ...rec, stage: 'traced', bundle, hops: traced.hops, homeChecked: true });
     },
     traced: async (rec, { walletPriv, maxFeeRate, go = false }) => {
+      const gone = await movedOn(rec, walletPriv);
+      if (gone !== rec) return gone;
       const tracked = await isLive(rec.burnHome.txid, 0, { fresh: true });
       if (tracked === true) return putRecord({ ...rec, stage: 'stopped', stoppedAt: now(), stoppedWhy: 'tracked' });
       if (tracked === null) return rec;
@@ -700,8 +743,6 @@ export function makeBurnDepositUx(deps) {
       const destLeaf = pool.leaf(withHex(tacAssetId), destCx, destCy, dest.owner);
       const envelope = { assetId: withHex(tacAssetId), nullifier: dest.nullifier, destLeaf, target };
 
-      // While its check waits, the burn it was asked about is kept and asked about again unchanged, so the API joins the check it
-      // already has running (or reads its answer) rather than starting another; past CHECK_HOLD_MS it is built again at the day's rate.
       let burn = heldBurn(rec);
       if (!burn) {
         const rates = await broadcaster.slipstreamRates();
@@ -710,7 +751,6 @@ export function makeBurnDepositUx(deps) {
           return putRecord({ ...rec, feeWait: { rate: feeRate, max: Number(maxFeeRate), at: now() } });
         }
         let fundingUtxo = rec.burn && rec.burn.fundingUtxo ? rec.burn.fundingUtxo : null;
-        // Every free coin held for this key's other burns is a wait, not a failure: their change comes back, and the page asks again.
         if (!fundingUtxo) {
           try { fundingUtxo = await pickFundingUtxo(P.wallet.address(), Math.ceil(300 * feeRate) + 846, rec); }
           catch (e) { if (e && e.code === 'held') return putRecord({ ...rec, checkWait: { at: now(), go: !!go || !!(rec.checkWait && rec.checkWait.go), fund: 'others' } }); throw e; }
@@ -718,10 +758,7 @@ export function makeBurnDepositUx(deps) {
         const built = await reveal.buildBurnDepositRevealTxs({ prims: P, burnHome, envelope, fundingUtxo, feeRate });
         burn = { hex: built.revealHex, txid: built.revealTxid, feeRate: built.feeRate, fee: built.fee, fundingUtxo, at: now() };
       }
-      // A long history's first check is still reading its blocks, or the API is busy checking others: nothing is sent yet, and the
-      // next advance asks again (a holder who pressed Burn it is carried on by the page without a second press, `go`).
-      // What the API said about the wait (where the check stands in its line, or that the line is full) is kept for the page to show.
-      const wait = (said) => putRecord({ ...rec, checkWait: { at: now(), go: !!go || !!(rec.checkWait && rec.checkWait.go), burn, ...said } });
+      const wait = (said) => putRecord({ ...rec, feeWait: null, checkWait: { at: now(), go: !!go || !!(rec.checkWait && rec.checkWait.go), burn, ...said } });
       let check;
       try { check = await callWorker('POST', '/reflection/burndep/check', { bundle: rec.bundle, assetId: withHex(tacAssetId), burnTxHex: burn.hex }); }
       catch (e) { if (Number(e && e.status) === 429) return wait({ busy: true }); throw e; }
@@ -737,13 +774,9 @@ export function makeBurnDepositUx(deps) {
       if (tracked === null) return rec;
       try { await broadcaster.submitToSlipstream(rec.burn.hex); }
       catch (e) {
-        // A burn Bitcoin already has needs no sending: an earlier send whose answer this page never saw, or another browser's, put it
-        // there, and the miner now refuses it because the burn itself has spent its coins. The bridge carries on from its mining.
         if ((await chainTxState(rec.burn.txid)) === 'present') {
           return putRecord({ ...rec, stage: 'burn-submitted', submittedAt: rec.submittedAt || now(), lastError: null, errorCount: 0 });
         }
-        // A signed burn whose coin another transaction has spent can never be mined: when Bitcoin plainly has neither the burn nor its
-        // coin unspent, the bridge goes back to its move (the burn address untouched) and builds its burn on another coin.
         const u = rec.burn.fundingUtxo;
         const out = u ? await fetchChainJson(`/tx/${stripHex(u.txid)}/outspend/${Number(u.vout)}`).catch(() => null) : null;
         if (out && out.spent === true && out.txid && lc(stripHex(out.txid)) !== lc(stripHex(rec.burn.txid)) && (await chainTxState(rec.burn.txid)) === 'absent') {
@@ -766,6 +799,10 @@ export function makeBurnDepositUx(deps) {
     'reclaim-sent': async (rec) => {
       const t = await fetchChainJson(`/tx/${stripHex(rec.reclaim.txid)}`).catch(() => null);
       if (!t || !t.status || !t.status.confirmed) {
+        for (const p of rec.reclaim.prior || []) {
+          const o = await fetchChainJson(`/tx/${stripHex(p.txid)}`).catch(() => null);
+          if (o && o.status && o.status.confirmed) return putRecord({ ...rec, stage: 'reclaimed', reclaimedAt: now() });
+        }
         if (rec.burn && rec.burn.txid) {
           const b = await fetchChainJson(`/tx/${stripHex(rec.burn.txid)}`).catch(() => null);
           if (b && b.status && b.status.confirmed) return putRecord({ ...rec, stage: 'burn-mined', burnMinedAt: now(), burnHeight: b.status.block_height });
@@ -781,6 +818,7 @@ export function makeBurnDepositUx(deps) {
             return putRecord({ ...rest, stage: reclaimFrom || 'stopped', lastError: { message: 'Bitcoin did not take the move back, and its coin was spent elsewhere. Your TAC is where it was: Move back makes it again.', at: now() }, errorCount: 0 });
           }
         }
+        if (refused.length) throw new Error(`burndep-ux: Bitcoin has not taken the move back: ${refused[0]}`);
         return rec;
       }
       return putRecord({ ...rec, stage: 'reclaimed', reclaimedAt: now() });
@@ -923,6 +961,24 @@ export function makeBurnDepositUx(deps) {
     try { return (await nullifierSpent(nu)) ? putRecord({ ...rec, stage: 'minted', mintedAt: now(), lastError: null, errorCount: 0 }) : null; } catch { return null; }
   }
 
+  // A move whose burn was sent from another device: the move's output 0 is spent by the burn (or the mint already landed).
+  // It needs no key to see that; the key finishes the rebuild from the spender.
+  async function movedOn(rec, walletPriv = null) {
+    if (!rec || (rec.stage !== 'migrate-confirmed' && rec.stage !== 'traced') || !rec.burnHome || rec.burn) return rec;
+    const out = await fetchChainJson(`/tx/${stripHex(rec.burnHome.txid)}/outspend/0`).catch(() => null);
+    if (!out || out.spent !== true || !out.txid || !out.status || !out.status.confirmed) return rec;
+    if (nullifierSpent) {
+      const nu = pool.nullifier(kit.burnDepositLeaf(withHex(tacAssetId), rec.burnHome.cx, rec.burnHome.cy, withHex(revHex(rec.burnHome.txid)), 0));
+      try { if (await nullifierSpent(nu)) return putRecord({ ...rec, stage: 'minted', mintedAt: now(), lastError: null, errorCount: 0 }); } catch {}
+    }
+    if (!walletPriv) return rec.spentBy === lc(stripHex(out.txid)) ? rec : putRecord({ ...rec, spentBy: lc(stripHex(out.txid)) });
+    const got = await recoverFromTxid(out.txid, walletPriv, { amount: rec.source.amount }).catch((e) => {
+      if (/does not classify as a burn-deposit|different asset/.test(String((e && e.message) || e))) return null;
+      throw e;
+    });
+    return got || rec;
+  }
+
   function pickDestOwner(walletPriv, assetId = tacAssetId) {
     const dn = pool.deriveNote(walletPriv, withHex(assetId), 0);
     return { destIndex: 0, owner: pool.nkToOwner(dn.secret), secret: dn.secret };
@@ -948,7 +1004,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('burndep-ux: no fetch implementation');
     const url = `${workerBase}${path}${path.includes('?') ? '&' : '?'}network=${network}`;
-    const res = await f(url, method === 'GET' ? undefined : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) {
       const j = await res.json().catch(() => null);
       const said = (j && (j.error || j.reason)) || (res.status === 404 ? 'not found' : `the service answered ${res.status}`);
@@ -961,8 +1017,7 @@ export function makeBurnDepositUx(deps) {
   async function fetchChainText(path) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('burndep-ux: no fetch implementation');
-    const res = await f(`${workerBase}/chain${path}${path.includes('?') ? '&' : '?'}network=${network}`);
-    // carries the status, so a busy or failing explorer (429, 5xx) is a read to repeat (`passing`), not an answer that this is no bridge
+    const res = await f(`${workerBase}/chain${path}${path.includes('?') ? '&' : '?'}network=${network}`, { signal: AbortSignal.timeout(30e3) });
     if (!res.ok) throw Object.assign(new Error(`burndep-ux: chain read failed (${res.status})`), { status: res.status });
     return (await res.text()).trim().replace(/^0x/, '');
   }
@@ -970,7 +1025,7 @@ export function makeBurnDepositUx(deps) {
   function list(walletPub) { return loadAll(walletPub); }
   function abandon(walletPub, id) { saveAll(walletPub, loadAll(walletPub).filter((r) => r.id !== id)); }
 
-  const DIRECT_EXPLORERS = ['https://mempool.space/api', 'https://blockstream.info/api'];
+  const DIRECT_EXPLORERS = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
   async function txMined(txid) {
     const id = stripHex(txid);
     const mined = (s) => (s.confirmed === true && Number.isInteger(Number(s.block_height)) ? { state: 'mined', height: Number(s.block_height) } : { state: 'notmined' });
@@ -983,7 +1038,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     for (const base of f ? DIRECT_EXPLORERS : []) {
       try {
-        const res = await f(`${base}/tx/${id}/status`);
+        const res = await f(`${base}/tx/${id}/status`, { signal: AbortSignal.timeout(15e3) });
         if (res.status === 404) { answered = true; break; }
         if (!res.ok) { failure = failure || new Error(`${base} answered ${res.status}`); continue; }
         const s = await res.json().catch(() => null);
@@ -999,7 +1054,7 @@ export function makeBurnDepositUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f || !txid) return 'unknown';
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`);
+      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return 'absent';
       if (!res.ok) return 'unknown';
       const j = await res.json().catch(() => null);
@@ -1008,7 +1063,75 @@ export function makeBurnDepositUx(deps) {
     } catch { return 'unknown'; }
   }
 
-  async function cancelSigned(walletPub, id) {
+  // Whether a coin is spent on Bitcoin, and by which transaction. The service answers first (what it says of a confirmed spend never changes), then the explorers
+  // directly, as the service keeps a "not spent" answer for up to an hour.
+  const COIN_GONE = /missingorspent|missing-inputs|inputs-missing|bad-txns-inputs|already spent|txn-mempool-conflict/i;
+  async function outspendOf(txid, vout) {
+    const id = stripHex(txid), read = (j) => (j && typeof j.spent === 'boolean' ? { spent: j.spent, confirmed: !!(j.status && j.status.confirmed), by: j.txid || null } : null);
+    let seen = null, failure = null;
+    try { seen = read(await fetchChainJson(`/tx/${id}/outspend/${vout}`)); } catch (e) { failure = e; }
+    if (seen && seen.spent && seen.confirmed) return seen;
+    const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    for (const base of f ? DIRECT_EXPLORERS : []) {
+      try {
+        const res = await f(`${base}/tx/${id}/outspend/${vout}`, { signal: AbortSignal.timeout(15e3) });
+        if (!res.ok) { failure = failure || new Error(`${base} answered ${res.status}`); continue; }
+        const got = read(await res.json().catch(() => null));
+        if (got) return got;
+      } catch (e) { failure = failure || e; }
+    }
+    if (seen) return seen;
+    throw Object.assign(new Error(`burndep-ux: could not read Bitcoin from this page just now (${String((failure && failure.message) || 'no answer').slice(0, 80)}); try again in a minute`), { status: 503 });
+  }
+
+  // A note Bitcoin shows already spent (a fast bridge locking it from another tab or device, say) cannot be moved or burned here: the bridge would be sent, and
+  // stay at its first transaction for good. A read that fails does not stop a bridge.
+  async function refuseSpentNote(note) {
+    let o = null;
+    try { o = await outspendOf(note.txid, note.vout); } catch { return; }
+    if (o && o.spent) throw new Error('burndep-ux: Bitcoin shows this note already spent by another transaction, so it cannot be bridged here');
+  }
+
+  // The coin a bridge's second transaction spends besides its first transaction's output, when Bitcoin has already confirmed it spent by another transaction: that
+  // second transaction can never be mined.
+  async function spentElsewhere(signed) {
+    const commitId = lc(stripHex(signed.commitTxid));
+    for (const c of reveal.spentBy(signed.hex || signed.revealHex)) {
+      if (lc(c.txid) === commitId && c.vout === 0) continue;
+      const o = await outspendOf(c.txid, c.vout);
+      if (o.spent && o.confirmed) return { txid: c.txid, vout: c.vout, by: o.by };
+    }
+    return null;
+  }
+
+  // A bridge that can never finish: its first transaction's output goes back to the key's address and the bridge leaves the page, with its signed
+  // transactions kept on the side first (a sweep that fails, or that is never mined, can be made again from them).
+  async function giveUp(walletPub, rec, signed, { walletPriv, feeRate, spent }) {
+    if (!walletPriv) throw new Error('burndep-ux: this bridge can never finish, and cancelling it needs the wallet key to bring its bitcoin back');
+    const key = `${JOURNAL_PREFIX}-left:${network}:${stripHex(signed.commitTxid)}`;
+    const keep = (extra) => storage.setItem(key, serializeRecord([{ ...rec, gaveUpAt: now(), spentBy: spent.by, ...extra }]));
+    try { keep({}); } catch { throw new Error('burndep-ux: this browser could not keep the bridge’s transactions on the side, so it was not cancelled'); }
+    const out = { gaveUp: true, spent, swept: null, held: null };
+    const held = await outspendOf(signed.commitTxid, 0);
+    if (held.spent) out.moved = held.by;
+    else {
+      const rate = Number(feeRate != null ? feeRate : await chain.getFeeRate('priority'));
+      try {
+        const built = await reveal.buildSweepTx({ prims: freshPrims(walletPriv), commitHex: signed.commitHex, revealHex: signed.hex || signed.revealHex, walletPriv, feeRate: rate });
+        const swept = { txid: built.txid, hex: built.hex, sats: built.value, fee: built.fee, feeRate: built.feeRate, at: now() };
+        keep({ sweep: swept });
+        await chain.broadcastWithRetry(built.hex);
+        out.swept = { txid: swept.txid, sats: swept.sats, fee: swept.fee };
+      } catch (e) {
+        if (!(e && e.code === 'small')) throw new Error(`burndep-ux: this bridge can never finish, and Bitcoin did not take the transaction that brings its bitcoin back: ${String((e && e.message) || e)}`);
+        out.held = Number(e.commitValue);
+      }
+    }
+    abandon(walletPub, rec.id);
+    return out;
+  }
+
+  async function cancelSigned(walletPub, id, { walletPriv = null, feeRate = null } = {}) {
     if (!getRecord(walletPub, id)) return null;
     if (inFlight.has(id)) throw new Error('burndep-ux: this bridge is being advanced in this page right now');
     if (!tryAcquireLease(id)) throw new Error('burndep-ux: this bridge is being advanced in another tab right now');
@@ -1021,9 +1144,14 @@ export function makeBurnDepositUx(deps) {
       const [commit, reveal] = await Promise.all([chainTxState(signed.commitTxid), chainTxState(signed.txid || signed.revealTxid)]);
       if (reveal === 'present') return putRecord({ ...rec, stage: burn ? 'rburn-sent' : 'migrate-sent', sentAt: rec.sentAt || now(), lastError: null, errorCount: 0 });
       if (commit === 'present') {
-        try { await chain.broadcastWithRetry(signed.hex || signed.revealHex); }
-        catch (e) { throw new Error(`burndep-ux: the first of its two transactions is on Bitcoin, so it was not cancelled, and Bitcoin refused the second: ${String((e && e.message) || e)}`); }
-        return putRecord({ ...rec, stage: burn ? 'rburn-sent' : 'migrate-sent', sentAt: rec.sentAt || now(), lastError: null, errorCount: 0 });
+        let refused = null;
+        try { await chain.broadcastWithRetry(signed.hex || signed.revealHex); } catch (e) { refused = String((e && e.message) || e); }
+        if (refused == null) return putRecord({ ...rec, stage: burn ? 'rburn-sent' : 'migrate-sent', sentAt: rec.sentAt || now(), lastError: null, errorCount: 0 });
+        if (COIN_GONE.test(refused) && await chainTxState(signed.txid || signed.revealTxid) === 'absent') {
+          const spent = await spentElsewhere(signed);
+          if (spent) return giveUp(walletPub, rec, signed, { walletPriv, feeRate, spent });
+        }
+        throw new Error(`burndep-ux: the first of its two transactions is on Bitcoin, so it was not cancelled, and Bitcoin refused the second: ${refused}`);
       }
       if (commit !== 'absent' || reveal !== 'absent') throw new Error('burndep-ux: Bitcoin could not be asked about its transactions just now, so it was not cancelled; try again in a minute');
       abandon(walletPub, id);
@@ -1031,9 +1159,6 @@ export function makeBurnDepositUx(deps) {
     } finally { inFlight.delete(id); releaseLease(id); }
   }
 
-  // `recipient` { pubHex, name? }: the address a burn paid, for a bridge that paid someone else. Its lock cannot be told from the
-  // chain alone (the envelope holds only the lock's hash), so the holder names the address and the deadline is found among the few
-  // days around the burn's block time (the deadline is a whole UTC day, see stealthDeadline).
   async function recoverReflectedBurn(burnTxidDisplay, walletPriv, { recipient = null } = {}) {
     if (!openNote && !openHeldNote) return null;
     const id = stripHex(burnTxidDisplay).toLowerCase();
@@ -1056,10 +1181,17 @@ export function makeBurnDepositUx(deps) {
       const held = await openHeldNote(note.txid, note.vout, walletPriv);
       if (held && lc(stripHex(held.assetId)) === lc(stripHex(asset.assetId))) { opened = held; burnedOwner = held.owner; }
     }
+    // another bridged token's note held at this key's P2WPKH address (a bound transfer's output, zero auth key): opened from its own transfer
+    if (!opened && openNote && lc(stripHex(asset.assetId)) !== lc(stripHex(tacAssetId))) opened = await openNote(note.txid, note.vout);
     if (!opened) throw new Error('burndep-ux: the note that burn spent does not open with this key, so it was not rebuilt here');
     const walletPub = secp.getPublicKey(walletPriv, true);
     const { cx, cy } = pool.commitXY(BigInt(opened.amount), BigInt(opened.blinding));
-    const srcLeaf = pool.btcNoteLeaf(asset.assetId, cx, cy, burnedOwner);
+    // the burned note's leaf: unbound (class 1), else bound to the pool the burn names (class 2, a bound transfer's output)
+    let srcLeaf = pool.btcNoteLeaf(asset.assetId, cx, cy, burnedOwner), sourceClass = 1;
+    if (lc(env.nullifier) !== lc(pool.nullifier(srcLeaf)) && pool.btcNoteLeafBound) {
+      const boundLeaf = pool.btcNoteLeafBound(asset.assetId, cx, cy, burnedOwner, env.target);
+      if (lc(env.nullifier) === lc(pool.nullifier(boundLeaf))) { srcLeaf = boundLeaf; sourceClass = 2; }
+    }
     const nu = pool.nullifier(srcLeaf);
     if (lc(env.nullifier) !== lc(nu)) throw new Error('burndep-ux: the burn does not match that note’s opening (a note not held at this wallet’s own address cannot be rebuilt this way)');
     const owner = pickDestOwner(walletPriv, asset.assetId).owner;
@@ -1093,7 +1225,7 @@ export function makeBurnDepositUx(deps) {
       envelope: { destLeaf: env.dest, nullifier: env.nullifier, burnId: pool.bridgeBurnId(1, spentTxid, Number(note.vout), srcLeaf, env.target) },
       ...(stealth ? { stealth: stealthRecord(stealth, recipient) } : {}),
       mint: {
-        sourceClass: 1, spentTxid, spentVout: Number(note.vout), chainBinding: env.target,
+        sourceClass, spentTxid, spentVout: Number(note.vout), chainBinding: env.target,
         burned: { value: BigInt(opened.amount), blinding: BigInt(opened.blinding), owner: burnedOwner },
         dest: stealth ? { value: BigInt(opened.amount), blinding: BigInt(stealth.lBlinding), owner: stealth.ownerPub } : { value: BigInt(opened.amount), blinding: destBlinding, owner },
       },
@@ -1102,21 +1234,14 @@ export function makeBurnDepositUx(deps) {
     return putRecord(rec);
   }
 
-  // A burn's reveal carries no range proof, so the envelope script it spends is a couple of hundred bytes; a transfer's is nearly a
-  // thousand. A transaction whose script is plainly a transfer's is not read: the explorer's answer for the address already says so.
   const TRANSFER_SCRIPT_HEX = 1200;
   const looksLikeTransfer = (tx) => { const w = tx.vin[0] && tx.vin[0].witness; return Array.isArray(w) && w.length >= 3 && String(w[1]).length > TRANSFER_SCRIPT_HEX; };
-  // A move to a burn address (the first step of a bridge the reflection does not track) is a transfer whose vout 0 is the burn
-  // address this key derives for the note its vin 1 spends: told apart from the explorer's answer alone, with no read.
   function moveSourceOf(tx, P, walletPriv) {
     const home = tx.vout && tx.vout[0], src = tx.vin[1];
     if (tx.vin.length !== 2 || !home || home.scriptpubkey_type !== 'v1_p2tr' || Number(home.value) !== 546 || !src || !/^[0-9a-f]{64}$/i.test(String(src.txid || ''))) return null;
     const source = { txid: lc(src.txid), vout: Number(src.vout) };
     return reveal.isBurnHomeOf({ prims: P, walletPriv, source, spk: home.scriptpubkey }) ? source : null;
   }
-  // Rebuilds a bridge from its move alone: the amount opens with the key (the move encrypts it to itself), and must open the burn
-  // address's commitment. A burn address still unspent goes on to its burn; one already burned goes on from that burn; one moved
-  // back has nothing left to bridge.
   async function recoverMove(tx, source, P, walletPriv) {
     const id = lc(stripHex(tx.txid));
     const envHex = extractTaprootEnvelope('0x' + await fetchChainText(`/tx/${id}/hex`));
@@ -1153,7 +1278,6 @@ export function makeBurnDepositUx(deps) {
     return getRecord(walletPub, rec.id) ? null : putRecord(rec);
   }
 
-  // `left` is how many candidates this call did not get to (past `limit`, or a read that could not be answered just now).
   async function discover({ walletPriv, txs = [], skip = [], limit = 20 } = {}) {
     if (!walletPriv) throw new Error('burndep-ux: discover needs the wallet key');
     const walletPub = secp.getPublicKey(walletPriv, true), P = freshPrims(walletPriv);
@@ -1178,8 +1302,6 @@ export function makeBurnDepositUx(deps) {
     return { found, tried, left };
   }
 
-  // A move's own transaction id finds its bridge too: the move alone says what it holds, and this key alone opens it (`discover` does the
-  // same over an address's history). null when the transaction is no move of this key's.
   async function recoverMoveFromTxid(txidDisplay, walletPriv) {
     const tx = await fetchChainJson(`/tx/${stripHex(txidDisplay).toLowerCase()}`).catch(() => null);
     if (!tx || !Array.isArray(tx.vin) || !looksLikeTransfer(tx)) return null;
@@ -1244,7 +1366,7 @@ export function makeBurnDepositUx(deps) {
 
   const CANCEL_TOO_EARLY_STAGES = new Set(['migrate-signed', 'migrate-sent']);
   const CANCELABLE_STAGES = new Set(['migrate-confirmed', 'traced', 'burn-signed', 'burn-submitted', 'stopped']);
-  async function buildCancel({ rec, walletPriv, feeRate = null } = {}) {
+  async function buildCancel({ rec, walletPriv, feeRate = null, prefer = null } = {}) {
     if (!walletPriv) throw new Error('burndep-ux: buildCancel needs the wallet key');
     if (!rec || !rec.stage) throw new Error('burndep-ux: rec required');
     if (!CANCELABLE_STAGES.has(rec.stage)) {
@@ -1262,7 +1384,15 @@ export function makeBurnDepositUx(deps) {
       amount: rec.source.amount, burnHomeTxid: rec.burnHome.txid, chainSpk,
     });
     const rate = Number(feeRate != null ? feeRate : await chain.getFeeRate('priority'));
-    const fundingUtxo = await pickFundingUtxo(P.wallet.address(), Math.ceil(600 * rate * 1.3) + 846, rec);
+    const need = Math.ceil(600 * rate * 1.3) + 846;
+    // A move back made again spends the coin the first one did while that coin is free, so the two cannot both be mined.
+    let fundingUtxo = null;
+    if (prefer && Number(prefer.value) >= need) {
+      const o = await outspendOf(prefer.txid, prefer.vout);
+      if (!o.spent) fundingUtxo = { txid: stripHex(prefer.txid).toLowerCase(), vout: Number(prefer.vout), value: Number(prefer.value) };
+      else if (o.by && prefer.by && lc(stripHex(o.by)) === lc(stripHex(prefer.by))) throw new Error('burndep-ux: Bitcoin has the move back’s first transaction after all, so it was not signed again; it goes on from its row');
+    }
+    if (!fundingUtxo) fundingUtxo = await pickFundingUtxo(P.wallet.address(), need, rec);
     const built = await reveal.buildCancelTx({ prims: P, burnHome, assetId: tacAssetId, walletPriv, walletPub, fundingUtxo, feeRate: rate });
     return { ...built, fundingUtxo: { txid: fundingUtxo.txid, vout: fundingUtxo.vout, value: fundingUtxo.value } };
   }
@@ -1275,11 +1405,23 @@ export function makeBurnDepositUx(deps) {
     try {
       const rec = getRecord(given.walletPub, given.id);
       if (!rec || rec.stage !== given.stage) throw new Error('burndep-ux: this bridge moved on while the move back was being made; look at its row, then try again');
-      if (rec.burn && rec.burn.txid && (await chainTxState(rec.burn.txid)) === 'present') {
-        return putRecord({ ...rec, stage: 'burn-submitted', submittedAt: rec.submittedAt || now(), lastError: null, errorCount: 0 });
+      if (rec.burn && rec.burn.txid) {
+        const burnState = await chainTxState(rec.burn.txid);
+        if (burnState === 'present') return putRecord({ ...rec, stage: 'burn-submitted', submittedAt: rec.submittedAt || now(), lastError: null, errorCount: 0 });
+        if (burnState !== 'absent') throw new Error('burndep-ux: Bitcoin could not be asked about the burn just now, so nothing was moved back; try again in a minute');
       }
-      const built = await buildCancel({ rec, walletPriv, feeRate });
-      const sent = putRecord({ ...rec, stage: 'reclaim-sent', reclaimFrom: rec.stage, reclaim: { commitTxid: built.commitTxid, txid: built.revealTxid, commitHex: built.commitHex, revealHex: built.revealHex, fundingUtxo: built.fundingUtxo }, reclaimSentAt: now(), lastError: null, errorCount: 0 });
+      const again = rec.stage === 'reclaim-sent';
+      if (again) {
+        if (!rec.reclaim || !rec.reclaim.commitHex || !rec.reclaim.revealHex) throw new Error('burndep-ux: this move back has no transactions on record to sign again');
+        const [commit, move] = await Promise.all([chainTxState(rec.reclaim.commitTxid), chainTxState(rec.reclaim.txid)]);
+        if (move === 'present') return rec;
+        if (commit === 'present') throw new Error('burndep-ux: Bitcoin has the first of the move back’s two transactions, so a second move back would spend the same TAC twice; the second is sent again on every pass');
+        if (commit !== 'absent' || move !== 'absent') throw new Error('burndep-ux: Bitcoin could not be asked about the move back just now, so it was not signed again; try again in a minute');
+      }
+      const from = again ? rec.reclaimFrom || 'stopped' : rec.stage;
+      const built = await buildCancel({ rec: again ? { ...rec, stage: from } : rec, walletPriv, feeRate, prefer: again ? { ...rec.reclaim.fundingUtxo, by: rec.reclaim.commitTxid } : null });
+      const prior = again ? [...(rec.reclaim.prior || []), { commitTxid: rec.reclaim.commitTxid, txid: rec.reclaim.txid }] : null;
+      const sent = putRecord({ ...rec, stage: 'reclaim-sent', reclaimFrom: from, reclaim: { commitTxid: built.commitTxid, txid: built.revealTxid, commitHex: built.commitHex, revealHex: built.revealHex, fundingUtxo: built.fundingUtxo, ...(prior ? { prior } : {}) }, reclaimSentAt: now(), lastError: null, errorCount: 0 });
       try { await chain.broadcastWithRetry(built.commitHex); }
       catch (e) {
         if ((await chainTxState(built.commitTxid)) === 'absent') { putRecord(rec); throw e; }
@@ -1299,9 +1441,13 @@ export function makeBurnDepositUx(deps) {
     return putRecord({ ...rec, stage: r.status === 'sent' ? 'recovered' : 'recovering', recover: { status: r.status, txid: r.txid || null, at: now() } });
   }
 
-  async function verify(walletPub, id) {
+  async function verify(walletPub, id, { walletPriv = null } = {}) {
     const rec = getRecord(walletPub, id);
     if (!rec) return null;
+    if (rec.stage === 'traced' || rec.stage === 'migrate-confirmed') {
+      const gone = await movedOn(rec, walletPriv);
+      if (gone !== rec) return gone;
+    }
     if ((rec.stage === 'traced' && !rec.homeChecked) || rec.stage === 'migrate-confirmed') {
       const live = await isLive(rec.burnHome.txid, 0, { fresh: true });
       if (live === true) return putRecord({ ...rec, stage: 'stopped', stoppedAt: now(), stoppedWhy: 'tracked' });
@@ -1324,7 +1470,7 @@ export function makeBurnDepositUx(deps) {
   }
 
   return {
-    BURNDEP_BETA_CAP_RAW, assets: ASSETS, assetOf, eligibleNotes, isReserved, pickFunding, bridgeCost, noteForms, noteTracking, preflight, preflightHeld, recheckBurn, RETURN_FEE_CEILING, start, startReflected, advance, resumeAll, recoverFromTxid, discover, list, abandon,
+    NOTE_MAX_RAW, MAX_HOPS_SOURCE, assets: ASSETS, assetOf, eligibleNotes, isReserved, pickFunding, bridgeCost, noteForms, noteTracking, lineage, preflight, preflightHeld, recheckBurn, RETURN_FEE_CEILING, start, startReflected, advance, resumeAll, recoverFromTxid, discover, list, abandon,
     cancelSigned, buildCancel, reclaim, recover, verify, isLive, burnRecorded, destLeaf, relayFault, mintRetryDue, armMint,
     quoteRate: () => chain.getFeeRate('priority'),
     slipstreamStatus: broadcaster.slipstreamStatus,

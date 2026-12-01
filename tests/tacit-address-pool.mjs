@@ -115,16 +115,40 @@ await test('poolKeysOf and poolAddressOf are inverses; the pool lane is a bp1 pa
   assert.throws(() => poolKeysOf(V0), /not a pool address/);
 });
 
+await test('the chain lane is a 32-byte hash after every other lane', () => {
+  const base = decodeBech32m(UNIFIED).payloadBytes;
+  const h = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+  const c = Uint8Array.from([...base, ...h]); c[1] |= 0x08;
+  const d = decodeTacitAddress(bech(c));
+  assert.equal(hex(d.lanes.chain.hash), hex(h));
+  assert.equal(d.lanes.pool.poolAddress, BP, 'the pool lane is read as before');
+  const short = Uint8Array.from([...base, ...h.slice(1)]); short[1] |= 0x08;
+  assert.throws(() => decodeTacitAddress(bech(short)), /payload length/);
+});
+
+await test('the post-quantum lane (0x10) is the 32-byte hash of an ML-KEM key after the chain lane, as tacit.wei writes it, and only beside a pool lane', () => {
+  const base = decodeBech32m(UNIFIED).payloadBytes, h = Uint8Array.from({ length: 32 }, (_, i) => 200 - i), c = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+  const pq = Uint8Array.from([...base, ...h]); pq[1] |= 0x10;
+  assert.equal(hex(decodeTacitAddress(bech(pq)).lanes.pq.hash), hex(h));
+  const both = Uint8Array.from([...base, ...c, ...h]); both[1] |= 0x18;
+  const d = decodeTacitAddress(bech(both));
+  assert.equal(hex(d.lanes.chain.hash), hex(c)); assert.equal(hex(d.lanes.pq.hash), hex(h));
+  const short = Uint8Array.from([...base, ...h.slice(1)]); short[1] |= 0x10;
+  assert.throws(() => decodeTacitAddress(bech(short)), /payload length/);
+  const v0 = decodeBech32m(V0).payloadBytes, noPool = Uint8Array.from([...v0, ...h]); noPool[1] |= 0x10;
+  assert.throws(() => decodeTacitAddress(bech(noPool)), /pool lane/);
+});
+
 await test('lanes a reader does not know are ignored; with none, the length is exact', () => {
   const base = decodeBech32m(UNIFIED).payloadBytes, v0 = decodeBech32m(V0).payloadBytes;
   const withFlags = (p, flags, extra = []) => { const c = Uint8Array.from([...p, ...extra]); c[1] = flags; return bech(c); };
-  const later = withFlags(base, 0x8d, Array(40).fill(9));
+  const later = withFlags(base, 0xa5, Array(40).fill(9));
   assert.equal(decodeTacitAddress(later).lanes.pool.poolAddress, BP);
   assert.equal(names.decodeTacitAddress(later).pool, BP);
   assert.equal(names.decodeTacitAddress(later).key, names.decodeTacitAddress(V0).key);
-  const laterExplicit = withFlags(decodeBech32m(EXPLICIT).payloadBytes, 0x0f, Array(40).fill(9));
+  const laterExplicit = withFlags(decodeBech32m(EXPLICIT).payloadBytes, 0x27, Array(40).fill(9));
   assert.equal(decodeTacitAddress(laterExplicit).lanes.pool.poolAddress, BP);
-  const laterNoPool = withFlags(v0, 0x0b, Array(12).fill(1));
+  const laterNoPool = withFlags(v0, 0x23, Array(12).fill(1));
   assert.deepEqual(Object.keys(decodeTacitAddress(laterNoPool).lanes), ['btc', 'evm']);
   assert.equal(names.decodeTacitAddress(laterNoPool).key, names.decodeTacitAddress(V0).key);
   assert.throws(() => decodeTacitAddress(withFlags(base, 0x85, [1])), /payload length/);

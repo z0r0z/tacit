@@ -24,6 +24,7 @@ const el = (tag, attrs = {}, ...kids) => {
   n.append(...kids.filter((x) => x != null).map((x) => (typeof x === 'string' ? document.createTextNode(x) : x)));
   return n;
 };
+const addrLink = (a) => el('a', { href: `https://mempool.space/address/${a}`, target: '_blank', rel: 'noopener noreferrer' }, `${a.slice(0, 12)}…${a.slice(-6)}`);
 
 async function markPriceSats() {
   const r = await fetch(`${WORKER}/assets/${ASSET}?network=mainnet`, { cache: 'no-store' });
@@ -55,16 +56,17 @@ export function mount(host, ctx) {
   const plain = (u) => fmt(u).replace(/,/g, '');
 
   let mark = null;          // sats per whole TAC
+  let markRead = false;     // the market's price has answered (or failed)
   let book = null;          // open sales on the mainnet book
   let sale = null;          // S.saleKeys: { keys: the sale keys used, each with the TAC still at it, free: the next key }
-  let looking = null;       // that read, while it runs
+  let looking = null, lookingFor = null;       // that read, while it runs, and the wallet it is for
   const ready = new Set();  // outpoints the pool's replay has recorded: until then a buyer's wallet does not credit them
   let pick = null;          // outpoint chosen to list
   let readErr = false;       // the last read of the sale keys failed
 
   const amt = el('input', { id: 'sats-amt', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' });
   const payout = el('input', { id: 'sats-payout', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'bc1…' });
-  const priceEl = el('input', { id: 'sats-price', inputmode: 'numeric', autocomplete: 'off', placeholder: '—' });
+  const priceEl = el('input', { id: 'sats-price', inputmode: 'decimal', autocomplete: 'off', placeholder: '—' });
   const lasts = el('select', { id: 'sats-lasts' }, ...LASTS.map(([d, t]) => el('option', d === 3 ? { value: String(d), selected: '' } : { value: String(d) }, t)));
   const quote = el('div', { class: 'kv' }, el('span', {}, 'You receive'), el('b', { id: 'sats-quote' }, '—'));
   const payHint = el('p', { class: 'note', id: 'sats-payout-hint' });
@@ -77,12 +79,16 @@ export function mount(host, ctx) {
 
   const fee = () => (ctx.relayFeeUnits ? ctx.relayFeeUnits() : 0n);
   const held = () => (sale?.keys || []).flatMap((k) => k.notes.map((n) => ({ ...n, key: k })));
+  const unread = () => sale?.unread || [];     // outputs at the sale keys that the read could not open
+  const retry = () => { readErr = false; sale = null; render(); look().catch(() => {}); };
   const listing = (n) => (book?.sales || []).find((s) => !s.expired && s.asset_outpoint?.txid === n.txid && s.asset_outpoint?.vout === n.vout) || null;
   const listable = () => held().filter((n) => ready.has(opKey(n)) && !listing(n));
   const chosen = () => { const l = listable(); return l.find((n) => opKey(n) === pick) || l[0] || null; };
 
+  // the price as typed, read by the page's amount rule (a decimal comma is a point; a lone comma before three digits is refused)
+  const price = () => { try { return Number(parseUnits(priceEl.value, 8)) / 1e8; } catch { return NaN; } };
   function recompute() {
-    const px = Number(priceEl.value);
+    const px = price();
     const n = chosen();
     let units = n ? n.value : 0n;
     if (!n) { try { units = parseUnits(amt.value); } catch { units = 0n; } }
@@ -112,10 +118,11 @@ export function mount(host, ctx) {
 
   // The TAC already taken out to sale keys, read from the chain and opened from the pool seed, so it shows on any device.
   function look() {
-    if (looking) return looking;
     const pw = ctx.poolWallet, S = ctx.S, T = ctx.T;
+    if (looking && lookingFor === pw) return looking;                        // a read made for another wallet does not stand in for this one's
     if (!pw || !S || !T) return Promise.resolve();
-    looking = (async () => {
+    lookingFor = pw;
+    const me = looking = (async () => {
       try {
         if (!ctx.notes?.length) await loadShielded();
         const client = S.poolClientFor('mainnet');
@@ -135,8 +142,8 @@ export function mount(host, ctx) {
         if (ctx.poolWallet === pw) { readErr = true; render(); }
         throw e;
       }
-    })().finally(() => { looking = null; });
-    return looking;
+    })().finally(() => { if (looking === me) looking = null; });
+    return me;
   }
 
   // The pool counts a take-out three confirmations after its carrier, about half an hour on, and a tab left open through
@@ -156,6 +163,8 @@ export function mount(host, ctx) {
 
   // A payout script a listing takes (secret.js payoutScriptFor: bc1q… or bc1p…, checksummed).
   const payoutScript = (addr) => ctx.S.payoutScriptFor(addr);
+  // The newest Bitcoin block's time.
+  const tipTime = async () => { const r = await fetch(`${ctx.T.NET.api}/blocks`); const b = r.ok ? await r.json() : null; return Number(b?.[0]?.timestamp) || 0; };
   // The listing, signed by the sale key in this page's turn of tacit.js (secret.js listFromSaleKey).
   const listAs = (key, note, opts) => ctx.turn(async () => {
     if (!ctx.T.wallet.priv) throw new Error('Open your Tacit wallet first.');
@@ -173,11 +182,14 @@ export function mount(host, ctx) {
     await look();
     if (ctx.poolWallet !== pw || sale?.free == null) throw new Error('Your Tacit wallet changed, so nothing was done.');
     const r = await S.exitToSaleKey(ctx.T, {
-      poolWallet: pw, amount: units, asset: S.TAC_ASSET_MAINNET, key: S.saleKey(pw, sale.free),
+      poolWallet: pw, amount: units, asset: S.TAC_ASSET_MAINNET, key: S.saleKey(pw, sale.free), maxFee: ctx.feeCap?.() ?? null,
       say: (m) => say('st-sats-1', m),
+    }).catch((e) => {
+      if (e?.feeMoved == null || !ctx.feeMoved) throw e;
+      try { ctx.feeMoved(e); } finally { render(); }   // the page takes up the new fee and says so; the fee line here follows it
     });
     if (r.wait) {
-      say('st-sats-1', `Your newest note needs ${r.wait} more Bitcoin block${r.wait === 1 ? '' : 's'} (≈ ${r.wait * 10} min) before it can be spent against a settled block. Try again after that.`);
+      say('st-sats-1', `Your newest note needs ${ctx.blocksText(r.wait)} before it can be spent against a settled block. Try again after that.`);
       return;
     }
     if (r.revealTxid) pick = `${r.revealTxid}:${r.exitVout}`;
@@ -198,16 +210,18 @@ export function mount(host, ctx) {
     const script = payoutScript(dest), T = ctx.T;
     if (hexOf(script) === hexOf(T.p2wpkhScript(T.wallet.pub))) throw new Error('That is this wallet’s own address. Use one from another wallet, so the sats land apart from it.');
     if ((sale?.keys || []).some((k) => k.scriptPubKey === hexOf(script))) throw new Error('That is a key this page made for a sale. Use an address from another wallet.');
-    const px = Number(priceEl.value);
+    const px = price();
     if (!Number.isFinite(px) || px <= 0) throw new Error('Set a price in sats per TAC.');
     const sats = Math.floor((Number(n.value) / 1e8) * px);
     if (sats < 546) throw new Error('That comes to less than the 546-sat dust limit. Raise the price.');
     const days = Number(lasts.value) || 3;
+    // the listing runs by the chain's clock where that is ahead of this device's: a device hours slow would list for less than chosen, or not at all
+    const now = Math.max(Math.floor(Date.now() / 1000), await tipTime().catch(() => 0));
 
     say('st-sats-2', 'Signing the listing with the sale key…');
     const rec = await listAs(n.key, n, {
       sats,
-      expiry: Math.floor(Date.now() / 1000) + days * DAY,
+      expiry: now + days * DAY,
       payoutScript: script,
       onProgress: (m) => say('st-sats-2', String(m)),
     });
@@ -218,24 +232,61 @@ export function mount(host, ctx) {
     render();
   }
 
+  // Taken out and not wanted for sale: the sale key signs its note into a shield back to this wallet's pool address (secret.js
+  // shieldFromSaleKey). Like any shield, it is paid from this wallet's Bitcoin address; a listing of the note ends with it.
+  async function doPutBack(n) {
+    await ensureKey();
+    const S = ctx.S, pw = ctx.poolWallet;
+    if (!pw || !S) throw new Error('Open your Tacit wallet first.');
+    say('st-sats-2', 'Putting it back in the pool…');
+    const r = await ctx.turn(async () => {
+      if (!ctx.T.wallet.priv) throw new Error('Open your Tacit wallet first.');
+      return S.shieldFromSaleKey(ctx.T, { key: n.key, note: n, asset: S.TAC_ASSET_MAINNET, poolWallet: pw, say: (m) => say('st-sats-2', m) });
+    });
+    say('st-sats-2', `${fmt(n.value)} TAC put back in the pool in `, txLink(r.revealTxid), '. It joins your shielded balance after three Bitcoin confirmations (about 30 minutes), and shows as joining until then.');
+    try { ctx.T.invalidateHoldingsCache?.(); } catch {}
+    await loadShielded();
+    await looking?.catch(() => {});   // a read already under way began before this and would still see the note
+    sale = null; pick = null;
+    await look().catch(() => {});
+  }
+
   const until = (s) => new Date(Number(s.expiry) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   function heldRow(n) {
-    const l = listing(n), on = opKey(n) === opKey(chosen() || {});
+    const l = listing(n), on = opKey(n) === opKey(chosen() || {}), counted = ready.has(opKey(n));
     const state = l ? `listed for ${Number(l.min_price_sats).toLocaleString('en-US')} sats until ${until(l)}`
-      : ready.has(opKey(n)) ? 'ready to list'
+      : counted ? 'ready to list'
         : 'waiting for the pool to count it';
-    const pickable = !l && ready.has(opKey(n)) && listable().length > 1;
-    return el('div', { class: 'kv' },
-      pickable
-        ? el('label', {}, el('input', on ? { type: 'radio', name: 'sats-pick', checked: '' } : { type: 'radio', name: 'sats-pick' }), ` ${fmt(n.value)} TAC`)
-        : el('span', {}, `${fmt(n.value)} TAC`),
-      el('b', {}, state));
+    const pickable = !l && counted && listable().length > 1;
+    // only a note the pool has counted can be shielded again
+    const back = counted ? el('button', { class: 'link', type: 'button', onclick: (e) => busy(e.currentTarget, 'st-sats-2', () => doPutBack(n)) }, l ? 'Cancel and put back' : 'Put back') : null;
+    return el('div', {},
+      el('div', { class: 'kv' },
+        pickable
+          ? el('label', {}, el('input', on ? { type: 'radio', name: 'sats-pick', checked: '' } : { type: 'radio', name: 'sats-pick' }), ` ${fmt(n.value)} TAC`)
+          : el('span', {}, `${fmt(n.value)} TAC`),
+        el('b', {}, state, ...(back ? [' · ', back] : []))),
+      // where it sits, to check on an explorer: the sale key's address and the take-out that paid it
+      el('div', { class: 'sats-where', style: 'font-size:12px;color:var(--mute);margin:-3px 0 5px;overflow-wrap:anywhere' },
+        'at ', addrLink(n.key.address), ', taken out in ', txLink(n.txid)));
   }
 
   function render() {
-    const f = fee(), rows = held();
+    const f = fee(), rows = held(), miss = unread();
+    // the field being typed in keeps its place: putting it back under the host takes its focus
+    const at = document.activeElement, kept = at && host.contains(at) ? at : null, s0 = kept?.selectionStart, s1 = kept?.selectionEnd;
+    // what is at the sale keys leads the panel: someone sent here from a balance line comes for it, and the form below starts at
+    // the shielded balance, which does not count it
+    const lead = readErr || miss.length || rows.length;
     fill(host,
-      el('p', { class: 'note', style: 'margin-top:0' },
+      lead ? el('p', { class: 'eyebrow', style: 'margin-top:0' }, 'Taken out for sale') : null,
+      readErr ? el('p', { class: 'note', style: 'margin-top:0' }, 'Could not read what you have taken out. Nothing is lost: it stays at its own key. ',
+        el('button', { class: 'link', type: 'button', onclick: retry }, 'Retry')) : null,
+      miss.length ? el('p', { class: 'note', style: 'margin-top:0' }, `Could not read ${miss.length === 1 ? 'one output' : `${miss.length} outputs`} at your sale keys: ${miss.map((u) => `${u.txid.slice(0, 8)}…:${u.vout}`).join(', ')}. `,
+        el('button', { class: 'link', type: 'button', onclick: retry }, 'Retry')) : null,
+      ...rows.map(heldRow),
+      rows.length ? el('p', { class: 'note' }, 'Put back returns it to your shielded balance. To list it, set the price and address below, then press List for sats in Step 2.') : null,
+      el('p', { class: 'note', style: lead ? 'margin-top:22px' : 'margin-top:0' },
         'Sell shielded TAC for sats. A new key made for this sale lists it, and the buyer pays sats straight to an address you name. This wallet’s address takes no part, so nothing ties those sats to it.'),
 
       el('div', { class: 'lbl' }, el('label', { for: 'sats-amt' }, 'Amount to take out'),
@@ -243,7 +294,7 @@ export function mount(host, ctx) {
       el('div', { class: 'amt' }, amt, el('span', { class: 'u' }, 'TAC')),
 
       el('div', { class: 'lbl' }, el('label', { for: 'sats-price' }, 'Price'),
-        mark ? el('button', { class: 'link', type: 'button', onclick: () => { priceEl.value = pxText(mark); recompute(); } }, `Market · ${pxText(mark)} sats`) : el('span', {}, 'Market price unavailable')),
+        mark ? el('button', { class: 'link', type: 'button', onclick: () => { priceEl.value = pxText(mark); recompute(); } }, `Market · ${pxText(mark)} sats`) : el('span', {}, markRead ? 'Market price unavailable' : 'Reading the market…')),
       el('div', { class: 'amt' }, priceEl, el('span', { class: 'u' }, 'sats / TAC')),
       quote,
       book?.count != null ? el('div', { class: 'kv' }, el('span', {}, 'Open sales on the book'), el('b', {}, String(book.count))) : null,
@@ -260,16 +311,18 @@ export function mount(host, ctx) {
       statusStep1,
 
       el('p', { class: 'eyebrow', style: 'margin-top:18px' }, 'Step 2: list for sats'),
-      readErr ? el('p', { class: 'note' }, 'Could not read what you have taken out. Nothing is lost: it stays at its own key. ',
-        el('button', { class: 'link', type: 'button', onclick: () => { readErr = false; render(); look().catch(() => {}); } }, 'Retry')) : null,
-      ...rows.map(heldRow),
+      // said only once the read has finished, and never over an output it could not open
+      sale && !readErr && !rows.length && !miss.length ? el('p', { class: 'note' }, 'Found no TAC at this wallet’s sale keys.') : null,
       btnList,
       statusStep2,
       el('p', { class: 'note' }, 'Listing is a free signature and stands until it ends. The relay sees your connection when it takes the TAC out and the market when you list, so Tor or a VPN for the listing keeps the two apart.'),
     );
+    if (kept && host.contains(kept)) { kept.focus({ preventScroll: true }); try { if (s0 != null) kept.setSelectionRange(s0, s1); } catch { /* a field with no selection */ } }
     host.querySelectorAll('input[name="sats-pick"]').forEach((r, i) => r.addEventListener('change', () => { pick = opKey(listable()[i]); recompute(); }));
     btnList.disabled = !chosen();
     recompute();
+    // the pool panel keeps a line of its own for this, since the balance there counts only what is still in the pool
+    ctx.held?.(sale && !readErr ? { units: rows.reduce((t, n) => t + n.value, 0n), count: rows.length, unread: miss.length } : null);
   }
 
   btnOut.addEventListener('click', () => busy(btnOut, 'st-sats-1', doOut));
@@ -277,7 +330,8 @@ export function mount(host, ctx) {
   window.addEventListener('tac:wallet', () => { sale = null; ready.clear(); pick = null; readErr = false; render(); look().catch(() => {}); });
 
   render();
-  markPriceSats().then((m) => { if (m) { mark = m; if (!priceEl.value) priceEl.value = pxText(m); render(); } }).catch(() => {});
+  // the page's header already holds the mark price once it has read it; the market is asked only while it does not
+  (ctx.markSats != null ? Promise.resolve(ctx.markSats) : markPriceSats()).then((m) => { if (m) { mark = m; if (!priceEl.value) priceEl.value = pxText(m); } }).catch(() => {}).finally(() => { markRead = true; render(); });
   openSales().then((b) => { book = b; render(); }).catch(() => {});
   look().catch(() => {});
 }

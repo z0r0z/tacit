@@ -1,12 +1,8 @@
-// The Activity journal: what this browser has set going (relay jobs, Ethereum and Bitcoin transactions, pool ops), kept in localStorage
-// so another tab, or another page of the site, reads the same list. The front page writes it and follows each entry to its end; this
-// module is what any page needs to read it: the key, when an entry has ended, the names of the relay's jobs, and how many are still going.
-// No DOM, no network.
 
 export const ACT_KEY = 'tacit-lite-activity-v1', ACT_MAX = 20;
 
 export const JOB_LABEL = {
-  wrap: 'Make private', wraptransfer: 'Make private and send', wrapswap: 'Make private and swap', wraplp: 'Make private and add liquidity', wrapcdpmint: 'Make private and borrow',
+  wrap: 'Shield', wraptransfer: 'Shield and send', wrapswap: 'Shield and swap', wraplp: 'Shield and add liquidity', wrapcdpmint: 'Shield and borrow',
   transfer: 'Private transfer', batchtransfer: 'Private transfers', unwrap: 'Withdraw', sendunwrap: 'Withdraw', swap: 'Private swap', route: 'Private swap',
   lp: 'Add liquidity', lpremove: 'Take out liquidity', lpbond: 'Bond liquidity', farmbond: 'Join a private farm', farmharvest: 'Harvest farm rewards',
   farmunbond: 'Unbond from a farm', otc: 'Private trade', bid: 'Private bid', cbtcmint: 'Mint cBTC', cdpmint: 'Borrow cUSD', cdpclose: 'Repay a loan',
@@ -15,20 +11,30 @@ export const JOB_LABEL = {
   bridgeburn: 'Bridge out', fastlane: 'Cross-chain move', adaptorlock: 'Atomic swap', adaptorclaim: 'Atomic swap claim', adaptorrefund: 'Atomic swap refund',
 };
 
-// the statuses each kind of entry ends in
-export const ENDS = { job: ['settled', 'proven', 'failed', 'unknown'], tx: ['confirmed', 'failed', 'stale'], btc: ['confirmed', 'stale'], op: ['settled', 'failed', 'unknown'] };
+export const ENDS = { job: ['settled', 'proven', 'failed', 'unknown'], tx: ['confirmed', 'failed', 'stale'], btc: ['confirmed', 'stale'], op: ['settled', 'failed', 'unknown'], chain: ['settled', 'failed', 'unknown'], fast: ['settled', 'failed', 'unknown'] };
 export const ended = (it) => ENDS[it.kind]?.includes(it.status) ?? true;
 
 export function readActivity() {
   let v = null;
   try { v = JSON.parse(localStorage.getItem(ACT_KEY)); } catch {}
-  // an entry the page cannot show is dropped, and an op without its steps gets none, so one odd entry never stops the list opening
   return { items: [].concat(Array.isArray(v?.items) ? v.items : []).filter((x) => x && typeof x === 'object' && x.id && ENDS[x.kind]).map((x) => (x.kind === 'op' && !Array.isArray(x.steps) ? { ...x, steps: [] } : x)), cleared: Number(v?.cleared) || 0 };
 }
-// the entries shown (a step nested in another is shown inside it)
 export const listed = (items) => items.filter((x) => !x.in);
 
-// A settled op that burned for a bridge to Bitcoin is not done until the Bitcoin step has landed: its row in the bridge journal says where it is.
+// The Activity item for a fast bridge record (fastbridge-client.js describe(): the fast route keeps the records in this browser and says where each stands). One for
+// each that is under way, or that ended in the last day; a bridge that came back to Bitcoin is a failed one (returned, not done). null for an old ended one.
+export function fastItem(r, { fmt = (v) => String(v), now = Date.now() / 1000, pub = null, keep = false } = {}) {
+  if (!r || !r.id || (r.ended && !keep && now - (r.updated || r.created) > 86400)) return null;
+  const status = !r.ended ? 'pending' : r.returned ? 'failed' : 'settled';
+  return {
+    id: `fast:${r.id}`,
+    patch: {
+      kind: 'fast', label: `Fast bridge: ${fmt(BigInt(r.amount))} TAC`, status, pub, at: r.created * 1000, fa: r.at, title: r.title, note: r.detail, receive: r.receive,
+      lockTxid: r.lockTxid || undefined, err: r.ended && r.returned ? (r.phase === 'aborted' ? 'Your TAC is still at your Bitcoin address.' : 'The lock came back to your Bitcoin address.') : undefined,
+    },
+  };
+}
+
 const BR = new Map();
 export function actBridge(it) {
   if (it.kind !== 'op' || it.status !== 'settled' || !it.hash || !it.pub) return null;
@@ -43,34 +49,36 @@ export function actBridge(it) {
 export const actOpen = (it) => { const b = actBridge(it); return !!b && b.stage !== 'minted'; };
 export const actDone = (it) => ended(it) && !actOpen(it);
 
-// what the Activity chip shows: how many entries there are, and how many are still going
 export function activityCount(items = readActivity().items) {
   const top = listed(items);
   return { total: top.length, live: top.filter((x) => !actDone(x)).length };
 }
 
-// another tab's write (the journal, or a bridge's): `fn` is called, and the returned function stops it
 export function onActivity(fn) {
   const h = (e) => { if (!e.key || e.key === ACT_KEY || e.key.startsWith('tacit-crossout-bridge-v1:')) fn(); };
   addEventListener('storage', h);
   return () => removeEventListener('storage', h);
 }
 
-// ── writing it: a page that sets things going keeps the journal, and follows each entry to its end ──
-
-// A status only moves forward: a late answer from a slower source does not take an entry back (a settled job is not made pending again).
 const RANK = { pending: 0, proving: 1, stale: 1, open: 1.5, sending: 1.5, proven: 2, failed: 2, unknown: 2, settled: 3, confirmed: 3 };
 export const OPENISH = ['open', 'sending'];
-export const ahead = (next, cur) => next !== cur && (cur == null || cur === 'unknown' || next === 'settled' || next === 'confirmed' || (OPENISH.includes(next) && OPENISH.includes(cur)) || (RANK[next] ?? -1) > (RANK[cur] ?? -1));
+// A proved job ('proven' ranks with 'failed') is the one end that can still turn out dead: its proof was made against a pool that has since moved, so
+// sending it reverts. That is a failure, and the row says so rather than offering to send it again.
+export const ahead = (next, cur) => next !== cur && (cur == null || cur === 'unknown' || next === 'settled' || next === 'confirmed' || (next === 'failed' && cur === 'proven') || (OPENISH.includes(next) && OPENISH.includes(cur)) || (RANK[next] ?? -1) > (RANK[cur] ?? -1));
 
-// The journal as the page that writes it holds it. `state` is { items, cleared }, read and replaced in place by the page as it likes; `put`
-// adds an entry or moves one on, keeps the newest ACT_MAX, and saves (batched; at once when the page is left). What the page does on top:
-//   pub()               the open key's public key, recorded on a new entry
-//   onTrim()            before old entries are let go
-//   onStatus(it, prev)  an entry's status changed (after `end` and the rest are set)
-//   onChange(it)        after every put
-// `shared`: a page other than the front one, which keeps no list of its own: each read and each put starts from what is stored, and a put is
-// written at once, so it never writes back a list another tab has moved on since (the front page merges what such a page writes).
+// The words a row keeps are short. A relay's job error, a label or a note is text from outside: one of megabytes would be kept in the browser's storage with every row, drawn on each
+// open of Activity, and survive a reload (and a store that is over its quota loses rows). Longer than any real message, it is cut.
+export const ACT_TEXT_MAX = 600;
+const TEXT_KEYS = ['err', 'label', 'stop', 'warn', 'note', 'title', 'selfErr'];
+export function shortText(patch) {
+  let out = patch;
+  for (const k of TEXT_KEYS) {
+    const v = patch?.[k];
+    if (typeof v === 'string' && v.length > ACT_TEXT_MAX) { if (out === patch) out = { ...patch }; out[k] = v.slice(0, ACT_TEXT_MAX) + '…'; }
+  }
+  return out;
+}
+
 export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = () => {}, onChange = () => {}, shared = false } = {}) {
   const state = readActivity();
   const fresh = () => { if (shared) Object.assign(state, readActivity()); };
@@ -87,6 +95,7 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
   }
   function put(id, patch) {
+    patch = shortText(patch);
     let it = get(id);
     const prev = it ? it.status : null;
     if (!it) {
@@ -100,7 +109,10 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
     }
     if (it.status !== prev) {
       it.up = Date.now();
-      (it.ts ||= {})[it.status] ??= it.up;                // when each state was first seen: what a bar of how far along it is reads
+      // (for a day a Tacit transaction's entry was written with its tacitscan mark under `ts`, the name of this map: such an entry is kept, with
+      // the mark where it is read now, or its next change of status would throw here)
+      if (it.ts != null && typeof it.ts !== 'object') { it.tscan ??= 1; it.ts = {}; }
+      (it.ts ||= {})[it.status] ??= it.up;
       if (ended(it) && ['failed', 'stale', 'unknown'].includes(prev) && !it.sent) it.flip = true;
       it.end = ended(it) ? it.end || Date.now() : null;
       if (it.status === 'proving') it.prov = true;
@@ -112,18 +124,127 @@ export function makeJournal({ pub = () => null, onTrim = () => {}, onStatus = ()
   return { state, get, put, trim, save, write };
 }
 
-// Following entries to their end: a relay job by its status, an Ethereum transaction by its receipt, a Bitcoin one until it confirms.
-// One follower per entry at a time. What the page supplies:
-//   jobStatus(jobId)        the relay's answer ({ status, txHash, error })
-//   receipt(hash, chain)    waits for a receipt (null if it never comes); receiptOnce(hash, chain) asks once
-//   btcConfirmed(txid)      true once Bitcoin has it in a block
-//   live(id)                a job this page is still running itself (its own steps report it, so the relay is not asked)
-//   own(id), onOwn(id)      a job proved on this device, which the relay knows nothing of: handed back to the page
-//   onSlow(it)              a job still pending after a minute
-//   finished(id, hash)      what a confirmed transaction finishes (its `finishes`)
-export function makeFollow({ journal, jobStatus, receipt, receiptOnce, btcConfirmed, live = () => false, own = () => false, onOwn = () => {}, onSlow = () => {}, finished = () => {} }) {
+// A wallet's "speed up" and "cancel" send a second transaction at the same nonce, and the first hash never confirms. A
+// transaction whose nonce a mined one has taken can never run, so once the sender's nonce has moved past it the transaction
+// that took the nonce is found: the same call at a higher fee stands in for it, anything else means it never went in.
+export const REPLACED_TEXT = 'It was replaced in your wallet, by a cancel or another transaction, before it was mined.';
+// The hash a transaction went in under: what its wallet replaced it with (a speed-up), once that was seen (kept in `map` while the page lives, and
+// in the journal's entry for it after a reload), or the hash itself. What goes on to the relay or a record is that one: the first never mined.
+export const landedHash = (hash, journal, map) => {
+  if (!hash) return hash;
+  const k = String(hash).toLowerCase(), it = journal?.get(`tx:1:${k}`);
+  return map?.get(k) || (it && it.status === 'confirmed' && it.hash) || hash;
+};
+export const fingerprint = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return `${s.length}:${h.toString(16)}`; };
+const hex = (n) => '0x' + n.toString(16);
+// What a look at a pending transaction keeps of it: its sender and nonce, and what it does (target, value, a fingerprint of its data).
+const seenOf = (tx) => ({ from: String(tx.from).toLowerCase(), nonce: BigInt(tx.nonce).toString(), to: String(tx.to || '').toLowerCase(), value: BigInt(tx.value || 0).toString(), data: fingerprint(tx.input || '0x') });
+// What a page can say of a transaction it asked a wallet to send, when no node holds it (a wallet on a private mempool, MEV Blocker or Flashbots Protect, hands it to builders that
+// public nodes never ask): the sender, the call, and the nonce the wallet will most likely have given it, the sender's pending count read just before the wallet was asked. A guess:
+// it is believed only when the transaction found at that nonce is the same call, and a real look at the transaction (a node that holds it) replaces it.
+export const guessSeen = ({ from, to, value = 0n, data = '0x', nonce }) => ({ from: String(from).toLowerCase(), nonce: BigInt(nonce).toString(), to: String(to || '').toLowerCase(), value: BigInt(value || 0).toString(), data: fingerprint(String(data).startsWith('0x') ? data : '0x' + data), guess: true });
+// The guesses of sends made through a page's own provider calls, by hash (kept for the waits that follow them: waitMined takes its guess from here).
+const GUESSES = new Map();
+export const takeGuess = (hash) => GUESSES.get(String(hash || '').toLowerCase()) || null;
+// A send through a wallet, with the guess made around it: `request()` asks the wallet; the sender's pending nonce is read while it is asked. → what `request()` gives (the hash).
+export async function sendGuess({ read, request, from, to, value = 0n, data = '0x' }) {
+  const n0 = Promise.resolve().then(() => read('eth_getTransactionCount', [from, 'pending'])).then(BigInt, () => null);
+  const h = await request();
+  n0.then((n) => {
+    if (n == null || !h) return;
+    if (GUESSES.size > 200) GUESSES.delete(GUESSES.keys().next().value);
+    GUESSES.set(String(h).toLowerCase(), guessSeen({ from, to, value, data, nonce: n }));
+  }).catch(() => {});
+  return h;
+}
+// Whether a mined transaction has taken the nonce of one that went out (`seen`): { found: { hash, same } } the mined transaction at that nonce, { idle: true }
+// when the sender's nonce has not moved (nothing took its place), or {} when that cannot be told. `read(method, params)` asks the chain.
+export async function nonceTaken({ read, hash, seen }) {
+  try {
+    const nonce = BigInt(seen.nonce), count = (tag) => read('eth_getTransactionCount', [seen.from, tag]).then(BigInt);
+    if ((await count('latest')) <= nonce) return seen.guess ? {} : { idle: true };
+    // The block that took the nonce: found from the head back (a node keeps recent state only), then halved.
+    const top = Number(await read('eth_blockNumber', []));
+    let hi = top, lo = null;
+    for (let back = 4; back <= 128; back *= 2) {
+      const b = Math.max(0, top - back);
+      if ((await count(hex(b))) <= nonce) { lo = b; break; }
+      hi = b;
+    }
+    if (lo == null) return seen.guess ? {} : { moved: true };                          // taken, too long ago for a node to still hold the state that says by what
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if ((await count(hex(m))) > nonce) hi = m; else lo = m; }
+    const blk = await read('eth_getBlockByNumber', [hex(hi), true]);
+    const t = blk?.transactions?.find((x) => String(x.from).toLowerCase() === seen.from && BigInt(x.nonce) === nonce);
+    if (!t) return {};
+    const same = String(t.hash).toLowerCase() === String(hash).toLowerCase()
+      || (String(t.to || '').toLowerCase() === seen.to && BigInt(t.value || 0).toString() === seen.value && fingerprint(t.input || '0x') === seen.data);
+    if (seen.guess && !same) return {};                                  // a guessed nonce may be another transaction's: nothing is concluded from a different call
+    return { found: { hash: t.hash, same } };
+  } catch { return {}; }
+}
+// One look while a transaction waits. `seen` is what an earlier look learned of it. Returns { seen } to keep, { found: { hash, same } } once the transaction
+// at its nonce is known, { idle: true } when nothing has taken it, or {}.
+export async function lookReplaced({ read, hash, seen }) {
+  const tx = await read('eth_getTransactionByHash', [hash]).then((x) => x || null, () => undefined);
+  if (tx === undefined) return {};
+  if (tx) return tx.blockNumber || (seen && !seen.guess) ? {} : { seen: seenOf(tx) };
+  return seen ? nonceTaken({ read, hash, seen }) : {};
+}
+// What became of a transaction a page sent and has stopped waiting for: one look, to be asked again by whoever keeps it. `seen` is what the wait learned of it (the
+// `seen` on the error it threw). { landed: receipt } its own, or the one that took its nonce as a speed-up (`transactionHash` says which; the status may be a revert);
+// { pending: true } a node still holds it (or a speed-up's receipt is not served yet); { replaced: hash } another transaction took its nonce, so it never ran;
+// { dropped: true } no node holds it and its sender's nonce is still free; { unknown: true } no node holds it and there is no telling what became of it.
+// Throws when the chain could not be read at all.
+export async function traceTx({ read, hash, seen = null }) {
+  const rc = await read('eth_getTransactionReceipt', [hash]).catch(() => undefined);
+  if (rc === undefined) throw new Error('The chain could not be read.');
+  if (rc) return { landed: rc };
+  const tx = await read('eth_getTransactionByHash', [hash]).catch(() => undefined);
+  if (tx === undefined) throw new Error('The chain could not be read.');
+  if (tx?.blockNumber) return { pending: true };                       // mined, and this node's receipt is a moment behind
+  const s = tx ? seenOf(tx) : seen;                                    // what a node holds of it says more than what was kept
+  if (!s) return tx ? { pending: true } : { unknown: true };
+  const v = await nonceTaken({ read, hash, seen: s });
+  if (v.found) {
+    if (!v.found.same) return { replaced: v.found.hash };
+    const r2 = await read('eth_getTransactionReceipt', [v.found.hash]).catch(() => null);
+    return r2 ? { landed: r2 } : { pending: true };
+  }
+  if (tx) return { pending: true };                                    // held, and its place in line is not taken
+  return v.idle ? { dropped: true } : v.moved ? { unknown: true, moved: true } : { unknown: true };
+}
+
+// The wait of a page that looks for a receipt itself, by the hash the wallet gave, following a speed-up or cancel in the wallet (lookReplaced). `read(method, params)` asks the chain
+// (a read that fails is asked again). Resolves { rc } with the receipt (a speed-up's carries its own `transactionHash`), { replaced: hash } when another transaction took the
+// nonce so this one never ran, { timeout: true, seen } when the time runs out (`seen`: what the wait learned of it, for traceTx later) or { stopped: true } when `stop()` says so.
+// For the first `probeMs` it asks nothing but the receipt, so a transaction that lands soon costs no more than it did.
+export async function waitMined({ read, hash, timeoutMs = 10 * 60e3, every = 3000, probeMs = 15e3, stop = () => false, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const t0 = Date.now(), st = { last: t0, seen: takeGuess(hash), found: null };
+  for (;;) {
+    if (stop()) return { stopped: true };
+    if (st.found && !st.found.same) return { replaced: st.found.hash };
+    const rc = await read('eth_getTransactionReceipt', [st.found ? st.found.hash : hash]).catch(() => null);
+    if (rc) return { rc };
+    if (Date.now() - t0 > timeoutMs) return { timeout: true, seen: st.seen };
+    if (!st.found && Date.now() - st.last >= probeMs) {
+      st.last = Date.now();
+      const v = await lookReplaced({ read, hash, seen: st.seen }).catch(() => ({}));
+      if (v.seen) st.seen = v.seen;
+      if (v.found) st.found = v.found;
+    }
+    await sleep(every);
+  }
+}
+
+export function makeFollow({ journal, jobStatus, receipt, receiptOnce, trace = null, btcConfirmed, live = () => false, own = () => false, onOwn = () => {}, onSlow = () => {}, finished = () => {} }) {
   const going = new Map(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const hidden = () => typeof document !== 'undefined' && document.hidden;
+  // A hidden tab's wait, cut short when the tab is shown again.
+  const nap = (ms) => new Promise((r) => {
+    const done = () => { clearTimeout(t); document.removeEventListener('visibilitychange', done); r(); };
+    const t = setTimeout(done, ms);
+    document.addEventListener('visibilitychange', done);
+  });
   function job(id) {
     if (own(id)) return onOwn(id);
     if (going.has(id)) return;
@@ -136,9 +257,9 @@ export function makeFollow({ journal, jobStatus, receipt, receiptOnce, btcConfir
         if (it.status === 'pending' && age > 60e3) onSlow(it);
         if (!live(id)) {
           const st = await jobStatus(id.slice(4)).catch(() => null);
-          if (st?.status && (st.status !== 'unknown' || age > 120e3)) journal.put(id, { status: st.status, hash: st.txHash || undefined, err: st.error || undefined, ahead: st.ahead ?? undefined });
+          if (st?.status && (st.status !== 'unknown' || age > 120e3)) journal.put(id, { status: st.status, hash: st.txHash || undefined, err: st.error || undefined, ahead: st.ahead ?? undefined, board: st.stage ?? undefined });
         }
-        await sleep(age < 180e3 ? 5000 : age < 1800e3 ? 15000 : 60000);
+        await (hidden() ? nap(60000) : sleep(age < 180e3 ? 5000 : age < 1800e3 ? 15000 : 60000));
       }
     })().finally(() => going.delete(id));
     going.set(id, run);
@@ -146,10 +267,24 @@ export function makeFollow({ journal, jobStatus, receipt, receiptOnce, btcConfir
   function tx(id, once = false) {
     const it = journal.get(id);
     if (going.has(id) || !it || (ended(it) && !once)) return;
-    const p = (once ? receiptOnce(it.hash, it.chain) : receipt(it.hash, it.chain)).then((r) => {
-      if (r) {
-        journal.put(id, r.status === '0x1' ? { status: 'confirmed' } : { status: 'failed', err: 'The transaction reverted.' });
-        if (r.status === '0x1') for (const f of it.finishes || []) finished(f, it.hash);
+    const note = { seen: it.seen, keep: (seen) => journal.put(id, { seen }) };
+    if (once && trace && it.status === 'stale') {             // a row that ran out of time: what became of it, from what was kept of it
+      const done = (r, hash) => { journal.put(id, r.status === '0x1' ? { status: 'confirmed', hash } : { status: 'failed', err: 'The transaction reverted.', hash }); if (r.status === '0x1') for (const f of it.finishes || []) finished(f, hash); };
+      const q = trace(it.hash, it.chain, it.seen).then((t) => {
+        if (t.landed) done(t.landed, t.landed.transactionHash || it.hash);
+        else if (t.replaced) journal.put(id, { status: 'failed', err: REPLACED_TEXT, hash: t.replaced, replaced: true });
+        else if (t.dropped) journal.put(id, { why: 'dropped' });
+        else if (t.moved) journal.put(id, { why: 'moved' });
+      }).catch(() => {}).finally(() => going.delete(id));
+      going.set(id, q);
+      return;
+    }
+    const p = (once ? receiptOnce(it.hash, it.chain, note) : receipt(it.hash, it.chain, note)).then((r) => {
+      if (r?.replaced) journal.put(id, { status: 'failed', err: REPLACED_TEXT, hash: r.transactionHash, replaced: true });
+      else if (r) {
+        const hash = r.transactionHash || it.hash;
+        journal.put(id, r.status === '0x1' ? { status: 'confirmed', hash } : { status: 'failed', err: 'The transaction reverted.', hash });
+        if (r.status === '0x1') for (const f of it.finishes || []) finished(f, hash);
       } else if (!once) journal.put(id, { status: 'stale' });
     }).catch(() => {}).finally(() => going.delete(id));
     going.set(id, p);
@@ -170,61 +305,74 @@ export function makeFollow({ journal, jobStatus, receipt, receiptOnce, btcConfir
   return { job, tx, btc, going };
 }
 
-// The relay's own state, for a job in line: busy, held, paused or down (null when it is taking work). Read at most every 15 s.
-//   api             the worker's base URL;   base()  the relay's base URL (the deployment's, else the worker's)
-//   uxState()       the pool module's own reading, if it has one;   onChange()  the state changed
-// How far along a relayed action is, for its bar and its time left: each part's expected seconds (learned in this browser from the actions
-// that went through, seeded with the relay's usual pace) set against the time it has had. A relay job waits its turn (and those ahead of it),
-// is proved (on Tacit's own machine, or the prover network), then sent; a transaction lands in about a block. A part past its expected
-// time is given a little more, never none, so the bar slows near its end rather than stopping, and it is full only once the action ends.
+// The offers a page makes when the relay is slow ("it is taking longer than usual: send it yourself") each stand in for relay jobs. The page stops waiting when it makes one, but the
+// relay keeps the jobs, and the journal follows them: when one lands, the offer is stale and its line has to say so, or the page keeps a "send it yourself" button up for something
+// that went through. `landed` names the offer a job's landing finishes: { spec, done: true } when the job went through, { spec, done: false } when it failed (the offer stands), and
+// null when nothing is offered for it, when the offer is being sent from the account instead (`spec.selfBusy`: that flow says its own end), or when its line is gone.
+export function makeOffers({ ok = (s) => s === 'settled' || s === 'confirmed' } = {}) {
+  const by = new Map();
+  const drop = (spec) => { for (const [id, s] of by) if (s === spec) by.delete(id); };
+  return {
+    track(spec, ids) { for (const id of ids || []) by.set(id, spec); },
+    drop,
+    has: (id) => by.has(id),
+    landed(it) {
+      const spec = by.get(it?.id);
+      if (!spec || spec.selfBusy || !spec.status?.()) return null;
+      if (ok(it.status)) { drop(spec); return { spec, done: true }; }
+      return it.status === 'failed' ? { spec, done: false } : null;
+    },
+  };
+}
+
 export const PACE_KEY = 'tacit-pace-v1';
 const PACE0 = { queue: 8, 'prove:board': 60, 'prove:network': 100, prove: 70, send: 18, tx: 15 };
 const laneOf = (lane) => (/^network/.test(String(lane || '')) ? 'network' : lane === 'board' ? 'board' : null);
 export function makePace({ storage = globalThis.localStorage } = {}) {
   let P = { ...PACE0 };
-  try { P = { ...PACE0, ...JSON.parse(storage?.getItem(PACE_KEY) || '{}') }; } catch { /* the seeds */ }
+  try { P = { ...PACE0, ...JSON.parse(storage?.getItem(PACE_KEY) || '{}') }; } catch { }
   const proveOf = (lane) => P[`prove:${laneOf(lane)}`] ?? P.prove;
   const sum = (stages, now) => {
-    let spent = 0, left = 0, live = false;
+    let spent = 0, left = 0, live = false, late = false;
     for (const [e, start, stop] of stages) {
       if (stop) { spent += Math.max(0, (stop - (start || stop)) / 1000); continue; }
-      if (!live && start) { live = true; const ran = Math.max(0, (now - start) / 1000); spent += ran; left += Math.max(e * 0.15, e - ran); continue; }
+      // a stage that has run well past its usual time keeps a sliver of time left (the bar never reaches its end), which read as "a few seconds"
+      // for as long as it took: `late` lets the card say it is taking longer than usual instead
+      if (!live && start) { live = true; const ran = Math.max(0, (now - start) / 1000); spent += ran; left += Math.max(e * 0.15, e - ran); late = ran > e * 1.5; continue; }
       left += e;
     }
-    return { spent, left };
+    return { spent, left, late };
   };
-  // a relay job: { status, at, ts: { [status]: first seen }, lane, ahead }
   function job(it, now = Date.now()) {
     const ts = it.ts || {}, prove = proveOf(it.lane), pAt = ts.proving, sAt = ts.proven || ts.sending || ts.open;
     return sum([[P.queue + (it.ahead > 0 ? it.ahead * prove : 0), it.at, pAt || sAt], [prove, pAt || null, sAt], [P.send, sAt || null, it.end]], now);
   }
   const tx = (it, now = Date.now()) => sum([[P.tx, it.at, it.end]], now);
-  // what one more relay job would take, for an action whose main job is not asked for yet
   const ahead = (lane = null) => P.queue + proveOf(lane) + P.send;
-  const of = ({ spent, left }) => ({ spent, left, pct: Math.min(97, Math.max(3, Math.round((spent / Math.max(1, spent + left)) * 100))) });
-  // a job that went through teaches the pace its parts took
+  const of = ({ spent, left, late = false }) => ({ spent, left, late: !!late, pct: Math.min(97, Math.max(3, Math.round((spent / Math.max(1, spent + left)) * 100))) });
   function learn(it) {
     const ts = it.ts || {}, pAt = ts.proving, sAt = ts.proven || ts.sending || ts.open, put = (k, ms) => { const v = ms / 1000; if (v > 0 && v < 1800) P[k] = Math.round((P[k] ?? v) * 0.7 + v * 0.3); };
     if (it.kind !== 'job' || it.status !== 'settled' || !sAt || !it.end) return;
     if (pAt) { put('queue', pAt - it.at); put(`prove:${laneOf(it.lane) || 'board'}`, sAt - pAt); } else put('prove', sAt - it.at);
     put('send', it.end - sAt);
-    try { storage?.setItem(PACE_KEY, JSON.stringify(P)); } catch { /* a convenience */ }
+    try { storage?.setItem(PACE_KEY, JSON.stringify(P)); } catch { }
   }
   return { job, tx, ahead, of, learn, get: () => ({ ...P }) };
 }
 
 export const WAIT_WHY = {
   held: 'In line. It keeps its place and goes through on its own.',
-  paused: 'In line: the relay isn’t proving right now. It keeps its place and goes through once it is.',
-  down: 'In line: the relay has been quiet for a few minutes (a long proof, or a restart). It keeps its place and goes through on its own.',
+  paused: 'In line. It keeps its place and goes through on its own.',
+  down: 'In line. It keeps its place and goes through on its own.',
   busy: 'In line behind another request.',
 };
 const RELAY_WHY = { busy: 'busy', held: 'held', paused: 'paused', down: 'down' };
 const within = (ms) => (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined);
-export function makeRelayState({ api, base = async () => api, uxState = async () => null, onChange = () => {} }) {
+export function makeRelayState({ api, base = async () => api, others = async () => [], uxState = async () => null, onChange = () => {} }) {
   const state = { at: 0, why: null, reading: null };
   async function jobStatus(jobId) {
-    const r = await fetch(`${await base()}/confidential/status?id=${encodeURIComponent(jobId)}`, { cache: 'no-store', signal: within(15e3) });
+    const s = String(jobId), i = s.lastIndexOf('@'), at = i > 0 ? s.slice(i + 1) : '', theirs = !!at && (await others()).includes(at);
+    const r = await (globalThis.__tacitRelayFetch || fetch)(`${theirs ? at : await base()}/confidential/status?id=${encodeURIComponent(theirs ? s.slice(0, i) : s)}`, { cache: 'no-store', signal: within(15e3) });
     if (r.status === 404) return { status: 'unknown' };
     if (!r.ok) throw new Error(`relay ${r.status}`);
     return r.json();
@@ -234,7 +382,7 @@ export function makeRelayState({ api, base = async () => api, uxState = async ()
       const rs = await uxState();
       if (rs) return RELAY_WHY[rs.state ?? rs] ?? null;
     } catch { }
-    const r = await fetch(`${api}/confidential/relay`, { cache: 'no-store', signal: within(10e3) });
+    const r = await (globalThis.__tacitRelayFetch || fetch)(`${api}/confidential/relay`, { cache: 'no-store', signal: within(10e3) });
     if (r.ok) return RELAY_WHY[(await r.json())?.state] ?? null;
     if (r.status !== 404) throw new Error(`relay ${r.status}`);
     const h = await fetch(`${api}/prover-health?network=mainnet`, { cache: 'no-store', signal: within(10e3) }).then((x) => x.json());
@@ -252,7 +400,6 @@ export function makeRelayState({ api, base = async () => api, uxState = async ()
     }, () => { state.at = Date.now(); return null; }).finally(() => { if (state.reading === p) state.reading = null; });
     return p;
   }
-  // the last reading, and a fresh one asked for in the background when it is old
   function why() {
     if (Date.now() - state.at < 15e3 || state.reading) return state.why;
     now().catch(() => {});
@@ -261,9 +408,6 @@ export function makeRelayState({ api, base = async () => api, uxState = async ()
   return { state, jobStatus, now, why };
 }
 
-// A page other than the front one that sets relay jobs going (the borrow page): each job goes into the shared journal under the name the page
-// gives it, moves on as the relay client announces it, and is followed to its end while the page is open; the front page follows it from the
-// same journal whenever it is opened. `wait(label)` is what a pool call takes as its waitOpts.
 export function makeRunner({ api, base, pub = () => null, btcConfirmed = async () => false }) {
   const journal = makeJournal({ pub, shared: true });
   const relay = makeRelayState({ api, base });

@@ -12,8 +12,12 @@ import { privBytes } from './confidential-recovery.js';
 
 export const ESPLORA_BASES = [
   'https://mempool.space/api',
+  'https://tacit-node-gw.onrender.com/btc/api',
   'https://blockstream.info/api',
   'https://mempool.emzy.de/api',
+  'https://mempool.bitaroo.net/api',
+  'https://mempool.ninja/api',
+  'https://btcscan.org/api',
 ];
 
 const bytesToHex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -37,9 +41,18 @@ const slim = (t) => ({
   vout: (t.vout || []).map((o) => ({ scriptpubkey: o.scriptpubkey, scriptpubkey_type: o.scriptpubkey_type, value: o.value })),
 });
 
-export function makeBtcHistoryProvider({ fetchImpl, sha256, bases = ESPLORA_BASES, hrp = 'bc', timeoutMs = 8000, maxPages = 40, store = null } = {}) {
+// A headless host whose address the public explorers throttle (the hosted watchtower) sets __TACIT_CHAIN_VIA_WORKER__ with
+// __TACIT_WORKER_BASE__, and reads through the Tacit API's chain proxy first; a page reads the explorers directly.
+export function defaultEsploraBases(hrp = 'bc', g = globalThis) {
+  const w = g?.__TACIT_CHAIN_VIA_WORKER__ === true && typeof g.__TACIT_WORKER_BASE__ === 'string' ? g.__TACIT_WORKER_BASE__.replace(/\/+$/, '') : '';
+  return w && hrp === 'bc' ? [`${w}/chain?network=mainnet`, ...ESPLORA_BASES] : ESPLORA_BASES;
+}
+// a base may carry a query (the proxy's network), kept after the path
+const joinUrl = (base, path) => { const [b, q] = String(base).split('?'); return q ? `${b}${path}${path.includes('?') ? '&' : '?'}${q}` : b + path; };
+export function makeBtcHistoryProvider({ fetchImpl, sha256, bases: basesIn = null, hrp = 'bc', timeoutMs = 8000, maxPages = 40, store = null } = {}) {
   const f = fetchImpl || (typeof fetch !== 'undefined' ? fetch : null);
   if (!f) throw new Error('btc history: no fetch implementation');
+  const bases = basesIn || defaultEsploraBases(hrp);
 
   async function getJson(path) {
     let last;
@@ -47,7 +60,7 @@ export function makeBtcHistoryProvider({ fetchImpl, sha256, bases = ESPLORA_BASE
       if (pass) await new Promise((res) => setTimeout(res, 750));
       for (const base of healthy(bases)) {
         let r;
-        try { r = await f(base + path, { signal: AbortSignal.timeout(timeoutMs) }); }
+        try { r = await f(joinUrl(base, path), { signal: AbortSignal.timeout(timeoutMs) }); }
         catch (e) { last = e; cool(base, 30_000); continue; }
         if (!r || !r.ok) {
           last = new Error(`esplora ${r && r.status}`);
@@ -151,23 +164,63 @@ export function makeBtcHistoryProvider({ fetchImpl, sha256, bases = ESPLORA_BASE
 
   // The wallet's cBTC locks, oldest first: each output paying its lock script above the dust band (cbtc-lock-mint.js's
   // DUST_FLOOR; the band below carries Tacit notes), with the note's blinding anchor, the first input of the commit
-  // that the lock's reveal spends. Whether a lock is recorded, minted or retired is the pool's to say; the caller reads it.
+  // that the lock's reveal spends. A lock is the output of a reveal: it sits after output 0 and its transaction spends a
+  // taproot output, so a plain payment to the same script is not listed as one. `spentBy` names the transaction that
+  // spends a lock's output, when one does. Whether a lock is recorded, minted or retired is the pool's to say; the caller reads it.
+  const commitAnchors = new Map();
   async function locks(priv) {
-    const spk = walletScripts(priv).lock, want = bytesToHex(spk), out = [];
-    for (const t of await txsOf(spk)) {
+    const spk = walletScripts(priv).lock, want = bytesToHex(spk), out = [], txs = await txsOf(spk);
+    // what spends each output of the lock script, mempool included: a lock taken back or redeemed is gone before the pool records it
+    const spends = new Map();
+    for (const t of txs) for (const v of t.vin || []) if (v.prevout && String(v.prevout.scriptpubkey || '').toLowerCase() === want) spends.set(`${v.txid}:${v.vout}`, t.txid);
+    const found = [];
+    for (const t of txs) {
       const vout = (t.vout || []).findIndex((o) => String(o.scriptpubkey || '').toLowerCase() === want && Number(o.value) > LOCK_FLOOR);
-      if (vout < 0 || !t.vin || !t.vin[0]) continue;
-      const commit = await getJson(`/tx/${t.vin[0].txid}`);
-      if (!commit || !commit.vin || !commit.vin[0]) continue;
+      if (vout < 1 || !t.vin || !t.vin[0] || t.vin[0].prevout?.scriptpubkey_type !== 'v1_p2tr') continue;
+      found.push({ t, vout });
+    }
+    // each commit's first input, four reads at a time; a txid fixes its inputs, so what is read is kept for later calls
+    const todo = [...new Set(found.map(({ t }) => t.vin[0].txid).filter((id) => !commitAnchors.has(id)))];
+    await Promise.all(Array.from({ length: Math.min(4, todo.length) }, async () => {
+      for (let id; (id = todo.shift()) !== undefined;) {
+        const commit = await getJson(`/tx/${id}`);
+        if (commit && commit.vin && commit.vin[0]) commitAnchors.set(id, { txid: commit.vin[0].txid, vout: commit.vin[0].vout });
+      }
+    }));
+    for (const { t, vout } of found) {
+      const anchor = commitAnchors.get(t.vin[0].txid);
+      if (!anchor) continue;
       out.push({
         lockTxid: t.txid, lockVout: vout, vBtc: String(t.vout[vout].value),
-        anchor: { txid: commit.vin[0].txid, vout: commit.vin[0].vout }, at: ((t.status && t.status.block_time) || Date.now() / 1000) * 1000,
+        anchor: { ...anchor }, at: ((t.status && t.status.block_time) || Date.now() / 1000) * 1000,
+        ...(spends.has(`${t.txid}:${vout}`) ? { spentBy: spends.get(`${t.txid}:${vout}`) } : {}),
       });
     }
     return out.reverse();
   }
 
-  return { history, txsOf, walletScripts, locks };
+  // Transactions the wallet funded whose first output is a taproot output nothing has spent, newest first: what a commit looks like
+  // while its reveal has not followed. A lock cut short after its commit is one of them (cbtc-lock.js lockOfCommit tells which), so it
+  // is found from the key and Bitcoin alone. `pages` of the funding script's history are read; what spends a commit is newer than it,
+  // so each page read is whole for this.
+  //   → [{ txid, value, script, anchor: { txid, vout }, confirmed }]
+  async function openCommits(priv, { pages = 1 } = {}) {
+    const s = walletScripts(priv), funding = bytesToHex(s.funding), h = scriptHash(s.funding), txs = [];
+    let page = await getJson(`/scripthash/${h}/txs`);
+    for (let n = 1; Array.isArray(page) && page.length; n++) {
+      txs.push(...page);
+      const confirmed = page.filter((t) => t.status && t.status.confirmed);
+      if (n >= pages || page.length < 25 || !confirmed.length) break;
+      page = await getJson(`/scripthash/${h}/txs/chain/${confirmed[confirmed.length - 1].txid}`);
+    }
+    const spent = new Set();
+    for (const t of txs) for (const v of t.vin || []) spent.add(`${v.txid}:${v.vout}`);
+    return txs.filter((t) => t.vin && t.vin[0] && t.vin[0].prevout && String(t.vin[0].prevout.scriptpubkey || '').toLowerCase() === funding
+      && t.vout && t.vout[0] && t.vout[0].scriptpubkey_type === 'v1_p2tr' && !spent.has(`${t.txid}:0`))
+      .map((t) => ({ txid: t.txid, value: t.vout[0].value, script: String(t.vout[0].scriptpubkey).toLowerCase(), anchor: { txid: t.vin[0].txid, vout: t.vin[0].vout }, confirmed: !!(t.status && t.status.confirmed) }));
+  }
+
+  return { history, txsOf, walletScripts, locks, openCommits };
 }
 
 const LOCK_FLOOR = 546;

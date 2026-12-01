@@ -521,4 +521,97 @@ function encodePublicValuesPrefix({ leaves, lockSetRoot, lockLeaves, nullifiers 
   ok('scanLockLeaves: transactions are read a few at a time, in the same order, with a gap or a failed read handled as before');
 }
 
+// ── 10. A lock's memo that sits on another leaf of its settle (a batch whose ops went in an order the pool pairs wrong): the memos of a stealth lock's size in the same settle are
+// offered for the lock, after its own place's memo; an ordinary settle offers nothing more ──
+{
+  const zero = '0x' + '00'.repeat(32);
+  const N = ['0x' + 'a1'.repeat(32), '0x' + 'a2'.repeat(32)], L = ['0x' + '8b'.repeat(32)];
+  const STEALTH = '0x' + '5e'.repeat(322), RECIPIENT_ONLY = '0x' + '5f'.repeat(145);
+  const NOTE1 = '0x' + 'c1'.repeat(169), NOTE2 = '0x' + 'c2'.repeat(169);
+  const settle = (memos) => encodeSettleCall({ publicValues: encodePublicValuesPrefix({ leaves: N, lockSetRoot: zero, lockLeaves: L, nullifiers: ['0x' + 'd3'.repeat(32)] }), proof: '0x01', memos });
+  const lockEv = { type: 'LockLeavesInserted', txHash: '0xm', blockNumber: 70, logIndex: 1, firstLockIndex: 0, lockLeaves: L };
+  const leavesEv = (memos) => ({ type: 'LeavesInserted', txHash: '0xm', blockNumber: 70, logIndex: 2, firstLeafIndex: 0, leaves: N, memos: memos.slice(0, N.length) });
+  const nullEv = { type: 'NullifiersSpent', txHash: '0xm', blockNumber: 70, logIndex: 0, nullifiers: ['0x' + 'd3'.repeat(32)] };
+  const lowerAll = (r) => r.map((c) => c.map((m) => m.toLowerCase()));
+
+  // as the chain held one: the stealth memo on the first note leaf, two note memos behind it, the last on the lock
+  const wrong = [STEALTH, NOTE1, NOTE2];
+  const viaIndex = await scan.scanLockLeaves({ events: [nullEv, lockEv, leavesEv(wrong)], getTxInput: async () => settle(wrong) });
+  assert.deepStrictEqual(lowerAll(viaIndex.lockMemoCandidates), [[NOTE2, STEALTH].map((m) => m.toLowerCase())], 'the memo at the lock\'s place first, then the stealth-sized memo found on a note leaf');
+  assert.strictEqual(viaIndex.lockMemos[0], NOTE2, 'lockMemos stays the memo at the lock\'s own place');
+  const viaCalldata = await scan.scanLockLeaves({ events: [nullEv, leavesEv(wrong)], getTxInput: async () => settle(wrong) });
+  assert.deepStrictEqual(lowerAll(viaCalldata.lockMemoCandidates), [[NOTE2, STEALTH].map((m) => m.toLowerCase())], 'the same when the lock leaves are read from the calldata');
+
+  // in its right place: nothing more is offered, and a note-sized memo is never offered
+  const right = [NOTE1, NOTE2, STEALTH];
+  const ordinary = await scan.scanLockLeaves({ events: [nullEv, lockEv, leavesEv(right)], getTxInput: async () => settle(right) });
+  assert.deepStrictEqual(lowerAll(ordinary.lockMemoCandidates), [[STEALTH.toLowerCase()]], 'an ordinary settle offers only the memo at the lock\'s place');
+
+  // a recipient-only memo (145 bytes) counts as a stealth memo too; an empty memo is never offered
+  const own = '0x' + '77'.repeat(5);
+  const mixed = [RECIPIENT_ONLY, '0x', own];
+  const small = await scan.scanLockLeaves({ events: [nullEv, lockEv, leavesEv(mixed)], getTxInput: async () => settle(mixed) });
+  assert.deepStrictEqual(lowerAll(small.lockMemoCandidates), [[own, RECIPIENT_ONLY].map((m) => m.toLowerCase())], 'the 145-byte memo is offered after the lock\'s own; the empty one is not');
+  ok('scanLockLeaves: a stealth-sized memo on another leaf of the settle is offered for the lock after its own place\'s memo; an ordinary settle offers nothing more');
+}
+
+// ── a count or a length in calldata is only as large as the bytes there are ──
+// (A transaction's input is whatever its sender made it: a wrapper contract can forward one valid settle and carry any words in front. Every visitor's lock scan reads that input.)
+{
+  const SETTLE_SEL = selector('settle(bytes,bytes,bytes[])'), TIP_SEL = selector('settleWithTip(bytes,bytes,bytes[],address)');
+  const relaySel = selector('relaySettle((bytes,bytes,bytes[])[],address[],uint256[],address[],uint256[])');
+  const heads = (offPv, offProof, offMemos) => word(offPv) + word(offProof) + word(offMemos);
+  const crafted = (sel, tail) => '0x' + sel + tail;
+  const quick = (f) => { const t = Date.now(); const r = f(); assert.ok(Date.now() - t < 500, 'it is refused at once'); return r; };
+
+  // memos: a count of billions after a 200-byte input, behind each selector a settle is read from
+  for (const [sel, name] of [[SETTLE_SEL, 'settle'], [TIP_SEL, 'settleWithTip']]) {
+    const input = crafted(sel, heads(96, 128, 160) + word(0) + word(0) + word(4_000_000_000));
+    assert.strictEqual(quick(() => scan.decodeSettleCalls(input)), null, `${name}: a memo count the input cannot hold is not a settle`);
+    assert.throws(() => scan.decodeSettleCalldata(input), /memo count does not fit/);
+  }
+  // the same through a count that is not a safe integer
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(0) + word(2n ** 200n)))), null);
+  // a length of megabytes in a few hundred bytes, for each of the two bytes fields
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(40_000_000) + word(0) + word(0)))), null, 'public values longer than the input');
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(40_000_000) + word(0)))), null, 'a proof longer than the input');
+  // a memo whose own length is past the end
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(SETTLE_SEL, heads(96, 128, 160) + word(0) + word(0) + word(1) + word(32) + word(900_000_000)))), null, 'one memo longer than the input');
+  // relaySettle: a call count the input cannot hold, and a tuple inside it with a memo count that it cannot hold
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(relaySel, word(160) + word(0) + word(0) + word(0) + word(0) + word(4_000_000_000)))), null, 'a call count the input cannot hold');
+  assert.strictEqual(quick(() => scan.decodeSettleCalls(crafted(relaySel, word(160) + word(0) + word(0) + word(0) + word(0) + word(1) + word(32) + heads(96, 128, 160) + word(0) + word(0) + word(4_000_000_000)))), null, 'a memo count inside a call');
+  ok('settle calldata: a memo count, a call count or a byte length larger than the input is refused at once, behind each selector, with no loop and no allocation to the size it claims');
+
+  // what is real still decodes: every fixture above does, and a last memo short of its padding (up to 31 bytes) is filled with zeros as before
+  const m33 = '0x' + 'ab'.repeat(33);
+  const full = encodeSettleCall({ publicValues: '0x' + '11'.repeat(40), proof: '0x' + '22'.repeat(70), memos: ['0x' + 'cd'.repeat(5), m33] });
+  const cut = full.slice(0, full.length - 62);          // the last memo's 31 bytes of padding are not there
+  const a = scan.decodeSettleCalls(full), b = scan.decodeSettleCalls(cut);
+  assert.ok(a && b, 'a settle with its padding, and one without the last word\'s padding, both decode');
+  assert.deepStrictEqual(b.calls[0].memos, a.calls[0].memos, 'to the same memos');
+  assert.strictEqual(scan.decodeSettleCalls(full.slice(0, full.length - 126)), null, 'but a memo missing more than the padding of the last word (here 32 of its own bytes besides) is not one');
+  ok('settle calldata: a real settle decodes as before, with or without the padding of its last word');
+}
+
+// ── the bytes read in all are bounded by the bytes there are: memos that point at one payload are not each read in full ──
+{
+  const SETTLE_SEL = selector('settle(bytes,bytes,bytes[])'), relaySel = selector('relaySettle((bytes,bytes,bytes[])[],address[],uint256[],address[],uint256[])');
+  const refused = (input) => { const t = Date.now(); let r; try { r = scan.decodeSettleCalls(input) === null; } catch { r = true; } assert.ok(Date.now() - t < 1000, 'refused at once'); return r; };
+  const big = '0x' + 'ee'.repeat(4096), pvEnc = encBytes('0x00'), proofEnc = encBytes('0x00'), payload = encBytes(big);
+  const offMemos = 96 + pvEnc.length / 2 + proofEnc.length / 2, N = 100;
+  const overlapping = '0x' + SETTLE_SEL + word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(N) + Array.from({ length: N }, () => word(N * 32)).join('') + payload;
+  assert.ok(refused(overlapping), 'a hundred memos on one 4 KB payload are refused');
+  const fair = { publicValues: '0x00', proof: '0x00', memos: [big, big] };
+  assert.deepStrictEqual(scan.decodeSettleCalldata(encodeSettleCall(fair)), fair, 'two honest memos of that size are read');
+  // the same inside a relay's array of calls: the bytes of all the calls together are bounded, not each call alone
+  const tuple = (memoCount) => word(96) + word(96 + pvEnc.length / 2) + word(offMemos) + pvEnc + proofEnc + word(memoCount) + Array.from({ length: memoCount }, () => word(memoCount * 32)).join('') + payload;
+  const calls = 50, tupleBytes = tuple(1).length / 2;
+  const relayOverlap = '0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(calls) + Array.from({ length: calls }, () => word(calls * 32)).join('') + tuple(1);
+  assert.ok(scan.decodeSettleCalls('0x' + relaySel + word(160) + word(0) + word(0) + word(0) + word(0) + word(1) + word(32) + tuple(1)), 'a call that is honest by itself is read alone');
+  assert.ok(refused(relayOverlap), `${calls} calls on one tuple are refused`);
+  assert.ok(tupleBytes > 4096);
+  assert.deepStrictEqual(scan.decodeSettleCalls(encodeRelaySettleCall([fair, fair])).calls, [fair, fair], 'two honest calls are read');
+  ok('settle calldata: parts that lie on the same bytes are not each read in full, in a settle or in a relay\'s calls; honest ones are read as before');
+}
+
 console.log(`\n${n}/${n} confidential-lock-scan checks passed`);

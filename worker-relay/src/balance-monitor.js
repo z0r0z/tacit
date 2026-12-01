@@ -8,8 +8,11 @@
 //   * a wallet can no longer do its job (critical): the settle wallet cannot pay for the next settle, so relayed jobs
 //     wait in the queue, or the relay wallet cannot keep an attest back and still send headers, so the Bitcoin headers
 //     and attests stop; a settle wallet with under N days of runway, or any wallet under the buffer (warnings)
+//   * a Bitcoin keeper wallet (pool relayer, bridge relay) short of sats or coins — lib/btc-keeper-coins.js
 //   * reflection lag (relay tip - attested Bitcoin height) > N blocks
 //   * the API's Bitcoin block scan trailing the chain tip (BTC_SCAN_LAG_WARN_BLOCKS / _CRITICAL_BLOCKS) — lib/scan-lag.js
+//   * the Bitcoin pool's replay service halted or behind the chain (mainnet): wallets then answer "the pool replay is paused" to every
+//     shield, send and withdraw — lib/pool-replay-health.js; BTC_POOL_URL and BTC_POOL_RELAY_URL override the two services, BTC_POOL_CHECK=off skips it
 //   * reflection snapshot size > warn threshold — the one cumulative resource
 //   * reflection stalled: no successful attest for REFLECTION_STALL_HOURS with blocks waiting, or the API's cursor
 //     off the pool's digest on two consecutive runs (a lost ack) — lib/reflection-stall.js
@@ -18,6 +21,8 @@
 //   * TAC on Ethereum against its backing (mainnet): the ERC-20 over the 21M etched or wTAC under one TAC per wTAC
 //     (critical); a second pool registration over a canonical token, or a retired TAC token changing supply
 //     (warning) — lib/tac-supply.js; TAC_SUPPLY_CHECK=off skips it
+//   * the vast.ai credit the GPU box and the help desk node rent on: under VAST_HOURS_WARN / VAST_HOURS_CRITICAL hours of rent, or zero (vast
+//     then stops every instance), and an instance asked to run that vast has not started — lib/board-health.js; needs VAST_API_KEY
 //
 // The lag alert is the "reflection is falling behind" signal that catches a stalled
 // reflection worker before the backlog grows into a batch too large to prove.
@@ -26,9 +31,9 @@
 // the one channel that always exists, since Render marks the cron run failed without any configuration.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { formatEther, formatUnits } from 'viem';
+import { formatEther, formatUnits, parseAbi } from 'viem';
 import { CFG, OP_GAS } from './lib/config.js';
-import { burnGasPerDay, runwayDays } from './lib/runway.js';
+import { burnWeiPerDay, measuredBurnEthPerDay } from './lib/runway.js';
 import { queueVerdict } from './lib/queue-health.js';
 import { makeRpc, checkFarm, FARM_MANAGER_MAINNET } from './lib/farm-health.js';
 import { stallVerdict, driftVerdict, awaitingBundleVerdict } from './lib/reflection-stall.js';
@@ -39,9 +44,16 @@ import { blockSecOf, feedLagSec, feedLagLevel } from './lib/feed-lag.js';
 import { settleFundsNeed, treasuryFloors } from './lib/settle-fees.js';
 import { poolBooks } from './lib/evm-pool-solvency.js';
 import { readTacSupply } from './lib/tac-supply.js';
+import { keeperCoinsVerdict, BTC_KEEPERS_MAINNET } from './lib/btc-keeper-coins.js';
 import { scanLagVerdict } from './lib/scan-lag.js';
+import { poolReplayVerdict } from './lib/pool-replay-health.js';
+import { boardVerdict, runpodVerdict, vastVerdict } from './lib/board-health.js';
 import { publicClient, relayWallet, watchedWallets, ERC20_ABI, PROVE, readPool, readReflectionDigest, HEADER_RELAY, RELAY_ABI, POOL } from './lib/chain.js';
 import { safeErr } from './lib/safe-err.js';
+import { tacitChainVerdict, paymentsWaiting } from './lib/tacit-chain-health.js';
+import { peripheryVerdict } from './lib/periphery-guards.js';
+import { praxisVerdict } from './lib/praxis-health.js';
+import { nodeBoxVerdict, nodeGatewayVerdict, fetchHealth } from './lib/node-box-health.js';
 
 const log = (...a) => console.log(`[monitor ${new Date().toISOString()}]`, ...a);
 
@@ -89,8 +101,9 @@ async function checkProve() {
 //     waits by design, and a balance that covers a short advance is not an outage: the header relay sizes each batch to
 //     what the wallet holds. Below it, headers and attests stop, and nothing else pages on that, since the lag and
 //     stall checks measure against the relay's own tip, which stops with them.
-// A settle wallet's runway, in days at EXPECTED_OPS_PER_DAY and the live gas price, and the ETH_GAS_BUFFER_WEI floor
-// are warnings: they say when to top up.
+// A wallet's runway, in days at its burn and the live gas price, and the ETH_GAS_BUFFER_WEI floor are warnings: they say when to top up. The settle
+// wallet's burn is the larger of EXPECTED_OPS_PER_DAY and what the relay's own books say it spent (/relay/economics), so a busier day than the
+// estimate cannot leave it reading as weeks. Under RUNWAY_DAYS_CRITICAL days it pages.
 async function checkEth() {
   let gasPrice = null, base = null, tip = null;
   try { gasPrice = await publicClient.getGasPrice(); }
@@ -106,6 +119,13 @@ async function checkEth() {
   // pass could not keep up, not a constant from before the pass existed.
   let floors = null;
   try { floors = await treasuryFloors(publicClient); } catch (e) { log(`treasury floors unavailable: ${e?.message || e}`); }
+  let measuredSettle = null;
+  if (CFG.network === 'mainnet') {
+    try {
+      const r = await fetch(`${CFG.workerBase}/relay/economics`, { signal: AbortSignal.timeout(10_000) });
+      if (r.ok) measuredSettle = measuredBurnEthPerDay((await r.json())?.ledger?.recent);
+    } catch (e) { log(`relay books unavailable, runway uses the configured burn: ${e?.message || e}`); }
+  }
   for (const { address, roles } of watchedWallets) {
     const bal = await publicClient.getBalance({ address });
     const who = `${address} (${roles.join('+')})`;
@@ -125,15 +145,20 @@ async function checkEth() {
     // Runway in DAYS of the wallet's burn at the live gas price, from the roles it carries, as the treasury pass reckons it:
     //   burn = (RELAY_BURN_GAS_PER_DAY, the measured headers and attests)   if it carries the relay role
     //        + (expected ops/day x settle gas)                                if it carries the settle role
-    let runway = null;
+    let runway = null, perDayWei = 0n;
     const burn = { roles, relayBurnGasPerDay: CFG.relayBurnGasPerDay, expectedOpsPerDay: CFG.expectedOpsPerDay, gas: OP_GAS };
-    const burnGas = burnGasPerDay(burn);
-    if (gasPrice && burnGas * gasPrice > 0n) {
-      runway = runwayDays({ balanceWei: bal, gasPriceWei: gasPrice, ...burn });
-      log(`  runway = ${runway.toFixed(1)} days of burn (${(Number(burnGas * gasPrice) / 1e18).toFixed(5)} ETH/day) @ ${formatUnits(gasPrice, 9)} gwei`);
+    if (gasPrice) perDayWei = burnWeiPerDay({ ...burn, gasPriceWei: gasPrice, measuredSettleEthPerDay: measuredSettle });
+    if (perDayWei > 0n) {
+      runway = Number(bal) / Number(perDayWei);
+      const books = roles.includes('settle') && measuredSettle ? `, the settles as the relay's books measured them: ${measuredSettle.toFixed(5)} ETH/day` : '';
+      log(`  runway = ${runway.toFixed(1)} days of burn (${(Number(perDayWei) / 1e18).toFixed(5)} ETH/day${books}) @ ${formatUnits(gasPrice, 9)} gwei`);
+    }
+    const dry = runway !== null && runway < CFG.runwayDaysCritical;
+    if (dry) {
+      await alert('critical', `${who} holds ${formatEther(bal)} ETH, about ${Math.max(1, Math.round(runway * 24))} hours of its burn (${(Number(perDayWei) / 1e18).toFixed(4)} ETH a day at ${formatUnits(gasPrice, 9)} gwei): ${roles.includes('settle') ? 'relayed settles stop' : 'headers and attests stop'} when it runs out — top it up`, extra);
     }
     const floor = floors ? (roles.includes('settle') ? floors.settleFloor : 0n) + (roles.includes('relay') ? floors.relayFloor : 0n) : null;
-    const short = runway !== null && runway < CFG.runwayDaysWarn, low = floor !== null && bal < floor;
+    const short = runway !== null && runway < CFG.runwayDaysWarn && !dry, low = floor !== null && bal < floor;
     if (short || low) {
       await alert('warning', `${who} holds ${formatEther(bal)} ETH${short ? `, about ${runway.toFixed(1)} days of its burn at ${formatUnits(gasPrice, 9)} gwei` : ''}${low ? `, under the ${formatEther(floor)} ETH floor the treasury pass keeps` : ''}: the pass has not kept up; check the settle wallet's income and the relay's books`, { ...extra, runwayDays: runway });
     }
@@ -207,6 +232,84 @@ async function checkPointsFunding() {
   } else if (funding.verdict === 'warning') {
     await alert('warning', `PointsDistributor covers ${funding.daysCovered} more day(s): send TAC to ${funding.distributor} before ${new Date(funding.topUpBeforeSec * 1000).toISOString()}`, extra);
   }
+}
+
+// Contract states the periphery relies on: ProofMarket's claim bond, TacFarmFunder's balance, and the PointsDistributor's root against the ones the points service
+// reports sending (GET /rewards). Each read that fails is skipped, not alerted: it says nothing about the contract.
+const PROOF_MARKET = process.env.PROOF_MARKET_ADDR || '0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609';
+const FARM_FUNDER = process.env.TAC_FARM_FUNDER_ADDR || '0x7fc40b13c7a99a1d2c41f8b5382978363d18525a';
+const PERIPHERY_ABI = parseAbi(['function claimBond() view returns (uint256)', 'function WTAC() view returns (address)', 'function root() view returns (bytes32)']);
+async function checkPeripheryGuards() {
+  const rd = (address, functionName) => publicClient.readContract({ address, abi: PERIPHERY_ABI, functionName }).catch(() => null);
+  const bal = (token, who) => publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: 'balanceOf', args: [who] }).catch(() => null);
+  const claimBond = await rd(PROOF_MARKET, 'claimBond');
+  const wtac = await rd(FARM_FUNDER, 'WTAC');
+  const [tac, w] = wtac ? await Promise.all([bal(CFG.tacToken, FARM_FUNDER), bal(wtac, FARM_FUNDER)]) : [null, null];
+  let points = null;
+  try {
+    const res = await fetch(`${CFG.pointsApiBase}/rewards`, { signal: AbortSignal.timeout(15000) });
+    const j = res.ok ? await res.json() : null;
+    const dist = j?.funding?.distributor;
+    const onchainRoot = dist ? await rd(dist, 'root') : null;
+    if (j && onchainRoot) points = { onchainRoot, publishedRoot: j.publishedRoot ?? null, rootsSent: j.rootsSent || [] };
+  } catch { points = null; }
+  const v = peripheryVerdict({ claimBond, funder: tac != null && w != null ? { tac, wtac: w } : null, points });
+  log(`periphery = ${v.level}: ${v.why.join('; ')}`);
+  if (v.level !== 'ok') await alert(v.level, v.why.join('; '));
+}
+
+// The tacit chain's leader (tacit-leader on Render): its wallet pays to land every block, so one that cannot pay for the next stops the chain
+// (what waits is not lost: deposits and paid inboxes wait on Ethereum, and wallets hand their spends over again); and spends that wait with no
+// block landing mean the leader or its prover is stuck. A block lands in about a minute (35 s on the board's GPU, then the landing).
+const TACIT_CHAIN_LEADER = process.env.TACIT_CHAIN_LEADER_URL || 'https://tacit-chain-leader.onrender.com';
+const TACIT_CHAIN_WALLET = process.env.TACIT_CHAIN_LEADER_WALLET || '0x841d93ae315E3D9AF5Fd98C09299CA62148Ff65d';
+const TACIT_LAND_GAS = 600_000n, TACIT_TIP = 10_000_000n;      // a block with a few spends lands under 450k gas; the leader tips 0.01 gwei
+const TACIT_WAIT_MS = 3 * 60_000;
+const TACIT_BLOCKS = process.env.TACIT_BLOCKS || '0x00000000000a9147ffd8d41d152d730ca5f84e6c';
+const TACIT_ABI = parseAbi(['function height() view returns (uint64)', 'function queued() view returns (uint64)', 'function queueDone() view returns (uint64)',
+  'function queuedAt(uint256) view returns (uint256)', 'function FORCE_DELAY() view returns (uint256)', 'function WINDOW() view returns (uint256)']);
+// the landing contract's height and forced queue (null when unread)
+async function tacitChainRead() {
+  const r = (functionName, args = []) => publicClient.readContract({ address: TACIT_BLOCKS, abi: TACIT_ABI, functionName, args });
+  const [height, queued, queueDone, forceDelay, window] = await Promise.all([r('height'), r('queued'), r('queueDone'), r('FORCE_DELAY'), r('WINDOW')]);
+  const oldestQueuedAt = queued > queueDone ? Number(await r('queuedAt', [queueDone])) : null;
+  return { height: Number(height), queued: Number(queued), queueDone: Number(queueDone), oldestQueuedAt, forceDelay: Number(forceDelay), window: Number(window) };
+}
+async function checkTacitChain() {
+  const get = async (path) => {
+    const r = await fetch(`${TACIT_CHAIN_LEADER}${path}`, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+  const state = () => get('/state');
+  const payments = async (s) => ({ ...s, pending: await paymentsWaiting(s, get) });
+  let base = 0n;
+  try { base = (await publicClient.getBlock({ blockTag: 'latest' })).baseFeePerGas ?? 0n; } catch (e) { log(`tacit chain: base fee unread: ${safeErr(e)}`); }
+  const bal = await publicClient.getBalance({ address: TACIT_CHAIN_WALLET });
+  const per = TACIT_LAND_GAS * (base * 2n + TACIT_TIP), blocks = per > 0n ? Number(bal / per) : null;
+  log(`tacit chain leader wallet ${formatEther(bal)} ETH${blocks != null ? `, about ${blocks} blocks at this base fee` : ''}`);
+  const extra = { wallet: TACIT_CHAIN_WALLET, balanceWei: String(bal), blocks };
+  if (blocks != null && blocks < 5) await alert('critical', `tacit chain leader ${TACIT_CHAIN_WALLET} holds ${formatEther(bal)} ETH, about ${blocks} blocks: send it ETH or the chain stops landing`, extra);
+  else if (blocks != null && blocks < 20) await alert('warning', `tacit chain leader ${TACIT_CHAIN_WALLET} holds ${formatEther(bal)} ETH, about ${blocks} blocks: top it up`, extra);
+  let a;
+  try { a = await state(); } catch (e) { await alert('critical', `tacit chain leader not answering (${TACIT_CHAIN_LEADER}): ${safeErr(e)}`); return; }
+  // the contract's height and forced queue, and the board's provers for blocks
+  const [chain, board] = await Promise.all([
+    tacitChainRead().catch((e) => { log(`tacit chain contract unread: ${safeErr(e)}`); return null; }),
+    fetch(`${CFG.workerBase}/prover/board`, { signal: AbortSignal.timeout(15000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  if (chain && Number(a.height) < chain.height) { await new Promise((r) => setTimeout(r, 60_000)); a = await state().catch(() => a); }   // a block landed a moment ago is read on the leader's next step
+  const held = await payments(a);
+  for (const v of tacitChainVerdict({ leader: held, chain, board, now: Math.floor(Date.now() / 1000) })) await alert(v.level, v.msg, v.extra);
+  if (chain) log(`tacit chain contract height ${chain.height}, forced queue ${chain.queueDone}/${chain.queued}`);
+  if (!(held.pending > 0)) { log(`tacit chain height ${a.height}, ${Number(a.pending) > 0 ? `${a.pending} shield(s) waiting on deposits` : 'nothing waiting'}`); return; }
+  await new Promise((r) => setTimeout(r, TACIT_WAIT_MS));
+  let b;
+  try { b = await state(); } catch (e) { await alert('critical', `tacit chain leader not answering (${TACIT_CHAIN_LEADER}): ${safeErr(e)}`); return; }
+  const later = await payments(b);
+  if (later.pending > 0 && Number(b.height) === Number(a.height)) {
+    await alert('warning', `tacit chain: ${later.pending} spend(s) waiting and no block landed in ${TACIT_WAIT_MS / 60000} minutes (height ${b.height}): read the tacit-chain-leader log`, { height: b.height, pending: later.pending });
+  } else log(`tacit chain height ${a.height} → ${b.height}, ${later.pending} waiting`);
 }
 
 async function checkFarmHealth() {
@@ -458,6 +561,24 @@ async function checkCrossOutFold() {
 
 // The API's Bitcoin block scan, read as wallets read it (the scanned_height an answer from it carries), against the
 // chain tip from public explorers.
+// Mainnet only: the Bitcoin-side keeper wallets (pool relayer, bridge relay) hold enough sats in a usable shape.
+async function checkBtcKeepers() {
+  if (CFG.network !== 'mainnet') return;
+  const bases = String(CFG.btcEsplora).split(',').map((b) => b.trim().replace(/\/$/, '')).filter(Boolean);
+  for (const k of BTC_KEEPERS_MAINNET) {
+    let utxos = null;
+    for (const base of bases) {
+      try {
+        const r = await fetch(`${base}/address/${k.address}/utxo`, { signal: AbortSignal.timeout(10_000) });
+        if (r.ok) { utxos = await r.json(); break; }
+      } catch { /* next explorer */ }
+    }
+    const v = keeperCoinsVerdict(k.kind, utxos);
+    if (v.level === 'ok' || v.level === 'unknown') { log(`bitcoin keeper ${k.name}: ${v.why}`); continue; }
+    await alert(v.level, `Bitcoin ${k.name} (${k.address}): ${v.why}`, { address: k.address });
+  }
+}
+
 async function checkBitcoinScan() {
   let scanned = null, tip = null;
   try {
@@ -474,6 +595,32 @@ async function checkBitcoinScan() {
   const v = scanLagVerdict(Number.isInteger(scanned) ? scanned : null, Number.isInteger(tip) ? tip : null, { warn: CFG.btcScanLagWarnBlocks, critical: CFG.btcScanLagCriticalBlocks });
   if (v.level === 'ok' || v.level === 'unknown') { log(`bitcoin scan: ${v.why}`); return; }
   await alert(v.level, `${v.why}: wallets keep the outputs whose credit rests on it pending until it moves`, { scanned, tip, lag: v.lag });
+}
+
+// The Bitcoin pool's two replay services: the public one wallets read their notes from, and the relayer's own, which checks the
+// spends it carries against its replay. A read that fails is read once more before it pages, so one dropped request cannot.
+const BTC_POOLS = [
+  ['pool replay', (process.env.BTC_POOL_URL || 'https://tacit-btc-pool-mainnet.onrender.com').replace(/\/$/, '')],
+  ['pool relay replay', (process.env.BTC_POOL_RELAY_URL || 'https://tacit-btc-pool-relay-mainnet.onrender.com').replace(/\/$/, '')],
+];
+async function checkPoolReplay() {
+  if (CFG.network !== 'mainnet' || process.env.BTC_POOL_CHECK === 'off') return;
+  for (const [label, url] of BTC_POOLS) {
+    if (/^(off|none|0|false)$/i.test(url)) continue;
+    const read = async () => {
+      const r = await fetch(`${url}/btc-pool/status`, { signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    };
+    let status;
+    try { status = await read(); } catch (e1) {
+      await new Promise((r) => setTimeout(r, 15_000));
+      try { status = await read(); } catch (e2) { await alert('critical', `the Bitcoin ${label} service is not answering (${url}): ${safeErr(e2)}. Wallets cannot read their notes or spend until it is back`, { url }); continue; }
+    }
+    const v = poolReplayVerdict(status);
+    if (v.level === 'ok' || v.level === 'unknown') { log(`bitcoin ${label}: ${v.why}`); continue; }
+    await alert(v.level, `Bitcoin ${label}: ${v.why}: wallets answer "the pool replay is paused" to shield, send and withdraw until it moves (the service keeps its place; read its Render log)`, { url, height: status.height, tip: status.tip, lag: v.lag, halted: status.halted?.height ?? null });
+  }
 }
 
 // Mainnet only: the pool-minted tokens beside TAC (tacBTC, tacUSD), the wTAC wrapper, and a retired TAC token with the
@@ -499,7 +646,7 @@ async function checkTacSupply() {
 // (critical) when a keeper does not answer, or cannot front an ordinary relay at this block's base fee (the keeper
 // then refuses quotes and every user falls back to sending from their own wallet). It warns when it could not after
 // a fourfold base-fee rise, or cannot front its largest transaction (the gas cap, e.g. a bridge move) with the full
-// headroom it sends with. EVM_POOL_KEEPERS=off skips the check; a JSON list replaces the defaults.
+// headroom it sends with. EVM_POOL_KEEPERS=off skips the check; a JSON list replaces the defaults; EVM_POOL_KEEPERS_EXTRA, a JSON list, adds to them.
 const EVM_POOL_KEEPERS_DEFAULT = [
   { chainId: 1, name: 'Ethereum', keeper: 'https://tacit-evm-pool-keepers.onrender.com/1/evm-pool/keeper', address: '0x7c9f8aE4e48Cbb2727F95b6477a1cf92bCFc43D0', rpc: ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://mainnet.gateway.tenderly.co'], minTipWei: '50000000' },
   { chainId: 8453, name: 'Base', keeper: 'https://tacit-evm-pool-keepers.onrender.com/8453/evm-pool/keeper', address: '0xfA2afbaB631C7Eda7CeA6AE1440605C504E322Ec', rpc: ['https://mainnet.base.org', 'https://base.drpc.org', 'https://base.rpc.blxrbdn.com'] },
@@ -530,7 +677,10 @@ async function keeperRpc(urls, method, params = []) {
 async function checkEvmPoolKeepers() {
   const raw = process.env.EVM_POOL_KEEPERS;
   if (raw === 'off') return;
-  const keepers = raw ? JSON.parse(raw) : EVM_POOL_KEEPERS_DEFAULT;
+  // EVM_POOL_KEEPERS_EXTRA: more keepers to watch (a JSON list of the same entries), added to whichever list is in use: the defaults above, or EVM_POOL_KEEPERS
+  let more = [];
+  try { more = process.env.EVM_POOL_KEEPERS_EXTRA ? JSON.parse(process.env.EVM_POOL_KEEPERS_EXTRA) : []; } catch { await alert('warning', 'EVM_POOL_KEEPERS_EXTRA is not valid JSON: the keepers in it are not watched'); }
+  const keepers = [...(raw ? JSON.parse(raw) : EVM_POOL_KEEPERS_DEFAULT), ...(Array.isArray(more) ? more : [])];
   // keepers that share an address (the token pools' one key) page once about it: its balance is one, and so is the reason it cannot quote
   const firstOf = new Map();
   for (const k of keepers) { const a = `${k.chainId}:${String(k.address).toLowerCase()}`; if (!firstOf.has(a)) firstOf.set(a, k); }
@@ -607,7 +757,7 @@ async function checkEvmPoolKeepers() {
 
 // The prover board (worker/src/prover-board.js): Tacit's own GPU worker polls it every few seconds; while none has for a
 // while, every settle proof goes to the prover network with a public input, which the relay does on its own but which
-// costs the base fee and the witness's privacy, so it is worth knowing at once.
+// costs the base fee and the witness's privacy, so it is worth knowing at once. Verdicts in lib/board-health.js.
 async function checkProverBoard() {
   if (!CFG.proverBoardExpectWorkers) return;
   let s;
@@ -615,24 +765,12 @@ async function checkProverBoard() {
     const res = await fetch(`${CFG.workerBase}/prover/board`);
     s = res.ok ? await res.json() : null;
   } catch (e) { s = null; }
-  if (!s || !Array.isArray(s.workers)) { await alert('warning', `prover board unreadable: settle proofs may be going to the prover network`); return; }
-  const live = s.workers.filter((w) => Number(w.lastSeenSeconds) <= CFG.proverBoardQuietSecs);
-  if (!live.length) {
-    const seen = s.workers.map((w) => `${w.name} ${Math.round(Number(w.lastSeenSeconds) / 60)} min ago`).join(', ') || 'none ever';
-    await alert('critical', `no prover-board worker has polled in ${Math.round(CFG.proverBoardQuietSecs / 60)} min (last: ${seen}): settle proofs go to the prover network with public inputs until the GPU box is back (stopped pod, out of credit, or the worker loop down)`, { workers: s.workers });
-    return;
-  }
-  const bad = s.workers.filter((w) => Number(w.bad) > 0);
-  if (bad.length) await alert('warning', `prover board: ${bad.map((w) => `${w.name} ${w.bad} refused proof(s)`).join(', ')} — a proof the pool would not settle; check that box's guest and server versions`, { workers: s.workers });
-  // A worker failing a good share of what it takes (a GPU server that keeps dying, inputs it cannot read): the jobs
-  // still land, after a wait, on the prover network, but the box is not earning its keep.
-  const failing = s.workers.filter((w) => Number(w.failed) >= 3 && Number(w.failed) * 2 >= Number(w.proved));
-  if (failing.length) await alert('warning', `prover board: ${failing.map((w) => `${w.name} failed ${w.failed} of ${Number(w.failed) + Number(w.proved)} jobs`).join(', ')} — jobs then wait out the board before the prover network takes them; check the worker's log`, { workers: s.workers });
-  log(`prover board: ${live.map((w) => `${w.name} seen ${w.lastSeenSeconds}s ago, proved ${w.proved}`).join('; ')}; queued ${s.queued}, claimed ${s.claimed}`);
+  const v = boardVerdict(s, { quietSecs: CFG.proverBoardQuietSecs, badWindowSecs: CFG.proverBoardBadWindowSecs, waitWarnSecs: CFG.proverBoardWaitWarnSecs });
+  for (const a of v.alerts) await alert(a.level, a.msg, a.extra);
+  if (v.log) log(v.log);
 }
 
-// The GPU box's rent: RunPod stops the pod at a zero balance, and the board then goes quiet with no word. Hours left = balance over
-// the running pods' hourly cost; a warning under two days, critical under half a day.
+// A RunPod account's rent, read only with RUNPOD_API_KEY (the board's GPU box has moved off RunPod: unset the key to drop the check).
 async function checkRunPod() {
   if (!CFG.runpodApiKey) return;
   let m;
@@ -641,22 +779,53 @@ async function checkRunPod() {
       body: JSON.stringify({ query: '{ myself { clientBalance pods { name desiredStatus costPerHr } } }' }) });
     m = res.ok ? (await res.json())?.data?.myself : null;
   } catch { m = null; }
-  if (!m) { log('runpod: balance unreadable'); return; }
-  const running = (m.pods || []).filter((p) => p.desiredStatus === 'RUNNING');
-  const perHour = running.reduce((a, p) => a + Number(p.costPerHr || 0), 0);
-  const balance = Number(m.clientBalance || 0);
-  if (!running.length) { await alert('warning', `runpod: no pod is running (balance $${balance.toFixed(2)}); the prover board has no worker from here`); return; }
-  if (perHour <= 0) { log(`runpod: balance $${balance.toFixed(2)}, cost unknown`); return; }
-  const hours = balance / perHour;
-  const what = `runpod balance $${balance.toFixed(2)} lasts about ${hours.toFixed(0)} h for ${running.map((p) => p.name).join(', ')} at $${perHour.toFixed(2)}/h`;
-  if (hours < CFG.runpodHoursCritical) await alert('critical', `${what} — top it up or the GPU box stops and settle proofs go to the prover network with public inputs`);
-  else if (hours < CFG.runpodHoursWarn) await alert('warning', `${what} — top it up soon`);
-  else log(what);
+  const v = runpodVerdict(m, { hoursWarn: CFG.runpodHoursWarn, hoursCritical: CFG.runpodHoursCritical });
+  for (const a of v.alerts) await alert(a.level, a.msg, a.extra);
+  if (v.log) log(v.log);
+}
+
+// The vast.ai account's prepaid credit, read only with VAST_API_KEY: at zero vast stops the board's GPU box and the help desk node together.
+async function checkVast() {
+  if (!CFG.vastApiKey) return;
+  const get = async (path) => {
+    const res = await fetch(`https://console.vast.ai/api/v0/${path}`, { headers: { authorization: `Bearer ${CFG.vastApiKey}` }, signal: AbortSignal.timeout(15000) });
+    return res.ok ? res.json() : null;
+  };
+  let user = null, instances = null;
+  try { [user, instances] = await Promise.all([get('users/current/'), get('instances/').then((j) => j?.instances ?? null)]); } catch { user = null; }
+  const v = vastVerdict(user, instances, { hoursWarn: CFG.vastHoursWarn, hoursCritical: CFG.vastHoursCritical });
+  for (const a of v.alerts) await alert(a.level, a.msg, a.extra);
+  if (v.log) log(v.log);
+}
+
+async function checkPraxis() {
+  if (!CFG.praxisUrl) return;
+  let head = null, transcript = null;
+  try {
+    const get = async (path) => {
+      const res = await fetch(`${CFG.praxisUrl}${path}`, { signal: AbortSignal.timeout(15000) });
+      return res.ok ? res.json() : null;
+    };
+    [head, transcript] = await Promise.all([get('/api/head'), get('/api/transcript')]);
+  } catch { head = null; }
+  const v = praxisVerdict(head, transcript, { warnSecs: CFG.praxisStallWarnSecs, criticalSecs: CFG.praxisStallCriticalSecs });
+  for (const a of v.alerts) await alert(a.level, a.msg, a.extra);
+  if (v.log) log(v.log);
+}
+
+// Our own node box (own-nodes/) and the gateway browsers read through: public /health only, no key. Bitcoin is watched once NODE_BOX_BTC=1 (after its first sync).
+async function checkNodeBox() {
+  if (!CFG.nodeBoxUrl) return;
+  const [box, gw] = await Promise.all([fetchHealth(CFG.nodeBoxUrl), CFG.nodeGatewayUrl ? fetchHealth(CFG.nodeGatewayUrl) : null]);
+  const v = nodeBoxVerdict(box, { btc: CFG.nodeBoxBtc });
+  const g = CFG.nodeGatewayUrl ? nodeGatewayVerdict(gw) : { alerts: [], log: null };
+  for (const a of [...v.alerts, ...g.alerts]) await alert(a.level, a.msg, a.extra);
+  log(v.log); if (g.log) log(g.log);
 }
 
 async function main() {
   log(`monitor run — worker=${CFG.workerBase} relay=${relayWallet ? relayWallet.account.address : '(no key on this service — watching by address)'}`);
-  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkProverBoard()]);
+  const results = await Promise.allSettled([checkProve(), checkEth(), checkReflectionLag(), checkProverKinds(), checkRunPod(), checkVast(), checkPraxis(), checkNodeBox(), checkSnapshotCapacity(), checkFarmHealth(), checkPointsFunding(), checkReflectionStall(), checkBurnsAwaitingBundle(), checkQueue(), checkEthStatePending(), checkCrossOutFold(), checkEvmPoolKeepers(), checkTacSupply(), checkBitcoinScan(), checkBtcKeepers(), checkProverBoard(), checkTacitChain(), checkPoolReplay(), checkPeripheryGuards()]);
   for (const r of results) if (r.status === 'rejected') log('check threw:', r.reason?.message || r.reason);
   log(`monitor done — ${criticals} critical${criticals === 1 ? '' : 's'}`);
   // Exit non-zero so the cron run is marked failed even with no webhook configured. A check that THREW is

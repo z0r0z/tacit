@@ -83,6 +83,31 @@ assert.match(text, /This wallet’s address takes no part/);
 assert.match(text, /The relay sees your connection when it takes the TAC out and the market when you list, so Tor or a VPN for the listing keeps the two apart/, 'the panel says what each side sees');
 assert.match(text, /The relay’s fee is 15 TAC/);
 assert.match(text, /2,500 TAC\s*ready to list/, 'the note at the sale key shows, ready');
+{
+  // under it, where it sits: the sale key's address and the take-out that paid it, each to look up
+  const where = host.querySelector('.sats-where');
+  assert.ok(where, 'the held note says where it is');
+  const a = where.querySelector('a[href]');
+  assert.equal(a.getAttribute('href'), `https://mempool.space/address/${saleKey.address}`, 'the sale key’s address links to an explorer');
+  assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(a.textContent, `${saleKey.address.slice(0, 12)}…${saleKey.address.slice(-6)}`);
+  assert.equal(where.textContent, `at ${a.textContent}, taken out in ${NOTE.txid.slice(0, 10)}`, 'and the take-out, through the page’s transaction link');
+}
+{
+  // what is at the sale keys leads the panel, before the form that starts at the shielded balance; Step 2 keeps only the list button
+  const before = (x, y) => !!(x && y && x.compareDocumentPosition(y) & 4);
+  const lead = host.querySelector('.eyebrow');
+  assert.equal(lead.textContent, 'Taken out for sale', 'the first thing in the panel');
+  assert.equal(host.firstElementChild, lead);
+  const row = host.querySelector('.sats-where').parentElement;
+  assert.ok(before(lead, row) && before(row, host.querySelector('#sats-amt')), 'the lot comes before the amount field');
+  const eyebrows = [...host.querySelectorAll('.eyebrow')].map((e) => e.textContent);
+  assert.deepEqual(eyebrows, ['Taken out for sale', 'Step 1: take it out', 'Step 2: list for sats']);
+  const step2 = [...host.querySelectorAll('.eyebrow')][2];
+  assert.equal(host.querySelectorAll('.sats-where').length, 1, 'shown once, not again under Step 2');
+  assert.ok(before(host.querySelector('.sats-where'), step2));
+  assert.match(lead.parentElement.textContent, /Put back returns it to your shielded balance\. To list it, set the price and address below/, 'with what each button does');
+}
 assert.equal(host.querySelector('#sats-price').value, '168', 'priced at the mark');
 const [btnOut, btnList] = [...host.querySelectorAll('button.btn')];
 assert.equal(btnList.disabled, false);
@@ -178,6 +203,9 @@ assert.match(said['st-sats-1'], /on its way to a new key, posted by the relay in
   mount(host3, { ...ctx, S: S3 });
   await settle();
   assert.match(host3.textContent, /Could not read what you have taken out\. Nothing is lost/);
+  assert.equal(host3.firstElementChild.textContent, 'Taken out for sale', 'a failed read leads the panel as well');
+  const retry3 = [...host3.querySelectorAll('button.link')].find((b) => b.textContent === 'Retry');
+  assert.ok(retry3 && (retry3.compareDocumentPosition(host3.querySelector('#sats-amt')) & 4), 'with its Retry before the form');
   assert.doesNotMatch(host3.textContent, /2,500 TAC/, 'no note is shown for a read that failed');
   [...host3.querySelectorAll('button.link')].find((b) => b.textContent === 'Retry').click();
   await settle();
@@ -203,6 +231,101 @@ assert.match(said['st-sats-1'], /on its way to a new key, posted by the relay in
   assert.match(said['st-sats-1'], /on its way to a new key/, 'and is still said as done');
   assert.doesNotMatch(said['st-sats-1'], /^ERR/);
   assert.match(host4.textContent, /Could not read what you have taken out/, 'the failed read says so beside Step 2');
+}
+
+// What the panel tells the pool panel's balance line: the TAC at the sale keys once a read has finished, nothing before it, nothing
+// after a read that failed.
+{
+  const reports = [];
+  const h = document.createElement('div'); document.body.append(h);
+  mount(h, { ...ctx, held: (s) => reports.push(s) });
+  assert.equal(reports[0], null, 'nothing is claimed before the read has finished');
+  await settle();
+  assert.deepEqual(reports[reports.length - 1], { units: NOTE.value, count: 1, unread: 0 });
+
+  const bad = [];
+  const hb = document.createElement('div'); document.body.append(hb);
+  mount(hb, { ...ctx, S: { ...S, saleKeys: async () => { throw new Error('explorer down'); } }, held: (s) => bad.push(s) });
+  await settle();
+  assert.ok(bad.length && bad.every((s) => s === null), 'a read that failed claims nothing');
+}
+
+// A read that finds nothing says so, but only once it has finished; an output it could not open is named with a retry, and is never
+// "nothing".
+{
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const reports = [];
+  const h = document.createElement('div'); document.body.append(h);
+  mount(h, { ...ctx, S: { ...S, saleKeys: async () => { await gate; return { keys: [], free: 0, unread: [] }; } }, held: (s) => reports.push(s) });
+  await settle();
+  assert.doesNotMatch(h.textContent, /Found no TAC/, 'not said while the read is under way');
+  release(); await settle();
+  assert.match(h.textContent, /Found no TAC at this wallet’s sale keys\./);
+  assert.deepEqual(reports[reports.length - 1], { units: 0n, count: 0, unread: 0 });
+
+  let calls = 0;
+  const miss = { txid: 'ab'.repeat(32), vout: 0 };
+  const hu = document.createElement('div'); document.body.append(hu);
+  const S5 = { ...S, saleKeys: async () => { calls++; return calls === 1 ? { keys: [{ ...saleKey, notes: [] }], free: 0, unread: [miss] } : { keys: [{ ...saleKey, notes: [NOTE] }], free: 0, unread: [] }; } };
+  mount(hu, { ...ctx, S: S5, held: (s) => reports.push(s) });
+  await settle();
+  assert.match(hu.textContent, /Could not read one output at your sale keys: abababab…:0\./);
+  assert.doesNotMatch(hu.textContent, /Found no TAC/, 'an output it could not open is not "nothing"');
+  assert.deepEqual(reports[reports.length - 1], { units: 0n, count: 0, unread: 1 });
+  [...hu.querySelectorAll('button.link')].find((b) => b.textContent === 'Retry').click();
+  await settle();
+  assert.equal(calls, 2, 'retry reads again');
+  assert.doesNotMatch(hu.textContent, /Could not read/);
+  assert.match(hu.textContent, /2,500 TAC\s*ready to list/);
+}
+
+// Put back: a note the pool has counted goes back into the pool through shieldFromSaleKey, with the sale key that holds it and this
+// wallet's pool, in the page's turn; then the sale keys are read again. A note still waiting for the pool offers nothing; a listed note
+// says its listing ends with it.
+{
+  const shields = [];
+  let turns = 0, reads = 0, gone = false;
+  const S6 = { ...S,
+    saleKeys: async () => { reads++; return { keys: [{ ...saleKey, notes: gone ? [] : [NOTE] }], free: 0, unread: [] }; },
+    shieldFromSaleKey: async (t, o) => { shields.push({ t, ...o }); gone = true; return { revealTxid: 'fa'.repeat(32) }; },
+  };
+  const h = document.createElement('div'); document.body.append(h);
+  mount(h, { ...ctx, S: S6, turn: (fn) => { turns++; return fn(); } });
+  await settle();
+  const back = [...h.querySelectorAll('button.link')].find((b) => b.textContent === 'Put back');
+  assert.ok(back, 'a counted note offers Put back');
+  back.click(); await settle();
+  assert.equal(shields.length, 1);
+  const o = shields[0];
+  assert.equal(o.t, T);
+  assert.equal(o.key.pub, salePub, 'with the sale key that holds it');
+  assert.deepEqual([o.note.txid, o.note.vout, o.note.value], [NOTE.txid, NOTE.vout, NOTE.value]);
+  assert.equal(o.poolWallet, pw, 'back to this wallet’s pool');
+  assert.equal(o.asset, S.TAC_ASSET_MAINNET);
+  assert.ok(turns >= 1, 'in the page’s turn');
+  assert.match(said['st-sats-2'], /2,500 TAC put back in the pool in fafafafafa/);
+  assert.ok(reads >= 2, 'the sale keys are read again');
+  assert.doesNotMatch(h.textContent, /ready to list/, 'the note has left the list');
+  assert.match(h.textContent, /Found no TAC at this wallet’s sale keys/);
+}
+{
+  const h = document.createElement('div'); document.body.append(h);
+  mount(h, { ...ctx, S: { ...S, poolClientFor: () => ({ relayInfo: async () => ({ address: 'bp1qrelay' }), exit: async () => ({ exists: false }) }) } });
+  await settle();
+  assert.match(h.textContent, /waiting for the pool to count it/);
+  assert.ok(![...h.querySelectorAll('button.link')].some((b) => /put back/i.test(b.textContent)), 'nothing to put back before the pool counts it');
+}
+{
+  const realFetch = globalThis.fetch;
+  const live = { expired: false, asset_outpoint: { txid: NOTE.txid, vout: NOTE.vout }, min_price_sats: 420000, expiry: Math.floor(Date.now() / 1000) + 86400 };
+  globalThis.fetch = async (url) => (String(url).includes('/preauth-sales') ? { ok: true, status: 200, json: async () => ({ count: 1, sales: [live] }) } : realFetch(url));
+  const h = document.createElement('div'); document.body.append(h);
+  mount(h, ctx);
+  await settle();
+  globalThis.fetch = realFetch;
+  assert.match(h.textContent, /listed for 420,000 sats until/);
+  assert.ok([...h.querySelectorAll('button.link')].some((b) => b.textContent === 'Cancel and put back'), 'a listed note says its listing ends with it');
 }
 
 console.log('tac-sats-panel: all checks passed');

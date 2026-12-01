@@ -2,16 +2,47 @@
 // Bearer-token auth, tolerant of empty bodies, ack is best-effort (the worker
 // re-serves on a lost ack; the on-chain digest-chain / nullifier makes it idempotent).
 
+import https from 'node:https';
+import http from 'node:http';
+import { createGunzip } from 'node:zlib';
 import { CFG } from './config.js';
+import { scrubPublic } from './safe-err.js';
 
 // Built per call, not once at module load: CFG.boxToken is required-on-read, and evaluating it at module
 // scope would make every importer of this file demand the control-plane token whether or not it calls one
 // of these routes.
 const auth = () => ({ authorization: `Bearer ${CFG.boxToken}` });
 
+// What a failed request says: fetch's own "fetch failed" hides why (a reset, a timeout, DNS); the cause's code is named, never the URL.
+const whyFailed = (e) => {
+  const code = e?.cause?.code || e?.code || e?.cause?.name;
+  return code && !String(e.message).includes(code) ? Object.assign(new Error(`${e.message} (${code})`), { cause: e.cause || e }) : e;
+};
+// One GET whose answer takes minutes of work on the API, with an explicit idle limit. fetch gives up on a response that has not started within five
+// minutes (undici's headersTimeout) and cannot be told otherwise without a dependency this package does not list; the reflection job takes the API 5 to 14 minutes
+// to assemble (2026-11-28), so from the first job that took longer than five the lane was refused every batch ("fetch failed"), each one built for nobody.
+function slowGet(url, { headers = {}, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = (u.protocol === 'http:' ? http : https).request(u, { method: 'GET', headers: { 'accept-encoding': 'gzip', ...headers } }, (res) => {
+      const chunks = [];
+      const out = /gzip/i.test(String(res.headers['content-encoding'] || '')) ? res.pipe(createGunzip()) : res;
+      out.on('data', (c) => chunks.push(c));
+      out.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      out.on('error', reject);
+      res.on('error', reject);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`), { code: 'ETIMEDOUT' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
 // `{}` when the API refuses; with `status`, `{ unavailable: <HTTP status> }`, for a caller that must tell a refusal from "nothing to do".
-async function getJson(path, { status = false } = {}) {
-  const res = await fetch(`${CFG.workerBase}${path}`, { headers: auth() });
+// `patientMs`: the answer is minutes of work, wait that long for it (slowGet). `timeoutMs`: a read the caller can do without gives up after that long.
+async function getJson(path, { status = false, patientMs = 0, timeoutMs = 0 } = {}) {
+  let res;
+  try { res = patientMs > 0 ? await slowGet(`${CFG.workerBase}${path}`, { headers: auth(), timeoutMs: patientMs }) : await fetch(`${CFG.workerBase}${path}`, { headers: auth(), ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) }); }
+  catch (e) { throw whyFailed(e); }
   if (!res.ok) return status ? { unavailable: res.status } : {};
   try { return await res.json(); } catch { return {}; }
 }
@@ -31,11 +62,21 @@ async function postJson(path, body, { timeoutMs = 0 } = {}) {
 }
 
 // ── Reflection ──
+// The API's own thread for one job gives up at 15 minutes (REFLECTION_JOB_TIMEOUT_MS), so the lane waits a little longer than that for the answer.
+const REFLECTION_JOB_PATIENCE_MS = Number(process.env.REFLECTION_JOB_PATIENCE_MS) || 17 * 60_000;
 export async function reflectionJob({ maxBlocks = 0 } = {}) {
   // { input, jobId(newDigest), attestedTo, blocks, pending } | {} when caught up | { unavailable } when the API could not assemble one
   // maxBlocks (> 0) asks for a batch of at most that many blocks, under the API's own cap (lib/block-cap.js).
   const ask = maxBlocks > 0 ? `&maxBlocks=${Math.floor(maxBlocks)}` : '';
-  return getJson(`/reflection/job?network=${encodeURIComponent(CFG.network)}${ask}`, { status: true });
+  return getJson(`/reflection/job?network=${encodeURIComponent(CFG.network)}${ask}`, { status: true, patientMs: REFLECTION_JOB_PATIENCE_MS });
+}
+// The height the API's attested cursor stands at (its persisted record, no assembly); null when it cannot be read, in which case a caller
+// carries on as it did before it read this.
+export async function reflectionAttestedHeight() {
+  try {
+    const h = Number((await getJson(`/reflection/state?network=${encodeURIComponent(CFG.network)}`, { timeoutMs: 15_000 }))?.attestedHeight);
+    return Number.isFinite(h) && h > 0 ? h | 0 : null;
+  } catch { return null; }
 }
 export async function reflectionAck({ attestedTo, txHash, jobId }) {
   try {
@@ -124,9 +165,10 @@ export async function reflectionConsumedSourceRegister({ nu, cx, cy, srcTxid, sr
 }
 
 // ── Eth-state sidecar (Mode-B producer) ──
-// { network, confirmed: {...}|null, pending: {contentHash,publishedAt,lastBlock,execBlock,finalizedSlot}|null }
+// { network, confirmed: {...}|null, pending: {contentHash,publishedAt,lastBlock,execBlock,finalizedSlot}|null }, or { unavailable: <HTTP status> }
+// when the API refuses. (Read as "nothing pending, nothing confirmed", a refusal made the sidecar drop its in-flight candidate and prove another.)
 export async function reflectionEthState() {
-  return getJson(`/reflection/eth-state?network=${encodeURIComponent(CFG.network)}`);
+  return getJson(`/reflection/eth-state?network=${encodeURIComponent(CFG.network)}`, { status: true });
 }
 // Publish a fresh candidate. 409 (pending already live and not stale) is a normal, expected outcome —
 // it means another producer (or a prior run of this same sidecar) already fueled the next Bitcoin batch,
@@ -136,6 +178,11 @@ export async function reflectionEthStatePublish(body) {
   let json = null;
   try { json = await res.json(); } catch { /* non-JSON error page */ }
   return { ok: res.ok, status: res.status, body: json };
+}
+// Drop the pending candidate (never the confirmed one), for a candidate the pool has moved past, so a fresh one can be published.
+export async function reflectionEthStateClear() {
+  const res = await postJson(`/reflection/eth-state/clear?network=${encodeURIComponent(CFG.network)}`, {});
+  return { ok: res.ok, status: res.status };
 }
 
 // The books this relay last posted, for it to take back after a restart. null = the worker could not be asked (so try again later);
@@ -167,20 +214,17 @@ export async function confidentialWake(secs) {
 }
 // The open board as anyone reads it: [{ jobId, type, status, posted, publicValues, proof, memos, openSince, expiresAt,
 // feeUsd, feeAsset }], oldest first. An older API without the board answers nothing.
-// The proof market's order board (worker/src/proof-market-queue.js): the open orders, and clearing one the market reports settled.
-export async function marketOrders(limit = 20) {
-  const r = await getJson(`/market/orders?limit=${limit}`);
-  return Array.isArray(r.orders) ? r.orders : [];
-}
-export const marketClear = (opId) => postJson('/market/done', { opId });
-// A finished proof, kept for the order's holder to pick up (a holder who never sent the deposit keeps it as a voucher).
-export const marketProofPost = (opId, publicValues, proof) => postJson('/market/proof', { opId, publicValues, proof });
 // TacitGasRelay's order board (worker/src/gas-relay-queue.js): the open orders, and clearing one the contract reports used.
 export async function gasOrders(limit = 20) {
   const r = await getJson(`/gas/orders?limit=${limit}`);
   return Array.isArray(r.orders) ? r.orders : [];
 }
 export const gasClear = (x) => postJson('/gas/done', { id: x.id, payer: x.order.payer, nonce: x.order.nonce });
+export async function shopOrders(limit = 20) {
+  const r = await getJson(`/shop/orders?limit=${limit}`);
+  return Array.isArray(r.orders) ? r.orders : [];
+}
+export const shopClear = (x) => postJson('/shop/done', { id: x.id });
 export async function confidentialOpenList(limit = 32) {
   const r = await getJson(`/confidential/open?limit=${limit}`);
   return Array.isArray(r.jobs) ? r.jobs : [];
@@ -235,6 +279,11 @@ export async function boardSummary() {
 export async function boardCancel(jobId, reason) {
   try { await postJson('/prover/jobs/cancel', { jobId, reason }, { timeoutMs: 10_000 }); } catch { /* the job expires on its own */ }
 }
+// The relay's word on a community machine's candidate proof (worker/src/prover-board.js raceVerdict): `ok` true takes it as the job's proof,
+// false drops it and marks its maker.
+export async function boardRace(jobId, worker, ok) {
+  try { await postJson('/prover/jobs/race', { jobId, worker, ok }, { timeoutMs: 10_000 }); } catch { /* the candidate stays; it is read again */ }
+}
 // `mixed`: ops of different types too (the relay proves those from one program input; lib/prover.js proveMixed).
 export async function confidentialBatch(max = 8, { mixed = false } = {}) {
   const r = await getJson(`/confidential/job?batch=${max}${mixed ? '&mixed=1' : ''}`);
@@ -259,7 +308,7 @@ export async function confidentialRefresh(jobId) {
 }
 export async function confidentialAck({ jobId, txHash, error, broadcastHashes, settledBy, publicValues, proof, open, requeue, release, lane }) {
   const body = error
-    ? { jobId, error, ...(broadcastHashes?.length ? { broadcastHashes } : {}), ...(requeue ? { requeue: true } : {}) }
+    ? { jobId, error: scrubPublic(error), ...(broadcastHashes?.length ? { broadcastHashes } : {}), ...(requeue ? { requeue: true } : {}) }
     : settledBy ? { jobId, settledBy, txHash: txHash || settledBy }
     : publicValues && proof ? { jobId, publicValues, proof, ...(open ? { open: true } : {}) }
     : release ? { jobId, release: true }
@@ -275,13 +324,50 @@ export async function confidentialAck({ jobId, txHash, error, broadcastHashes, s
     } catch { status = 0; }
     if (i < 2) await new Promise((r) => setTimeout(r, 500 * 2 ** i));
   }
+  // An outcome that cost something (a settle that landed, a proof bought) is sent again for a while when the API could not take it: lost, the job is served
+  // again after its claim lapses and the work is done twice.
+  const outcome = !error && !release && (body.txHash || (body.publicValues && body.proof));
+  if (outcome && (status === 0 || status === 429 || status >= 500)) {
+    keepAck(jobId, body);
+    console.error(`CRITICAL: /confidential/ack not taken for job=${jobId} (status ${status}) — kept, and sent again every ${ACK_RESEND_MS / 1000} s for up to ${ACK_KEEP_MS / 60_000} min`);
+    return { ok: false, status, kept: true };
+  }
   console.error(`CRITICAL: /confidential/ack refused for job=${jobId} (status ${status}) — the worker still holds it as proving and will re-serve it after the claim TTL`);
   return { ok: false, status };
+}
+// The acks kept for sending again, by job: an outcome the API did not take is tried every ACK_RESEND_MS until it does, or says no, or ACK_KEEP_MS have passed.
+const ACK_RESEND_MS = Number(process.env.ACK_RESEND_MS) || 20_000, ACK_KEEP_MS = Number(process.env.ACK_KEEP_MS) || 30 * 60_000, ACK_KEPT_MAX = 200;
+const keptAcks = new Map();
+let resendTimer = null;
+function keepAck(jobId, body) {
+  keptAcks.delete(jobId);
+  keptAcks.set(jobId, { body, until: Date.now() + ACK_KEEP_MS });
+  while (keptAcks.size > ACK_KEPT_MAX) keptAcks.delete(keptAcks.keys().next().value);
+  if (!resendTimer) { resendTimer = setInterval(resendAcks, ACK_RESEND_MS); resendTimer.unref?.(); }
+}
+async function resendAcks() {
+  for (const [jobId, k] of [...keptAcks]) {
+    if (Date.now() > k.until) { keptAcks.delete(jobId); console.error(`/confidential/ack for job=${jobId} given up: the API did not take it in ${ACK_KEEP_MS / 60_000} min`); continue; }
+    try {
+      const res = await postJson('/confidential/ack', k.body, { timeoutMs: 15_000 });
+      if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 429)) {
+        keptAcks.delete(jobId);
+        console.log(`/confidential/ack for job=${jobId} ${res.ok ? 'taken at last' : `answered ${res.status}: not sent again`}`);
+      }
+    } catch { /* the API is still away */ }
+  }
+  if (!keptAcks.size && resendTimer) { clearInterval(resendTimer); resendTimer = null; }
+}
+// Where a job this relay is proving stands at the prover board ('queued', 'starting', 'claimed'), for the page to name the wait (worker/src/confidential-settle.js
+// stageJob). Its own route (/confidential/stage), never a field of an ack: an API without it answers 404, which an ack body it did not know could not be trusted to do.
+// Said once and never waited on: a word that does not arrive only leaves the page with its one bar.
+export async function confidentialStage({ jobId, stage }) {
+  try { await postJson('/confidential/stage', { jobId, stage }, { timeoutMs: 8_000 }); } catch { /* the page keeps its bar */ }
 }
 // The activateExit outcome for a settled exit that carried its recipe. A lost report only means the user's own
 // activate path takes over; the escrow stays activatable by anyone until the recipe deadline.
 export async function confidentialActivateAck({ jobId, txHash, error }) {
-  const body = error ? { jobId, activateError: error } : { jobId, activateTx: txHash };
+  const body = error ? { jobId, activateError: scrubPublic(error) } : { jobId, activateTx: txHash };
   try { await postJson('/confidential/ack', body); }
   catch { /* see above */ }
 }
@@ -312,7 +398,7 @@ export async function heartbeat(kind, detail) {
       network: CFG.network,
       kind,
       prover_alive: true,
-      note: `${kind}: ${detail || ''}`.slice(0, 200),
+      note: scrubPublic(`${kind}: ${detail || ''}`).slice(0, 200),
     });
     if (!res.ok && !_hbWarned) {
       _hbWarned = true;

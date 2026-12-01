@@ -117,7 +117,7 @@ try {
     await page.goto('about:blank');
     await page.goto(URL_, { waitUntil: 'domcontentloaded' });
     if (name !== 'front page') await page.click(chip);
-    await page.click(`${sheet} [data-in="known"]`);
+    if (name !== '/tac') await page.click(`${sheet} [data-in="known"]`);   // /tac's chip opens the one wallet this browser has opened, with no second press
     await tacitLabel(page);
     ok((await label(page)) === first && !(await page.$('#sheet-wc[open]')) && asked.join(' ') === 'personal_sign', `${name}: after a reload the kept session opens the same wallet, no pairing (asked: ${asked.join(' → ')})`);
 
@@ -136,7 +136,7 @@ try {
   // ── the keeper page: a wallet app pays for a keeper action, and Disconnect leaves it ──
   page = await newPage();
   asked.length = 0;
-  await page.goto(`${ORIGIN}/weld/keeper/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${ORIGIN}/prove/#tab=bitcoin`, { waitUntil: 'domcontentloaded' });
   await page.click('#wallet');
   await pairFrom(page, '#sheet-wc');
   await page.waitForFunction(() => /^0x/.test(document.querySelector('#wallet-label')?.textContent || ''), null, { timeout: 60000 }).catch(() => {});

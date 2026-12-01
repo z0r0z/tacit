@@ -12,6 +12,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
+import { RPC_HOSTS } from './eth-hosts.mjs';
+import { eventsOf } from '../dapp/cbtc/events.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname, FX = new URL('./fixtures/', import.meta.url).pathname;
@@ -30,6 +32,9 @@ const server = http.createServer((req, res) => {
 const json = (n) => JSON.parse(readFileSync(join(FX, n), 'utf8'));
 const stats = json('cbtc-stats-2026-10-15.json'), program = json('teth-program-2026-10-14.json'), engineLogs = json('cbtc-engine-logs-2026-10-15.json');
 const nowS = () => Math.floor(Date.now() / 1000);
+// the page ships the engine's events up to a settled block (cbtc/history-base.js) and reads the rest: here the base ends five events before the fixture's last
+const blk = (l) => Number(BigInt(l.blockNumber)), BASE_AT = engineLogs.map(blk).sort((a, b) => a - b).at(-6);
+const baseModule = () => `export const BASE = ${JSON.stringify({ block: BASE_AT, ...eventsOf(engineLogs.filter((l) => blk(l) <= BASE_AT)) })};`;
 const BTC_USD = 81500, ETH_USD = 2441, WST = 1.2, PER_ETH = 11000, RATIO = 15000, LIQ = 13000;
 const CBTC = '0x62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8', CETH = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const TAC = '0xf0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', CUSD = '0x8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d';
@@ -65,7 +70,7 @@ const poolId = (a, b, fee) => { const [lo, hi] = BigInt(a) <= BigInt(b) ? [a, b]
 const POOLS = new Map([[poolId(CBTC, CETH, 30), [CETH, CBTC, 63593972n, 730828n, 6810283n]], [poolId(CBTC, TAC, 30), [CBTC, TAC, 2n, 762494n, 1000n]]]);
 const seenOps = new Map();                                                                     // outpoint → what the pool says of it, in the order they are first asked about: 20 live locks of equal size and one spent on Bitcoin (the pool keeps its sats on record)
 const lockOf = (op) => { if (!seenOps.has(op)) { const k = seenOps.size; seenOps.set(op, { sats: 569540n, spent: k >= 20, minted: k !== 19, bond: k >= 20 ? 800000000000000n : 240000000000000000n }); } return seenOps.get(op); };
-const chain = { lockStates: new Map(), engine: true, logs: true };                                 // lockStates: outpoint word → { recorded, bonded, minted }
+const chain = { lockStates: new Map(), engine: true, logs: true, calls: true, stamps: true, spans: [], blockAsks: 0 };                                 // lockStates: outpoint word → { recorded, bonded, minted, spent }
 const SEL = { latest: '0xfeaf968c', sqrt: '0x2af1f249', ratio: '0x4827ecb3', liq: '0x1432d93f', usd: '0xd5901347', wstForBtc: '0x7dd55c2b', perWst: '0xbb2952fc', req: '0x034448ed', pools: '0xb5217bb4',
   lockV: '0x7cea1c1a', escrowOk: '0x058e18b0', minted: '0xe2c2a40c', spent: '0x993ed045', redeemed: '0xb5229671', escrowTotal: '0xe06e89c9' };
 function answerCall({ to, data }) {
@@ -83,8 +88,8 @@ function answerCall({ to, data }) {
     const p = POOLS.get(data.slice(10, 74));
     return p ? '0x' + [1n, 0n, 0n, p[2], p[3], 30n, p[4]].map(w32).join('') : '0x' + '0'.repeat(64 * 7);
   }
-  if (sel === SEL.spent || sel === SEL.redeemed) return '0x' + w32(sel === SEL.spent && lockOf(data.slice(10, 74)).spent && !chain.lockStates.has(data.slice(10, 74)) ? 1n : 0n);
-  if (sel === SEL.escrowTotal) return '0x' + w32(lockOf(data.slice(10, 74)).bond);
+  if (sel === SEL.spent || sel === SEL.redeemed) { const op = data.slice(10, 74), s = chain.lockStates.get(op); return '0x' + w32((s ? s[sel === SEL.spent ? 'spent' : 'redeemed'] : sel === SEL.spent && lockOf(op).spent) ? 1n : 0n); }
+  if (sel === SEL.escrowTotal) { const op = data.slice(10, 74), s = chain.lockStates.get(op); return '0x' + w32(s ? (s.bond ?? (s.bonded ? lockOf(op).bond : 0n)) : lockOf(op).bond); }   // a lock given a state holds a bond only when it is bonded
   if ([SEL.lockV, SEL.escrowOk, SEL.minted].includes(sel)) {
     const op = data.slice(10, 74), s = chain.lockStates.get(op) || { recorded: true, bonded: true, minted: lockOf(op).minted, sats: lockOf(op).sats };
     return '0x' + w32(sel === SEL.lockV ? (s.recorded ? s.sats : 0n) : sel === SEL.escrowOk ? (s.bonded ? 1n : 0n) : (s.minted ? 1n : 0n));
@@ -94,12 +99,26 @@ function answerCall({ to, data }) {
 function rpcAnswer(req) {
   const { id, method, params } = req, res = (result) => ({ jsonrpc: '2.0', id, result }), err = (message, code = -32000) => ({ jsonrpc: '2.0', id, error: { code, message } });
   if (method === 'eth_call') {
+    if (!chain.calls) return err('stub: calls are down');
     if (String(params[0].to).toLowerCase() === '0xca11bde05977b3631167028862be2a173976ca11') return res(aggregate3Result(decodeAggregate3(params[0].data).map(answerCall)));
     return err('stub: eth_call', 3);
   }
   if (method === 'eth_getBalance') return res('0x' + (5n * 10n ** 18n).toString(16));
   if (method === 'eth_getTransactionReceipt') return res(params[0] === SENT ? { status: '0x1', transactionHash: SENT, blockNumber: '0x1', logs: [] } : null);
-  if (method === 'eth_getLogs') return chain.logs && String(params[0].address).toLowerCase() === '0x000000003f608bddf0ca45934003ffb9dbdf70db' ? res(engineLogs) : err('stub: no logs');
+  // the head is just past the fixture's last event, and each span of the history is answered with the events inside it
+  if (method === 'eth_blockNumber') return res('0x' + (Math.max(...engineLogs.map((l) => Number(BigInt(l.blockNumber)))) + 5).toString(16));
+  if (method === 'eth_getLogs') {
+    if (!chain.logs || String(params[0].address).toLowerCase() !== '0x000000003f608bddf0ca45934003ffb9dbdf70db') return err('stub: no logs');
+    const from = Number(BigInt(params[0].fromBlock)), to = Number(BigInt(params[0].toBlock));
+    if (to - from + 1 > 10000) return err('range too large: a public node takes 10,000 blocks', -32602);                  // as the nodes that serve old logs say
+    chain.spans.push([from, to]);
+    return res(engineLogs.filter((l) => blk(l) >= from && blk(l) <= to).map((l) => (chain.stamps ? l : { ...l, blockTimestamp: undefined })));
+  }
+  if (method === 'eth_getBlockByNumber') {                                                       // the time of a block that carries an event, for a node whose logs have none
+    chain.blockAsks++;
+    const l = engineLogs.find((x) => BigInt(x.blockNumber) === BigInt(params[0]));
+    return res(l ? { number: l.blockNumber, timestamp: l.blockTimestamp } : null);
+  }
   return err(`stub: ${method}`);
 }
 
@@ -138,6 +157,17 @@ export function makeCbtcLockMint(o) {
       ux.calls.push(['lock', String(a.amountSats), (o.excludeOutpoints || []).join()]);
       return { lockTxid: '9a'.repeat(32), lockVout: 7, vBtc: a.amountSats, anchor: { txid: '77'.repeat(32), vout: 0 } };
     },
+    prims: {}, ownLockScriptPubKey: () => new Uint8Array(34), feeRate: async () => 3, txKnown: async () => true,
+    spentBy: async (txid, vout) => { ux.calls.push(['spentBy', vout]); return ux.cfg.spentBy || null; },
+    send: async (hex) => { ux.calls.push(['send', hex]); },
+  };
+}`;
+// the spend of a lock nothing was minted on: the real checks' answers for what the page read, and a fixed transaction (the real one is tested in cbtc-lock-driver.test.mjs)
+const REDEEM_STUB = `
+export function makeCbtcRedeem() {
+  return {
+    assessUnlock: ({ minted, escrow, spentBy }) => { const problems = []; if (minted !== false) problems.push('this lock has cBTC minted on it'); if (escrow == null || BigInt(escrow) > 0n) problems.push('a bond is still posted on this lock: take the bond back first'); if (spentBy) problems.push('the lock output is already spent on Bitcoin'); return { ok: !problems.length, problems }; },
+    buildUnlockTx: ({ lock }) => ({ hex: 'f00d', txid: 'ee'.repeat(32), fee: 300, outValue: lock.value - 300, vsize: 100 }),
   };
 }`;
 const UX_STUB = `
@@ -148,6 +178,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export function makeConfidentialPoolUx() {
   return {
     pool: { outpointKey: (txid, vout) => '0x' + '00'.repeat(31) + vout.toString(16).padStart(2, '0'), CBTC_ZK_ASSET_ID: '0xcb' },
+    cfg: { pool: '0x' + '0e'.repeat(20), collateralEngine: '0x' + '3f'.repeat(20) },
     async syncCbtcLockReservations() { ux.calls.push(['syncCbtcLockReservations']); },
     async cbtcLockState(txid, vout) { ux.calls.push(['cbtcLockState', vout]); return ux.cfg.states?.[vout] || { spent: false, redeemed: false }; },
     async ethCall(to, data) {
@@ -155,6 +186,7 @@ export function makeConfidentialPoolUx() {
       ux.calls.push(['ethCall', s]);
       if (s === '034448ed') return w(10n ** 15n);                                                   // requiredEscrow: 0.001 wstETH
       if (s === 'e06e89c9') return w(ux.cfg.bondHave || 0);                                         // escrowTotal
+      if (s === '78808388') return w(ux.cfg.bondShare || 0);                                        // helperEscrowOf: the connected wallet's share
       if (s === 'bb2952fc') return w(BigInt('0x' + data.slice(10)) * 117n / 100n);                  // stEthPerWst: 1.17
       return w(0);
     },
@@ -168,13 +200,15 @@ export function makeConfidentialPoolUx() {
   };
 }`;
 const HIST_STUB = `
-export function makeBtcHistoryProvider(o) { return { locks: async (priv) => { (window.__ux ||= { calls: [], cfg: {} }).calls.push(['locks', priv.length, o.hrp]); if (window.__ux.cfg.locksFail) throw new Error('esplora is down'); return window.__ux.cfg.locks || []; } }; }`;
+export function makeBtcHistoryProvider(o) { return { openCommits: async () => [], locks: async (priv) => { (window.__ux ||= { calls: [], cfg: {} }).calls.push(['locks', priv.length, o.hrp]); if (window.__ux.cfg.locksFail) throw new Error('esplora is down'); return window.__ux.cfg.locks || []; } }; }`;
 
 async function openPage(viewport, { wallet = false, scheme = 'light', hash = '' } = {}) {
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport, colorScheme: scheme });
   const log = wallet ? await stubWallet(ctx) : null;
   const ok200 = (body) => ({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
-  for (const h of ['ethereum-rpc.publicnode.com', 'eth.drpc.org', '1rpc.io', 'mainnet.gateway.tenderly.co']) await ctx.route(`https://${h}/**`, (r) => { const q = JSON.parse(r.request().postData() || '{}'); return r.fulfill(ok200(Array.isArray(q) ? q.map(rpcAnswer) : rpcAnswer(q))); });
+  chain.spans = []; chain.blockAsks = 0;
+  await ctx.route(/\/cbtc\/history-base\.js(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: baseModule() }));
+  for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, (r) => { const q = JSON.parse(r.request().postData() || '{}'); return r.fulfill(ok200(Array.isArray(q) ? q.map(rpcAnswer) : rpcAnswer(q))); });
   await ctx.route(/^https:\/\/api\.tacit\.finance\//, (r) => {
     const u = new URL(r.request().url());
     if (u.pathname === '/stats') return r.fulfill(chain.stats === 'down' ? { status: 503, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{}' } : ok200(stats));
@@ -183,6 +217,7 @@ async function openPage(viewport, { wallet = false, scheme = 'light', hash = '' 
   });
   await ctx.route('**/confidential-pool-ux.js*', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: UX_STUB }));
   await ctx.route(/\/cbtc-lock-mint\.js(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: LOCK_STUB }));
+  await ctx.route(/\/cbtc-redeem\.js(\?|$)/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: REDEEM_STUB }));
   await ctx.route(/^https:\/\/(mempool\.space|blockstream\.info)\/api\//, (r) => {
     const u = new URL(r.request().url()), ok200 = (b) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(b) });
     if (/\/address\/bc1qdeposit[a-z0-9]*\/utxo$/.test(u.pathname)) return ok200(DEPOSIT.utxos);
@@ -209,10 +244,10 @@ try {
   // ── the page on its own: what backs cBTC, the pools, the farms ──
   r = await openPage({ width: 1280, height: 1000 });
   p = r.page;
-  await until(p, () => document.querySelector('#px-usd').textContent.startsWith('$') && document.querySelectorAll('#lanes .lane').length === 3 && document.querySelectorAll('.pf').length === 1 && document.querySelector('#cov .cov-row:nth-child(2)') && document.querySelector('#chart .line') && /0\.108213/.test(document.querySelector('#px-sub').textContent));
+  await until(p, () => document.querySelector('#px-usd').textContent.startsWith('$') && document.querySelectorAll('#lanes .lane').length === 3 && document.querySelectorAll('.pf').length === 1 && document.querySelector('#cov .cov-row:nth-child(2)') && document.querySelector('#chart .line') && /0\.113908 BTC/.test(document.querySelector('#px-sub').textContent));
   ok((await text(p, '#px-usd')) === `$${BTC_USD.toLocaleString('en-US')}` && (await p.title()) === `cBTC $${BTC_USD.toLocaleString('en-US')} · tacit`, `the headline is the engine's price of bitcoin (${await text(p, '#px-usd')})`);
   const sub = await text(p, '#px-sub');
-  ok(/1 cBTC = 1 BTC, locked/.test(sub) && /0\.108213 cBTC/.test(sub) && /20 locks · 13 loans open/.test(sub), `the line under it: what is minted, how many locks and loans (${sub})`);
+  ok(/1 cBTC = 1 BTC/.test(sub) && /0\.113908 BTC \(\$[\d.,]+k?\) locked/.test(sub) && /20 locks · 13 loans open/.test(sub), `the line under it: the BTC locked (the figure the stats and the per-lock reads agree on), how many locks and loans (${sub})`);
   await p.evaluate(() => { document.querySelector('#hints').open = true; });                   // the lanes sit in a closed dropdown, whose text is not drawn
   const heads = await p.$$eval('#fm-h, #i-h, #lanes .lane .k', (els) => els.map((e) => e.innerText));
   await p.evaluate(() => { document.querySelector('#hints').open = false; });
@@ -246,9 +281,13 @@ try {
   const rd = await text(p, '#ch-read');
   ok(rd.startsWith('0.1139 BTC') && /all time|past month/.test(rd), `its right edge is what is locked now, and the events add up to it (${rd.slice(0, 80)})`);
   ok(!/do not add up/.test((await p.$eval('#chart-note', (e) => e.textContent))) && (await p.$$eval('#range-seg button', (b) => b.map((x) => x.textContent))).includes('All'), 'the history says nothing of a mismatch, and offers ranges');
+  ok(chain.spans.length > 0 && chain.spans.every(([f, t]) => f > BASE_AT && t - f + 1 <= 9999) && chain.blockAsks === 0, `the page reads only the blocks after the written-down history, in ranges a public node takes (${chain.spans.length} range${chain.spans.length === 1 ? '' : 's'}, ${chain.blockAsks} block reads)`);
+  // the whole history, so the fixture's events are in view whatever today's date is
+  await p.evaluate(() => [...document.querySelectorAll('#range-seg button')].find((b) => b.textContent === 'All')?.click());
+  await p.waitForTimeout(300);
   const box = await (await p.$('#chart svg')).boundingBox();
   let hover = '';
-  for (let k = 8; k < 90 && !/BTC locked in/.test(hover); k += 2) { await p.mouse.move(box.x + box.width * k / 100, box.y + box.height / 2); await p.waitForTimeout(40); hover = await text(p, '#ch-read'); }
+  for (let k = 0.5; k < 90 && !/BTC locked in/.test(hover); k += 0.5) { await p.mouse.move(box.x + box.width * k / 100, box.y + box.height / 2); await p.waitForTimeout(25); hover = await text(p, '#ch-read'); }
   ok(/0\.\d{4} BTC locked in \d+ step/.test(hover) && !/\b0 BTC/.test(hover), `a bar's hover reads the bitcoin it locked in the digits a lock needs (${hover.slice(0, 90)})`);
   await p.mouse.move(5, 5);
   await p.click('#view-seg [data-unit="usd"]');
@@ -270,7 +309,7 @@ try {
   await until(p, () => /ETH bond, at least/.test(document.querySelector('#route').textContent));
   await p.click('#mode-seg [data-mode="use"]');
   const uses = await p.$$eval('#uses a.use', (a) => a.map((x) => [x.querySelector('b').textContent, x.getAttribute('href')]));
-  ok(uses.map((u) => u[1]).join() === '/vault/#btc,/#private/swap,#farm,/#lock' && /Borrow cUSD/.test(uses[0][0]) && /bond back/.test(uses[3][0]), `use cBTC: borrow on the Borrow page; swap, farm and take a bond back on the front page (${uses.map((u) => u[1]).join(' ')})`);
+  ok(uses.map((u) => u[1]).join() === '/vault/#btc,/#private/swap,#farm,/#borrow,/#lock' && /Borrow cUSD/.test(uses[0][0]) && /Redeem a lock/.test(uses[3][0]) && /bond back/.test(uses[4][0]), `use cBTC: borrow on the Borrow page; swap, farm, redeem a lock and take a bond back on the front page (${uses.map((u) => u[1]).join(' ')})`);
   ok(/Sign in/.test(await text(p, '#held')), 'its private balance waits for a key');
   await r.browser.close();
 
@@ -282,8 +321,8 @@ try {
   const op = (v) => '00'.repeat(31) + v.toString(16).padStart(2, '0');
   chain.lockStates.set(op(1), { recorded: true, bonded: true, minted: true, sats: 5000000n });
   chain.lockStates.set(op(2), { recorded: true, bonded: true, minted: false, sats: 1000000n });
-  chain.lockStates.set(op(3), { recorded: false, bonded: false, minted: false, sats: 200000n });
-  const mineCfg = { positions: [{ pid: 2, shares: String(6810283 / 4), pendingTac: '1.5', unlockAt: 0 }], locks: [lockA, lockB, lockC], cbtc: 4200000, cusd: 123400000000, loans: [{ live: true, debtValue: '90000000000', basket: [{ asset: CBTC, value: '5000000' }] }, { live: false, debtValue: '5', basket: [] }], states: { 3: { spent: true } } };
+  chain.lockStates.set(op(3), { recorded: false, bonded: false, minted: false, sats: 200000n, spent: true });   // spent on Bitcoin: the pool has retired it
+  const mineCfg = { positions: [{ pid: 2, shares: String(6810283 / 4), pendingTac: '1.5', unlockAt: 0 }], locks: [lockA, lockB, lockC], cbtc: 4200000, cusd: 123400000000, loans: [{ live: true, debtValue: '90000000000', basket: [{ asset: CBTC, value: '5000000' }] }, { live: false, debtValue: '5', basket: [] }] };
   await cfg(p, mineCfg);
   await p.click('#mode-seg [data-mode="use"]');
   await p.click('#signin');
@@ -341,10 +380,10 @@ try {
   await p.click('.bsheet.top [data-in="known"], .bsheet.top [data-in="eth"]');
   await until(p, () => /Lock /.test(document.querySelector('#btc-mine')?.textContent || ''), null, 30000);
   const vm = (await text(p, '#btc-mine')).replace(/\s+/g, ' ');
-  ok(/cBTC, private0\.042/.test(vm) && /cUSD, private1,234/.test(vm) && /Loan900 cUSD/.test(vm) && /0\.05 BTC/.test(vm) && /0\.01 BTC/.test(vm) && !/0\.002 BTC/.test(vm),
+  ok(/cBTC, private0\.042/.test(vm) && /cUSD, private1,234/.test(vm) && /Loan900\.00 cUSD/.test(vm) && /0\.05 BTC/.test(vm) && /0\.01 BTC/.test(vm) && !/0\.002 BTC/.test(vm),
     `vault: the key's private cBTC and cUSD, its loan and its two live locks (${vm.slice(0, 220)})`);
-  const vlinks = await p.$$eval('#btc-mine a', (a) => a.map((x) => `${x.textContent}:${x.getAttribute('href')}`));
-  ok(vlinks.join() === 'Send from a wallet in this browser →:/#lock' && !!(await p.$('#btc-mine [data-mine="mint"]')) && !!(await p.$('#btc-mine [data-mine="bond"]')) && !!(await p.$('#btc-mine [data-mine="repay"]')), `vault: each lock's next step and the loan are done from here (${vlinks.join(' ') || 'no links'})`);
+  ok(!(await p.$('#btc-mine a')) && !!(await p.$('#btc-mine [data-mine="mint"]')) && !!(await p.$('#btc-mine [data-mine="bond"]')) && !!(await p.$('#btc-mine [data-mine="repay"]')) && (await p.getAttribute('#btc-tk [data-mine="tab"][data-t="borrow"]', 'aria-pressed')) === 'true',
+    'vault: each lock\'s next step and the loan are done from here, with no link away, and the ticket opens on Borrow once there is cBTC to put up');
   // a lock ready to mint is minted from here, relayed, its blinding from the key and the anchor
   await p.click('#btc-mine [data-mine="mint"]');
   await until(p, () => /cBTC minted/.test(document.querySelector('#bm-status')?.textContent || ''), null, 30000);
@@ -355,31 +394,43 @@ try {
   // a lock waiting for its bond: the bond is sized as the front page sizes it and paid in ETH from the connected wallet
   walletAccepts = false;
   await p.click('#btc-mine [data-mine="bond"]');
-  await until(p, () => /Cancelled in your wallet/.test(document.querySelector('#bm-status')?.textContent || ''), null, 30000)
+  await until(p, () => /Cancelled in your wallet|declined it straight away/.test(document.querySelector('#bm-status')?.textContent || ''), null, 30000)
     .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]} | status: ${await text(p, '#bm-status').catch(() => '?')} | sheets: ${await p.evaluate(() => [...document.querySelectorAll('.bsheet')].map((x) => x.textContent.replace(/\s+/g, ' ').slice(0, 80)).join(' || '))}`); });
   const asked = r.log.lastSend || {};
   ok(String(asked.to).toLowerCase() === '0x000000008ecd09f922c9fbbdd9aca5ae8f0bebfa' && String(asked.data).toLowerCase() === '0xc0e2d9a1' + '00'.repeat(31) + '04' && BigInt(asked.value) === 1287000000000000n,
     `vault: Post the bond asks the wallet for postEscrowWithETH on the lock, 1.1× the required wstETH in ETH (${JSON.stringify(asked)})`);
-  ok(/Cancelled in your wallet\. Nothing was sent/.test(await text(p, '#bm-status')) && !(await p.evaluate(() => (JSON.parse(localStorage.getItem('tacit-lite-activity-v1') || '{}').items || []).some((x) => /Post the bond/.test(x.label)))), 'vault: declined in the wallet, nothing is posted or journaled');
+  ok(/(Cancelled in your wallet|declined it straight away)\. Nothing was sent/.test(await text(p, '#bm-status')) && !(await p.evaluate(() => (JSON.parse(localStorage.getItem('tacit-lite-activity-v1') || '{}').items || []).some((x) => /Post the bond/.test(x.label)))), 'vault: declined in the wallet, nothing is posted or journaled');
   walletAccepts = true;
   await p.click('#btc-mine [data-mine="bond"]');
   await until(p, () => /Bond posted/.test(document.querySelector('#bm-status')?.textContent || ''), null, 30000);
   const jb = await p.evaluate(() => (JSON.parse(localStorage.getItem('tacit-lite-activity-v1') || '{}').items || []).map((x) => `${x.label}:${x.status}`));
   ok(jb.includes('Post the bond for 0.003 BTC:confirmed'), `vault: sent, the bond is followed to its receipt and journaled (${jb.join(' | ')})`);
   walletAccepts = false;
-  // BTC sent to the key's deposit address from any wallet is locked from here, keeping what the lock's fees need
-  const dep = (await text(p, '#btc-mine .bm-lock')).replace(/\s+/g, ' ');
-  ok(/Deposit addressbc1qde/.test(dep) && /It holds0\.0006 BTC/.test(dep) && /0\.00005 on its way/.test(dep) && /keeping about 0\.0000199 BTC for fees/.test(dep), `vault: the deposit address, what it holds and what is on its way, and the fees a lock keeps back (${dep.slice(0, 220)})`);
+  // BTC sent to the key's deposit address from any wallet is locked from the ticket's Lock BTC tab, keeping what the lock's fees need
+  await p.click('#btc-tk [data-mine="tab"][data-t="lock"]');
+  await p.waitForSelector('#btc-tk .bm-lock');
+  const dep = (await text(p, '#btc-tk .bm-lock')).replace(/\s+/g, ' ');
+  ok(/Your deposit addressQRCopy bc1qde/.test(dep) && /At the address0\.0006 BTC0\.00005 on its way/.test(dep) && /Kept for feesabout 0\.00001851 BTC/.test(dep), `vault: the deposit address, what it holds and what is on its way, and the fees a lock keeps back (${dep.slice(0, 220)})`);
+  await p.click('#btc-tk [data-mine="qr"]');
+  await p.waitForSelector('#btc-tk .bm-qr svg.qr', { timeout: 10000 });
+  ok(/QR code of your deposit address/.test(await p.$eval('#btc-tk .bm-qr svg.qr', (x) => x.getAttribute('aria-label'))) && (await text(p, '#btc-tk [data-mine="qr"]')) === 'Hide QR', 'vault: the address shows as a QR code for a wallet on a phone');
+  await p.click('#btc-tk [data-mine="qr"]');
+  const tlinks = await p.$$eval('#btc-tk a', (a) => a.map((x) => `${x.textContent}:${x.getAttribute('href')}`));
+  ok(tlinks.join() === 'Send from a wallet in this browser →:/#lock', `vault: paying the address from a wallet in the browser is the front page's (${tlinks.join(' ') || 'no links'})`);
+  // Max is the exact sats the address holds less the fees for its one confirmed coin (60,000 − 1,851 = 58,149), which a lock takes; a rounded figure it would refuse
+  await p.click('#btc-tk [data-mine="lockmax"]');
+  ok(/Up to 0\.00058149 · Max/.test(dep) && (await p.inputValue('#bm-lock')) === '0.00058149', `vault: Max puts the exact sats the address can lock in the field (${await p.inputValue('#bm-lock')})`);
   await p.fill('#bm-lock', '0.0006');
-  await p.click('#btc-mine [data-mine="lockbtc"]');
+  await p.click('#btc-tk [data-mine="lockbtc"]');
   await until(p, () => /Wait for the deposit to confirm/.test(document.querySelector('#bm-status')?.textContent || ''), null, 20000);
   ok(true, 'vault: a lock its fees would take past what is confirmed, with the rest on its way, waits for it to confirm');
   await p.fill('#bm-lock', '0.0007');
-  await p.click('#btc-mine [data-mine="lockbtc"]');
+  await p.click('#btc-tk [data-mine="lockbtc"]');
   await until(p, () => /Not enough BTC at the deposit address/.test(document.querySelector('#bm-status')?.textContent || ''), null, 20000);
   ok(!(await ux(p)).calls.some((c) => c[0] === 'lock'), 'vault: and more than the address will hold is refused, both before anything is signed');
+  chain.lockStates.set(op(7), { recorded: false, bonded: false, minted: false, sats: 50000n });   // the lock made below (vout 7): the pool has no record of it yet, and it is not spent
   await p.fill('#bm-lock', '0.0005');
-  await p.click('#btc-mine [data-mine="lockbtc"]');
+  await p.click('#btc-tk [data-mine="lockbtc"]');
   await until(p, () => /Locked/.test(document.querySelector('#bm-status')?.textContent || ''), null, 30000);
   const lk = (await ux(p)).calls.filter((c) => c[0] === 'lock' || c[0] === 'syncCbtcLockReservations').map((c) => c.join('|'));
   ok(lk.join(' ') === `syncCbtcLockReservations lock|50000|${'78'.repeat(32)}:1`, `vault: the pool's reservations are read first, then 0.0005 BTC is locked, the coin not yet confirmed left alone (${lk.join(' ')})`);
@@ -388,6 +439,43 @@ try {
     `vault: the lock's outpoint is protected, its record kept where the front page keeps it, and it is in the journal (${JSON.stringify(kept).slice(0, 200)})`);
   await until(p, () => /Lock 9a9a9a/.test(document.querySelector('#btc-mine')?.textContent || ''), null, 30000);
   ok(true, 'vault: and the new lock is listed before Bitcoin\'s history has it');
+  // a lock with no bond and nothing minted on it is taken back from its row: the first press says what comes back, the second sends it
+  const row9a = () => p.evaluate(() => { const r = [...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent)); return r ? r.textContent.replace(/\s+/g, ' ') : ''; });
+  const press9a = () => p.evaluate(() => [...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent)).querySelector('[data-mine="unlock"]').click());
+  await until(p, () => !!([...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent))?.querySelector('[data-mine="unlock"]:not([disabled])')), null, 30000);
+  ok(/Post the bond · Take BTC back/.test(await row9a()), `vault: a lock with no bond offers its bond and the way back (${await row9a()})`);
+  await cfg(p, { bondHave: '5' });
+  await press9a();
+  await until(p, () => /bond is still posted on this lock: take the bond back first/.test(document.querySelector('#btc-mine #bm-status')?.textContent || ''), null, 20000);
+  ok(!(await ux(p)).calls.some((c) => c[0] === 'send'), 'vault: with a bond on it, the bond comes back first and nothing is sent; the line is under the rows it was pressed in');
+  // the row then offers the bond's way back: the wallet that posted it is asked for the helper's reclaim on that lock
+  const bondBack9a = () => p.evaluate(() => [...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent)).querySelector('[data-mine="bondback"]').click());
+  await until(p, () => !!([...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent))?.querySelector('[data-mine="bondback"]:not([disabled])')), null, 30000);
+  await bondBack9a();
+  await until(p, () => /no bond on this lock from here/.test(document.querySelector('#btc-mine #bm-status')?.textContent || ''), null, 20000);
+  ok(/Do it on the front page/.test(await text(p, '#btc-mine #bm-status')), 'vault: a bond this wallet did not post here is the front page’s to take back');
+  await cfg(p, { bondShare: '5000000000000000' });
+  walletAccepts = true;
+  await until(p, () => !!([...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent))?.querySelector('[data-mine="bondback"]:not([disabled])')), null, 30000);
+  await bondBack9a();
+  await until(p, () => /The bond is back in your wallet/.test(document.querySelector('#btc-mine #bm-status')?.textContent || ''), null, 30000);
+  const took = r.log.lastSend || {};
+  ok(String(took.to).toLowerCase() === '0x000000008ecd09f922c9fbbdd9aca5ae8f0bebfa' && String(took.data).toLowerCase() === '0xc5211d27' + '00'.repeat(31) + '07' && !BigInt(took.value || 0),
+    `vault: Bond back asks the wallet for the helper's reclaim on that lock, with no ETH (${JSON.stringify(took).slice(0, 160)})`);
+  walletAccepts = false;
+  await cfg(p, { bondHave: 0, bondShare: 0 });
+  await until(p, () => !!([...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent))?.querySelector('[data-mine="unlock"]:not([disabled])')), null, 30000);
+  await press9a();
+  await until(p, () => /This spends the lock: 0\.000497 BTC returns to your deposit address, after a network fee of 300 sats/.test(document.querySelector('#btc-mine #bm-status')?.textContent || ''), null, 20000);
+  await until(p, () => /Take it back/.test([...document.querySelectorAll('#btc-mine .kv')].find((x) => /Lock 9a9a9a/.test(x.textContent))?.textContent || '') && !!document.querySelector('#btc-mine [data-mine="unlock"]:not([disabled])'), null, 30000);
+  ok(!(await ux(p)).calls.some((c) => c[0] === 'send'), 'vault: the first press says what comes back and its fee, and sends nothing');
+  await press9a();
+  await until(p, () => /Taken back/.test(document.querySelector('#btc-mine #bm-status')?.textContent || ''), null, 20000);
+  const gone = await p.evaluate(() => ({ prot: Object.keys(JSON.parse(localStorage.getItem('tacit-protected-outpoints-v1') || '{}')), rec: Object.entries(localStorage).filter(([k]) => k.startsWith('tacit-lite-cbtc-v1:')).map(([, v]) => JSON.parse(v)), act: (JSON.parse(localStorage.getItem('tacit-lite-activity-v1') || '{}').items || []).map((x) => `${x.label}:${x.kind}`) }));
+  ok((await ux(p)).calls.filter((c) => c[0] === 'send').length === 1 && !gone.prot.some((x) => x.startsWith('9a'.repeat(32))) && !gone.rec.some((x) => x?.lockTxid === '9a'.repeat(32)) && gone.act.includes('Take back 0.0005 BTC from a lock:btc'),
+    `vault: the second press sends it once; its outpoint is no longer protected, its record is gone and it is in the journal (${JSON.stringify(gone).slice(0, 160)})`);
+  await until(p, () => !/Lock 9a9a9a/.test(document.querySelector('#btc-mine')?.textContent || ''), null, 30000);
+  ok(true, 'vault: and the lock is off the list');
   await p.click('#btc-mine [data-mine="lock"]');
   await until(p, () => !!document.querySelector('#btc-mine [data-mine="open"]'), null, 10000);
   ok(true, 'vault: Lock your key puts the panel back to asking');
@@ -395,12 +483,28 @@ try {
   await r.browser.close();
 
   // ── what cannot be read ──
+  // the newest events (no node serves them): the written-down history is drawn, the last point is the total and the chart says so, the backing shows the totals
   chain.logs = false;
   r = await openPage({ width: 1280, height: 900 });
-  await until(r.page, () => /Could not read the history/.test(document.querySelector('#chart').textContent), null, 30000);
-  ok(!(await r.page.$('#chart .line')) && (await r.page.$$eval('#cov .cov-row', (a) => a.length)) === 4, 'a node that does not serve the events leaves the chart saying so, and everything else stands');
+  await until(r.page, () => /do not add up/.test(document.querySelector('#chart-note')?.textContent || ''), null, 60000);
+  ok(!!(await r.page.$('#chart .line')) && !/Could not read/.test(await text(r.page, '#chart')) && (await r.page.$$eval('#cov .cov-row', (a) => a.length)) === 4, 'with the newest events unread the written-down history is still drawn, the chart says its last point is the total, and everything else stands');
   await r.browser.close();
-  chain.logs = true;
+  // a node whose logs carry no block times is asked for the few blocks that hold events
+  chain.logs = true; chain.stamps = false;
+  r = await openPage({ width: 1280, height: 900 });
+  await until(r.page, () => /^0\.1139 BTC/.test(document.querySelector('#ch-read')?.textContent || ''), null, 60000);
+  ok(chain.blockAsks > 0 && !/do not add up/.test(await text(r.page, '#chart-note')), `logs without block times are completed from the blocks (${chain.blockAsks} read) and the history is whole`);
+  await r.browser.close();
+  chain.stamps = true;
+  // nothing readable at all, then the nodes come back: the page asks again in a minute, without a reload
+  chain.logs = false; chain.calls = false;
+  r = await openPage({ width: 1280, height: 900 });
+  await until(r.page, () => /Could not read the history/.test(document.querySelector('#chart').textContent), null, 60000);
+  ok(!(await r.page.$('#chart .line')), 'with no node answering the chart says it could not read the history');
+  chain.logs = true; chain.calls = true;
+  await until(r.page, () => !!document.querySelector('#chart .line') && !/do not add up/.test(document.querySelector('#chart-note')?.textContent || ''), null, 120000);
+  ok(true, 'and when the nodes answer again the chart fills in on the next minute, whole');
+  await r.browser.close();
   chain.engine = false; chain.stats = 'down';
   r = await openPage({ width: 1280, height: 900 });
   p = r.page;

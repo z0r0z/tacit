@@ -22,6 +22,7 @@
 # live until 2026-10-17 and were added that way; this file and GET .../routes should list the same rules.
 
 /tac      /tac/      301
+/spx      /spx/      301
 /trade    /trade/tac/    301
 /trade/tac  /trade/tac/  301
 /teth  /teth/  301
@@ -31,7 +32,29 @@
 /vault    /vault/    301
 /tasks    /tasks/    301
 /discord    /discord/    301
+/govern    /govern/    301
+/gov    /gov/    301
+/nodes    /nodes/    301
+/sats    /sats/    301
+/secret-sats    /secret-sats/    301
+/ceremony    /ceremony/    301
+/tacit-v1    /tacit-v1/    301
+/weld/stats    /weld/stats/    301
+/recover    /recover/    301
+/praxis     /praxis/     301
+/shop      /shop/      301
+/vanity    /shop/      301
+/face    /face/    301
+/fast       /fast/       301
+/btc        /btc/        301
+/chain      /chain/      301
+/prove      /prove/      301
+/help       /help/       301
+/mine       /prove/      301
+/mine/      /prove/      301
 /build    /build/    301
+/docs/chain    /docs/chain/    301
+/docs/btc    /docs/btc/    301
 /swap     /     301
 /swap/*   /     301
 /splitter  /splitter/  301
@@ -39,6 +62,7 @@
 /pay      /pay/      301
 /assets   /assets/   301
 /rewards   /rewards/   301
+/farm   /farm/   301
 /bridge   /bridge/   301
 /etch   /etch/   301
 /pay/eth  /pay/eth/  301
@@ -47,7 +71,7 @@
 /pay/wei/*  /pay/eth/index.html  200
 
 # The front page is dapp/index.html (tacit weld, formerly at /weld/); the classic app is dapp/classic.html. The
-# catch-all keeps serving the front page: its head script (front-route.js) turns readable paths (/lock, /farm,
+# catch-all keeps serving the front page: its head script (front-route.js) turns readable paths (/lock, /farm/public,
 # /device/base/withdraw) into their # links on the page, and forwards the classic app's links (its tab paths such as
 # /market?aid=… and /cdp, its #tab= and other fragments) to /classic.html.
 #

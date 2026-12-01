@@ -32,8 +32,14 @@ export function makeAssocPanel(ctx) {
 
   // ──────────────────── sending and proving ────────────────────
 
+  // (follows a speed-up or cancel in the wallet: activity.js waitMined, loaded when first wanted; where that cannot load, it is the plain wait it was)
   async function receiptOf(hash) {
-    for (let i = 0; i < 240; i++) { const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null); if (r) return r; await sleep(2500); }
+    const A = await import('./activity.js').catch(() => null);
+    let w;
+    if (A?.waitMined) w = await A.waitMined({ read: rpc, hash, timeoutMs: 240 * 2500, every: 2500 });
+    else for (let i = 0; i < 240 && !w; i++) { const rc = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null); if (rc) w = { rc }; else await sleep(2500); }
+    if (w?.rc) return w.rc;
+    if (w?.replaced) throw new Error('It was replaced in your wallet, by a cancel or another transaction, before it was mined. Nothing was deposited.');
     throw new Error('Sent, not confirmed yet. Check the transaction before sending anything again.');
   }
   // A transaction from the pool key: signed here, sent raw.
@@ -79,8 +85,9 @@ export function makeAssocPanel(ctx) {
   const wcall = (msg, ms, transfer = []) => new Promise((resolve, reject) => {
     if (!worker) {
       worker = ctx.makeWorker();
-      worker.onmessage = ({ data }) => { const w = waiting.get(data.id); if (!w) return; waiting.delete(data.id); data.ok ? w.resolve(data) : w.reject(new Error(data.error)); };
-      worker.onerror = (e) => { e.preventDefault?.(); for (const w of waiting.values()) w.reject(new Error('Proving stopped on this device, likely short of memory. Close other tabs and try again.')); waiting.clear(); worker?.terminate(); worker = null; ready.clear(); };
+      let up = false;   // an error before the worker has answered once is its script not loading, not a proof running out of memory
+      worker.onmessage = ({ data }) => { up = true; const w = waiting.get(data.id); if (!w) return; waiting.delete(data.id); data.ok ? w.resolve(data) : w.reject(new Error(data.error)); };
+      worker.onerror = (e) => { e.preventDefault?.(); for (const w of waiting.values()) w.reject(new Error(up ? 'Proving stopped on this device, likely short of memory. Close other tabs and try again.' : 'The prover could not start in this browser. Try again.')); waiting.clear(); worker?.terminate(); worker = null; ready.clear(); };
     }
     const id = ++wid, t = setTimeout(() => { waiting.delete(id); reject(new Error('Proving is taking too long on this device. Try again.')); }, ms);
     waiting.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });

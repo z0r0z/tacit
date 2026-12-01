@@ -8,6 +8,8 @@ binds to `msg.sender`. Who sends a settle changes nothing else. That leaves thre
 - **Prove an op with your own Succinct prover account**, then send it yourself or post it to the board.
 - **Pay for the relay's proofs** with PROVE.
 
+To run a whole relay (take actions from pages, prove them and send them), see [RUN-A-RELAY.md](./RUN-A-RELAY.md).
+
 API base `https://api.tacit.finance`. Every route here is public and CORS-open.
 
 ## The open board
@@ -20,7 +22,7 @@ A proof lands on the board in one of two ways:
 
 | route | |
 |---|---|
-| `GET /confidential/open?limit=` | `{ pool, jobs }`, oldest first (the list can be up to five seconds old). Each job has `{ jobId, type, status, posted, publicValues, proof, memos, openSince, expiresAt, feeUsd, feeAsset }`. `status` is `open`, or `sending` while a relay has taken the job to send; a send that never finishes goes back to `open` after five minutes. `expiresAt` is in ms (0 means none). |
+| `GET /confidential/open?limit=` | `{ pool, jobs }`, oldest first (the list can be up to five seconds old). Each job has `{ jobId, type, status, posted, free, publicValues, proof, memos, openSince, expiresAt, feeUsd, feeAsset }` (`free`: a step with no fee in it, such as a private send's lock, whose claim pays the relay). `status` is `open`, or `sending` while a relay has taken the job to send; a send that never finishes goes back to `open` after five minutes. `expiresAt` is in ms (0 means none). |
 | `POST /confidential/landed` | `{ jobId, txHash }`. Closes the job once the API sees that the transaction succeeded, reached the pool, carries the job's public values, and that the same settle would now be refused. |
 | `POST /confidential/submit` | `{ type, mode: 'preproven', publicValues, proof, memos }` posts your own proof. Its settle is simulated first, and a proof the pool would refuse now is turned away. The same public values posted twice are one job. |
 | `GET /confidential/status?id=` | One job's status. An open job carries the same proof and memos as on the board. |
@@ -28,10 +30,13 @@ A proof lands on the board in one of two ways:
 **What goes on the board.** Only ops whose settle is a plain `pool.settle`:
 
 - **Never listed:**
-  - router-embedded proofs: `wraptransfer`, `wraplp`, `wrapswap`, `wrapcdpmint`;
+  - router-embedded proofs: `wraptransfer`, `wraplp`, `wrapswap`, `wrapcdpmint` (a posted `wrapswap` whose deposit
+    already waits in the pool settles as a plain `pool.settle`, and is listed);
   - proofs pinned to a root that moves with the reflection: `bridgemint`, `cbtcmint`, `fastlane`;
-  - adaptor-swap legs (`adaptorlock`, `adaptorclaim`, `adaptorrefund`): when one lands is part of the swap;
-  - exits that carry an L2 recipe for the relay to activate.
+  - adaptor-swap legs relayed (`adaptorlock`, `adaptorclaim`, `adaptorrefund`): when one lands is part of the swap. A pool lock proved ahead
+    (`adaptorlock`, prove only) and posted by its holder once the other chain's lock is confirmed is listed: its holder chose when by posting it;
+  - relayed exits that carry an L2 recipe for the relay to activate. A holder may post such an exit; Tacit's relay
+    activates its recipe when it sends it.
 - **Leaving the board:** a relayed job stays until its own deadline. A posted proof also leaves after a day if
   nobody sent it. A landing closes every job on the board that carries the same proof.
 
@@ -44,6 +49,18 @@ A proof lands on the board in one of two ways:
 - Head word 16 is the settle `deadline` in unix seconds (0 means none).
 
 [`worker/src/confidential-open.js`](../worker/src/confidential-open.js) reads these fields and builds the call.
+
+**The board on Nostr.** The same proofs are also posted to public Nostr relays (`wss://relay.damus.io`,
+`wss://nos.lol`, `wss://relay.primal.net`, `wss://offchain.pub`), so the board does not depend on this API.
+
+- **Who posts them:** holders whose page proved an action for anyone to send, /prove/ tabs, and
+  `community-runner` copying this API's board.
+- **The event:** kind 30078 with tags `t` = `tacit-board-v1`, `d` = `tacit-board-v1:<sha256 of the public values>`,
+  a NIP-40 `expiration` and a NIP-13 `nonce` (12 bits of work). The content is JSON
+  `{ v: 1, chainId, pool, type, publicValues, proof, memos, expiresAt }`.
+- **The keys:** each post is signed with a key made for it alone.
+- **Checking:** [`dapp/nostr-board.js`](../dapp/nostr-board.js) posts, reads and checks them. Trust nothing in a post:
+  simulate the settle before sending.
 
 **Running a relayer.** [`worker-relay/src/open-relayer.js`](../worker-relay/src/open-relayer.js) is a
 complete one. It:
@@ -62,6 +79,10 @@ RELAYER_KEY=0x… RPC_URL=https://… node src/open-relayer.js     # MARGIN_BPS=
 
 [`tools/community-runner.mjs settles`](../tools/community-runner.mjs) does the same from the repository root with no
 `worker-relay` install, beside the header and proof modes ([COMMUNITY-OPS.md](./COMMUNITY-OPS.md)).
+
+`open-relayer.js` is the smallest one: it reads this API and counts tETH fees only.
+[`tools/community-runner.mjs`](../tools/community-runner.mjs) `settles` also reads the Nostr board and counts TAC
+fees ([COMMUNITY-OPS.md](./COMMUNITY-OPS.md)).
 
 Other senders take jobs too, Tacit's relay among them. Simulate before every send: if you lose the race,
 the cost is that simulation, not a reverted transaction.
@@ -164,6 +185,8 @@ proves in time goes to the network as before, so a worker that stops only stops 
 **Who may prove what.** The API knows each worker by a bearer token (`PROVER_WORKER_TOKENS`, `name:token[:classes]`).
 The `private` class carries a user's witness, so it goes only to workers Tacit runs or has named for it; the `public` class
 is work whose input is public anyway. A proof the pool refuses counts against its worker and the job goes on to the network.
+Public jobs are also open to anyone with no token, named by the address their points go to: `POST /prover/community/claim`
+and `/prover/community/result` (the `board` mode in [COMMUNITY-OPS.md](./COMMUNITY-OPS.md#board-opt-in-not-part-of-all)).
 
 **Sealed inputs.** A page can keep an op from the relay and the API altogether: it builds the program input itself
 (`dapp/sp1-stdin.js`, the same bytes the relay would build), encrypts it to one worker's `pubkey` from the board

@@ -24,8 +24,10 @@ export const CBTC_ZK_ASSET_ID = '0x62a20d98fc1cd20289621d1315294cb8772f934d822e4
 
 const DUST = 546;
 const P2WPKH_DUST = 294;
-const MIN_RELAY_RATE = 1;
+// sat/vB: Bitcoin Core's default minimum relay fee. The page's quoted rate follows the recent blocks (fee-floor.js, never under twice this), so it can be under 1.
+const MIN_RELAY_RATE = 0.1;
 const MAX_NOTES = 24;
+const PICK_STEPS = 200_000;               // search steps pickNotes takes before it gives up
 const DEFAULT_MAX_FEE_SATS = 100_000;     // guards against a mistyped fee rate
 const KERNEL_DOMAIN = 'tacit-kernel-v1';
 
@@ -148,7 +150,7 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
     const notes = normNotes(notesIn, vBtc, xonlyHex);
 
     const rate = Number(feeRate);
-    if (!Number.isFinite(rate) || rate < MIN_RELAY_RATE) throw new Error('cbtc-redeem: feeRate must be at least 1 sat/vB');
+    if (!Number.isFinite(rate) || rate < MIN_RELAY_RATE) throw new Error('cbtc-redeem: feeRate must be at least 0.1 sat/vB');
     const fee = (vb) => Math.ceil(vb * rate);
 
     // Spending the lock, a note or another lock as funding would forfeit a bond.
@@ -340,23 +342,30 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
     return { version: new DataView(b.buffer, b.byteOffset, 4).getUint32(0, true), locktime, inputs, outputs };
   }
 
-  // Notes summing to exactly vBtc (the burn takes no change), fewest first, among those the reflection has credited and Bitcoin has
-  // confirmed; null when none do.
+  // A discovered output this key can read as cBTC, and whether a redeem can burn it: `live` is true once Bitcoin's proof on Ethereum
+  // holds the note (the proof folds a redeem only over notes it holds), and `credited` is false for a mint transaction that is not the
+  // one recorded for its bridge.
+  const isCbtc = (x) => x.amount != null && BigInt(x.amount) > 0n && (x.assetId == null || lc(x.assetId) === lc(CBTC_ZK_ASSET_ID));
+  const burnable = (x) => x.live === true && x.confirmed !== false && x.credited !== false;
+
+  // Notes summing to exactly vBtc (the burn takes no change), fewest first, among those Bitcoin's proof holds; null when none do,
+  // or when none is found within a fixed number of steps (a long list of notes that cannot match stays quick).
   function pickNotes(notes, vBtc) {
     const want = BigInt(vBtc);
-    const usable = (notes || []).filter((x) => x.amount != null && BigInt(x.amount) > 0n && x.credited === true && x.confirmed !== false && x.live !== false
-      && (x.assetId == null || lc(x.assetId) === lc(CBTC_ZK_ASSET_ID)))
+    const usable = (notes || []).filter((x) => isCbtc(x) && burnable(x))
       .sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : BigInt(b.amount) < BigInt(a.amount) ? -1 : 0));
     const suffix = new Array(usable.length + 1).fill(0n);
     for (let i = usable.length - 1; i >= 0; i--) suffix[i] = suffix[i + 1] + BigInt(usable[i].amount);
+    let budget = PICK_STEPS;
     const go = (i, left, k, chosen) => {
+      if (--budget < 0) return null;
       if (left === 0n) return k === 0 ? chosen : null;
       if (k === 0 || i >= usable.length || suffix[i] < left) return null;
       const a = BigInt(usable[i].amount);
       if (a <= left) { const r = go(i + 1, left - a, k - 1, [...chosen, usable[i]]); if (r) return r; }
       return go(i + 1, left, k, chosen);
     };
-    for (let k = 1; k <= Math.min(MAX_NOTES, usable.length); k++) { const r = go(0, want, k, []); if (r) return r; }
+    for (let k = 1; k <= Math.min(MAX_NOTES, usable.length) && budget > 0; k++) { const r = go(0, want, k, []); if (r) return r; }
     return null;
   }
 
@@ -374,8 +383,8 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
 
   // The next step to get a lock's bitcoin back, from facts already read:
   //   done / gone / unminted   the pool has it redeemed / it was spent without a redeem / no cBTC was minted on it
-  //   ready      notes on Bitcoin sum to exactly the lock
-  //   arriving   a bridge of cBTC to Bitcoin is under way
+  //   ready      notes Bitcoin's proof holds sum to exactly the lock
+  //   arriving   a bridge of cBTC to Bitcoin is under way, or a note is there that the proof has not reached yet
   //   bridge     bridge `bridge` (the shortfall plus the relay fee) from the private balance
   //   buy        the private balance is short by `lack`
   //   toobig     the bridge needed is over the cap
@@ -385,10 +394,11 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
     if (lockState.redeemed) return { step: 'done' };
     if (lockState.spent) return { step: 'gone' };
     if (lockState.minted === false) return { step: 'unminted' };
-    const usable = notes.filter((x) => x.amount != null && x.credited === true && x.confirmed !== false && x.live !== false && (x.assetId == null || lc(x.assetId) === lc(CBTC_ZK_ASSET_ID)));
+    const mine = notes.filter(isCbtc), usable = mine.filter(burnable);
     const pick = pickNotes(usable, N);
     if (pick) return { step: 'ready', notes: pick, have: N };
-    if (bridging > 0) return { step: 'arriving', have: bestSubsetSum(usable.map((x) => BigInt(x.amount)), N) };
+    const coming = mine.some((x) => !burnable(x) && x.live !== false && x.credited !== false);
+    if (bridging > 0 || coming) return { step: 'arriving', have: bestSubsetSum(usable.map((x) => BigInt(x.amount)), N) };
     // A remainder under the bridge minimum cannot be bridged alone, so the whole lock is bridged again.
     const have = bestSubsetSum(usable.map((x) => BigInt(x.amount)), N);
     let short = N - have, bridge = short + BigInt(fee);
@@ -414,10 +424,52 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
     if (unspent && unspent.lock === false) problems.push('the lock output is already spent on Bitcoin');
     if (unspent && Array.isArray(unspent.notes) && unspent.notes.some((u) => u === false)) problems.push('a cBTC note is already spent on Bitcoin');
     notes.forEach((n, i) => {
-      if (n.live === false) problems.push(`cBTC note ${i + 1} is not held by Bitcoin's proof on Ethereum, so spending it would burn nothing`);
       if (n.confirmed === false) problems.push(`cBTC note ${i + 1} has not confirmed on Bitcoin yet`);
-      if (n.credited !== true) problems.push(`cBTC note ${i + 1} has not been credited by the reflection yet (spending it before then would burn it with no effect)`);
+      else if (n.live === false) problems.push(`cBTC note ${i + 1} is not held by Bitcoin's proof on Ethereum, so spending it would burn nothing`);
+      else if (n.live !== true) problems.push(`cBTC note ${i + 1} is not held by Bitcoin's proof on Ethereum yet (spending it before then would burn nothing)`);
+      if (n.credited === false) problems.push(`cBTC note ${i + 1} is not the transaction recorded for its bridge`);
     });
+    return { ok: problems.length === 0, problems };
+  }
+
+  // Whether a transaction's bytes are a redeem of this lock, as the proof classifies it.
+  function redeems(txHex, lock) {
+    const c = classifyConfidentialTx(stripHex(txHex));
+    return !!c && c.type === 'cbtc_redeem' && lc(c.lockTxid) === reverseHex(lock.txid) && Number(c.lockVout) === Number(lock.vout);
+  }
+
+  // A lock nothing was minted on, taken back: one transaction that spends the lock's output to `to` (default the key's P2WPKH), its fee
+  // out of the lock. Nothing is burned, so it is only for a lock with no cBTC and no bond on it (assessUnlock); with cBTC minted the same
+  // spend reads as a rug. Nothing is broadcast.
+  //   lock { txid, vout, value, spk } → { hex, txid, fee, outValue, vsize }
+  function buildUnlockTx({ prims, lock: lockIn, feeRate, to = null, maxFeeSats = DEFAULT_MAX_FEE_SATS } = {}) {
+    const P = primsOf(prims), lock = normLock(lockIn), signer = signerFor(lock.spk, P), rate = Number(feeRate);
+    if (!(rate >= MIN_RELAY_RATE)) throw new Error('cbtc-redeem: feeRate must be at least 0.1 sat/vB');
+    const toSpk = to ? (typeof to === 'string' ? hexBytes(to) : to) : P.p2wpkhScript(P.wallet.pub);
+    const prevouts = [{ value: lock.value, script: hexBytes(lock.spk) }];
+    const make = (value) => {
+      const tx = { version: 2, locktime: 0, inputs: [{ txid: lock.txid, vout: lock.vout, sequence: 0xfffffffd, witness: [] }], outputs: [{ value, script: toSpk }] };
+      tx.inputs[0].witness = signer.sign(tx, 0, prevouts);
+      return tx;
+    };
+    const vsize = vsizeOf(P, make(lock.value)), fee = Math.ceil(vsize * rate), outValue = lock.value - fee;
+    if (fee > maxFeeSats) throw new Error(`cbtc-redeem: a fee of ${fee} sats is over the ${maxFeeSats} this allows`);
+    if (outValue < DUST) throw new Error('cbtc-redeem: the lock is too small to pay for its own spend');
+    const tx = make(outValue);
+    return { hex: bytesHex(P.serializeTx(tx, true)), txid: P.txid(tx), fee, outValue, vsize };
+  }
+
+  // Whether a lock can be taken back with a plain spend, from facts the caller has just read: no cBTC minted on it, no bond on it (a
+  // lock is minted against only while its bond stands, so with none posted nothing can be minted while the spend confirms), and its
+  // output still unspent. `minted` and `escrow` are null when they could not be read.
+  function assessUnlock({ minted, escrow, lockState = null, spentBy = null } = {}) {
+    const problems = [];
+    if (minted == null) problems.push('whether cBTC was minted on this lock could not be read');
+    else if (minted) problems.push('this lock has cBTC minted on it, so its BTC comes back by a redeem, not a plain spend');
+    if (lockState && (lockState.spent || lockState.redeemed)) problems.push('this lock was already spent on Bitcoin');
+    if (escrow == null) problems.push('the bond on this lock could not be read');
+    else if (BigInt(escrow) > 0n) problems.push('a bond is still posted on this lock: take the bond back first');
+    if (spentBy) problems.push('the lock output is already spent on Bitcoin');
     return { ok: problems.length === 0, problems };
   }
 
@@ -442,5 +494,5 @@ export function makeCbtcRedeem({ pool, secp, sha256, prims: defaultPrims = null,
     return { commitTxid: built.commitTxid, revealTxid: built.revealTxid };
   }
 
-  return { kernelMsg, signerFor: (spk, prims) => signerFor(spk, primsOf(prims)), buildRedeemTxs, checkRedeemReveal, assessRedeem, pickNotes, planRedeem, bestSubsetSum, send };
+  return { kernelMsg, signerFor: (spk, prims) => signerFor(spk, primsOf(prims)), buildRedeemTxs, checkRedeemReveal, assessRedeem, pickNotes, planRedeem, bestSubsetSum, send, redeems, buildUnlockTx, assessUnlock };
 }

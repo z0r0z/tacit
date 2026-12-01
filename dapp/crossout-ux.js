@@ -1,13 +1,15 @@
 import { makeCrossoutMintReveal } from './crossout-mint-reveal.js';
 import { makeBtcWallet } from './bitcoin-taproot-wallet.js';
+import { makeBtcBind } from './btc-bind.js';
 
-export const CROSSOUT_BETA_CAP_RAW = 100_000_000_000n;
-export const CROSSOUT_TETH_CAP_RAW = 50_000_000n;
-export const CROSSOUT_TETH_MIN_RAW = 100_000n;           // 0.001 tETH while the bridge is new: small enough to try, and a bridge must still exceed its relay fee
-export const CROSSOUT_CBTC_CAP_RAW = 50_000_000n;
+// What one note holds (a u64 of units): no bridge is capped below it. Each asset keeps a minimum, so a bridge is more than its fees.
+export const NOTE_MAX_RAW = 10n ** 18n;
+export const CROSSOUT_TETH_MIN_RAW = 100_000n;           // 0.001 tETH: small enough to try, and a bridge must still exceed its relay fee
 export const CROSSOUT_CBTC_MIN_RAW = 1_000n;
-export const CROSSOUT_CUSD_CAP_RAW = 100_000_000_000n;    // 1,000 cUSD while the bridge is new
 export const CROSSOUT_CUSD_MIN_RAW = 1_000_000_000n;      // 10 cUSD: a bridge must still exceed its relay fee
+// cUSDT is in the pool at USDT's own six decimals (scale 1), not eight like the rest
+export const CROSSOUT_CUSDT_DEC = 6;
+export const CROSSOUT_CUSDT_MIN_RAW = 2_000_000n;         // 2 USDT: small enough to try with, and a bridge must still exceed its relay fee
 export const CROSSOUT_MINT_FEE_CEILING = 100;
 // How many times a burn's Bitcoin step is sent before the record stops offering it again: the first, and two more.
 export const CROSSOUT_MAX_MINT_ATTEMPTS = 3;
@@ -19,8 +21,8 @@ const stripHex = (h) => String(h).replace(/^0x/, '');
 const withHex = (h) => (String(h).startsWith('0x') ? String(h) : '0x' + String(h));
 const lc = (h) => String(h).toLowerCase();
 const now = () => Date.now();
-function units8(raw) {
-  const v = BigInt(raw), whole = (v / 100_000_000n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','), frac = (v % 100_000_000n).toString().padStart(8, '0').replace(/0+$/, '');
+function unitsDp(raw, dec = 8) {
+  const v = BigInt(raw), one = 10n ** BigInt(dec), whole = (v / one).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','), frac = (v % one).toString().padStart(dec, '0').replace(/0+$/, '');
   return frac ? `${whole}.${frac}` : whole;
 }
 function hexToBytesLocal(h) { const s = String(h).replace(/^0x/, ''); const a = new Uint8Array(s.length / 2); for (let i = 0; i < a.length; i++) a[i] = parseInt(s.slice(2 * i, 2 * i + 2), 16); return a; }
@@ -49,11 +51,15 @@ export function makeCrossoutUx(deps) {
   const {
     network = 'mainnet', hrp = 'bc', workerBase, fetchImpl, storage: storageIn = null,
     secp, hmac, sha256, crossOut, pool, rpc, evmLog, tacAssetId, assets: assetsIn = null, chain, postHint = null, feeCeiling = CROSSOUT_MINT_FEE_CEILING, poolAddress = null, deployBlock = 0, nullifierSpent = null,
+    // a bridge that arrives ready for Ethereum: Tacit's transfer codec (adaptor-btc-tx.js tacitKit) and the pool's chain binding
+    bindKit = null, bindTarget = null,
+    clock = null,                                  // a test's clock; the page's is Date.now
   } = deps || {};
+  const now = clock || (() => Date.now());
   for (const [k, v] of Object.entries({ workerBase, secp, hmac, sha256, crossOut, pool, rpc, evmLog, chain })) {
     if (v == null) throw new Error(`crossout-ux: deps.${k} required`);
   }
-  const ASSETS = (assetsIn || (tacAssetId ? [{ assetId: tacAssetId, ticker: 'TAC', capRaw: CROSSOUT_BETA_CAP_RAW }] : [])).map((a) => ({ ...a, assetId: withHex(a.assetId), capRaw: BigInt(a.capRaw), minRaw: BigInt(a.minRaw || 0) }));
+  const ASSETS = (assetsIn || (tacAssetId ? [{ assetId: tacAssetId, ticker: 'TAC' }] : [])).map((a) => ({ ...a, assetId: withHex(a.assetId), capRaw: BigInt(a.capRaw ?? NOTE_MAX_RAW), minRaw: BigInt(a.minRaw || 0) }));
   if (!ASSETS.length) throw new Error('crossout-ux: deps.tacAssetId or deps.assets required');
   const assetOf = (id) => ASSETS.find((a) => lc(stripHex(a.assetId)) === lc(stripHex(id || ''))) || null;
   const storage = storageIn || defaultStorage();
@@ -102,8 +108,8 @@ export function makeCrossoutUx(deps) {
       const value = BigInt(n.value), a = assetOf(n.asset);
       let reason = null;
       if (!a) reason = ASSETS.length === 1 ? `not ${ASSETS[0].ticker}` : 'not an asset this bridge takes';
-      else if (value > a.capRaw) reason = `over the ${units8(a.capRaw)} ${a.ticker} beta limit — send part of it to yourself first to split off a smaller note`;
-      else if (value < a.minRaw) reason = `under the ${units8(a.minRaw)} ${a.ticker} minimum`;
+      else if (value > a.capRaw) reason = `more than one bridge carries (${unitsDp(a.capRaw, a.dec)} ${a.ticker}) — send part of it to yourself first to split off a smaller note`;
+      else if (value < a.minRaw) reason = `under the ${unitsDp(a.minRaw, a.dec)} ${a.ticker} minimum`;
       else if (n.confirmed === false) reason = 'unconfirmed';
       else if (isReserved(n.nullifier)) reason = 'already bridging';
       return { ...n, eligible: !reason, reason };
@@ -132,7 +138,7 @@ export function makeCrossoutUx(deps) {
     return _anyRecordMatching((r) => r.mint && r.mint.fundingUtxo && `${stripHex(r.mint.fundingUtxo.txid).toLowerCase()}:${Number(r.mint.fundingUtxo.vout)}` === id);
   }
 
-  function deriveDest(walletPriv, nullifier, amount, assetId, destXonly) {
+  function destBlinding(walletPriv, nullifier) {
     const privBytes = walletPriv instanceof Uint8Array ? walletPriv : hexToBytesLocal(stripHex(walletPriv));
     const domain = new TextEncoder().encode('tacit-crossout-blinding-v1');
     const nullifierBytes = hexToBytesLocal(stripHex(nullifier));
@@ -141,7 +147,10 @@ export function makeCrossoutUx(deps) {
     const raw = hmac(sha256, privBytes, msg);
     let b = 0n; for (const x of raw) b = (b << 8n) | BigInt(x);
     b %= secp.CURVE.n;
-    const { cx, cy } = pool.commitXY(BigInt(amount), b === 0n ? 1n : b);
+    return b === 0n ? 1n : b;
+  }
+  function deriveDest(walletPriv, nullifier, amount, assetId, destXonly) {
+    const { cx, cy } = pool.commitXY(BigInt(amount), destBlinding(walletPriv, nullifier));
     return { cx, cy, destCommitment: pool.btcNoteLeaf(withHex(assetId), cx, cy, withHex(destXonly)) };
   }
 
@@ -196,7 +205,7 @@ export function makeCrossoutUx(deps) {
     return d;
   }
 
-  async function start({ note, walletPriv, fee = 0n, selfRelay = false, selfSettle = null, waitOpts = undefined }) {
+  async function start({ note, walletPriv, fee = 0n, selfRelay = false, selfSettle = null, waitOpts = undefined, ready = false }) {
     const walletPub = secp.getPublicKey(walletPriv, true);
     const id = note.nullifier;
     const a = assetOf(note.asset);
@@ -205,9 +214,11 @@ export function makeCrossoutUx(deps) {
     if (earlier && earlier.stage !== 'settling') throw new Error('crossout-ux: a bridge already exists for this note');
     if (!earlier && isReserved(id)) throw new Error('crossout-ux: this note is already reserved by another bridge in progress');
     const value = BigInt(note.value); fee = BigInt(fee);
-    if (value > a.capRaw) throw new Error('crossout-ux: over the beta cap');
+    if (value > a.capRaw) throw new Error('crossout-ux: more than one bridge carries');
     if (value < a.minRaw) throw new Error('crossout-ux: under the minimum');
     if (fee < 0n || fee >= value) throw new Error('crossout-ux: the relay fee must be under the note');
+    // ready: the note it mints on Bitcoin is bound to the pool right after, so it can come back by the fast lane (TAC only)
+    const bindOnArrival = !!ready && !!bindKit && !!bindTarget && a.ticker === 'TAC';
 
     const destXonly = bytesToHexLocal(freshPrims(walletPriv).wallet.xonly());
     const amount = value - fee;
@@ -217,7 +228,7 @@ export function makeCrossoutUx(deps) {
     const attempts = [...new Set([...(earlier ? earlier.source.attempts || [earlier.source.fee] : []), fee].map(String))];
     const intent = putRecord({
       id, network, walletPub: bytesToHexLocal(walletPub), stage: 'settling', createdAt: earlier ? earlier.createdAt : now(), startBlock, dests,
-      source: { nullifier: id, value, amount, fee, attempts, assetId: a.assetId, ticker: a.ticker }, destXonly,
+      source: { nullifier: id, value, amount, fee, attempts, assetId: a.assetId, ticker: a.ticker }, destXonly, ...(bindOnArrival ? { ready: true } : {}),
     });
     if (!getRecord(walletPub, id)) throw new Error('crossout-ux: this browser cannot keep the bridge record (its storage is blocked), so nothing was burned');
     if (earlier) {
@@ -235,7 +246,7 @@ export function makeCrossoutUx(deps) {
     const rec = {
       id, network, walletPub: bytesToHexLocal(walletPub), stage: 'settled', createdAt: intent.createdAt,
       source: { nullifier: id, value, amount, fee, assetId: a.assetId, ticker: a.ticker },
-      destXonly,
+      destXonly, ...(bindOnArrival ? { ready: true } : {}),
       settle: {
         txHash: r.txHash || null, claimId: co.claimId, cx: co.cx, cy: co.cy, destCommitment: co.destCommitment,
         ethBlock: r.ethBlock, claimIdVerified: !!r.claimIdVerified, claimIdNote: r.claimIdNote,
@@ -299,8 +310,9 @@ export function makeCrossoutUx(deps) {
       if (coin) { haveSats = Number(coin.value) || 0; confirmed = !coin.status || coin.status.confirmed !== false; }
     } catch (e) { warnings.push({ name: 'funding-unreadable', detail: String((e && e.message) || e) }); read = false; }
     // The coin pays the Bitcoin step, hours after the burn, so a bridge may start without it: these are warnings, not problems, and
-    // the burn's row asks for the sats again when the step is due.
-    if (read) {
+    // the burn's row asks for the sats again when the step is due. With the relay ready, the relay pays it, and no coin is asked for.
+    const relay = await relayInfo();
+    if (read && !relay?.ready) {
       if (haveSats < needSats) warnings.push({ name: 'funding', detail: haveSats ? `${haveSats} sats in the ${pending ? 'next' : 'largest'} free coin` : 'no free coin' });
       else if (!confirmed) warnings.push({ name: 'funding-unconfirmed', detail: `${haveSats} sats, not yet confirmed` });
     }
@@ -317,7 +329,58 @@ export function makeCrossoutUx(deps) {
       if (reflection.lagBlocks > 144) warnings.push({ name: 'reflection-behind', detail: `${reflection.lagBlocks} Bitcoin blocks` });
       if (coverage.behindBlocks == null || coverage.behindBlocks > 1800) warnings.push({ name: 'coverage-behind', detail: coverage.behindBlocks == null ? 'no view yet' : `${coverage.behindBlocks} Ethereum blocks` });
     } catch (e) { problems.push({ name: 'proof-unreadable', detail: String((e && e.message) || e) }); }
-    return { ok: problems.length === 0, problems, warnings, feeRate: rate, needSats, estSats, haveSats, pending, address, reflection, coverage };
+    return { ok: problems.length === 0, problems, warnings, feeRate: rate, needSats, estSats, haveSats, pending, address, reflection, coverage, relay: { ready: !!relay?.ready } };
+  }
+
+  // Tacit's relay sends the Bitcoin step from its own sats while it can (worker/src/crossout-relay.js: any coin may pay for it; the
+  // owner is read from the reveal's output only). The page asks once the burn is settled and the relay says it is ready, and waits on
+  // it; a step the relay declines (its budget, its coins, a limit), or one it has not started RELAY_GRACE_MS after the proof covers the
+  // burn, is the page's to send from the holder's own sats, as it always was.
+  // A step the relay says it sent is waited on for 12 hours; if it has not credited by then (the relay stopped, or its transaction is stuck
+  // under a fee spike), the page sends its own: the reflection credits a claim once, so the worst case is the holder's sats spent on the second.
+  const RELAY_GRACE_MS = 3 * 3600e3, RELAY_SENT_GRACE_MS = 12 * 3600e3, RELAY_PAGE_SENDS = new Set(['declined', 'rejected', 'expired', 'failed']);
+  const RELAY_BUSY = new Set(['signing', 'sent', 'minted', 'elsewhere']);
+  let relayInfoAt = 0, relayInfoV = null;
+  async function relayInfo() {
+    if (now() - relayInfoAt < 60e3) return relayInfoV;
+    relayInfoAt = now();
+    try { const r = await callWorker('GET', '/crossout/relay/info'); relayInfoV = r && !r.error ? r : null; } catch { relayInfoV = null; }
+    return relayInfoV;
+  }
+  async function relayAsk(rec) {
+    if (rec.relay || !rec.destXonly || !rec.settle || !rec.settle.claimIdVerified || !rec.settle.cx) return rec;
+    if (!(await relayInfo())?.ready) return rec;
+    let r = null;
+    try {
+      r = await callWorker('POST', '/crossout/relay', { claimId: rec.settle.claimId, assetId: rec.source.assetId, cx: rec.settle.cx, cy: rec.settle.cy, destXonly: rec.destXonly, ethBlock: rec.settle.ethBlock });
+    } catch { return rec; }
+    if (!r || r.error || !r.status) return rec;      // not taken yet (the claim not read yet, or the relay off): asked again on the next step
+    return putRecord({ ...rec, relay: { status: r.status, askedAt: now() } });
+  }
+  // [true, rec] while the step is the relay's (asked and within the grace, or in flight); [false, rec] when it is the page's.
+  async function relayHolds(rec) {
+    if (!rec.relay || RELAY_PAGE_SENDS.has(rec.relay.status)) return [false, rec];
+    let r = null;
+    try { r = await callWorker('GET', `/crossout/relay?claim=${stripHex(rec.settle.claimId)}`); } catch {}
+    const st = r && !r.error && r.status ? r.status : rec.relay.status;
+    if (st !== rec.relay.status || (r && r.revealTxid && r.revealTxid !== rec.relay.revealTxid) || (r && r.sentAt && r.sentAt !== rec.relay.sentAt)) {
+      rec = putRecord({ ...rec, relay: { ...rec.relay, status: st, ...(r && r.revealTxid ? { revealTxid: r.revealTxid } : {}), ...(r && r.sentAt ? { sentAt: r.sentAt } : {}), ...(r && r.reason ? { reason: r.reason } : {}) } });
+    }
+    if (RELAY_PAGE_SENDS.has(st)) return [false, rec];
+    if (st === 'sent' && Number(rec.relay.sentAt) && now() - Number(rec.relay.sentAt) > RELAY_SENT_GRACE_MS) return [false, rec];
+    if (RELAY_BUSY.has(st)) return [true, rec];
+    return [now() - Number(rec.coveredAt || now()) < RELAY_GRACE_MS, rec];
+  }
+
+  // A claim already minted on Bitcoin by another pair (another browser's copy of the same bridge, or one signed again) is not minted
+  // twice: the reflection skips a second mint of a claim, so its sats would be spent for nothing. The worker reports the claim's recorded
+  // mint whatever txid is asked about; a record whose own reveal is the recorded one is left to the stages that follow it.
+  async function mintedElsewhere(rec) {
+    let st = null;
+    try { st = await callWorker('GET', `/crossout/minted?asset=${stripHex(rec.source.assetId)}&claim=${stripHex(rec.settle.claimId)}&txid=${'00'.repeat(32)}`); } catch { return null; }
+    if (!st || st.error || st.status !== 'minted' || !st.mintedTxid) return null;
+    if (rec.mint && lc(stripHex(rec.mint.revealTxid)) === lc(stripHex(st.mintedTxid))) return null;
+    return putRecord({ ...rec, stage: 'minted', mintedAt: now(), creditedTxid: String(st.mintedTxid), mintedElsewhere: true });
   }
 
   const STAGE_ADVANCE = {
@@ -326,11 +389,15 @@ export function makeCrossoutUx(deps) {
       if (!rec.settle.claimIdVerified) {
         throw new Error(`crossout-ux: claimId not corroborated against the CrossOutRecorded event (${rec.settle.claimIdNote || 'unknown reason'}) — this bridge cannot proceed safely; contact support with this record's id`);
       }
+      rec = await relayAsk(rec);
       const covers = await callWorker('GET', `/reflection/eth-state/covers?block=${rec.settle.ethBlock}`);
       if (!covers || covers.covered !== true) return rec;
       return putRecord({ ...rec, stage: 'covered', coveredAt: now() });
     },
     covered: async (rec, { walletPriv, allowHighFee }) => {
+      { const done = await mintedElsewhere(rec); if (done) return done; }
+      rec = await relayAsk(rec);
+      { const [relays, r] = await relayHolds(rec); if (relays) return r; rec = r; }
       if (!walletPriv) throw new Error('crossout-ux: this stage needs the wallet key');
       const P = freshPrims(walletPriv);
       const feeRate = await chain.getFeeRate('priority');
@@ -350,6 +417,7 @@ export function makeCrossoutUx(deps) {
       });
     },
     'mint-signed': async (rec) => {
+      { const done = await mintedElsewhere(rec); if (done) return done; }
       await chain.broadcastWithRetry(rec.mint.commitHex);
       await chain.broadcastWithRetry(rec.mint.revealHex);
       if (postHint) { try { postHint(rec.mint.revealTxid, 0); } catch {} }
@@ -359,6 +427,7 @@ export function makeCrossoutUx(deps) {
       const rv = await chainTx(rec.mint.revealTxid);
       if (rv.state === 'present' && rv.confirmed) return putRecord({ ...rec, stage: 'mint-confirmed', confirmedAt: now() });
       if (rv.state === 'unknown') return rec;
+      if (rv.state === 'absent') { const done = await mintedElsewhere(rec); if (done) return done; }
       const refused = [];
       for (const hex of [rec.mint.commitHex, rec.mint.revealHex]) {
         try { await chain.broadcastWithRetry(hex); } catch (e) { const m = String((e && e.message) || e); if (!/already|known|in block|in mempool/i.test(m)) refused.push(m); }
@@ -374,23 +443,75 @@ export function makeCrossoutUx(deps) {
     'mint-rejected': async (rec) => checkCredited(rec),
   };
   async function checkCredited(rec) {
+    const keep = putRecord;
     let st;
     try {
       const q = `asset=${stripHex(rec.source.assetId)}&claim=${stripHex(rec.settle.claimId)}&txid=${stripHex(rec.mint.revealTxid)}`;
       st = await callWorker('GET', `/crossout/minted?${q}`);
     } catch { return rec; }
     if (!st || st.error || st.decided !== true) return rec;
-    if (st.minted === true) return putRecord({ ...rec, stage: 'minted', mintedAt: now() });
-    if (st.mintedTxid) return putRecord({ ...rec, stage: 'minted', mintedAt: now(), creditedTxid: String(st.mintedTxid) });
+    if (st.minted === true) return keep({ ...rec, stage: 'minted', mintedAt: now() });
+    if (st.mintedTxid) return keep({ ...rec, stage: 'minted', mintedAt: now(), creditedTxid: String(st.mintedTxid) });
     if (rec.stage === 'mint-rejected') return rec;
-    return putRecord({ ...rec, stage: 'mint-rejected', rejectedAt: now(), rejectedStatus: st.status || null });
+    return keep({ ...rec, stage: 'mint-rejected', rejectedAt: now(), rejectedStatus: st.status || null });
+  }
+
+  // A ready bridge is done when its mint is credited, like any other; what it minted is then bound to the pool where it landed
+  // (btc-bind.js): one transfer from the key's Taproot address to itself, signed by key path, so once the reflection has it the
+  // note moves back to Ethereum by the fast lane. Its opening is the one the burn committed (destBlinding), checked against the
+  // minted commitment. The pair is kept before it is sent, and sent again until Bitcoin has it. `bindDue` lists the bridges this
+  // waits on; a failure is kept on the record (`bindError`) and rests as the Bitcoin step's do.
+  const bindDue = (rec) => rec.stage === 'minted' && !!rec.ready && !(rec.bind && rec.bind.sent) && !!bindKit && !!bindTarget;
+  async function bindNow(walletPub, id, { walletPriv, allowHighFee = false } = {}) {
+    const rec = getRecord(walletPub, id);
+    if (!rec || !bindDue(rec)) return rec;
+    if (!walletPriv) throw new Error('crossout-ux: making it ready needs the wallet key');
+    if (lc(bytesToHexLocal(secp.getPublicKey(walletPriv, true))) !== lc(rec.walletPub)) throw new Error('crossout-ux: this bridge belongs to another key');
+    if (inFlight.has(id) || !tryAcquireLease(id)) return rec;
+    inFlight.add(id);
+    try {
+      const done = await bindArrived(rec, { walletPriv, allowHighFee });
+      return done.bindError ? putRecord({ ...done, bindError: null }) : done;
+    } catch (e) {
+      const cur = getRecord(walletPub, id) || rec;
+      putRecord({ ...cur, bindError: { message: String((e && e.message) || e), at: now(), ...(e && e.feeWait ? { feeWait: true } : {}), ...(e && e.fundWait ? { fundWait: true, address: e.address } : {}) } });
+      throw e;
+    } finally { inFlight.delete(id); releaseLease(id); }
+  }
+  async function bindArrived(rec, { walletPriv, allowHighFee = false }) {
+    if (rec.bind && rec.bind.revealHex && !rec.bind.sent) {
+      await chain.broadcastWithRetry(rec.bind.commitHex);
+      await chain.broadcastWithRetry(rec.bind.revealHex);
+      return putRecord({ ...rec, bind: { ...rec.bind, sent: true, sentAt: now() } });
+    }
+    const P = freshPrims(walletPriv);
+    const amount = BigInt(rec.source.amount), blinding = destBlinding(walletPriv, rec.id);
+    const { cx, cy } = pool.commitXY(amount, blinding);
+    if (lc(stripHex(cx)) !== lc(stripHex(rec.settle.cx)) || lc(stripHex(cy)) !== lc(stripHex(rec.settle.cy))) throw new Error('crossout-ux: the minted note does not open from this key, so it was not made ready');
+    if (lc(rec.destXonly) !== lc(bytesToHexLocal(P.wallet.xonly()))) throw new Error('crossout-ux: the minted note is not at this key\'s Taproot address');
+    const feeRate = await chain.getFeeRate('priority');
+    if (!allowHighFee && Number(feeRate) > feeCeiling) throw Object.assign(new Error(`crossout-ux: Bitcoin fees are high right now (${Math.round(feeRate)} sat/vB), so making it ready waits for them to fall under ${feeCeiling}`), { feeWait: true });
+    const satsUtxos = (await chain.pickSafeCommitSats(await chain.getUtxos(P.wallet.address()))).map((u) => ({ txid: u.txid, vout: u.vout, value: Number(u.value) }));
+    const binder = makeBtcBind({ prims: P, kit: bindKit, target: bindTarget() });
+    let pair;
+    try {
+      pair = binder.bindTransfer({ asset: hexToBytesLocal(stripHex(rec.source.assetId)), notes: [{ txid: stripHex(rec.mint.revealTxid), vout: 0, value: P.DUST, amount, blinding, taproot: true }], sizes: [amount], satsUtxos, feeRate: Math.max(1, Math.ceil(Number(feeRate) || 3)) });
+    } catch (e) {
+      const short = String(e && e.message).match(/not enough sats[^(]*\(need (\d+), have (\d+)\)/);
+      if (short) throw Object.assign(new Error(`crossout-ux: making it ready needs a free coin of ${short[1]} sats at ${P.wallet.address()}`), { fundWait: true, needSats: Number(short[1]), haveSats: Number(short[2]), address: P.wallet.address() });
+      throw e;
+    }
+    const kept = putRecord({ ...rec, bind: { commitHex: pair.commitHex, revealHex: pair.revealHex, commitTxid: pair.commitTxid, txid: pair.revealTxid, sent: false } });
+    await chain.broadcastWithRetry(pair.commitHex);
+    await chain.broadcastWithRetry(pair.revealHex);
+    return putRecord({ ...kept, bind: { ...kept.bind, sent: true, sentAt: now() } });
   }
 
   async function callWorker(method, path, body) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) throw new Error('crossout-ux: no fetch implementation');
     const url = `${workerBase}${path}${path.includes('?') ? '&' : '?'}network=${network}`;
-    const res = await f(url, method === 'GET' ? undefined : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await f(url, method === 'GET' ? { signal: AbortSignal.timeout(30e3) } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return res.json();
   }
   function fetchChainJson(path) { return callWorker('GET', `/chain${path}`); }
@@ -398,7 +519,7 @@ export function makeCrossoutUx(deps) {
     const f = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!f) return { state: 'unknown' };
     try {
-      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`);
+      const res = await f(`${workerBase}/chain/tx/${stripHex(txid)}?network=${network}`, { signal: AbortSignal.timeout(30e3) });
       if (res.status === 404) return { state: 'absent' };
       if (!res.ok) return { state: 'unknown' };
       const j = await res.json().catch(() => null);
@@ -463,8 +584,9 @@ export function makeCrossoutUx(deps) {
   function list(walletPub) { return loadAll(walletPub); }
   function abandon(walletPub, id) { saveAll(walletPub, loadAll(walletPub).filter((r) => r.id !== id)); }
 
-  async function recoverFromEthTx(settleTxHash, walletPriv, { amount } = {}) {
-    if (amount == null) throw new Error('crossout-ux: recoverFromEthTx needs { amount } -- the value that arrives on Bitcoin, the note less any relay fee (not recoverable from chain data alone)');
+  // `amountOf(dec)`: the amount as typed, read in the decimals of the asset the burn turns out to be (cUSDT has 6, the rest 8)
+  async function recoverFromEthTx(settleTxHash, walletPriv, { amount, amountOf = null } = {}) {
+    if (amount == null && typeof amountOf !== 'function') throw new Error('crossout-ux: recoverFromEthTx needs { amount } -- the value that arrives on Bitcoin, the note less any relay fee (not recoverable from chain data alone)');
     const walletPub = secp.getPublicKey(walletPriv, true);
     const receipt = await rpc('eth_getTransactionReceipt', [settleTxHash]);
     if (!receipt) throw new Error('crossout-ux: no receipt for this transaction hash (not yet mined, or wrong network)');
@@ -476,6 +598,10 @@ export function makeCrossoutUx(deps) {
     const ev = events[0];
     const a = assetOf(ev.assetId);
     if (!a) throw new Error('crossout-ux: this crossOut is for a different asset');
+    if (amount == null) {
+      amount = amountOf(a.dec ?? 8);
+      if (amount == null) throw new Error(`That amount has more decimals than ${a.ticker} has (${a.dec ?? 8}).`);
+    }
 
     const destXonly = bytesToHexLocal(freshPrims(walletPriv).wallet.xonly());
     let dest = deriveDest(walletPriv, ev.nullifier, amount, a.assetId, destXonly), fee = null, value = null;
@@ -497,7 +623,9 @@ export function makeCrossoutUx(deps) {
       id: ev.nullifier, walletPub, a, amount, fee, value, destXonly, dest, ev, txHash: settleTxHash, ethBlock,
       note: 'recovered from the CrossOutRecorded event directly', recovered: true,
     });
-    return putRecord(rec);
+    let st = null;
+    try { st = await callWorker('GET', `/crossout/minted?asset=${stripHex(a.assetId)}&claim=${stripHex(ev.claimId)}&txid=${'00'.repeat(32)}`); } catch { }
+    return putRecord(st && !st.error && st.status === 'minted' ? { ...rec, stage: 'minted', mintedAt: now(), ...(st.mintedTxid ? { creditedTxid: String(st.mintedTxid) } : {}) } : rec);
   }
 
 
@@ -564,5 +692,5 @@ export function makeCrossoutUx(deps) {
     return out;
   }
 
-  return { CROSSOUT_BETA_CAP_RAW, network, assets: ASSETS, assetOf, eligibleNotes, isReserved, isFundingReserved, preflight, start, advance, resign, retryRejected, cancelIntent, recoverFromEthTx, recoverFromKey, resumeAll, list, abandon };
+  return { NOTE_MAX_RAW, relayInfo, network, assets: ASSETS, assetOf, eligibleNotes, isReserved, isFundingReserved, preflight, start, advance, bindDue, bindNow, resign, retryRejected, cancelIntent, recoverFromEthTx, recoverFromKey, resumeAll, list, abandon };
 }

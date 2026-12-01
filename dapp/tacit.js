@@ -3,9 +3,13 @@ import { sha256 } from './vendor/tacit-deps.min.js';
 import { ripemd160 } from './vendor/tacit-deps.min.js';
 import { keccak_256 } from './vendor/tacit-deps.min.js';
 import { hmac } from './vendor/tacit-deps.min.js';
+import { ETH_NODES } from './eth-nodes.js';
 import { hexToBytes, bytesToHex, concatBytes } from './vendor/tacit-deps.min.js';
 import { bech32, base58, base32 } from './vendor/tacit-deps.min.js';
 import { assertFreshRefundKey } from './amm-refund-key.js';
+import { buyerOpeningMsg } from './buyer-opening-msg.js';
+import { makeStealthWorkers } from './stealth-scan-workers.js';
+import { _stealthNetworkTagByte, isStealthEligibleKind, aggregateStealthEligibleInputPubkeys, deriveStealthEcdhSharedSecret, deriveStealthBlindingFromShared, computeStealthCommit, computeStealthTweakedSk, _stealthU32le, recipientScanTxForStealth } from './stealth-scan-core.js';
 let _satsConnectMod = null;
 let _satsConnectLoadP = null;
 function _satsConnectProviderPresent() {
@@ -40,10 +44,12 @@ import { prfRegister, prfLogin, loadPrfMap, savePrfMap, clearPrfMap, isPasskeyAv
 import { bppRangeProve, bppRangeVerify } from './bulletproofs-plus.js';
 import { makeConfidentialPool } from './confidential-pool.js';
 import { loadTrackedNotes } from './tracked-notes.js';
+import { makeLotHistory, traceAsk, withHistory } from './lot-history.js';
+import { sharedTreeWorkers } from './confidential-tree-workers-shared.js';
 import { makeConfidentialPoolUx, setExternalTacHolders, forgetKeys as forgetPoolKeys } from './confidential-pool-ux.js';
-import { makeBurnDepositUx, BURNDEP_BETA_CAP_RAW as BURNDEP_BETA_CAP_RAW_TAC } from './burndep-ux.js';
+import { makeBurnDepositUx } from './burndep-ux.js';
 import { makeTxArchive } from './tx-archive.js';
-import { makeCrossoutUx, CROSSOUT_BETA_CAP_RAW as CROSSOUT_TAC_CAP_RAW, CROSSOUT_TETH_CAP_RAW, CROSSOUT_TETH_MIN_RAW, CROSSOUT_CBTC_CAP_RAW, CROSSOUT_CBTC_MIN_RAW, CROSSOUT_CUSD_CAP_RAW, CROSSOUT_CUSD_MIN_RAW } from './crossout-ux.js';
+import { makeCrossoutUx, NOTE_MAX_RAW, CROSSOUT_TETH_MIN_RAW, CROSSOUT_CBTC_MIN_RAW, CROSSOUT_CUSD_MIN_RAW, CROSSOUT_CUSDT_DEC, CROSSOUT_CUSDT_MIN_RAW } from './crossout-ux.js';
 import { makeCrossoutNotes, p2trAddress as _crossoutP2trAddress } from './crossout-notes.js';
 import { renderConfidentialPoolTab } from './confidential-pool-tab.js';
 import { renderLanePanel } from './cross-chain-lane.js';
@@ -99,6 +105,9 @@ import * as ammEnvelopeMod from './amm-envelope.js';
 import * as ammReplayMod from './amm-replay.js';
 import { makeFarmRecovery } from './amm-farm-recovery.js';
 import { identityMessage } from './identity-message.js';
+// The relay's API goes through the private route when a forwarder answers it (dapp/private-route.js apiFetch). The pool client and the pages' own reads of the relay take their fetch from here at each
+// call, so a call made before this has loaded is a plain fetch, as it always was. A browser or a page without the route leaves it unset.
+import('./private-route.js').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
 
 if (typeof window !== 'undefined' && window.top !== window.self) throw new Error('tacit: refusing to run inside a frame');
 
@@ -123,7 +132,7 @@ function currentNetworkName() {
 }
 let NET = NETWORKS[currentNetworkName()];
 try { _setConfidentialNet(currentNetworkName()); } catch {}
-function fundHint() { return currentNetworkName() === 'signet' ? 'Use the faucet.' : 'Fund the wallet first.'; }
+function fundHint() { return 'Fund the wallet first.'; }
 const DUST = 546;
 
 const MAINNET_ALLOW_MINTABLE = true;
@@ -278,7 +287,11 @@ const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
 const WORKER_BAD_SESS_KEY = 'tacit-worker-bad-v1';
 const WORKER_BAD_TTL_MS = 5 * 60_000;
-let _workerKnownBad = true;
+// A page reads the chain from public explorers directly. A headless host whose address those explorers throttle (the hosted watchtower
+// on Render) sets __TACIT_CHAIN_VIA_WORKER__ before loading, and reads through the Tacit API's chain proxy first.
+// On such a host the proxy is known to be deployed, so its 404 (a transaction not on chain yet) is an answer, never a sign to stop using it.
+const _CHAIN_VIA_WORKER = typeof globalThis !== 'undefined' && globalThis.__TACIT_CHAIN_VIA_WORKER__ === true;
+let _workerKnownBad = !_CHAIN_VIA_WORKER;
 try {
   const raw = (typeof sessionStorage !== 'undefined') ? sessionStorage.getItem(WORKER_BAD_SESS_KEY) : null;
   if (raw) {
@@ -287,7 +300,7 @@ try {
   }
 } catch {}
 function _markWorkerKnownBad() {
-  if (_workerKnownBad) return;
+  if (_workerKnownBad || _CHAIN_VIA_WORKER) return;
   _workerKnownBad = true;
   try { sessionStorage.setItem(WORKER_BAD_SESS_KEY, String(Date.now())); } catch {}
   try { IPFS_GATEWAY = _ipfsGateway(); } catch {}
@@ -589,7 +602,7 @@ function isUnlockCancelled(e) {
   if (e.name === 'NotAllowedError') return true;
   return false;
 }
-function _passphraseModal({ mode, title, reason, errorHint }) {
+function _passphraseModal({ mode, title, reason, errorHint, submitLabel }) {
   return new Promise((resolve, reject) => {
     const modal   = document.getElementById('pass-modal');
     const titleEl = document.getElementById('pass-title');
@@ -625,7 +638,7 @@ function _passphraseModal({ mode, title, reason, errorHint }) {
     input2.autocomplete = 'new-password';
     field2.style.display = isNew ? '' : 'none';
     warn.style.display   = isNew ? '' : 'none';
-    submit.textContent   = isNew ? 'set passphrase' : 'unlock';
+    submit.textContent   = submitLabel || (isNew ? 'set passphrase' : 'unlock');
     submit.disabled = true;
 
     if (errorHint) {
@@ -690,8 +703,8 @@ function _passphraseModal({ mode, title, reason, errorHint }) {
   });
 }
 
-async function _promptNewPassphrase(reason) {
-  return _passphraseModal({ mode: 'new', title: 'set passphrase', reason });
+async function _promptNewPassphrase(reason, notice = null) {
+  return _passphraseModal({ mode: 'new', title: notice?.title || 'set passphrase', reason: notice?.text || reason, submitLabel: notice?.submit });
 }
 
 async function _promptUnlockPassphrase(errorHint) {
@@ -703,7 +716,11 @@ async function _promptUnlockPassphrase(errorHint) {
   });
 }
 
-function _exportKeyModal({ hex, allowAck, alreadyAcked, title = null, reason = null }) {
+// With a PQ ID the key alone does not open the TAC on the Tacit chain (its passkey or its backup phrase does): an export of the key says so.
+async function _pqExportNote(priv) {
+  try { return (await import('./tacit-chain-root.js')).keptRoot(priv) ? 'This key alone does not open your TAC on the Tacit chain: that also needs your PQ ID passkey or its 24-word backup phrase. Keep one of those too.' : null; } catch { return null; }
+}
+function _exportKeyModal({ hex, allowAck, alreadyAcked, title = null, reason = null, note = null }) {
   return new Promise((resolve) => {
     const modal = document.getElementById('export-modal');
     const text = document.getElementById('export-key-text');
@@ -721,7 +738,7 @@ function _exportKeyModal({ hex, allowAck, alreadyAcked, title = null, reason = n
     const defaultTitle = titleEl ? titleEl.textContent : '';
     const defaultReason = reasonEl ? reasonEl.textContent : '';
     if (titleEl) titleEl.textContent = title || defaultTitle;
-    if (reasonEl) reasonEl.textContent = reason || defaultReason;
+    if (reasonEl) reasonEl.textContent = (reason || defaultReason) + (note ? ` ${note}` : '');
     text.value = hex;
     ackBox.checked = false;
     ackLabel.style.display = (allowAck && !alreadyAcked) ? 'inline-flex' : 'none';
@@ -776,7 +793,7 @@ const wallet = {
       const reason = boundExtAddr
         ? `Set a passphrase to encrypt the in-browser tacit signing key linked to ${shorten(boundExtAddr, 8)}. Your connected wallet funds this key but does not sign envelopes.`
         : 'Set a passphrase to encrypt your in-browser tacit signing key. This key signs every confidential envelope you create.';
-      const passphrase = await _promptNewPassphrase(reason);
+      const passphrase = await _promptNewPassphrase(reason, boundExtAddr ? await _emptySlotNotice(boundExtAddr) : null);
       this.priv = secp.utils.randomPrivateKey();
       localStorage.setItem(key, await encryptPrivkey(this.priv, passphrase));
     } else if (shape === 'plaintext') {
@@ -870,6 +887,38 @@ function _slotPubHex(key) {
   const pub = readBlobPub(raw);
   return pub ? bytesToHex(pub) : 'locked';
 }
+// Other keys saved in this browser, for the notice shown before a new key is made for a connected wallet.
+function _savedWalletsElsewhere(skipKey) {
+  const out = [];
+  const base = `${WALLET_KEY_BASE}:${NET.name}`;
+  const open = wallet.pub ? bytesToHex(wallet.pub) : null;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || key === skipKey || (key !== base && !key.startsWith(`${base}:by:`))) continue;
+      const pub = _slotPubHex(key);
+      if (pub === null || pub === open) continue;
+      let address = null;
+      if (pub !== 'locked') { try { address = p2wpkhAddress(hexToBytes(pub)); } catch { continue; } }
+      out.push({ address, boundTo: key === base ? null : key.slice(base.length + 4) });
+    }
+  } catch {}
+  return out;
+}
+async function _emptySlotNotice(extAddr) {
+  try {
+    const m = await import('./empty-slot.js');
+    const log = _activityByWallet(loadActivity());
+    return await m.emptySlotNotice({
+      ext: extAddr,
+      saved: _savedWalletsElsewhere(walletStorageKey(extAddr)),
+      logged: { addrs: [...log.other.keys()], unknown: log.me ? 0 : log.unknown },
+      short: _walletTag,
+      apiJson,
+      apiText,
+    });
+  } catch { return null; }
+}
 function _slotHoldsOtherWallet(key) {
   const slotPub = _slotPubHex(key);
   if (slotPub === null) return false;
@@ -919,6 +968,7 @@ async function ensureBurnerBackedUp(opLabel) {
     reason:
       `[${tier}] this private key controls every tacit asset utxo in this browser. if you lose this browser's localStorage — cache clear, device loss, switching browsers — those assets are unrecoverable. ` +
       'copy the key into a password manager, paper backup, or hardware-wallet seed slip, then tick "mark as backed up" below to proceed. close without ticking to abort.',
+    note: await _pqExportNote(wallet.priv),
   });
   if (!acked) return false;
   markBurnerBackedUp();
@@ -1626,7 +1676,6 @@ async function _showPasskeyModal() {
 
 async function ensureSatsFunded(targetSats, opLabel) {
   const fmt = n => Number(n).toLocaleString('en-US');
-  const onSignet = NET.name === 'signet';
 
   let utxos;
   try { utxos = await getUtxos(wallet.address()); }
@@ -1713,42 +1762,6 @@ async function ensureSatsFunded(targetSats, opLabel) {
       } catch {}
     }
     toast('Funding tx broadcast but not yet visible — try the action again in a moment.', 'error');
-    return false;
-  }
-
-  if (onSignet && FAUCET_URL) {
-    const ok = await tacitConfirm({
-      title: 'Pull a faucet drip?',
-      body:
-        `${opLabel} needs ~${fmt(targetSats)} sats for fees (you have ${fmt(balance)}).\n\n` +
-        `Pull a faucet drip (~20,000 signet sats) to your tacit address now?`,
-      confirmLabel: 'Pull drip',
-    });
-    if (!ok) return false;
-    try {
-      const resp = await fetch(FAUCET_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: wallet.address() }),
-      });
-      const j = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
-      toast(`Drip sent: ${j.amount_sats} sats${j.txid ? ' · tx ' + j.txid.slice(0, 10) + '…' : ''} · waiting for mempool…`, 'success');
-    } catch (e) { toast(`Drip failed: ${e.message}`, 'error'); return false; }
-    const start = Date.now();
-    while (Date.now() - start < 45000) {
-      await new Promise(r => setTimeout(r, 2500));
-      try {
-        utxos = await getUtxos(wallet.address());
-        balance = utxos.reduce((a, u) => a + u.value, 0);
-        if (balance >= targetSats) {
-          toast(`Tacit funded · ${fmt(balance)} sats`, 'success');
-          refreshWallet().catch(() => {});
-          return true;
-        }
-      } catch {}
-    }
-    toast('Drip broadcast but not yet visible — try the action again in a moment.', 'error');
     return false;
   }
 
@@ -1911,6 +1924,20 @@ const extWallet = {
 
 const _API_MAX_INFLIGHT = 12;
 let _apiInflight = 0;
+// How many requests have been sent to an explorer (not answered from a cache): a scan that reads in windows looks at it to know whether a window used the network.
+let _apiFetchStarts = 0;
+let _txReadTurn = 0;
+// A transaction read from an explorer waits its turn: this page starts at most one every TX_READ_SPACING_MS, whoever asks (a scan, the scan that runs in the background, a walk
+// of a history), so readers at once do not add up to a rate an explorer refuses. A transaction already held (the caches answer before this) is not made to wait.
+let TX_READ_SPACING_MS = 150;
+let _txReadNextAt = 0;
+function setTxReadSpacingMs(ms) { TX_READ_SPACING_MS = Math.max(0, Number(ms) || 0); _txReadNextAt = 0; }
+async function _txReadWait() {
+  if (!TX_READ_SPACING_MS) return;
+  const now = Date.now(), at = Math.max(now, _txReadNextAt);
+  _txReadNextAt = at + TX_READ_SPACING_MS;
+  if (at > now) await new Promise((r) => setTimeout(r, at - now));
+}
 const _apiQueue = [];
 
 const _PER_BASE_MAX_INFLIGHT = 6;
@@ -1979,6 +2006,8 @@ const _CANDIDATE_BASES = {
   mainnet: [
     'https://mempool.emzy.de/api',
     'https://mempool.bitaroo.net/api',
+    'https://mempool.ninja/api',
+    'https://btcscan.org/api',
     'https://mempool.fra.mempool.space/api',
     'https://mempool.tk7.mempool.space/api',
     'https://mempool.va1.mempool.space/api',
@@ -2060,7 +2089,11 @@ function _noteTxServedBy(path, base) {
   if (m) _noteServed(_txServedBy, m[1], base);
 }
 const _explorerOperator = (base) => { try { const h = new URL(base).hostname; return /(^|\.)mempool\.space$/.test(h) ? 'mempool.space' : h; } catch { return String(base); } };
+// On a host that reads through the API's proxy the proxy is its one working source (the explorers throttle the host), and the proxy
+// already rests whichever explorer behind it is throttled: it is rested for a few seconds at most, never the minutes a Retry-After asks.
+const _PROXY_REST_MAX_MS = 5_000;
 function _markUnhealthy(base, ms, label) {
+  if (_CHAIN_VIA_WORKER && WORKER_BASE && String(base).startsWith(`${WORKER_BASE}/chain`)) ms = Math.min(ms, _PROXY_REST_MAX_MS);
   _apiHealth.set(base, { cooldownUntil: Date.now() + ms, lastErr: label });
   if (label === 'network') {
     try {
@@ -2175,6 +2208,8 @@ function _apiCanServeStaleOnError(e) {
     .test(String(e?.message || e || ''));
 }
 
+// What a node says when a transaction pays under its minimum fee: "min relay fee not met, 31 < 100", "mempool min fee not met, ...".
+const _FEE_NOT_MET = /min(imum)?( relay)? fee not met/i;
 function _rebroadcastToOtherBases(path, opts, acceptedBase, allBases) {
   if (path !== '/tx' || String(opts.method || 'GET').toUpperCase() !== 'POST') return;
   for (const base of allBases) {
@@ -2229,7 +2264,14 @@ async function _apiFetchUncached(path, opts = {}) {
     if (!bases.length) throw new Error('no chain API configured');
 
     const healthy = bases.filter(b => !_isCooling(b));
-    const healthyWithSlots = healthy.filter(b => _baseSlotsFree(b) > 0);
+    let healthyWithSlots = healthy.filter(b => _baseSlotsFree(b) > 0);
+    // A transaction is read from whichever explorer is up, and the first of them takes every read while it has a free place; the reads are taken in turns instead, so one visitor's
+    // requests count against each explorer's limit for an address a share at a time (every explorer limits by address, and one scan is hundreds of reads).
+    // (not on a host that reads through the proxy: the proxy spreads them over the explorers itself, which throttle the host directly)
+    if (!_CHAIN_VIA_WORKER && healthyWithSlots.length > 1 && /^\/tx\/[0-9a-f]{64}$/.test(path) && String(opts.method || 'GET').toUpperCase() === 'GET') {
+      const k = _txReadTurn++ % healthyWithSlots.length;
+      healthyWithSlots = [...healthyWithSlots.slice(k), ...healthyWithSlots.slice(0, k)];
+    }
     const healthySaturated  = healthy.filter(b => _baseSlotsFree(b) === 0);
     const cooling = bases.filter(_isCooling)
       .sort((a, b) => _coolingMsLeft(a) - _coolingMsLeft(b));
@@ -2238,6 +2280,7 @@ async function _apiFetchUncached(path, opts = {}) {
       && cooling.length > 0
       && _coolingMsLeft(cooling[0]) > 2000
       && cooling.every(_isRateLimitCooling)
+      && !(_CHAIN_VIA_WORKER && cooling.some((b) => b.startsWith(`${WORKER_BASE}/chain`)))
     ) {
       throw new Error(_API_RATE_LIMITED_MSG);
     }
@@ -2251,6 +2294,7 @@ async function _apiFetchUncached(path, opts = {}) {
 
     let lastErr = null;
     let lastRes = null;
+    let notFound404 = null, saw404 = 0, feeRefused = null;
     for (const base of order) {
       let r;
       let _slotReleased = false;
@@ -2262,6 +2306,7 @@ async function _apiFetchUncached(path, opts = {}) {
           if (WORKER_BASE && base === `${WORKER_BASE}/chain` && NET?.name) {
             fetchUrl += (path.includes('?') ? '&' : '?') + `network=${encodeURIComponent(NET.name)}`;
           }
+          _apiFetchStarts++;
           r = await fetch(fetchUrl, _attemptTimeoutOK
             ? { ...opts, signal: AbortSignal.timeout(API_ATTEMPT_TIMEOUT_MS) }
             : opts);
@@ -2290,13 +2335,25 @@ async function _apiFetchUncached(path, opts = {}) {
           const t = await r.text();
           if (
             r.status === 404
-            && WORKER_BASE
+            && WORKER_BASE && !_CHAIN_VIA_WORKER
             && (base.startsWith(WORKER_BASE) || t === '{"error":"not found"}')
           ) {
             _markUnhealthy(base, 10 * 60_000, 'not-deployed');
             _markWorkerKnownBad();
             lastErr = new Error(`worker base 404 (${base}) — rotating to direct providers`);
             lastRes = r;
+            continue;
+          }
+          // A 404 for a transaction from one explorer is not an answer while the others have not been asked: a mirror that lags the chain, or has not indexed
+          // a transaction yet, says 404 for what another has. Up to three are asked before it stands (a transaction nobody has costs three reads, not one).
+          if (r.status === 404 && !_isPost && /^\/tx\/[0-9a-f]{64}(\/|$)/.test(path) && ++saw404 < 3) {
+            notFound404 ||= new Error(`API 404: ${t.slice(0, 240)}`);
+            continue;
+          }
+          // A node refuses a transaction under its own minimum fee, and nodes differ: most take 0.1 sat/vB now and some still hold 1. A refusal for the fee is not the last word
+          // while the other explorers have not been asked; if none takes it, the node's own words are what is thrown.
+          if (_isPost && path === '/tx' && _FEE_NOT_MET.test(t)) {
+            feeRefused ||= new Error(`API ${r.status}: ${t.slice(0, 240)}`);
             continue;
           }
           throw new Error(`API ${r.status}: ${t.slice(0, 240)}`);
@@ -2306,6 +2363,8 @@ async function _apiFetchUncached(path, opts = {}) {
         _releaseOnce();
       }
     }
+    if (feeRefused) throw feeRefused;
+    if (notFound404) throw notFound404;
     if (lastRes && lastRes.status === 429) {
       throw new Error(_API_RATE_LIMITED_MSG);
     }
@@ -2454,17 +2513,13 @@ async function getBtcUsdPrice() {
       return usd;
     };
     const _fetchChainlink = async () => {
-      const r = await _withTimeout('https://ethereum-rpc.publicnode.com', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'eth_call',
-          params: [{ to: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c', data: '0x50d25bcd' }, 'latest'],
-        }),
-      });
-      if (!r.ok) throw new Error('http ' + r.status);
-      const j = await r.json();
-      const hex = j && j.result;
+      // Use the same health-aware route as every other Ethereum read. A direct
+      // PublicNode call here caused a browser-only 403 on the portfolio page,
+      // even though the other price sources could still win the race.
+      const hex = await _ethRpcCall('eth_call', [
+        { to: '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c', data: '0x50d25bcd' },
+        'latest',
+      ]);
       if (typeof hex !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hex)) throw new Error('bad shape');
       const usd = Number(BigInt(hex)) / 1e8;
       if (!Number.isFinite(usd) || usd <= 0) throw new Error('bad shape');
@@ -2702,12 +2757,32 @@ async function _ownLocksReadyForSpend(a = null) {
   if (!p) return;
   try { await p; } catch { throw new Error(_LOCKS_UNREAD_MSG); }
 }
-async function getUtxos(a, onProgress, { forSpend = false } = {}) {
+// split: { free, held } instead of the free coins alone; held are the coins spoken for, each with `hold`: 'bridge' (a bridge in progress will spend it) or 'lock' (collateral).
+// A coin this page has just spent is in neither.
+// The unspent outputs of `address` that Tacit's own archive and live set hold (worker GET /chain/tac/notes), shaped as an explorer's utxo list; null when that cannot be read.
+async function _tacIndexUtxos(address) {
+  if (!WORKER_BASE || !NET?.name) return null;
+  const r = await fetch(`${WORKER_BASE}/chain/tac/notes?network=${encodeURIComponent(NET.name)}&address=${encodeURIComponent(address)}`, { signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
+  if (!r.ok) return null;
+  const j = await r.json();
+  if (!j || !Array.isArray(j.notes)) return null;
+  return j.notes
+    .filter((x) => /^[0-9a-f]{64}$/i.test(String(x.txid)) && Number.isInteger(x.vout) && Number.isFinite(x.value) && Number.isInteger(x.h))
+    .map((x) => ({ txid: String(x.txid).toLowerCase(), vout: x.vout, value: x.value, status: { confirmed: true, block_height: x.h } }));
+}
+async function getUtxos(a, onProgress, { forSpend = false, split = false } = {}) {
   if (forSpend) await _ownLocksReadyForSpend(a);
   else await _ownLocksReserved(a)?.catch(() => {});
-  const _filterRecent = (utxos) => Array.isArray(utxos)
-    ? utxos.filter(u => !_isRecentlySpent(u.txid, u.vout) && !_isProtectedOutpoint(u.txid, u.vout) && !_burndepReserved(u.txid, u.vout) && !_crossoutReserved(u.txid, u.vout))
-    : utxos;
+  const _filterRecent = (utxos) => {
+    if (!Array.isArray(utxos)) return split ? { free: utxos, held: [] } : utxos;
+    const free = [], held = [];
+    for (const u of utxos) {
+      if (_isRecentlySpent(u.txid, u.vout)) continue;
+      const hold = _isProtectedOutpoint(u.txid, u.vout) ? 'lock' : (_burndepReserved(u.txid, u.vout) || _crossoutReserved(u.txid, u.vout)) ? 'bridge' : null;
+      if (hold) held.push({ ...u, hold }); else free.push(u);
+    }
+    return split ? { free, held } : free;
+  };
   if (_heavyAddresses.has(a)) {
     const cached = _utxoCacheByTxCount.get(a);
     if (cached) {
@@ -2749,6 +2824,12 @@ async function getUtxos(a, onProgress, { forSpend = false } = {}) {
       const ageSec = Math.max(0, Math.floor((Date.now() - lightCached.fetchedAt) / 1000));
       try { toast(`Chain indexers throttled — using cached UTXOs (${ageSec}s old).`, ''); } catch {}
       return _filterRecent(lightCached.utxos);
+    }
+    // No explorer would answer and nothing is cached: Tacit's own index lists the address's Tacit notes (not its ordinary coins), enough to read the holdings.
+    // Never for a spend (the list is not every coin) and never for the split read a balance is drawn from (a short list would show a smaller balance).
+    if (!forSpend && !split && (isRateLimited || /unreachable|network|timeout|fetch|API 5\d\d/i.test(msg))) {
+      const notes = await _tacIndexUtxos(a).catch(() => null);
+      if (notes) return _filterRecent(notes);
     }
     throw e;
   }
@@ -2822,26 +2903,6 @@ function renderChainThrottleBanner() {
     _throttleBannerTimer = setInterval(() => {
       try { renderChainThrottleBanner(); } catch {}
     }, 1000);
-  }
-}
-
-const BPP_BANNER_DISMISS_KEY = 'tacit-bpp-signet-banner-dismissed-v1';
-function renderBppSignetBanner() {
-  const el = (typeof document !== 'undefined') ? document.getElementById('bpp-signet-banner') : null;
-  if (!el) return;
-  const isSignet = currentNetworkName() === 'signet';
-  let dismissed = false;
-  try { dismissed = localStorage.getItem(BPP_BANNER_DISMISS_KEY) === '1'; } catch {}
-  if (!isSignet || !bppEnabled() || dismissed) { el.style.display = 'none'; return; }
-  el.style.display = 'block';
-  el.innerHTML = `<span>⚡ <strong>Bulletproofs+ active</strong> on signet — confidential transfers run the BP+ port (SPEC §2.3), ~5% lower fees per send.</span> <a href="https://github.com/src-company/tacit/blob/main/SPEC.md#23-range-proofs" target="_blank" rel="noopener noreferrer" style="color:#1d4d27;margin-left:8px;">verify ↗</a> <a href="#" id="bpp-banner-dismiss" style="color:#1d4d27;text-decoration:underline;margin-left:8px;">dismiss</a>`;
-  const dismiss = el.querySelector('#bpp-banner-dismiss');
-  if (dismiss) {
-    dismiss.onclick = (ev) => {
-      ev.preventDefault();
-      try { localStorage.setItem(BPP_BANNER_DISMISS_KEY, '1'); } catch {}
-      el.style.display = 'none';
-    };
   }
 }
 
@@ -3112,8 +3173,8 @@ async function broadcastWithRetry(hex, attempts = 4, baseDelayMs = 1000) {
         throw new Error(
           'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
           'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-          'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-          'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+          'Wait for one of your unconfirmed txs to confirm, ' +
+          'then retry. Or top up from a fresh source — ' +
           'fresh sats have no shared ancestry and bypass the limit.'
         );
       }
@@ -3278,6 +3339,7 @@ async function _getTxSingle(id) {
   if (inflight) return inflight;
   const p = (async () => {
     let tx = null;
+    await _txReadWait();
     try { tx = await apiJson(`/tx/${id}`); }
     catch (e) {
       if (/^API 404/.test(e?.message || '')) _txMarkNotFound(id);
@@ -3334,7 +3396,7 @@ const getTx = async (rawId) => {
 let _txArchiveNet = null;
 function _txArchive() {
   const name = NET?.name || 'mainnet';
-  if (!_txArchiveNet || _txArchiveNet.name !== name) _txArchiveNet = { name, a: makeTxArchive({ base: WORKER_BASE, network: name, sha256 }) };
+  if (!_txArchiveNet || _txArchiveNet.name !== name) _txArchiveNet = { name, a: makeTxArchive({ base: WORKER_BASE, network: name, sha256, ...(Number.isFinite(globalThis.__TACIT_TX_ARCHIVE_BURST__) ? { burst: globalThis.__TACIT_TX_ARCHIVE_BURST__ } : {}) }) };
   return _txArchiveNet.a;
 }
 
@@ -3354,6 +3416,31 @@ function setFeeTierPref(tier) {
   try { localStorage.setItem(FEE_TIER_PREF_KEY, tier); return true; } catch { return false; }
 }
 
+// The lowest rate this network is taking right now. mempool.space's recommended fees never say less than 1 sat/vB, and the 1 sat/vB floor in getFeeRate was the min-relay fee of the
+// day; when the mempool is a backlog of 0.12 sat/vB transactions (every block of 2026-11-16 took them) that floor made a withdraw quote 1,480 sats where the same carrier cost the relay
+// 379. The floor now follows the blocks: twice the worst "lowest rate included" of the last six, never above 1 and never under NET_MIN_FLOOR. Mainnet only; unreadable ⇒ 1, as it was.
+const NET_MIN_FLOOR = 0.2;
+const _netFloor = { at: 0, v: 1 };
+async function _networkMinRate(net) {
+  if (net !== 'mainnet') return net === 'signet' ? 2 : 1;
+  if (Date.now() - _netFloor.at < 5 * 60_000) return _netFloor.v;
+  let v = 1;
+  try {
+    const bases = [NET.api, 'https://mempool.fra.mempool.space/api', 'https://mempool.tk7.mempool.space/api'];
+    const blocks = await Promise.any(bases.map(async (b) => {
+      const r = await fetch(`${b}/v1/blocks`, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) throw new Error('http ' + r.status);
+      const j = await r.json();
+      if (!Array.isArray(j)) throw new Error('bad shape');
+      return j;
+    }));
+    const lows = blocks.slice(0, 6).map((x) => Number(x?.extras?.feeRange?.[0]));
+    if (lows.length === 6 && lows.every((n) => Number.isFinite(n) && n > 0)) v = Math.min(1, Math.max(NET_MIN_FLOOR, Math.round(Math.max(...lows) * 2 * 1000) / 1000));
+  } catch { v = 1; }
+  _netFloor.at = Date.now(); _netFloor.v = v;
+  return v;
+}
+
 async function getFeeRate(tier = null, opts = {}) {
   const net = NET.name;
   const resolvedTier = tier && FEE_TIERS.includes(tier) ? tier : getFeeTierPref();
@@ -3364,7 +3451,7 @@ async function getFeeRate(tier = null, opts = {}) {
   const cacheKey = `${net}|${resolvedTier}`;
   if (!fresh && _cachedRate.has(cacheKey) && Date.now() - (_cachedRateAt.get(cacheKey) || 0) < 60000) {
     return safetyMult > 1
-      ? Math.max(1, Math.round(_cachedRate.get(cacheKey) * safetyMult * 1000) / 1000)
+      ? Math.max(_netFloor.v, Math.round(_cachedRate.get(cacheKey) * safetyMult * 1000) / 1000)
       : _cachedRate.get(cacheKey);
   }
   let apiOk = false;
@@ -3380,8 +3467,8 @@ async function getFeeRate(tier = null, opts = {}) {
       sharedAbort.signal.removeEventListener('abort', onShared);
     });
   };
-  const _mempoolStyle = async (apiBase) => {
-    const r = await _withTimeout(`${apiBase}/v1/fees/recommended`);
+  const _mempoolStyle = async (apiBase, query = '') => {
+    const r = await _withTimeout(`${apiBase}/v1/fees/recommended${query}`);
     if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
     let raw;
@@ -3392,8 +3479,8 @@ async function getFeeRate(tier = null, opts = {}) {
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('bad shape');
     return rate;
   };
-  const _blockstreamStyle = async (apiBase) => {
-    const r = await _withTimeout(`${apiBase}/fee-estimates`);
+  const _blockstreamStyle = async (apiBase, query = '') => {
+    const r = await _withTimeout(`${apiBase}/fee-estimates${query}`);
     if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
     let raw;
@@ -3404,16 +3491,33 @@ async function getFeeRate(tier = null, opts = {}) {
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('bad shape');
     return rate;
   };
+  // The recommended fees (mempool.space and its mirrors) are the rate, as fee-floor.js has it for the pages that do not load this file. Core's estimates (esplora /fee-estimates) refine it down at the
+  // 1 sat/vB floor below, and stand in only when no recommended fee can be read: racing the two kinds made a quote depend on which host answered first (a next-block estimate of 4.4 against a
+  // recommended 1, the same day), and so the same address short for a bridge's Bitcoin fee one minute and fine the next.
   const attempts = [_mempoolStyle(NET.api)];
-  if (NET.api2) attempts.push(_blockstreamStyle(NET.api2));
+  const fractional = [];   // the explorers that answer with Core's fractional estimates (mempool.space's stop at 1)
+  // a host the explorers throttle asks the API's chain proxy too (else every source fails and the 15 sat/vB fallback overpays)
+  if (_CHAIN_VIA_WORKER && WORKER_BASE) {
+    const q = `?network=${encodeURIComponent(net)}`;
+    const viaProxy = _blockstreamStyle(`${WORKER_BASE}/chain`, q);
+    attempts.push(_mempoolStyle(`${WORKER_BASE}/chain`, q)); fractional.push(viaProxy);
+  }
+  if (NET.api2) fractional.push(_blockstreamStyle(NET.api2));
   if (net === 'mainnet') {
     attempts.push(_mempoolStyle('https://mempool.fra.mempool.space/api'));
     attempts.push(_mempoolStyle('https://mempool.tk7.mempool.space/api'));
   }
+  for (const f of fractional) f.catch(() => {});
+  let floorNow = 1;
   try {
-    const rate = await Promise.any(attempts);
-    const minFloor = net === 'signet' ? 2 : 1;
-    base = Math.max(minFloor, rate);
+    let rate = await Promise.any(attempts).catch(() => Promise.any(fractional));
+    // mempool.space's recommended fees stop at 1 sat/vB: when that is what came back, an explorer with fractional estimates may say less (a backlog of 0.12 sat/vB transactions)
+    if (net === 'mainnet' && rate <= 1 && fractional.length) {
+      const frac = await Promise.race([Promise.any(fractional).catch(() => null), new Promise((r) => setTimeout(() => r(null), 1200))]);
+      if (Number.isFinite(frac) && frac > 0 && frac < rate) rate = frac;
+    }
+    floorNow = await _networkMinRate(net);
+    base = Math.max(floorNow, rate);
     apiOk = true;
     sharedAbort.abort();
   } catch {
@@ -3430,10 +3534,10 @@ async function getFeeRate(tier = null, opts = {}) {
   } else {
     rate = base;
   }
-  rate = Math.max(1, Math.round(rate * 1000) / 1000);
+  rate = Math.max(floorNow, Math.round(rate * 1000) / 1000);
   _cachedRate.set(cacheKey, rate);
   if (safetyMult > 1) {
-    rate = Math.max(1, Math.round(rate * safetyMult * 1000) / 1000);
+    rate = Math.max(floorNow, Math.round(rate * safetyMult * 1000) / 1000);
   }
   _cachedRateAt.set(cacheKey, apiOk ? Date.now() : Date.now() - 50_000);
   return rate;
@@ -3582,13 +3686,6 @@ const MIXER_EMITTING_OPCODES = new Set([
   0x44,
 ]);
 
-function _stealthNetworkTagByte(net) {
-  if (net === 'mainnet') return 0x00;
-  if (net === 'signet')  return 0x01;
-  if (net === 'regtest') return 0x02;
-  if (typeof net === 'number') return net & 0xff;
-  throw new Error(`unknown network: ${net}`);
-}
 
 const _BECH32M_ALPHABET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 const _BECH32M_CONST = 0x2bc830a3;
@@ -3805,6 +3902,7 @@ const evmTradeLaneWallet = {
     if (String(await provider.request({ method: 'eth_chainId' })).toLowerCase() !== '0x1') {
       try { await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] }); }
       catch { throw new Error('Switch your wallet to Ethereum mainnet to trade TAC.'); }
+      if (String(await provider.request({ method: 'eth_chainId' })).toLowerCase() !== '0x1') throw new Error('Switch your wallet to Ethereum mainnet to trade TAC.');
     }
     const params = { from, to, data };
     if (value) params.value = value;
@@ -3812,23 +3910,7 @@ const evmTradeLaneWallet = {
   },
 };
 
-function deriveStealthEcdhSharedSecret({ ourPriv, theirPub }) {
-  if (ourPriv.length !== 32) throw new Error('ourPriv must be 32 bytes');
-  if (theirPub.length !== 33) throw new Error('theirPub must be 33 bytes compressed');
-  const ourPrivBig = BigInt('0x' + bytesToHex(ourPriv));
-  const theirPt = secp.ProjectivePoint.fromHex(bytesToHex(theirPub));
-  const sharedPt = theirPt.multiply(ourPrivBig);
-  const sharedXonly = sharedPt.toRawBytes(true).slice(1);
-  return sha256(sharedXonly);
-}
 
-function deriveStealthBlindingFromShared({ shared, networkTag, domain, txAnchor }) {
-  const tag = new Uint8Array([_stealthNetworkTagByte(networkTag) & 0xff]);
-  const mac = hmac(sha256, shared, concatBytes(domain, tag, txAnchor));
-  const b = BigInt('0x' + bytesToHex(mac)) % SECP_N;
-  if (b === 0n) throw new Error('ECDH blinding derived zero (statistically impossible)');
-  return b;
-}
 
 function deriveStealthEcdhBlinding({
   ourPriv, theirPub, networkTag, domain, txAnchor,
@@ -3837,23 +3919,7 @@ function deriveStealthEcdhBlinding({
   return deriveStealthBlindingFromShared({ shared, networkTag, domain, txAnchor });
 }
 
-function computeStealthCommit({ underlyingPub, blinding }) {
-  if (underlyingPub.length !== 33) throw new Error('underlyingPub must be 33 bytes compressed');
-  const Pt = secp.ProjectivePoint.fromHex(bytesToHex(underlyingPub));
-  const commitPt = Pt.add(G.multiply(blinding));
-  if (commitPt.equals(ZERO)) throw new Error('stealth commit equals point at infinity');
-  return commitPt.toRawBytes(true);
-}
 
-function computeStealthTweakedSk({ underlyingPriv, blinding }) {
-  if (underlyingPriv.length !== 32) throw new Error('underlyingPriv must be 32 bytes');
-  const d = BigInt('0x' + bytesToHex(underlyingPriv));
-  if (d <= 0n || d >= SECP_N) throw new Error('underlyingPriv scalar out of range');
-  const tweaked = (d + blinding) % SECP_N;
-  if (tweaked === 0n) throw new Error('tweaked secret derived zero (statistically impossible)');
-  let hex = tweaked.toString(16); while (hex.length < 64) hex = '0' + hex;
-  return hexToBytes(hex);
-}
 
 function classifyStealthInput({ witness, prevoutScript, prevoutOpReturn }) {
   if (prevoutOpReturn != null && MIXER_EMITTING_OPCODES.has(prevoutOpReturn)) {
@@ -3882,21 +3948,7 @@ function classifyStealthInput({ witness, prevoutScript, prevoutOpReturn }) {
   return { kind: 'unknown', pub: null };
 }
 
-function isStealthEligibleKind(kind) {
-  return kind === 'p2wpkh' || kind === 'p2tr-keypath';
-}
 
-function aggregateStealthEligibleInputPubkeys(inputs) {
-  let acc = ZERO, count = 0;
-  for (const inp of inputs) {
-    if (!isStealthEligibleKind(inp.kind)) continue;
-    if (!inp.pub || inp.pub.length !== 33) continue;
-    const Pt = secp.ProjectivePoint.fromHex(bytesToHex(inp.pub));
-    acc = acc.add(Pt); count += 1;
-  }
-  if (count === 0 || acc.equals(ZERO)) return { aggregatePub: null, eligibleCount: 0 };
-  return { aggregatePub: acc.toRawBytes(true), eligibleCount: count };
-}
 
 function isMixerDerivedInput({ prevoutTx, prevoutVout }) {
   if (!prevoutTx || !Array.isArray(prevoutTx.outputs) || prevoutTx.outputs.length === 0) return false;
@@ -3935,11 +3987,6 @@ function stealthTxAnchorHead(firstAssetInTxidHex, firstAssetInVout) {
   return concatBytes(txidLE, voutLE);
 }
 
-function _stealthU32le(n) {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, n >>> 0, true);
-  return b;
-}
 
 function senderComputeStealthCommit({
   senderEligibleInputPrivs, recipientPub, networkTag, domain, txAnchorHead, voutIndex,
@@ -3965,40 +4012,6 @@ function senderComputeStealthCommit({
   return { commit, blinding: b };
 }
 
-function recipientScanTxForStealth({
-  classifiedInputs, outputs, walletPriv, walletPub, networkTag, domain, txAnchorHead,
-}) {
-  const { aggregatePub } = aggregateStealthEligibleInputPubkeys(classifiedInputs);
-  if (!aggregatePub) return [];
-  let shared;
-  try {
-    shared = deriveStealthEcdhSharedSecret({ ourPriv: walletPriv, theirPub: aggregatePub });
-  } catch { return []; }
-  const credits = [];
-  for (let v = 0; v < outputs.length; v++) {
-    const txAnchor = concatBytes(txAnchorHead, _stealthU32le(v));
-    let b;
-    try {
-      b = deriveStealthBlindingFromShared({ shared, networkTag, domain, txAnchor });
-    } catch { continue; }
-    let commit;
-    try { commit = computeStealthCommit({ underlyingPub: walletPub, blinding: b }); }
-    catch { continue; }
-    const wpkh = p2wpkhScript(commit);
-    const tr = p2trScript(commit.slice(1));
-    const out = outputs[v].script;
-    let scriptKind = null;
-    if (out.length === wpkh.length && out.every((x, i) => x === wpkh[i])) scriptKind = 'p2wpkh';
-    else if (out.length === tr.length && out.every((x, i) => x === tr[i])) scriptKind = 'p2tr';
-    if (scriptKind) {
-      const tweakedSk = computeStealthTweakedSk({ underlyingPriv: walletPriv, blinding: b });
-      credits.push({
-        voutIndex: v, scriptKind, tweakedSk, commit, blinding: b, senderAggregatePub: aggregatePub,
-      });
-    }
-  }
-  return credits;
-}
 
 const BIP352_HRP_BY_NETWORK = {
   mainnet: 'sp',
@@ -4467,8 +4480,8 @@ async function discoverSilentPaymentFromTxid(txidHex) {
   return discovered;
 }
 
-const SP_INDEX_URLS = { signet: 'https://tacit-sp-index.onrender.com', mainnet: null };
-const SP_INDEX_DEFAULT_DEPTH = { signet: 1008, mainnet: 144 };
+const SP_INDEX_URLS = { mainnet: null };
+const SP_INDEX_DEFAULT_DEPTH = { mainnet: 144 };
 const SP_INDEX_RANGE_MAX = 100;
 
 function _spScanProgressKey() {
@@ -8407,12 +8420,7 @@ function _updateBridgeBadge() {
 }
 
 const _ETH_PUBLIC_RPCS = {
-  1: [
-    'https://ethereum-rpc.publicnode.com',
-    'https://mainnet.gateway.tenderly.co',
-    'https://eth.drpc.org',
-    'https://1rpc.io/eth',
-  ],
+  1: ETH_NODES,
   11155111: [
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://sepolia.gateway.tenderly.co',
@@ -10535,7 +10543,6 @@ async function bridgeWithdrawETH({ provider, burnRecord, onProgress }) {
   _p('fetching relay proof headers');
   const confirmDepth = 6;
   const mempoolBase = currentNetworkName() === 'signet' ? 'https://mempool.space/signet/api' : 'https://mempool.space/api';
-  const ethRpc = gctx.chainId === 11155111 ? 'https://ethereum-sepolia-rpc.publicnode.com' : 'https://ethereum-rpc.publicnode.com';
   const relayAddr = await provider.request({ method: 'eth_call', params: [{ to: gctx.address, data: '0x' + bytesToHex(keccak_256(new TextEncoder().encode('HEADER_RELAY()'))).slice(0, 8) }, 'latest'] });
   const relayAddress = '0x' + relayAddr.slice(26);
   const tipHeightHex = await provider.request({ method: 'eth_call', params: [{ to: relayAddress, data: '0x' + bytesToHex(keccak_256(new TextEncoder().encode('tipHeight()'))).slice(0, 8) }, 'latest'] });
@@ -12092,7 +12099,7 @@ function getAssetMeta(assetIdHex) {
   const r = loadRegistry();
   const explicit = r[assetIdHex] || null;
   if (explicit) return explicit;
-  return _lpSyntheticMeta(assetIdHex);
+  return _lpSyntheticMeta(assetIdHex) || _bridgedAssetMeta(assetIdHex);
 }
 let _lpAssetIdLookup = new Map();
 function _lpAssetIdLookupRefresh(pools) {
@@ -12441,16 +12448,25 @@ async function publishBuyerOpening(txidHex, vout, amountBig, blindingBig) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const plaintext = concatBytes(bigintToBytes32(amountBig), bigintToBytes32(blindingBig));
     const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plaintext);
-    const blob = concatBytes(iv, new Uint8Array(ctBuf));
-    const r = await fetch(`${WORKER_BASE}/utxos/${txidHex}/${vout}/buyer-opening?network=${encodeURIComponent(NET.name)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        declared_pubkey: bytesToHex(wallet.pub),
-        ciphertext: bytesToHex(blob),
-      }),
+    const ciphertext = bytesToHex(concatBytes(iv, new Uint8Array(ctBuf)));
+    const declared = bytesToHex(wallet.pub);
+    const body = JSON.stringify({
+      declared_pubkey: declared,
+      ciphertext,
+      sig: bytesToHex(signSchnorr(buyerOpeningMsg(NET.name, txidHex, vout, ciphertext, declared), wallet.priv)),
     });
-    return r.ok;
+    // The API reads the output from the chain, which can take a moment to show a transaction just broadcast: a 503 is tried again a few times.
+    for (const wait of [0, 4000, 12000, 30000, 60000]) {
+      if (wait) await new Promise((res) => setTimeout(res, wait));
+      const r = await fetch(`${WORKER_BASE}/utxos/${txidHex}/${vout}/buyer-opening?network=${encodeURIComponent(NET.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      if (r.ok) return true;
+      if (r.status !== 503) return false;
+    }
+    return false;
   } catch { return false; }
 }
 async function fetchBuyerOpening(txidHex, vout) {
@@ -12526,6 +12542,8 @@ function recordActivity(entry) {
     txid:     /^[0-9a-f]{64}$/.test(entry.txid || '') ? entry.txid : '',
     ts:       Number(entry.ts) || Date.now(),
   };
+  const _by = _openAddr();
+  if (_by) out.addr = _by;
   if (entry.extra && typeof entry.extra === 'object') {
     try { out.extra = JSON.parse(JSON.stringify(entry.extra)); } catch { }
   }
@@ -12536,6 +12554,128 @@ function recordActivity(entry) {
   if (out.kind === 'otc-reserved') {
     try { if (typeof _renderInflightPill === 'function') _renderInflightPill(); } catch {}
   }
+}
+
+// The Activity list is kept for the whole browser and Holdings for the wallet that is open, so each entry carries the
+// address of the wallet that was open when it was recorded. Older instant buys have none: the buyer's wallet is the
+// address of the buy's first output (the dust output the take pays to its own key), read once from the chain.
+function _openAddr() { try { return wallet.pub ? wallet.address() : ''; } catch { return ''; } }
+function _walletTag(a) { a = String(a || ''); return a.length > 20 ? a.slice(0, 10) + '…' + a.slice(-6) : a; }
+const _ACTIVITY_OWNED_KINDS = new Set(['swap-buy', 'transfer-in']);
+const _BUY_OUT0_SOURCES = new Set(['preauth-take', 'preauth-take-batch']);
+const _buyerLookupTried = new Set();
+let _buyerLookupInFlight = null;
+const _isUntaggedBuy = (e) => !!e && e.kind === 'swap-buy' && !e.addr && /^[0-9a-f]{64}$/.test(e.txid || '')
+  && _BUY_OUT0_SOURCES.has(e.extra?.source);
+async function _resolveActivityBuyersImpl(max) {
+  const key = activityKey();
+  let arr;
+  try { arr = JSON.parse(localStorage.getItem(key) || '[]'); } catch { return false; }
+  if (!Array.isArray(arr)) return false;
+  const ids = [];
+  for (const e of arr) {
+    if (_isUntaggedBuy(e) && !_buyerLookupTried.has(e.txid) && !ids.includes(e.txid) && ids.length < max) ids.push(e.txid);
+  }
+  if (!ids.length) return false;
+  ids.forEach(id => _buyerLookupTried.add(id));
+  const found = new Map();
+  await Promise.all(ids.map(async (id) => {
+    try {
+      const v = (await getTx(id))?.vout?.[0];
+      const spk = String(v?.scriptpubkey || '').toLowerCase();
+      if (v && Number(v.value) === DUST && /^0014[0-9a-f]{40}$/.test(spk)) {
+        found.set(id, bech32.encode(NET.hrp, [0, ...bech32.toWords(hexToBytes(spk.slice(4)))]));
+      }
+    } catch {}
+  }));
+  if (!found.size || key !== activityKey()) return false;
+  let cur;
+  try { cur = JSON.parse(localStorage.getItem(key) || '[]'); } catch { return false; }
+  if (!Array.isArray(cur)) return false;
+  let changed = false;
+  for (const e of cur) if (_isUntaggedBuy(e) && found.has(e.txid)) { e.addr = found.get(e.txid); changed = true; }
+  if (changed) { try { localStorage.setItem(key, JSON.stringify(cur)); } catch { return false; } }
+  return changed;
+}
+function _resolveActivityBuyers(max = 6) {
+  if (!_buyerLookupInFlight) {
+    _buyerLookupInFlight = _resolveActivityBuyersImpl(max).finally(() => { _buyerLookupInFlight = null; });
+  }
+  return _buyerLookupInFlight;
+}
+function _kickBuyerLookup() {
+  _resolveActivityBuyers().then((changed) => {
+    if (!changed) return;
+    try { renderActivity(); } catch {}
+    try { _refreshHoldingsActivityNote(); } catch {}
+  }).catch(() => {});
+}
+function _activityByWallet(entries) {
+  const out = { me: _openAddr(), mine: 0, unknown: 0, total: 0, other: new Map() };
+  for (const e of entries || []) {
+    if (!e || !_ACTIVITY_OWNED_KINDS.has(e.kind)) continue;
+    out.total++;
+    if (!e.addr) out.unknown++;
+    else if (e.addr === out.me) out.mine++;
+    else out.other.set(e.addr, (out.other.get(e.addr) || 0) + 1);
+  }
+  return out;
+}
+function _holdingsActivityNoteHtml() {
+  let s;
+  try { s = _activityByWallet(loadActivity()); } catch { return ''; }
+  if (!s.total || !s.me) return '';
+  const noun = (n) => `${n} ${n === 1 ? 'entry' : 'entries'}`;
+  const tag = (a) => `<span class="mono" title="${escapeHtml(a)}">${escapeHtml(_walletTag(a))}</span>`;
+  const open = `The wallet open now is ${tag(s.me)}.`;
+  const paras = [];
+  let manage = false, rescan = false;
+  if (s.other.size) {
+    const n = [...s.other.values()].reduce((a, b) => a + b, 0);
+    paras.push(`Activity on this browser lists ${noun(n)} made with ${s.other.size === 1 ? 'a different wallet' : 'different wallets'}: ${[...s.other.keys()].map(tag).join(', ')}. ${open} Holdings shows only the wallet that is open, while Activity is kept for the whole browser. Open the wallet that made them in <strong>Manage wallet</strong> (passkey, Ethereum wallet, Bitcoin wallet or a saved key) and its assets show here.`);
+    manage = true;
+  }
+  if (s.unknown) {
+    paras.push(s.other.size
+      ? `${noun(s.unknown)} more have no wallet recorded.`
+      : `Activity on this browser lists ${noun(s.unknown)}. ${open} Holdings shows only the wallet that is open. If a different wallet made those, open it in <strong>Manage wallet</strong> to see them.`);
+    manage = true;
+  }
+  if (s.mine) {
+    paras.push(`Activity lists ${noun(s.mine)} made with this wallet, but the scan found no assets. That is usually a slow or unreachable indexer: Rescan. The transactions are on chain either way (the tx links in Activity).`);
+    rescan = true;
+  }
+  const btn = 'font-size:11px;padding:5px 12px;margin-right:8px;';
+  return `<div class="muted" style="font-family:var(--mono);font-size:11px;font-style:normal;line-height:1.6;text-align:left;border:1px solid var(--ink-faint);padding:10px 12px;margin:0 0 14px;">
+    ${paras.map(p => `<div style="margin-bottom:8px;">${p}</div>`).join('')}
+    ${manage ? `<button type="button" class="btn-go" data-act="note-manage-wallet" style="${btn}">Manage wallet</button>` : ''}
+    ${rescan ? `<button type="button" class="btn-go" data-act="note-rescan" style="${btn}">↻ Rescan</button>` : ''}
+  </div>`;
+}
+function _wireHoldingsActivityNote(root) {
+  const m = root.querySelector('[data-act="note-manage-wallet"]');
+  if (m) m.onclick = () => {
+    const overview = document.querySelector('.tabs.subtabs[data-group="wallet"] .tab[data-tab="wallet"]');
+    if (overview) overview.click(); else location.hash = '#tab=wallet';
+    setTimeout(() => {
+      const d = document.querySelector('details.wallet-manage');
+      if (!d) return;
+      d.open = true;
+      try { d.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+    }, 150);
+  };
+  const r = root.querySelector('[data-act="note-rescan"]');
+  if (r) r.onclick = async () => {
+    r.disabled = true; r.textContent = 'rescanning…';
+    try { invalidateHoldingsCache(); await scanHoldings(true); renderHoldings(); }
+    catch (e) { r.disabled = false; r.textContent = '↻ Rescan'; toast('Rescan failed: ' + (e?.message || e), 'error'); }
+  };
+}
+function _refreshHoldingsActivityNote() {
+  const slot = document.getElementById('holdings-activity-note');
+  if (!slot) return;
+  slot.innerHTML = _holdingsActivityNoteHtml();
+  _wireHoldingsActivityNote(slot);
 }
 
 let _localXferIdsCache = null;
@@ -13430,7 +13570,10 @@ async function _farmMintNote(env, txidHex, vout, tx) {
   if (!dec) return { reason: _REASON_INVALID };
   const acc = await _fetchFarmReceipt(txidHex);
   if (!acc.available) { _strictUnavailable(`farm mint ${txidHex}: receipt unavailable`); return { reason: _REASON_FETCH_FAILED }; }
-  if (acc.endpoint === false) { _strictUnavailable(`farm mint ${txidHex}: no receipt service`); return { reason: _REASON_INVALID, endpoint: false }; }
+  // A route that answers 404 is a route that is not there (a deploy not yet out, a rollback, a host without it), not a statement about this note: it is
+  // not credited, but it is not condemned either, so whoever asked asks again (a provider declined a user's lock for good on a verdict like this). The
+  // wallet's own harvest or unbond note is still taken from the opening it kept (`endpoint: false` below).
+  if (acc.endpoint === false) { _strictUnavailable(`farm mint ${txidHex}: no receipt service`); return { reason: _REASON_FETCH_FAILED, endpoint: false }; }
   if (!acc.found) {
     if (_strictDecided(acc.scannedHeight, _confirmedHeight(tx))) return { reason: _REASON_INVALID };
     _strictUnavailable(`farm mint ${txidHex}: receipt not decided`);
@@ -13465,7 +13608,9 @@ async function _dropFundingFailure(dropTx, drop, validatedSet, fetchTx, metadata
     const parent = await fetchTx(inp.txid);
     if (!parent) return _REASON_FETCH_FAILED;
     const parentEnv = _txOutputEnvelope(parent);
-    const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid) : null;
+    const why = {};
+    const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why) : null;
+    if (!pd && why.unavailable) return _REASON_FETCH_FAILED;
     if (!pd || pd.assetIdHex !== assetHex) return _REASON_INVALID;
     try { excess = excess.add(bytesToPoint(pd.commitment)); } catch { return _REASON_INVALID; }
   }
@@ -13491,15 +13636,25 @@ async function _evmNullifierSpentCached(pool, nu) {
   _boundSpentCache.set(nu, { spent, at: Date.now() });
   return spent;
 }
+// A bound output is a note only while the pool it names has not spent it. Bound to a pool this wallet cannot read (an earlier generation, or one it
+// does not know), its standing cannot be known, so it waits. The shielded pool's replay decides without Ethereum: a bound note anywhere in a shield's
+// history is refused there, at every height, rather than waiting on reflection. Only a bound output at a Taproot address can be spent by the fast lane
+// (its signature is by the output's key); one at any other address has the zero key, which no signature verifies under, so it is held like any note:
+// its spends do not wait on reflection, and it is a lot like any other.
 async function _boundOutputFailure(tx, dec, j, outKey) {
   const binding = _confidentialChainBinding();
   const pool = (CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool;
-  if (!binding || !pool || '0x' + bytesToHex(dec.targetChainBinding) !== binding.toLowerCase()) return null;
-  _boundOutpointKeys.add(outKey);
+  if (!binding || !pool) return null;
   const kit = _leafKitOf();
+  const auth = kit.p2trXonly(tx.vout?.[j]?.scriptpubkey || '') || '0x' + '00'.repeat(32);
+  if (!/^0x0{64}$/.test(auth)) _boundOutpointKeys.add(outKey);
+  if (_strictValidation) return _REASON_INVALID;
+  if ('0x' + bytesToHex(dec.targetChainBinding) !== binding.toLowerCase()) {
+    _strictUnavailable(`T_CXFER_BOUND ${outKey}: bound to another pool deployment`);
+    return _REASON_FETCH_FAILED;
+  }
   const C = bytesToPoint(dec.outputs[j].commitment).toAffine();
   const hex32 = (x) => '0x' + x.toString(16).padStart(64, '0');
-  const auth = kit.p2trXonly(tx.vout?.[j]?.scriptpubkey || '') || '0x' + '00'.repeat(32);
   const nu = kit.nullifier(kit.btcNoteLeafBound('0x' + bytesToHex(dec.assetId), hex32(C.x), hex32(C.y), auth, binding));
   try { return (await _evmNullifierSpentCached(pool, nu)) ? _REASON_INVALID : null; }
   catch { _strictUnavailable(`T_CXFER_BOUND ${outKey}: Ethereum nullifier unreadable`); return _REASON_FETCH_FAILED; }
@@ -13542,8 +13697,9 @@ function _trackedNotesLoad() {
   if (_tracked.p) return _tracked.p;
   if (_tracked.set && Date.now() - _tracked.at < TRACKED_TTL_MS) return Promise.resolve(_tracked.set);
   if (!dep.pool || !WORKER_BASE || _trackedOff()) return Promise.resolve(null);
+  sharedTreeWorkers.warm?.().catch(() => {});          // the workers that make the live set's root start while it is fetched
   const p = loadTrackedNotes({
-    pool: _leafKitOf(), keccak256: keccak_256,
+    pool: _leafKitOf(), keccak256: keccak_256, treeWorkers: sharedTreeWorkers,
     fetchLive: async () => {
       const r = await fetch(`${WORKER_BASE}/reflection/live?network=${encodeURIComponent(net)}`);
       if (!r.ok) throw new Error(`reflection/live ${r.status}`);
@@ -13559,12 +13715,15 @@ function _trackedNotesLoad() {
 // The checked set, waiting at most `ms` for it; null when there is none in time (the wallet then walks histories as before).
 function _trackedNotesReady(ms) { return Promise.race([_trackedNotesLoad(), new Promise((r) => setTimeout(() => r(null), ms))]); }
 const _trackedNow = () => (_tracked.net === currentNetworkName() ? _tracked.set : null);
-// Credits `txid:vout` when the checked set holds it, unbound, at the commitment and asset its own transaction carries.
+// Credits `txid:vout` when the checked set holds it at the commitment and asset its own transaction carries: unbound, or bound by a bound transfer to an
+// address with no Taproot key (a bridged token's note held at P2WPKH, which the fast lane cannot spend).
 async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   const t = tracked.get(txid, vout);
-  if (!t || t.bound) return false;
+  if (!t) return false;
   const outEnv = _txOutputEnvelope(tx);
-  if (!outEnv || outEnv.opcode === T_CXFER_BOUND) return false;
+  if (!outEnv) return false;
+  const heldBound = t.bound && outEnv.opcode === T_CXFER_BOUND && /^0{64}$/.test(t.authKey || '') && !_leafKitOf().p2trXonly(tx.vout?.[vout]?.scriptpubkey || '');
+  if ((t.bound || outEnv.opcode === T_CXFER_BOUND) && !heldBound) return false;
   let pd = null;
   try { pd = await getParentEnvelopeData(outEnv, vout, txid); } catch { pd = null; }
   if (!pd || String(pd.assetIdHex).toLowerCase() !== t.asset) return false;
@@ -13611,7 +13770,7 @@ const T_BTC_SPEND = 0x6D;
 const BTC_POOL_API_SET = String((typeof globalThis !== 'undefined' && typeof globalThis.__TACIT_BTC_POOL_API__ === 'string' && globalThis.__TACIT_BTC_POOL_API__)
   || (typeof process !== 'undefined' && process.env?.TACIT_BTC_POOL_API)
   || '').replace(/\/$/, '');
-const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com', signet: 'https://tacit-btc-pool.onrender.com' };
+const BTC_POOL_API_BY_NET = { mainnet: 'https://tacit-btc-pool-mainnet.onrender.com' };
 const btcPoolApi = () => BTC_POOL_API_SET || BTC_POOL_API_BY_NET[NET.name] || '';
 const _btcPoolExitCache = new Map();
 const BTC_POOL_EXIT_TTL_MS = 30 * 1000;
@@ -13794,6 +13953,7 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
   const topoList = [];
   const enqueued = new Set();
   const parentsOf = new Map();
+  const unread = new Set();
   let expanding = null;
 
   const enqueue = (txid, vout) => {
@@ -13821,8 +13981,14 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
     for (let i = 0; i < uniqTxids.length; i += FETCH_CONCURRENCY) {
       const chunk = uniqTxids.slice(i, i + FETCH_CONCURRENCY);
       await Promise.all(chunk.map(async t => {
+        // A read that fails here is asked again before the walk goes on without it: what the transaction spends is only laid out from this
+        // read, so a note whose history was never walked must not be judged later as one whose history is bad.
         let tx = null;
-        try { tx = await fetchTx(t); } catch { }
+        for (let a = 0; a < 3 && !tx; a++) {
+          try { tx = await fetchTx(t); } catch { tx = null; }
+          if (!tx && a < 2) await new Promise(r => setTimeout(r, 250 * (a + 1)));
+        }
+        if (!tx) unread.add(t);
         let env = null;
         if (tx?.vin?.[0]?.witness && tx.vin[0].witness.length >= 3) {
           try { env = decodeEnvelopeScript(hexToBytes(tx.vin[0].witness[1])); } catch { env = null; }
@@ -13906,6 +14072,9 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
   }
   for (const { txid, vout, key } of order) {
     if (validatedSet.has(key)) continue;
+    // Not read when the walk was laid out, so its history was not walked: a read that comes back now cannot be judged without it. It is a read to try
+    // again (a verdict of 'invalid' here read as a note whose parents were bad, and a provider declined a user's lock for good on it).
+    if (unread.has(txid)) { _markInvalid(validatedSet, validatedReasons, key, _REASON_FETCH_FAILED); continue; }
     await _validateOutpointSingle(txid, vout, validatedSet, fetchTx, metadataOut, rpBatch, pmintStatusOut, validatedReasons);
   }
 
@@ -14087,8 +14256,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       if (!parent) { markAll(Math.max(N, 1), false, _REASON_FETCH_FAILED); return false; }
       const parentEnv = _txOutputEnvelope(parent);
       if (!parentEnv) { markAll(Math.max(N, 1), false); return false; }
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
-      if (!pd) { markAll(Math.max(N, 1), false); return false; }
+      const why = {};
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      if (!pd) { markAll(Math.max(N, 1), false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(Math.max(N, 1), false); return false; }
       inputCommitments.push(pd.commitment);
     }
@@ -14149,8 +14319,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       if (!parent) { markAll(Math.max(N, 1), false, _REASON_FETCH_FAILED); return false; }
       const parentEnv = _txOutputEnvelope(parent);
       if (!parentEnv) { markAll(Math.max(N, 1), false); return false; }
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
-      if (!pd) { markAll(Math.max(N, 1), false); return false; }
+      const why = {};
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      if (!pd) { markAll(Math.max(N, 1), false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(Math.max(N, 1), false); return false; }
       inputCommitments.push(pd.commitment);
     }
@@ -14210,8 +14381,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       if (!parent) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
       const parentEnv = _txOutputEnvelope(parent);
       if (!parentEnv) { markAll(N, false); return false; }
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
-      if (!pd) { markAll(N, false); return false; }
+      const why = {};
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      if (!pd) { markAll(N, false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(N, false); return false; }
       inputCommitments.push(pd.commitment);
     }
@@ -14270,8 +14442,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     if (!parent) { markBothTacitVouts(false, _REASON_FETCH_FAILED); return false; }
     const parentEnv = _txOutputEnvelope(parent);
     if (!parentEnv) { markBothTacitVouts(false); return false; }
-    const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
-    if (!pd) { markBothTacitVouts(false); return false; }
+    const why = {};
+    const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+    if (!pd) { markBothTacitVouts(false, why.unavailable ? _REASON_FETCH_FAILED : null); return false; }
     if (pd.assetIdHex !== ourAssetIdHex) { markBothTacitVouts(false); return false; }
     let EPrime;
     try {
@@ -14888,8 +15061,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       if (!parent) { markTacitVouts(false, _REASON_FETCH_FAILED); return false; }
       const parentEnv = _txOutputEnvelope(parent);
       if (!parentEnv) { markTacitVouts(false); return false; }
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
-      if (!pd) { markTacitVouts(false); return false; }
+      const why = {};
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      if (!pd) { markTacitVouts(false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markTacitVouts(false); return false; }
       inputCommitments.push(pd.commitment);
     }
@@ -14939,7 +15113,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       if (!parent) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
       const parentEnv = _txOutputEnvelope(parent);
       if (!parentEnv) { markAll(N, false); return false; }
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
+      const why = {};
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      if (!pd && why.unavailable) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
       if (!pd || pd.assetIdHex !== ourAssetIdHex) { markAll(N, false); return false; }
       inputCommitments.push(pd.commitment);
     }
@@ -15097,10 +15273,10 @@ function _crossCheckedFetcher(onRead = null) {
 let _tradeCheckInFlight = 0, _lotCheckListener = null;
 async function requireValidatedLot(txidHex, vout, label = "the seller's lot") {
   _tradeCheckInFlight++;
-  let n = 0;
-  const say = (phase) => { try { _lotCheckListener?.({ phase, n }); } catch { } };
+  let n = 0, good = false;
+  const say = (phase) => { try { _lotCheckListener?.({ phase, n, ...(phase === 'end' ? { ok: good } : {}) }); } catch { } };      // the end tells whether the lot passed
   say('start');
-  try { return await _requireValidatedLot(txidHex, vout, label, () => { n++; say('read'); }); } finally { _tradeCheckInFlight--; say('end'); }
+  try { const r = await _requireValidatedLot(txidHex, vout, label, () => { n++; say('read'); }); good = true; return r; } finally { _tradeCheckInFlight--; say('end'); }
 }
 // What a purchase's check has proved, kept for the page session so the next lot (and the purchase after a lot checked ahead) does not read and prove
 // the same ancestors again: only outpoints that this check proved from two sources, and only when every transaction it read is confirmed and of a type
@@ -15129,6 +15305,10 @@ async function _requireValidatedLot(txidHex, vout, label, onRead = null) {
     try { proofsOk = bpRangeAggBatchVerify(rpBatch); } catch { proofsOk = false; }
     if (!proofsOk) ok = false;
   }
+  // A bound note's holder can still move it into the pool until reflection passes the spend, which voids the buyer's side, so it is never a lot.
+  if (ok === true && _boundOutpointKeys.has(key)) {
+    throw new Error(`${label} is bound to the Ethereum pool, where its holder can still move it, so it can't be bought on Bitcoin and nothing was sent`);
+  }
   if (ok === true) {
     for (const [k, val] of set) if (val === true) proved.set(k, true);
     const allowed = _bitcoinOnlyLotOpcodes();
@@ -15143,20 +15323,25 @@ async function _requireValidatedLot(txidHex, vout, label, onRead = null) {
     : `${label} does not validate as this asset on Bitcoin, so it was not bought and nothing was sent`);
 }
 
-async function getParentEnvelopeData(parentEnv, vout, parentTxid) {
+// `why` (optional) is told `{ unavailable: true }` when the answer is null because a read could not be made (the pool service, the worker's receipt or
+// mint records): a null with that told is a note to ask about again, and without it a note that is not one.
+async function getParentEnvelopeData(parentEnv, vout, parentTxid, why = null) {
   if (parentEnv.opcode === T_BTC_SPEND) {
     if (!parentTxid) return null;
-    const { note } = await _btcPoolExitNote(parentTxid, vout, { env: parentEnv });
+    const { note, available } = await _btcPoolExitNote(parentTxid, vout, { env: parentEnv });
+    if (!note && available === false && why) why.unavailable = true;
     return note ? { assetIdHex: note.assetIdHex, commitment: note.commitment } : null;
   }
   if (parentEnv.opcode === T_CROSSOUT_MINT) {
     if (!parentTxid) return null;
-    const { note } = await _crossoutMintNote(parentEnv, parentTxid, vout);
+    const { note, available } = await _crossoutMintNote(parentEnv, parentTxid, vout);
+    if (!note && available === false && why) why.unavailable = true;
     return note ? { assetIdHex: note.assetIdHex, commitment: note.commitment } : null;
   }
   if (_FARM_KIND_BY_OPCODE.has(parentEnv.opcode)) {
     if (!parentTxid) return null;
-    const { note } = await _farmMintNote(parentEnv, parentTxid, vout, null);
+    const { note, reason } = await _farmMintNote(parentEnv, parentTxid, vout, null);
+    if (!note && reason === _REASON_FETCH_FAILED && why) why.unavailable = true;
     return note ? { assetIdHex: note.assetIdHex, commitment: note.commitment } : null;
   }
   if (parentEnv.opcode === T_CETCH) {
@@ -15230,6 +15415,7 @@ async function getParentEnvelopeData(parentEnv, vout, parentTxid) {
     const d = decodeTSwapVarPayload(parentEnv.payload);
     if (!d) return null;
     const rec = parentTxid ? await _fetchSwapAccepted(parentTxid) : null;
+    if (why && parentTxid && rec && rec.workerAvailable === false) why.unavailable = true;
     if (rec && rec.accepted && rec.outcome && rec.receipt) {
       if (vout === 1) {
         return {
@@ -15464,15 +15650,16 @@ function _pendingChunkedListingsForAsset(aid) {
     .filter(r => r.network === NET.name && r.aid === aid && Number(r.expiry || 0) > Math.floor(Date.now() / 1000));
 }
 const _autoResumedThisSession = new Set();
-async function _autoResumePendingChunkedListings() {
+async function _autoResumePendingChunkedListings({ aid = null, force = false } = {}) {
   if (typeof wallet === 'undefined' || !wallet.priv) return;
   const _now = Math.floor(Date.now() / 1000);
   const all = _loadPendingChunkedListings().filter(r =>
     r.network === NET.name
+    && (!aid || r.aid === aid)
     && Number(r.expiry || 0) > _now
     && Array.isArray(r.pending_vouts)
     && r.pending_vouts.length > 0
-    && !_autoResumedThisSession.has(r.revealTxid),
+    && (force || !_autoResumedThisSession.has(r.revealTxid)),
   );
   if (all.length === 0) return;
   for (const rec of all) {
@@ -15694,6 +15881,8 @@ const _STEALTH_AUTO_SCAN_PROTOCOL_TOKENS = {
 const _stealthAutoScanRanPubs = new Set();
 function _triggerStealthAutoScanInBackground(holdings) {
   if (!WORKER_BASE) return;
+  // a page that looks for its own assets' payments itself (tacit pay's TAC refresh) turns this off: it costs a first visit ~200 transaction reads
+  if (globalThis.__TACIT_NO_STEALTH_AUTOSCAN__ === true) return;
   let walletAddr = null;
   let walletPubHex = null;
   try { walletAddr = wallet.address(); walletPubHex = bytesToHex(wallet.pub); } catch { return; }
@@ -15774,6 +15963,8 @@ function _triggerStealthAutoScanInBackground(holdings) {
             const allowed = new Set(discoverCandidates.map(a => a.toLowerCase()));
             const filtered = entries.filter(e => e && typeof e.txid === 'string' && allowed.has(String(e.aid || '').toLowerCase())
               && !isStealthTxidSeen(String(e.aid).toLowerCase(), e.txid));
+            // the archive gives these 64 to a request, and what it proves holds nothing for this key is then not read from an explorer
+            if (filtered.length) { try { await _txArchive().prefetch(filtered.map((e) => e.txid), { depth: 1, fund: true }); } catch { } }
             showPill(`scanning shielded · discover 0/${filtered.length}`);
             let i = 0, streak = 0;
             for (let w = 0; w < filtered.length && !gaveUp; w += _STEALTH_AUTO_SCAN_DISCOVER_CONCURRENCY) {
@@ -15869,9 +16060,9 @@ function _burndepUxSingleton() {
     network: net, hrp: NET.hrp, workerBase: WORKER_BASE, secp, sha256, keccak256: keccak_256, hmac,
     pool: poolUx.pool, bridgeMint: poolUx.bridgeMint, chainBindingHex: poolUx.chainBindingHex,
     tacAssetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX,
-    assets: [{ assetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', capRaw: BURNDEP_BETA_CAP_RAW_TAC },
-      ...(tethAsset ? [{ assetId: tethAsset, ticker: 'tETH', capRaw: CROSSOUT_TETH_CAP_RAW }] : []),
-      ..._bridgedPoolAssets(poolUx).map((a) => ({ assetId: a.assetId, ticker: a.ticker, capRaw: a.capRaw }))],
+    assets: [{ assetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', capRaw: NOTE_MAX_RAW },
+      ...(tethAsset ? [{ assetId: tethAsset, ticker: 'tETH', capRaw: NOTE_MAX_RAW }] : []),
+      ..._bridgedPoolAssets(poolUx).map((a) => ({ assetId: a.assetId, ticker: a.ticker, capRaw: a.capRaw })), ..._runtimeBridged().map((a) => ({ assetId: a.assetId, ticker: a.ticker, capRaw: a.capRaw }))],
     chain: { getUtxos: (a, cb) => getUtxos(a, cb, { forSpend: true }), pickSafeCommitSats, broadcastWithRetry, getFeeRate },
     encodeCXferBppPayload, computeKernelMsg, deriveChangeBlinding, deriveAmountKeystreamSelf, encryptAmount, signSchnorr, modN,
     openNote: async (txid, vout) => {
@@ -15892,14 +16083,36 @@ function _burndepReserved(txid, vout) {
   try { return _burndepUxSingleton().isReserved(txid, vout); } catch { return false; }
 }
 let _crossoutUx = null, _crossoutUxNet = null;
-// cBTC and cUSD cross both ways like tETH: each is a pool asset whose Bitcoin link is its own id (the pool resolves a bridged-back note by it)
+// cBTC and cUSD cross both ways like tETH: each is a pool asset whose Bitcoin link is its own id (the pool resolves a bridged-back note by it).
+// cUSDT crosses under its own pool id with no link: an ERC-20 the pool escrows can never claim a Bitcoin-side id, and the id of its registration
+// (a hash of the chain and the token, which no etch can produce) is already the shared one, so a note that comes back resolves to the escrow directly.
 function _bridgedPoolAssets(poolUx) {
   const by = poolUx.assetByTicker || {}, out = [];
-  for (const [ticker, capRaw, minRaw] of [['cBTC', CROSSOUT_CBTC_CAP_RAW, CROSSOUT_CBTC_MIN_RAW], ['cUSD', CROSSOUT_CUSD_CAP_RAW, CROSSOUT_CUSD_MIN_RAW]]) {
+  for (const [ticker, minRaw] of [['cBTC', CROSSOUT_CBTC_MIN_RAW], ['cUSD', CROSSOUT_CUSD_MIN_RAW]]) {
     const r = by[ticker];
-    if (r && r.assetId && r.bitcoinLink && String(r.assetId).toLowerCase() === String(r.bitcoinLink).toLowerCase()) out.push({ assetId: r.assetId, ticker, capRaw, minRaw });
+    if (r && r.assetId && r.bitcoinLink && String(r.assetId).toLowerCase() === String(r.bitcoinLink).toLowerCase()) out.push({ assetId: r.assetId, ticker, capRaw: NOTE_MAX_RAW, minRaw });
   }
+  const t = by.cUSDT;
+  if (t && t.assetId && !t.bitcoinLink && t.underlying && Number(t.tacitDecimals) === CROSSOUT_CUSDT_DEC) out.push({ assetId: t.assetId, ticker: 'cUSDT', capRaw: NOTE_MAX_RAW, minRaw: CROSSOUT_CUSDT_MIN_RAW, dec: CROSSOUT_CUSDT_DEC });
   return out;
+}
+// Any other token the pool escrows crosses the way cUSDT does (its own id, no Bitcoin link). The page names each one here with no limit of its own
+// (NO_LIMITS, dapp/bridge/runtime.js: what a note holds), since a crossing needs no market price. The two engines hold their own copies of an asset, so a later call updates them in place; one made after this call takes it from the registry.
+const _bridgedRuntime = new Map();
+const _runtimeBridged = () => [..._bridgedRuntime.values()].map((a) => ({ ...a }));
+function addBridgedAsset({ assetId, ticker, capRaw, minRaw = 0n, dec = 8 }) {
+  const id = '0x' + String(assetId).replace(/^0x/, '').toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(id)) return false;
+  const builtin = (ux) => !!ux?.assetOf?.(id) && !_bridgedRuntime.has(id);
+  if (builtin(_crossoutUx) || builtin(_burndepUx)) return false;   // never over an asset the bridge already knows
+  const row = { assetId: id, ticker: String(ticker), capRaw: BigInt(capRaw), minRaw: BigInt(minRaw), dec };
+  _bridgedRuntime.set(id, row);
+  for (const ux of [_crossoutUx, _burndepUx]) {
+    if (!ux) continue;
+    const e = ux.assetOf(id);
+    if (e) Object.assign(e, row); else ux.assets.push({ ...row });
+  }
+  return true;
 }
 function _crossoutUxSingleton() {
   const net = NET.name;
@@ -15913,12 +16126,15 @@ function _crossoutUxSingleton() {
     crossOut: poolUx.crossOut, pool: poolUx.pool, rpc: poolUx.rpc, evmLog: poolUx.evmLog, poolAddress: poolUx.cfg && poolUx.cfg.pool,
     deployBlock: Number((poolUx.cfg && poolUx.cfg.deployBlock) || 0),
     tacAssetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX,
-    assets: [{ assetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', capRaw: CROSSOUT_TAC_CAP_RAW },
-      ...(tethId ? [{ assetId: tethId, ticker: 'tETH', capRaw: CROSSOUT_TETH_CAP_RAW, minRaw: CROSSOUT_TETH_MIN_RAW }] : []),
-      ..._bridgedPoolAssets(poolUx)],
+    assets: [{ assetId: '0x' + CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', capRaw: NOTE_MAX_RAW },
+      ...(tethId ? [{ assetId: tethId, ticker: 'tETH', capRaw: NOTE_MAX_RAW, minRaw: CROSSOUT_TETH_MIN_RAW }] : []),
+      ..._bridgedPoolAssets(poolUx), ..._runtimeBridged()],
     chain: { getUtxos: (a, cb) => getUtxos(a, cb, { forSpend: true }), pickSafeCommitSats, broadcastWithRetry, getFeeRate },
     postHint,
     nullifierSpent: (nu) => makeCrossLaneGuard({ keccak256: keccak_256 }).evmNullifierSpent((a, slot, tag) => poolUx.rpc('eth_getStorageAt', [a, slot, tag || 'latest']), poolUx.cfg.pool, nu),
+    // a bridge that arrives ready for Ethereum binds what it minted with the wallet's own transfer codec (the shape adaptor-btc-tx.js tacitKit gives)
+    bindKit: { computeKernelMsg, rangeProve: bppRangeProve, encodePayload: encodeCXferBppPayload, deriveChangeBlinding, deriveAmountKeystreamSelf, encryptAmount },
+    bindTarget: () => _confidentialChainBinding(),
   }));
 }
 function _crossoutReserved(txid, vout) {
@@ -15947,11 +16163,43 @@ function bridgedAtTaproot({ force = false } = {}) {
   _bridgedHeld.p = p;
   return p;
 }
-// The assets a page can move off the Taproot address: the ones the bridge to Bitcoin carries (TAC, and tETH under its Bitcoin id).
+// The assets a page can move off the Taproot address: the ones the bridge to Bitcoin carries (TAC, and every token bridged from the pool, which moves by
+// the bound transfer).
 function _bridgedMoveAsset(assetIdHex) {
   const id = String(assetIdHex || '').toLowerCase().replace(/^0x/, '');
-  if (id !== CANONICAL_TAC_ASSET_ID_HEX && id !== BRIDGED_TETH_ASSET_ID_HEX) throw new Error('only TAC and tETH bridged to Bitcoin can be moved here');
+  if (id !== CANONICAL_TAC_ASSET_ID_HEX && !_bridgedNonLegacy(id)) throw new Error('only a token bridged to Bitcoin can be moved here');
   return id;
+}
+// A token bridged from the pool, other than TAC. The reflection folds a plain transfer (0x22/0x23) or an atomic sale (0x26 family) for TAC alone
+// (cxfer-core LEGACY_BRIDGE_ASSETS), and a bound transfer (0x39) for any asset: so the wallet sends, splits and moves these by the bound transfer, and
+// sells them into bound bids (bound swaps), never by a listing or an atomic sale. Tokens native to Bitcoin are not bridged and are not refused here.
+let _bridgedFixed = null;
+// The name and decimals of a bridged token, for a wallet that has no etch to read them from (the bridge carries the token, nothing on Bitcoin etched it).
+function _bridgedAssetMeta(assetIdHex) {
+  try {
+    const tk = _bridgedNonLegacy(assetIdHex);
+    if (!tk) return null;
+    const id = '0x' + String(assetIdHex).toLowerCase().replace(/^0x/, '');
+    let dec = _bridgedRuntime.get(id)?.dec;
+    for (const ux of [_crossoutUx, _burndepUx]) { if (dec == null) { try { dec = ux?.assetOf?.(id)?.dec; } catch { } } }
+    if (dec == null) dec = id === '0xc50e8dd9666f64a23e5457d686382901f08aaea3554328fc4ac25d2f9fac6c00' ? 6 : 8;
+    return { assetIdHex: id.slice(2), ticker: tk, decimals: Number(dec), kind: 'bridge' };
+  } catch { return null; }   // before the bridge's tables exist (the module still loading)
+}
+function _bridgedNonLegacy(assetIdHex) {
+  const id = String(assetIdHex || '').toLowerCase().replace(/^0x/, '');
+  if (!/^[0-9a-f]{64}$/.test(id) || id === CANONICAL_TAC_ASSET_ID_HEX) return null;
+  _bridgedFixed ||= new Map([[BRIDGED_TETH_ASSET_ID_HEX, 'tETH'], ['62a20d98fc1cd20289621d1315294cb8772f934d822e404b71e1f471cf0679c8', 'cBTC'],
+    ['8f4490dd3728b0ee904d7a67c11b37ffd463a5c7f08b79810006995ee8a9679d', 'cUSD'], ['c50e8dd9666f64a23e5457d686382901f08aaea3554328fc4ac25d2f9fac6c00', 'cUSDT']]);
+  if (_bridgedFixed.has(id)) return _bridgedFixed.get(id);
+  const rt = _bridgedRuntime.get('0x' + id);
+  if (rt) return rt.ticker;
+  for (const ux of [_crossoutUx, _burndepUx]) { try { const a = ux?.assetOf?.('0x' + id); if (a) return a.ticker || 'This token'; } catch { } }
+  return null;
+}
+function _refuseBridgedPlain(assetIdHex) {
+  const tk = _bridgedNonLegacy(assetIdHex);
+  if (tk) throw Object.assign(new Error(`${tk} bridged to Bitcoin is sold into a buyer's bid, not by a listing: a listed sale of it would leave the buyer's ${tk} unable to return to Ethereum.`), { bridgedOnly: true });
 }
 async function _bridgedOpen(assetIdHex) {
   const pubHex = bytesToHex(wallet.pub);
@@ -15963,11 +16211,26 @@ async function _bridgedOpen(assetIdHex) {
 async function bridgedNotes(assetIdHex = CANONICAL_TAC_ASSET_ID_HEX) {
   const asset = _bridgedMoveAsset(assetIdHex);
   await ensurePrivkey();
+  // a mint the worker has decided is not its bridge's (a second mint of a claim, or a rejected one) is not a note to list or move
   const found = await _bridgedOpen(asset);
-  const notes = found.map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null }));
+  const notes = found.filter((n) => n.credited !== false).map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null }));
   return { notes, unread: found.unread || 0 };
 }
 const bridgedTacNotes = () => bridgedNotes(CANONICAL_TAC_ASSET_ID_HEX);
+// A bridged token's notes (other than TAC) at the key's own P2WPKH address: sent or moved there by the bound transfer, or change from one. The Bridge tab
+// lists them beside the notes the bridge minted and burns them home the same way (a bound note's burn names its bound leaf), and a seller offers them.
+// anyBridged: read any non-TAC asset's notes, registered on this page or not (a bound offer names its asset by the bid, and a page such as
+// /trade/ never registers runtime tokens, so the registry alone would hide a note held here)
+async function bridgedHeldNotes(assetIdHex, { anyBridged = false } = {}) {
+  const id = String(assetIdHex || '').toLowerCase().replace(/^0x/, '');
+  if (!/^[0-9a-f]{64}$/.test(id) || id === CANONICAL_TAC_ASSET_ID_HEX) return [];
+  if (!anyBridged && !_bridgedNonLegacy(id)) return [];
+  await ensurePrivkey();
+  const h = (await scanHoldings()).get(id);
+  if (!h || !Array.isArray(h.utxos)) return [];
+  return h.utxos.filter((x) => x && x.utxo && !x.stealthTweakedSk && !_assetNoteJustSpent(x.utxo.txid, x.utxo.vout))
+    .map((x) => ({ txid: x.utxo.txid, vout: Number(x.utxo.vout), sats: Number(x.utxo.value), amount: BigInt(x.amount), blinding: BigInt(x.blinding), confirmed: !!x.utxo.status?.confirmed, p2tr: false }));
+}
 // A swap spends from the key's trading address, not from where a bridged note lands. When it finds nothing to spend and the Taproot address holds
 // bridged notes, say where the move is.
 async function _bridgedSwapHint(assetIdHex, ticker) {
@@ -16205,7 +16468,9 @@ async function _scanHoldingsImpl() {
     try { setStatus('#holdings-status', msg, true); } catch {}
   });
   _holdingsTruncatedScan = !!(utxos && utxos._truncated);
-  const utxoSig = utxos.map(u => `${u.txid}:${u.vout}`).sort().join(',');
+  // What the last scan may be reused for: the same outputs in the same state. A note read while its transaction was unconfirmed keeps that state in the result, so an output that
+  // has since confirmed must make a new scan, not return the old one (a long-running reader, such as the fast bridge provider, saw its change note as unconfirmed for as long as it ran).
+  const utxoSig = utxos.map(u => `${u.txid}:${u.vout}:${u.status && u.status.confirmed ? 1 : 0}`).sort().join(',');
   if (_holdingsOwnedNow(_lastFullScan) && _lastFullScan.utxoSig === utxoSig && !_lastFullScan.hasUnresolved) {
     return _lastFullScan.holdings;
   }
@@ -16459,7 +16724,9 @@ async function _scanHoldingsImpl() {
     } else if (_FARM_KIND_BY_OPCODE.has(env.opcode)) {
       const fm = await _farmMintNote(env, u.txid, u.vout, tx);
       const fc = fm.note || (fm.endpoint === false ? _farmOpeningCache.get(`${u.txid}:${u.vout}`) : null);
-      if (!fc) continue;
+      // A receipt that could not be read (or is not decided yet) is a note not yet told, not one that is not there: it is listed as unclassified, so the
+      // scan is not kept as final and is made again, instead of the harvested or unbonded reward being left out of every list until the next change.
+      if (!fc) { if (fm.reason === _REASON_FETCH_FAILED) holdings.unclassified.add(`${u.txid}:${u.vout}`); continue; }
       if (fm.note) { try { recordOpening(u.txid, u.vout, fc.assetIdHex, fc.amount, fc.blinding); } catch {} }
       assetIdHex = fc.assetIdHex;
       const _fm = getAssetMeta(assetIdHex);
@@ -17257,7 +17524,9 @@ const p2wpkhOutVbytes = 31;
 const p2trOutVbytes = 43;
 const opReturnAxintentOnchainVbytes = 51;
 function estCommitVb(numInputs) { return 11 + numInputs * inputVbytes + p2trOutVbytes + p2wpkhOutVbytes; }
-const feeFor = (vb, rate) => Math.max(500, Math.ceil(vb * rate));
+// A transaction pays at least 500 sats, as it always did, except when the rate itself is under 1 sat/vB (the network is taking such rates: getFeeRate says so only then): the 500
+// made a 152 vB commit cost 3.3 sat/vB beside a reveal at 0.3. There the floor is 150 sats, about 1 sat/vB on the smallest transaction.
+const feeFor = (vb, rate) => Math.max(rate < 1 ? 150 : 500, Math.ceil(vb * rate));
 
 function estCEtchRevealVb({ tickerLen = 8, imageUriLen = 0 } = {}) {
   const payloadLen = 768 + tickerLen + imageUriLen;
@@ -18318,7 +18587,7 @@ function _burndepFriendlyError(e) {
   if (/timed? ?out|timeout/i.test(m)) return 'That took too long to answer. Try again.';
   if (/another tab/i.test(m)) return 'This bridge is being advanced in another open tab right now. Wait for it to finish there, or close that tab and retry here.';
   const short = m.match(/insufficient ETH for gas: (0x[0-9a-fA-F]{40})/);
-  if (short) return `Your Tacit account ${short[1]} needs a little ETH for gas to finish this: send about 0.003 ETH to it, then press Finish again.`;
+  if (short) return `This key’s address ${short[1]} needs a little ETH for gas to finish this: send about 0.003 ETH to it, then press Finish again.`;
   return m;
 }
 function _burndepRelayRefused(err) {
@@ -18358,7 +18627,7 @@ function _renderHoldingsBurndepBridges(listEl) {
       : keepRow ? 'Bitcoin’s proof on Ethereum passed the burn without recording it, so it cannot be minted. Keep this row and its transaction ids, and ask for help with them.' : _BURNDEP_NOTE[rec.stage];
     const selfOffer = (rec.stage === 'folded' || rec.stage === 'rfolded') && failing && _burndepRelayRefused(rec.lastError);
     const noteHtml = (noteText ? `<div style="margin-top:3px;max-width:52ch;">${escapeHtml(noteText)}</div>` : '')
-      + (selfOffer ? `<div style="margin-top:3px;max-width:52ch;">The relay can’t take this mint right now. You can finish it from your Tacit account instead: it pays a little ETH for gas (about 0.001–0.003 ETH) and no relay fee.</div>` : '');
+      + (selfOffer ? `<div style="margin-top:3px;max-width:52ch;">The relay can’t take this mint right now. You can finish it from this key’s address instead: it pays a little ETH for gas (about 0.001–0.003 ETH) and no relay fee.</div>` : '');
     const errorHtml = failing
       ? `<div style="color:var(--red-warn);margin-top:2px;">⚠ ${escapeHtml(_burndepFriendlyError(rec.lastError))}${rec.errorCount > 1 ? ` (×${rec.errorCount})` : ''}</div>`
       : '';
@@ -23365,42 +23634,102 @@ async function buildAndBroadcastPmint({ etchTxidHex, onProgress = null }) {
   };
 }
 
-async function discoverStealthFromTxid(txidHex, { merge = true } = {}) {
-  await ensurePrivkey();
-  const owner = _holdingsOwner();
-  const tx = await getTx(txidHex);
-  if (!tx || !tx.vin) throw new Error(`tx ${txidHex.slice(0,16)}… missing or malformed`);
-  if (tx.vin.length < 2) throw Object.assign(new Error(`tx ${txidHex.slice(0,16)}… missing or malformed`), { notShielded: true });
+// What a transaction must be before it can pay anyone through a stealth transfer, read from the transaction alone (its inputs' witnesses): `notShielded` (under two inputs),
+// `none` (no envelope of a transfer kind that carries stealth outputs; `unread` too when the first input holds no envelope that can be read at all), or the envelope and its payload.
+// Nothing here needs an input's previous output.
+function _stealthShape(tx) {
+  if (tx.vin.length < 2) return { notShielded: true };
   const wit0 = tx.vin[0]?.witness;
-  if (!wit0 || wit0.length < 3) return [];
+  if (!wit0 || wit0.length < 3) return { none: true, unread: true };
   let envBytes;
-  try { envBytes = hexToBytes(wit0[1]); } catch { return []; }
+  try { envBytes = hexToBytes(wit0[1]); } catch { return { none: true, unread: true }; }
   const env = decodeEnvelopeScript(envBytes);
-  if (!env) return [];
-  if (!STEALTH_DOMAIN_BY_OPCODE.has(env.opcode)) return [];
-
+  if (!env) return { none: true, unread: true };
+  if (!STEALTH_DOMAIN_BY_OPCODE.has(env.opcode)) return { none: true };
   const dec = env.opcode === T_CXFER       ? decodeCXferPayload(env.payload)
             : env.opcode === T_CXFER_BPP   ? decodeCXferBppPayload(env.payload)
             : null;
-  if (!dec) return [];
-  // The sender's key is told by each input's previous output, so a transaction read without them (an archived one carries none) is a
-  // failed read, looked at again next scan, and not a transfer found to hold nothing for this key.
-  if (tx.vin.some((vin) => !vin.prevout)) throw new Error(`tx ${txidHex.slice(0,16)}… was read without its inputs' outputs`);
-
+  if (!dec) return { none: true, unread: true };
+  return { env, dec };
+}
+// The inputs whose previous output decides what they are. An input counts toward the shared secret only as a witness of one item (a taproot key spend) or of two (a native segwit key
+// spend) that spends the kind of output it names (classifyStealthInput), so an input with any other witness (the reveal's has three or more, a legacy one has none) is told apart by its
+// witness alone and is never counted, whatever it spends: its previous output is not needed.
+const _stealthNeedsPrevout = (vin) => { const n = (vin.witness || []).length; return n === 1 || n === 2; };
+// The credits a stealth transfer holds for this key (none when it pays someone else): its inputs classified, and every output tried against the shared secret they make.
+// What a stealth transfer's credits are worked out from: its inputs classified, its output scripts, the domain its envelope names and the anchor of its first input. Bookkeeping
+// that costs next to nothing; the shared secret and every output tried against it (recipientScanTxForStealth) are the part that costs, here or in a worker (stealth-scan-workers.js).
+function _stealthJobOf(tx, shape) {
   const classifiedInputs = tx.vin.map((vin) => {
     const witness = (vin.witness || []).map(h => { try { return hexToBytes(h); } catch { return new Uint8Array(0); } });
     const prevoutScript = vin.prevout?.scriptpubkey
       ? hexToBytes(vin.prevout.scriptpubkey) : null;
     return classifyStealthInput({ witness, prevoutScript });
   });
-  const credits = recipientScanTxForStealth({
+  return {
     classifiedInputs,
     outputs: tx.vout.map(o => ({ script: hexToBytes(o.scriptpubkey || '') })),
+    domain: STEALTH_DOMAIN_BY_OPCODE.get(shape.env.opcode),
+    txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
+  };
+}
+// The credits a stealth transfer holds for this key (none when it pays someone else).
+function _stealthCreditsOf(tx, shape) {
+  const job = _stealthJobOf(tx, shape);
+  return recipientScanTxForStealth({
+    ...job,
     walletPriv: wallet.priv, walletPub: wallet.pub,
     networkTag: currentNetworkName(),
-    domain: STEALTH_DOMAIN_BY_OPCODE.get(env.opcode),
-    txAnchorHead: stealthTxAnchorHead(tx.vin[1].txid, tx.vin[1].vout),
   });
+}
+// The checks _stealthNothingFromArchive makes before it works out any credits, which need no curve work: { verdict } when they decide it, else { tx, shape } to work the credits out of.
+function _stealthArchiveCheck(txidHex) {
+  const A = _txArchive(), tx = A.get(txidHex);
+  if (!tx || !Array.isArray(tx.vin) || !Array.isArray(tx.vout)) return { verdict: false };
+  const shape = _stealthShape(tx);
+  if (shape.notShielded) return { verdict: true };
+  if (shape.unread || tx.vin.some((v) => !(v.witness?.length) && !v.scriptsig)) return { verdict: false };
+  if (shape.none) return { verdict: true };
+  const vin = [];
+  for (const v of tx.vin) {
+    if (!_stealthNeedsPrevout(v)) { vin.push(v); continue; }
+    const out = (A.get(v.txid) || A.getFunding(v.txid))?.vout?.[v.vout];       // a funding transaction is an ordinary one the API keeps apart (tx-archive.js getFunding)
+    if (!out) return { verdict: false };
+    if (/^0014[0-9a-f]{40}$/.test(out.scriptpubkey || '') && v.witness.length === 2) {
+      try { if (bytesToHex(hash160(hexToBytes(v.witness[1]))) !== out.scriptpubkey.slice(4)) return { verdict: false }; } catch { return { verdict: false }; }
+    }
+    vin.push({ ...v, prevout: out });
+  }
+  return { tx: { ...tx, vin }, shape };
+}
+// Whether the API's archive proves that a transfer holds nothing for this key, so that no explorer is asked for it. The transfer is held, and so is each transaction it spends from for
+// the inputs whose previous output matters (_stealthNeedsPrevout), every one of them checked against its txid when the archive handed it over; the credits are then worked out by the
+// same code discoverStealthFromTxid uses, on the previous outputs those transactions hold, and there are none. A txid does not cover witnesses, and the verdict reads them, so the
+// transfer is cleared only when its witnesses are there and agree with what the archive holds: the first input's envelope reads, every input carries a witness or a scriptSig, and the key
+// a native segwit input names in its witness is the one its previous output commits to. Everything else (a transfer or a parent the archive lacks, a credit found, a shape it cannot
+// read, a witness that is missing or does not agree) is not told here, and is read from an explorer as always, a credit found going through the whole of discoverStealthFromTxid.
+function _stealthNothingFromArchive(txidHex) {
+  const c = _stealthArchiveCheck(txidHex);
+  if ('verdict' in c) return c.verdict;
+  try { return _stealthCreditsOf(c.tx, c.shape).length === 0; } catch { return false; }
+}
+
+async function discoverStealthFromTxid(txidHex, { merge = true } = {}) {
+  await ensurePrivkey();
+  const owner = _holdingsOwner();
+  // a transfer the API's archive proves holds nothing for this key is not read from an explorer (a scan that prefetched it has it; see _stealthNothingFromArchive)
+  if (_stealthNothingFromArchive(txidHex)) return [];
+  const tx = await getTx(txidHex);
+  if (!tx || !tx.vin) throw new Error(`tx ${txidHex.slice(0,16)}… missing or malformed`);
+  const shape = _stealthShape(tx);
+  if (shape.notShielded) throw Object.assign(new Error(`tx ${txidHex.slice(0,16)}… missing or malformed`), { notShielded: true });
+  if (shape.none) return [];
+  const { env, dec } = shape;
+  // The sender's key is told by the previous output of each input that can count (_stealthNeedsPrevout), so a transaction read without them is a
+  // failed read, looked at again next scan, and not a transfer found to hold nothing for this key.
+  if (tx.vin.some((vin) => _stealthNeedsPrevout(vin) && !vin.prevout)) throw new Error(`tx ${txidHex.slice(0,16)}… was read without its inputs' outputs`);
+
+  const credits = _stealthCreditsOf(tx, shape);
   if (credits.length === 0) return [];
 
   const senderPubHex = tx.vin[1]?.witness?.[1];
@@ -23531,8 +23860,37 @@ async function discoverStealthFromTxid(txidHex, { merge = true } = {}) {
   return counted;
 }
 
-const STEALTH_SCAN_WINDOW = 8;
-async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxPages = 4, pageLimit = 50, useSeenCache = true } = {}) {
+// The scan reads transfers a few at a time (the rate they are started at is the page's, see TX_READ_SPACING_MS). After a window in which a read failed (an explorer saying it is being
+// asked too much) it rests as well, twice as long after each failed window up to the most, and less after each clean one; it does not rest while all goes well.
+// The transfers of a page that the archive holds, worked out together in workers: for each, true (it holds nothing for this key: no explorer is asked, as _stealthNothingFromArchive
+// says), false (it holds a credit: it is read in full), absent (not told: the scan works it out itself, as it always did). The checks that need no curve work are made here;
+// the shared secret and every output tried are what the workers do (stealth-scan-core.js, the function the page runs).
+const _stealthWorkers = makeStealthWorkers();
+const _stealthHandBack = () => new Promise((r) => { if (typeof MessageChannel === 'undefined') return setTimeout(r, 0); const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+async function _stealthTellInWorkers(txids, workers) {
+  const told = new Map();
+  if (!workers || !txids.length) return told;
+  const jobs = [], ids = [];
+  let at = Date.now();
+  for (const t of txids) {
+    if (Date.now() - at > 12) { await _stealthHandBack(); at = Date.now(); }
+    try {
+      const c = _stealthArchiveCheck(t);
+      if ('verdict' in c) continue;
+      jobs.push(_stealthJobOf(c.tx, c.shape)); ids.push(t);
+    } catch { /* not told here: the scan reads it as it always did */ }
+  }
+  if (!jobs.length) return told;
+  let out = null;
+  try { out = await workers({ walletPriv: wallet.priv, walletPub: wallet.pub, networkTag: currentNetworkName() }, jobs); } catch { out = null; }
+  if (out) ids.forEach((t, i) => { if (out[i] === true || out[i] === false) told.set(t, out[i]); });
+  return told;
+}
+const STEALTH_SCAN_WINDOW = 4;
+const STEALTH_SCAN_GAP_MS = 0;
+const STEALTH_SCAN_FAIL_GAP_MS = 500;
+const STEALTH_SCAN_GAP_MAX_MS = 8000;
+async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxPages = 4, pageLimit = 50, useSeenCache = true, window: win = STEALTH_SCAN_WINDOW, gapMs = STEALTH_SCAN_GAP_MS, failGapMs = STEALTH_SCAN_FAIL_GAP_MS, workers = _stealthWorkers } = {}) {
   if (!WORKER_BASE) throw new Error('worker base URL not configured');
   if (!/^[0-9a-f]{64}$/.test(String(assetIdHex || ''))) throw new Error('invalid assetIdHex');
   await ensurePrivkey();
@@ -23542,8 +23900,10 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
   let txsScanned = 0;
   let txsSkipped = 0;
   let txsFailed = 0;
+  let txsFromArchive = 0;
   let complete = false;
   const walked = new Set();
+  let gap = gapMs;
   for (let page = 0; page < maxPages; page++) {
     const url = `${WORKER_BASE}/assets/${assetIdHex}/recent-xfer-txids?network=${encodeURIComponent(NET.name)}&limit=${pageLimit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     let resp;
@@ -23559,26 +23919,41 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
       if (useSeenCache && isStealthTxidSeen(assetIdHex, t)) { txsSkipped++; continue; }
       todo.push(t);
     }
-    for (let i = 0; i < todo.length; i += STEALTH_SCAN_WINDOW) {
-      await Promise.all(todo.slice(i, i + STEALTH_SCAN_WINDOW).map(async (t) => {
+    // The API's archive holds most of these transfers and the transactions they spend from, and gives them 64 roots to a request with each transaction checked against its txid.
+    // A transfer it proves holds nothing for this key (_stealthNothingFromArchive) is not read from an explorer; every other transfer, and every one the archive lacks or fails to give, is read as always.
+    if (todo.length) { try { await _txArchive().prefetch(todo, { depth: 1, fund: true }); } catch { } }
+    const told = await _stealthTellInWorkers(todo, workers);
+    let sliceAt = Date.now();
+    for (let i = 0; i < todo.length; i += win) {
+      const startedBefore = _apiFetchStarts, failedBefore = txsFailed;
+      await Promise.all(todo.slice(i, i + win).map(async (t) => {
         txsScanned++;
         let cleanScan = false;
         try {
-          const credits = await discoverStealthFromTxid(t, { merge: true });
-          for (const c of credits) discovered.push(c);
-          cleanScan = true;
+          const said = told.get(t);
+          if (said === true || (said === undefined && _stealthNothingFromArchive(t))) { txsFromArchive++; cleanScan = true; }
+          else {
+            const credits = await discoverStealthFromTxid(t, { merge: true });
+            for (const c of credits) discovered.push(c);
+            cleanScan = true;
+          }
         } catch (e) {
           if (e?.notShielded) cleanScan = true; else txsFailed++;
         }
         if (cleanScan) markStealthTxidSeen(assetIdHex, t);
         if (onProgress) { try { onProgress({ pagesScanned, txsScanned, txsSkipped, txsFailed, found: discovered.length }); } catch {} }
       }));
+      // a window that was all archive reads and curve work holds the thread; hand it back between windows so a long page of them never does
+      if (Date.now() - sliceAt > 12) { await _stealthHandBack(); sliceAt = Date.now(); }
+      // rest before the next window if this one used the network: the first rest after a window in which a read failed, twice as long after each such window, back toward the usual after a clean one
+      gap = txsFailed > failedBefore ? Math.min(STEALTH_SCAN_GAP_MAX_MS, gap > 0 ? gap * 2 : failGapMs) : (gap > gapMs ? Math.max(gapMs, gap >> 1) : gapMs);
+      if (gap > 0 && _apiFetchStarts > startedBefore && (i + win < todo.length || (!j.done && j.next_cursor))) await new Promise((r) => setTimeout(r, gap));
     }
     if (j.done) { complete = true; break; }
     if (!j.next_cursor) { complete = true; break; }
     cursor = j.next_cursor;
   }
-  return { discovered, pagesScanned, txsScanned, txsSkipped, txsFailed, complete };
+  return { discovered, pagesScanned, txsScanned, txsSkipped, txsFailed, txsFromArchive, complete };
 }
 
 let _tacTrackedCache = null;
@@ -23617,7 +23992,11 @@ async function tacPickCandidates(assetIdHex, sorted, amount) {
   return sorted;
 }
 
-async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos = null, allowDuplicateRecipients = false, onProgress = null, useBpp = bppEnabled(), assetSigner = null }) {
+// A token bridged from the pool, other than TAC, moves on Bitcoin by the bound transfer (0x39): the same transfer, carrying the pool's chain binding.
+// The reflection folds it for any asset, its notes go back to Ethereum by the bridge, and a note at a P2WPKH address (every output here) has no
+// Taproot key, so the fast lane can never spend it and its receiver holds it once Bitcoin confirms, as with TAC.
+async function buildAndBroadcastCXferMulti(args) { return _buildAndBroadcastCXferMulti(args); }
+async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos = null, allowDuplicateRecipients = false, onProgress = null, useBpp = bppEnabled(), assetSigner = null }) {
   await ensurePrivkey();
   const _progress = (stage) => { try { onProgress && onProgress(stage); } catch {} };
   if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -23625,6 +24004,10 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
   }
   const K = recipients.length;
   if (K > 7) throw new Error('max 7 recipients per CXFER (m=8 with 1 change output)');
+  const boundTicker = _bridgedNonLegacy(assetIdHex);
+  const boundTarget = boundTicker ? _confidentialChainBinding(currentNetworkName()) : null;
+  if (boundTicker && !/^0x[0-9a-fA-F]{64}$/.test(String(boundTarget || ''))) throw new Error(`${boundTicker} on Bitcoin moves by a transfer bound to the pool, and this network has no pool to bind it to`);
+  if (boundTicker && recipients.some((r) => r && typeof r.stealthAddress === 'string' && r.stealthAddress.length > 0)) throw new Error(`${boundTicker} on Bitcoin is sent to a private-payment address, not a stealth one`);
 
   const parsed = recipients.map((r, i) => {
     if (!r) throw new Error(`recipients[${i}] missing`);
@@ -23722,8 +24105,11 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
     }
   }
 
-  const totalOuts = K + 1;
-  const m = totalOuts <= 2 ? 2 : totalOuts <= 4 ? 4 : 8;
+  // A transfer that spends its inputs whole has no change note: the outputs are the recipients' and, only to reach 1, 2, 4 or 8 (the sizes
+  // the range proof and the guest accept), padding of 0. Each output is a reveal output of DUST sats at this address.
+  const hasChange = changeAmt > 0n;
+  const totalOuts = K + (hasChange ? 1 : 0);
+  const m = totalOuts <= 1 ? 1 : totalOuts <= 2 ? 2 : totalOuts <= 4 ? 4 : 8;
 
   const firstAssetIn = pickedAssetUtxos[0].utxo;
   const anchorBytes = concatBytes(
@@ -23742,10 +24128,12 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
     blindings.push(deriveBlinding(amountChannelSenderPriv, parsed[i].pub, anchorBytes, i));
     keystreams.push(deriveAmountKeystreamECDH(amountChannelSenderPriv, parsed[i].pub, anchorBytes, i));
   }
-  amounts.push(changeAmt);
-  blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, K));
-  keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, K));
-  for (let v = K + 1; v < m; v++) {
+  if (hasChange) {
+    amounts.push(changeAmt);
+    blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, K));
+    keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, K));
+  }
+  for (let v = K + (hasChange ? 1 : 0); v < m; v++) {
     amounts.push(0n);
     blindings.push(deriveChangeBlinding(wallet.priv, anchorBytes, v));
     keystreams.push(deriveAmountKeystreamSelf(wallet.priv, anchorBytes, v));
@@ -23769,12 +24157,14 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
 
   const cts = amounts.map((a, i) => encryptAmount(a, keystreams[i]));
 
-  const payload = encoderFn({
+  const plainPayload = encoderFn({
     assetId: assetIdBytes,
     kernelSig,
     outputs: amounts.map((_, i) => ({ commitment: commitmentBytesList[i], encryptedAmount: cts[i] })),
     rangeproof: aggProof,
   });
+  // bound: 0x39 ‖ the pool's chain binding ‖ the rest of the same transfer (cxfer-core parse_cxfer_bound_envelope; either range proof verifies)
+  const payload = boundTarget ? concatBytes(Uint8Array.of(T_CXFER_BOUND), hexToBytes(boundTarget.slice(2)), plainPayload.subarray(1)) : plainPayload;
   const envelopeScript = encodeEnvelopeScript(wallet.xonly(), payload);
   const leaf = tapLeafHash(envelopeScript);
   const { Q_xonly, parity } = tweakedOutputKey(TAP_NUMS, leaf);
@@ -23783,7 +24173,7 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
 
   const feeRate = await getFeeRate();
   const numAssetIn = pickedAssetUtxos.length;
-  const revealVb = estCXferRevealVb({ m, numAssetIn, hasSatsChange: true });
+  const revealVb = estCXferRevealVb({ m, numAssetIn, hasSatsChange: true }) + (boundTarget ? 8 : 0);
   const revealFee = feeFor(revealVb, feeRate);
 
   const hasStealth = parsed.some(r => r.isStealth);
@@ -24003,14 +24393,15 @@ async function buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos 
       blinding: blindings[i], commitmentBytes: commitmentBytesList[i],
     })),
     changeAmount: changeAmt,
-    changeVout: K,
-    changeBlinding: blindings[K],
-    paddingVouts: Array.from({ length: m - K - 1 }, (_, i) => K + 1 + i),
+    changeVout: hasChange ? K : null,
+    changeBlinding: hasChange ? blindings[K] : null,
+    paddingVouts: Array.from({ length: m - K - (hasChange ? 1 : 0) }, (_, i) => K + (hasChange ? 1 : 0) + i),
     commitFee, revealFee,
   };
 }
 
-async function buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress = null, amount, forceUtxos = null, onProgress = null, useBpp = bppEnabled() }) {
+async function buildAndBroadcastCXfer(args) { return _buildAndBroadcastCXfer(args); }
+async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAddress = null, amount, forceUtxos = null, onProgress = null, useBpp = bppEnabled() }) {
   const recipient = stealthAddress
     ? { stealthAddress, amount }
     : { pubHex: recipientPubHex, amount };
@@ -24154,6 +24545,7 @@ async function buildAxferOffer({ utxoTxid, utxoVout, recipientPubHex, priceSats,
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
+  _refuseBridgedPlain(assetIdHex);
   const amt = target.amount;
   const inBlinding = BigInt(target.blinding);
 
@@ -24937,6 +25329,7 @@ async function publishAxferIntent({ utxoTxid, utxoVout, priceSats, expiry, onPro
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
+  _refuseBridgedPlain(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -25106,6 +25499,7 @@ async function publishAxferVarIntent({ utxoTxid, utxoVout, priceSats, expiry, mi
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
+  _refuseBridgedPlain(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -26095,6 +26489,7 @@ async function publishPreauthSale({ utxoTxid, utxoVout, minPriceSats, expiry, se
   } else {
     ({ target, assetIdHex } = await _resolveHoldingsUtxo(utxoTxid, utxoVout));
   }
+  _refuseBridgedPlain(assetIdHex);
   const _conflict = _localUtxoListedConflict(assetIdHex, utxoTxid, utxoVout);
   if (_conflict) throw new Error(`UTXO ${utxoTxid}:${utxoVout} is already listed as a live ${_conflict.kind} — cancel that listing first`);
 
@@ -27344,10 +27739,29 @@ async function publishPreauthSaleChunks({ sourceUtxoTxid, sourceUtxoVout, chunks
   _progress('fan-done', { revealTxid: splitResult.revealTxid });
 
   _progress('wait-visible', { revealTxid: splitResult.revealTxid });
-  await waitForTxVisible(splitResult.revealTxid);
 
   const groupSeed = crypto.getRandomValues(new Uint8Array(8));
   const groupIdHex = bytesToHex(groupSeed);
+
+  // The fan-out is already on chain: whatever stops the listings from here
+  // (slow indexer, throttle, dropped connection) must leave a record, or the
+  // K pieces sit in the wallet with nothing that lists them.
+  const _keep = (fromIdx, why) => {
+    try {
+      _savePendingChunkedListing({
+        network: NET.name, aid: assetIdHex, ticker, decimals,
+        revealTxid: splitResult.revealTxid, group_id: groupIdHex,
+        chunk_amount: chunkAmount.toString(),
+        chunks_published: fromIdx, chunks_requested: K,
+        pending_vouts: Array.from({ length: K - fromIdx }, (_, j) => fromIdx + j),
+        min_price_sats: minPriceSatsPerChunk, expiry,
+        last_error: String(why?.message || why || ''),
+        last_attempt_ts: Math.floor(Date.now() / 1000),
+      });
+    } catch {}
+  };
+  try { await waitForTxVisible(splitResult.revealTxid); }
+  catch (e) { _keep(0, e); throw e; }
 
   const saleIds = [];
   let firstError = null;
@@ -27383,6 +27797,7 @@ async function publishPreauthSaleChunks({ sourceUtxoTxid, sourceUtxoVout, chunks
       break;
     }
   }
+  if (firstError) _keep(saleIds.length, firstError);
   _progress('done', { saleIds });
   return {
     revealTxid: splitResult.revealTxid,
@@ -27425,7 +27840,8 @@ async function fetchPreauthSale({ assetIdHex, saleIdHex }) {
   return j.sale;
 }
 
-async function takePreauthSale({ assetIdHex, saleIdHex, sale = null, onProgress = null, _skipApiFailurePrompt = false }) {
+async function takePreauthSale(args) { _refuseBridgedPlain(args?.assetIdHex); return _takePreauthSale(args); }
+async function _takePreauthSale({ assetIdHex, saleIdHex, sale = null, onProgress = null, _skipApiFailurePrompt = false }) {
   let _commitTxidHexForRecovery = null;
   let _commitValueForRecovery = 0;
   const opts = { _skipApiFailurePrompt };
@@ -27684,7 +28100,8 @@ async function takePreauthSale({ assetIdHex, saleIdHex, sale = null, onProgress 
   }
 }
 
-async function takePreauthSaleBatch({ assetIdHex, sales, onProgress = null }) {
+async function takePreauthSaleBatch(args) { _refuseBridgedPlain(args?.assetIdHex); return _takePreauthSaleBatch(args); }
+async function _takePreauthSaleBatch({ assetIdHex, sales, onProgress = null }) {
   let _commitTxidHexForRecovery = null;
   let _commitValueForRecovery = 0;
   try {
@@ -28098,7 +28515,9 @@ function _bidOverCommitCheck(assetIdHex, addedSats) {
   };
 }
 
-async function publishBidIntent({ assetIdHex, amount, priceSats, expiry, minFillAmount = 0, skipOverCommitCheck = false }) {
+async function publishBidIntent({ assetIdHex, amount, priceSats, expiry, minFillAmount = 0, skipOverCommitCheck = false, bound = false }) {
+  // a bridged token's bid is filled only by a seller's bound offer (bound swaps, below), which the reflection folds; never by an atomic sale
+  if (!bound) _refuseBridgedPlain(assetIdHex);
   await ensurePrivkey();
   if (!skipOverCommitCheck) {
     const _oc = _bidOverCommitCheck(assetIdHex, priceSats);
@@ -28337,11 +28756,14 @@ async function watchtowerBidAddress(assetIdHex, bidIdHex) {
   return p2wpkhAddress(secp.getPublicKey(bidPriv, true));
 }
 
-async function registerWatchtowerBid({ assetIdHex, bidIdHex, amountBase, priceSats, decimals, expiry, feeBudgetSats = 10000 }) {
+async function registerWatchtowerBid({ assetIdHex, bidIdHex, amountBase, priceSats, decimals, expiry, feeBudgetSats = 10000, kind = null, selfTake = false }) {
+  const _kind = kind || (_bridgedNonLegacy(assetIdHex) ? 'bound' : 'axfer');
+  // a self-take bid (bound only): the bid key stays with this wallet, which takes the offers itself (takeMyBoundOffer); the watchtower is never given it
+  selfTake = !!selfTake && _kind === 'bound';
   await ensurePrivkey();
-  if (!WATCHTOWER_SERVICE_PUB) throw new Error('watchtower is not configured (no service pubkey)');
+  if (!selfTake && !WATCHTOWER_SERVICE_PUB) throw new Error('watchtower is not configured (no service pubkey)');
   if (!WORKER_BASE) throw new Error('worker disabled');
-  if (Number(priceSats) > WATCHTOWER_MAX_BID_SATS) {
+  if (!selfTake && Number(priceSats) > WATCHTOWER_MAX_BID_SATS) {
     throw new Error(`bid total ${Number(priceSats).toLocaleString()} sats exceeds the watchtower limit of ${WATCHTOWER_MAX_BID_SATS.toLocaleString()} sats — post this bid without the watchtower, or split it`);
   }
   let _preStatus;
@@ -28361,26 +28783,306 @@ async function registerWatchtowerBid({ assetIdHex, bidIdHex, amountBase, priceSa
   const fundingTxidHex = sent.txid, fundingVout = 0;
 
   try {
-    const encBidPrivkeyHex = encryptWatchtowerBidKey(bidPriv, mainPriv, hexToBytes(WATCHTOWER_SERVICE_PUB), assetIdHex, bidIdHex);
+    const encBidPrivkeyHex = selfTake ? '00'.repeat(32) : encryptWatchtowerBidKey(bidPriv, mainPriv, hexToBytes(WATCHTOWER_SERVICE_PUB), assetIdHex, bidIdHex);
     const msg = watchtowerRegisterMsg({
       network: NET.name, assetIdHex, bidIdHex, bidPubHex: bytesToHex(bidPub), ownerPubHex: bytesToHex(ownerPub),
       encBidPrivkeyHex, bidPriceSats: Number(priceSats), bidAmountBaseStr: BigInt(amountBase).toString(),
       decimals: decimals | 0, expiry, fundingTxidHex, fundingVout,
     });
     const sig = signSchnorr(msg, mainPriv);
-    const resp = await fetch(withNet(`${WORKER_BASE}/watchtower/bids`), {
+    // the API checks the funding pays the bid wallet; it was broadcast a moment ago, so a "not seen yet" is asked again for up to two minutes
+    const post = () => fetch(withNet(`${WORKER_BASE}/watchtower/bids`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         asset_id: assetIdHex, bid_id: bidIdHex, owner_pubkey: bytesToHex(ownerPub), bid_pubkey: bytesToHex(bidPub),
-        enc_bid_privkey: encBidPrivkeyHex, bid_price_sats: Number(priceSats), bid_amount_base: BigInt(amountBase).toString(),
-        decimals: decimals | 0, expiry, funding_outpoint: { txid: fundingTxidHex, vout: fundingVout }, auth_sig: bytesToHex(sig),
+        ...(selfTake ? { self_take: true } : { enc_bid_privkey: encBidPrivkeyHex }), bid_price_sats: Number(priceSats), bid_amount_base: BigInt(amountBase).toString(),
+        decimals: decimals | 0, expiry, funding_outpoint: { txid: fundingTxidHex, vout: fundingVout }, auth_sig: bytesToHex(sig), kind: _kind,
       }),
     });
-    const j = await resp.json().catch(() => ({}));
+    let resp, j;
+    for (let i = 0; ; i++) {
+      resp = await post(); j = await resp.json().catch(() => ({}));
+      if (resp.ok || !['funding_not_seen', 'funding_unchecked'].includes(j.code) || i >= 11) break;
+      await new Promise((r) => setTimeout(r, 10_000));
+    }
     if (!resp.ok) throw new Error(j.error || `register failed (${resp.status})`);
   } catch (e) { e.bidWalletPub = bytesToHex(bidPub); throw e; }
   return { bid_id: bidIdHex, bid_address: bidAddr, bid_pubkey: bytesToHex(bidPub), funding_txid: fundingTxidHex };
 }
+
+// ── Bound swaps: a bridged token's note sold for sats into a watchtower bid (dapp/bound-swap.js, worker/src/bound-offers.js) ──
+// The reflection folds a plain transfer or sale of a bridged token other than TAC never, but folds ONE generation-bound transfer (0x39)
+// whose note signature binds every output: the seller posts its whole note, signed ALL|ANYONECANPAY, and the buyer's watchtower builds
+// the commit from the bid wallet, finishes and broadcasts. The buyer's note lands bound at P2TR(the bid key), the bid key being derived
+// from the owner's main key.
+const _boundSwapLib = () => import('./bound-swap.js');
+const _boundKit = () => ({ computeKernelMsg, deriveChangeBlinding, deriveAmountKeystreamSelf, encryptAmount, deriveBlinding, deriveAmountKeystreamECDH, decryptAmount });
+async function _boundPrims(priv) {
+  const { makeBtcWallet } = await import('./bitcoin-taproot-wallet.js');
+  return makeBtcWallet({ priv, hrp: NET.hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('bound swaps broadcast through tacit.js'); }, fetchFeeRate: async () => getFeeRate() }).prims;
+}
+// A note offered in a bound swap: in the reflection's live set (checked against Ethereum), not spendable by the fast lane (unbound, or
+// bound with the zero key: a note at a P2WPKH address, which no signature spends on Ethereum; a bound note with a Taproot key could be
+// pulled to Ethereum while the swap waits, leaving the buyer's note unreflected), of this asset, at the commitment its own transaction
+// carries. → { cx, cy, commitment }.
+async function _boundSwapNote(txid, vout, assetIdHex) {
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  const tracked = await _trackedNotesReady(30e3);
+  if (!tracked) throw new Error('the reflection\'s live set could not be checked against Ethereum right now, so this note is not swapped');
+  const t = tracked.get(txid, vout);
+  if (!t) throw new Error('this note is not in the reflection\'s live set yet: wait for Bitcoin\'s proof on Ethereum to reach its block');
+  if (t.bound && !/^0{64}$/.test(t.authKey || '')) throw new Error('a bound note can be pulled to Ethereum by the fast lane while a swap waits, so it is not swapped this way');
+  if (t.asset !== aid) throw new Error('this note is another asset');
+  const tx = await getTx(txid);
+  const env = tx && _txOutputEnvelope(tx);
+  const pd = env ? await getParentEnvelopeData(env, vout, txid) : null;
+  if (!pd || String(pd.assetIdHex).toLowerCase() !== aid) throw new Error('this note\'s commitment could not be read from its transaction');
+  const a = bytesToPoint(pd.commitment).toAffine(), be = (n) => n.toString(16).padStart(64, '0');
+  if (bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))) !== t.commitmentHash) throw new Error('this note\'s commitment is not the one the reflection holds');
+  return { cx: a.x, cy: a.y, commitment: pd.commitment };
+}
+// The bid book's bound bids for an asset (a watchtower bid of a bridged token: sellers answer with a bound offer to buyer_xonly).
+async function browseBoundBids(assetIdHex) {
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  const list = await browseBidIntents(aid).catch(() => []);
+  return (Array.isArray(list) ? list : list?.intents || []).filter((b) => b && b.bound && /^[0-9a-f]{64}$/.test(String(b.buyer_xonly || '')));
+}
+// A buyer's bid for a bridged token: a bid-intent (the book's entry) and its watchtower registration as a bound bid.
+async function placeBoundBid({ assetIdHex, amount, priceSats, expiry, decimals = 8, feeBudgetSats = 10000, selfTake = false }) {
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  const bid = await publishBidIntent({ assetIdHex: aid, amount, priceSats, expiry, bound: true, skipOverCommitCheck: true });
+  const bidId = bid?.bid_id || bid?.bidId || bid?.id;
+  if (!/^[0-9a-f]{32}$/.test(String(bidId || ''))) throw new Error('the bid was posted but its id was not returned');
+  // a bid that could not be funded (the wallet holds less than its price and fee budget) is not left on the book
+  let wt;
+  try { wt = await registerWatchtowerBid({ assetIdHex: aid, bidIdHex: bidId, amountBase: amount, priceSats, decimals, expiry, feeBudgetSats, kind: 'bound', selfTake }); }
+  catch (e) { await cancelBidIntent(aid, bidId).catch(() => {}); throw e; }
+  return { bid_id: bidId, self_take: !!selfTake, ...wt };
+}
+// The bid key of this wallet's bid with this x-only key (an offer names the bid by it).
+const _bidKeyByXonly = (xonlyHex) => { const x = String(xonlyHex || '').toLowerCase(); return _watchtowerBidKeyOf('02' + x) || _watchtowerBidKeyOf('03' + x); };
+// This wallet's self-take bound bids of an asset (active ones, and finished ones whose bid wallet may still hold sats), with the open
+// offers posted into each. Each offer is checked here exactly as a take checks it (the seller's note live in the reflection's set, the
+// buyer's note opening to the amount offered, the kernel, the pinned pair), nothing broadcast: `checked` true, or `why` it does not check.
+async function myBoundBids(assetIdHex) {
+  await ensurePrivkey();
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  const bids = (await listWatchtowerBids()).filter((b) => b && b.kind === 'bound' && b.self_take && b.asset_id === aid && b.status !== 'cancelled' && b.status !== 'returned');
+  const out = [];
+  for (const b of bids) {
+    const bidPriv = _watchtowerBidKeyOf(b.bid_pubkey);
+    if (!bidPriv) continue;
+    const offers = [];
+    for (const o of b.status === 'active' ? await listBoundOffers(aid, b.bid_id).catch(() => []) : []) {
+      try { await takeBoundOffer({ offer: o, bidPriv, broadcast: false }); offers.push({ offer: o, amount: BigInt(o.amount), priceSats: o.priceSats, checked: true }); }
+      catch (e) { offers.push({ offer: o, amount: BigInt(o.amount), priceSats: o.priceSats, checked: false, why: String(e?.message || e) }); }
+    }
+    const sats = (await getUtxos(p2wpkhAddress(secp.getPublicKey(bidPriv, true))).catch(() => [])).reduce((s, u) => s + u.value, 0);
+    out.push({ bid_id: b.bid_id, status: b.status, amount: BigInt(b.bid_amount_base), filled: BigInt(b.filled_base || '0'), priceSats: b.bid_price_sats, expiry: b.expiry, walletSats: sats, offers });
+  }
+  return out;
+}
+// The buyer's own take of an offer into one of its self-take bids: checked, signed with the bid key this wallet derives, broadcast and
+// reported, with no watchtower in between. The bought note lands at the bid key's Taproot address (boughtBoundNotes, moveBoundNoteHome).
+async function takeMyBoundOffer(offer) {
+  await ensurePrivkey();
+  const bidPriv = _bidKeyByXonly(offer?.buyerXonly);
+  if (!bidPriv) throw new Error('that offer is not into one of this wallet\'s bids');
+  return takeBoundOffer({ offer, bidPriv });
+}
+// Closes a self-take bid: taken off the book, and the sats left in its bid wallet sent back to this wallet's Bitcoin address.
+async function closeMyBoundBid(bidIdHex) {
+  await ensurePrivkey();
+  const b = (await listWatchtowerBids()).find((x) => x && x.bid_id === bidIdHex && x.self_take);
+  if (!b) throw new Error('no self-take bid of this wallet with that id');
+  const bidPriv = _watchtowerBidKeyOf(b.bid_pubkey);
+  if (!bidPriv) throw new Error('this wallet does not derive that bid\'s key');
+  if (b.status === 'active') await cancelWatchtowerBid(bidIdHex);
+  return sweepWatchtowerBidWallet(bidPriv, [], { to: wallet.pub });
+}
+// The seller's one round: a note of this asset (a cross-out mint at the key's Taproot address, or a note at its P2WPKH address, live
+// and not fast-lane spendable) into `bid`, at the most the bid pays for that amount, payout to the key's Bitcoin address. A note that
+// fits is sold whole; `part` (base units), or a bid smaller than every note, sells a part of one (bound-swap.js sellerPinnedOffer).
+// Posts the signed offer; the seller can go offline.
+async function publishBoundOffer({ assetIdHex, bid, note = null, part = null, expirySec = 86400 }) {
+  await ensurePrivkey();
+  if (!WORKER_BASE) throw new Error('worker disabled');
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  if (!bid || !bid.bound || !/^[0-9a-f]{64}$/.test(String(bid.buyer_xonly || '')) || !/^[0-9a-f]{32}$/.test(String(bid.bid_id || ''))) throw new Error('that bid is not a bound (bridged token) bid');
+  const bidAmt = BigInt(bid.remaining_amount ?? bid.amount), bidPrice = BigInt(bid.price_sats), bidTotal = BigInt(bid.amount);
+  const xonly = bytesToHex(wallet.pub.slice(1));
+  // the notes the bridge minted at the Taproot address, then the ones held at the P2WPKH address (sent or moved there by the bound transfer)
+  const pool = note ? [note] : [...(await _bridgedOpen(aid)), ...(await bridgedHeldNotes(aid, { anyBridged: true }).catch(() => []))]
+    .filter((n) => n.confirmed && n.amount != null && n.blinding != null && n.credited !== false);
+  if (!pool.length) throw new Error('no note of this token at this key\'s Bitcoin addresses');
+  const want = part == null ? null : BigInt(part);
+  if (want != null && (want <= 0n || want > bidAmt)) throw new Error(`the bid takes at most ${bidAmt} more`);
+  // a whole note that fits the bid (or is exactly the part asked for) is offered whole; else the smallest note holding the part is
+  // offered in part (a pinned offer: the rest comes back to this key's Bitcoin address as a note it can sell again)
+  const fits = pool.filter((n) => BigInt(n.amount) > 0n && (want == null ? BigInt(n.amount) <= bidAmt : BigInt(n.amount) === want)).sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1));
+  const wantPart = want ?? bidAmt;
+  const holds = fits.length ? [] : pool.filter((n) => BigInt(n.amount) > wantPart).sort((a, b) => (BigInt(a.amount) > BigInt(b.amount) ? 1 : -1));
+  if (!fits.length && !holds.length) throw new Error('no note of this token here holds that much');
+  const n = fits[0] || holds[0], amount = fits.length ? BigInt(n.amount) : wantPart;
+  const c = await _boundSwapNote(n.txid, n.vout, aid);
+  const priceSats = Number((bidPrice * amount) / bidTotal);
+  if (priceSats < DUST) throw new Error('the bid pays less than dust for this amount');
+  const bs = await _boundSwapLib(), prims = await _boundPrims(wallet.priv);
+  const sellerNote = { txid: n.txid, vout: n.vout, value: Number(n.sats), script: n.p2tr === false ? bytesToHex(p2wpkhScript(wallet.pub)) : '5120' + xonly, amount: BigInt(n.amount), blinding: BigInt(n.blinding), cx: c.cx, cy: c.cy };
+  const base = { prims, kit: _boundKit(), assetId: '0x' + aid, chainBinding: _confidentialChainBinding(), sellerPayoutScript: p2wpkhScript(wallet.pub), priceSats, sellerNote };
+  let offer;
+  if (fits.length) offer = bs.sellerOffer({ ...base, buyerXonly: bid.buyer_xonly });
+  else {
+    // the bid wallet's coins (its P2WPKH, under whichever parity of the bid's x-only key holds them), smallest first that pays the pair
+    const feeRate = Number(await getFeeRate()) || 3;
+    let tried = 0, lastErr = null;
+    for (const par of ['02', '03']) {
+      const bpub = hexToBytes(par + bid.buyer_xonly);
+      const coins = (await getUtxos(p2wpkhAddress(bpub)).catch(() => [])).sort((a, b) => a.value - b.value);
+      for (const u of coins) {
+        tried++;
+        try { offer = bs.sellerPinnedOffer({ ...base, toBuyer: amount, buyerPub: bpub, feeRate, fund: { txid: u.txid, vout: u.vout, value: u.value, script: p2wpkhScript(bpub) } }); break; }
+        catch (e) { lastErr = e; if (!/too small/.test(e.message)) throw e; }
+      }
+      if (offer) break;
+    }
+    if (!offer) throw new Error(tried ? `the bid wallet holds no coin large enough for this sale right now (${lastErr?.message || ''})` : 'the bid wallet holds no coin right now: a part of a note is sold against one of its coins');
+  }
+  const expiry = Math.floor(Date.now() / 1000) + Math.max(600, Math.min(7 * 86400 - 60, expirySec | 0));
+  const sig = signSchnorr(bs.boundOfferMsg(NET.name, offer, bid.bid_id, expiry), wallet.priv);
+  const resp = await fetch(withNet(`${WORKER_BASE}/assets/${aid}/bound-offers`), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ offer, bid_id: bid.bid_id, owner_pubkey: bid.buyer_pubkey, expiry, sig: bytesToHex(sig) }) });
+  const j = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(j.error || `the offer was not taken (${resp.status})`);
+  return { id: j.id, offer, amount, priceSats, note: { txid: n.txid, vout: n.vout } };
+}
+async function listBoundOffers(assetIdHex, bidId = null) {
+  const aid = String(assetIdHex).replace(/^0x/, '').toLowerCase();
+  const r = await fetch(withNet(`${WORKER_BASE}/assets/${aid}/bound-offers`, bidId ? `bid=${bidId}` : ''));
+  const j = await r.json().catch(() => ({}));
+  return Array.isArray(j.offers) ? j.offers : [];
+}
+// The buyer's (its watchtower's) take of a posted offer with the bid key: the note checked live and unbound, the offer checked, the
+// commit funded from the bid wallet, the pair verified, then broadcast (commit, then reveal) and the fill reported. A reveal Bitcoin
+// refuses after the commit landed (the seller spent its note) has the commit's output reclaimed to the bid wallet by script path.
+async function takeBoundOffer({ offer, bidPriv, fundingUtxo = null, feeRate = null, broadcast = true }) {
+  const aid = String(offer.assetId).replace(/^0x/, '').toLowerCase();
+  const bidPub = secp.getPublicKey(bidPriv, true);
+  const c = await _boundSwapNote(offer.note.txid, offer.note.vout, aid);
+  const bs = await _boundSwapLib(), prims = await _boundPrims(bidPriv);
+  const rate = Number(feeRate) || Number(await getFeeRate()) || 3;
+  let fund = fundingUtxo, maxFeeRate = null;
+  if (offer.v === 2) {
+    // a pinned offer names the bid wallet's coin: still unspent, or the offer is stale (another fill spent it first) and is refused
+    const coins = await getUtxos(p2wpkhAddress(bidPub), null, { forSpend: true });
+    if (!coins.some((u) => u.txid === offer.fund?.txid && u.vout === offer.fund?.vout && u.value === offer.fund?.value)) throw new Error('the offer does not check: the bid wallet coin it was signed against is spent');
+    // and its fee rate is the seller's, within reason: up to three times today's rate (at least 25 sats a vbyte)
+    maxFeeRate = Math.max(25, 3 * rate);
+    fund = null;
+  } else if (!fund) {
+    const need = offer.priceSats + 4 * DUST + Math.ceil(rate * 700);
+    const coins = (await getUtxos(p2wpkhAddress(bidPub), null, { forSpend: true })).filter((u) => u.value >= need).sort((a, b) => a.value - b.value);
+    if (!coins.length) throw new Error(`the bid wallet holds no coin of ${need} sats or more`);
+    fund = { txid: coins[0].txid, vout: coins[0].vout, value: coins[0].value, script: p2wpkhScript(bidPub) };
+  }
+  const t = bs.buyerTakeOffer({ prims, kit: _boundKit(), offer, buyerKey: bidPriv, fundingUtxo: fund, feeRate: rate, maxFeeRate,
+    expected: { assetId: '0x' + aid, chainBinding: _confidentialChainBinding(), sellerNoteCommitment: { cx: c.cx, cy: c.cy } } });
+  if (!broadcast) return t;
+  await broadcastWithRetry(t.commitHex);
+  try { await broadcastWithRetry(t.revealHex); }
+  catch (e) {
+    let reclaimed = null;
+    try { const r = bs.buyerReclaim({ prims, commitHex: t.commitHex, swap: t.swap, buyerKey: bidPriv, toScript: p2wpkhScript(bidPub), feeRate: rate }); await broadcastWithRetry(r.hex); reclaimed = r.txid; } catch { }
+    throw Object.assign(new Error(`the seller's note was not spendable (${String(e?.message || e).slice(0, 120)})${reclaimed ? `; the commit's sats went back to the bid wallet in ${reclaimed}` : ''}`), { reclaimed });
+  }
+  if (offer.id && WORKER_BASE) {
+    try {
+      const sig = signSchnorr(bs.boundOfferFilledMsg(NET.name, aid, offer.id, t.revealTxid), bidPriv);
+      await fetch(withNet(`${WORKER_BASE}/assets/${aid}/bound-offers/${offer.id}/filled`), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reveal_txid: t.revealTxid, commit_txid: t.commitTxid, sig: bytesToHex(sig) }) });
+    } catch { }
+  }
+  return t;
+}
+
+// The bid key of one of this key's watchtower registrations (keys are derived from this key by index).
+function _watchtowerBidKeyOf(bidPubHex, max = 512) {
+  const want = String(bidPubHex || '').toLowerCase();
+  for (let i = 0; i < max; i++) {
+    const k = deriveWatchtowerBidWalletKey(wallet.priv, i);
+    if (bytesToHex(secp.getPublicKey(k, true)) === want) return k;
+  }
+  return null;
+}
+// The notes this key's bound bids bought: each filled offer's buyer note (its reveal's vout 0, bound, at the bid key's Taproot address),
+// opened from the bid key (derived from this key) and the seller's x-only key. → [{ assetIdHex, txid, vout, value, amount, blinding, bid_id, bidPub }]
+async function boughtBoundNotes() {
+  await ensurePrivkey();
+  if (!WORKER_BASE) return [];
+  const bs = await _boundSwapLib(), kit = _boundKit(), out = [];
+  for (const b of (await listWatchtowerBids()).filter((x) => x && x.kind === 'bound')) {
+    const bidPriv = _watchtowerBidKeyOf(b.bid_pubkey);
+    if (!bidPriv) continue;
+    const r = await fetch(withNet(`${WORKER_BASE}/assets/${b.asset_id}/bound-offers`, `bid=${b.bid_id}&status=filled`)).catch(() => null);
+    const j = r && r.ok ? await r.json().catch(() => ({})) : {};
+    for (const o of Array.isArray(j.offers) ? j.offers : []) {
+      if (!/^[0-9a-f]{64}$/.test(String(o.reveal_txid || ''))) continue;
+      const { blinding } = bs.buyerNoteEcdh({ kit, myKey: bidPriv, theirXonly: o.sellerXonly, sellerNoteOutpoint: o.note, amount: BigInt(o.amount) });
+      out.push({ assetIdHex: o.assetId, txid: o.reveal_txid, vout: 0, value: DUST, amount: BigInt(o.amount), blinding, bid_id: b.bid_id, bidPub: b.bid_pubkey });
+    }
+  }
+  return out;
+}
+// One bought note home: into this key's private balance on Ethereum by the fast lane (the bound note spent straight into the pool,
+// authorized by the bid key that holds it, the relay settling it for its fee in the token). Ready once the reflection has passed its block.
+async function moveBoundNoteHome(note) {
+  await ensurePrivkey();
+  const authPriv = _watchtowerBidKeyOf(note.bidPub);
+  if (!authPriv) throw new Error('the bid key that holds this note is not one of this key\'s');
+  const ux = _poolUxSingleton();
+  const { fastLaneNote, makePoolRoots } = await import('./btc-bind.js');
+  const binding = ux.chainBindingHex();
+  const roots = makePoolRoots({ pool: ux.cfg.pool, getStorageAt: (to, slot) => ux.rpc('eth_getStorageAt', [to, slot, 'latest']), keccak256: keccak_256 });
+  const witnessFor = async (body) => {
+    const r = await fetch(withNet(`${WORKER_BASE}/reflection/note-witness`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`the relay could not say whether the note is ready (${r.status})`);
+    return r.json();
+  };
+  const aid = '0x' + String(note.assetIdHex).replace(/^0x/, '').toLowerCase();
+  const lane = await fastLaneNote({ pool: ux.pool, roots, witnessFor, chainBinding: binding, authKey: '0x' + bytesToHex(secp.getPublicKey(authPriv, true).slice(1)),
+    note: { txid: note.txid, vout: note.vout, value: note.value ?? DUST, amount: BigInt(note.amount), blinding: BigInt(note.blinding), asset: aid } });
+  // A note waiting on the reflection says so (POST /reflection/wait): the Bitcoin lane then sends headers and attests its block as soon
+  // as it can, instead of holding them for cheap gas or for company. Fire and forget: a wait not heard is only the slower path.
+  if (!lane.ready && lane.why === 'reflecting') fetch(withNet(`${WORKER_BASE}/reflection/wait`), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ txid: note.txid }) }).catch(() => {});
+  if (!lane.ready) throw new Error(lane.why === 'reflecting' ?'this note is not ready yet: Bitcoin\'s proof on Ethereum has not reached its block' : lane.why === 'spent' ? 'this note is already spent' : 'the relay and the pool differ for now: try again in a few minutes');
+  // the relay settles it for its quoted fee in the token; with no quote (a runtime token it does not price) the wallet settles it itself.
+  // The pool takes a Bitcoin-homed note's fee only in a token it mints (BtcHomedValueExitMustBridge), so an escrow-backed token (cUSDT) goes home from the wallet too.
+  // A try whose wait ran out left its job in the relay's queue: the next try sends that same op, which the API answers with the job it holds,
+  // instead of a new op (fresh blinding, so a new job) queued behind the first. Kept in memory only: the op carries the new note's opening.
+  const key = `${bytesToHex(wallet.pub)}:${note.txid}:${note.vout}`;
+  let tried = _homeExits.get(key);
+  if (tried && Date.now() - tried.at > HOME_EXIT_KEEP_MS) { _homeExits.delete(key); tried = null; }
+  if (!tried) {
+    const { homeFeePlan } = await _boundSwapLib();
+    const plan = await homeFeePlan({ amount: note.amount, quote: async () => { const t = ux.poolTickerOf(aid); if (!t || !ux.relayFeeEligible(t) || !(await ux.readAsset(aid))?.poolMinted) return null; return ux.quoteTransferFee(BigInt(note.amount), t); } });
+    const built = ux.buildFastlaneExitOp({ walletPriv: wallet.priv, notes: [lane.input], authPriv: '0x' + bytesToHex(authPriv), spendRoot: lane.spendRoot, bitcoinSpentRoot: lane.bitcoinSpentRoot, fee: plan.fee });
+    tried = { at: Date.now(), plan, built };
+    _homeExits.set(key, tried);
+  }
+  try {
+    // Nothing in this op goes stale while it waits its turn, so it waits for the relay's queue as long as that takes (within reason).
+    const r = await ux.fastlaneExit({ walletPriv: wallet.priv, built: tried.built, selfRelay: tried.plan.selfRelay, waitOpts: { queuedTimeoutMs: HOME_EXIT_QUEUED_MS } });
+    _homeExits.delete(key);
+    return r;
+  } catch (e) {
+    if (!_waitRanOut(e)) _homeExits.delete(key);
+    throw e;
+  }
+}
+const _homeExits = new Map();
+const HOME_EXIT_KEEP_MS = 3 * 3600 * 1000, HOME_EXIT_QUEUED_MS = 2 * 3600 * 1000;
+// A wait that ran out or an answer that never came: the job may still go through, so the op is kept for the next try. Anything else drops it.
+const _waitRanOut = (e) => !!(e && (e.unanswered || e.unreachable || /timed out|status polling|failed to fetch|networkerror|load failed/i.test(String(e.message || ''))));
 
 async function listWatchtowerBids() {
   await ensurePrivkey();
@@ -29426,6 +30128,17 @@ async function loadUnspentSpCredits(diag = null) {
   return out;
 }
 
+// What sweeping coins (each { value, _sp? }, any order) into one P2WPKH coin comes to at a fee rate: the coins that add more than their own input costs, one fee for all of them, no change.
+// ok when the one coin that results is at least max(DUST, minOut).
+function planSatsSweep(coins, feeRate, minOut = 0) {
+  const list = [...(coins || [])].filter((u) => Number(u?.value) > 0).sort((a, b) => b.value - a.value).slice(0, 400);   // the largest 400: one transaction stays well under the standard size
+  const fee = (n) => feeFor(estSatsSendVb(n, false, false, list.slice(0, n).filter((u) => u._sp).length), feeRate);
+  let n = list.length;
+  while (n > 0 && list[n - 1].value <= fee(n) - fee(n - 1)) n--;
+  const picked = list.slice(0, n), total = picked.reduce((a, u) => a + u.value, 0), f = n ? fee(n) : 0, out = total - f;
+  return { ok: n > 0 && out >= Math.max(DUST, Number(minOut) || 0), n, total, fee: f, out, picked };
+}
+
 function estSatsSendVb(numInputs, hasChange, recipientIsP2tr = false, numP2trInputs = 0) {
   const recipientOutVb = recipientIsP2tr ? p2trOutVbytes : p2wpkhOutVbytes;
   const changeOutVb = hasChange ? p2wpkhOutVbytes : 0;
@@ -29445,8 +30158,11 @@ function buildSatsSendTx({ inputs, recipientScript, recipientValue, changeScript
 
 function satsSendFeeMargin(previewFee) { return Math.max(100, Math.ceil(previewFee / 10)); }
 
-async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = null }) {
+// sweep: { minOut } sends every spendable coin worth its own fee (the address's coins and its silent payments) to this key's own address as one coin, after one fee, and refuses a result under minOut;
+// with preview: true it only says what that would be ({ ok, n, total, fee, out }) and signs nothing. A sweep never takes another address: it is the one way to make several small coins into one.
+async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = null, sweep = null, preview = false }) {
   await ensurePrivkey();
+  if (sweep) recipientAddr = wallet.address();
   const sp = decodeSilentPaymentAddress(recipientAddr);
   let decoded = null;
   if (sp) {
@@ -29459,9 +30175,11 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
   const recipientIsSilent = !!sp;
   const recipientIsP2tr = recipientIsSilent || decoded?.version === 1;
 
-  const amt = Number.isFinite(amountSats) ? Math.floor(amountSats) : NaN;
-  if (!Number.isInteger(amt) || amt <= 0) throw new Error('amount must be a positive integer (sats)');
-  if (amt < DUST) throw new Error(`amount must be at least ${DUST} sats (dust limit)`);
+  let amt = Number.isFinite(amountSats) ? Math.floor(amountSats) : NaN;
+  if (!sweep) {
+    if (!Number.isInteger(amt) || amt <= 0) throw new Error('amount must be a positive integer (sats)');
+    if (amt < DUST) throw new Error(`amount must be at least ${DUST} sats (dust limit)`);
+  }
 
   const holdings = await scanHoldingsOrStale(Infinity);
   if (!holdings || !(holdings instanceof Map)) {
@@ -29511,7 +30229,13 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
   const changeScript = p2wpkhScript(wallet.pub);
   let picked = [], total = 0, fee = 0, hasChange = false, change = 0;
   const _numP2tr = () => picked.filter(u => u._sp).length;
-  for (let i = 0; i < allSats.length; i++) {
+  if (sweep) {
+    const plan = planSatsSweep(allSats, feeRate, sweep.minOut);
+    if (preview) { const { picked: used, ...said } = plan; return { ...said, sp: used.filter((u) => u._sp).length }; }   // counts and sats only: the coins carry spending keys
+    if (!plan.ok) throw new Error(`These coins add up to ${plan.total.toLocaleString('en-US')} sats, which leaves ${Math.max(0, plan.out).toLocaleString('en-US')} after the ${plan.fee.toLocaleString('en-US')} sats fee: not enough${sweep.minOut ? ` for one coin of ${Number(sweep.minOut).toLocaleString('en-US')}` : ''}. Nothing was sent.`);
+    picked = plan.picked; total = plan.total; fee = plan.fee; amt = plan.out;
+  }
+  for (let i = 0; !sweep && i < allSats.length; i++) {
     picked.push(allSats[i]); total += allSats[i].value;
     const nP2tr = _numP2tr();
     const feeWithChange = feeFor(estSatsSendVb(picked.length, true, recipientIsP2tr, nP2tr), feeRate);
@@ -29605,8 +30329,8 @@ async function buildAndBroadcastSatsSend({ recipientAddr, amountSats, maxFee = n
       throw new Error(
         'Bitcoin mempool ancestor-chain limit hit (25 unconfirmed parents). ' +
         'Your sats UTXOs depend on a long chain of unconfirmed self-sends. ' +
-        'Wait for one of your unconfirmed txs to confirm (signet: ~5–15 min), ' +
-        'then retry. Or top up from a fresh source (e.g. signet faucet) — ' +
+        'Wait for one of your unconfirmed txs to confirm, ' +
+        'then retry. Or top up from a fresh source — ' +
         'fresh sats have no shared ancestry and bypass the limit.'
       );
     }
@@ -33909,14 +34633,77 @@ function _govPickTacUtxos(targetX) {
   }
   return sum >= targetX ? picks : null;
 }
+// What one proof can show: the envelope names at most CER_ELIGIBILITY_MAX_OUTPOINTS coins, so the most it can prove is the sum of the largest
+// few, which is less than the balance when the TAC sits in many coins.
+function _govTacCoins() {
+  const cache = (typeof _holdingsCache !== 'undefined') ? _holdingsCache : null;
+  const entry = cache?.holdings?.get(CANONICAL_TAC_ASSET_ID_HEX);
+  const amounts = (entry && Array.isArray(entry.utxos) ? entry.utxos : []).map((u) => BigInt(u.amount))
+    .sort((a, b) => (b > a ? 1 : b < a ? -1 : 0));
+  const sum = (xs) => xs.reduce((t, a) => t + a, 0n);
+  return {
+    coins: amounts.length, total: sum(amounts), maxCoins: CER_ELIGIBILITY_MAX_OUTPOINTS,
+    provable: sum(amounts.slice(0, CER_ELIGIBILITY_MAX_OUTPOINTS)),
+  };
+}
 function _govBuildWeightEnvelope({ scopeId, sigDomain, tier, expiryHeight }) {
   const picks = _govPickTacUtxos(tier);
-  if (!picks) throw new Error(`could not cover tier ${tier / _GOV_TAC_BASE} TAC from your UTXOs`);
+  if (!picks) {
+    const c = _govTacCoins(), t = tier / _GOV_TAC_BASE;
+    const fail = (code, msg) => Object.assign(new Error(`could not cover tier ${t} TAC: ${msg}`), { code, tier, ...c });
+    if (!c.coins) throw fail('gov-no-coins', 'your TAC coins have not been read');
+    if (c.total >= tier) throw fail('gov-too-many-coins', `a proof combines at most ${c.maxCoins} coins and your ${c.maxCoins} largest hold less`);
+    throw fail('gov-short', 'your coins hold less');
+  }
   const bytes = _buildCeremonyEligibilityEnvelope({
     tacUtxos: picks, holderPubBytes: wallet.pub, holderPrivBytes: wallet.priv,
     expiryHeight, scopeId, sigDomain, thresholdX: tier,
   });
   return bytesToHex(bytes);
+}
+// Post a weight proof (a Bitcoin vote, or opening a proposal). The API verifies the history of each note the proof cites, hop
+// by hop, and a long history takes it more than one request: it answers 503 { preparing, retry_after } and keeps what it
+// verified, so the same proof asked again gets further. Ask until it answers, for at most GOV_HISTORY_WAIT_MS, telling the
+// caller each time (onWait(asks)).
+// An ask whose outcome is not known is asked again too, a few times in a row (GOV_UNSURE_TRIES): no answer within
+// GOV_POST_TIMEOUT_MS, a connection that dropped, an answer that could not be read, a 429, 502 or 504. Asking again is safe:
+// the body is the same, a vote sent twice is the same vote, and a proposal sent twice is refused as "already exists" with its
+// id, which is this proposal, opened. When that runs out the holder is told what is known: that no answer came, and that it
+// may have gone through all the same. Never that nothing was recorded, which the wallet cannot know, and never "Voting…" for good.
+const GOV_HISTORY_WAIT_MS = 40 * 60e3, GOV_POST_TIMEOUT_MS = 60e3, GOV_UNSURE_TRIES = 3, GOV_SNAPSHOT_REMAKES = 6;   // (a history of 1,169 transactions on mainnet took 32 asks of 20 s with nothing read from the network; with it, more)
+async function _govPostWeightProof(url, body, what, { onWait = null, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  const until = now() + GOV_HISTORY_WAIT_MS, text = JSON.stringify(body);
+  const secs = (j, r) => Math.min(30, Math.max(1, Number(j?.retry_after) || Number(j?.retryAfter) || Number(r?.headers?.get?.('retry-after')) || 2));
+  const tell = (asks) => { if (onWait) { try { onWait(asks); } catch { } } };
+  let unsure = 0;      // asks in a row whose outcome is not known (no answer counts double: it has already cost a minute)
+  for (let asks = 1; ; asks++) {
+    let r = null, j = null, lost = '';
+    try {
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text, signal: AbortSignal.timeout(GOV_POST_TIMEOUT_MS) });
+      j = await r.json();
+    } catch (e) {
+      const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+      if (r && !timedOut && !r.ok) j = {};      // an error page that is not JSON: the status says what it is
+      else { lost = timedOut ? `got no answer from the server in ${GOV_POST_TIMEOUT_MS / 1000} seconds` : r ? 'got an answer that could not be read' : 'could not reach the server'; unsure += timedOut ? 2 : 1; }
+    }
+    if (!lost) {
+      if (r.status === 503 && j.preparing) {
+        unsure = 0;
+        if (now() >= until) throw new Error(j.error || `${what} failed (503)`);
+        tell(asks); await sleep(secs(j, r) * 1000);
+        continue;
+      }
+      // the same proposal, already open: an earlier ask of this one got through and its answer was lost
+      if (r.status === 409 && asks > 1 && typeof j.id === 'string') return { ...j, ok: true, id: j.id };
+      if (r.status === 429 || r.status === 502 || r.status === 504) { lost = j.error || `the server answered ${r.status}`; unsure += 1; }
+      else if (!r.ok) throw new Error(j.error || `${what} failed (${r.status})`);
+      else return j;
+    }
+    if (unsure > GOV_UNSURE_TRIES || now() >= until) {
+      throw Object.assign(new Error(`${what}: ${lost}. It may still have gone through: look before you try again.`), { unsure: true });
+    }
+    tell(asks); await sleep(secs(j, r) * 1000 + 1000);
+  }
 }
 const _GOV_EVM_DOMAIN = new TextEncoder().encode('tacit-governance-evm-weight-v1');
 function _govBuildEvmWeightEnvelope({ notes, tier, scopeId }) {
@@ -33975,6 +34762,7 @@ function governanceApi() {
     },
     deriveProposalId: _govDeriveProposalId,
     highestTier: _govHighestTier,
+    tacCoins: _govTacCoins,
 
     async readTacBalance({ rescan = false } = {}) {
       if (rescan || _ammCerReadTacBalance() === null) { try { await scanHoldings(true); } catch {} }
@@ -33997,41 +34785,35 @@ function governanceApi() {
       return (await r.json()).proposal;
     },
 
-    async createProposal(content) {
+    async createProposal(content, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to propose');
       const proposer = bytesToHex(wallet.pub);
-      const tip = await getTip().catch(() => 0);
-      if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
-      const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
-      const { contentHash } = _govDeriveProposalId(c);
-      const envHex = _govBuildWeightEnvelope({
-        scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
-        tier: GOV_TIERS[2],
-        expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
-      });
-      const r = await fetch(q('/governance/proposals'), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...c, propose_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `create failed (${r.status})`);
-      return j;
+      // The API takes a proposal whose snapshot is the Bitcoin tip, give or take a block. Reading a long history can outlast that
+      // (the wallet asks again for many minutes): the proof is then made again at the new tip and asked again. Nothing was opened by
+      // the ask that was refused for its snapshot, and the history read so far is kept, so the next ask goes on from it.
+      for (let made = 1; ; made++) {
+        const tip = await getTip().catch(() => 0);
+        if (!tip) throw new Error('could not read the Bitcoin tip for the snapshot; retry');
+        const c = { ...content, network: net, proposer_pubkey: proposer, quorum: content.quorum || '0', snapshot_height: tip };
+        const { contentHash } = _govDeriveProposalId(c);
+        const envHex = _govBuildWeightEnvelope({
+          scopeId: _govProposeScopeId(contentHash), sigDomain: _GOV_PROPOSE_DOMAIN,
+          tier: GOV_TIERS[2],
+          expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
+        });
+        try { return await _govPostWeightProof(q('/governance/proposals'), { ...c, propose_envelope: envHex }, 'create', { onWait }); }
+        catch (e) { if (made >= GOV_SNAPSHOT_REMAKES || !/snapshot_height must be the current/.test(String(e?.message))) throw e; }
+      }
     },
 
-    async votePrivate(id, choice, tier) {
+    async votePrivate(id, choice, tier, { onWait = null } = {}) {
       if (!wallet?.priv) throw new Error('unlock a wallet to vote');
       const tip = await getTip().catch(() => 0);
       const envHex = _govBuildWeightEnvelope({
         scopeId: _govVoteScopeId(id, choice), sigDomain: _GOV_VOTE_DOMAIN,
         tier, expiryHeight: tip + CER_ELIGIBILITY_EXPIRY_BLOCKS,
       });
-      const r = await fetch(q(`/governance/proposal/${id}/vote`), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ kind: 'private', choice, weight_envelope: envHex }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `vote failed (${r.status})`);
-      return j;
+      return _govPostWeightProof(q(`/governance/proposal/${id}/vote`), { kind: 'private', choice, weight_envelope: envHex }, 'vote', { onWait });
     },
 
     async votePublic(id, choice, choiceLabel) {
@@ -40658,7 +41440,7 @@ function setupWalletButtons() {
         ({ priv } = await prfLogin({ credentialId: prfWallet.state?.credentialId }));
       } catch (e) { toast('Export cancelled: ' + e.message, 'error'); return; }
       try {
-        await _exportKeyModal({ hex: bytesToHex(priv), allowAck: false });
+        await _exportKeyModal({ hex: bytesToHex(priv), allowAck: false, note: await _pqExportNote(priv) });
       } finally {
         priv.fill(0);
       }
@@ -40667,7 +41449,7 @@ function setupWalletButtons() {
     if (wallet.mode === 'eth') {
       try { await ensurePrivkey(); }
       catch (e) { toast('Export cancelled: ' + (e?.message || e), ''); return; }
-      await _exportKeyModal({ hex: bytesToHex(wallet.priv), allowAck: false });
+      await _exportKeyModal({ hex: bytesToHex(wallet.priv), allowAck: false, note: await _pqExportNote(wallet.priv) });
       return;
     }
     try { await ensurePrivkey(); }
@@ -40676,6 +41458,7 @@ function setupWalletButtons() {
       hex: bytesToHex(wallet.priv),
       allowAck: true,
       alreadyAcked: isBurnerBackedUp(),
+      note: await _pqExportNote(wallet.priv),
     });
     if (acked) {
       markBurnerBackedUp();
@@ -40846,6 +41629,7 @@ function setupWalletButtons() {
       alreadyAcked: isBurnerBackedUp(),
       title: 'last chance: export before forgetting',
       reason: 'this is the only opportunity to copy the private key. once forgotten, any tacit assets it controls become unrecoverable.',
+      note: await _pqExportNote(wallet.priv),
     });
     if (!acked) { toast('Forget cancelled.', ''); return; }
     const oldPub = wallet.pub;
@@ -45990,7 +46774,7 @@ function _ensureWalletConnect() {
     const sheets = m.wcSheets(m.overlayHost());
     m.announceWalletConnect({
       projectId: m.WC_PROJECT_ID, chains: [1, 8453, 4663],
-      rpcMap: { 1: 'https://ethereum-rpc.publicnode.com', 8453: 'https://mainnet.base.org', 4663: 'https://rpc.mainnet.chain.robinhood.com' },
+      rpcMap: { 1: ETH_NODES[0], 8453: 'https://mainnet.base.org', 4663: 'https://rpc.mainnet.chain.robinhood.com' },
       metadata: { name: 'tacit', description: 'Confidential crosschain DeFi', url: location.origin, icons: [`${location.origin}/tac-logo.png`] },
       onPair: sheets.onPair, onAsk: sheets.onAsk,
     });
@@ -48555,6 +49339,7 @@ async function renderHoldings() {
   try { _renderHoldingsSlotSummary(); } catch {}
   try { _renderHoldingsUnifiedStrip(); } catch {}
   try { _renderSoftCancelRiskStrip(); } catch {}
+  try { renderActivity(); } catch {}
   setTimeout(() => { try { _pruneSoftCancelRecords(); } catch {} }, 50);
 
   const _holdingsIsFirstRender = !_holdingsLastRenderOk;
@@ -48650,12 +49435,12 @@ async function renderHoldings() {
         _holdingsLastRenderOk = true;
         return;
       }
-      const fundingHint = NET.name === 'signet'
-        ? `or hit the <strong>faucet</strong> for some signet sats and <strong>Etch</strong> to mint your own`
-        : `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
+      const fundingHint = `or fund your wallet (Xverse / UniSat / Leather, or any Bitcoin wallet) and <strong>Etch</strong> to mint your own`;
+      const actNote = _holdingsActivityNoteHtml();
       list.innerHTML = `<div class="empty">
-        <div style="font-weight:700;margin-bottom:8px;">No tacit assets on ${escapeHtml(NET.name)} yet.</div>
-        <div style="margin-bottom:14px;">Browse the live orderbook to <strong>buy your first token</strong> — same Bitcoin tx atomicity, confidential balance from the start.</div>
+        <div style="font-weight:700;margin-bottom:8px;">${actNote ? `No tacit assets in the wallet that is open on ${escapeHtml(NET.name)}.` : `No tacit assets on ${escapeHtml(NET.name)} yet.`}</div>
+        <div id="holdings-activity-note">${actNote}</div>
+        ${actNote ? '' : '<div style="margin-bottom:14px;">Browse the live orderbook to <strong>buy your first token</strong> — same Bitcoin tx atomicity, confidential balance from the start.</div>'}
         <div style="margin-bottom:14px;">
           <a href="#tab=market" data-act="empty-goto-market" class="btn-go btn-go--shadow" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;text-decoration:none;font-size:13px;">
             Browse markets &rarr;
@@ -48668,6 +49453,10 @@ async function renderHoldings() {
       const emptyMarketBtn = list.querySelector('[data-act="empty-goto-market"]');
       if (emptyMarketBtn) {
         emptyMarketBtn.onclick = (ev) => { ev.preventDefault(); location.hash = '#tab=market'; };
+      }
+      if (actNote) {
+        try { _wireHoldingsActivityNote(list); } catch {}
+        _kickBuyerLookup();
       }
       try { _renderHoldingsTethBridgeNotes(list); } catch {}
       try { _renderHoldingsBurndepBridges(list); } catch {}
@@ -49432,7 +50221,7 @@ async function renderHoldings() {
           openInlineForm(b, {
             submitLabel: 'Continue',
             content: `
-              <label>Choose a note to bridge (beta, capped at 1,000 TAC)</label>
+              <label>Choose a note to bridge</label>
               <div style="display:flex;flex-direction:column;gap:6px;margin:6px 0 4px;max-height:240px;overflow-y:auto;">
                 ${eligible.map((n, i) => {
                   const overCap = !n.eligible && /beta limit/.test(n.reason || '');
@@ -49555,7 +50344,7 @@ async function renderHoldings() {
               const note = eligible[i];
               if (!note) return;
               openInlineForm(b, {});
-              await _prefillSelfSend({ aid, amount: fmtAssetAmountPlain(ux.BURNDEP_BETA_CAP_RAW, target.decimals) });
+              await _prefillSelfSend({ aid, amount: fmtAssetAmountPlain(ux.NOTE_MAX_RAW, target.decimals) });
             });
           });
         } else if (b.dataset.act === 'mint') {
@@ -51532,10 +52321,13 @@ function renderActivity() {
   const clearBtn = $('#btn-activity-clear');
   if (!list) return;
   const _actRaw = localStorage.getItem(activityKey()) || '[]';
-  if (_actRaw === _activitySig && list.children.length > 0) return;
-  _activitySig = _actRaw;
+  const _openNow = _openAddr();
+  const _actSig = _actRaw + '|' + _openNow;
+  if (_actSig === _activitySig && list.children.length > 0) return;
+  _activitySig = _actSig;
   let entries;
   try { const a = JSON.parse(_actRaw); entries = Array.isArray(a) ? a : []; } catch { entries = []; }
+  if (entries.some(_isUntaggedBuy)) _kickBuyerLookup();
   if (entries.some(e => e.kind === 'swap-sell' && e.extra?.state === 'pending-take')) {
     _reconcileSwapSellPending().catch(() => {});
   }
@@ -51666,6 +52458,9 @@ function renderActivity() {
           ${verbPaid} ${totalSats.toLocaleString()} sats${unitPriceStr}${pnlBadge}${stateHtml}
         </div>`;
     }
+    const walletLine = (e.addr && _openNow && e.addr !== _openNow)
+      ? `<div class="muted" style="grid-column:1 / -1;font-size:10px;margin-top:2px;" title="Holdings lists only the wallet that is open. Open this wallet in Manage wallet to see what it holds.">made with wallet <span class="mono">${escapeHtml(_walletTag(e.addr))}</span>, not the wallet open now</div>`
+      : '';
     return `
       <div class="activity-row">
         <span class="activity-kind activity-${escapeHtml(e.kind)}">${escapeHtml(verb)}</span>
@@ -51673,6 +52468,7 @@ function renderActivity() {
         <span class="activity-time muted">${escapeHtml(relTime(e.ts))}</span>
         <span class="activity-tx">${txLink}</span>
         ${extraLine}
+        ${walletLine}
       </div>`;
   }).join('');
   list.innerHTML = recoveryBannerHtml + rows;
@@ -55943,9 +56739,16 @@ async function _btcMarketListForSale(aid, { amountBase, shape, expirySec, onStag
       chunks: shape.k, minPriceSatsPerChunk: shape.perLotSats, expiry,
       preResolvedSource: target, preResolvedAssetIdHex: aid,
     });
-    if (r?.error) throw new Error(`pieces were created but listing didn't finish (${r.error}) — they're in your wallet; list them again`);
-    if (r?.partialFailure) {
-      const err = new Error(`${r.chunks_published || 0} of ${shape.k} pieces listed (${r.partialFailure}) — the rest are in your wallet; list them again`);
+    if (r?.error || r?.partialFailure) {
+      // Usually a lagging indexer or a throttle: wait a few seconds and re-post
+      // the same signed pieces (no new split, no new fee).
+      try { onStage?.('finishing the listings'); } catch {}
+      await new Promise((res) => setTimeout(res, 5000));
+      await _autoResumePendingChunkedListings({ aid, force: true }).catch(() => {});
+      const left = _pendingChunkedListingsForAsset(aid).find((x) => x.revealTxid === r.revealTxid);
+      if (!left || !left.pending_vouts?.length) { invalidateMarketCache(); return { txid: r?.revealTxid || null, via: 'chunks', group_id: r?.group_id }; }
+      const n = left.pending_vouts.length;
+      const err = new Error(`${shape.k - n} of ${shape.k} pieces listed (${left.last_error || r.error || r.partialFailure}). The other ${n} are safe in your wallet and publish on their own the next time this page opens, no new fee. Reload and unlock to finish.`);
       err.noReroute = true;
       throw err;
     }
@@ -56013,6 +56816,47 @@ function _btcMarketPrewarmLots(raws) {
   for (const [t, v] of todo) _lotPrewarmed.set(`${t}:${v}`, Date.now());
   (async () => { for (const [t, v] of todo) { try { await requireValidatedLot(t, v); } catch { } } })();
 }
+// Which of the book's lots the bridge to Ethereum can carry, by outpoint ("txid:vout"): 'tracked' when the reflection holds the note (the
+// checked set the wallet keeps, _trackedNotesLoad), 'untracked' when it does not and the note's block is one the reflection has passed (its
+// proof did not follow the note's history: the note trades on Bitcoin and may never cross), 'new' when the note was made since. A lot whose
+// block has not been read has no entry. A confirmed transaction's block does not change, so each is read once and kept, a few in a call:
+// the book asks again on its next refresh, nearest the market first.
+const _lotBlocks = new Map();
+// (a lot made since the reflection last looked is asked about with the bridge's own trace, one a minute at most: lot-history.js)
+let _lotHist = null;
+const _lotHistory = () => (_lotHist ||= makeLotHistory({ ask: WORKER_BASE ? traceAsk(WORKER_BASE, { network: currentNetworkName() }) : null, storage: (() => { try { return localStorage; } catch { return null; } })() }));
+const _lotFresh = new Map();      // a transaction not in a block when last asked, and when that was: not asked again for ten minutes
+async function _lotTracking(listings, { reads = 6 } = {}) {
+  const out = new Map(), hist = _lotHistory(), young = [];
+  // (the set that is being loaded again, every few minutes, may not be ready in time: the one last read stands meanwhile. With none at all the
+  // answer is null, nothing known, which the market does not take for an answer.)
+  const set = (await _trackedNotesReady(4000)) || _trackedNow();
+  if (!set || !Number.isInteger(set.height)) return null;
+  let left = reads;
+  for (const l of listings || []) {
+    const o = l?.asset_outpoint, txid = String(o?.txid || '').toLowerCase(), vout = Number(o?.vout);
+    if (!/^[0-9a-f]{64}$/.test(txid) || !Number.isInteger(vout) || vout < 0) continue;
+    const id = `${txid}:${vout}`;
+    if (out.has(id)) continue;
+    if (set.get(txid, vout)) { out.set(id, 'tracked'); continue; }
+    let h = _lotBlocks.get(txid);
+    if (h === undefined && Date.now() - _lotFresh.get(txid) < 600e3) h = null;      // (each piece of one unconfirmed split would else spend a read of its own, on every pass)
+    if (h === undefined && left > 0) {
+      left--;
+      try {
+        const st = await apiJson(`/tx/${txid}/status`);
+        h = st?.confirmed && Number.isInteger(st.block_height) ? st.block_height : null;
+        if (h != null) { _lotBlocks.set(txid, h); _lotFresh.delete(txid); } else _lotFresh.set(txid, Date.now());
+      } catch { h = undefined; }
+    }
+    if (h === undefined) continue;
+    const state = withHistory(h != null && h <= set.height ? 'untracked' : 'new', txid, hist);
+    if (state === 'new' && h != null) young.push({ txid, vout });
+    out.set(id, state);
+  }
+  if (young.length) hist.step(young).catch(() => {});      // not waited for: the next read of the book has its answer
+  return out;
+}
 function _btcMarketCtx(aid) {
   const meta = _btcMarketAssetMeta(aid);
   const decimals = Number(meta?.a?.decimals) | 0;
@@ -56024,6 +56868,7 @@ function _btcMarketCtx(aid) {
     asset: () => _btcMarketAssetView(aid),
     listings: () => (_marketCache?.listings || []).filter(l => (l._asset?.asset_id || l.asset_id) === aid),
     loadListings: async ({ force } = {}) => {
+      try { _autoResumePendingChunkedListings({ aid }); } catch {}
       if (force) invalidateMarketCache();
       await fetchMarketDataDeduped();
     },
@@ -56050,10 +56895,12 @@ function _btcMarketCtx(aid) {
         unlocked: !!wallet.priv,
         sats: Number.isFinite(_walletCardState.balance) ? _walletCardState.balance : null,
         assetBase: h && typeof h.balance === 'bigint' ? h.balance : (_holdingsCache && wallet.priv ? 0n : null),
+        assetNotes: h && Array.isArray(h.utxos) ? h.utxos.map((u) => u.amount) : (_holdingsCache && wallet.priv ? [] : null),
         bridged: bridgedAtTaprootCount(),
       };
     },
     unlock: async () => { await ensurePrivkey(); },
+    feeRate: () => getFeeRate(),
     fundSats: () => { document.getElementById('btn-buy-btc')?.click(); },
     takenIds: () => _btcMarketTaken,
     flags: {
@@ -56068,8 +56915,9 @@ function _btcMarketCtx(aid) {
     } : null,
     initialLane: isTac ? _marketTacLane : 'btc',
     onLane: (lane) => { if (!isTac) return; _marketTacLane = lane; _saveMarketTacLane(lane); _writeMarketHash(aid); },
-    bridged: isTac || aid === BRIDGED_TETH_ASSET_ID_HEX ? { list: () => bridgedNotes(aid), move: (n, onProgress) => moveBridgedNote({ txid: n.txid, assetIdHex: aid, onProgress }) } : null,
+    bridged: isTac || _bridgedNonLegacy(aid) ? { list: () => bridgedNotes(aid), move: (n, onProgress) => moveBridgedNote({ txid: n.txid, assetIdHex: aid, onProgress }) } : null,
     onLotCheck: (fn) => { _lotCheckListener = fn; return () => { if (_lotCheckListener === fn) _lotCheckListener = null; }; },
+    tracking: isTac ? (raws, o) => _lotTracking(raws, o) : null,
     prepare: (raws) => _btcMarketPrewarmLots(raws),
     exec: {
       takePreauthBatch: async (raws) => {
@@ -61619,13 +62467,18 @@ async function init() {
   setupDiscoverButtons();
   setupMarketButtons();
   _deferIdle(startChainDivergenceWatchdog);
-  renderBppSignetBanner();
   renderSatsFragmentationBanner();
   renderRecentEtches();
   if ((location.hash || '').startsWith('#tab=')) {
     try { _consumeTabUrlHash(); } catch (e) { console.warn('[init] early tab deeplink failed:', e?.message || e); }
   }
-  await refreshWallet();
+  // Paint cached wallet state synchronously, then let the live chain refresh
+  // finish in the background. refreshWallet() renders its cache/status before
+  // its first await, so a slow indexer cannot hold up the remaining handlers
+  // and URL consumers. Its normal stale/offline UI and retries remain intact.
+  void refreshWallet().catch((e) => {
+    console.warn('[wallet] initial background refresh failed:', e?.message || e);
+  });
   renderExtWalletPanel();
   renderEthWalletPanel();
   renderBtcWalletPanel();
@@ -61828,10 +62681,11 @@ export {
   buildAndBroadcastCBurn,
   carveExactAmount,
   scanHoldings, invalidateHoldingsCache,
-  _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
+  governanceApi,      // TAC governance for pages that load tacit.js under a key (dapp/govern/): Bitcoin votes and proposals
+  _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
   discoverStealthFromTxid, scanAssetForStealthReceipts,
   recordStealthCredit, getStealthCredit, loadStealthCredits, removeStealthCredit,
-  markStealthTxidSeen, isStealthTxidSeen, _triggerStealthAutoScanInBackground,
+  markStealthTxidSeen, isStealthTxidSeen, _triggerStealthAutoScanInBackground, setTxReadSpacingMs, _stealthNothingFromArchive, _txArchive as _txArchiveForTests,
   markStealthActivityLogged, isStealthActivityLogged,
   classifyStealthInput, aggregateStealthEligibleInputPubkeys,
   deriveStealthEcdhSharedSecret, deriveStealthBlindingFromShared,
@@ -61844,7 +62698,7 @@ export {
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
-  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, swapReceiptNotes, moveBridgedNote, _bridgedSwapHint,
+  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, swapReceiptNotes, moveBridgedNote, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,
@@ -61857,7 +62711,7 @@ export {
   hash160, recordOpening,
   p2wpkhScript, TAP_NUMS, modN,
   buildAndBroadcastCXfer, buildAndBroadcastCEtch, buildAndBroadcastCMint,
-  buildAndBroadcastSatsSend, satsSendFeeMargin,
+  buildAndBroadcastSatsSend, planSatsSweep, satsSendFeeMargin,
   ensureSatsFunded,
   _verifyAutoFulfilFundingTx as verifyAutoFulfilFundingTx,
   dropIdFromRevealTxid, dropKernelMsg, dropReclaimMsg,
@@ -61957,7 +62811,9 @@ export {
   deriveWatchtowerBidWalletKey, watchtowerBidWalletIndexOf, nextWatchtowerBidWalletIndex, sweepWatchtowerBidWallet, recoverWatchtowerBidWallets,
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
+  _govPostWeightProof as _testGovPostWeightProof,
   _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
+  recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,
   _preauthSaleCancelMsg as preauthSaleCancelMsg,
   _preauthSaleIdHex as preauthSaleIdHex,
@@ -61998,4 +62854,6 @@ export {
   _ceremonyFetchIpfsWithFailover as ceremonyFetchIpfsWithFailover,
   getUtxos,
   getBtcUsdPrice,
+  placeBoundBid, browseBoundBids, publishBoundOffer, listBoundOffers, takeBoundOffer, myBoundBids, takeMyBoundOffer, closeMyBoundBid,
+  boughtBoundNotes, moveBoundNoteHome,
 };

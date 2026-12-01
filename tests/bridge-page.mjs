@@ -91,7 +91,7 @@ async function mock(ctx) {
   });
 }
 
-async function openPage(viewport, { scheme = 'light', seed = true, path = '/bridge/', shifts = false, reduced = false, rows = null, notifications = false } = {}) {
+async function openPage(viewport, { scheme = 'light', seed = true, path = '/bridge/', shifts = false, reduced = false, rows = null, notifications = false, kept = null } = {}) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference' });
   await mock(ctx);
@@ -102,6 +102,8 @@ async function openPage(viewport, { scheme = 'light', seed = true, path = '/brid
     localStorage.setItem('tacit-burndep-bridge-v1:mainnet:' + pub, a);
     localStorage.setItem('tacit-crossout-bridge-v1:mainnet:' + pub, b);
   }, [PUB, JSON.stringify(rows ? rows.in : IN), JSON.stringify(rows ? rows.out : OUT)]);
+  // the tokens the front page met and kept (dapp/bridge/runtime.js)
+  if (kept) await ctx.addInitScript((k) => { localStorage.setItem('tacit-bridge-runtime-v1', JSON.stringify(k)); }, kept);
   // A notification the page asks for is recorded here (permission is granted when it is requested), so what it would say can be read.
   if (notifications) await ctx.addInitScript(() => {
     window.__notes = [];
@@ -138,14 +140,14 @@ try {
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:tac' && await page.evaluate(() => location.hash) === '#tac/out', 'the flip: TAC to Bitcoin, and the link says so');
     ok((await page.textContent('#bt-from')) === 'Ethereum', 'from Ethereum');
     await page.click('[data-asset="teth"]');
-    ok((await page.textContent('#bt-limit')) === '0.001 to 0.5 tETH a bridge while it is new', 'tETH to Bitcoin: the tile says what one bridge takes');
+    ok((await page.textContent('#bt-limit')) === 'At least 0.001 tETH a bridge', 'tETH to Bitcoin: the tile says what one bridge takes');
     ok((await page.textContent('#bt-wait')).includes('a little BTC'), 'and that a little BTC from the address pays the mint');
     await page.waitForFunction(() => /\$/.test(document.querySelector('#bt-cost')?.textContent || ''), null, { timeout: 15000 }).catch(() => {});
-    ok((await page.textContent('#bt-cost')) === 'From $2.28 now: 0.0005 tETH to the relay and 1,214 sats on Bitcoin', `the way out says what it costs now, from the relay\'s floor, the fee rate and the prices (${await page.textContent('#bt-cost')})`);
+    ok((await page.textContent('#bt-cost')) === 'From $2.28 now: 0.00052 tETH to the relay and 1,214 sats on Bitcoin', `the way out says what it costs now, from the relay\'s floor, the fee rate and the prices (${await page.textContent('#bt-cost')})`);
     ok(/^A few hours: Ethereum finalizes \(about 13 min\), the next proof covers it, then you sign the Bitcoin step/.test(await page.textContent('#bt-wait')), 'the way out says it takes hours: finality, then the proof that covers the burn, then the Bitcoin step, not finality alone');
     ok(await page.getAttribute('.lost a', 'href') === '/#private/bitcoin/back', 'and a bridge that cannot be seen is looked for on the Private ETH sheet, where tETH’s are found');
     await page.click('#bt-flip');
-    ok((await page.textContent('#bt-go')).includes('Bring tETH back') && (await page.getAttribute('#bt-way', 'aria-label')) === 'Bitcoin to Ethereum' && (await page.textContent('#bt-limit')) === 'Up to 0.5 tETH a bridge while it is new', 'tETH back from Bitcoin: its own button and limit');
+    ok((await page.textContent('#bt-go')).includes('Bring tETH back') && (await page.getAttribute('#bt-way', 'aria-label')) === 'Bitcoin to Ethereum' && (await page.isHidden('#bt-limit')), 'tETH back from Bitcoin: its own button, and no limit line (none either way)');
     ok((await page.textContent('#bt-cost')) === 'About $0.80 now: 1,000 sats on Bitcoin; Tacit covers the Ethereum side', 'and the way back says its own cost');
     await page.click('#bt-flip');
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:eth' && (await page.textContent('#bt-go')).includes('Bridge tETH') && (await page.getAttribute('#bt-way', 'aria-label')) === 'Ethereum to Bitcoin', 'tETH to Bitcoin');
@@ -155,11 +157,16 @@ try {
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:kb' && (await page.textContent('#bt-go')).includes('Bring cBTC back') && !(await page.isDisabled('#bt-flip')) && (await page.textContent('#bt-from')) === 'Bitcoin', 'cBTC comes back from Bitcoin through the Bridge tab, and turns around');
     ok(await page.getAttribute('.lost a', 'href') === '/#borrow/bitcoin/cbtc/back', 'a cBTC bridge that cannot be seen is looked for on the Borrow sheet, under cBTC and cUSD on Bitcoin');
     await page.click('#bt-flip');
-    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:cbtc' && (await page.textContent('#bt-limit')) === '0.00001 to 0.5 cBTC a bridge while it is new', 'cBTC to Bitcoin, with what one bridge takes');
+    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:cbtc' && (await page.textContent('#bt-limit')) === 'At least 0.00001 cBTC a bridge', 'cBTC to Bitcoin, with what one bridge takes');
     await page.click('[data-asset="cusd"]');
-    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:cusd' && (await page.textContent('#bt-go')).includes('Bridge cUSD') && (await page.textContent('#bt-limit')) === '10 to 1,000 cUSD a bridge while it is new', 'cUSD to Bitcoin, with what one bridge takes');
+    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:cusd' && (await page.textContent('#bt-go')).includes('Bridge cUSD') && (await page.textContent('#bt-limit')) === 'At least 10 cUSD a bridge', 'cUSD to Bitcoin, with what one bridge takes');
     await page.click('#bt-flip');
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:ub' && (await page.textContent('#bt-go')).includes('Bring cUSD back'), 'and cUSD back from Bitcoin');
+    await page.click('[data-asset="cusdt"]');
+    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:ut' && (await page.textContent('#bt-go')).includes('Bring USDT back') && (await page.isHidden('#bt-limit')), 'USDT is brought back from Bitcoin, with no cap to name');
+    await page.click('#bt-flip');
+    ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:wusdt' && (await page.textContent('#bt-go')).includes('Bridge USDT') && (await page.textContent('#bt-limit')) === 'At least 2 cUSDT a bridge', 'and USDT to Bitcoin starts from the wallet\'s USDT, with its two-dollar least');
+    await page.click('#bt-flip');
     await page.click('[data-asset="tac"]');
     await shot(page, 'desktop-top');
 
@@ -225,12 +232,14 @@ try {
     await page.click('#hood-dir button[data-dir="in"]');
     await page.click('.faq summary');
     ok(await page.isVisible('.faq details[open] p'), 'a question opens to its answer');
-    ok((await page.$$('.faq details')).length === 5, 'five questions');
+    ok((await page.$$('.faq details')).length === 6, 'six questions');
+    ok(!!(await page.$('.faq details a[href="/fast/"]')), 'one of them points to the fast bridge');
+    ok(await page.$eval('#bt-fast a', (a) => a.getAttribute('href') === '/fast/'), 'the card points TAC from Bitcoin to the fast bridge');
     const faq = await page.textContent('.faq');
-    ok(/TAC 20 to 1,000 to Bitcoin and up to 1,000 back/.test(faq) && /tETH 0\.001 to 0\.5 to Bitcoin and up to 0\.5 back/.test(faq) && /cBTC 0\.00001 to 0\.5 to Bitcoin and up to 0\.5 back/.test(faq) && /cUSD 10 to 1,000 to Bitcoin and up to 1,000 back/.test(faq) && /255 transfers/.test(faq), 'the limits answer gives each asset its own range, both ways, and the history it proves');
+    ok(/No cap/.test(faq) && /TAC 20, tETH 0\.001, cBTC 0\.00001, cUSD 10, cUSDT 2/.test(faq) && /255 transfers/.test(faq), 'the limits answer says there is no cap, gives each asset its minimum, and the history it proves');
     ok(/To Bitcoin, a small relay fee comes out of the note/.test(faq) && /Tacit covers the Ethereum mint/.test(faq), 'and the cost answer is right for both directions');
     ok(!/allowance|free/i.test(await page.textContent('.faq')), 'the answers keep to plain words about who pays');
-    ok(await page.getAttribute('.runcta .go', 'href') === '/weld/keeper/' && (await page.$$('#run .cap3 li')).length === 3 && (await page.$$('#run .pill')).length === 3, 'anyone can run it: three steps, each open to anyone, and a door to community ops');
+    ok(await page.getAttribute('.runcta .go', 'href') === '/prove/#tab=bitcoin' && (await page.$$('#run .cap3 li')).length === 3 && (await page.$$('#run .rw .pill')).length === 3 && (await page.$$('#run .rn .pill')).length === 3 && await page.isVisible('#run .rw') && !(await page.isVisible('#run .rn')), 'anyone can run it: three steps, each open to anyone, and a door to community ops');
     ok(await page.getAttribute('.trio a', 'href') === '#run', 'and the top of the page points to it');
     const body = await page.textContent('main');
     ok(!/same commitment|same note|without opening/i.test(body) && /fresh note of the same value/.test(body), 'a bridge is said to mint a fresh note of the same value, not the same note');
@@ -253,13 +262,15 @@ try {
     ok(await page.getAttribute('#bt-go', 'href') === '/#card=bridge:eth' && await page.$eval('#bt', (b) => b.dataset.dir) === 'out', 'the link #teth/out opens on tETH to Bitcoin');
     await page.waitForTimeout(800);
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll on a phone');
-    ok(await page.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(21, 19, 14)', 'dark paper');
+    const [bg, skin] = await page.evaluate(() => [(() => { const b = getComputedStyle(document.body).backgroundColor; return b === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.documentElement).backgroundColor : b; })(), document.documentElement.dataset.skin || 'graphite']);
+    ok(bg === { classic: 'rgb(21, 19, 14)', graphite: 'rgb(19, 20, 23)' }[skin], `dark paper, its skin's (${skin}: ${bg})`);
     await shot(page, 'phone-dark');
     await shot(page, 'phone-dark-full', true);
     for (const [id, name] of [['#rf', 'phone-reflection'], ['#mv-h', 'phone-moves']]) {
       await page.evaluate((q) => { document.querySelector(q).scrollIntoView({ block: 'start' }); scrollBy(0, -60); }, id); await page.waitForTimeout(900); await shot(page, name);
     }
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the wide drawings scroll inside their frames, not the page');
+    ok(await page.isVisible('#run .rn') && !(await page.isVisible('#run .rw')) && await page.$eval('#run .fig', (f) => f.scrollWidth <= f.clientWidth), 'who can run reflection is drawn top to bottom on a phone, with nothing to scroll');
     ok(errors.length === 0, `no console errors on a phone${errors.length ? ': ' + errors.join(' | ').slice(0, 400) : ''}`);
     await browser.close();
   }
@@ -343,11 +354,11 @@ try {
     await page.waitForSelector('.sm summary', { state: 'attached' });
     await page.waitForTimeout(500);
     const read = () => page.evaluate(() => {
-      const s = document.querySelector('.sm summary'), t = document.querySelector('.sm-p a[href="/bridge/"]'), d = s.querySelector(':scope > .bd');
-      return { dot: !!d && !d.hidden, label: s.getAttribute('aria-label'), tag: t?.lastElementChild && !t.lastElementChild.hidden ? t.lastElementChild.textContent : '' };
+      const s = document.querySelector('.sn > a[href="/#/chains"]'), d = s.querySelector(':scope > .bd'), l = s.getAttribute('aria-label') || '';
+      return { dot: !!d && !d.hidden, label: l, tag: /(\d+) needs you$/.test(l) ? `${/(\d+) needs you$/.exec(l)[1]} needs you` : /(\d+) bridges? under way$/.test(l) ? `${/(\d+) bridges? under way$/.exec(l)[1]} under way` : '' };
     });
     let m = await read();
-    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the menu button carries a dot, and the menu's Bridges entry says what waits on the holder (${JSON.stringify(m)})`);
+    ok(m.dot && m.tag === '1 needs you' && /4 bridges under way, 1 needs you/.test(m.label), `${path}: the header's Bridge entry carries a dot and says what waits on the holder (${JSON.stringify(m)})`);
     await page.evaluate(([pub, a, b]) => {
       localStorage.setItem('tacit-burndep-bridge-v1:mainnet:' + pub, a); localStorage.setItem('tacit-crossout-bridge-v1:mainnet:' + pub, b);
       window.dispatchEvent(new StorageEvent('storage', { key: 'tacit-crossout-bridge-v1:mainnet:' + pub }));
@@ -361,7 +372,46 @@ try {
     }, [PUB, JSON.stringify(OUT.map((r) => ({ ...r, stage: 'minted' })))]);
     await page.waitForTimeout(300);
     m = await read();
-    ok(!m.dot && !m.tag && m.label === 'More pages', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
+    ok(!m.dot && !m.tag && m.label === 'Bridge', `${path}: once every bridge has arrived the dot and the count go (${JSON.stringify(m)})`);
+    await browser.close();
+  }
+
+  // ── a move back Bitcoin will not take: the row says what Bitcoin said, and what to press ──
+  {
+    const rec = (extra) => ({ id: 'mb1', network: 'mainnet', walletPub: PUB, path: 'deposit', stage: 'reclaim-sent', reclaimFrom: 'traced', createdAt: NOW - 5 * 86400e3,
+      source: { txid: 'aa'.repeat(32), vout: 0, assetId: TAC_ID, ticker: 'TAC', amount: { __big: '24018000000' } }, reclaim: { txid: 'd1'.repeat(32), commitTxid: 'd2'.repeat(32), commitHex: '00', revealHex: '00' }, ...extra });
+    const text = async (extra) => {
+      const { browser, page, errors } = await openPage({ width: 1024, height: 800 }, { rows: { in: [rec(extra)], out: [] } });
+      await page.waitForSelector('#mine li', { timeout: 20000 });
+      const t = (await page.textContent('#mine')).replace(/\s+/g, ' ');
+      await browser.close();
+      return { t, errors };
+    };
+    const waiting = await text({});
+    ok(/Moving back to your Bitcoin address/.test(waiting.t) && !/Move it back again/.test(waiting.t) && waiting.errors.length === 0, 'a move back that is only waiting says it is moving back, and offers nothing');
+    const refused = await text({ lastError: { message: 'burndep-ux: Bitcoin has not taken the move back: mempool min fee not met, 120 < 250', at: NOW }, errorCount: 4 });
+    ok(/Moving back to your Bitcoin address/.test(refused.t) && /mempool min fee not met/.test(refused.t) && /4 tries/.test(refused.t) && /Your TAC has not moved\. Move it back again signs a fresh move/.test(refused.t) && refused.errors.length === 0,
+      `a move back Bitcoin keeps refusing shows Bitcoin's words and says Move it back again is the way on (${refused.t.slice(0, 160)})`);
+  }
+
+  // ── a token the front page kept: its crossings read as it, not as TAC ──
+  {
+    const addr = '0x' + '5a'.repeat(20), KID = '5a'.repeat(32);
+    const kept = [{ addr, id: KID, ticker: 'KEPT', sym: 'KEPT', logo: '', dp: 2, dec: 8, minRaw: '400000000', capRaw: '200000000000' }];
+    const rows = { in: [], out: [{ id: '0x' + 'f1'.repeat(32), network: 'mainnet', walletPub: PUB, stage: 'covered', createdAt: NOW - 40 * 60e3,
+      source: { amount: '700000000', value: '701000000', assetId: '0x' + KID, ticker: 'KEPT' }, settle: { txHash: 'ee'.repeat(32), ethBlock: 26_225_700, claimIdVerified: true } }] };
+    const { browser, page, errors } = await openPage({ width: 1024, height: 800 }, { rows, kept });
+    await page.waitForSelector('#mine li', { timeout: 20000 });
+    const mine = (await page.textContent('#mine')).replace(/\s+/g, ' ');
+    ok(/7 KEPT/.test(mine) && !/ TAC/.test(mine), `a crossing of a kept token reads by its name, not as TAC (${mine.slice(0, 60)})`);
+    ok(await page.evaluate((a) => !!document.getElementById('tk-x' + a) && !!document.querySelector(`#mine use[href="#tk-x${a}"]`), addr), 'in its own mark');
+    const tabs = await page.$$eval('#bt-assets [data-asset]', (b) => b.map((x) => x.dataset.asset));
+    ok(tabs.join() === 'tac,teth,cbtc,cusd,cusdt', 'the tile still offers the five it explains');
+    await page.focus('#bt-assets [data-asset]');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+    const at = await page.evaluate(() => document.activeElement?.dataset?.asset || null);
+    ok(['tac', 'teth', 'cbtc', 'cusd', 'cusdt'].includes(at), `the arrow keys stay among them (${at})`);
+    ok(errors.length === 0, `no console errors (${errors.slice(0, 2).join(' | ')})`);
     await browser.close();
   }
 

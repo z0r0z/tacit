@@ -73,3 +73,64 @@ test('the page encodes execute(...) exactly as the relay does (a permit order an
   const y = { ...x, p2: { use: true, batch: { details: [{ token: USDC, amount: '500', expiration: String(NOW + 600), nonce: '3' }, { token: gr.TAC, amount: '9', expiration: '5', nonce: '0' }], spender: gr.GAS_RELAY[1], sigDeadline: String(NOW + 600) }, sig: '0x' + 'ab'.repeat(65) } };
   assert.equal(gr.encodeExecute(y), encodeViem(y));
 });
+
+test('a Permit2 batch the relay could not read is refused when it is posted, not listed for every relay to fail on', async () => {
+  const x = await signed({ feeToken: USDC, tokenIn: USDC, tokenOut: '0x0000000000000000000000000000000000000000' });
+  const good = { use: true, batch: { details: [{ token: USDC, amount: '500', expiration: String(NOW + 600), nonce: '3' }], spender: gr.GAS_RELAY[1], sigDeadline: String(NOW + 600) }, sig: '0x' + 'ab'.repeat(65) };
+  const withBatch = (patch) => ({ ...x, p2: { ...good, batch: { ...good.batch, ...patch } } });
+  const withDetail = (patch) => withBatch({ details: [{ ...good.batch.details[0], ...patch }] });
+  const check = (m) => checkGasOrder(m, { now: NOW });
+  const noKey = (k) => { const d = { ...good.batch.details[0] }; delete d[k]; return withBatch({ details: [d] }); };
+  assert.equal(check({ ...x, p2: good }), null, 'a whole batch is listed');
+  for (const [what, o] of [['no expiration', noKey('expiration')], ['no nonce', noKey('nonce')], ['an amount that is not a number', withDetail({ amount: 'lots' })],
+    ['a token that is not an address', withDetail({ token: 'USDC' })], ['no spender', withBatch({ spender: undefined })], ['no sigDeadline', withBatch({ sigDeadline: undefined })]]) {
+    assert.equal(check(o), 'the Permit2 batch is malformed', what);
+  }
+});
+
+test('the board keeps an order\'s own fields, and refuses one too large to be an order', async () => {
+  const x = await signed();
+  const kv = kvOf(), board = makeGasBoard({ kv, now: () => NOW });
+  const r = await board.post({ ...x, junk: 'x'.repeat(200_000), extra: { a: 'y'.repeat(1000) } });
+  assert.equal(r.ok, true);
+  const kept = await kv.get(`gr:order:${r.id}`);
+  assert.ok(kept.length < 20_000 && !kept.includes('junk') && !kept.includes('extra'));
+  const big = await signed({ nonce: 8n });
+  assert.deepEqual(await makeGasBoard({ kv: kvOf(), now: () => NOW }).post({ ...big, p2: { ...big.p2, pad: 'z'.repeat(60_000) } }), { ok: false, error: 'the order is too large' });
+});
+
+test('an order is removed only for the payer and nonce the relay reports used', async () => {
+  const x = await signed();
+  const board = makeGasBoard({ kv: kvOf(), now: () => NOW }), r = await board.post(x);
+  const other = '0x' + '22'.repeat(20);
+  assert.equal((await board.remove(r.id, { payer: other, nonce: '7' })).ok, false);
+  assert.equal((await board.remove(r.id, { payer: acct.address, nonce: '9' })).ok, false);
+  assert.equal((await board.list()).length, 1);
+  assert.equal((await board.remove(r.id, { payer: acct.address.toLowerCase(), nonce: '7' })).ok, true);
+  assert.equal((await board.list()).length, 0);
+});
+
+test('the list is served in turns, one order per client per turn, and one client or payer holds a bounded number', async () => {
+  const board = makeGasBoard({ kv: kvOf(), now: () => NOW });
+  const { privateKeyToAccount: pk } = require('viem/accounts');
+  const orderBy = async (i) => {
+    const a = pk('0x' + (i + 1).toString(16).padStart(64, '0'));
+    const { order, data: d } = gr.buildOrder({ payer: a.address, tokenIn: gr.TAC, amountIn: 10n ** 18n, feeToken: gr.TAC, fee: 1n, tokenOut: USDC, minOut: 1n, recipient: a.address, target: ZR, data, now: NOW, nonce: BigInt(i) });
+    const t = gr.orderTypedData(order);
+    const signature = await a.signTypedData({ domain: t.domain, types: { Order: gr.ORDER_TYPES.Order }, primaryType: 'Order', message: order });
+    return { order, data: d, signature, inPermit: gr.NO_PERMIT, feePermit: gr.NO_PERMIT, p2: gr.NO_P2 };
+  };
+  // two busy clients post first, each up to what the board holds for one client
+  let refused = 0;
+  for (let i = 0; i < 24; i++) { const r = await board.post(await orderBy(i), { client: i % 2 ? 'n:aa' : 'n:bb' }); if (!r.ok) refused++; }
+  assert.equal(refused, 4);
+  const late = await orderBy(100), r = await board.post(late, { client: 'n:cc' });
+  assert.equal(r.ok, true);
+  const page = await board.list(20);
+  assert.equal(page.length, 20);
+  assert.ok(page.slice(0, 3).some((o) => o.id === r.id), 'the later client is in the first turn');
+  // one payer holds at most livePerPayer orders
+  const x = await signed();
+  for (let n = 0; n < 4; n++) assert.equal((await board.post(await signed({ nonce: BigInt(20 + n) }), { client: 'n:dd' })).ok, true);
+  assert.match((await board.post(x, { client: 'n:ee' })).error, /payer/);
+});

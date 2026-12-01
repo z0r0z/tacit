@@ -3,7 +3,7 @@
 // remove): with nothing in between, it mints exactly the shares its note commits to; with any trade, add or remove landing first, it mints at
 // most that many, so with minShares set to them the transaction mints exactly them or reverts, and no deposit is left a note cannot open.
 //   node tests/lp-zap.test.mjs
-import { zapPlan, zapPlanFor, zapSplitPlan, zapSplitSearch, zapWorth, zapCalldata, zapSettleCalldata, ammOut, addShares } from '../dapp/lp-zap.js';
+import { zapPlan, zapPlanFor, zapSplitPlan, zapSplitSearch, zapWorth, zapCalldata, zapSettleCalldata, ammOut, addShares, foundingPlan, zapEntry, farmPick, offMarket, ackFor, pairCost, OFF_MARKET, payback, streamDays, PAYBACK_FROM } from '../dapp/lp-zap.js';
 
 let n = 0; const ok = (c, m) => { if (c) { n++; } else { console.error('FAIL -', m); process.exitCode = 1; } };
 let seed = 7n; const rnd = () => { seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n); return seed >> 11n; };
@@ -255,6 +255,181 @@ ok(exact > 0 && reverted > 0, `with something landing first a zap is exact or re
   const got = zapSettleCalldata({ ...a, plan, deadline: BigInt(a.deadline) }), plain = zapCalldata({ ...a, plan, deadline: BigInt(a.deadline) });
   ok(got === fx.calldata && got.startsWith('0xc4294fac'), 'zapSettleCalldata is zapETHIntoFarm as cast encodes it');
   ok(got.includes(plain.slice(10 + 9 * 64)), 'and its swap leg is the plain zap\'s');
+}
+
+// founding a tETH pool for a token: legs cut to whole pool units, the ETH leg at the quoted rate, shares = isqrt less the 1000 locked
+{
+  const isq = (v) => { let x = v, y = (x + 1n) / 2n; while (y < x) { x = y; y = (x + v / x) / 2n; } return x; };
+  const E10 = 10n ** 10n, swapIn = 5n * 10n ** 16n;
+  const p8 = foundingPlan({ swapIn, amountOut: 1234567890123n, amountLimit: 1222222222222n, unitB: 1n });
+  ok(p8 && p8.bLeg === 1222222222222n && p8.ethLeg % E10 === 0n && p8.ethLeg <= swapIn && p8.value === swapIn + p8.ethLeg, 'an 8-decimal token (scale 1): the token leg is the least the swap brings, the ETH leg whole pool units');
+  ok(p8.shares === isq((p8.ethLeg / E10) * p8.bLeg) - 1000n && p8.total === p8.shares + 1000n, 'its shares are isqrt(vA·vB) less the 1000 the founding add locks');
+  const r8 = Number(p8.bLeg) / Number(p8.ethLeg), q8 = 1234567890123 / Number(swapIn);
+  ok(Math.abs(r8 / q8 - 1) < 0.0001, 'and the two legs stand at the quoted rate');
+  const p18 = foundingPlan({ swapIn, amountOut: 123456789123456789123n, amountLimit: 122222222222222222222n, unitB: E10 });
+  ok(p18 && p18.bLeg % E10 === 0n && p18.bLeg <= 122222222222222222222n, 'an 18-decimal token (scale 1e10): its leg is cut to whole pool units');
+  ok(foundingPlan({ swapIn: 2n * E10, amountOut: 100n, amountLimit: 99n, unitB: 1n }) === null, 'too small a pool (its shares not over the 1000 locked) is refused');
+  ok(foundingPlan({ swapIn, amountOut: 2n ** 70n, amountLimit: 2n ** 70n, unitB: 1n }) === null, 'a leg beyond a u64 of pool units is refused');
+  ok(foundingPlan({ swapIn, amountOut: 100n, amountLimit: 200n, unitB: 1n }) === null && foundingPlan({ swapIn: 0n, amountOut: 1n, amountLimit: 1n, unitB: 1n }) === null, 'a quote that makes no sense is refused');
+}
+
+// What entering a pool costs, and which pool a deposit goes in (the page's tile hint and the Earn card's pick)
+{
+  const near = (x, y, m) => ok(Math.abs(x - y) < 1e-9, `${m} (${x} vs ${y})`);
+  // a pool at the market's price: the deposit gives up half the swap's price move, since only half of it is swapped
+  let e = zapEntry(0.04, 1);
+  near(e.impact, 0.04, 'at the market the impact is the swap’s own price move'); near(e.loss, 0.02, 'and the deposit gives up half of it');
+  e = zapEntry(0.04); near(e.impact, 0.04, 'with no market price the impact is the price move'); near(e.loss, 0.02, 'and the loss half of it');
+  // a pool that prices the coin 80% over the market: the swap overpays, which is the whole shortfall over the deposit (the price move in it)
+  e = zapEntry(0.01, 1.8); near(e.impact, 0.5 * (1 - 0.99 / 1.8), 'a dear pool: the impact is what the swap gives up against the market, of the deposit'); near(e.loss, e.impact, 'and so is the loss');
+  e = zapEntry(0.01, 0.7); near(e.impact, 0.01, 'a pool that prices the coin under the market: the impact is the price move'); near(e.loss, 0, 'and the swap gives nothing up against the market');
+  e = zapEntry(0.5, 0.7); ok(e.loss > 0.1 && e.loss < e.impact + 1e-12, 'a big enough swap in a cheap pool still gives something up');
+  for (let i = 0; i < 2000; i++) { const d = Number(rnd() % 1000n) / 1000, r = Number(1n + rnd() % 400n) / 100; const x = zapEntry(d, r); ok(x.loss >= 0 && x.loss <= x.impact + 1e-12 && x.impact >= d - 1e-12, 'loss is never over the impact, which is never under the price move'); }
+
+  // the pick: at market prices it is what the page chose before (the week's TAC less half the price move on the deposit, of the calm pools)
+  const old = (rows, amt, tacEth, tacSrc) => {
+    const net = (r) => (!amt ? r.apr : r.day * 7 - (tacSrc ? r.impact * amt / 2 : tacEth ? r.impact * amt / 2 / tacEth : 0)), calm = rows.filter((r) => r.impact < 0.05);
+    return calm.reduce((a, r) => (!a || net(r) > net(a) ? r : a), null) || rows.reduce((a, r) => (!a || r.impact < a.impact ? r : a), null);
+  };
+  let same = 0;
+  for (let i = 0; i < 3000; i++) {
+    const amt = i % 5 ? Number(1n + rnd() % 300n) / 100 : 0, tacEth = i % 7 ? 0.0001 : 0, tacSrc = i % 11 === 0, k = 2 + Number(rnd() % 4n);
+    const rows = Array.from({ length: k }, () => { const x = zapEntry(Number(rnd() % 300n) / 1000, 1); return { apr: Number(rnd() % 900n), day: Number(rnd() % 500n) / 10, ...x }; });
+    if (farmPick(rows, { amt, tacEth, tacSrc }) === old(rows, amt, tacEth, tacSrc)) same++;
+  }
+  ok(same === 3000, `at the market's price the pick is the page's old one (${same}/3000)`);
+
+  // a dear pool's loss was counted at half. Here the dear pool (a small swap into a pool pricing the coin 9% dear: the deposit gives up 4.5%) leads
+  // on rewards by less than the other half of that loss, so the market-priced pool is the pick
+  const rowOf = (apr, day, d, ratio) => ({ apr, day, ...zapEntry(d, ratio) });
+  const amt = 1, tacEth = 0.0001;
+  const dear45 = rowOf(300, 1000 / 7, 0.01, 0.99 / 0.91), flat = rowOf(250, 800 / 7, 0.04, 1), rows2 = [dear45, flat];
+  ok(dear45.impact < 0.05 && Math.abs(dear45.loss - 0.045) < 1e-9 && flat.impact < 0.05 && Math.abs(flat.loss - 0.02) < 1e-9, `both are calm: the dear pool gives up ${dear45.loss.toFixed(3)} of the deposit, the flat one ${flat.loss.toFixed(3)}`);
+  ok(old(rows2, amt, tacEth, false) === dear45, 'counted at half its loss the dear pool looked the better one (the old pick)');
+  ok(farmPick(rows2, { amt, tacEth }) === flat, 'counted in full it is not: the market-priced pool is the pick');
+  ok(farmPick(rows2, { amt: 0 }) === dear45, 'with no amount it is the best APR of the calm ones');
+  // with no calm pool: the one that gives up least of the deposit, not the one with the lowest price move
+  const thin = rowOf(400, 100, 0.3, 1), dearer = rowOf(380, 100, 0.01, 0.99 / 0.58);
+  ok(thin.impact > 0.05 && dearer.impact > 0.05 && thin.loss < dearer.loss && dearer.impact < thin.impact && Math.abs(dearer.loss - 0.21) < 1e-9, `a thin market-priced pool (price move 30%, gives up ${thin.loss.toFixed(2)}) against a dear one (impact ${dearer.impact.toFixed(2)}, gives up ${dearer.loss.toFixed(2)})`);
+  ok(farmPick([dearer, thin], { amt, tacEth }) === thin && old([dearer, thin], amt, tacEth, false) === dearer, 'with no calm pool the pick gives up least of the deposit; the old one took the lowest price move, the dear pool');
+  ok(farmPick([], { amt, tacEth }) === null, 'no pool, no pick');
+}
+
+// A send that settles the proof in the same transaction (zapETHIntoFarm): for a share count in the pool's finer units (a deposit small beside the pool)
+// the exact legs exist only at scattered swap sizes, often none within what a deposit can spare, so a proof made for a share count could not be sent
+// after the pool moved a few basis points either way. `settles` gives it the least legs that mint exactly that count; a mint of any other count fails the
+// settle, so the transaction reverts and nothing is stranded.
+{
+  const json = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x));
+  // the pool after other trades, as a move of `bp` basis points of its price (one reserve up, the other down, the shares unchanged)
+  const moved = (st, bp) => { const d = BigInt(bp); return { ra: st.ra + st.ra * d / 10000n, rb: st.rb - st.rb * d / 10000n, t: st.t }; };
+  const BIG = { 'TAC, 1000 ETH deep': { ra: 10n ** 11n, rb: 10n ** 15n, t: 10n ** 13n }, 'cBTC, 100 ETH deep': { ra: 10n ** 10n, rb: 280000000n, t: 1673320053n } };
+  let strictNull = 0, tried = 0;
+  for (const [name, st0] of Object.entries(BIG)) for (const eth of ['0.005', '0.01', '0.02']) {
+    const wei = BigInt(Math.round(Number(eth) * 1e8)) * U, p0 = zapPlan({ eth: wei, ra: st0.ra, rb: st0.rb, total: st0.t });
+    ok(!!p0, `${name}: ${eth} ETH has a plan`);
+    for (const bp of [-5, -3, -1, 1, 3, 5]) {
+      const st = moved(st0, bp), args = { shares: p0.shares, ra: st.ra, rb: st.rb, total: st.t, maxEth: wei + wei / 50n };
+      const exact = zapPlanFor(args), settle = zapPlanFor({ ...args, settles: true });
+      tried++; if (!exact) strictNull++;
+      const m = settle && run({ ...st }, settle);
+      ok(settle && m === p0.shares && settle.value <= wei + wei / 50n && settle.floor === settle.bLeg + U, `${name}, ${eth} ETH, pool moved ${bp} bp: the plan mints exactly the ${p0.shares} shares proved (${typeof m === 'bigint' ? m : json(m)})`);
+      if (exact) ok(json(exact) === json(settle), 'an exact plan is kept as it was');
+    }
+  }
+  ok(strictNull >= tried / 3, `without it a small deposit finds no legs after most moves (${strictNull} of ${tried} had none)`);
+
+  // random pools, deposits and trades: it plans whenever the shares cost no more than the cap, and what it plans mints exactly those shares
+  let planned = 0, strictOnly = 0, none = 0, rescued = 0;
+  for (let i = 0; i < 6000; i++) {
+    const st0 = pool(), mag = 10n ** between(1n, 7n), E = between(3n, (mag < st0.ra / 20n ? mag : st0.ra / 20n) + 3n), p0 = zapPlan({ eth: E * U, ra: st0.ra, rb: st0.rb, total: st0.t });     // deposits from tiny to a twentieth of the pool
+    if (!p0) continue;
+    const st = { ...st0 };
+    for (let k = 0, ops = Number(between(1n, 2n)); k < ops; k++) { if (rnd() % 2n) swap(st, between(1n, st.ra / 3000n + 1n), true); else swap(st, between(1n, st.rb / 3000n + 1n), false); }
+    const cap = E * U + (E * U) / 50n, args = { shares: p0.shares, ra: st.ra, rb: st.rb, total: st.t, maxEth: cap };
+    const exact = zapPlanFor(args), settle = zapPlanFor({ ...args, settles: true });
+    if (exact && json(exact) !== json(settle)) strictOnly++;
+    if (!settle) { none++; const free = zapPlanFor({ ...args, maxEth: null, settles: true }); ok(!free || free.value > cap, `random ${i}: no plan only when the shares cost over the cap (${free?.value} against ${cap})`); continue; }
+    planned++; if (!exact) rescued++;
+    const m = run({ ...st }, settle);
+    ok(m === p0.shares && settle.value <= cap && settle.spare >= U, `random ${i}: mints exactly ${p0.shares} (${typeof m === 'bigint' ? m : json(m)}; ${json({ ...st0, E })})`);
+  }
+  ok(strictOnly === 0, 'every exact plan is returned unchanged');
+  ok(planned > 5000 && rescued > 100, `most random cases plan, and the plans that were not there before are many (${planned} planned, ${rescued} not planned without it, ${none} over the cap)`);
+
+  // what stands in for a guarantee that a trade landing first mints no more than the shares proved (the exact legs have it): in a search over small
+  // pools and every size of trade, in both directions, none of these legs minted more. The page uses them only where a wrong mint reverts.
+  let searched = 0, over = 0;
+  for (let i = 0; i < 400; i++) {
+    const ra = between(2000n, 3000000n), rb = ra * between(1n, 3000n) / between(1n, 40n) + 500n, t = (BigInt(Math.floor(Math.sqrt(Number(ra) * Number(rb)))) * between(700n, 1000n)) / 1000n + 1001n;
+    const E = between(3n, ra / 8n + 3n), p0 = zapPlan({ eth: E * U, ra, rb, total: t });
+    const settle = p0 && zapPlanFor({ shares: p0.shares, ra, rb, total: t, maxEth: E * U * 2n, settles: true });
+    if (!settle) continue;
+    for (const aIn of [true, false]) for (let d = 1n; d <= (aIn ? ra : rb) / 3n + 2n && d < 300n; d++) {
+      const st = { ra, rb, t };
+      swap(st, d, aIn);
+      const out = swap(st, settle.swapIn / U, true);
+      if (!out || out < settle.floor / U) continue;
+      searched++;
+      if (addShares(settle.ethLeg / U, settle.bLeg / U, st.ra, st.rb, st.t).s > settle.shares) over++;
+    }
+  }
+  ok(searched > 50000 && over === 0, `no trade landing first made the settling legs mint more than the shares proved (${over} of ${searched} cases)`);
+}
+
+// ── a pool priced away from the market is held to a tick and a typed number sooner ──
+{
+  const same = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), `${m}: ${JSON.stringify(a)}`);
+  ok(OFF_MARKET === 0.1, 'a pool is off the market from 10% away');
+  same([offMarket(1), offMarket(1.05), offMarket(0.95), offMarket(1.0999), offMarket(0.9001)], [null, null, null, null, null], 'within 10% either way it is on the market');
+  same(offMarket(1.1), { gap: offMarket(1.1).gap, dear: true, ratio: 1.1 }, 'a pool pricing the coin 10% over is off, dear, and the verdict carries the ratio it was given');
+  ok(Math.abs(offMarket(1.1).gap - 0.1) < 1e-9 && offMarket(0.9) && offMarket(0.9).dear === false && Math.abs(offMarket(0.9).gap - 0.1) < 1e-9, '10% under is off too, not dear (floats at the edge do not flip it)');
+  same([offMarket(null), offMarket(undefined), offMarket(0), offMarket(-1), offMarket(NaN), offMarket('x')], [null, null, null, null, null, null], 'no market price, no verdict');
+  const e = offMarket(1.41);
+  ok(Math.abs(e.gap - 0.41) < 1e-9 && e.dear, 'the gap is the share of the market’s price, and dear says which way');
+  same([ackFor(0), ackFor(14.9), ackFor(15), ackFor(29.9), ackFor(30), ackFor(99)], [null, null, 'box', 'box', 'type', 'type'], 'an ordinary pool: a tick from 15%, a number from 30%');
+  const off = offMarket(1.41);
+  same([ackFor(0, off), ackFor(4.9, off), ackFor(5, off), ackFor(14.9, off), ackFor(15, off), ackFor(99, off)], [null, null, 'box', 'box', 'type', 'type'], 'an off-market pool: a tick from 5%, a number from 15%');
+  same([ackFor(undefined), ackFor(NaN), ackFor(null, off), ackFor(undefined, off)], [null, null, null, null], 'no cost, nothing asked');
+  // what a deposit of both coins at the pool's own ratio gives up when the pool is brought back to the market: against a constant-product pool moved by arbitrage
+  const sim = (r) => { const m = 1, q0 = r * m, a0 = 1, b0 = a0 / q0, nominal = a0 + b0 * m, a1 = a0 * Math.sqrt(m / q0), b1 = b0 * Math.sqrt(q0 / m); return (1 - (a1 + b1 * m) / nominal) * 100; };
+  for (const r of [1, 1.05, 1.1, 1.41, 1.94, 3, 0.9, 0.7, 0.5, 0.25]) ok(Math.abs(pairCost(r) - sim(r)) < 1e-9, `pairCost(${r}) is what the pool's move to the market takes: ${pairCost(r).toFixed(3)}% against ${sim(r).toFixed(3)}%`);
+  ok(pairCost(1) === 0 && Math.abs(pairCost(2) - pairCost(0.5)) < 1e-12, 'no price move, nothing given up; a coin dear by a half and cheap by a half cost the same');
+  ok(Math.abs(pairCost(1.94) - 5.25) < 0.01 && Math.abs(pairCost(1.408) - 1.45) < 0.01, 'the 11-23 cETH/cUSD pool: about 5% now, about 1.5% when it was zapped into');
+  same([pairCost(null), pairCost(undefined), pairCost(0), pairCost(-2), pairCost(NaN)], [0, 0, 0, 0, 0], 'no market price, no cost');
+  for (let r = 1.01; r < 5; r += 0.01) ok(pairCost(r + 0.01) > pairCost(r) && pairCost(r) < zapEntry(0.1, r).loss * 100, `the further off, the more it gives up, and under a zap's at ${r.toFixed(2)}`);
+  const rank = (k) => (k === 'type' ? 2 : k === 'box' ? 1 : 0);
+  for (let c = 0; c <= 100; c += 0.5) ok(rank(ackFor(c, off)) >= rank(ackFor(c)), `at ${c}% an off-market pool asks for at least what an ordinary one does`);
+}
+
+// what the farm's TAC makes up of a deposit's way in: the days it takes at the rate and pool size now, against the days the stream still pays
+{
+  const same = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), `${m}: ${JSON.stringify(a)}`);
+  const TAC = 0.7636 / 1715.58, off = offMarket(1.2);                // ETH a TAC at the 11-24 prices the page was checked against
+  // 1 ETH into cETH/cUSD (13.4% given up, 49.1 TAC a day) and into cETH/cBTC (15.7%, 21 TAC a day), as the live pools stood
+  const usd = payback({ cost: 13.4, eth: 1, day: 49.13, tacEth: TAC, left: 26, off }), btc = payback({ cost: 15.7, eth: 1, day: 21.02, tacEth: TAC, left: 26, off });
+  same([usd.text, usd.past, Math.round(usd.days)], ['about 6 days at today’s rate', false, 6], 'the cUSD pool pays it back in about six days');
+  same([btc.text, btc.past, Math.round(btc.days)], ['about 17 days at today’s rate', false, 17], 'the cBTC pool in about seventeen');
+  // the same deposit once the pool's stake has doubled (half the TAC a day): past the 26 days the farm is funded for
+  const dil = payback({ cost: 15.7, eth: 1, day: 21.02 / 2, tacEth: TAC, left: 26.3, off });
+  same([dil.text, dil.past], ['about 34 days, but the farm streams 26 more days', true], 'a payback longer than the stream says the stream stops first');
+  ok(payback({ cost: 15.7, eth: 1, day: 21.02 / 2, tacEth: TAC, left: 26.3, off }).days === dil.days && payback({ cost: 15.7, eth: 1, day: 21.02, tacEth: TAC * 0.5, left: 26.3, off }).past, 'half the TAC price is the same as half the TAC a day');
+  same([payback({ cost: 10, eth: 1, day: 20, tacEth: TAC, left: 1.5 }).text, payback({ cost: 10, eth: 1, day: 1, tacEth: TAC, left: 0.4 }).text, payback({ cost: 10, eth: 1, day: 1, tacEth: TAC, left: 1 }).text],
+    ['about 11 days, but the farm streams 1 more day', 'more than 100 days, but the farm streams under a day more', 'more than 100 days, but the farm streams 1 more day'], 'what is left of the stream is said in days, a day, or under a day');
+  const sp = (days) => payback({ cost: 10, eth: 1, day: 0.1 / TAC / days, tacEth: TAC }).text.replace(' at today’s rate', '');
+  same([sp(0.5), sp(1), sp(1.4), sp(2), sp(99.4), sp(101), sp(400)], ['under a day', 'about a day', 'about a day', 'about 2 days', 'about 99 days', 'more than 100 days', 'more than 100 days'], 'the span is said plainly at each size');
+  same(payback({ cost: 13.4, eth: 1, day: 49.13, tacEth: TAC }).past, false, 'with the stream’s end not known it is not called past');
+  // when it is shown: from the cost a deposit is warned of, or any cost in a pool off the market
+  same([payback({ cost: 4.9, eth: 1, day: 50, tacEth: TAC }), payback({ cost: 0, eth: 1, day: 50, tacEth: TAC, off })], [null, null], 'under 5%, or nothing given up, there is no line');
+  ok(payback({ cost: 5, eth: 1, day: 50, tacEth: TAC }) && PAYBACK_FROM === 5, 'from 5% in an ordinary pool');
+  ok(payback({ cost: 3, eth: 1, day: 50, tacEth: TAC, off }) && !payback({ cost: 3, eth: 1, day: 50, tacEth: TAC }), 'an off-market pool says it for any cost');
+  same([payback({ cost: 13, eth: 1, day: 0, tacEth: TAC }), payback({ cost: 13, eth: 1, day: 50, tacEth: 0 }), payback({ cost: 13, eth: 0, day: 50, tacEth: TAC }), payback({ cost: NaN, eth: 1, day: 50, tacEth: TAC }), payback({ cost: 13, eth: 1, day: undefined, tacEth: TAC })],
+    [null, null, null, null, null], 'where nothing streams, TAC has no price, or the cost is not a number, there is no line');
+  // the days a stream still pays: to its end, or to where its funding runs out when that comes first
+  const at = 1_000_000, d = 86400;
+  same([streamDays({ end: at + 10 * d, run: 0, at }), streamDays({ end: at + 10 * d, run: 5 * d, at }), streamDays({ end: at + 10 * d, run: 50 * d, at }), streamDays({ end: at + 10 * d, at })], [10, 5, 10, 10], 'the earlier of the end and the funded runway');
+  same([streamDays({ end: at - 1, run: 5 * d, at }), streamDays({ end: 0, at }), streamDays({ end: NaN, at }), streamDays({ end: undefined, run: 5 * d, at })], [null, null, null, null], 'a stream that is over, or has no end, has no days');
+  ok(Math.abs(streamDays({ end: Date.now() / 1000 + 3 * d }) - 3) < 0.01, 'now is the clock when none is given');
 }
 
 console.log(`${n} checks`);
