@@ -9454,13 +9454,13 @@ await step('tacpubhere', async () => {
   const r = await openFarmKey('7a1c'.padEnd(64, '6'), { notes: [[FARM_CTAC, 50000000000n]], positions: [], swap: true, fees: { transfer: 10000, route: 10000 } }, { width: 1280, height: 1500 });
   const p = r.page;
   try {
-    await move(p, 'shield:tac:wallet');
+    await move(p, 'shield:tac:wallet', '5');
     await until(p, () => document.querySelector('#hx-swap #go')?.textContent === 'Withdraw TAC' && !document.querySelector('#hx-swap #go').disabled, null, 420000);
     await sheetsSeen(p);
     await p.evaluate(() => { window.__mz = []; new MutationObserver(() => { const t = document.querySelector('#hx-mz')?.textContent; if (t && window.__mz[window.__mz.length - 1] !== t) window.__mz.push(t); }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
     await p.click(MV.go);
     await until(p, () => (window.__mz || []).length > 0, null, 240000);
-    ok((await p.evaluate(() => window.__sheetSeen)) === '' && /The relay is moving your TAC|worth less than the relay fee/.test((await p.evaluate(() => window.__mz)).join(' | ')), `tacpubhere: Make TAC public goes from the card: no sheet opens and its steps are said under the button (${(await p.evaluate(() => window.__mz)).join(' | ').slice(0, 160)})`);
+    ok((await p.evaluate(() => window.__sheetSeen)) === '' && /The relay is (moving your TAC|proving your transfer)|worth less than the relay fee/.test((await p.evaluate(() => window.__mz)).join(' | ')), `tacpubhere: Make TAC public goes from the card: no sheet opens and its steps are said under the button (${(await p.evaluate(() => window.__mz)).join(' | ').slice(0, 160)})`);
     if (r.errors.length) { fails++; console.log('FAIL tacpubhere page errors: ' + r.errors.slice(0, 3).join(' | ')); }
   } finally { await r.browser.close(); }
 });

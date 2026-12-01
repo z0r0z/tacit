@@ -5073,8 +5073,10 @@ async function xtWrapNow({ run, r, wei, src, status, line, sheet = '', clear, af
     if (sent) refresh().then(after).catch(() => {});
   }
 }
+// the private coin a withdrawal to the wallet is for: a listed token's row, or TAC's own (8 decimals in the pool)
+const outRow = (k) => (k === 'tac' ? { sym: 'TAC', tdec: 8, ticker: 'cTAC' } : xtOf(k));
 async function xtOutQuote(units) {
-  const k = HX.sf, r = xtOf(k), t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = spendable(k), notes = freeNotes(P.scan?.[k]?.notes), dp = Math.min(6, r.tdec), show = (v) => `${fmt(v, r.tdec, dp)} ${r.sym}`;
+  const k = HX.sf, r = outRow(k), t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = spendable(k), notes = freeNotes(P.scan?.[k]?.notes), dp = Math.min(6, r.tdec), show = (v) => `${fmt(v, r.tdec, dp)} ${r.sym}`;
   const fee = own ? 0n : t.quoteUnwrapFee(units, r.ticker, { minFee: await t.quoteOpFee(r.ticker, exitKind(k, units)) }).fee;
   const size = own || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee(r.ticker, 'transfer'));
   const over = units + size > held, small = units <= fee;
@@ -5599,7 +5601,7 @@ async function xtZapShield(addr, plan) {
 }
 async function hxXOutGo(units) {
   if (!S.key) return openSheet('wallet');
-  const go = SWC.el?.querySelector('#go'), k = HX.sf, r = xtOf(k);
+  const go = SWC.el?.querySelector('#go'), k = HX.sf, r = outRow(k);
   if (!go || !units || !r || go.getAttribute('aria-busy') === 'true') return;
   const st = hxMoveSlot(), shown = HX.q?.fee;
   SWC.card?.working?.(true);
@@ -10892,7 +10894,7 @@ function hxHandoff(m, units) {
       : ['Sent', `from ${your()}, with a signature`], ...(anonRow(r.addr) ? [anonRow(r.addr)] : [])] };
   }
   if (m === 'xout') { const r = xtOf(HX.sf); return r && { out: amt, go: `Withdraw ${r.sym}`, rc: [['Arrives', `${r.sym} in your wallet`], ['Relay fee', 'out of it, shown next']] }; }
-  if (m === 'tacpub') return { out: 'All', all: true, go: 'Withdraw TAC', rc: [['Arrives', 'all your private TAC, as ERC-20 TAC'], ['Relay fee', 'shown next']] };
+  if (m === 'tacpub') return { out: amt, go: 'Withdraw TAC', rc: [['Arrives', n('TAC in your wallet')], ['Relay fee', 'out of it, shown next']] };
   if (m === 'ppout') return { out: amt, go: 'Withdraw ETH', rc: [['Arrives', n('ETH in your wallet')], ['Fee', 'a relay fee, or the network fee from your wallet'], ['Chain sees', 'the address and the amount']] };
   if (m === 'ppv1') return { out: amt, go: 'Move ETH into tETH', rc: [['Arrives', n('tETH')], ['Chain sees', 'no public stop on the way'], ['Relay fee', 'shown next']] };
   if (m === 'tbback') return { out: 'All', go: hxBrGo('tb'), rc: [['Arrives', 'private tETH on Ethereum'], ['How', 'by proof of Bitcoin'], ['Notes', 'listed next']] };
@@ -11874,7 +11876,7 @@ async function hxCapOf(key) {
   const t = await getUx(), fee = (u) => t.quoteOpFee('cTAC', 'sendunwrap').then((m) => t.quoteUnwrapFee(u, 'cTAC', { minFee: BigInt(m) }).fee);
   return cap + await fee(cap);
 }
-const hxMoveFixed = () => ['btcpool', 'tbback', 'xb', 'tacpub'].includes(HX.mode) || (HX.mode === 'btc' && HX.dir === 'in');
+const hxMoveFixed = () => ['btcpool', 'tbback', 'xb'].includes(HX.mode) || (HX.mode === 'btc' && HX.dir === 'in');
 const hxMoves = {
   key: hxMoveKey,
   quote: (key, amt, cb) => {
@@ -12066,14 +12068,14 @@ async function hxQuote() {
   if (m === 'send' && hxSendBtc()) return done({ rc: hxSendSees() });
   if (m === 'tbback' || m === 'xb') return hxBackQuote(my, done);
   if (m === 'btc' && HX.dir === 'in') return hxBridgeInQuote(my, done);
-  if (m === 'btcpool' || m === 'tacpub') return done(hxHandoff(m, null));
+  if (m === 'btcpool' || (m === 'tacpub' && !units)) return done(hxHandoff(m, null));
   if (units === null && /\d|[^\d.,\s]/.test(HX.amt)) {
     const t = HX.amt.trim(), two = /^[1-9]\d{0,2},\d{3}$/.test(t);
     return done({ out: null, line: two ? `Write ${t.replace(',', '')} or ${Number(t.replace(',', '.'))}: a comma before three digits could mean either.` : new RegExp(`^\\d*[.,]\\d{${hxDec() + 1},}$`).test(t) ? `Enter an amount with up to ${hxDec()} decimals.` : 'Enter the amount as a number, like 0.5.' });
   }
-  if (m === 'xout' && units && xtOf(HX.sf)) {
+  if ((m === 'xout' || m === 'tacpub') && units && outRow(HX.sf)) {
     HX.q = { ...(HX.q || {}), busy: true }; paintHxQ();
-    return done(await xtOutQuote(units).catch(() => ({ out: '—', ...hxHandoff('xout', null) })));
+    return done(await xtOutQuote(units).catch(() => ({ out: '—', ...hxHandoff(m, null) })));
   }
   if (m === 'send' || (m === 'unwrap' && units)) {
     if (!units) return done({ rc: hxSendSees() });
@@ -12818,7 +12820,7 @@ function hxGo() {
   if (m === 'pay' || m === 'paytac' || m === 'paytok') return hxDepositGo(m, amt);
   if (m === 'btcpool') return openLink('tac/pool/shield');
   if (m === 'unwrap') return hxUnwrapGo(units);
-  if (m === 'tacpub') return hxTacPublicGo();
+  if (m === 'tacpub') return units ? hxXOutGo(units) : hxTacPublicGo();
   if (m === 'tacwrap') return hxTacWrapGo(units);
   if (m === 'xwrap') return hxXWrapGo(units);
   if (m === 'xout') return hxXOutGo(units);
