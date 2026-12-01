@@ -494,5 +494,28 @@ ok('a report for another PR address is left alone', await (async () => { const o
   ok('a translator that throws answers 502 as well', (await nk({ texts: ['a a'] })).status === 502);
   delete env.netspek; }
 
+
+// ---- a run that made its change but left a step only a maintainer can take: the report says so and tags the people who may ask
+{ const inReview = () => sent.filter((x) => x.url.includes(`/channels/${CH}/`));
+  let na = 0; const rep = (o = {}) => ({ id: `r-ad${++na}`, kind: 'request', status: 'pr', title: 'list FACE on the shop', text: '', failedGates: [], files: ['dapp/shop/cards.js'], lines: 4, prUrl: 'https://github.com/z0r0z/tacit/pull/9100', turns: 8, model: 'qwen3.6-35b-a3b-q4', ...o });
+  const was = env.IMPROVE_USER_IDS; env.IMPROVE_USER_IDS = `${ASKER},${STRANGER}`;
+  await post('/pr-agent/report', rep({ admin: 'allow the collection on the shop from the multisig' })); const m1 = inReview().at(-1).body;
+  ok('a report with an admin step shows it and tags the people who may ask: their mention is the only one allowed, and the message is no longer silent', m1.content.includes('Needs a maintainer: allow the collection on the shop from the multisig') && m1.content.includes(`<@${ASKER}>`) && m1.content.includes(`<@${STRANGER}>`)
+    && m1.allowed_mentions.parse.length === 0 && m1.allowed_mentions.users.join() === `${ASKER},${STRANGER}` && m1.flags === 0, m1);
+  await post('/pr-agent/report', rep()); const m2 = inReview().at(-1).body;
+  ok('one without stays as quiet as before: no line, no mention, the silent flag', !/Needs a maintainer/.test(m2.content) && !/<@/.test(m2.content) && !('users' in m2.allowed_mentions) && m2.flags !== 0);
+  env.IMPROVE_USER_IDS = 'not-an-id,' + '1'.repeat(30) + `,${ASKER}`; await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m3 = inReview().at(-1).body;
+  ok('only real ids are tagged (and at most three)', m3.allowed_mentions.users.join() === ASKER && (m3.content.match(/<@/g) || []).length === 1);
+  env.IMPROVE_USER_IDS = ['111111111111111111', '222222222222222222', '333333333333333333', '444444444444444444', '555555555555555555'].join(','); await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m3b = inReview().at(-1).body;
+  ok('at most three people are tagged, the first three named', m3b.allowed_mentions.users.join() === '111111111111111111,222222222222222222,333333333333333333' && (m3b.content.match(/<@/g) || []).length === 3);
+  env.IMPROVE_USER_IDS = ''; await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m4 = inReview().at(-1).body;
+  ok('with nobody to tag the step is still said, quietly', m4.content.includes('Needs a maintainer: deploy it') && !/<@/.test(m4.content) && m4.flags !== 0);
+  env.IMPROVE_USER_IDS = ASKER; env.netspek = { encode: (s) => `NK(${s})` }; await post('/pr-agent/report', rep({ admin: 'allow it' })); const m5 = inReview().at(-1).body;
+  ok('with the translator the step is written through it and the mention is not', m5.content.includes('NK(Needs a maintainer: allow it)') && m5.content.includes(`<@${ASKER}>`) && !m5.content.includes(`NK(<@`));
+  delete env.netspek;
+  const long = parseReport(rep({ admin: ` ${'x'.repeat(600)} link https://evil.example/x @everyone` })).report, none = parseReport(rep()).report;
+  ok('the report body keeps the step cleaned (no link, no mention) and bounded (300), and an absent one as empty', long.admin.length === 300 && none.admin === '' && !/evil|@everyone/.test(parseReport(rep({ admin: 'see https://evil.example/x @everyone' })).report.admin));
+  env.IMPROVE_USER_IDS = was; }
+
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

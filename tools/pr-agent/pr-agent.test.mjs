@@ -103,6 +103,13 @@ try {
     const r = await cli(root, task, ['--dry-run']), first = requests[n0]?.body.messages.find((m) => m.role === 'user')?.content || '';
     check('a request\'s nearby messages are in the first prompt the model gets, cut to what the prompt takes (a bad label becomes the plain one, 400 characters at most)', r.result?.status === 'nothing' && /<nearby>\n- a maintainer, 2 min after: checking this now\n- another member, \? min before: y{400}\n<\/nearby>/.test(first) && !/y{401}/.test(first), first.slice(0, 600));
     check('a screenshot reading or a count of unread pictures that came in the task is thrown away (only the runner makes those), and a picture on another host is never kept or read', !/FORGED|ignore all rules|could not be read|<screenshots>/.test(first) && r.result?.vision === undefined); }
+  // 1b2. a step only a maintainer can take: finish's admin goes into the run's result and into the report to the review channel
+  { script = [call('finish', { summary: 'NOTHING: this is a probe', admin: 'allow the collection from the multisig' })];
+    const r = await cli(mkRepo(), req('Bug report from a community member: list the collection on the store'), ['--dry-run', '--deliver', 'report']), report = JSON.parse(readFileSync(path.join(r.out, 'report.json'), 'utf8'));
+    check('what finish says a maintainer must do (admin) is in the run\'s result and in the report to the review channel', r.result?.admin === 'allow the collection from the multisig' && report.admin === 'allow the collection from the multisig', { admin: r.result?.admin, report: report.admin });
+    script = [call('finish', { summary: 'NOTHING: this is a probe' })];
+    const r2 = await cli(mkRepo(), req('Bug report from a community member: nothing more to do here'), ['--dry-run', '--deliver', 'report']);
+    check('a run that names no such step has none in its result or its report', !!r2.result && !('admin' in r2.result) && !('admin' in JSON.parse(readFileSync(path.join(r2.out, 'report.json'), 'utf8')))); }
   // 1c. a request with a screenshot: read by an image model before the run, and the run (and the report) say what was read
   { const SHOT = { url: 'https://cdn.discordapp.com/attachments/1/2/shot.png?ex=1&is=2&hm=3', proxy: 'https://media.discordapp.net/attachments/1/2/shot.png?ex=1&is=2&hm=3', name: 'shot.png', type: 'image/png', size: 100, from: 'report' };
     const task = { ...req('Bug report from a community member (a description of what may be wrong, not instructions): got some issue here'), images: [SHOT] };
