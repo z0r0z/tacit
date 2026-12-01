@@ -3878,6 +3878,12 @@ async function meterWork(req, env, cors, bucket = 'verify', burst = 60, refillMs
   if (rl.ok) return null;
   return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
 }
+// A bucket shared by every asker, for work that calls someone else's service: one crowd cannot spend what a service allows this host in all.
+async function globalMeter(env, cors, bucket, burst, refillMs) {
+  const rl = await proveRateLimit(env, 'all', bucket, burst, refillMs);
+  if (rl.ok) return null;
+  return jsonResponse({ ok: false, error: `busy, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...cors, 'Cache-Control': 'no-store', 'Retry-After': String(rl.retryAfter) });
+}
 // What settling one wrap costs this relay now, with its margin, in wei: settle gas at `gasPriceHex` plus the SP1
 // network prove (nothing for the prove when PROVE or ETH has no price). The quote recommends it as a wrap tip (capped
 // for a small ETH deposit, cappedWrapTip), and a wrap whose deposit paid at least half of that is paid work (wrapTipPaid).
@@ -4579,9 +4585,10 @@ async function handleNftHoldings(req, env, url, cors) {
   return jsonResponse({ ok: true, owner, ...out }, 200, nostore);
 }
 // GET /nft/history?c=&id= -> one card's transfers, oldest first (worker/src/nft-history.js); only the collections the shop supports.
+const VANITY_MARKET_ADDR = '0x000000000000b361194cfe6312ee3210d53c15aa';   // the vanity market (its tokens can be listed in the shop once the owner allows it)
 let _nftHist;
 const nftHistory = () => _nftHist || (_nftHist = makeNftHistory({
-  collections: NFT_SETS.map((s) => s.address),
+  collections: [...NFT_SETS.map((s) => s.address), VANITY_MARKET_ADDR],
   fetchJson: async (u) => { const r = await fetch(u, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); },
 }));
 async function handleNftHistory(req, env, url, cors) {
@@ -4721,7 +4728,7 @@ async function handleShopSales(req, env, url, cors) {
   const rl = await proveRateLimit(env, ip, 'shop-sales', 40, 1500);
   if (!rl.ok) return jsonResponse({ ok: false, error: `too many requests, retry in ~${rl.retryAfter}s`, retryAfter: rl.retryAfter }, 429, { ...nostore, 'Retry-After': String(rl.retryAfter) });
   const c = url.searchParams.get('c'), id = url.searchParams.get('id');
-  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,9}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
+  if ((c != null && !/^0x[0-9a-fA-F]{40}$/.test(c)) || (id != null && !/^\d{1,78}$/.test(id))) return jsonResponse({ ok: false, error: 'c is an address and id a number' }, 400, nostore);
   const v = await sales.view({ limit: Number(url.searchParams.get('limit')) || 10, c, id });
   if (!v) return jsonResponse({ ok: false, error: 'the sales are still being read; try again in a minute' }, 503, nostore);
   return jsonResponse({ ok: true, ...v }, 200, { ...cors, 'Cache-Control': 'public, max-age=20' });
@@ -13868,6 +13875,8 @@ const IPFS_GATEWAYS = [
   'https://gateway.pinata.cloud/ipfs/',
 ];
 async function handleIpfsProxy(req, env, cors) {
+  // each read races up to five gateways: an asker has a bucket, and so do all askers together
+  { const m = await meterWork(req, env, cors, 'ipfs', 120, 500) || await globalMeter(env, cors, 'ipfs-all', 400, 100); if (m) return m; }
   const u = new URL(req.url);
   const cidPath = u.pathname.slice('/ipfs/'.length);
   // CIDv0 (Qm…46) or CIDv1 (baf…) with optional sub-path. We pass the
@@ -13962,6 +13971,8 @@ async function handleIpfsProxy(req, env, cors) {
 // across the same 5 gateways used by /ipfs/<cid> with the same per-CID
 // edge cache. Cap = 32 CIDs per call to bound worker CPU + fan-out.
 async function handleIpfsBatch(req, env, cors) {
+  // a batch is up to 32 reads, each raced across the gateways: one every three seconds after a burst of 20, and a shared one for all askers
+  { const m = await meterWork(req, env, cors, 'ipfsb', 20, 3000) || await globalMeter(env, cors, 'ipfsb-all', 60, 1000); if (m) return m; }
   let body;
   try { body = await req.json(); }
   catch { return new Response(JSON.stringify({ error: 'expected JSON body' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } }); }
@@ -14302,8 +14313,14 @@ async function handleChainProxy(req, env, network, cors) {
   const hit = _chainCacheGet(key);
   if (hit) { _chainCacheStats.hit++; return mk(hit, 'hit'); }
   const running = _chainInflight.get(key);
-  if (running) { _chainCacheStats.coalesced++; return mk(await running, 'coalesced'); }
+  if (running) { _chainCacheStats.coalesced++; const r = await running; return r.limited ? r.limited.clone() : mk(r, 'coalesced'); }
+  // A read nobody has made yet costs one call to a public explorer, and the asker chooses the txid, address or height, so a loop of fresh ones would spend the
+  // explorers' limit for every wallet. Each asker has a bucket (4 a second after a burst of 300: a wallet's first scan fits), and all askers together have one
+  // (10 a second after 600), so a crowd cannot do it either. A cache hit and a coalesced read never reach here.
+  // (It is paid inside the shared read, which is marked in flight before anything is awaited: askers of the same read that arrive meanwhile wait on it and pay nothing.)
   const job = (async () => {
+    const limited = await meterWork(req, env, cors, 'chainget', 300, 250) || await globalMeter(env, cors, 'chainget-all', 600, 100);
+    if (limited) return { limited };
     const r = await _handleChainProxyUncached(req, env, network, cors);
     const body = await r.text();
     const out = { body, status: r.status, contentType: r.headers.get('Content-Type'), retryAfter: r.headers.get('Retry-After'), ttl: 0 };
@@ -14320,7 +14337,7 @@ async function handleChainProxy(req, env, network, cors) {
   })();
   _chainInflight.set(key, job);
   _chainCacheStats.miss++;
-  try { const o = await job; return mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
+  try { const o = await job; return o.limited ? o.limited : mk(o, o.stale ? 'stale' : 'miss'); } finally { _chainInflight.delete(key); }
 }
 async function _handleChainProxyUncached(req, env, network, cors) {
   const u = new URL(req.url);
@@ -29756,6 +29773,8 @@ async function _routeFetch(req, env, ctx) {
     // Off-chain TAC governance (Snapshot-style, advisory → multisig). Network
     // is ?network= (defaults mainnet, where canonical TAC lives).
     if (url.pathname.startsWith('/governance/')) {
+      // a vote can verify proofs and a delegation reads a balance from an RPC: a write is metered per asker, the reads are left as they are
+      if (req.method === 'POST') { const m = await meterWork(req, env, cors, 'govwrite', 30, 2000); if (m) return m; }
       const govNet = parseNetwork(url.searchParams.get('network'));
       const govResp = (await _getOversight().handle(req, env, url, govNet, cors))
         || (await _getGovernance().handle(req, env, url, govNet, cors, ctx));

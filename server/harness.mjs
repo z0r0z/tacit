@@ -14,6 +14,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createKVNamespace } from './kv-store.mjs';
+import { makeGuard, isMicro, snapshot, replay } from './guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_TOML = path.join(__dirname, '..', 'worker', 'wrangler.toml');
@@ -301,10 +302,18 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
   // `srv` is named so the handler can read `srv.memGuard`, which the caller attaches
   // after construction — the guard needs the shutdown routine, which needs
   // the server, so one of the two has to be wired up late.
+  // Load shedding and a short shared cache for the polled summaries (server/guard.mjs); API_GUARD=off removes both.
+  const guard = makeGuard({ env: { ...process.env, ...env } });
+  // The health check must answer inside the platform's five seconds even when the loop is busy, so the storage probe runs at most every five seconds in the
+  // background and the answer is the last result: a probe that is slow is not a reason to be restarted, one that failed is.
+  let dbOk = true, dbAt = 0, dbProbe = null;
+  const probeDb = () => (dbProbe ||= driver.get('REGISTRY_KV', '__health__').then(() => { dbOk = true; }, () => { dbOk = false; }).finally(() => { dbAt = Date.now(); dbProbe = null; }));
   const handle = async (nodeReq, nodeRes) => {
+    let adm = null;
     try {
       if (nodeReq.url === '/healthz') {
-        await driver.get('REGISTRY_KV', '__health__'); // cheap PK probe; throws if storage is down
+        if (Date.now() - dbAt > 5000) await Promise.race([probeDb(), new Promise((r) => setTimeout(r, 2500))]); // cheap PK probe; fails if storage is down
+        if (!dbOk) { nodeRes.writeHead(503, { 'Content-Type': 'application/json' }); nodeRes.end(JSON.stringify({ ok: false, error: 'storage is down' })); return; }
         nodeRes.writeHead(200, { 'Content-Type': 'application/json' });
         nodeRes.end(JSON.stringify({
           ok: true,
@@ -315,7 +324,16 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
           // and goes between them entirely.
           uptimeSec: Math.round(process.uptime()),
           mem: srv.memGuard?.snapshot?.() ?? null,
+          guard: { lagMs: guard.state.lagMs, shedding: guard.state.shedding, shed: guard.state.shed },
         }));
+        return;
+      }
+      // a poll the service can do without while it is behind: told to come back later, ahead of any work
+      adm = guard.admit(nodeReq.method, nodeReq.url);
+      if (!adm.ok) {
+        nodeReq.resume();
+        nodeRes.writeHead(adm.status, { 'Content-Type': 'application/json', 'Retry-After': String(adm.retryAfter), 'Cache-Control': 'no-store' });
+        nodeRes.end(JSON.stringify({ error: 'busy: try again later', retryAfter: adm.retryAfter }));
         return;
       }
       // Reject an oversize body on its declared length, before a byte of it is
@@ -338,7 +356,9 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       const before = memTraceBytes ? process.memoryUsage().heapUsed : 0;
       let resp;
       try {
-        resp = await workerModule.fetch(req, env, ctxFactory.makeCtx());
+        resp = isMicro(nodeReq.method, nodeReq.url)
+          ? replay(await guard.micro(`${nodeReq.method}|${nodeReq.url}|${nodeReq.headers.origin || ''}`, async () => snapshot(await workerModule.fetch(req, env, ctxFactory.makeCtx()))))
+          : await workerModule.fetch(req, env, ctxFactory.makeCtx());
       } catch (e) {
         if (!overBody()) throw e;
         resp = null; // the streaming cap tripped mid-read; answered as 413 below
@@ -371,7 +391,7 @@ export function createTacitServer({ workerModule, env, driver, ctxFactory, seale
       console.error('[harness]', nodeReq.method, logPath(nodeReq.url), e?.stack || e);
       if (!nodeRes.headersSent) nodeRes.writeHead(500, { 'Content-Type': 'application/json' });
       if (!nodeRes.writableEnded) nodeRes.end(JSON.stringify({ error: 'internal error' }));
-    }
+    } finally { if (adm) adm.done(); }
   };
   const srv = http.createServer((nodeReq, nodeRes) => (sealed && sealed(nodeReq, nodeRes, handle) ? undefined : handle(nodeReq, nodeRes)));
   srv.handle = handle;   // for a road that is not this server's own socket (a Nostr relay, server/index.mjs)

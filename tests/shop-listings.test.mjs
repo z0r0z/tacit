@@ -140,3 +140,12 @@ test('a restart picks the folded logs up from storage and reads only newer block
   assert.equal((await b.s.view()).total, 1);
   await b.s.tick(); assert.equal(reads(), before, 'already at the head: nothing is read again');
 });
+
+test('a vanity-market token (a 77-digit id) is a listing like any other', async () => {
+  const MARKET = '0x000000000000b361194cfe6312ee3210d53c15aa', BIG = 309421054820797419522793658475n * 10n ** 47n + 12345n;
+  const l = lst(BIG, { collection: MARKET });
+  const c = chain({ logs: [listed(1, l, 120)], world: { ...world(), owners: { [BIG.toString()]: S1 } } });
+  const { s } = make(c); await s.tick();
+  const v = await s.view({ c: MARKET, id: BIG.toString() });
+  assert.equal(v.total, 1); assert.equal(v.listings[0].tokenId, BIG.toString());
+});
