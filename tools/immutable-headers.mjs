@@ -66,12 +66,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     cursor = page[page.length - 1].cursor;
     if (page.length < 100 || !cursor) break;
   }
-  let added = 0;
+  // Render's API answers 429 after a burst: go slowly, wait and try again when it does, and count what could not be added apart from what was already there
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let added = 0, there = 0, failed = 0;
   for (const [path, name, value] of rules) {
-    if (existing.some((h) => h.path === path && String(h.name).toLowerCase() === name.toLowerCase() && h.value === value)) continue;
-    const r = await api('POST', { path, name, value });
-    if (!r.ok) { console.log(r.status, path, (await r.text()).slice(0, 120)); continue; }
+    if (existing.some((h) => h.path === path && String(h.name).toLowerCase() === name.toLowerCase() && h.value === value)) { there++; continue; }
+    let r = null;
+    for (let tries = 0; tries < 6; tries++) {
+      r = await api('POST', { path, name, value });
+      if (r.status !== 429) break;
+      await sleep(Number(r.headers.get('retry-after')) * 1000 || 3000 * (tries + 1));
+    }
+    if (!r.ok) { failed++; console.log(r.status, path, (await r.text()).slice(0, 120)); continue; }
     added++;
+    await sleep(400);
   }
-  console.log(`added ${added}, already there ${rules.length - added}`);
+  console.log(`added ${added}, already there ${there}, not added ${failed}${failed ? ' (run it again: it adds only what is missing)' : ''}`);
 }
