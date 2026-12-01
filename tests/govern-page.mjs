@@ -122,6 +122,7 @@ export function governanceApi() { return {
   createProposal: async (c) => window.__btcPropose(JSON.stringify(c), hex(wallet.pub)),
 }; }`;
 const btcCalls = [];
+let btcSlow = 0;      // ms a Bitcoin vote's proof takes in the stand-in
 async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }, scheme = 'light', tacitKey = null, noDelegation = false, switchOnSign = null, coins = null } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   const page = await ctx.newPage();
@@ -167,6 +168,7 @@ async function open(holder, hash = '', { viewport = { width: 1280, height: 900 }
     await page.route(/\/tacit\.js(\?|$)/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: tacitStandIn }));
     await page.exposeFunction('__btcVote', async (pid, choice, tier, pubHex) => {
       btcCalls.push({ kind: 'vote', pid, choice, tier, pubHex });
+      if (btcSlow) await new Promise((r) => setTimeout(r, btcSlow));      // a proof that takes a while, for the checks made while it runs
       const k = `gov:v:mainnet:${pid}:btc-${pubHex.slice(0, 32)}`, prior = await env.REGISTRY_KV.get(k, 'json');
       await env.REGISTRY_KV.put(k, JSON.stringify({ proposal_id: pid, network: 'mainnet', kind: 'private', choice, weight: tier, tier, voter: pubHex, outpoints: [], voted_at: Math.floor(Date.now() / 1000), revote: !!prior }));
       const p = await env.REGISTRY_KV.get(`gov:p:mainnet:${pid}`, 'json');        // the tally, as the worker's recount leaves it
@@ -577,6 +579,26 @@ let id2;
     ok(await type(page, '0007') === '7', 'nor leading zeros');
     ok(await type(page, '45301') === '45300', 'one TAC more than the coins hold becomes what they hold');
     ok(await type(page, '999999999999999') === '45300', 'and so does any larger number');
+    // pasted in one go, as a figure copied from elsewhere: the decimals are dropped, not run into the number (250000 would become all 45,300)
+    const paste = async (t) => { await page.fill('#own', t); return page.inputValue('#own'); };
+    ok(await paste('2,500.00') === '2500', `"2,500.00" pasted is 2500 (${await page.inputValue('#own')})`);
+    ok(await paste('100.5') === '100' && await paste('1 000') === '1000' && await paste('.75') === '', 'and 100.5 is 100, "1 000" is 1000, .75 is nothing');
+    ok(await paste('１２，３４５') === '12345', 'full-width digits are digits');
+    // the box and the menu sit inside the row's label: a click on the gap between them does not untick Bitcoin
+    await page.evaluate(() => document.querySelector('.tierw').click());
+    ok(await page.isChecked('[data-src="btc"]'), 'a click between the menu and the box leaves Bitcoin ticked');
+    // the page redraws itself (a tally refresh, a balance read): the box keeps the focus, the caret and what was typed
+    await type(page, '1234');
+    await page.evaluate(() => { const el = document.querySelector('#own'); el.setSelectionRange(2, 2); document.querySelector('[data-src="btc"]').dispatchEvent(new Event('change', { bubbles: true })); });
+    ok(await page.evaluate(() => { const el = document.activeElement; return el?.id === 'own' && el.value === '1234' && el.selectionStart === 2; }), 'a redraw leaves the box focused, with its caret where it was');
+    await page.keyboard.type('9');
+    ok(await page.inputValue('#own') === '12934', `and typing carries on there (${await page.inputValue('#own')})`);
+    // the menu too: a pick by keyboard does not throw the holder out of it
+    await page.focus('#tier');
+    await page.selectOption('#tier', String(5000n * E8));
+    ok(await page.evaluate(() => document.activeElement?.id === 'tier'), 'the menu keeps the focus after a pick');
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
     // nothing typed: nothing is sent
     await page.fill('#own', '');
     await page.click('.opt:has-text("Yes")');
@@ -586,16 +608,35 @@ let id2;
     ok(await page.inputValue('#tier') === 'own' && await page.$('#own') !== null, 'and the box is still there');
     await type(page, '31750');
     ok(await page.$('#step-btc') === null, 'typing an amount takes the "type how much" line away');
+    // while the vote is being proved the amount cannot be changed: what is shown is what is sent
+    btcSlow = 1500;
+    await page.click('#vote');
+    await page.waitForFunction(() => /Proving at least 31,750/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    ok(await page.isDisabled('#own') && await page.isDisabled('#tier'), 'the box and the menu are shut while the vote is being proved');
+    await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    btcSlow = 0;
+    await page.waitForFunction(() => { const el = document.querySelector('#own'); return el && !el.disabled; }, null, { timeout: 30e3 });
+    ok(await page.isEnabled('#tier') && await page.inputValue('#own') === '31750', 'and open again after, with the amount that was sent');
     ok(/Type a whole amount of TAC, up to 45,300/.test(await rowOf(page)), `with the box open the row says what it takes (${await rowOf(page)})`);
     await shot(page, 'gov-amount-box');
-    await page.click('#vote');
-    await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
     const bv = btcCalls.find((c) => c.kind === 'vote' && c.pubHex === key.pubHex);
     ok(bv && bv.tier === String(31750n * E8), `the Bitcoin vote is made at the amount typed, 31,750 TAC (${bv && Number(BigInt(bv.tier) / E8)})`);
     ok(/31,750/.test(await text(page, '#step-btc')), `and the row says so (${await text(page, '#step-btc')})`);
     // back to a mark: the box goes, and the mark is what is sent
     await page.selectOption('#tier', String(10000n * E8));
     ok(await page.$('#own') === null, 'picking a mark again takes the box away');
+    // an amount typed for one proposal is not waiting on the next one opened
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    await type(page, '40000');
+    await page.evaluate(() => { location.hash = ''; });
+    await page.waitForFunction(() => !document.querySelector('#ballot'));
+    await page.evaluate((h) => { location.hash = h; }, id);
+    await page.waitForSelector('#tier');
+    ok(await page.inputValue('#tier') === String(10000n * E8) && await page.$('#own') === null, `leaving and opening a proposal is back on a mark (the one last picked), with no amount carried over (${await page.inputValue('#tier')})`);
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    ok(await page.inputValue('#own') === '', 'and the box is empty when asked for again');
     ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
     await page.context().close();
   }
@@ -643,6 +684,15 @@ let id2;
     await page.waitForSelector('#own');
     await type(page, '45300');
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'nothing runs off a phone screen with the box open');
+    // the Tacit chain row's menu is a bare select, not inside the wrapper: it keeps its own line and indent on a phone
+    const css = await page.evaluate(() => {
+      const row = document.createElement('label'); row.className = 'src'; row.innerHTML = '<select class="fld tier" id="ctier-probe"><option>All</option></select>';
+      document.querySelector('#ballot').append(row);
+      const bare = getComputedStyle(row.firstChild), inWrap = getComputedStyle(document.querySelector('.tierw #tier')), wrap = getComputedStyle(document.querySelector('.tierw'));
+      const r = { bare: bare.marginLeft, inWrap: inWrap.marginLeft, wrap: wrap.marginLeft, bareW: row.firstChild.getBoundingClientRect().width, rowW: row.getBoundingClientRect().width };
+      row.remove(); return r;
+    });
+    ok(css.bare === '28px' && css.wrap === '28px' && css.inWrap === '0px' && css.bareW > css.rowW * 0.6, `on a phone a bare tier menu and the wrapper are both indented and wide, the menu inside the wrapper is not indented twice (${JSON.stringify(css)})`);
     await shot(page, 'gov-amount-box-phone');
     await page.context().close();
   }

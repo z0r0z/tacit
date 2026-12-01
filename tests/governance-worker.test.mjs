@@ -51,10 +51,11 @@ function makeUtxo(txidHex, vout, amount, height = 900) {
 }
 const bigUtxo = makeUtxo('aa'.repeat(32), 0, 500n * TAC); // covers the 100-TAC propose floor
 
-function buildEnvelope({ utxos, scopeId, tier, sigDomain, expiryHeight = 2000, pub = holderPub, priv = holderPriv }) {
+// proveValue: what the range proof is made for, when it is not the honest (sum − tier): a forged claim, which the honest prover refuses to make
+function buildEnvelope({ utxos, scopeId, tier, sigDomain, expiryHeight = 2000, pub = holderPub, priv = holderPriv, proveValue = null }) {
   let aggAmount = 0n, aggBlinding = 0n;
   for (const u of utxos) { aggAmount += u.amount; aggBlinding = modN(aggBlinding + modN(u.blinding)); }
-  const { proof } = bpRangeAggProve([aggAmount - tier], [aggBlinding]);
+  const { proof } = bpRangeAggProve([proveValue ?? (aggAmount - tier)], [aggBlinding]);
   const attestation = concatBytes(new Uint8Array([0x00]), u64LE(tier), u16LE(proof.length), proof);
   const outpoints = new Uint8Array(36 * utxos.length);
   utxos.forEach((u, i) => { outpoints.set(u.txid, i * 36); outpoints.set(u32LE(u.vout), i * 36 + 32); });
@@ -91,6 +92,8 @@ let btcBlockTs = null; // timestamp the Bitcoin block API reports for a snapshot
 let onTipRead = null;   // runs while a vote's weight is being checked
 let walkOutOfTime = false;   // the custody walk stops at its deadline (a history too long for one request)
 const walkOpts = [];         // what each walk was asked with
+let chainReads = 0;          // how many times a vote's check asked the chain about a note (its transaction, its spend, its commitment, its history)
+let lastPin = null;          // the bytes last pinned
 
 const gov = buildGovernance({
   jsonResponse: (obj, status = 200) => ({ status, body: obj }),
@@ -98,11 +101,13 @@ const gov = buildGovernance({
   secp, PEDERSEN_H, PEDERSEN_ZERO,
   verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
   async commitmentForUtxo(_e, txid, vout) {
+    chainReads++;
     const u = utxoDB.get(`${txid}:${vout}`); if (!u) throw new Error('unknown utxo');
     return { asset_id: CANONICAL_TAC_ASSET_ID_HEX, commitment: bytesToHex(pointToBytes(pedersenCommit(u.amount, u.blinding))) };
   },
   // The chain-of-custody walk the worker runs (tac-ancestry.js), answered from the fixture's own outputs.
   async verifyTacAncestry(_e, txid, vout, _n, opts) {
+    chainReads++;
     walkOpts.push(opts);
     if (walkOutOfTime) return { ok: false, reason: `input ${'ee'.repeat(32)}:0: ancestry walk ran out of time — the hops verified so far are kept, ask again` };
     const u = utxoDB.get(`${txid}:${vout}`); if (!u) return { ok: false, reason: 'unknown utxo' };
@@ -112,19 +117,20 @@ const gov = buildGovernance({
   async apiJson(_e, path) {
     const bb = path.match(/^\/blocks\/(\d+)$/);
     if (bb) { if (btcBlockTs === null) throw new Error('no block time'); return [{ height: Number(bb[1]), timestamp: btcBlockTs }]; }
+    chainReads++;
     const m = path.match(/\/tx\/([0-9a-f]{64})/); const vouts = [];
     const owner = ownerOf.get(m && m[1]) || holderPub;
     for (let i = 0; i < 4; i++) vouts.push({ scriptpubkey: '0014' + bytesToHex(hash160(owner)) });
     return { vout: vouts, _txid: m && m[1], status: { confirmed: true, block_height: txHeight.get(m && m[1]) ?? 900 } };
   },
-  async chainOutspendProbe(_e, _n, txid, vout) { return outspends.get(`${txid}:${vout}`) || { spent: false }; },
+  async chainOutspendProbe(_e, _n, txid, vout) { chainReads++; return outspends.get(`${txid}:${vout}`) || { spent: false }; },
   async fetchTipHeight() { if (onTipRead) onTipRead(); return TIP; },
   hash160,
   ethCall: async () => null, keccak256: keccak_256,
   ethBlockNumber: async () => ethHead,
   ethRpc: async (_n, method, params) => rpcStub(method, params),
   ethCallAt: async (_env, _net, to, data, blockTag) => { ethCalls.push({ to, data, blockTag }); return ethBalanceAt(blockTag); },
-  pinFileToIpfs: async () => ({ cid: 'bafyfake' }), filebaseConfigured: () => true,
+  pinFileToIpfs: async (_e, bytes) => { lastPin = bytes; return { cid: 'bafyfake' }; }, filebaseConfigured: () => true,
   CANONICAL_TAC_ASSET_ID_HEX,
 });
 
@@ -566,7 +572,7 @@ test('govTierOk: the six tiers always, whole multiples of the step only where th
   // any other step works the same way: whole multiples of it, from the step up
   assert.equal(govTierOk(45n * E3, E3), true); assert.equal(govTierOk(45_300n * TAC, E3), false); assert.equal(govTierOk(500n * TAC, E3), false);
   // a step that is missing, empty, zero, negative or unreadable is no step
-  for (const bad of [null, undefined, '', '0', 0n, '-100000000', 'abc', {}]) assert.equal(govTierOk(45n * E3, bad), false, `step ${String(bad)}`);
+  for (const bad of [null, undefined, '', '0', 0n, '-100000000', 'abc', {}, true, 1, 100000000, [100000000], '0x5f5e100', ' 100000000 ', '1e8', '0100000000']) assert.equal(govTierOk(45n * E3, bad), false, `step ${typeof bad === 'bigint' ? String(bad) : JSON.stringify(bad)}`);
   assert.equal(govTierOk(45n * E3, GOV_TIER_STEP.toString()), true, 'the step as it is stored (a string)');
 });
 
@@ -577,6 +583,7 @@ test('a proposal opened now takes any whole TAC amount; its tally counts the vot
   assert.equal(res.body.proposal.tier_step, GOV_TIER_STEP.toString(), 'the step is in its public view');
   const rec = JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${idHex}`));
   assert.equal(rec.tier_step, GOV_TIER_STEP.toString(), 'and stored with it');
+  assert.equal(JSON.parse(new TextDecoder().decode(lastPin)).tier_step, GOV_TIER_STEP.toString(), 'and pinned with it');
   assert.equal(govDeriveProposalId(rec).idHex, idHex, 'the step is not part of what the id is derived from');
 
   // a mark between two tiers
@@ -594,18 +601,29 @@ test('a proposal opened now takes any whole TAC amount; its tally counts the vot
 
   // not a whole TAC: refused for the threshold, before anything is asked of the chain
   for (const x of [45n * E3 + TAC / 2n, TAC + 1n, 1n]) {
+    const before = chainReads;
     const no = await castPrivate(idHex, [whale], { tier: x });
     assert.equal(no.status, 403, JSON.stringify(no.body));
     assert.match(no.body.error, /not a recognised tier/);
+    assert.equal(chainReads, before, 'nothing was asked of the chain');
   }
-  // one TAC more than the notes hold is refused by the proof
-  let over = null;
-  try { over = buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: 45_301n * TAC, sigDomain: GOV_VOTE_DOMAIN }); } catch { /* the prover may refuse it itself */ }
-  if (over) {
-    const r = await gov.handle(mkReq('POST', { kind: 'private', choice: 0, weight_envelope: over }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
-    assert.equal(r.status, 403, JSON.stringify(r.body));
+  // More than the notes hold. The honest prover will not make this proof, so each claim is forged: a proof that is sound for some other value,
+  // under the notes' real blinding, with the threshold set to what is claimed. The worker checks the proof against the notes and refuses it.
+  assert.throws(() => buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: 45_301n * TAC, sigDomain: GOV_VOTE_DOMAIN }), 'the honest prover refuses one TAC too many');
+  const U64 = (1n << 64n) - 1n;
+  for (const [claim, proveValue] of [[45_301n * TAC, 0n], [45_301n * TAC, TAC], [100n * E3, 0n], [250n * E3, 45_300n * TAC], [(U64 / TAC) * TAC, 0n], [(U64 / TAC) * TAC, U64]]) {
+    const forged = buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: claim, sigDomain: GOV_VOTE_DOMAIN, proveValue });
+    const r = await gov.handle(mkReq('POST', { kind: 'private', choice: 0, weight_envelope: forged }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+    assert.equal(r.status, 403, `${claim} claimed with a proof for ${proveValue}: ${JSON.stringify(r.body)}`);
     assert.match(r.body.error, /bulletproof verify failed/);
   }
+  // an honest proof for 25,000 with its threshold rewritten to all of it
+  const rewritten = buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: 45_300n * TAC, sigDomain: GOV_VOTE_DOMAIN, proveValue: 45_300n * TAC - 25n * E3 });
+  const rw = await gov.handle(mkReq('POST', { kind: 'private', choice: 0, weight_envelope: rewritten }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+  assert.equal(rw.status, 403, JSON.stringify(rw.body));
+  const after = JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${idHex}`));
+  assert.equal(after.tally.totals[0], (45_300n * TAC).toString(), 'none of them moved the tally');
+  assert.equal(after.tally.voters, 1);
   // the holder may show less: a tier still goes through
   const less = await castPrivate(idHex, [whale], { tier: GOV_TIERS[4] });
   assert.equal(less.status, 200, JSON.stringify(less.body));
@@ -632,6 +650,38 @@ test('a proposal opened before the step keeps the six tiers', async () => {
   const tier = await castPrivate(idHex, [whale], { tier: GOV_TIERS[4] });
   assert.equal(tier.status, 200, JSON.stringify(tier.body));
   assert.equal(tier.body.weight, GOV_TIERS[4].toString());
+});
+
+test('the step is the server\'s: nothing a caller sends sets it, on a new proposal or an old one', async () => {
+  const whale = makeUtxo('c4'.repeat(32), 0, 45_300n * TAC);
+  const { res, idHex } = await createAt('to be made an old proposal');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  // a create body that carries its own step is stored and pinned with the server's
+  const content = {
+    network: NET, title: 'a caller with its own step', body: '', choices: ['Yes', 'No'], category: 'general',
+    snapshot_height: TIP, voting_ends_at: Math.floor(Date.now() / 1000) + 86400, quorum: '0',
+    proposer_pubkey: holderPubHex, exec_target: '', exec_note: '',
+  };
+  const d = govDeriveProposalId(content);
+  const made = await gov.handle(mkReq('POST', { ...content, tier_step: '1', steps: { tier_step: '1' }, propose_envelope: buildEnvelope({ utxos: [bigUtxo], scopeId: govProposeScopeId(d.contentHash), tier: GOV_TIERS[2], sigDomain: GOV_PROPOSE_DOMAIN }) }), env, mkUrl('/governance/proposals'), NET, {});
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  assert.equal(made.body.id, d.idHex, 'the id is the content\'s');
+  assert.equal(JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${d.idHex}`)).tier_step, GOV_TIER_STEP.toString());
+  assert.equal(JSON.parse(new TextDecoder().decode(lastPin)).tier_step, GOV_TIER_STEP.toString());
+
+  // a vote body that carries a step does not give an old proposal one
+  const key = `gov:p:${NET}:${idHex}`, rec = JSON.parse(env.REGISTRY_KV._m.get(key));
+  delete rec.tier_step;
+  env.REGISTRY_KV._m.set(key, JSON.stringify(rec));
+  const sneaky = await gov.handle(mkReq('POST', {
+    kind: 'private', choice: 0, tier_step: GOV_TIER_STEP.toString(), step: GOV_TIER_STEP.toString(),
+    weight_envelope: buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: 2500n * TAC, sigDomain: GOV_VOTE_DOMAIN }),
+  }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+  assert.equal(sneaky.status, 403, JSON.stringify(sneaky.body));
+  assert.match(sneaky.body.error, /not a recognised tier/);
+  const ok = await castPrivate(idHex, [whale], { tier: GOV_TIERS[4] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal('tier_step' in JSON.parse(env.REGISTRY_KV._m.get(key)), false, 'and a vote\'s write-back leaves it without one');
 });
 
 test('opening a proposal still takes a tier', async () => {

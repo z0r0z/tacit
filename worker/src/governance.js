@@ -13,7 +13,9 @@
 //     the same primitive as the AMM-ceremony eligibility gate
 //     (decodeCeremonyEligibilityEnvelope + bpRangeAggVerify), generalized with
 //     a per-vote scope_id binding (proposal_id, choice) and a configurable
-//     threshold X. Weight counted = the proven tier floor X. Residual leak:
+//     threshold X. Weight counted = the proven tier floor X. X is one of
+//     GOV_TIERS, or on a proposal opened with a step (tier_step) any whole
+//     multiple of it, which the holder picks (govTierOk). Residual leak:
 //     the holder pubkey + which UTXOs back the vote (needed for the on-chain
 //     ownership/liveness checks); the EXACT amount stays hidden.
 //
@@ -54,8 +56,8 @@ export const GOV_TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * 
 export const GOV_TIER_STEP = 1n * GOV_TAC_BASE;
 export function govTierOk(X, step = null) {
   if (GOV_TIERS.some((t) => t === X)) return true;
-  let s = 0n;
-  try { s = step ? BigInt(step) : 0n; } catch { s = 0n; }
+  // the step as it is stored (decimal digits) or as the constant; anything else a record might hold is no step
+  const s = typeof step === 'bigint' ? step : (typeof step === 'string' && /^[1-9][0-9]{0,30}$/.test(step) ? BigInt(step) : 0n);
   return s > 0n && X >= s && X % s === 0n;
 }
 export const GOV_PROPOSE_DOMAIN = enc('tacit-governance-propose-v1');

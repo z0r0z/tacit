@@ -218,8 +218,11 @@ const tiersFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); retu
 const mostFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); return step ? (held / step) * step : (tiersFor(held, p).pop() ?? 0n); };
 // What is typed in the box, as a threshold: digits only (so never negative), whole TAC, a multiple of the step, and no more than `most`.
 // Null when nothing countable is typed.
+// The whole-TAC digits in what was typed or pasted. Full-width digits count as digits. Anything from a decimal point on is dropped, not run
+// together: "2,500.00" pasted is 2500, never 250000 (which the cap would turn into all the coins hold).
+const ownDigits = (text) => String(text ?? '').normalize('NFKC').split('.')[0].replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12);
 function ownTier(text, p, most) {
-  const digits = String(text ?? '').replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12), step = stepOf(p);
+  const digits = ownDigits(text), step = stepOf(p);
   if (!digits || !step) return null;
   let v = BigInt(digits) * TAC_BASE;
   if (v > most) v = most;
@@ -282,8 +285,12 @@ const noteFace = (voter) => face(`0x${(String(voter || '').replace(/^note-/, '')
 // ── views ──
 function render() {
   const root = $('#app');
+  // the ballot's amount menu and box are rebuilt with everything else: the one the holder is in keeps the focus, and the box its caret
+  const at = document.activeElement, held = at && (at.id === 'own' || at.id === 'tier') && root.contains(at) ? { id: at.id, a: at.selectionStart, b: at.selectionEnd } : null;
   root.innerHTML = S.route.name === 'new' ? newView() : S.route.name === 'detail' ? detailView() : S.route.name === 'delegate' ? delegateView() : listView();
   wire(root);
+  const back = held && root.querySelector(`#${held.id}`);
+  if (back && !back.disabled) { back.focus({ preventScroll: true }); if (held.id === 'own') { try { back.setSelectionRange(held.a, held.b); } catch { /* not a text box any more */ } } }
   renderSide();
   const note = $('#note', root);
   if (note && S.note) { note.className = `status${S.bad ? ' err' : ''}`; note.textContent = S.note; }
@@ -317,7 +324,7 @@ function renderSide() {
     <div class="kv"><span>To open a proposal</span><b class="num">${PROPOSE_FLOOR_TAC} TAC</b></div>
     ${S.dg.avail === false ? '' : `<div class="kv" id="dg-side"><span>Delegation</span><b>${dgSide()}</b></div>`}
     <p class="note">A vote weighs the TAC held when its proposal opened. Vote from one chain or both at once: each counts on its own.</p>
-    <p class="note">A Bitcoin vote proves the TAC you hold clears a tier (1, 10, 100… TAC) without showing the amount. On newer proposals it can prove any whole amount you pick. TAC on the Tacit chain votes by tier, from your notes, and nothing is spent.</p>`;
+    <p class="note">A Bitcoin vote proves the TAC you hold clears a tier (1, 10, 100… TAC) without showing the amount. On newer proposals it can prove any whole amount you pick: the amount you prove is public, so typing all you hold shows it. TAC on the Tacit chain votes by tier, from your notes, and nothing is spent.</p>`;
   $('#side-connect', side)?.addEventListener('click', () => conn.connect());
   $('#side-tacit', side)?.addEventListener('click', signIn);
   $('#btc-lock', side)?.addEventListener('click', () => { keyS.lock(); });
@@ -375,6 +382,7 @@ function sources(p) {
   const splitNote = !split ? '' : ` Your ${fmtTac(S.btc)} TAC is in ${S.coins.coins} coins and a vote combines up to ${S.coins.maxCoins}, ${opts.length ? `so it can prove up to ≥ ${fmtTac(most)}` : 'which hold under the 1 TAC a vote needs'}. Gathering it into fewer coins would raise that.`;
   // own: the box is on offer (a proposal with a step); most: the most it takes
   const btc = { key: 'btc', ready: tacitOn() && opts.length > 0, mine: mine.btc, opts, most, own: stepOf(p) > 0n && opts.length > 0 };
+  if (btc.own && S.own && BigInt(S.own) * TAC_BASE > most) S.own = String(most / TAC_BASE);      // what the box shows is what is sent
   btc.line = !tacitOn() ? 'Open your Tacit wallet to vote with the TAC it holds.'
     : S.btc == null ? (S.btcReading ? 'Reading your Bitcoin TAC…' : 'Your Bitcoin TAC could not be read.')
       : !opts.length ? (split ? splitNote.trim() : `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.`) : `Proves you hold at least the ${btc.own ? 'amount' : 'tier'} you pick. ${btc.own ? 'What you hold' : 'The amount'} stays private.${!btc.own ? '' : S.tierOwn ? ` Type a whole amount of TAC, up to ${fmtTac(most)}.` : most > opts[opts.length - 1] ? ` To count more, pick “Other amount”: up to ${fmtTac(most)}.` : ''}${splitNote}`;
@@ -415,7 +423,7 @@ function srcRow(s, name, p) {
       <small>${esc(s.line)}${s.mine ? ` <b>Voted ${esc(p.choices[s.mine.choice] ?? '')}${isTier(s.mine) ? ` at ${esc(fmtTac(s.mine.weight))} TAC` : ''}.</b>` : ''}</small>
       ${s.key === 'chain' && s.ready ? '<small class="fine">The amount stays private. Your choice, the tier and a code for each note used (its nullifier) are public.</small>' : ''}
       ${st ? `<small class="${st.bad ? 'err' : st.ok ? 'ok' : ''}" id="step-${s.key}">${esc(st.text)}</small>` : ''}</span>
-    ${s.key === 'btc' && s.ready ? `<span class="tierw"><select class="fld tier" id="tier" aria-label="${s.own ? 'Amount' : 'Tier'} to prove">${s.opts.map((v) => `<option value="${v}"${!ownOn(s) && S.tier === v ? ' selected' : ''}>≥ ${fmtTac(v)}</option>`).join('')}${s.own ? `<option value="own"${ownOn(s) ? ' selected' : ''}>Other amount…</option>` : ''}</select>${ownOn(s) ? `<input class="fld tier own" id="own" type="text" inputmode="numeric" autocomplete="off" maxlength="15" value="${esc(S.own)}" placeholder="up to ${esc(fmtTac(s.most))}" aria-label="TAC to prove, up to ${esc(fmtTac(s.most))}">` : ''}</span>` : ''}
+    ${s.key === 'btc' && s.ready ? `<span class="tierw"><select class="fld tier" id="tier" aria-label="${s.own ? 'Amount' : 'Tier'} to prove"${S.busy ? ' disabled' : ''}>${s.opts.map((v) => `<option value="${v}"${!ownOn(s) && S.tier === v ? ' selected' : ''}>≥ ${fmtTac(v)}</option>`).join('')}${s.own ? `<option value="own"${ownOn(s) ? ' selected' : ''}>Other amount…</option>` : ''}</select>${ownOn(s) ? `<input class="fld tier own" id="own" type="text" inputmode="numeric" autocomplete="off" maxlength="24" value="${esc(S.own)}"${S.busy ? ' disabled' : ''} placeholder="up to ${esc(fmtTac(s.most))}" aria-label="TAC to prove, up to ${esc(fmtTac(s.most))}">` : ''}</span>` : ''}
     ${s.key === 'chain' && s.ready ? `<select class="fld tier" id="ctier" aria-label="Tier to prove">${[['all', `All, ≥ ${fmtTac(CH.plan.weight)}`], ...s.opts.map((v) => [String(v), `≥ ${fmtTac(v)}`])].map(([v, l]) => `<option value="${v}"${S.ctier === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : ''}
     ${!s.ready && s.key === 'eth' && !W.account ? '<button class="linkbtn" type="button" id="b-eth">Connect</button>' : ''}
     ${!s.ready && s.key === 'btc' && !tacitOn() ? '<button class="linkbtn" type="button" id="b-btc">Open</button>' : ''}
@@ -623,9 +631,11 @@ function wire(root) {
       if (!S.tierOwn) S.tier = BigInt(e.target.value);
       render(); if (S.tierOwn) $('#own')?.focus();
     });
+    // the menu and the box sit inside the source's label: a click on the gap between them is not a click on its checkbox
+    $('.tierw', ballot)?.addEventListener('click', (e) => { if (e.target === e.currentTarget) e.preventDefault(); });
     // the box keeps to what can be proved as it is typed: digits only, and never more than the coins reach
     $('#own', ballot)?.addEventListener('input', (e) => {
-      const most = sources(S.p).btc.most, raw = e.target.value.replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12);
+      const most = sources(S.p).btc.most, raw = ownDigits(e.target.value);
       S.own = raw && BigInt(raw) * TAC_BASE > most ? String(most / TAC_BASE) : raw;
       if (e.target.value !== S.own) e.target.value = S.own;
       if (!S.busy && S.steps.btc?.bad) { delete S.steps.btc; $('#step-btc')?.remove(); }      // "type an amount" has been answered
@@ -760,7 +770,7 @@ function plain(e, lane = '') {
   const m = String(e.message || 'Something went wrong.');
   // a Tacit chain ballot's own words come first: the same API sentence means another thing for a Bitcoin vote
   if (lane === 'chain' && /a note was spent by the snapshot/.test(m)) return 'The API sees one of these notes as spent when the proposal opened, so it cannot count. Reload and try again.';
-  if (e.code === 'gov-too-many-coins') return `Your TAC is in ${e.coins} coins and one vote combines up to ${e.maxCoins}, so it cannot show that much at once. Pick a lower tier, or gather your TAC into fewer coins.`;
+  if (e.code === 'gov-too-many-coins') return `Your TAC is in ${e.coins} coins and one vote combines up to ${e.maxCoins}, so it cannot show that much at once. Pick a lower amount, or gather your TAC into fewer coins.`;
   if (e.code === 'gov-no-coins') return 'Your Bitcoin TAC could not be read. Try again in a moment.';
   if (/wait \d+ more minute/.test(m)) return `${m.charAt(0).toUpperCase()}${m.slice(1)}.`;
   if (/less than 1 TAC, so there is nothing to delegate/.test(m)) return 'This wallet holds no TAC to delegate.';
@@ -768,8 +778,8 @@ function plain(e, lane = '') {
   if (/delegator's TAC balance/.test(m)) return 'A balance could not be read just now. Try again in a minute.';
   if (/needs \d+ TAC held at the snapshot/.test(m)) return `Opening a proposal needs ${PROPOSE_FLOOR_TAC} TAC held a few blocks ago, or handed to you with the right to open proposals. TAC that just arrived counts after a few minutes.`;
   if (/held no TAC at the snapshot/.test(m)) return 'This account held no TAC when the proposal opened, so it has no vote here.';
-  if (/not confirmed by the snapshot|spent by the snapshot/.test(m)) return 'Your Bitcoin TAC moved after this proposal opened, so it votes as it stood then. Pick a lower tier, or it has no vote here.';
-  if (/could not cover tier/.test(m)) return 'Your Tacit wallet holds less than that tier. Pick a lower tier.';
+  if (/not confirmed by the snapshot|spent by the snapshot/.test(m)) return 'Your Bitcoin TAC moved after this proposal opened, so it votes as it stood then. Pick a lower amount, or it has no vote here.';
+  if (/could not cover tier/.test(m)) return 'Your Tacit wallet holds less than that. Pick a lower amount.';
   if (e.code === 'gov-stale') return m;
   if (e.code === 'gov-none') return 'No Tacit chain TAC counts at this proposal’s snapshot.';
   if (e.code === 'gov-leader-behind' || e.code === 'gov-snapshot') return chainWords(e);
@@ -785,7 +795,7 @@ function plain(e, lane = '') {
 // ── routing ──
 function route() {
   const h = location.hash.replace(/^#/, '');
-  S.choice = undefined; S.weight = undefined; S.note = ''; S.steps = {};
+  S.choice = undefined; S.weight = undefined; S.note = ''; S.steps = {}; S.tierOwn = false; S.own = '';
   if (/^[0-9a-f]{64}$/.test(h)) { S.route = { name: 'detail', id: h }; loadProposal(h); }
   else if (h === 'new') { S.route = { name: 'new' }; render(); }
   else if (h === 'delegate') { S.route = { name: 'delegate' }; render(); readDelegation(); }
@@ -797,6 +807,7 @@ addEventListener('hashchange', route);
 // open proposals keep their tallies fresh while the page is in view (not while a wallet is asked to sign)
 setInterval(() => {
   if (S.busy || document.visibilityState !== 'visible') return;
+  if (document.activeElement?.id === 'own') return;      // an amount is being typed: rebuilding the ballot would close a phone's keyboard
   if (S.route.name === 'list' && S.list) loadList({ quiet: true });
   else if (S.route.name === 'detail' && S.p?.status === 'active') loadProposal(S.route.id, { quiet: true });
 }, 60e3);
