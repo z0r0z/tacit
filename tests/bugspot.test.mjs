@@ -61,6 +61,10 @@ const NOT = {
   'no cue (a status question)': 'Is the bridge down for everyone? it is not working',
   'no symptom': 'I swapped my TAC through the bridge yesterday and it was fine',
   'no product word': 'my laptop is broken and I cannot do anything today',
+  'a design question (the message that was flagged, reworded)': "is there a reason that we dont show addresses next to .wei names in the app? not sure if it is on purpose, to keep them private",
+  'a question about why we do not show': "why dont we show the full address on the page? i guess it is by design but i wonder",
+  'a suggestion': "should we show balances in the app by default? i think it would help me and others",
+  'we do not show (a rule, not a break)': "we dont show addresses in the app, i know, so i copy mine from my wallet",
   'with the exception of': 'with the exception of the vault, I think my plan is fine for the pool',
   'balance gone up': 'the TAC in my wallet has gone up and my balance is great',
 };
@@ -89,6 +93,8 @@ ok('the words that made it a hit come back, three of them: the symptom, the firs
 ok('each is short (at most 40 characters) and a plain string, even from a long run of words', more.matched.every((w) => typeof w === 'string' && w.length > 0 && w.length <= 40) && looksLikeBugReport(`I can't ${'even '.repeat(1)}swap my TAC ${'x'.repeat(30)} error`).matched.every((w) => w.length <= 40));
 ok('a miss carries nothing else: { hit: false }', JSON.stringify(looksLikeBugReport('gm everyone, what a day')) === '{"hit":false}');
 ok('the answer is the same every time for the same message (no model, no randomness, no state)', JSON.stringify(looksLikeBugReport(BODY)) === JSON.stringify(looksLikeBugReport(BODY)) && [1, 2, 3].every(() => hit(BODY)) && ![1, 2, 3].some(() => hit('gm everyone, what a day')));
+ok('a person as the subject of "don\'t show" is a rule, the product as the subject is a break: "the app doesn\'t show my balance" and "it doesn\'t show" are reports', hit("the app doesn't show my balance after the bridge") && hit("my activity page doesn't show the swap I made") && !hit("you don't show a balance until the bridge is done, i think"));
+ok('a question that asks whether a break is intentional is a discussion even with the symptom in it', !hit("my balance shows 0 on the page, is that intentional?") && hit("my balance shows 0 on the page after the bridge, please help"));
 ok('letter case does not matter, whichever pattern reads it', hit(BODY.toUpperCase()) && hit(BODY.toLowerCase()) && hit('MY SWAP SAYS ERROR EVERY TIME I TRY IT') && hit("I CAN'T WITHDRAW FROM THE VAULT") && !hit(NOT['a how-to question'].toUpperCase()));
 ok('a line break or a run of spaces is a space', hit('my swap\nis   not\tworking on the TAC page') && hit('I  can\'t \n withdraw   from the vault, it says error'));
 
