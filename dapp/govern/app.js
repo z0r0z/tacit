@@ -31,7 +31,7 @@ const S = {
   bal: null, weight: undefined,                                   // Ethereum: TAC now, and at the open proposal's snapshot (18 decimals)
   btc: null, btcReading: false, btcErr: '',                       // Bitcoin: TAC held by the open Tacit wallet (8 decimals)
   coins: null,                                                    // and how it is held: { coins, provable, maxCoins }, a proof combines at most maxCoins of them
-  use: { eth: true, btc: true, chain: true }, tier: null, from: null, ctier: 'all',   // the ballot's sources, the Bitcoin tier, which chain opens a proposal, the Tacit chain tier (a cap, or 'all')
+  use: { eth: true, btc: true, chain: true }, tier: null, tierOwn: false, own: '', from: null, ctier: 'all',   // the ballot's sources, the Bitcoin tier, which chain opens a proposal, the Tacit chain tier (a cap, or 'all')
   steps: {},                                                      // per source, what happened on the last cast
   dg: { avail: undefined, me: null, toYou: null, to: '', rights: 'vote', res: null },   // delegation: whether the API has it, who this wallet points at, who points at it, the form
 };
@@ -52,7 +52,7 @@ const keyS = makeKeySession({
 TS = makeTacitSession({ url: TACIT_URL, key: () => (keyS.unlocked ? { pubHex: keyS.key.pubHex, priv: bytesToHex(keyS.priv()) } : null), secp, bytesToHex, hexToBytes });
 const tacitOn = () => keyS.unlocked;
 const gov = (fn) => TS.withKey((T) => fn(T.governanceApi()));
-keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null; chainReset(); render(); if (tacitOn()) { readBtc(); if (S.route.name === 'detail' ? chainCap(S.p) : chainOpenList()) readChain(S.route.name === 'detail' ? S.p : null); } });
+keyS.onChange(() => { S.btc = null; S.coins = null; S.btcErr = ''; S.tier = null; S.tierOwn = false; S.own = ''; chainReset(); render(); if (tacitOn()) { readBtc(); if (S.route.name === 'detail' ? chainCap(S.p) : chainOpenList()) readChain(S.route.name === 'detail' ? S.p : null); } });
 const signIn = () => signInSheet(keyS, { why: 'Open your Tacit wallet to vote with the TAC it holds on Bitcoin or the Tacit chain. Your exact balance stays private.' }).catch(() => {});
 
 // ── data ──
@@ -207,7 +207,25 @@ const big = (x) => { try { return BigInt(x || '0'); } catch { return 0n; } };
 const fmtTac = (base) => fmtUnits(big(base), 8, 2);
 const pctOf = (w, sum) => (sum > 0n ? Number((w * 1000n) / sum) / 10 : 0);
 const TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * TAC_BASE);    // the balance tiers a Bitcoin vote proves (worker GOV_TIERS)
-const tiersFor = (v) => TIERS.filter((t) => t <= (v ?? 0n));
+// A proposal opened with a step (`tier_step`, 1 TAC) takes any whole multiple of it as a Bitcoin vote's threshold, where one opened before takes
+// the six tiers only. On offer there: these marks, and a box for an amount of the holder's own, up to what the coins reach (`mostFor`). The page
+// starts on the highest mark and not on the most, so that nobody shows what they hold to the TAC without choosing to.
+const MARKS = [1n, 10n, 100n, 1000n, 2500n, 5000n, 10000n, 25000n, 50000n, 75000n, 100000n].map((t) => t * TAC_BASE);
+const stepOf = (p) => { try { const s = p?.tier_step ? BigInt(p.tier_step) : 0n; return s > 0n ? s : 0n; } catch { return 0n; } };
+// the thresholds listed for `v` TAC on proposal `p`, ascending
+const tiersFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); return (step ? MARKS.filter((m) => m % step === 0n) : TIERS).filter((t) => t <= held); };
+// the most `v` TAC can prove there: the largest whole multiple of the step, or the highest tier where there is no step
+const mostFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); return step ? (held / step) * step : (tiersFor(held, p).pop() ?? 0n); };
+// What is typed in the box, as a threshold: digits only (so never negative), whole TAC, a multiple of the step, and no more than `most`.
+// Null when nothing countable is typed.
+function ownTier(text, p, most) {
+  const digits = String(text ?? '').replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12), step = stepOf(p);
+  if (!digits || !step) return null;
+  let v = BigInt(digits) * TAC_BASE;
+  if (v > most) v = most;
+  v = (v / step) * step;
+  return v > 0n ? v : null;
+}
 const provableTac = () => (S.coins ? S.coins.provable : S.btc);       // the most one Bitcoin proof can show; the balance when the wallet cannot say
 const floorBtc = BigInt(PROPOSE_FLOOR_TAC) * TAC_BASE, floorEth = BigInt(PROPOSE_FLOOR_TAC) * 10n ** 18n;
 function left(endsAt) {
@@ -299,7 +317,7 @@ function renderSide() {
     <div class="kv"><span>To open a proposal</span><b class="num">${PROPOSE_FLOOR_TAC} TAC</b></div>
     ${S.dg.avail === false ? '' : `<div class="kv" id="dg-side"><span>Delegation</span><b>${dgSide()}</b></div>`}
     <p class="note">A vote weighs the TAC held when its proposal opened. Vote from one chain or both at once: each counts on its own.</p>
-    <p class="note">A Bitcoin vote proves the TAC you hold clears a tier (1, 10, 100… TAC) without showing the amount. TAC on the Tacit chain votes the same way, from your notes, and nothing is spent.</p>`;
+    <p class="note">A Bitcoin vote proves the TAC you hold clears a tier (1, 10, 100… TAC) without showing the amount. On newer proposals it can prove any whole amount you pick. TAC on the Tacit chain votes by tier, from your notes, and nothing is spent.</p>`;
   $('#side-connect', side)?.addEventListener('click', () => conn.connect());
   $('#side-tacit', side)?.addEventListener('click', signIn);
   $('#btc-lock', side)?.addEventListener('click', () => { keyS.lock(); });
@@ -352,13 +370,14 @@ function sources(p) {
   else if (W.account && gone) eth.line += gone;
   if (S.weight === 0n && !S.dg.toYou?.count) eth.ready = false;
   // a proof combines at most a few coins, so the tiers on offer are the ones the largest coins reach, not the whole balance
-  const opts = tiersFor(provableTac());
-  const split = S.btc != null && opts.length < tiersFor(S.btc).length;
-  const splitNote = !split ? '' : ` Your ${fmtTac(S.btc)} TAC is in ${S.coins.coins} coins and a vote combines up to ${S.coins.maxCoins}, ${opts.length ? `so it can prove up to ≥ ${fmtTac(opts[opts.length - 1])}` : 'which hold under the 1 TAC a vote needs'}. Gathering it into fewer coins would raise that.`;
-  const btc = { key: 'btc', ready: tacitOn() && opts.length > 0, mine: mine.btc, opts };
+  const opts = tiersFor(provableTac(), p), most = mostFor(provableTac(), p);
+  const split = S.btc != null && most < mostFor(S.btc, p);
+  const splitNote = !split ? '' : ` Your ${fmtTac(S.btc)} TAC is in ${S.coins.coins} coins and a vote combines up to ${S.coins.maxCoins}, ${opts.length ? `so it can prove up to ≥ ${fmtTac(most)}` : 'which hold under the 1 TAC a vote needs'}. Gathering it into fewer coins would raise that.`;
+  // own: the box is on offer (a proposal with a step); most: the most it takes
+  const btc = { key: 'btc', ready: tacitOn() && opts.length > 0, mine: mine.btc, opts, most, own: stepOf(p) > 0n && opts.length > 0 };
   btc.line = !tacitOn() ? 'Open your Tacit wallet to vote with the TAC it holds.'
     : S.btc == null ? (S.btcReading ? 'Reading your Bitcoin TAC…' : 'Your Bitcoin TAC could not be read.')
-      : !opts.length ? (split ? splitNote.trim() : `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.`) : `Proves you hold at least the tier you pick. The amount stays private.${splitNote}`;
+      : !opts.length ? (split ? splitNote.trim() : `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.`) : `Proves you hold at least the ${btc.own ? 'amount' : 'tier'} you pick. ${btc.own ? 'What you hold' : 'The amount'} stays private.${!btc.own ? '' : S.tierOwn ? ` Type a whole amount of TAC, up to ${fmtTac(most)}.` : most > opts[opts.length - 1] ? ` To count more, pick “Other amount”: up to ${fmtTac(most)}.` : ''}${splitNote}`;
   return chainCap(p) ? { eth, btc, chain: chainSource(p) } : { eth, btc };
 }
 // The Tacit chain source: what the holder's chain notes count for at this proposal's snapshot. Its proofs take a while, so the line says how many.
@@ -385,6 +404,8 @@ function chainSource(p) {
   c.line += c.fine;
   return c;
 }
+// the box is in use: picked, and on offer on this proposal (one without a step has no box, whatever was picked on another)
+const ownOn = (s) => S.tierOwn && s.own;
 // one source of the ballot: its line, what it voted before, the tier to pick, and the way in when it is closed
 function srcRow(s, name, p) {
   const st = S.stepsFor === p.id ? S.steps[s.key] : undefined, on = S.use[s.key] && s.ready;      // (a vote's lines are its proposal's: one being read for minutes is not shown under another the holder has opened meanwhile)
@@ -394,7 +415,7 @@ function srcRow(s, name, p) {
       <small>${esc(s.line)}${s.mine ? ` <b>Voted ${esc(p.choices[s.mine.choice] ?? '')}${isTier(s.mine) ? ` at ${esc(fmtTac(s.mine.weight))} TAC` : ''}.</b>` : ''}</small>
       ${s.key === 'chain' && s.ready ? '<small class="fine">The amount stays private. Your choice, the tier and a code for each note used (its nullifier) are public.</small>' : ''}
       ${st ? `<small class="${st.bad ? 'err' : st.ok ? 'ok' : ''}" id="step-${s.key}">${esc(st.text)}</small>` : ''}</span>
-    ${s.key === 'btc' && s.ready ? `<select class="fld tier" id="tier" aria-label="Tier to prove">${s.opts.map((v) => `<option value="${v}"${S.tier === v ? ' selected' : ''}>≥ ${fmtTac(v)}</option>`).join('')}</select>` : ''}
+    ${s.key === 'btc' && s.ready ? `<span class="tierw"><select class="fld tier" id="tier" aria-label="${s.own ? 'Amount' : 'Tier'} to prove">${s.opts.map((v) => `<option value="${v}"${!ownOn(s) && S.tier === v ? ' selected' : ''}>≥ ${fmtTac(v)}</option>`).join('')}${s.own ? `<option value="own"${ownOn(s) ? ' selected' : ''}>Other amount…</option>` : ''}</select>${ownOn(s) ? `<input class="fld tier own" id="own" type="text" inputmode="numeric" autocomplete="off" maxlength="15" value="${esc(S.own)}" placeholder="up to ${esc(fmtTac(s.most))}" aria-label="TAC to prove, up to ${esc(fmtTac(s.most))}">` : ''}</span>` : ''}
     ${s.key === 'chain' && s.ready ? `<select class="fld tier" id="ctier" aria-label="Tier to prove">${[['all', `All, ≥ ${fmtTac(CH.plan.weight)}`], ...s.opts.map((v) => [String(v), `≥ ${fmtTac(v)}`])].map(([v, l]) => `<option value="${v}"${S.ctier === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : ''}
     ${!s.ready && s.key === 'eth' && !W.account ? '<button class="linkbtn" type="button" id="b-eth">Connect</button>' : ''}
     ${!s.ready && s.key === 'btc' && !tacitOn() ? '<button class="linkbtn" type="button" id="b-btc">Open</button>' : ''}
@@ -597,7 +618,18 @@ function wire(root) {
     ballot.onsubmit = (e) => { e.preventDefault(); castVotes(); };
     ballot.querySelectorAll('input[name="c"]').forEach((i) => { i.onchange = () => { S.choice = +i.value; ballot.querySelectorAll('.opt').forEach((o, k) => o.classList.toggle('on', k === S.choice)); }; });
     ballot.querySelectorAll('[data-src]').forEach((c) => { c.onchange = () => { S.use[c.dataset.src] = c.checked; render(); }; });
-    $('#tier', ballot)?.addEventListener('change', (e) => { S.tier = BigInt(e.target.value); });
+    $('#tier', ballot)?.addEventListener('change', (e) => {
+      S.tierOwn = e.target.value === 'own';
+      if (!S.tierOwn) S.tier = BigInt(e.target.value);
+      render(); if (S.tierOwn) $('#own')?.focus();
+    });
+    // the box keeps to what can be proved as it is typed: digits only, and never more than the coins reach
+    $('#own', ballot)?.addEventListener('input', (e) => {
+      const most = sources(S.p).btc.most, raw = e.target.value.replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12);
+      S.own = raw && BigInt(raw) * TAC_BASE > most ? String(most / TAC_BASE) : raw;
+      if (e.target.value !== S.own) e.target.value = S.own;
+      if (!S.busy && S.steps.btc?.bad) { delete S.steps.btc; $('#step-btc')?.remove(); }      // "type an amount" has been answered
+    });
     $('#b-eth', ballot)?.addEventListener('click', (e) => { e.preventDefault(); conn.connect(); });
     $('#b-btc', ballot)?.addEventListener('click', (e) => { e.preventDefault(); signIn(); });
     wireChain(root);
@@ -673,7 +705,8 @@ async function castVotes() {
         const j = await getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'private-chain', choice: c, issued, proofs }) });
         step('chain', `Voted at ${fmtTac(j.weight || 0)} TAC${j.revote ? ' (changed)' : ''}.`, { ok: true });
       } else {
-        const tier = S.tier ?? src.btc.opts[src.btc.opts.length - 1];
+        const tier = ownOn(src.btc) ? ownTier(S.own, p, src.btc.most) : (S.tier ?? src.btc.opts[src.btc.opts.length - 1]);
+        if (tier == null) { step('btc', `Type how much TAC to prove, a whole number up to ${fmtTac(src.btc.most)}.`, { bad: true }); continue; }
         step('btc', `Proving at least ${fmtTac(tier)} TAC…`);
         // a long history takes the API more than one request to verify (it keeps what it read): say so while the wallet asks again
         const reading = (asks) => step('btc', `Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`);

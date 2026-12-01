@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=09b246c8">
+<link rel="modulepreload" href="/govern/app.js?cb=aee77c87">
 <link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -220,9 +220,11 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .src small { font-size: 11.5px; color: var(--mute); }
 .src small.ok { color: var(--ok); } .src small.err { color: var(--err); }
 .src .tier { width: auto; min-height: 38px; padding: 6px 36px 6px 12px; font-size: 12.5px; background-position: right 12px center; flex: none; }
+.src .tierw { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex: none; }
+.src .tier.own { padding: 6px 12px; width: 150px; background-image: none; font-variant-numeric: tabular-nums; }
 .src .linkbtn { flex: none; font-size: 12.5px; }
 /* on a phone the tier menu would squeeze the text into a thin column: it drops to its own line under the text, in line with it */
-@media (max-width: 560px) { .src { flex-wrap: wrap; } .src .tier { flex: 1 1 calc(100% - 28px); margin-left: 28px; } }
+@media (max-width: 560px) { .src { flex-wrap: wrap; } .src .tierw { flex: 1 1 calc(100% - 28px); margin-left: 28px; } .src .tier.own { width: auto; } }
 .seg.two-way { grid-template-columns: 1fr 1fr; }
 /* the form */
 .form { display: grid; gap: 20px; }
@@ -689,6 +691,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=09b246c8"></script>
+<script type="module" src="/govern/app.js?cb=aee77c87"></script>
 </body>
 </html>

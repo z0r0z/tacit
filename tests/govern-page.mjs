@@ -509,7 +509,8 @@ let id2;
 }
 
 // 3. a Tacit wallet whose TAC is in many coins: 1,500 TAC in 12 coins, of which the largest 8 hold 900. One proof combines at most 8 coins, so the page
-// offers the tiers those reach (up to ≥ 100, not ≥ 1,000), says why, and a vote at a tier the coins cannot reach is explained, not blamed on the balance
+// lists the marks those reach (up to ≥ 100, not ≥ 1,000), says why and how much they do reach, and a vote at a mark the coins cannot reach is explained,
+// not blamed on the balance
 {
   const E8 = 100000000n;
   const split = { coins: 12, total: String(1500n * E8), provable: String(900n * E8) };
@@ -520,10 +521,10 @@ let id2;
   await page.waitForFunction(() => /1,500 TAC/.test(document.querySelector('#side')?.textContent || ''));
   ok(true, 'the side card still shows the whole balance (1,500 TAC)');
   const tiers = await page.$$eval('#tier option', (o) => o.map((x) => x.value));
-  ok(JSON.stringify(tiers) === JSON.stringify([1n, 10n, 100n].map((t) => String(t * E8))), `only the tiers the 8 largest coins reach are offered (${tiers.map((t) => Number(BigInt(t) / E8))})`);
+  ok(JSON.stringify(tiers) === JSON.stringify([...[1n, 10n, 100n].map((t) => String(t * E8)), 'own']), `only the marks the 8 largest coins reach are listed, and the box (${tiers.map((t) => (t === 'own' ? t : Number(BigInt(t) / E8)))})`);
   ok(await page.inputValue('#tier') === String(100n * E8), 'and the highest of them is the one picked');
   const btcLine = (await page.$$eval('.src', (r) => r.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))).find((t) => /Bitcoin/.test(t)) || '';
-  ok(/1,500 TAC is in 12 coins/.test(btcLine) && /combines up to 8/.test(btcLine) && /up to ≥ 100/.test(btcLine) && /fewer coins/.test(btcLine), `the Bitcoin row says why (${btcLine})`);
+  ok(/1,500 TAC is in 12 coins/.test(btcLine) && /combines up to 8/.test(btcLine) && /up to ≥ 900/.test(btcLine) && /fewer coins/.test(btcLine), `the Bitcoin row says why (${btcLine})`);
   await shot(page, 'gov-split-wallet');
   // the coins change after the page read them, so the picked tier is out of reach: the message is about coins, not 'does not hold that much'
   await page.evaluate((c) => sessionStorage.setItem('gov-test-coins', c), JSON.stringify({ ...split, provable: String(50n * E8) }));
@@ -541,6 +542,123 @@ let id2;
   ok(bv && bv.tier === String(100n * E8), 'the Bitcoin vote is made at the 100 TAC tier');
   ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
   await page.context().close();
+}
+
+// 4. a vote for what the coins hold. Between two tiers a vote counted as the lower one (45,300 TAC as 10,000). A proposal opened now carries a step
+// (tier_step, 1 TAC): the page lists round marks (1 to 1,000, then 2,500 / 5,000 / 10,000 / 25,000 / 50,000 / 75,000 / 100,000) up to what the coins
+// reach, starts on the highest, and has a box for any other whole amount, which takes digits only and never more than the coins reach. A proposal
+// opened before has no step: the six tiers, and no box.
+{
+  const E8 = 100000000n, T = (xs) => JSON.stringify(xs.map((t) => (t === 'own' ? t : String(BigInt(t) * E8))));
+  const show = (xs) => xs.map((t) => (t === 'own' ? t : Number(BigInt(t) / E8))).join(',');
+  const keyOf = (name) => { const priv = bytesToHex(sha256(new TextEncoder().encode(name))); return { mode: 'passkey', priv, pubHex: bytesToHex(secp.getPublicKey(priv, true)), label: 'Tacit', credentialId: 'test' }; };
+  const key = keyOf('gov-page-amount-key');
+  const pk = `gov:p:mainnet:${id}`, rec = await env.REGISTRY_KV.get(pk, 'json');
+  ok(rec.tier_step === String(E8), `the proposal the worker opened carries the step (${rec.tier_step})`);
+  const tiersOf = (page) => page.$$eval('#tier option', (o) => o.map((x) => x.value));
+  const rowOf = async (page) => (await page.$$eval('.src', (r) => r.map((e) => e.textContent.replace(/\s+/g, ' ').trim()))).find((t) => /Bitcoin/.test(t)) || '';
+  const type = async (page, t) => { await page.fill('#own', ''); await page.type('#own', t); return page.inputValue('#own'); };
+  const whale = { coins: 3, total: String(45300n * E8), provable: String(45300n * E8) };
+  {
+    const { page, errs, csp } = await open(poor, `#${id}`, { tacitKey: key, coins: whale });
+    await page.waitForSelector('#tier');
+    const tiers = await tiersOf(page), row = await rowOf(page);
+    ok(JSON.stringify(tiers) === T([1, 10, 100, 1000, 2500, 5000, 10000, 25000, 'own']), `45,300 TAC is listed the marks it reaches and the box (${show(tiers)})`);
+    ok(await page.inputValue('#tier') === String(25000n * E8), 'it starts on the highest mark, ≥ 25,000, not on all it holds');
+    ok(await page.$('#own') === null, 'the box is not shown until it is asked for');
+    ok(/Other amount/.test(row) && /up to 45,300/.test(row) && !/coins and a vote combines/.test(row), `the row says more can count, and how much (${row})`);
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    ok(await page.evaluate(() => document.activeElement?.id === 'own'), 'picking Other amount shows the box, ready to type in');
+    ok(/up to 45,300/.test(await page.getAttribute('#own', 'placeholder')), 'which says how much it takes');
+    ok(await type(page, '-500') === '500', 'a minus sign is not taken: -500 is 500');
+    ok(await type(page, '1e9') === '19', 'nor a letter');
+    ok(await type(page, '12.5') === '125', 'nor a point: whole TAC only');
+    ok(await type(page, '0007') === '7', 'nor leading zeros');
+    ok(await type(page, '45301') === '45300', 'one TAC more than the coins hold becomes what they hold');
+    ok(await type(page, '999999999999999') === '45300', 'and so does any larger number');
+    // nothing typed: nothing is sent
+    await page.fill('#own', '');
+    await page.click('.opt:has-text("Yes")');
+    await page.click('#vote');
+    await page.waitForFunction(() => /Type how much TAC/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    ok(/up to 45,300/.test(await text(page, '#step-btc')) && !btcCalls.some((c) => c.kind === 'vote' && c.pubHex === key.pubHex), `an empty box sends nothing and says what to type (${await text(page, '#step-btc')})`);
+    ok(await page.inputValue('#tier') === 'own' && await page.$('#own') !== null, 'and the box is still there');
+    await type(page, '31750');
+    ok(await page.$('#step-btc') === null, 'typing an amount takes the "type how much" line away');
+    ok(/Type a whole amount of TAC, up to 45,300/.test(await rowOf(page)), `with the box open the row says what it takes (${await rowOf(page)})`);
+    await shot(page, 'gov-amount-box');
+    await page.click('#vote');
+    await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    const bv = btcCalls.find((c) => c.kind === 'vote' && c.pubHex === key.pubHex);
+    ok(bv && bv.tier === String(31750n * E8), `the Bitcoin vote is made at the amount typed, 31,750 TAC (${bv && Number(BigInt(bv.tier) / E8)})`);
+    ok(/31,750/.test(await text(page, '#step-btc')), `and the row says so (${await text(page, '#step-btc')})`);
+    // back to a mark: the box goes, and the mark is what is sent
+    await page.selectOption('#tier', String(10000n * E8));
+    ok(await page.$('#own') === null, 'picking a mark again takes the box away');
+    ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+    await page.context().close();
+  }
+  // 7,000 TAC: marks up to ≥ 5,000, then the box, which takes up to 7,000
+  {
+    const k7 = keyOf('gov-page-amount-7k');
+    const { page } = await open(poor, `#${id}`, { tacitKey: k7, coins: { coins: 1, total: String(7000n * E8), provable: String(7000n * E8) } });
+    await page.waitForSelector('#tier');
+    const tiers = await tiersOf(page);
+    ok(JSON.stringify(tiers) === T([1, 10, 100, 1000, 2500, 5000, 'own']) && await page.inputValue('#tier') === String(5000n * E8), `7,000 TAC: marks up to ≥ 5,000, starting there, and the box (${show(tiers)})`);
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    ok(await type(page, '9000') === '7000' && await type(page, '6999') === '6999', 'the box takes up to 7,000');
+    await page.click('.opt:has-text("No")');
+    await page.click('#vote');
+    await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    const bv = btcCalls.find((c) => c.kind === 'vote' && c.pubHex === k7.pubHex);
+    ok(bv && bv.tier === String(6999n * E8) && bv.choice === 1, 'and votes at 6,999');
+    await page.context().close();
+  }
+  // a holder of exactly a mark: nothing more to count, so the row does not point at the box
+  {
+    const { page } = await open(poor, `#${id}`, { tacitKey: keyOf('gov-page-amount-5k'), coins: { coins: 1, total: String(5000n * E8), provable: String(5000n * E8) } });
+    await page.waitForSelector('#tier');
+    ok(!/Other amount”/.test(await rowOf(page)) && (await tiersOf(page)).includes('own'), 'exactly 5,000 TAC: the highest mark is all of it, so the row does not send the holder to the box (it is still there, to show less)');
+    await page.context().close();
+  }
+  // many coins: 12,400 TAC of which the largest 8 hold 8,900. The marks stop at ≥ 5,000, the box stops at 8,900, and the row says the coins are why
+  {
+    const { page } = await open(poor, `#${id}`, { tacitKey: keyOf('gov-page-amount-split'), coins: { coins: 12, total: String(12400n * E8), provable: String(8900n * E8) } });
+    await page.waitForSelector('#tier');
+    const tiers = await tiersOf(page), row = await rowOf(page);
+    ok(JSON.stringify(tiers) === T([1, 10, 100, 1000, 2500, 5000, 'own']), `the largest 8 coins hold 8,900: marks up to ≥ 5,000 (${show(tiers)})`);
+    ok(/12,400 TAC is in 12 coins/.test(row) && /up to ≥ 8,900/.test(row), `the Bitcoin row says why it is not 12,400 (${row})`);
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    ok(await type(page, '12400') === '8900', 'and the box stops at what the largest 8 hold, not at the balance');
+    await page.context().close();
+  }
+  // a phone: the box sits under the list and nothing runs off the screen
+  {
+    const { page } = await open(poor, `#${id}`, { tacitKey: keyOf('gov-page-amount-phone'), coins: whale, viewport: { width: 390, height: 844 } });
+    await page.waitForSelector('#tier');
+    await page.selectOption('#tier', 'own');
+    await page.waitForSelector('#own');
+    await type(page, '45300');
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'nothing runs off a phone screen with the box open');
+    await shot(page, 'gov-amount-box-phone');
+    await page.context().close();
+  }
+  // a proposal opened before the step: the six tiers only, and no box
+  {
+    const now = await env.REGISTRY_KV.get(pk, 'json'); delete now.tier_step;
+    await env.REGISTRY_KV.put(pk, JSON.stringify(now));
+    ok((await env.REGISTRY_KV.get(pk, 'json')).tier_step === undefined, 'the proposal as one opened before the step was stored');
+    const { page } = await open(poor, `#${id}`, { tacitKey: keyOf('gov-page-amount-old'), coins: whale });
+    await page.waitForSelector('#tier');
+    const tiers = await tiersOf(page), row = await rowOf(page);
+    ok(JSON.stringify(tiers) === T([1, 10, 100, 1000, 10000]), `a proposal without the step lists 45,300 TAC the tiers only, and no box (${show(tiers)})`);
+    ok(await page.inputValue('#tier') === String(10000n * E8) && await page.$('#own') === null, 'and ≥ 10,000 is the one picked');
+    ok(/at least the tier you pick/.test(row) && !/Other amount/.test(row), `its row is as it was (${row})`);
+    await page.context().close();
+  }
 }
 
 await b.close(); dapp.close(); api.close();

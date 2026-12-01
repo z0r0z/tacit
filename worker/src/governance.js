@@ -46,6 +46,18 @@ const enc = (s) => new TextEncoder().encode(s);
 // byte-for-byte parity; no injected deps, only pure hashing) ----------------
 export const GOV_TAC_BASE = 100_000_000n;                      // 1 TAC @ 8 decimals
 export const GOV_TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * GOV_TAC_BASE);
+// Between two tiers a holder's vote counts as the lower one: 45,000 TAC counts as 10,000, while an Ethereum balance counts in full. A proposal
+// opened with a step (`tier_step`, fixed when it opens and pinned with it) also takes any whole multiple of the step as a threshold, so a Bitcoin
+// vote can count for what its notes hold, to the TAC. The proof is the same one (PRED_GE over the same notes); only the threshold is finer, and
+// the holder still picks it: the page starts on a round mark, and an exact amount is typed. A proposal opened before the step existed has none
+// and keeps the six tiers.
+export const GOV_TIER_STEP = 1n * GOV_TAC_BASE;
+export function govTierOk(X, step = null) {
+  if (GOV_TIERS.some((t) => t === X)) return true;
+  let s = 0n;
+  try { s = step ? BigInt(step) : 0n; } catch { s = 0n; }
+  return s > 0n && X >= s && X % s === 0n;
+}
 export const GOV_PROPOSE_DOMAIN = enc('tacit-governance-propose-v1');
 export const GOV_VOTE_DOMAIN = enc('tacit-governance-vote-v1');
 export const GOV_PROPOSAL_ID_DOMAIN = enc('tacit-governance-proposal-id-v1');
@@ -207,7 +219,8 @@ export function buildGovernance(deps) {
   // snapshotHeight: when set (votes), every outpoint must have been confirmed at or before it and not spent by
   // it; a later spend is fine, since the owner at the snapshot is who votes it. Null (proposing) keeps the
   // plain "unspent now" rule.
-  async function verifyThresholdAttestation(env, envelopeBytes, sigDomain, expectedScope32, minTier, network, snapshotHeight = null) {
+  // tierStep: the proposal's `tier_step` (votes on a proposal opened with one); null keeps the six tiers (proposing, older proposals).
+  async function verifyThresholdAttestation(env, envelopeBytes, sigDomain, expectedScope32, minTier, network, snapshotHeight = null, tierStep = null) {
     const dec = decodeCeremonyEligibilityEnvelope(envelopeBytes);
     if (!dec.ok) return { ok: false, status: 400, reason: `weight_proof: ${dec.reason}` };
 
@@ -237,7 +250,7 @@ export function buildGovernance(deps) {
     if (dec.attestation[0] !== GOV_PRED_GE) return { ok: false, status: 403, reason: 'weight_proof: predicate is not PRED_GE' };
     let X = 0n;
     for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
-    if (!GOV_TIERS.some((t) => t === X)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
+    if (!govTierOk(X, tierStep)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
     if (X < minTier) return { ok: false, status: 403, reason: `weight_proof: tier ${X} below minimum ${minTier}` };
     const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
     if (dec.attestation.length !== 11 + proofLen) return { ok: false, status: 400, reason: 'weight_proof: proof_len mismatch' };
@@ -601,6 +614,7 @@ export function buildGovernance(deps) {
       finalized: !!p.finalized, result: p.result || null, result_cid: p.result_cid || null,
       execution: p.execution || null,
       chain_vote: !!(chain && env && chain.enabled(env, p.network)),
+      tier_step: p.tier_step || null,
     };
     if (includeVotes) v.votes = (votes || []).map(slimVote);
     return v;
@@ -811,13 +825,15 @@ export function buildGovernance(deps) {
     const ethSnap = ethSnapEarly || await ethSnapshot(env, network, await btcBlockTime(env, network, snapshotHeightUsed));
 
     // pin the canonical proposal blob to IPFS
-    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null };
+    // the step its Bitcoin votes may prove in, fixed here so that it is the same for every voter from the first vote to the last
+    const steps = { tier_step: GOV_TIER_STEP.toString() };
+    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, ...steps, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null };
     let pinned;
     try { pinned = await pinFileToIpfs(env, enc(JSON.stringify(blob)), 'application/json', 'tacit-gov-proposal'); }
     catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
 
     const record = {
-      schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap,
+      schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, ...steps,
       created_at: nowS(), cid: pinned.cid, proposer_tier: proposerTier !== null ? proposerTier.toString() : null,
       tally: emptyTally(choices.length), finalized: false,
     };
@@ -882,7 +898,7 @@ export function buildGovernance(deps) {
       let envBytes;
       try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
       const v = await verifyThresholdAttestation(env, envBytes, GOV_VOTE_DOMAIN, voteScopeId(idHex, choice), GOV_TIERS[0], network,
-        p.snapshot_height > 0 ? p.snapshot_height : null);
+        p.snapshot_height > 0 ? p.snapshot_height : null, p.tier_step || null);
       if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'btc-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
@@ -1186,5 +1202,5 @@ export function buildGovernance(deps) {
     return (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env)).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
   }
 
-  return { handle, listPublic, publicTacHolder, chainWarm, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
+  return { handle, listPublic, publicTacHolder, chainWarm, GOV_TIERS, GOV_TIER_STEP, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
 }

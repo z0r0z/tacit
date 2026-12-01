@@ -26,7 +26,7 @@ import {
   decodeCeremonyEligibilityEnvelope, CANONICAL_TAC_ASSET_ID_HEX,
 } from '../worker/src/index.js';
 import {
-  buildGovernance, GOV_TIERS, GOV_VOTE_DOMAIN, GOV_PROPOSE_DOMAIN,
+  buildGovernance, GOV_TIERS, GOV_TIER_STEP, govTierOk, GOV_VOTE_DOMAIN, GOV_PROPOSE_DOMAIN,
   govDeriveProposalId, govProposeScopeId, govVoteScopeId, govEthProposeMessage,
 } from '../worker/src/governance.js';
 
@@ -552,4 +552,100 @@ test('a vote whose weight check runs past the deadline is not stored', async () 
     assert.equal(voted.status, 409, JSON.stringify(voted.body));
   } finally { onTipRead = null; Date.now = realNow; }
   assert.equal([...env.REGISTRY_KV._m.keys()].some((k) => k.startsWith(`gov:v:${NET}:${idHex}:`)), false);
+});
+
+// ---- a vote for what the notes hold ----------------------------------------
+// Between two tiers a vote counted as the lower one: 45,300 TAC as 10,000. A proposal now records a step when it opens (1 TAC), and a Bitcoin
+// vote on it may prove any whole multiple of the step. A proposal opened before has no step and keeps the six tiers; so does opening one.
+const E3 = 1000n * TAC;
+test('govTierOk: the six tiers always, whole multiples of the step only where there is one', () => {
+  assert.equal(GOV_TIER_STEP, TAC, 'the step is 1 TAC');
+  for (const t of GOV_TIERS) { assert.equal(govTierOk(t), true); assert.equal(govTierOk(t, GOV_TIER_STEP), true); }
+  for (const x of [2n * TAC, 2500n * TAC, 7n * E3, 45_300n * TAC, 250n * E3]) { assert.equal(govTierOk(x, GOV_TIER_STEP), true, `${x} with the step`); assert.equal(govTierOk(x), false, `${x} without`); }
+  for (const x of [0n, 1n, TAC / 2n, TAC + 1n, 45n * E3 + 1n, 45n * E3 - 1n, -TAC]) assert.equal(govTierOk(x, GOV_TIER_STEP), false, `${x} is not a whole TAC`);
+  // any other step works the same way: whole multiples of it, from the step up
+  assert.equal(govTierOk(45n * E3, E3), true); assert.equal(govTierOk(45_300n * TAC, E3), false); assert.equal(govTierOk(500n * TAC, E3), false);
+  // a step that is missing, empty, zero, negative or unreadable is no step
+  for (const bad of [null, undefined, '', '0', 0n, '-100000000', 'abc', {}]) assert.equal(govTierOk(45n * E3, bad), false, `step ${String(bad)}`);
+  assert.equal(govTierOk(45n * E3, GOV_TIER_STEP.toString()), true, 'the step as it is stored (a string)');
+});
+
+test('a proposal opened now takes any whole TAC amount; its tally counts the vote in full', async () => {
+  const whale = makeUtxo('c1'.repeat(32), 0, 45_300n * TAC);
+  const { res, idHex } = await createAt('for what the notes hold');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.proposal.tier_step, GOV_TIER_STEP.toString(), 'the step is in its public view');
+  const rec = JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${idHex}`));
+  assert.equal(rec.tier_step, GOV_TIER_STEP.toString(), 'and stored with it');
+  assert.equal(govDeriveProposalId(rec).idHex, idHex, 'the step is not part of what the id is derived from');
+
+  // a mark between two tiers
+  const mark = await castPrivate(idHex, [whale], { tier: 25n * E3 });
+  assert.equal(mark.status, 200, JSON.stringify(mark.body));
+  assert.equal(mark.body.weight, (25n * E3).toString());
+  // all of it, to the TAC: replaces the vote
+  const voted = await castPrivate(idHex, [whale], { tier: 45_300n * TAC });
+  assert.equal(voted.status, 200, JSON.stringify(voted.body));
+  assert.equal(voted.body.weight, (45_300n * TAC).toString());
+  assert.equal(voted.body.tier, (45_300n * TAC).toString());
+  assert.equal(voted.body.revote, true);
+  assert.equal(voted.body.tally.totals[0], (45_300n * TAC).toString());
+  assert.equal(voted.body.tally.voters, 1);
+
+  // not a whole TAC: refused for the threshold, before anything is asked of the chain
+  for (const x of [45n * E3 + TAC / 2n, TAC + 1n, 1n]) {
+    const no = await castPrivate(idHex, [whale], { tier: x });
+    assert.equal(no.status, 403, JSON.stringify(no.body));
+    assert.match(no.body.error, /not a recognised tier/);
+  }
+  // one TAC more than the notes hold is refused by the proof
+  let over = null;
+  try { over = buildEnvelope({ utxos: [whale], scopeId: govVoteScopeId(idHex, 0), tier: 45_301n * TAC, sigDomain: GOV_VOTE_DOMAIN }); } catch { /* the prover may refuse it itself */ }
+  if (over) {
+    const r = await gov.handle(mkReq('POST', { kind: 'private', choice: 0, weight_envelope: over }), env, mkUrl(`/governance/proposal/${idHex}/vote`), NET, {});
+    assert.equal(r.status, 403, JSON.stringify(r.body));
+    assert.match(r.body.error, /bulletproof verify failed/);
+  }
+  // the holder may show less: a tier still goes through
+  const less = await castPrivate(idHex, [whale], { tier: GOV_TIERS[4] });
+  assert.equal(less.status, 200, JSON.stringify(less.body));
+  assert.equal(less.body.tally.totals[0], GOV_TIERS[4].toString());
+  assert.equal(less.body.tally.voters, 1);
+});
+
+test('a proposal opened before the step keeps the six tiers', async () => {
+  const whale = makeUtxo('c2'.repeat(32), 0, 45_300n * TAC);
+  const { res, idHex } = await createAt('opened before the step');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const key = `gov:p:${NET}:${idHex}`, rec = JSON.parse(env.REGISTRY_KV._m.get(key));
+  delete rec.tier_step;                                    // as every proposal opened before this was stored
+  env.REGISTRY_KV._m.set(key, JSON.stringify(rec));
+
+  const got = await gov.handle(mkReq('GET'), env, mkUrl(`/governance/proposal/${idHex}`), NET, {});
+  assert.equal(got.body.proposal.tier_step, null, 'its public view has no step');
+  for (const x of [45n * E3, 2500n * TAC, 45_300n * TAC]) {
+    const no = await castPrivate(idHex, [whale], { tier: x });
+    assert.equal(no.status, 403, JSON.stringify(no.body));
+    assert.match(no.body.error, /not a recognised tier/);
+  }
+  assert.equal([...env.REGISTRY_KV._m.keys()].some((k) => k.startsWith(`gov:v:${NET}:${idHex}:`)), false, 'no vote is stored');
+  const tier = await castPrivate(idHex, [whale], { tier: GOV_TIERS[4] });
+  assert.equal(tier.status, 200, JSON.stringify(tier.body));
+  assert.equal(tier.body.weight, GOV_TIERS[4].toString());
+});
+
+test('opening a proposal still takes a tier', async () => {
+  const whale = makeUtxo('c3'.repeat(32), 0, 45_300n * TAC);
+  const content = {
+    network: NET, title: 'opened at an amount between tiers', body: '', choices: ['Yes', 'No'], category: 'general',
+    snapshot_height: TIP, voting_ends_at: Math.floor(Date.now() / 1000) + 86400, quorum: '0',
+    proposer_pubkey: holderPubHex, exec_target: '', exec_note: '',
+  };
+  const { idHex, contentHash } = govDeriveProposalId(content);
+  const at = (tier) => gov.handle(mkReq('POST', { ...content, propose_envelope: buildEnvelope({ utxos: [whale], scopeId: govProposeScopeId(contentHash), tier, sigDomain: GOV_PROPOSE_DOMAIN }) }), env, mkUrl('/governance/proposals'), NET, {});
+  const no = await at(2n * E3);
+  assert.equal(no.status, 403, JSON.stringify(no.body));
+  assert.match(no.body.error, /not a recognised tier/);
+  assert.equal(env.REGISTRY_KV._m.has(`gov:p:${NET}:${idHex}`), false);
+  assert.equal((await at(GOV_TIERS[3])).status, 200);
 });

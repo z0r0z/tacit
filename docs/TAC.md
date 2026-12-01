@@ -90,10 +90,14 @@ its live on-chain values, who holds the role, and anything queued to change.
 
 - **Proposing** takes proof of at least 100 TAC. Proposals and final results are pinned to IPFS.
 - **Voting.** Bitcoin TAC holders vote by proving a balance tier (1 / 10 / 100 / 1,000 / 10,000 / 100,000 TAC)
-  without revealing the exact balance. Holders of the public ERC-20 vote by signing with their Ethereum
-  wallet, and their exact balance counts. TAC held on the [Tacit chain](./TACIT-BLOCKS.md#voting-with-chain-tac)
-  votes with a zero-knowledge proof made on the holder's device: it shows the same tiers, never the amount, and
-  nothing is spent or moved. A vote may combine up to four proofs of two notes each.
+  without revealing the exact balance. A proposal records a step when it opens (`tier_step`, 1 TAC), and a
+  Bitcoin vote on it may prove any whole multiple of the step as well, so 45,000 TAC can count as 45,000 and not
+  as 10,000. The holder picks the threshold: the page offers round marks (1 to 1,000 TAC by tens, then 2,500 /
+  5,000 / 10,000 / 25,000 / 50,000 / 75,000 / 100,000) and a box for any other whole amount up to what the notes
+  hold. A proposal opened before the step existed keeps the six tiers. Holders of the public ERC-20 vote by
+  signing with their Ethereum wallet, and their exact balance counts. TAC held on the
+  [Tacit chain](./TACIT-BLOCKS.md#voting-with-chain-tac) votes with a zero-knowledge proof made on the holder's
+  device: it shows the six tiers, never the amount, and nothing is spent or moved. A vote may combine up to four proofs of two notes each.
 - **Snapshots.** Weight is fixed when a proposal opens: TAC counts only if it was held then and not yet
   spent, so TAC moved afterwards cannot vote again. Ethereum and Tacit-chain TAC are read at the same Ethereum
   block (TAC on the chain is held by the TacitBlocks contract, so it is in no wallet's ERC-20 balance and
