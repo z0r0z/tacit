@@ -178,6 +178,8 @@ export function chromePage(text, rel, dapp) {
   out = out.replace(BLOCK('nav'), (m, ind, begin) => block('nav', ind, begin, navHtml(key)));
   out = out.replace(BLOCK('foot'), (m, ind, begin, params) => block('foot', ind, begin, `${footHtml(attr(params, 'label'), attr(params, 'id'))}\n${barHtml(key)}`));
   out = out.replace(BLOCK('head'), (m, ind, begin, params) => block('head', ind, begin, headHtml(dapp, /\binline\b/.test(params))));
+  out = out.replace(BLOCK('home-glyphs'), (m, ind, begin) => block('home-glyphs', ind, begin,
+    ['payments', 'defi', 'tac', 'more'].map((k) => `<symbol id="g-${k}" viewBox="0 0 24 24">${G[k]}</symbol>`).join('\n')));
   const sec = SEC_PAGES[rel], HTML = /<html lang="en"(?: data-sec="[^"]*")?>/;
   if (sec) {
     if (!BLOCK('sec').test(out) || !HTML.test(out)) throw new Error(`${rel} is a section's view: it should have chrome:sec markers first in <main>, and <html lang="en">`);
