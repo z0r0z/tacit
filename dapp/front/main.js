@@ -10990,13 +10990,15 @@ async function hxChainInQuote(units) {
 }
 async function hxOutQuote(units) {
   const t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = hxHeld(), notes = freeNotes(P.scan?.eth.notes);
-  const fee = own ? 0n : t.quoteUnwrapFee(units, 'cETH', { minFee: await t.quoteOpFee('cETH', exitKind('eth', units)) }).fee;
+  const minFee = own ? 0n : await t.quoteOpFee('cETH', exitKind('eth', units));
+  const fee = own ? 0n : t.quoteUnwrapFee(units, 'cETH', { minFee }).fee;
+  const least = own ? 0n : t.quoteUnwrapFee(10n ** 30n, 'cETH', { minFee, feeBps: 0 }).fee;      // a fee is never more than the amount: the least the relay takes is quoted on a very large one
   const size = own || held == null || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cETH', 'transfer'));
   const over = held != null && units + size > held, small = units <= fee;
   return { out: over || small ? '—' : fmt(units - fee, 8, 6), go: 'Withdraw ETH', warn: over || small, fee,
     line: over ? feeRoom(units, size, held, P.scan?.eth.notes, (v) => `${fmt(v, 8, 6)} tETH`) || `You hold ${fmt(held, 8, 6)} tETH.`
-      : small ? `Take out more than ${fmt(fee, 8, 6)} tETH: the relay fee comes out of it.` : '',
-    rc: over || small ? [] : [['Arrives', 'in your wallet'], own ? ['Relay fee', 'none: your own proof'] : ['Relay fee', `${fmt(fee, 8, 6)} ETH, out of it`],
+      : small ? `The relay fee is ${fmt(least, 8, 6)} tETH and comes out of what you take. Take out more than that.` : '',
+    rc: over || small ? [] : [['Arrives', 'in your wallet'], own ? ['Relay fee', 'none: your own proof'] : ['Relay fee', `${fmt(fee, 8, 6)} ETH, out of it${fee * 2n > units ? '. Most of this amount: a larger withdrawal costs less of it.' : ''}`],
       size ? ['Combines notes', `${fmt(size, 8, 6)} tETH first`] : null] };
 }
 function hxSendWalletQuote(units) {
@@ -13193,10 +13195,10 @@ async function hxUnwrapGo(units) {
       if (!P.scan) await scanPrivate().catch(() => {});
       if (P.scan?.reading && units > spendable('eth')) { say(st, 'Reading all your notes…'); await scanDone().catch(() => {}); say(st, ''); }
       const raw = await payingAccount(), t = await getUx(), own = ownNow(['sendunwrap', 'unwrap']), held = spendable('eth'), notes = freeNotes(P.scan?.eth.notes);
-      const minFee = own ? 0n : await t.quoteOpFee('cETH', exitKind('eth', units)), fee = own ? 0n : t.quoteUnwrapFee(units, 'cETH', { minFee }).fee;
+      const minFee = own ? 0n : await t.quoteOpFee('cETH', exitKind('eth', units)), fee = own ? 0n : t.quoteUnwrapFee(units, 'cETH', { minFee }).fee, least = own ? 0n : t.quoteUnwrapFee(10n ** 30n, 'cETH', { minFee, feeBps: 0 }).fee;
       const size = own || notes.some((n) => BigInt(n.value) >= units) ? 0n : BigInt(await t.quoteOpFee('cETH', 'transfer'));
       if (units + size > held) { say(st, html`<span class="err">${feeRoom(units, size, held, P.scan?.eth.notes, (v) => `${fmt(v, 8, 6)} tETH`) || overBalance()}</span>`); return; }
-      if (units <= fee) { say(st, html`<span class="err">Take out more than ${fmt(fee, 8, 6)} tETH: the relay fee comes out of it.</span>`); return; }
+      if (units <= fee) { say(st, html`<span class="err">The relay fee is ${fmt(least, 8, 6)} tETH and comes out of what you take. Take out more than that.</span>`); return; }
       const agreed = feeAgreed(fee, shown);
       if (agreed == null) { say(st, 'The relay’s fee moved while this was open. It is shown again: check it and press once more.'); HX.q = null; hxQuote(); return; }
       say(st, '');
