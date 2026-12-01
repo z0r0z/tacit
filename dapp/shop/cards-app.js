@@ -54,6 +54,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (sub) { SUB.addresses ??= sub.textContent; sub.textContent = C.tab === 'cards' ? SUB.cards : SUB.addresses; }
     if (push) history.replaceState(null, '', C.tab === 'cards' ? location.pathname + location.search : '#addresses');
     if (C.tab !== 'cards' && C.view) { C.view = null; C.pick = null; renderModal(); }
+    document.dispatchEvent(new CustomEvent('shop-tab', { detail: C.tab }));   // the Addresses tab's shelf is read only once it is shown (shop/app.js)
     if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readRanks(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
   }
   tabs.hidden = false;

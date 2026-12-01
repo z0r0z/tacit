@@ -3,11 +3,11 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { $, rpc } from '/trade/util.js?cb=9c8b4133';
 import { MULTICALL3, encodeBatch, decodeBatch } from '/trade/batch.js';
 import { readSpot, readPrecision } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeEvmTradeVenues, ZROUTER } from '/evm-trade-venues.js?cb=9aac0fac';
 import { SHOP, MARKET, TAC, TAC_NAME, FROM_BLOCK, TOPICS, SNAPSHOT_URL, SHELF_API, shelfSnapshot, validSnapshot, logsFromSnapshot, foldShelf, sortShelf, filterShelf, zeroTiers, zerosOf, zerosText, zeroBits, addressParts, tacText, usdText, priceUsd, tacUsdFrom, tokenNumber,
   tokenUrl, buyData, buyWithPermitData, approveData, listingsData, balanceOfData, allowanceData, noncesData, ownerOfData, addressOfData, deployData, initcodeOf, parseTokenId, soldTo, forwarderInit,
   forwardRefusal, decodeAddress, decodeListing, decodeWord, refusalWords, deployRefusal, deployFailed, ETH_AT_DEPLOY_ADDRESS, badRecipient, isAddress, ZAP, ZAP_MARGIN_BPS, buyWithEthData, retryAmountIn, pickVenue, ethText } from '/shop/shelf.js?cb=8191833d';
-import { mountCards } from '/shop/cards-app.js?cb=85cf421a';
+import { mountCards } from '/shop/cards-app.js?cb=4ab08877';
+let vanityOn = false, vanityTab = null;               // whether the Addresses tab has been shown, and which tab is showing
 
 // The shop's shelf (contracts/src/VanityShop.sol): addresses that start with zeros, each a token the buyer can deploy a contract to on Ethereum. The page reads the shelf
 // from the shop's events, checks the one a buyer picks against the shop again, and sends one transaction: the buy, with a TAC permit signed first when the shop has no
@@ -35,7 +35,7 @@ const ETH_MARK = '<svg class="tk" aria-hidden="true"><use href="#tk-eth"/></svg>
 const conn = makeConnect({
   describe: 'Buy an address that starts with zeros, for TAC', name: 'tacit shop', rewards: false,
   say: (t, b) => say(t, b), busy: () => !!S.busy,
-  onChange: () => { S.bal = null; S.to = ''; U.tokens = []; U.result = null; U.note = ''; render(); renderAfter(); renderUse(); readBalance(); readTokens(); },
+  onChange: () => { S.bal = null; S.to = ''; U.tokens = []; U.result = null; U.note = ''; render(); renderAfter(); renderUse(); if (vanityOn) { readBalance(); readTokens(); } },
 });
 const W = conn.W;
 $('#wallet-chip').hidden = false;
@@ -207,7 +207,17 @@ async function buy(id) {
 // ShopZap (contracts/src/ShopZap.sol) takes the ETH, swaps it into TAC through zRouter with the call built here (the legs the TAC tile builds, with the zap as the buyer and the
 // receiver of the TAC) and buys the address in the same transaction. The page finds the ETH that buys the price with a small margin over (the pool's quote for an amount, scaled
 // until it pays that), makes the whole call as a read first, and only then asks the wallet. The swap is held to the price itself, so a pool that moved too far reverts it all.
-const venues = makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) });
+// The swap code (evm-trade-venues.js and the guard it brings, 50 KB) is loaded when an ETH price is first asked for, and fetched ahead at idle a few seconds after the page starts
+// (its links are in the page's #warm template, written by the build), so a page that is only browsed never waits on it.
+let venuesP = null;
+function loadVenues() {
+  return (venuesP ||= (async () => {
+    const t = $('#warm');
+    if (t) document.head.append(t.content.cloneNode(true));
+    const m = await import('/evm-trade-venues.js?cb=9aac0fac');
+    return { ZROUTER: m.ZROUTER, venues: m.makeEvmTradeVenues({ ethCall: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]) }) };
+  })().catch((e) => { venuesP = null; throw e; }));
+}
 let zapLive = null;
 async function zapOn() {
   if (!ZAP) return false;
@@ -219,6 +229,7 @@ async function zapOn() {
 // A split between the two is not tried: it costs about 116,000 gas more, and at the size of a purchase here (a few dollars) no split pays that.
 // `to` receives the TAC: the zap (which spends it on the address in the same call), or the buyer's own wallet (the Zombis tab's ETH way, which then pays the shop).
 async function zapQuote(price, who, deadline, skip = [], to = ZAP) {
+  const { venues, ZROUTER } = await loadVenues();
   const target = (price * (10000n + ZAP_MARGIN_BPS)) / 10000n;
   let amountIn = S.tacEth ? BigInt(Math.ceil(Number(price) * S.tacEth * 1.03)) : 0n;
   if (amountIn <= 0n) amountIn = 10n ** 15n;
@@ -466,9 +477,16 @@ $('#shelf').addEventListener('click', (e) => { const b = e.target.closest?.('[da
 render();
 renderAfter();
 renderUse();
-readShelf();
 readPrice();
-setInterval(() => { if (!S.busy && !document.hidden) readShelf(); }, 60_000);
+// The Addresses tab's shelf (the snapshot, the API's copy, the logs after them, the wallet's balance and addresses) is read when that tab is first shown, and kept fresh only while it
+// is the one on screen: the NFTs tab, the shop's first page, has no use for any of it. shop/cards-app.js announces each tab as it shows.
+setInterval(() => { if (vanityOn && vanityTab === 'addresses' && !S.busy && !document.hidden) readShelf(); }, 60_000);
 setInterval(() => { if (!document.hidden) readPrice(); }, 5 * 60_000);
+document.addEventListener('shop-tab', (e) => {
+  vanityTab = e.detail;
+  if (vanityTab === 'addresses' && !vanityOn) { vanityOn = true; readShelf(); readBalance(); }
+});
 // the second tab: Zombis and zOrgz (shop/cards-app.js), on the same wallet, node and prices
 mountCards({ conn, rpc, $, esc, prices: () => ({ tacUsd: S.tacUsd, ethUsd: S.ethUsd }), quoteEthToTac: (price, who, deadline, skip, to = who) => zapQuote(price, who, deadline, skip, to), TAC, TAC_NAME, balanceOfData, allowanceData, noncesData, approveData, MULTICALL3, encodeBatch, decodeBatch, usdText });
+// the swap code is fetched ahead once the page has settled, so the first ETH price does not wait on it
+setTimeout(() => { loadVenues().catch(() => {}); }, 4000);
