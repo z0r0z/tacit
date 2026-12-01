@@ -154,6 +154,64 @@ test('a burst of 5xx from every gateway is ridden out by a second pass; a gatewa
   assert.deepEqual([...asked.values()], SNAPSHOT.gateways.map(() => 1));
 });
 
+// fetchBlock races the gateways: the first is asked at once, the next after `hedgeMs` or as soon as one has failed, the first answer whose bytes hash to the CID wins.
+const GW_HOSTS = SNAPSHOT.gateways.map((g) => new URL(g).host);
+const raceWorld = async () => { const { cid, files } = await snapshotOf(history(5), 30_000_000); return { cid, good: gatewayFetch(files) }; };
+
+test('a slow gateway is not waited for: the next is asked after the pause, its answer wins, and the slow request is cancelled', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = []; let slow = null, slowCancelled = false;
+  const fetchImpl = async (url, o) => {
+    const h = new URL(url).host; asked.push(h);
+    slow ||= h;                                   // whichever gateway is asked first is the slow one (the one tried first is the last that answered, and varies from test to test)
+    if (h === slow) await new Promise((res, rej) => { const t = setTimeout(res, 5000); o.signal.addEventListener('abort', () => { clearTimeout(t); slowCancelled = true; rej(new Error('aborted')); }); });
+    return good(url, o);
+  };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1500, `not held up by the slow one (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0], slow);
+  assert.equal(slowCancelled, true, 'the slow request was cancelled when the other won');
+  // the gateway that answered is asked first the next time, so the slow one is not tried first again
+  const winner = asked[1]; asked.length = 0; slow = '(none)';
+  await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60 });
+  assert.equal(asked[0], winner);
+});
+
+test('a gateway that fails at once starts the next one at once, not after the pause', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const fetchImpl = async (url, o) => { const h = new URL(url).host; asked.push(h); return h === asked[0] ? new Response('busy', { status: 503 }) : good(url, o); };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60000 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1000, `no wait for the pause (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+});
+
+test('a gateway that answers within the pause is the only one asked', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const got = await fetchBlock(cid, { fetchImpl: async (url, o) => { asked.push(new URL(url).host); return good(url, o); }, sha256, hedgeMs: 2000 });
+  assert.ok(got.length > 0);
+  assert.equal(asked.length, 1);
+});
+
+test('the first answer whose bytes hash to the CID wins: fast gateways serving other bytes lose to an honest one, and none is asked twice', async () => {
+  const { cid, good } = await raceWorld();
+  const liars = [], asked = new Map();
+  const fetchImpl = async (url, o) => {
+    const h = new URL(url).host; asked.set(h, (asked.get(h) || 0) + 1);
+    if (!liars.includes(h) && liars.length < 2) liars.push(h);     // the first two gateways asked serve other bytes at once
+    return liars.includes(h) ? new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }) : good(url, o);
+  };
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 30 });
+  assert.ok(got.length > 4, 'the honest gateway\'s bytes');
+  for (const h of liars) assert.equal(asked.get(h), 1, `${h} asked once`);
+});
+
 test('the record is read from the WNS text record', () => {
   const call = pointerCall(keccak_256);
   assert.equal(call.to, SNAPSHOT.wns);
