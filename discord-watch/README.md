@@ -163,6 +163,7 @@ a moment for the reports on their way.
 | `WATCH_STATS_MINUTES` | a log line of counts every this many minutes, default 15, `0` for none (see below) |
 | `WATCH_BUGS_CHANNEL_ID` | the bugs channel (see "The bugs channel" below); unset, none of it happens |
 | `WATCH_ASK_CHANNELS` | ids of channels where a ✅ is heard although not everyone can read them (see "A ✅ in any other channel" below); optional |
+| `WATCH_STRAY_CHANNELS` | ids of the chat channels where a NEW message that reads like a bug report is handed to the API (see "Bug reports in the chat channels" below); the bugs channel cannot be in it; unset, none of it happens |
 
 A misconfigured service prints what is wrong (never a value) and exits 1. Log lines carry
 ids, rule names and the counts of the stats line only: no message text, no names and no secret.
@@ -211,6 +212,14 @@ With `WATCH_BUGS_CHANNEL_ID` set (and `BUGS_CHANNEL_ID`, the same id, on the API
 
 The bot needs **View Channel, Send Messages and Read Message History** in the channel (the bugs channel, or the one a ✅ is in). The reactions intent is not a privileged one: nothing to switch on in the developer portal. See `worker/src/pr-agent.js` for the replies (fixed sentences and a PR address: the model's own words are never posted in the channel).
 
+## Bug reports in the chat channels
+
+The bugs channel is where the maintainers look, so a bug report posted in a chat channel can go unseen. With `WATCH_STRAY_CHANNELS` set, the watcher reads every NEW message in those channels (and in threads of them) with `bugspot.mjs`, a fixed set of words and no model, and hands the ones that read like a bug report to `POST /mod/stray`. The API counts them per person and, in shadow mode, posts a silent "Would warn" note in the mod-log. A message is only counted when all three are there: something said not to work (not working, can't swap, an error, a stuck transaction, a missing balance), a product word (swap, bridge, wallet, vault ...), and a sign that the person tried something ("I", "my", a screenshot, a transaction hash, "getting this error"). It is strict on purpose: a report that is missed costs nothing, a false hit costs a person a warning. A link or a mention is not read as words, a message under 25 characters (12 with a screenshot) or over 900 is not read, and these are never counted: staff, bots, replies, edits, a message that tags the bot (that asks for a maintainer on purpose), a message moderation flagged, the bugs channel, ticket channels and ignored channels.
+
+This is forward-looking only. The watcher sees only messages written from now on, and the API ignores any report about a message older than `BUGWARN_MAX_AGE_MINUTES` (default 60, read from the message's own id), so nothing said before can ever count and everybody starts with a clean count.
+
+On the API, `BUGWARN_MODE` is `off` (the default: nothing is kept or posted) or `shadow`. In shadow mode a strike is counted when the last one is at least `BUGWARN_GAP_MINUTES` old (default 60, so a burst of messages is one strike), strikes expire after 30 days, and at `BUGWARN_STRIKES` (default 3) the note says the ladder would end in a jail and the count starts again. Nothing is sent to the person and nothing is done to them. The count is kept per mode, so what was counted in shadow never carries over to a live mode. Brakes: `BUGWARN_PER_MIN` reports a minute (default 30) and at most 20 notes in ten minutes. `GET /mod/stats` shows the mode and the counts (`hit`, `struck`, `same`, `staff`, `old`, `busy`). The log line carries ids only, never the text.
+
 ## The govern channel
 
 A channel for talking about governance proposals, one thread for each proposal. The channel is made by hand; the bot does the rest. On the API, `GOVERN_CHANNEL_ID` (the channel's id) switches on a feed that runs in the API's cron (`worker/src/govern-feed.js`): each NEW open proposal (the same list as the govern page's) gets one message in the channel (its category, title, the start of its text, when voting ends, a link) and its own public thread, named by the title, which stays open for a week; and when voting on it ends, one line says so inside its thread. The first time it runs, proposals that are no longer open are left alone (nothing is posted for old news), at most three are announced a tick, a message is never sent twice, and a thread that could not be made is tried again on the next ticks. A proposal's words are anyone's, so they are cleaned (no link, no mention, no code mark) and nothing in the message can ping anybody. The bot needs **View Channel, Send Messages, Create Public Threads and Send Messages in Threads** there. For the watcher to hear a ✅ or a tag in the channel and in its threads, put its id in `WATCH_ASK_CHANNELS` (a channel that is not open to everyone is heard only when named there).
@@ -249,6 +258,7 @@ restart.
 ```
 node tests/mod-watch-rules.test.mjs      # the rules, the BIP39 list, redaction
 node tests/mod-watch-service.test.mjs    # the watcher, model tier, adapter and settings, against a fake API
+node tests/bugspot.test.mjs               # what reads like a bug report (the chat channels), and what does not
 node tests/mod-watch-battery.test.mjs    # the cases of the second review: what must never be a removal request, and the scam wording and dodges that must
 ```
 

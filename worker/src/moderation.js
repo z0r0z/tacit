@@ -8,6 +8,7 @@
 //   /jail member, /unjail member       holds a person out of the community channels (their roles are taken off and kept) while the moderators look, and gives them back
 //   POST /mod/flag                     reports from the message watcher (discord-watch, an always-on service that reads the server's messages): a notice in the mod-log with Remove / Timeout / Ignore buttons,
 //                                      and, only when MOD_WATCH_AUTODELETE=1, automatic removal of the few kinds of message that are never legitimate (a recovery phrase posted or asked for, a look-alike of our own site)
+//   POST /mod/stray                    the watcher's report of a NEW message in a chat channel that reads like a bug report (BUGWARN_MODE: off | shadow; see "a bug report in a chat channel" below)
 //
 // Every action: needs a moderator (MOD_USER_IDS, or a role in MOD_ROLE_IDS) in the community server (DISCORD_GUILD_ID: without it nothing is enabled); refuses staff, bots, anyone holding a
 // moderator or administrator permission, and the bot itself as targets; is capped per moderator per hour (MOD_MAX_PER_HOUR, default 30); goes in Discord's audit log with the moderator's name and id;
@@ -17,7 +18,7 @@
 // caps a person opening and closing tickets could pile channels up toward Discord's limit.
 // Jail needs a role and a channel made for it (MOD_QUARANTINE_ROLE_ID, MOD_QUARANTINE_CHANNEL_ID; the names are the owner's to choose): the role has no permissions of its own and the channel is the only place it can see.
 // KV keys: mod:s:<guild>:<user> (strike times), mod:t:<nonce> (a removal waiting for its timeout choice), mod:rk:<nonce> (a notice to the reviewers), mod:q:<guild>:<user> (the roles of a quarantined person), mod:rl:<user>:<hour> (the hourly count), mod:k:<nonce> (a kick waiting for its confirmation), ticket:c:<channel> (an open ticket), ticket:u:<user> (that person's open ticket, or "pending" while
-// it is being made), ticket:open (the list), ticket:cd:<user> (a one-minute cooldown), ticket:n:<user|all>:<day> (tickets opened today).
+// it is being made), ticket:open (the list), ticket:cd:<user> (a one-minute cooldown), ticket:n:<user|all>:<day> (tickets opened today). mod:bw:<mode>:<guild>:<user> (the times of a person's bug-report strikes), mod:bm:<message> (a stray already handled), mod:bwr:<minute> and mod:bwn:<ten minutes> (the brakes).
 import { SILENT } from './nudger.js';
 import { cleanText, wellFormed } from './pr-agent.js';
 
@@ -415,11 +416,79 @@ async function processFlag(env, flag, { wantsAuto, copyOnly }, fetchImpl) {
   return { status: 200, nonce, body: { ok: true, handled: 'removed' } };
 }
 
-// -> { counts: { rule: { flagged, removed, ignored, wrong } }, autodelete }
+// -> { counts: { rule: { flagged, removed, ignored, wrong } }, autodelete, stray: { mode, counts } }
 export async function watchStats(env) {
   const counts = {};
   for (const id of WATCH_RULES) { counts[id] = {}; for (const e of WATCH_EVENTS) counts[id][e] = Number(await env.REGISTRY_KV.get(`mod:st:${id}:${e}`)) || 0; }
-  return { counts, autodelete: env.MOD_WATCH_AUTODELETE === '1' };
+  const stray = { mode: bugwarnMode(env), counts: {} };
+  for (const e of BW_EVENTS) stray.counts[e] = Number(await env.REGISTRY_KV.get(`mod:st:stray:${e}`)) || 0;
+  return { counts, autodelete: env.MOD_WATCH_AUTODELETE === '1', stray };
+}
+
+// ---- a bug report in a chat channel ("a stray") -----------------------------------------------------------------------------------------------------------
+// The watcher (discord-watch/bugspot.mjs) hands over a NEW message in one of the chat channels that reads like a bug report (the bugs channel is where the maintainers look). This is forward-looking only: a
+// report about a message older than BUGWARN_MAX_AGE_MINUTES (default 60; read from the message's own id) is ignored, so nothing that was said before can ever count, and the count of a person starts empty.
+// BUGWARN_MODE: off (the default: nothing is kept, nothing is posted) | shadow (it is counted, and the moderators' log gets a silent "Would warn" note: nothing is sent to the person). Anything else is off.
+// A strike is counted when the last one is at least BUGWARN_GAP_MINUTES old (default 60: a burst of messages is one strike, and a person can read the reminder before the next can land); strikes expire after 30
+// days; at BUGWARN_STRIKES (default 3) the ladder would end in a jail, and the count starts again. The count is kept per mode (mod:bw:<mode>:<guild>:<user>), so what was counted in shadow never carries over
+// to a live mode. Staff are never counted. Brakes: BUGWARN_PER_MIN (default 30) reports a minute; at most 20 "Would warn" notes in ten minutes (the rest are counted, not posted).
+const BW_MS = 30 * 86400000, BW_EVENTS = ['hit', 'struck', 'same', 'staff', 'old', 'busy'];
+const bugwarnMode = (env) => { const m = String(env.BUGWARN_MODE ?? '').trim().toLowerCase(); return m === 'shadow' ? m : 'off'; };
+const bwNumber = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : d; };
+const snowflakeMs = (id) => Number((BigInt(id) >> 22n) + 1420070400000n);   // when Discord made this id (a message's id says when it was written)
+const straying = new Set();   // one message, and one person, at a time in this process
+
+export function parseStray(b, env) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'body must be an object' };
+  if (!snowflake(env.DISCORD_GUILD_ID) || b.guild !== env.DISCORD_GUILD_ID) return { error: 'wrong server' };
+  for (const k of ['channel', 'message']) if (typeof b[k] !== 'string' || !snowflake(b[k])) return { error: `${k} must be an id (a string)` };
+  if (typeof b.author?.id !== 'string' || !snowflake(b.author.id)) return { error: 'author.id must be an id (a string)' };
+  const matched = (Array.isArray(b.matched) ? b.matched : []).slice(0, 3).map((x) => plain(x, 40)).filter(Boolean);
+  const roles = (Array.isArray(b.author.roles) ? b.author.roles : []).slice(0, 60).map(String).filter(snowflake);
+  return { stray: { guild: b.guild, channel: b.channel, channelName: plain(b.channelName, 60) || 'channel', message: b.message, author: { id: b.author.id, name: plain(b.author.username, 40) || 'someone', roles },
+    snippet: cleanText(b.snippet, 300).replace(/\s*\n+\s*/g, ' '), matched, joinedDays: b.joinedDays != null && Number.isFinite(Number(b.joinedDays)) ? Math.max(0, Math.round(Number(b.joinedDays))) : null } };
+}
+async function bwTimes(env, mode, guild, user, now) {
+  try { return JSON.parse((await env.REGISTRY_KV.get(`mod:bw:${mode}:${guild}:${user}`)) || '[]').filter((t) => Number.isFinite(t) && now - t < BW_MS); } catch { return []; }
+}
+
+// -> { status, body }
+export async function handleStray(env, body, fetchImpl = fetch, now = Date.now()) {
+  const { stray, error } = parseStray(body, env); if (error) return { status: 400, body: { ok: false, error } };
+  const mode = bugwarnMode(env), kv = env.REGISTRY_KV;
+  if (mode === 'off') return { status: 200, body: { ok: true, handled: 'off' } };
+  const done = (handled, extra = {}) => ({ status: 200, body: { ok: true, handled, ...extra } });
+  // forward-looking: only what was written just now (a message from the future is not believable either)
+  const age = now - snowflakeMs(stray.message), maxAge = bwNumber(env.BUGWARN_MAX_AGE_MINUTES, 60, 1, 1440) * 60000;
+  if (age > maxAge || age < -300000) { await bump(env, 'stray', 'old'); return done('old'); }
+  if (list(env.MOD_USER_IDS).includes(stray.author.id) || stray.author.roles.some((r) => list(env.MOD_ROLE_IDS).includes(r))) { await bump(env, 'stray', 'staff'); return done('staff'); }
+  if (!env.DISCORD_BOT_TOKEN || !snowflake(env.MOD_LOG_CHANNEL_ID)) return { status: 503, body: { ok: false, error: 'the mod-log channel is not set up' } };
+  const lockMsg = `m:${stray.message}`, lockUser = `u:${stray.guild}:${stray.author.id}`, kMsg = `mod:bm:${stray.message}`;
+  if (straying.has(lockMsg) || (await kv.get(kMsg))) return done('duplicate');
+  if (straying.has(lockUser)) { await bump(env, 'stray', 'busy'); return done('busy'); }   // another report from the same person is being counted: it is the same burst
+  const minute = Math.floor(now / 60000), kRate = `mod:bwr:${minute}`, n = Number(await kv.get(kRate)) || 0;
+  if (n >= bwNumber(env.BUGWARN_PER_MIN, 30, 1, 600)) return { status: 429, body: { ok: false, error: 'too many reports this minute' } };
+  await kv.put(kRate, String(n + 1), { expirationTtl: 120 });
+  straying.add(lockMsg); straying.add(lockUser); await kv.put(kMsg, 'pending', { expirationTtl: 120 });
+  try {
+    const gap = bwNumber(env.BUGWARN_GAP_MINUTES, 60, 1, 1440) * 60000, limit = bwNumber(env.BUGWARN_STRIKES, 3, 1, 10), key = `mod:bw:${mode}:${stray.guild}:${stray.author.id}`;
+    const times = await bwTimes(env, mode, stray.guild, stray.author.id, now), same = times.length > 0 && now - times[times.length - 1] < gap;
+    await bump(env, 'stray', 'hit');
+    if (same) { await bump(env, 'stray', 'same'); await kv.put(kMsg, '1', { expirationTtl: 2 * 86400 }); return done('same-burst', { strike: times.length }); }
+    const next = [...times, now].slice(-20), count = next.length, ends = count >= limit;
+    if (ends) await kv.delete(key); else await kv.put(key, JSON.stringify(next), { expirationTtl: 31 * 86400 });   // (the ladder ends in a jail: after it the count starts again)
+    await bump(env, 'stray', 'struck');
+    // the note: silent, nothing in it can ping, the person's own words in a code block, their name in code formatting
+    const kNote = `mod:bwn:${Math.floor(now / 600000)}`, notes = Number(await kv.get(kNote)) || 0; let posted = 'capped';
+    if (notes < 20) {
+      await kv.put(kNote, String(notes + 1), { expirationTtl: 1200 });
+      const words = stray.matched.map((w) => `\`${w}\``).join(' ');
+      posted = await logged(env, `**Would warn** · <@${stray.author.id}> (\`${stray.author.name}\`) in <#${stray.channel}> · strike ${count} of ${limit}${stray.joinedDays != null ? ` · joined ${stray.joinedDays} d ago` : ''}\nShadow mode: ${ends ? 'the ladder would end in a jail here' : 'a friendly reminder would be sent'}, and nothing was sent to them. Looks like a bug report${words ? ` (${words})` : ''}.\n\`\`\`\n${stray.snippet}\n\`\`\`\nhttps://discord.com/channels/${stray.guild}/${stray.channel}/${stray.message}`, fetchImpl);
+    }
+    await kv.put(kMsg, '1', { expirationTtl: 2 * 86400 });
+    return done('shadow', { strike: count, ...(posted === 'failed' ? { note: 'failed' } : {}) });
+  } catch (e) { await kv.delete(kMsg); console.error('stray report failed:', e?.message); return { status: 502, body: { ok: false, error: 'could not handle the report' } }; }
+  finally { straying.delete(lockMsg); straying.delete(lockUser); }
 }
 
 const resolved = (interaction, line) => update(`${String(interaction.message?.content || '').slice(0, 1780)}\n_${line}_`);

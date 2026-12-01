@@ -7,9 +7,10 @@
 // config:  { guildId, apiUrl, secret, botUserId (may be set later), modUserIds, modRoleIds, ignoreChannels (Set), newMemberDays, allowInvites (Set), retryDelayMs, apiTimeoutMs }
 // The report goes to POST {apiUrl}/mod/flag with the bearer secret; see README.md for the body.
 // Besides a flag it also hands over: bug(message) for a new report in the bugs channel (config.bugsChannelId), and approve(reaction) for a ✅ from the bugs channel or from any channel everyone can read
-// (POST /bugs/report and /bugs/approve).
+// (POST /bugs/report and /bugs/approve), and stray(message) for a NEW message in one of the chat channels (WATCH_STRAY_CHANNELS) that reads like a bug report (POST /mod/stray; bugspot.mjs says what that is).
 import { createHash } from 'node:crypto';
 import { evaluate, makeTracker, redactSecrets } from './rules.mjs';
+import { looksLikeBugReport } from './bugspot.mjs';
 
 // anyone holding one of these is staff as far as the watcher goes: administrator, kick, ban, manage channels / server / messages / roles, moderate members
 const STAFF_MASK = 8n | 2n | 4n | 16n | 32n | 8192n | (1n << 28n) | (1n << 40n);
@@ -43,7 +44,7 @@ export function startTallyLog({ take, say, minutes, ready = () => true, every = 
 // `around(channelId, messageId)` (optional) reads a ✅'s message and its neighbours from the channel (adapter.mjs readAround); without it a ✅ goes over with nothing but the ids.
 // `where(channelId)` (optional) says what a channel is (adapter.mjs plainChannel); without it a ✅ is heard in the bugs channel only.
 export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Date.now, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), around = null, where = null }) {
-  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, aroundTimeoutMs: 6000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), askChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
+  const cfg = { newMemberDays: 7, retryDelayMs: 500, apiTimeoutMs: 8000, aroundTimeoutMs: 6000, modUserIds: [], modRoleIds: [], ignoreChannels: new Set(), askChannels: new Set(), strayChannels: new Set(), allowInvites: new Set(), allowHosts: new Set(), ...config };
   const tracker = makeTracker();
   const reportedIds = new Map();                                        // message id -> Set of reason sets sent
   const lanes = new Map();                                              // author|reasons -> { tail: the last report queued for that person, depth: how many are waiting }
@@ -224,6 +225,36 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     } catch (e) { try { log(`bug error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   })());
 
+  // A bug report in a chat channel. Only a NEW message counts (not an edit, not a reply: a reply is part of a conversation, often somebody helping), from a member (not staff, not a bot), in a channel named in
+  // WATCH_STRAY_CHANNELS (or a thread of one), and not one that tags the bot (that asks for a maintainer on purpose, and is answered as a tag). bugspot.mjs decides, on the text with secrets masked; a hit goes to
+  // the API as a stray, with the masked start of the text and the words that matched. What is done about it (a count, a note to the moderators, later a warning) is the API's. The log carries ids only, never
+  // the text; it never throws.
+  const strayIds = new Map();                                           // message id -> true (a message is reported once)
+  const stray = (m) => track((async () => {
+    try {
+      if (!cfg.strayChannels.size || !m || String(m.guildId) !== String(cfg.guildId)) return { skipped: 'not a stray channel' };
+      const channel = String(m.channelId), parent = m.parentChannelId ? String(m.parentChannelId) : '';
+      if (!cfg.strayChannels.has(channel) && !(parent && cfg.strayChannels.has(parent))) return { skipped: 'not a stray channel' };
+      if (cfg.ignoreChannels.has(channel) || (parent && cfg.ignoreChannels.has(parent)) || inBugs(m.guildId, channel)) return { skipped: 'ignored channel' };
+      const name = String(m.channelName ?? '').toLowerCase();
+      if (name.startsWith('ticket-') || name.startsWith('closed-')) return { skipped: 'ignored channel' };
+      if (m.authorBot || m.webhookId || m.system || m.edited || m.replyToId) return { skipped: 'not a new message' };
+      if (config.botUserId && String(m.authorId) === String(config.botUserId)) return { skipped: 'own message' };
+      if (isStaff(m)) return { skipped: 'staff' };
+      const botId = String(config.botUserId ?? '').replace(/\D/g, '');
+      if (botId && new RegExp(`<@!?${botId}>`).test(String(m.content ?? ''))) return { skipped: 'tags the bot' };
+      if (strayIds.has(String(m.id))) return { skipped: 'already reported' };
+      const text = redactSecrets(String(m.content ?? '')), shots = Math.min(10, Math.max(0, Math.floor(Number(m.images)) || 0)), seen = looksLikeBugReport(text, { images: shots });
+      if (!seen.hit) return { skipped: 'not a report' };
+      remember(strayIds, String(m.id), true);
+      const joined = m.joinedTimestamp ? Math.max(0, (now() - Number(m.joinedTimestamp)) / 86400000) : null;
+      const r = await post({ guild: m.guildId, channel, channelName: plain(name, 60), message: String(m.id), author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown', roles: (m.memberRoleIds || []).map(String).slice(0, 60) },
+        snippet: cutSnippet(text, 300), matched: seen.matched, joinedDays: joined == null ? null : Math.round(joined * 10) / 10 }, '/mod/stray');
+      log(`stray report message=${m.id} author=${m.authorId} channel=${channel} ${r.ok ? `sent handled=${r.handled || 'ok'}` : `FAILED status=${r.status || 'no answer'}`}`);
+      return { sent: r.ok, status: r.status, handled: r.handled };
+    } catch (e) { try { log(`stray error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
+  })());
+
   // What goes along with a ✅: the checked message as it is NOW (an edit since the report counts), the few messages before and after it, and the message it replies to, so that a report spread
   // over several messages (a screenshot first, the words after) is read whole. Every text is masked here (a recovery phrase or a key never leaves this process), and a neighbour is left out when it is
   // from a bot, is not an ordinary message or reply, has nothing in it, is more than two hours away from the checked message, or the rules would flag it (a scam is not handed on as context).
@@ -290,9 +321,9 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   })());
 
   // A new message, as index.mjs hands it over: read for moderation first, and only one the rules did not flag goes on to the bugs flow (a scam posted in the bugs channel is not thanked).
-  async function message(m) { const r = await handle(m); if (!r?.rules?.length) { const b = await bug(m); if (b?.skipped) await tagged(m); } return r; }   // (a tag is looked at only when the message was not taken as a new report)
+  async function message(m) { const r = await handle(m); if (!r?.rules?.length) { const b = await bug(m); if (b?.skipped) { const t = await tagged(m); if (t?.skipped) await stray(m); } } return r; }   // (a tag is looked at only when the message was not taken as a new report, and a stray only when it was neither)
 
   // resolves once every message that is being looked at has been dealt with (the service waits for this, briefly, when it is stopped)
   const drain = async () => { while (active.size) await Promise.allSettled([...active]); };
-  return { handle, message, bug, tagged, approve, isStaff, drain, takeTally };
+  return { handle, message, bug, tagged, stray, approve, isStaff, drain, takeTally };
 }

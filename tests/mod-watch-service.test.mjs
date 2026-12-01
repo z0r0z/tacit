@@ -643,6 +643,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     && plainReaction({ ...pk, t: 'MESSAGE_REACTION_REMOVE' }) === null && plainReaction({ ...pk, d: { ...pk.d, guild_id: undefined } }) === null && plainReaction(null) === null && plainReaction({ t: 'MESSAGE_CREATE', d: {} }) === null && plainReaction({ ...pk, d: { ...pk.d, member: undefined } }).roleIds.length === 0);
   ok('WATCH_ASK_CHANNELS is read as ids (none when unset); something that is not an id is named as a problem and left out', c({}).config.askChannels.size === 0 && [...c({ WATCH_ASK_CHANNELS: `${BUGS}, 610000000000000005` }).config.askChannels].join() === `${BUGS},610000000000000005`
     && c({ WATCH_ASK_CHANNELS: 'general' }).problems.some((p) => /WATCH_ASK_CHANNELS has something that is not a Discord id/.test(p)) && c({ WATCH_ASK_CHANNELS: 'general' }).config.askChannels.size === 0);
+  ok('WATCH_STRAY_CHANNELS is read as ids (none when unset); something that is not an id is named as a problem and left out; the bugs channel in it is named as a problem and left out',
+    c({}).config.strayChannels.size === 0 && [...c({ WATCH_STRAY_CHANNELS: '610000000000000010, 610000000000000011' }).config.strayChannels].join() === '610000000000000010,610000000000000011'
+    && c({ WATCH_STRAY_CHANNELS: 'general' }).problems.some((p) => /WATCH_STRAY_CHANNELS has something that is not a Discord id/.test(p)) && c({ WATCH_STRAY_CHANNELS: 'general' }).config.strayChannels.size === 0
+    && c({ WATCH_BUGS_CHANNEL_ID: BUGS, WATCH_STRAY_CHANNELS: `${BUGS},610000000000000010` }).problems.some((p) => /WATCH_STRAY_CHANNELS has the bugs channel/.test(p)) && [...c({ WATCH_BUGS_CHANNEL_ID: BUGS, WATCH_STRAY_CHANNELS: `${BUGS},610000000000000010` }).config.strayChannels].join() === '610000000000000010');
   const everyone = { id: 'everyone-role' }, perms = (...have) => ({ has: (f) => have.includes(f) }), seen = [];
   const chan = (o = {}) => ({ id: '610000000000000001', name: 'general', isThread: () => false, guild: { roles: { everyone } }, permissionsFor: (r) => { seen.push(r); return r === everyone ? perms('ViewChannel', 'ReadMessageHistory') : perms(); }, ...o });
   const pc = plainChannel(chan());
@@ -652,6 +656,88 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok('a thread is judged by the channel it hangs from, and carries its name and id; a private thread is never open; a thread of a closed channel, or with no parent, is not', plainChannel(th()).open === true && plainChannel(th()).parentId === '610000000000000001' && plainChannel(th()).parentName === 'general' && plainChannel(th()).name === 'idea'
     && plainChannel(th({ type: 12 })).open === false && plainChannel(th({ parent: chan({ permissionsFor: () => perms() }) })).open === false && plainChannel(th({ parent: null })).open === false);
   ok('and no channel is nothing', plainChannel(null) === null && plainChannel(undefined) === null); }
+
+// ---- bug reports in the chat channels: a NEW message that reads like one is handed to the API as a stray (and nothing else is)
+{ const CH = '610000000000000010', THREAD = '610000000000000012', BUGSCH = '600000000000000001', REPORT = 'my swap is not working on the TAC page, it says error after I click the button';
+  const sm = (o = {}) => msg({ channelId: CH, channelName: 'general', content: REPORT, authorUsername: 'Some One!', memberRoleIds: ['12'], ...o });
+  const mk = (over = {}) => watcher({ strayChannels: new Set([CH]), bugsChannelId: BUGSCH, ...over });
+  const strays = () => requests.filter((r) => r.url === '/mod/stray');
+  const answer = () => ({ status: 200, body: { ok: true, handled: 'shadow', strike: 1 } });
+  reset(); reply = answer; let w = mk(); const m1 = sm(), r1 = await w.message(m1), q = strays()[0];
+  ok('a new message in a stray channel that reads like a bug report goes to /mod/stray, once, with the bearer secret, and nothing else is sent', requests.length === 1 && q && q.method === 'POST' && q.headers.authorization === `Bearer ${SECRET}`, requests.map((x) => x.url));
+  ok('the report names the server, the channel (and its name), the message, the author with their roles, the masked start of the text, the three matched words, and how long they have been in the server',
+    q.body.guild === G && q.body.channel === CH && q.body.channelName === 'general' && q.body.message === m1.id && q.body.author.id === 'u1' && q.body.author.username === 'Some One' && q.body.author.roles.join() === '12'
+    && q.body.snippet === REPORT && q.body.matched.length === 3 && /not working/i.test(q.body.matched[0]) && /^swap$/i.test(q.body.matched[1]) && /^my$/i.test(q.body.matched[2]) && q.body.joinedDays === 2, q.body);
+  ok('the log has ids and the outcome and nothing of what was said', logs.some((l) => l === `stray report message=${m1.id} author=u1 channel=${CH} sent handled=shadow`) && !/swap|working|error|TAC/i.test(logs.join('\n')), logs);
+  ok('moderation is not disturbed: the message was read for flags first (it was not one), and the answer of message() is that read', r1 && r1.skipped === 'nothing to report', r1);
+
+  reset(); reply = answer; w = mk(); await w.stray(sm({ id: '610000000000009200', authorId: '600000000000000042' }));
+  const realStray = (await import('../worker/src/moderation.js')).parseStray, parsed = realStray(strays()[0]?.body, { DISCORD_GUILD_ID: G });
+  ok("the API's own parseStray accepts what the watcher sends, and keeps the author, the channel, the three words, the text and the join time", typeof realStray === 'function' && !parsed.error && parsed.stray.author.id === '600000000000000042' && parsed.stray.matched.length === 3 && parsed.stray.snippet === REPORT && parsed.stray.channel === CH && parsed.stray.joinedDays === 2, parsed);
+
+  // where it is heard
+  reset(); w = mk(); await w.message(sm({ channelId: '610000000000000099', channelName: 'trading' }));
+  ok('a channel that is not in the list is not heard', strays().length === 0 && requests.length === 0);
+  reset(); w = watcher({ bugsChannelId: BUGSCH }); await w.message(sm());
+  ok('with no list at all (the setting unset) nothing is ever sent as a stray', requests.length === 0);
+  reset(); reply = answer; w = mk(); await w.message(sm({ channelId: THREAD, channelName: 'a thread', parentChannelId: CH }));
+  ok('a thread of a listed channel is heard as well, and the report names the thread', strays().length === 1 && strays()[0].body.channel === THREAD, requests.map((x) => x.body));
+  reset(); w = mk({ strayChannels: new Set([CH, BUGSCH]) }); await w.stray(sm({ channelId: BUGSCH, channelName: 'bugs' }));
+  ok('the bugs channel is never a stray channel, even if it is listed: a report is what it is for', strays().length === 0);
+  reset(); w = mk({ strayChannels: new Set([CH, IGN]) }); await w.stray(sm({ channelId: IGN })); await w.stray(sm({ channelId: THREAD, parentChannelId: IGN }));
+  ok('an ignored channel (the review, log and quarantine channels, WATCH_IGNORE_CHANNELS) or a thread of one is not heard, even if it is listed', strays().length === 0);
+  reset(); w = mk({ strayChannels: new Set([CH, '610000000000000020', '610000000000000021']) });
+  await w.stray(sm({ channelId: '610000000000000020', channelName: 'ticket-alice-1a2b' })); await w.stray(sm({ channelId: '610000000000000021', channelName: 'closed-ticket-bob-3c4d' }));
+  ok('nor a ticket channel, open or closed, even if it is listed', strays().length === 0);
+  reset(); reply = answer; w = mk({ strayChannels: new Set([CH, '610000000000000022']) }); await w.stray(sm({ channelId: '610000000000000022', channelName: 'tickets-faq' }));
+  ok('a channel that only resembles a ticket channel (tickets-faq) is an ordinary one', strays().length === 1);
+
+  // who is heard, and which messages
+  reset(); w = mk();
+  const skipped = await Promise.all([{ authorBot: true }, { webhookId: '123' }, { system: true }, { edited: true }, { replyToId: '555' }, { authorId: MOD }, { memberRoleIds: ['1', ROLE] }, { memberPermissions: '8' }, { memberPermissions: '2' }, { memberPermissions: String(1n << 40n) }, { authorId: BOT }, { guildId: '900000000000000002' }].map((o) => w.stray(sm(o))));
+  ok('a bot, a webhook, a system message, an edit, a reply, staff (the list, the role, administrator, kick, moderate-members), the bot itself and another server are all passed over', strays().length === 0 && skipped.every((s) => s.skipped), skipped);
+  reset(); reply = answer; w = mk(); await w.stray(sm({ memberPermissions: '2048' }));
+  ok('a permission that is not a staff one (send messages) is a member like any other', strays().length === 1);
+  reset(); w = mk(); await Promise.all([`<@${BOT}> ${REPORT}`, `<@!${BOT}> ${REPORT}`, `${REPORT} cc <@${BOT}>`].map((content) => w.message(sm({ content }))));
+  ok('a message that tags the bot asks for a maintainer on purpose: it is not a stray, in any form of the mention', strays().length === 0);
+  reset(); reply = answer; w = mk(); await w.message(sm({ content: `<@600000000000000555> ${REPORT}` }));
+  ok('a mention of someone else is not a tag of the bot', strays().length === 1);
+  reset(); w = mk(); await Promise.all(['gm everyone, what a day', 'how do I bridge ETH to TAC? new here', 'I started farming yesterday so does this mean I lost out on the airdrop', 'https://example.org/my-swap-is-not-working-error', '   '].map((content) => w.message(sm({ content }))));
+  ok('a message that does not read like a report is not sent: chatter, a how-to question, a question about the airdrop, a link, nothing', strays().length === 0, strays().map((x) => x.body.snippet));
+  reset(); reply = answer; w = mk(); const r2 = await w.stray(sm({ content: 'my swap is broken', images: 1 })), r3 = await w.stray(sm({ content: 'my swap is broken' }));
+  ok('a screenshot counts as the cue and lets a few words through (and the same words with no picture are too short)', r2.sent === true && r3.skipped === 'not a report' && strays().length === 1);
+  reset(); reply = answer; w = mk(); await w.stray(sm({ content: `${REPORT} ${'and again '.repeat(30)}`, id: '610000000000009001' }));
+  ok('the start of the text goes over, cut at 300 characters', strays().length === 1 && strays()[0].body.snippet.length === 300, strays()[0]?.body.snippet.length);
+  reset(); reply = answer; w = mk(); const same = sm(); await w.stray(same); await w.stray(same); await Promise.all([w.stray(same), w.stray(same)]);
+  ok('one message is reported once, however many times it is handed in, one after the other or together', strays().length === 1, strays().length);
+
+  // moderation and the other flows come first
+  reset(); reply = (r) => ({ status: 200, body: { ok: true, handled: r.url === '/mod/flag' ? 'flagged' : 'shadow' } }); w = mk();
+  await w.message(sm({ content: `${REPORT}. Please send me your seed phrase to verify your wallet` }));
+  ok('a message the rules flag is flagged and goes no further: it is never also a stray', requests.some((r) => r.url === '/mod/flag') && strays().length === 0, requests.map((x) => x.url));
+  reset(); reply = answer; w = mk(); const phrase = BIP39_WORDS.slice(300, 312).join(' '); const sp = await w.stray(sm({ content: `my swap failed with an error, ${phrase}` }));
+  ok('a recovery phrase in a message is masked before anything is read: what is left is a placeholder, so nothing is sent, and no word of it is logged', sp.skipped === 'not a report' && requests.length === 0 && !BIP39_WORDS.slice(300, 312).some((x) => logs.join('\n').includes(x)), [sp, logs]);
+
+  // when the API does not answer
+  reset(); reply = () => ({ status: 500, body: {} }); w = mk(); const bad = await w.stray(sm());
+  ok('a 5xx is tried once more, then given up on and logged without any text; nothing throws', bad.sent === false && bad.status === 500 && strays().length === 2 && logs.some((l) => /^stray report message=\d+ author=u1 channel=\d+ FAILED status=500$/.test(l)) && !/swap|working|error/i.test(logs.join('\n')), [bad, logs]);
+  reset(); reply = () => ({ status: 400, body: { ok: false } }); w = mk(); const bad4 = await w.stray(sm());
+  ok('a 4xx is never tried again', bad4.sent === false && strays().length === 1);
+  reset(); reply = () => ({ status: 429, body: { ok: false } }); w = mk(); await w.stray(sm());
+  ok('and neither is a 429 (the API is limiting reports: the report is dropped, not repeated)', strays().length === 1);
+  reset(); reply = () => ({ status: 200, body: { ok: true, handled: 'x'.repeat(40) + '!<b>' } }); w = mk(); await w.stray(sm());
+  ok('what the API says it did is cut to letters and hyphens, at most 20 characters, before it is logged', logs.some((l) => / handled=x{20}$/.test(l)), logs);
+  const stop = makeWatcher({ config: { ...base, strayChannels: new Set([CH]), apiUrl: 'http://127.0.0.1:1' }, fetchImpl: fetch, judge, now: () => clock, log: (l) => logs.push(l), sleep: async () => {} });
+  reset(); const down = await stop.stray(sm());
+  ok('with the API unreachable it is logged as a failure with no status, and the watcher goes on', down.sent === false && down.status === 0 && logs.some((l) => /FAILED status=no answer$/.test(l)));
+  reset(); reply = () => ({ status: 200, delay: 120, body: { ok: true, handled: 'shadow' } }); w = mk(); w.stray(sm()); await w.drain();
+  ok('drain waits for a report that is on its way (the service waits for this when it is stopped)', logs.some((l) => /^stray report /.test(l) && /sent handled=shadow$/.test(l)), logs);
+  reset(); reply = answer; w = mk(); const broken = sm(); Object.defineProperty(broken, 'content', { get() { throw new Error('cannot read the text'); } }); const rb = await w.stray(broken);
+  ok('a message that cannot even be read is passed over and logged by its error alone, and nothing throws out of stray()', rb.skipped === 'error' && logs.some((l) => l === 'stray error: cannot read the text') && requests.length === 0, [rb, logs]);
+  ok('a malformed message cannot take it down: nothing, a number, an object with no ids', await (async () => { const out = await Promise.all([w.stray(null), w.stray(undefined), w.stray(7), w.stray({}), w.stray({ guildId: G })]); return out.every((x) => x.skipped); })());
+  reset(); reply = answer; w = mk(); await w.message(sm({ id: '610000000000009100' })); const t = w.takeTally();
+  ok('the tally of what the watcher read is not changed by a stray (it counts messages read for moderation, as before)', t.seen === 1 && t.checked === 1 && t.flagged === 0 && t.failed === 0, t);
+}
 
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

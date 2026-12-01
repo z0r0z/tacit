@@ -28,7 +28,7 @@ const around = async (channelId, messageId) => { const channel = await current?.
 // (what a channel is, for a ✅ outside the bugs channel: from the connection's own cache, or one REST call for a thread; nothing known is nothing heard)
 const where = async (channelId) => { try { return plainChannel(await current?.channels.fetch(channelId)); } catch { return null; } };
 watcher = makeWatcher({ config, judge: config.agentSecret ? makeJudge({ config }) : null, log: say, around, where });
-say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s), ${config.statsMinutes > 0 ? `a stats line every ${config.statsMinutes} min` : 'no stats line'}`);
+say(`starting: server ${config.guildId}, reports to ${config.apiUrl}, model tier ${config.agentSecret ? 'on' : 'off (no AGENT_SECRET)'}, ${config.ignoreChannels.size} ignored channel(s), ${config.strayChannels.size} chat channel(s) read for bug reports, ${config.statsMinutes > 0 ? `a stats line every ${config.statsMinutes} min` : 'no stats line'}`);
 // one line of counts every WATCH_STATS_MINUTES (no text, no names, no ids): how many messages it was handed, how many the rules read, how many were flagged, and whether the connection is up
 startTallyLog({ take: watcher.takeTally, say, minutes: config.statsMinutes, ready: () => !!current?.isReady?.() });
 
