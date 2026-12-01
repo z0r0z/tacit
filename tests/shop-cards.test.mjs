@@ -234,6 +234,6 @@ test('Project AEON is a collection like the others: its kind, name, ids and the 
 test('how long ago a sale was, in a short phrase', () => {
   const now = 1_800_000_000;
   assert.equal(agoText(now - 30, now), 'just now'); assert.equal(agoText(now - 600, now), '10 min ago'); assert.equal(agoText(now - 3 * 3600, now), '3 h ago');
-  assert.equal(agoText(now - 2 * 86400, now), '2 days ago'); assert.match(agoText(now - 30 * 86400, now), /^[A-Z][a-z]{2} \d{1,2}$/);
+  assert.equal(agoText(now - 2 * 86400, now), '2 days ago'); assert.equal(agoText(now - 86400, now), '1 day ago'); assert.match(agoText(now - 30 * 86400, now), /^[A-Z][a-z]{2} \d{1,2}$/);
   assert.equal(agoText(0, now), ''); assert.equal(agoText(now + 500, now), 'just now', 'a clock a little ahead is not a negative time');
 });

@@ -390,6 +390,6 @@ export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   if (d < 90) return 'just now';
   if (d < 3600) return `${Math.round(d / 60)} min ago`;
   if (d < 86400) return `${Math.round(d / 3600)} h ago`;
-  if (d < 14 * 86400) return `${Math.round(d / 86400)} days ago`;
+  if (d < 14 * 86400) { const n = Math.round(d / 86400); return `${n} ${n === 1 ? 'day' : 'days'} ago`; }
   return new Date(Number(at) * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
