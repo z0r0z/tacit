@@ -104,12 +104,16 @@ const WALLET_READS = new Set(['eth_call', 'eth_getBalance', 'eth_gasPrice', 'eth
 // after WALLET_HOLD_MS.
 const WALLET_LIVE = 2, WALLET_HOLD_MS = 30e3;
 let walletLive = 0;
+// The wallet's own node refuses a log read over 10,000 blocks (MetaMask: 'range 171515 exceeds limit of 10000', printed in the console of the page): it takes only a log read with both ends
+// given and inside that span, and a wider one is left to the public nodes.
+const WALLET_LOG_SPAN = 10000;
+const walletLogsFit = (p) => { const f = (Array.isArray(p) && p[0]) || {}, from = blockNo(f.fromBlock), to = blockNo(f.toBlock); return from != null && to != null && to >= from && to - from + 1 <= WALLET_LOG_SPAN; };
 export function walletNode(get) {
   return {
     id: 'wallet',
     usable: (m, p) => {
       const w = get();
-      return walletLive < WALLET_LIVE && !prompts.promptOpen?.() && WALLET_READS.has(m) && typeof w?.request === 'function' && !w.isWalletConnect && !(m === 'eth_call' && (p[0]?.gas || p[2]));
+      return walletLive < WALLET_LIVE && !prompts.promptOpen?.() && WALLET_READS.has(m) && (m !== 'eth_getLogs' || walletLogsFit(p)) && typeof w?.request === 'function' && !w.isWalletConnect && !(m === 'eth_call' && (p[0]?.gas || p[2]));
     },
     send: (m, p) => {
       walletLive++;
