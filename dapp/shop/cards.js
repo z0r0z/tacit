@@ -246,7 +246,9 @@ export function amountText(wei, dp = 4) {
   const g = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac ? `${g}.${frac}` : g;
 }
-export const LASTS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+export const LASTS = [[1, '1 day'], [3, '3 days'], [7, '7 days'], [30, '30 days']];
+// a signed listing stays good until it ends or is called back, so the page offers short lives and starts at three days
+export const DEFAULT_DAYS = 3;
 export const expiryIn = (days, now = Math.floor(Date.now() / 1000)) => BigInt(now + Math.round(Number(days) * 86400));
 export function untilText(expiry, now = Math.floor(Date.now() / 1000)) {
   const s = Number(BigInt(expiry)) - now;
@@ -384,6 +386,14 @@ export const allowedData = (collection) => '0xd63a8e11' + String(collection).rep
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)
+// The wallet's signed listings (foldCards with all: true) for cards it no longer holds: they still sell if the card ever comes back to it while the shop is approved.
+// `held` is the wallet's cards ({ collection, tokenId }); nothing is returned until that list is known.
+export function staleListings(live, who, held) {
+  if (!Array.isArray(held) || !who) return [];
+  const have = new Set(held.map((m) => `${String(m.collection).toLowerCase()}:${BigInt(m.tokenId)}`));
+  return (Array.isArray(live) ? live : []).filter((y) => String(y.listing.seller).toLowerCase() === String(who).toLowerCase()
+    && !have.has(`${String(y.listing.collection).toLowerCase()}:${BigInt(y.listing.tokenId)}`));
+}
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   const d = Math.max(0, now - Number(at));
   if (!Number.isFinite(d) || !at) return '';
