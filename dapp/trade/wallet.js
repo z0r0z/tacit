@@ -27,6 +27,11 @@ export function makeWallet({ rpc, leave = null, busy = () => false }) {
   dispatchEvent(new Event('eip6963:requestProvider'));
   const available = () => {
     const l = [...found.values()];
+    // Brave's own wallet is not always announced: with another wallet installed it is only at window.braveEthereum, and a Brave that does not announce leaves it as window.ethereum.
+    // Either way it is listed beside the announced wallets, unless one of them already is it.
+    for (const b of [globalThis.braveEthereum, globalThis.ethereum?.isBraveWallet ? globalThis.ethereum : null]) {
+      if (b?.request && !l.some((w) => w.provider === b || /brave/i.test(`${w.info?.rdns} ${w.info?.name}`))) l.push({ info: { name: 'Brave Wallet', rdns: 'com.brave.wallet' }, provider: b });
+    }
     if (!l.length && globalThis.ethereum?.request) l.push({ info: { name: 'Browser wallet' }, provider: globalThis.ethereum });
     const rank = (w) => (idOf(w) === last ? 0 : w.provider?.isWalletConnect ? 2 : 1);
     return l.sort((a, b) => rank(a) - rank(b));
