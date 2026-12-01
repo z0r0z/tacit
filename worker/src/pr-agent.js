@@ -270,7 +270,6 @@ export const BUG_REPLIES = {
   started: (run) => `Taking a look at the code now (\`${run}\`). I will post here when there is something.`,
   pr: (url) => `A draft fix is up for review: ${url} (a maintainer reads it before anything is merged).`,
   none: 'I went through the code for this and did not find a change to propose. A maintainer will take a look from here.',
-  suggestion: 'I looked into this and shared what I found with the maintainers. A maintainer will take it from here.',
   failed: 'The code run did not finish this time. A maintainer can react with ✅ again to try once more.',
   limit: 'I have used up the code runs for today. A maintainer can react with ✅ again tomorrow.',
 };
@@ -394,5 +393,6 @@ async function bugFollowUp(env, report, fetchImpl) {
   const failed = report.status === 'unavailable' || report.status === 'error';
   if (failed) { rec.status = 'noted'; delete rec.run; } else { rec.status = 'done'; rec.outcome = report.status; }
   await putBug(env, rec);
-  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : report.status === 'suggestion' ? BUG_REPLIES.suggestion : BUG_REPLIES.none, { ping: String(rec.channel) === String(env.BUGS_CHANNEL_ID) }, fetchImpl);   // (only in the bugs channel is the person who wrote the message told: in any other channel they only chatted)
+  if (report.status === 'suggestion') return;   // what it found went to the review channel for the maintainers: nothing is said in the channel (no line that reads like a dead end)
+  await replyUnder(env, rec, report.status === 'pr' && report.prUrl ? BUG_REPLIES.pr(report.prUrl) : failed ? BUG_REPLIES.failed : BUG_REPLIES.none, { ping: String(rec.channel) === String(env.BUGS_CHANNEL_ID) }, fetchImpl);   // (only in the bugs channel is the person who wrote the message told: in any other channel they only chatted)
 }
