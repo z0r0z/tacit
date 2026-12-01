@@ -33,8 +33,9 @@ export function prBody({ task, result }) {
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 << 20, ...opts });
 
 // Commits the working tree to a new branch and opens a draft PR. dryRun: only says what it would do.
-export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 'main', gh = 'gh', dryRun = false }) {
-  const branch = branchOf(task.id), title = prTitle(result.summary), body = prBody({ task, result });
+// `encoded` ({ title, body }, from netspek.mjs) replaces the plain title, body and commit line when the API wrote them in the team's pidgin.
+export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 'main', gh = 'gh', dryRun = false, encoded = null }) {
+  const branch = branchOf(task.id), title = encoded?.title || prTitle(result.summary), body = encoded?.body || prBody({ task, result });
   if (dryRun) return { dryRun: true, branch, title, body };
   const git = (...a) => sh('git', ['-C', repo, ...a]);
   // The push token (GH_TOKEN, set by the workflow) goes in as a one-shot header for the push alone: it is never written to .git/config, where a test the model wrote could read it.
@@ -57,7 +58,7 @@ export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 
 
 // What the Discord side is told (the API turns it into a message from tacit-bot): the outcome, a short text, which checks failed, and the PR address if there is one.
 // What to say when a run ended with nothing and the model gave no words of its own: how it ended, in plain words (a run that used all its turns was still reading, not blocked by anything)
-const endNote = (r) => (r.finish === 'turns' ? `Used all ${r.turns || 'its'} turns reading the code without settling on a change.` : r.finish === 'stuck' ? 'Stopped: the model kept repeating the same call.' : '');
+const endNote = (r) => (r.finish === 'turns' ? `Still reading the code at the ${r.turns ? `${r.turns}-turn` : 'turn'} limit, with no change settled yet: a hint at where to look would help.` : r.finish === 'stuck' ? 'Went round the same step again; it needs a different way in.' : '');
 export function reportPayload({ task, result, prUrl }) {
   const failed = (result.gates || []).filter((g) => !g.ok).map((g) => `${g.gate}: ${defang(g.note, 120)}`);
   // every check passed but the draft PR could not be opened (a git or gh step failed): Discord is told that, as a suggestion with the reason, and never "Draft PR for review" with no link

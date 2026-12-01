@@ -21,6 +21,7 @@ import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from '
 import { checkPatch } from './gates.mjs';
 import { findGap, findTargets } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
+import { encodePrText } from './netspek.mjs';
 import { cleanExtras } from './extras.mjs';
 import { readScreenshots } from './vision.mjs';
 
@@ -122,7 +123,11 @@ async function main() {
   const finishUp = async () => {
     writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1));
     let prUrl;
-    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') { const d = deliverPr({ repo, task, result }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
+    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') {
+      // the PR's title, body and commit line are written in the team's pidgin by the API (it holds the translator); plain when it cannot
+      const plain = deliverPr({ repo, task, result, dryRun: true }), apiBase = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), apiSecret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
+      const encoded = await encodePrText({ api: apiBase, secret: apiSecret, title: plain.title, body: plain.body }); say(`pull request text: ${encoded ? 'written in netspek' : 'plain'}`);
+      const d = deliverPr({ repo, task, result, encoded }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
     if (dry && result.status === 'pr') { const d = deliverPr({ repo, task, result, dryRun: true }); writeFileSync(join(out, 'pr-body.md'), `# ${d.title}\nbranch: ${d.branch}\n\n${d.body}\n`); }
     if (deliver === 'report' || deliver === 'both') {
       const api = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), secret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
