@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, priceGuide, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -301,4 +301,28 @@ test('the API shelf becomes the page\'s listings and back, and a row that is not
   assert.equal(bad({ id: '0x12' }), 0); assert.equal(bad({ collection: '0x' + '77'.repeat(20) }), 0, 'not a collection the shop shows');
   assert.equal(bad({ tokenId: '1.5' }), 0); assert.equal(bad({ priceTac: '-1' }), 0); assert.equal(bad({ sig: '0x1234' }), 0); assert.equal(bad({ seller: 'nope' }), 0);
   assert.deepEqual(listingsFromApi(null), []); assert.deepEqual(listingsFromApi([null, 5]), []);
+});
+
+test('price guidance: the floor and the last sale of the same kind of card, in the currency asked, with one-tap prices', () => {
+  const Z = ZOMBI, hyb = BigInt(HYBRID_OFFSET) + 5n;
+  const mk = (id, tac, eth, coll = Z, sid = 1) => ({ id: idOf(sid), listing: { ...L, collection: coll, tokenId: BigInt(id), priceTac: BigInt(tac), priceEth: BigInt(eth) } });
+  const list = [mk(1, 12n * E18, 0, Z, 1), mk(2, 10n * E18, 0, Z, 2), mk(3, 0, 5n * 10n ** 16n, Z, 3), mk(Number(hyb), 90n * E18, 0, Z, 4), mk(7, 3n * E18, 0, ZORGZ, 5)];
+  const sales = [{ c: Z, id: '9', eth: false, price: String(11n * E18), at: 100 }, { c: Z, id: '8', eth: false, price: String(9n * E18), at: 300 }, { c: Z, id: '8', eth: true, price: String(4n * 10n ** 16n), at: 400 }, { c: ZORGZ, id: '1', eth: false, price: String(2n * E18), at: 500 }];
+  const g = priceGuide({ list, sales, collection: Z, tokenId: 5n });
+  assert.equal(g.kind, 'zombi'); assert.equal(g.floor, 10n * E18, 'the Zorgified 90 and the zOrg 3 are other kinds'); assert.equal(g.last.price, 9n * E18); assert.equal(g.last.at, 300);
+  assert.deepEqual(g.fills.map(([t, v]) => [t, v]), [['Match the cheapest', 10n * E18], ['5% under', 95n * E18 / 10n], ['Last sale', 9n * E18]]);
+  assert.ok(g.fills.every(([, v]) => v % UNIT === 0n), 'every one-tap price is a whole number of units');
+  assert.equal(priceGuide({ list, sales, collection: Z, tokenId: 5n, own: idOf(2) }).floor, 12n * E18, 'this card\'s own listing is not the floor');
+  const e = priceGuide({ list, sales, collection: Z, tokenId: 5n, eth: true });
+  assert.equal(e.floor, 5n * 10n ** 16n); assert.equal(e.last.price, 4n * 10n ** 16n);
+  assert.equal(priceGuide({ list: [], sales: [], collection: Z, tokenId: 5n }), null);
+  assert.equal(priceGuide({ list, sales, collection: VANITY_MARKET, tokenId: 5n }), null, 'a vanity address is priced by its zeros');
+  const tiny = priceGuide({ list: [mk(1, UNIT, 0)], sales: [], collection: Z, tokenId: 5n });
+  assert.deepEqual(tiny.fills.map(([t]) => t), ['Match the cheapest'], '5% under a one-unit floor would be zero: not offered');
+  const v = mk(1, 5n * E18, 0, VANITY_MARKET);
+  assert.equal(priceGuide({ list: [v], sales: [{ c: VANITY_MARKET, id: '1', eth: false, price: String(5n * E18), at: 1 }], collection: VANITY_MARKET, tokenId: 1n }), null, 'even with vanity listings and sales on the page');
+  const onlySale = priceGuide({ list: [], sales, collection: ZORGZ, tokenId: 4n });
+  assert.equal(onlySale.floor, null); assert.deepEqual(onlySale.fills.map(([t]) => t), ['Last sale']);
+  const same = priceGuide({ list: [mk(1, 10n * E18, 0)], sales: [{ c: Z, id: '9', eth: false, price: String(10n * E18), at: 1 }], collection: Z, tokenId: 5n });
+  assert.deepEqual(same.fills.map(([t]) => t), ['Match the cheapest', '5% under'], 'the last sale is not offered when it equals the floor');
 });

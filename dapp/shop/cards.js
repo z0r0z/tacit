@@ -445,6 +445,33 @@ export function listingsFromApi(rows) {
 }
 export const listingRows = (list) => list.map((x) => ({ id: x.id, collection: x.listing.collection, tokenId: x.listing.tokenId.toString(), seller: x.listing.seller, priceTac: x.listing.priceTac.toString(), priceEth: x.listing.priceEth.toString(),
   tacCommit: x.listing.tacCommit, ethCommit: x.listing.ethCommit, payTo: x.listing.payTo, expiry: x.listing.expiry.toString(), nonce: x.listing.nonce.toString(), sig: x.sig }));
+// What a seller can look at when naming a price: the cheapest live listing and the latest sale of the same kind of card (a Zombi against Zombis, a zOrg against zOrgz), in the
+// currency being priced, and a few one-tap prices from them. `own` is the id of this card's listing already on the shelf (left out of the floor). Vanity addresses are priced
+// by their zeros, not by their kind, so they get none. null when there is nothing to say.
+export function priceGuide({ list = [], sales = [], collection, tokenId, eth = false, own = null }) {
+  const kind = kindOf(collection, tokenId);
+  if (kind === 'vanity') return null;
+  let floor = null, last = null;
+  for (const x of Array.isArray(list) ? list : []) {
+    const L = x.listing;
+    if (kindOf(L.collection, L.tokenId) !== kind || (own && x.id === own)) continue;
+    const p = eth ? L.priceEth : L.priceTac;
+    if (p > 0n && (floor === null || p < floor)) floor = p;
+  }
+  for (const r of Array.isArray(sales) ? sales : []) {
+    if (!r || kindOf(r.c, r.id) !== kind || !!r.eth !== !!eth || !/^\d+$/.test(String(r.price))) continue;
+    if (!last || r.at > last.at) last = { price: BigInt(r.price), at: r.at };
+  }
+  if (floor === null && !last) return null;
+  const fills = [];
+  if (floor !== null) {
+    fills.push(['Match the cheapest', floor]);
+    const under = floor * 95n / 100n; const u = under - (under % UNIT);
+    if (u > 0n && u < floor) fills.push(['5% under', u]);
+  }
+  if (last && last.price % UNIT === 0n && last.price > 0n && last.price !== floor) fills.push(['Last sale', last.price]);
+  return { kind, floor, last, fills };
+}
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   const d = Math.max(0, now - Number(at));
   if (!Number.isFinite(d) || !at) return '';
