@@ -175,3 +175,26 @@ test('a collection not read yet holds nothing back for the others: its wallet an
   assert.deepEqual(r.pending, ['later']);
   assert.equal(await h.heldBy(NEW.address, 0, A), null, 'and the unread one says it does not know');
 });
+
+test('a collection marked noRarity (FACE: each tokenURI costs about 7M gas) has its owners read from the logs and its traits never asked for; the same set without the mark is asked', async () => {
+  const mk = (extra) => {
+    const set = { key: 'f', address: '0x' + '3'.repeat(40), deployBlock: 100, ranges: [[1, 100000]], ...extra };
+    const logs = [log(ZERO, A, 1, 101), log(ZERO, B, 2, 102)].map((l) => ({ ...l, address: set.address }));
+    const n = node({ head: 120, logs }), asked = [];
+    const rpc = async (m, p) => { if (m === 'eth_call') asked.push(p[0].data); return n.rpc(m, p); };
+    return { h: makeNftHoldings({ kv: memKv(), rpc, sets: [set], confirm: 3 }), asked };
+  };
+  const marked = mk({ noRarity: true }), plain = mk({});
+  await marked.h.tick(); await plain.h.tick();
+  assert.deepEqual((await marked.h.holdings(B)).cards.map((c) => c.tokenId), ['2'], 'its cards are still found');
+  assert.equal(marked.asked.filter((d) => d.includes('c87b56dd')).length, 0, 'no tokenURI is asked for');
+  assert.ok(plain.asked.some((d) => d.includes('c87b56dd')), 'the control: the same set without the mark is asked for its tokenURIs');
+});
+
+test('FACE Contributors is in the set list: the sale contract, read from its deploy block, with no ranks', async () => {
+  const { NFT_SETS } = await import('../worker/src/nft-holdings.js');
+  const f = NFT_SETS.find((x) => x.key === 'face');
+  assert.equal(f?.address, '0x000000effdc3c95de4385781007bb89467182050');
+  assert.equal(f.deployBlock, 26388200); assert.equal(f.noRarity, true); assert.deepEqual(f.ranges, [[1, 100000]]);
+  assert.equal(new Set(NFT_SETS.map((x) => x.address)).size, NFT_SETS.length, 'no address twice');
+});

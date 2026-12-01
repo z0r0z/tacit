@@ -151,19 +151,26 @@ export function parseReport(b) {
   }).filter(Boolean).sort((x, y) => SEVERITIES.indexOf(x.severity) - SEVERITIES.indexOf(y.severity));
   const t = b.target && typeof b.target === 'object' ? b.target : null;
   const target = t && ((t.type === 'pr' && /^\d{1,6}$/.test(String(t.value))) || (t.type === 'commit' && /^[0-9a-f]{7,40}$/i.test(String(t.value))) || (t.type === 'file' && FILE_PATH.test(String(t.value)) && !String(t.value).split('/').includes('..') && !NO_READ.test(String(t.value)))) ? { type: t.type, value: String(t.value) } : null;
-  return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
+  return { report: { id: String(b.id), kind: b.kind, status: b.status, title: clean(b.title, 90), admin: clean(b.admin, 300), text: cleanText(b.text, 700), failedGates: strs(b.failedGates, 5, 160), files: strs(b.files, 6, 120),
     lines: Math.max(0, Math.min(100000, Math.round(Number(b.lines) || 0))), prUrl: PR_URL.test(String(b.prUrl || '')) ? String(b.prUrl) : '', turns: Math.max(0, Math.min(1000, Math.round(Number(b.turns) || 0))), model: clean(b.model, 40), shots: clean(b.shots, 300), source: clean(b.source, 60),
     ...(b.kind === 'review' ? { findings, target, label: clean(b.label, 80) || targetLabel(target) } : {}) } };
 }
 
+// The words of the review channel and of the code agent's pull requests go through the team's private pidgin when this host has its translator (env.netspek, loaded by server/netspek-host.mjs
+// from secret files, never from this repository). A text that cannot be written (no translator, an error, an empty or non-ASCII answer) stays as it was.
+export const speak = (env, s) => { try { const o = env?.netspek?.encode?.(String(s ?? '')); return typeof o === 'string' && o ? o : String(s ?? ''); } catch { return String(s ?? ''); } };
+
 // The message: plain text, no pings, no previews, with the same Useful / Noise / Already known buttons the review channel uses, so the labels measure the bot too.
+// `opts.enc` writes the free words (a title, what a run found, what it needs); the head line, the ids, addresses, file names and the screenshot reading stay exactly as they are.
+// A run that made its change but left a step only a maintainer can take (`r.admin`: a multisig call, a deploy, a key) says so, and tags the people who may ask (`opts.tag`, their ids) so it is seen.
 export function renderReport(r, id, opts = {}) {
   if (r.kind === 'review' && (r.status === 'review' || r.status === 'nothing')) return renderReview(r, id, opts);
   const head = { pr: '**Draft PR for review**', suggestion: '**Suggestion** (not a PR)', nothing: '**Nothing to change**', unavailable: '**Could not run**', error: '**Could not run**' }[r.status];
-  const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${r.title}**` : '',
-    r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${r.text.replace(/\n+/g, ' ').slice(0, 500)}` : (r.status !== 'pr' && r.text ? r.text.replace(/\n+/g, ' ').slice(0, 300) : ''),
-    r.status === 'suggestion' && r.failedGates.length ? `Held back by: ${r.failedGates.join('; ')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
-  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [] }, flags: SILENT,
+  const say = typeof opts.enc === 'function' ? opts.enc : (x) => x, tag = r.admin && Array.isArray(opts.tag) ? opts.tag.filter((x) => /^\d{17,20}$/.test(String(x))).slice(0, 3) : [];
+  const lines = [`${head} · ${KIND_LABEL[r.kind] || r.kind}${r.model ? ` · ${r.model}` : ''}`, r.title && r.status !== 'nothing' ? `**${say(r.title)}**` : '',
+    r.status === 'pr' && r.prUrl ? r.prUrl : '', r.status === 'suggestion' && r.text ? `> ${say(r.text.replace(/\n+/g, ' ').slice(0, 500))}` : (r.status !== 'pr' && r.text ? say(r.text.replace(/\n+/g, ' ').slice(0, 300)) : ''),
+    r.status === 'suggestion' && r.failedGates.length ? say(`Before this can be a PR: ${r.failedGates.join('; ')}`) : '', r.admin ? `${say(`Needs a maintainer: ${r.admin}`)}${tag.map((id) => ` <@${id}>`).join('')}` : '', r.shots ? `Screenshots: ${r.shots}` : '', r.files.length ? `${r.files.map((f) => `\`${f}\``).join(', ')} · ${r.lines} lines` : '', `\`${id}\``].filter(Boolean);
+  return { content: lines.join('\n').slice(0, 1900), allowed_mentions: { parse: [], ...(tag.length ? { users: tag } : {}) }, flags: tag.length ? 0 : SILENT,
     components: r.status === 'pr' || r.status === 'suggestion' ? [{ type: 1, components: Object.entries(NUDGE_LABELS).map(([k, label]) => ({ type: 2, style: k === 'useful' ? 3 : k === 'noise' ? 4 : 2, label, custom_id: `${NUDGE_PREFIX}${k}:${id}` })) }] : [] };
 }
 
@@ -177,7 +184,7 @@ function renderReview(r, id, opts) {
   const per = Math.max(120, Math.floor((1450 - label.length) / n) - 70);
   const rows = r.findings.map((f, i) => {
     const fix = f.suggestion && f.suggestion.old.length <= 70 && f.suggestion.new.length <= 70 && !/\n/.test(f.suggestion.old + f.suggestion.new) ? `\n   change \`${show(f.suggestion.old, 70)}\` to \`${show(f.suggestion.new, 70)}\`` : f.suggestion ? '\n   (a replacement is suggested: press Fix)' : '';
-    return `${i + 1}. **${f.severity}** \`${show(f.file, 60)}:${f.line}\` ${show(f.claim, per)}${fix}`;
+    return `${i + 1}. **${f.severity}** \`${show(f.file, 60)}:${f.line}\` ${typeof opts.enc === 'function' ? opts.enc(show(f.claim, per)) : show(f.claim, per)}${fix}`;
   });
   const fixes = opts.fix ? r.findings.map((f, i) => ({ f, k: i + 1 })).filter(({ f }) => f.severity !== 'nit').slice(0, 4) : [];
   const content = [`**Review** · ${label}${r.model ? ` · ${r.model}` : ''} · ${count}`, ...rows, `\`${id}\``].join('\n').slice(0, 1700);
@@ -197,13 +204,24 @@ export async function postReport(env, report, now = new Date(), fetchImpl = fetc
   if (ids.length >= 79) return { status: 429, body: { ok: false, error: 'too many reports today' } };
   const nid = `${idPrefix(day)}${20 + ids.length}`;
   if (!REPORT_ID.test(nid)) return { status: 500, body: { ok: false, error: 'bad id' } };
-  const r = await sendBotMessage(env, renderReport(report, nid, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS) }), fetchImpl);
+  const r = await sendBotMessage(env, renderReport(report, nid, { fix: !!env.GITHUB_DISPATCH_TOKEN && !!(env.IMPROVE_USER_IDS || env.IMPROVE_ROLE_IDS), enc: (x) => speak(env, x), tag: list(env.IMPROVE_USER_IDS) }), fetchImpl);
   if (!r.ok) return { status: 502, body: { ok: false, error: r.error } };
   await env.REGISTRY_KV.put(`nudge:f:${nid}`, JSON.stringify({ id: nid, status: `agent-${report.status}`, severity: 'low', file: report.findings?.[0]?.file || report.files[0] || '', line: report.findings?.[0]?.line || 0, commit: '', claim: report.title || report.text.slice(0, 200), by: 'tacit-bot', unit: 'agent', pr: report.prUrl || null, report_id: report.id, day, message: r.id, posted_at: Date.now(), label: null, ...(report.findings?.length ? { findings: report.findings } : {}) }), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(dayKey, JSON.stringify([...ids, nid]), { expirationTtl: KEEP_SECONDS });
   await env.REGISTRY_KV.put(`pra:report:${report.id}`, JSON.stringify({ nid }), { expirationTtl: KEEP_SECONDS });
   await bugFollowUp(env, report, fetchImpl).catch(() => {});   // (a run that was started from a report in the bugs channel is also answered there)
   return { status: 200, body: { ok: true, id: nid } };
+}
+
+// POST /pr-agent/netspek { texts: [string, ...] } -> { texts: [...] }: the code agent's runner (GitHub Actions) asks for its pull request's title and body to be written in netspek; the translator lives only
+// on this host, and only the encoded texts leave it. Behind the same secret as the reports. 503 when this host has no translator (the runner then keeps its plain text), 502 when a text could not be written.
+export function netspekText(env, b) {
+  const t = b && typeof b === 'object' && !Array.isArray(b) ? b.texts : null;
+  if (!Array.isArray(t) || t.length < 1 || t.length > 6 || t.some((x) => typeof x !== 'string' || !x.trim() || x.length > 8000) || t.reduce((n, x) => n + x.length, 0) > 16000) return { status: 400, body: { ok: false, error: 'texts must be 1 to 6 strings of words, 8000 characters each at most' } };
+  if (typeof env?.netspek?.encode !== 'function') return { status: 503, body: { ok: false, error: 'not available' } };
+  const out = t.map((x) => { try { return env.netspek.encode(x); } catch { return null; } });
+  if (out.some((x) => typeof x !== 'string' || !x)) return { status: 502, body: { ok: false, error: 'could not be written' } };
+  return { status: 200, body: { ok: true, texts: out } };
 }
 
 // ---- a pull request the agent opened has been merged or closed -------------------------------------------------------------------------------------------------------

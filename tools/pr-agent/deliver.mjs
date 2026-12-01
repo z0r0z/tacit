@@ -24,7 +24,7 @@ export function prBody({ task, result }) {
   const rows = (result.gates || []).map((g) => `| ${g.gate} | ${g.ok ? 'pass' : '**no**'} | ${defang(g.note, 200).replace(/\|/g, '/')} |`).join('\n');
   return [`Opened by tacit-bot as a **draft**. A person must read this before anything is merged; nothing here merges itself.`, '',
     `**Asked for.** ${asked}`, '', ...(result.vision?.pictures ? [`**Screenshots.** ${defang(visionLine(result.vision), 200)}. What an image model wrote about them went to the coding agent as context and may be wrong: check the change against the screenshot itself in the Discord message.`, ''] : []),
-    `**What changed.** ${defang(result.summary, 300)}`, '', ...planted, `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
+    `**What changed.** ${defang(result.summary, 300)}`, '', ...(result.admin ? [`**Needs a maintainer.** ${defang(result.admin, 300)}`, ''] : []), ...planted, `Files: ${(result.files || []).map((f) => '`' + f + '`').join(', ')} (${result.lines} changed lines)`, '',
     '**Checks.** Every one of these passed, or this would have been a suggestion in Discord and not a pull request.', '', '| check | result | detail |', '|---|---|---|', rows, '',
     `**How it was made.** ${result.node?.model ? `Model \`${defang(result.node.model, 60)}\` on a community node${result.node.tier ? ` (${result.node.tier})` : ''}` : 'An open model'}; ${result.turns} turns, about ${result.tokens} tokens. The conversation is in the workflow run's artifacts.`, '',
     'The change was written by a small open model and has had only the checks above. Review it as you would an outside contribution.'].join('\n');
@@ -33,8 +33,9 @@ export function prBody({ task, result }) {
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 32 << 20, ...opts });
 
 // Commits the working tree to a new branch and opens a draft PR. dryRun: only says what it would do.
-export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 'main', gh = 'gh', dryRun = false }) {
-  const branch = branchOf(task.id), title = prTitle(result.summary), body = prBody({ task, result });
+// `encoded` ({ title, body }, from netspek.mjs) replaces the plain title, body and commit line when the API wrote them in the team's pidgin.
+export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 'main', gh = 'gh', dryRun = false, encoded = null }) {
+  const branch = branchOf(task.id), title = encoded?.title || prTitle(result.summary), body = encoded?.body || prBody({ task, result });
   if (dryRun) return { dryRun: true, branch, title, body };
   const git = (...a) => sh('git', ['-C', repo, ...a]);
   // The push token (GH_TOKEN, set by the workflow) goes in as a one-shot header for the push alone: it is never written to .git/config, where a test the model wrote could read it.
@@ -57,14 +58,14 @@ export function deliverPr({ repo, task, result, remote = 'origin', baseBranch = 
 
 // What the Discord side is told (the API turns it into a message from tacit-bot): the outcome, a short text, which checks failed, and the PR address if there is one.
 // What to say when a run ended with nothing and the model gave no words of its own: how it ended, in plain words (a run that used all its turns was still reading, not blocked by anything)
-const endNote = (r) => (r.finish === 'turns' ? `Used all ${r.turns || 'its'} turns reading the code without settling on a change.` : r.finish === 'stuck' ? 'Stopped: the model kept repeating the same call.' : '');
+const endNote = (r) => (r.finish === 'turns' ? `Still reading the code at the ${r.turns ? `${r.turns}-turn` : 'turn'} limit, with no change settled yet: a hint at where to look would help.` : r.finish === 'stuck' ? 'Went round the same step again; it needs a different way in.' : '');
 export function reportPayload({ task, result, prUrl }) {
   const failed = (result.gates || []).filter((g) => !g.ok).map((g) => `${g.gate}: ${defang(g.note, 120)}`);
   // every check passed but the draft PR could not be opened (a git or gh step failed): Discord is told that, as a suggestion with the reason, and never "Draft PR for review" with no link
   const notOpened = result.status === 'pr' && !prUrl && !!result.deliverError;
   if (notOpened) failed.push(`the draft PR could not be opened: ${defang(result.deliverError, 110)}`);
   return { id: String(task.id).slice(0, 40), kind: task.kind, status: notOpened ? 'suggestion' : result.status, title: defang(result.title || prTitle(result.summary), 90),
-    text: defang(result.summary || (result.status === 'nothing' ? endNote(result) : ''), 700), failedGates: failed.slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
+    ...(result.admin ? { admin: defang(result.admin, 300) } : {}), text: defang(result.summary || (result.status === 'nothing' ? endNote(result) : ''), 700), failedGates: failed.slice(0, 5), files: (result.files || []).slice(0, 6), lines: result.lines || 0,
     ...(task.kind === 'review' ? { target: task.target, label: defang(result.label, 80), findings: (result.findings || []).slice(0, 8).map((f) => ({ file: String(f.file).slice(0, 160), line: f.line, severity: f.severity, claim: defang(f.claim, 500), suggestion: f.suggestion ? { old: f.suggestion.old, new: f.suggestion.new } : undefined })) } : {}),
     prUrl: prUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(prUrl) ? prUrl : undefined, turns: result.turns, model: result.node?.model || null,
     source: task.source?.ref ? String(task.source.ref).slice(0, 60) : undefined,

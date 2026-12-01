@@ -26,7 +26,7 @@
 <link rel="preconnect" href="https://tacit-fast-board.onrender.com" crossorigin>
 <!-- preload-roots: /fast/app.js | | /fast/wire.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/fast/app.js?cb=c11d590b">
+<link rel="modulepreload" href="/fast/app.js?cb=270e54c2">
 <link rel="modulepreload" href="/trade/btc-session.js?cb=6e826cee">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/prf-wallet.js">
@@ -50,7 +50,7 @@
 <link rel="modulepreload" href="/sign-wait.js?cb=ab42ced1">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/trade/poolux.js?cb=59d125e5">
-<link rel="modulepreload" href="/fast/ui.js?cb=513d62b7">
+<link rel="modulepreload" href="/fast/ui.js?cb=d360146f">
 <link rel="modulepreload" href="/fast/fmt.js">
 <link rel="modulepreload" href="/fast/route.js">
 <link rel="modulepreload" href="/fastbridge-price.js">
@@ -204,6 +204,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .fx-sell .btn { margin-top: 12px; }
 .fx-via ol { margin: 8px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--mute); }
 .fx-via li { margin: 6px 0; }
+.fx-via .note { margin-top: 10px; }
+.fx-dest { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.fx-dest button { text-align: left; padding: 9px 12px; font-size: 12.5px; color: var(--ink); background: transparent; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; }
+.fx-dest button small { display: block; font-size: 11.5px; color: var(--mute); }
+.fx-dest button[aria-checked="true"] { border-color: var(--ink); background: var(--field); }
+.fx-via a.fx-now { font-weight: 500; }
 .fx-via a { color: var(--ink); }
 .fx-back { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--hair); border-radius: 12px; font-size: 12.5px; color: var(--mute); }
 .fx-back b { color: var(--ink); font-weight: 500; }
@@ -667,6 +673,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/fast/app.js?cb=c11d590b"></script>
+<script type="module" src="/fast/app.js?cb=270e54c2"></script>
 </body>
 </html>

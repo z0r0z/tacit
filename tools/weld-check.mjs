@@ -2653,6 +2653,7 @@ await step('tacunlanded', async () => {
     let n = 0;
     for (const [label, err] of Object.entries(TEXTS)) {
       statusError = err;
+      const w0 = submits.filter((x) => x.type === 'wrap').length;
       const hex = ('7a11d' + n++).padEnd(64, '5');
       const acct = makeEvmAccount({ secp, keccak256: keccak_256, sha256 }).deriveEvmAccount(Buffer.from(hex, 'hex'), 'mainnet').address;
       await fundTac(acct, 40n * 10n ** 18n);
@@ -2679,6 +2680,15 @@ await step('tacunlanded', async () => {
         const rows = (await text(r.page, '#act-body')).replace(/\s+/g, ' ').trim();
         ok(/press Finish|Finish to make it private/i.test(rows), `tacunlanded (${label}): the failed entry points to Finish (${rows.slice(0, 260)})`);
         ok(!/send it again|start this again|send the deposit again/i.test(rows.replace(/do not send it again/ig, '')), `tacunlanded (${label}): and never asks for the deposit again`);
+        // the failed row itself carries the way on: a Finish (not a Try again, which would start a second deposit)
+        const row = await r.page.evaluate(() => { const b = document.querySelector('#act-body [data-act-finish]'); const f = b?.closest('.act-row, .actr, li, article, div[class*="act"]'); return { finish: !!b, again: !!document.querySelector('#act-body [data-act-again]'), label: b?.textContent || '' }; });
+        ok(row.finish && row.label.trim() === 'Finish' && !row.again, `tacunlanded (${label}): the failed row has a Finish link and no Try again (${JSON.stringify(row)})`);
+        await r.page.click('#act-body [data-act-finish]');
+        await until(r.page, () => !document.querySelector('#sheet-act[open]'), null, 15000).catch(() => {});
+        await until(r.page, () => !document.querySelector('#sheet-act[open]') && !!document.querySelector('#tpg-top-h')?.offsetParent, null, 30000).then(() => true, () => false)
+          .then((v) => ok(v, `tacunlanded (${label}): pressing it leaves Activity for the TAC page, where the deposit is`));
+        await chainUntil(async () => submits.filter((x) => x.type === 'wrap').length > w0, 240000)
+          .then((v) => ok(v, `tacunlanded (${label}): and the deposit's Finish has gone to the relay (pressed by this link, or by the page already: one at a time)`));
         await r.page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
         await r.page.evaluate(() => { location.hash = ''; location.hash = '#tac'; });
         await r.page.waitForSelector('#tac-finish', { timeout: 120000 }).then(() => true, () => false)

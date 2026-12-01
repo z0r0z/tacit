@@ -21,6 +21,7 @@ export const ZOMBI = '0x000000000000765241e6295cd414deabd647a1a1';
 export const ZORGZ = '0x00000000008835cef3e0d2333695f288ee6b63a6';
 export const MILADY = '0x5Af0D9827E0c53E4799BB226655A1de152A425a5';        // Milady Maker: 10,000 cards, ids 0 to 9999, pictures on its own web server
 export const AEON = '0xc374a204334d4edd4c6a62f0867c752d65e9579c';          // Project AEON: 3,333 cards, ids 1 to 3333, pictures pinned to IPFS
+export const FACE = '0x000000EfFDC3c95de4385781007BB89467182050';          // FACE Contributors: the vanity-address sale's own cards (VanityTacSale), one for each address that bought, ids 1 up, pictures on chain
 export const ZOMBI_FROM_BLOCK = 26522755;          // Project Zombi's deploy: its transmutations start there
 export const HYBRID_OFFSET = 1000000n;            // a Zorgified Zombi's id is this plus the id of the zOrg it wears
 export const UNIT = 10n ** 10n;                   // the pool's grain for TAC and ETH: every price is a whole number of these
@@ -31,6 +32,7 @@ export const COLLECTIONS = [
   { address: ZORGZ, key: 'zorgz', name: 'zOrgz', first: 0, last: 9999 },
   { address: MILADY, key: 'milady', name: 'Milady Maker', first: 0, last: 9999 },
   { address: AEON, key: 'aeon', name: 'Project AEON', first: 1, last: 3333 },
+  { address: FACE, key: 'face', name: 'FACE Contributors', first: 1, last: 1000 },   // (a scan for a holder's cards reads ids up to `last`; the holdings API reads the logs, so it finds any id)
 ];
 export const CARD_TOPICS = {
   listed: '0x994ee91d875bbbcd86345e050147e06ad32c80413116267269f5c813f74883fc',    // Listed(bytes32 indexed listing, address indexed collection, uint256 indexed tokenId, Listing l, bytes sig)
@@ -189,11 +191,12 @@ export function sortCards(list, { ethPerTac = null } = {}) {
   const tacOf = (x) => (x.listing.priceTac > 0n ? Number(x.listing.priceTac) / 1e18 : ethPerTac > 0 ? Number(x.listing.priceEth) / 1e18 / ethPerTac : Infinity);
   return [...list].sort((a, b) => tacOf(a) - tacOf(b) || b.block - a.block || (a.id < b.id ? -1 : 1));
 }
-export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON']];
+export const KINDS = [['all', 'All'], ['zombi', 'Zombis'], ['zorgified', 'Zorgified'], ['zorgz', 'zOrgz'], ['milady', 'Miladys'], ['aeon', 'AEON'], ['face', 'FACE']];
 export function kindOf(collection, tokenId) {
   if (sameAddress(collection, ZORGZ)) return 'zorgz';
   if (sameAddress(collection, MILADY)) return 'milady';
   if (sameAddress(collection, AEON)) return 'aeon';
+  if (sameAddress(collection, FACE)) return 'face';
   if (sameAddress(collection, ZOMBI)) return BigInt(tokenId) >= HYBRID_OFFSET ? 'zorgified' : 'zombi';
   return 'other';
 }
@@ -207,6 +210,7 @@ export function cardName(collection, tokenId) {
   if (k === 'zorgz') return `zOrg #${id}`;
   if (k === 'milady') return `Milady #${id}`;
   if (k === 'aeon') return `AEON #${id}`;
+  if (k === 'face') return `FACE #${id}`;
   return `#${id}`;
 }
 export const cardUrl = (collection, tokenId) => `https://etherscan.io/nft/${String(collection).toLowerCase()}/${BigInt(tokenId)}`;
@@ -246,7 +250,9 @@ export function amountText(wei, dp = 4) {
   const g = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return frac ? `${g}.${frac}` : g;
 }
-export const LASTS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [90, '90 days']];
+export const LASTS = [[1, '1 day'], [3, '3 days'], [7, '7 days'], [30, '30 days']];
+// a signed listing stays good until it ends or is called back, so the page offers short lives and starts at three days
+export const DEFAULT_DAYS = 3;
 export const expiryIn = (days, now = Math.floor(Date.now() / 1000)) => BigInt(now + Math.round(Number(days) * 86400));
 export function untilText(expiry, now = Math.floor(Date.now() / 1000)) {
   const s = Number(BigInt(expiry)) - now;
@@ -384,6 +390,14 @@ export const allowedData = (collection) => '0xd63a8e11' + String(collection).rep
 export const HISTORY_API = 'https://api.tacit.finance/nft/history';   // a card's transfers, oldest first: who held it and when
 export const SALES_API = 'https://api.tacit.finance/shop/sales';       // the shop's Sold events, kept by our node: recent sales, totals, a card's own history
 // how long ago, as a short phrase (`at` and `now` in seconds)
+// The wallet's signed listings (foldCards with all: true) for cards it no longer holds: they still sell if the card ever comes back to it while the shop is approved.
+// `held` is the wallet's cards ({ collection, tokenId }); nothing is returned until that list is known.
+export function staleListings(live, who, held) {
+  if (!Array.isArray(held) || !who) return [];
+  const have = new Set(held.map((m) => `${String(m.collection).toLowerCase()}:${BigInt(m.tokenId)}`));
+  return (Array.isArray(live) ? live : []).filter((y) => String(y.listing.seller).toLowerCase() === String(who).toLowerCase()
+    && !have.has(`${String(y.listing.collection).toLowerCase()}:${BigInt(y.listing.tokenId)}`));
+}
 export function agoText(at, now = Math.floor(Date.now() / 1000)) {
   const d = Math.max(0, now - Number(at));
   if (!Number.isFinite(d) || !at) return '';

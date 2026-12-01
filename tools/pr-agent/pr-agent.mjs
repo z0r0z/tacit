@@ -21,6 +21,7 @@ import { runAgent, runReview, NO_WRITE, NO_READ, isTestPath, insideRepo } from '
 import { checkPatch } from './gates.mjs';
 import { findGap, findTargets } from './mutants.mjs';
 import { deliverPr, postReport, reportPayload, prTitle, withRetry } from './deliver.mjs';
+import { encodePrText } from './netspek.mjs';
 import { cleanExtras } from './extras.mjs';
 import { readScreenshots } from './vision.mjs';
 
@@ -122,7 +123,11 @@ async function main() {
   const finishUp = async () => {
     writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1));
     let prUrl;
-    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') { const d = deliverPr({ repo, task, result }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
+    if (!dry && (deliver === 'pr' || deliver === 'both') && result.status === 'pr') {
+      // the PR's title, body and commit line are written in the team's pidgin by the API (it holds the translator); plain when it cannot
+      const plain = deliverPr({ repo, task, result, dryRun: true }), apiBase = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), apiSecret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
+      const encoded = await encodePrText({ api: apiBase, secret: apiSecret, title: plain.title, body: plain.body }); say(`pull request text: ${encoded ? 'written in netspek' : 'plain'}`);
+      const d = deliverPr({ repo, task, result, encoded }); if (d.error) { result.deliverError = d.error; say(d.error); } else { prUrl = d.url; result.prUrl = prUrl; say(`draft PR: ${prUrl}`); } writeFileSync(join(out, 'result.json'), JSON.stringify(result, null, 1)); }
     if (dry && result.status === 'pr') { const d = deliverPr({ repo, task, result, dryRun: true }); writeFileSync(join(out, 'pr-body.md'), `# ${d.title}\nbranch: ${d.branch}\n\n${d.body}\n`); }
     if (deliver === 'report' || deliver === 'both') {
       const api = flag('--report-api', process.env.PR_AGENT_REPORT_API || ''), secret = process.env[flag('--report-secret-env', 'NUDGER_SECRET')] || '';
@@ -196,7 +201,7 @@ async function main() {
   const check = checkPatch({ repo, noweb, buildCmd: flag('--build-cmd', ''), limits: { maxLines: Number(flag('--max-lines', 150)), maxFiles: Number(flag('--max-files', 5)), maxTestLines: Number(flag('--max-test-lines', 300)), maxTestFiles: Number(flag('--max-test-files', 3)), requireFailBefore: !has('--allow-weak-test') }, say, mutant: task.kind === 'testgap' ? task.gap : null });
   if (check.patch) writeFileSync(join(out, 'patch.diff'), check.patch);
   const d = decide(agent, check);
-  Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
+  Object.assign(result, { status: d.status, note: d.note, summary: agent.summary || (d.status === 'error' ? agent.error : ''), ...(agent.admin ? { admin: agent.admin } : {}), title: prTitle(agent.summary), gates: check.gates, files: check.files, lines: check.lines, weakTest: check.weakTest,
     turns: agent.turns, tokens: agent.tokens, calls: agent.calls, finish: agent.finish, repeats: agent.repeats, toolErrors: agent.toolErrors, compactions: agent.compactions, cutOff: agent.cutOff, badCalls: agent.badCalls, node: agent.node, wallMs: agent.wallMs,
     ...(agent.error ? { error: agent.error } : {}), ...(task.kind === 'testgap' ? { gap: { file: task.gap.file, line: task.gap.line, op: task.gap.op, tests: (task.gap.tests || []).slice(0, 4), targets: (task.gap.targets || []).map(({ n, op, line }) => ({ n, op, line })), equivalent: task.gap.equivalent || [], ...(agent.equivalentWhy ? { equivalentWhy: agent.equivalentWhy } : {}) } } : {}) });   // (the reason a run ended in error was thrown away: a run that had written a change could not say why it stopped)
   say(`${d.status}${d.note ? ` (${d.note})` : ''}: ${result.summary.slice(0, 100)}`);

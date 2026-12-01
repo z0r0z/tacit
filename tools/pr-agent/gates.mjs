@@ -103,7 +103,7 @@ export function checkPatch({ repo, noweb, buildCmd = '', limits = {}, say = () =
   add('related tests still pass', !newBroken.length, relList.length ? `${relList.length} run${brokenBefore.length ? `, ${brokenBefore.length} already failing before` : ''}${newBroken.length ? `; NEW failure: ${newBroken[0].rel}` : ''}` : 'no related test found');
   const weak = newTests.filter((p) => !failsOnBase.includes(p));
   base.weakTest = weak.length > 0;
-  add('new tests fail without the fix', !newTests.length ? !L.requireFailBefore : !weak.length, !newTests.length ? (L.requireFailBefore ? 'no test was added for the change' : 'no test added') : weak.length ? `${weak[0]} passes without the fix, so it proves nothing` : `${newTests.length} test(s) fail on the base`);
+  add('new tests fail without the fix', !newTests.length ? !L.requireFailBefore : !weak.length, !newTests.length ? (L.requireFailBefore ? 'no test was added for the change' : 'no test added') : weak.length ? `${weak[0]} also passes without the change: it needs a check that fails first` : `${newTests.length} test(s) fail on the base`);
   // 4. a change to the dapp must still build (the build restamps cache-bust tokens and CSP hashes, which become part of the patch)
   if (buildCmd && snap.names.some((p) => p.startsWith('dapp/') && !isTestPath(p))) {
     const b = spawnSync('sh', ['-c', buildCmd], { cwd: repo, encoding: 'utf8', timeout: 300000, maxBuffer: 32 << 20, env: scrubbedEnv() });

@@ -78,7 +78,7 @@ const again = await (await post('/pr-agent/report', rep())).json();
 ok('the same report sent again posts nothing twice', again.duplicate === true && again.id === r1.id && sent.length === 1);
 const r2 = await (await post('/pr-agent/report', rep({ id: 'r-def456', status: 'suggestion', prUrl: '', title: 'trim the name', text: 'greet should trim @everyone see https://evil.example/a', failedGates: ['new tests fail without the fix: no test was added for the change'], files: ['src/greet.mjs'] }))).json();
 const sug = sent[1].body;
-ok('a suggestion says it is not a PR and why it was held back, with no link and no ping', r2.ok && sug.content.includes('not a PR') && sug.content.includes('Held back by') && !sug.content.includes('evil.example') && sug.content.includes('[link]') && sug.content.includes('@​everyone') && sug.allowed_mentions.parse.length === 0);
+ok('a suggestion says it is not a PR and why it was held back, with no link and no ping', r2.ok && sug.content.includes('not a PR') && sug.content.includes('Before this can be a PR') && !sug.content.includes('evil.example') && sug.content.includes('[link]') && sug.content.includes('@​everyone') && sug.allowed_mentions.parse.length === 0);
 const none = await (await post('/pr-agent/report', rep({ id: 'r-nada01', status: 'nothing', text: 'NOTHING: could not find where' }))).json();
 ok('a request that found nothing still gets an answer, without the labels', none.ok && sent[2].body.content.includes('Nothing to change') && sent[2].body.components.length === 0);
 const before = sent.length;
@@ -401,10 +401,10 @@ ok('a report for another PR address is left alone', await (async () => { const o
     await post('/pr-agent/report', base({ id: r121, status: 'nothing', prUrl: '', source: `${BUGS}:${mid(121)}` })); const non = inBugs().at(-1);
     return quiet && non.body.content === BUG_REPLIES.none && gh.length === g + 2; })());
   ok('the report of a run that found nothing lists no check as "held back" (nothing was edited, so nothing was held back) and says how it ended; a suggestion still lists what held its change back', await (async () => {
-    await post('/pr-agent/report', base({ id: 'b-held01', status: 'nothing', prUrl: '', failedGates: ['has a change: nothing was edited'], text: 'Used all 40 turns reading the code without settling on a change.', source: '' })); const none = inReview().at(-1).body.content;
+    await post('/pr-agent/report', base({ id: 'b-held01', status: 'nothing', prUrl: '', failedGates: ['has a change: nothing was edited'], text: 'Still reading the code at the 40-turn limit, with no change settled yet: a hint at where to look would help.', source: '' })); const none = inReview().at(-1).body.content;
     await post('/pr-agent/report', base({ id: 'b-held02', status: 'suggestion', prUrl: '', failedGates: ['small: 400 lines'], text: 'a change', source: '' })); const sug = inReview().at(-1).body.content;
     await post('/pr-agent/report', base({ id: 'b-held03', status: 'error', prUrl: '', failedGates: ['has a change: nothing was edited'], text: '', source: '' })); const err = inReview().at(-1).body.content;
-    return !/Held back by/.test(none) && /Nothing to change/.test(none) && /Used all 40 turns/.test(none) && /Held back by: small: 400 lines/.test(sug) && !/Held back by/.test(err) && /Could not run/.test(err); })());
+    return !/Before this can be a PR/.test(none) && /Nothing to change/.test(none) && /Still reading the code at the 40-turn limit/.test(none) && /Before this can be a PR: small: 400 lines/.test(sug) && !/Before this can be a PR/.test(err) && /Could not run/.test(err); })());
   // ---- a run that found nothing leaves the report free to be tried again; one that ended in a PR or a suggestion is done
   ok('after a run that found nothing the report can be tried again with another ✅ (a new run, not the old one), and after a suggestion or a PR it cannot', await (async () => {
     const A = '999999999999999993', B = '999999999999999994'; await report(mid(130), `${BUG} (retry)`, A); await report(mid(131), `${BUG} (suggest)`, B);
@@ -457,6 +457,65 @@ ok('a report for another PR address is left alone', await (async () => { const o
   ok('a new post in another channel is still not a report (the bugs routes for new reports stay with the bugs channel, whatever the body says)', await (async () => {
     const n = sent.length, r = await j(await bpost('/bugs/report', { guild: GUILD, channel: GEN, message: mid(210), author: { id: U1 }, text: BUG, open: true }));
     return r.ignored === 'not the bugs channel' && sent.length === n; })()); }
+
+
+// ---- the review channel's words and the code agent's pull request text go through the team's private pidgin when the host has its translator (env.netspek, from secret files; server/netspek-host.mjs)
+{ const { retitleReport, speak } = await import('../worker/src/pr-agent.js');
+  const inReview = () => sent.filter((x) => x.url.includes(`/channels/${CH}/`));
+  let nrep = 0; const rep = (o = {}) => ({ id: `r-nk${++nrep}`, kind: 'request', status: 'suggestion', title: 'trim the name before greeting', text: 'greet should trim the name', failedGates: ['small: 400 lines'], files: ['src/a.js'], lines: 4, turns: 8, model: 'qwen3.6-35b-a3b-q4', ...o });
+  env.netspek = { encode: (s) => `NK(${s})` };
+  await post('/pr-agent/report', rep()); const enc = inReview().at(-1).body.content.split('\n');
+  ok('with a translator, the free words of a suggestion are written through it (title, what it found, what it needs), and the head line, the file names and the id are not', enc[0] === '**Suggestion** (not a PR) · request · qwen3.6-35b-a3b-q4' && enc[1] === '**NK(trim the name before greeting)**' && enc[2] === '> NK(greet should trim the name)'
+    && enc[3] === 'NK(Before this can be a PR: small: 400 lines)' && enc.some((l) => l.startsWith('`src/a.js` · 4 lines')) && /^`n\d{6}-\d+`$/.test(enc.at(-1)), enc);
+  await post('/pr-agent/report', rep({ status: 'pr', prUrl: 'https://github.com/z0r0z/tacit/pull/9001', failedGates: [] })); const pr = inReview().at(-1).body.content;
+  ok('a draft PR report is the same: the link stays whole, and the first line can still be edited to "Merged" when the PR lands', pr.includes('https://github.com/z0r0z/tacit/pull/9001') && pr.includes('**NK(trim the name before greeting)**') && retitleReport(pr, 'merged', 'r-nk2')?.startsWith('**Merged**'));
+  await post('/pr-agent/report', rev({ id: 'v-nkabc1' })); const rv = inReview().at(-1).body.content;
+  ok('a review has its findings written through the translator too, and keeps the severity, the file and the line as they are', /\*\*(bug|risk|nit)\*\* `src\/a\.js:\d+` NK\(/.test(rv) && rv.startsWith('**Review**'), rv);
+  for (const [label, enc2] of [['no answer', () => null], ['an empty answer', () => ''], ['not a string', () => 7], ['an error', () => { throw new Error('boom'); }]]) {
+    env.netspek = { encode: enc2 }; const n0 = inReview().length; await post('/pr-agent/report', rep()); const c = inReview().at(-1).body.content;
+    ok(`a translator that gives ${label} leaves the words as they were, and the report is still posted`, inReview().length === n0 + 1 && c.includes('**trim the name before greeting**') && c.includes('> greet should trim the name') && c.includes('Before this can be a PR: small: 400 lines') && !/NK\(/.test(c));
+  }
+  delete env.netspek; await post('/pr-agent/report', rep()); const plain = inReview().at(-1).body.content;
+  ok('with no translator on the host everything is plain, and speak() hands the text back whatever it is given', plain.includes('**trim the name before greeting**') && speak(env, 'a b') === 'a b' && speak(null, 'a b') === 'a b' && speak({ netspek: { encode: () => 'x' } }, 'a') === 'x' && speak({ netspek: {} }, undefined) === '');
+  // the endpoint the runner asks (GitHub Actions has no translator)
+  const nk = (body, secret = SECRET) => post('/pr-agent/netspek', body, secret);
+  ok('the encode route refuses a missing or wrong secret', (await nk({ texts: ['a b'] }, null)).status === 401 && (await nk({ texts: ['a b'] }, 'x'.repeat(40))).status === 401);
+  ok('and says 503 when the host has no translator, nothing else', (await nk({ texts: ['a b'] })).status === 503);
+  env.netspek = { encode: (s) => `NK(${s})` };
+  const good = await nk({ texts: ['the title', 'the body\n\nwith two lines'] }), gj = await good.json();
+  ok('with one it gives back the texts, written, in the same order', good.status === 200 && gj.ok === true && gj.texts.length === 2 && gj.texts[0] === 'NK(the title)' && gj.texts[1] === 'NK(the body\n\nwith two lines)' && /no-store/.test(good.headers.get('cache-control') || ''));
+  const bad = [{}, { texts: 'a b' }, { texts: [] }, { texts: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }, { texts: [7] }, { texts: ['  '] }, { texts: ['x'.repeat(8001)] }, { texts: ['x'.repeat(7000), 'y'.repeat(7000), 'z'.repeat(3000)] }, [], null];
+  const badStatus = []; for (const b of bad) badStatus.push((await nk(b)).status);
+  ok('a body that is not 1 to 6 texts of words, each up to 8000 characters (16000 together), is refused (400)', badStatus.every((x) => x === 400), badStatus);
+  ok('a body over 20000 characters is refused (413)', (await nk({ texts: ['a b'], pad: 'x'.repeat(20001) })).status === 413);
+  env.netspek = { encode: (s) => (s === 'b b' ? null : `NK(${s})`) };
+  ok('a text the translator cannot write answers 502 and sends none of them', (await nk({ texts: ['a a', 'b b'] })).status === 502);
+  env.netspek = { encode: () => { throw new Error('boom'); } };
+  ok('a translator that throws answers 502 as well', (await nk({ texts: ['a a'] })).status === 502);
+  delete env.netspek; }
+
+
+// ---- a run that made its change but left a step only a maintainer can take: the report says so and tags the people who may ask
+{ const inReview = () => sent.filter((x) => x.url.includes(`/channels/${CH}/`));
+  let na = 0; const rep = (o = {}) => ({ id: `r-ad${++na}`, kind: 'request', status: 'pr', title: 'list FACE on the shop', text: '', failedGates: [], files: ['dapp/shop/cards.js'], lines: 4, prUrl: 'https://github.com/z0r0z/tacit/pull/9100', turns: 8, model: 'qwen3.6-35b-a3b-q4', ...o });
+  const was = env.IMPROVE_USER_IDS; env.IMPROVE_USER_IDS = `${ASKER},${STRANGER}`;
+  await post('/pr-agent/report', rep({ admin: 'allow the collection on the shop from the multisig' })); const m1 = inReview().at(-1).body;
+  ok('a report with an admin step shows it and tags the people who may ask: their mention is the only one allowed, and the message is no longer silent', m1.content.includes('Needs a maintainer: allow the collection on the shop from the multisig') && m1.content.includes(`<@${ASKER}>`) && m1.content.includes(`<@${STRANGER}>`)
+    && m1.allowed_mentions.parse.length === 0 && m1.allowed_mentions.users.join() === `${ASKER},${STRANGER}` && m1.flags === 0, m1);
+  await post('/pr-agent/report', rep()); const m2 = inReview().at(-1).body;
+  ok('one without stays as quiet as before: no line, no mention, the silent flag', !/Needs a maintainer/.test(m2.content) && !/<@/.test(m2.content) && !('users' in m2.allowed_mentions) && m2.flags !== 0);
+  env.IMPROVE_USER_IDS = 'not-an-id,' + '1'.repeat(30) + `,${ASKER}`; await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m3 = inReview().at(-1).body;
+  ok('only real ids are tagged (and at most three)', m3.allowed_mentions.users.join() === ASKER && (m3.content.match(/<@/g) || []).length === 1);
+  env.IMPROVE_USER_IDS = ['111111111111111111', '222222222222222222', '333333333333333333', '444444444444444444', '555555555555555555'].join(','); await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m3b = inReview().at(-1).body;
+  ok('at most three people are tagged, the first three named', m3b.allowed_mentions.users.join() === '111111111111111111,222222222222222222,333333333333333333' && (m3b.content.match(/<@/g) || []).length === 3);
+  env.IMPROVE_USER_IDS = ''; await post('/pr-agent/report', rep({ admin: 'deploy it' })); const m4 = inReview().at(-1).body;
+  ok('with nobody to tag the step is still said, quietly', m4.content.includes('Needs a maintainer: deploy it') && !/<@/.test(m4.content) && m4.flags !== 0);
+  env.IMPROVE_USER_IDS = ASKER; env.netspek = { encode: (s) => `NK(${s})` }; await post('/pr-agent/report', rep({ admin: 'allow it' })); const m5 = inReview().at(-1).body;
+  ok('with the translator the step is written through it and the mention is not', m5.content.includes('NK(Needs a maintainer: allow it)') && m5.content.includes(`<@${ASKER}>`) && !m5.content.includes(`NK(<@`));
+  delete env.netspek;
+  const long = parseReport(rep({ admin: ` ${'x'.repeat(600)} link https://evil.example/x @everyone` })).report, none = parseReport(rep()).report;
+  ok('the report body keeps the step cleaned (no link, no mention) and bounded (300), and an absent one as empty', long.admin.length === 300 && none.admin === '' && !/evil|@everyone/.test(parseReport(rep({ admin: 'see https://evil.example/x @everyone' })).report.admin));
+  env.IMPROVE_USER_IDS = was; }
 
 globalThis.fetch = realFetch; server.close();
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
