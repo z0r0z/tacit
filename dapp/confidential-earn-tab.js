@@ -84,12 +84,13 @@ async function renderPositions(wallet, ux) {
       const pairLabel = esc(p.pair ? String(p.pair).split('/').map(shownTicker).join('/') : (ux.tickerOf(p.lpAsset) || 'LP position'));
       const pendingTac = Number(p.pendingTac || 0);
       const pendingLabel = pendingTac > 0 ? `${esc(p.pendingTac)} TAC pending` : 'no reward pending yet';
+      const isLocked = !!(p.unlockAt && p.unlockAt > nowSec);
       const lockedLabel = p.unlockAt && p.unlockAt > nowSec ? ` · locked until ${esc(new Date(p.unlockAt * 1000).toLocaleDateString())}` : '';
       return `<div class="list-row" style="flex-wrap:wrap;gap:8px;padding:6px 0;border-bottom:1px solid var(--hairline,#eee);">
           <span>${pairLabel} · ${esc(p.shares)} shares · ${pendingLabel}${lockedLabel}</span>
           <span style="flex:0 0 auto;display:inline-flex;gap:6px;">
             <button class="earn-harvest-btn" data-i="${i}" style="font-size:10px;padding:3px 10px;" ${pendingTac > 0 ? '' : 'disabled'}>Harvest</button>
-            <button class="earn-unbond-btn" data-i="${i}" style="font-size:10px;padding:3px 10px;">Unbond</button>
+            <button class="earn-unbond-btn" data-i="${i}" style="font-size:10px;padding:3px 10px;" ${isLocked ? `disabled title="Locked until ${esc(new Date(p.unlockAt * 1000).toLocaleDateString())}"` : ''}>Unbond &amp; withdraw</button>
           </span></div>
         <div class="earn-pos-status muted field-status" data-i="${i}" style="font-size:10px;"></div>`;
     }).join('');
@@ -124,7 +125,7 @@ function wirePositions(wallet, ux, positions) {
       if (st) st.textContent = 'Unbonding…';
       try {
         await ux.farmUnbond({ walletPriv: wallet.priv, position: p, waitOpts: { onUpdate: (s) => { if (st) st.textContent = `Unbonding ${s.status}…`; } } });
-        if (st) st.textContent = 'Unbonded — LP shares returned to your notes ✓';
+        if (st) st.textContent = 'Unbonded ✓ — your LP shares are back under Your liquidity. Use Take out there to get both tokens.';
         setTimeout(() => renderPositions(wallet, ux), 1500);
       } catch (e) {
         const msg = (e && e.message) || '';
@@ -137,7 +138,7 @@ function wirePositions(wallet, ux, positions) {
           }
           try {
             await ux.farmUnbond({ walletPriv: wallet.priv, position: p, forfeitPending: true, waitOpts: { onUpdate: (s) => { if (st) st.textContent = `Unbonding ${s.status}…`; } } });
-            if (st) st.textContent = 'Unbonded (pending reward forfeited) — LP shares returned to your notes ✓';
+            if (st) st.textContent = 'Unbonded (pending reward forfeited) ✓ — your LP shares are back under Your liquidity. Use Take out there to get both tokens.';
             setTimeout(() => renderPositions(wallet, ux), 1500);
           } catch (e2) {
             if (st) st.textContent = formatSpecErr(e2, 'Unbond');
