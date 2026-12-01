@@ -9,6 +9,7 @@ import { CARDS_SHOP, CARDS_FROM_BLOCK, CARD_TOPICS, ZOMBI, ZOMBI_FROM_BLOCK, TRA
 
 import { makePrivateBuy } from '/shop/cards-private.js?cb=52a679ff';
 import { zorgzSvg } from '/prove/invader.js?cb=e8a5ec59';
+import { FLOOR, nextIdData, getBidsData, decodeBids, offersFor, floorBest } from '/shop/offers.js?cb=8fa48351';
 import { pfpChoice, onPfp } from '/pfp.js?cb=2d28dd31';
 import { COLLECTION_REQUESTS, requestData, requestWithPermitData, reclaimData, feeData, requestsData, shopAllowedData, shopOpenData, supportsErc721Data, decodeRequest, memoBytes, memoTooLong,
   reclaimableIn, requestRefusal } from '/shop/collection-requests.js?cb=38c5612f';
@@ -20,7 +21,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
   const TAC_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-tac"/></svg>';
   const ETH_MARK = '<svg class="tk xs inl" aria-hidden="true"><use href="#tk-eth"/></svg>';
   const txLink = (h) => (/^0x[0-9a-fA-F]{64}$/.test(String(h)) ? ` <a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">See it on Etherscan</a>.` : '');
-  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
+  const C = { hybrid: {}, sales: null, salesAt: 0, last: {}, hist: {}, bids: null, bidsAt: 0, open: {}, openAt: 0, chain: null, tab: 'addresses', list: [], loaded: false, failed: false, kind: 'all', busy: null, note: '', bad: false, noteAt: null, to: '', done: null, pick: null, way: null,
     view: null, cmp: {}, ranks: {}, ranksAt: 0, sort: 'cheap', allLive: [], mine: null, scanning: false, scanFor: null, scanDone: 0, scanAll: 0, scanGen: 0, sell: null, form: { tac: '', eth: '', days: DEFAULT_DAYS, both: false, cur: 'tac' }, account: null,
     req: { open: false, addr: '', memo: '', busy: false, note: '', bad: false, status: null, checking: false } };
   const SUB = { addresses: null, cards: 'Buy and sell NFTs with TAC or ETH, one transaction, the card straight from the seller. Or pay privately from your shielded balance, and nobody can tie the purchase to it.' };
@@ -55,7 +56,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (push) history.replaceState(null, '', C.tab === 'cards' ? location.pathname + location.search : '#addresses');
     if (C.tab !== 'cards' && C.view) { C.view = null; C.pick = null; renderModal(); }
     document.dispatchEvent(new CustomEvent('shop-tab', { detail: C.tab }));   // the Addresses tab's shelf is read only once it is shown (shop/app.js)
-    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readRanks(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
+    if (C.tab === 'cards') { if (!C.loaded && !C.failed) readShelf(); readOpen(); readSales(); readRanks(); readBids(); render(); renderMine(); if (W.account && !C.mine && !C.scanning) scanMine(); }
   }
   tabs.hidden = false;
   tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) show(b.dataset.tab); });
@@ -129,6 +130,44 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     const who = (a) => `${addrLink(a)}${sameAddress(a, W.account) ? ' (you)' : ''}`;
     const row = (x) => `<li><span class="h-when" title="${esc(new Date(x.at * 1000).toISOString().slice(0, 16).replace('T', ' '))} UTC">${esc(agoText(x.at))}</span><span class="h-what">${x.kind === 'mint' ? `Minted to ${who(x.to)}` : x.kind === 'burn' ? `Burned by ${who(x.from)}` : `${who(x.from)} → ${who(x.to)}`}</span><a class="h-tx" href="https://etherscan.io/tx/${esc(x.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction on Etherscan">tx</a></li>`;
     return `<div class="cm-hist"><h4>History</h4><ol>${h.rows.map(row).join('')}</ol>${h.more ? `<p class="cm-meta">Older transfers are on <a href="${esc(cardUrl(collection, id))}" target="_blank" rel="noopener noreferrer">Etherscan</a>.</p>` : ''}</div>`;
+  }
+  // ── offers: bids on zSwap's Floorboard for these collections (shop/offers.js) ──
+  // The board's last 300 bids, read from the chain (a few calls: it has had ten in all so far), kept 30 seconds. A bid shows only for a collection the shop sells, paid in TAC or
+  // ETH, and only while it is live: what a card's page and the shelf say of offers is worked out again from this list each time it is drawn.
+  async function readBids(force = false) {
+    if (!SHOP || (!force && Date.now() - C.bidsAt < 30e3)) return;
+    C.bidsAt = Date.now();
+    try {
+      const next = BigInt(await call(FLOOR, nextIdData())), from = next > 300n ? next - 300n : 0n;
+      let rows = [];
+      for (let s = from; s < next; s += 100n) rows = rows.concat(decodeBids(await call(FLOOR, getBidsData(s, s + 100n < next ? s + 100n : next))));
+      C.bids = rows;
+      render(); renderMine(); if (C.view) renderModal();
+    } catch { C.bidsAt = 0; /* no offers are shown until a read works */ }
+  }
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const sellsHere = (c) => !!collectionOf(c);
+  const offersOfCard = (collection, id) => (C.bids ? offersFor(C.bids, { collection, tokenId: id, now: nowSec(), tac: TAC, sells: sellsHere }) : []);
+  const offerAmt = (o) => `${amt(o.pays, o.eth)}${(() => { const u = usdOf(o.pays, o.eth ? ethUsd() : tacUsd()); return u ? ` <em class="usd">${esc(u)}</em>` : ''; })()}`;
+  const offerWhat = (o) => `${o.anyId ? 'for any card of the collection' : 'for this card'}${o.climbs ? `, climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}` : ''} · ${esc(untilText(BigInt(o.expiry)))}`;
+  // a card's page: the offers it can take (its own, and the collection's floor bids), best first
+  function offersHtml(collection, id) {
+    const list = offersOfCard(collection, id);
+    if (C.bids === null) return '';
+    if (!list.length) return '';
+    return `<div class="cm-offers"><h4>Offers</h4><ul>${list.slice(0, 6).map((o) => `<li><span class="of-p">${offerAmt(o)}</span><span class="of-w">${offerWhat(o)}${sameAddress(o.bidder, W.account) ? ' · yours' : ''}</span></li>`).join('')}</ul></div>`;
+  }
+  // a tile says so when a bid names its card (a collection's floor bid is on the shelf's top line instead)
+  const offerPill = (collection, id) => { const o = offersOfCard(collection, id).find((x) => !x.anyId); return o ? `<small class="offerpill" title="Someone has offered this for it">Offer ${esc(full(o.pays))} ${o.eth ? 'ETH' : 'TAC'}</small>` : ''; };
+  // above the shelf, when one collection is chosen: the best offer for any card of it
+  const FLOOR_OF = { zombi: 'zombi', zorgified: 'zombi' };
+  function floorLine() {
+    if (!C.bids || C.kind === 'all') return '';
+    const key = FLOOR_OF[C.kind] || C.kind, col = COLLECTIONS.find((c) => c.key === key) || WIDE.find((c) => c.key === key);
+    if (!col) return '';
+    const f = floorBest(C.bids, { now: nowSec(), tac: TAC, sells: sellsHere })[lcAddr(col.address)];
+    const o = f && (f.tac || f.eth);
+    return o ? `<p class="floorline"><b>Best offer for any ${esc(col.name)} card</b> ${offerAmt(o)}<span>${o.climbs ? `climbing to ${esc(full(o.endPrice))} ${o.eth ? 'ETH' : 'TAC'}, ` : ''}${esc(untilText(BigInt(o.expiry)))}</span></p>` : '';
   }
   const lastLine = (collection, id) => { const x = C.last[keyOf(collection, id)]; return x ? `<p class="cm-meta cm-last">Last sold for ${amt(BigInt(x.price), !!x.eth)} · ${esc(agoText(x.at))}</p>` : ''; };
   const saleRow = (x) => `<li><a class="sale-art" href="${esc(cardUrl(x.c, x.id))}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cardName(x.c, x.id))} on Etherscan">${artTag(x.c, x.id)}</a><span class="sale-n"><b>${esc(cardName(x.c, x.id))}</b><small>${esc(agoText(x.at))}</small></span><span class="sale-p"><span class="cprice">${amt(BigInt(x.price), !!x.eth)}</span>${saleUsd(x)}</span></li>`;
@@ -391,7 +430,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
       ? `<b>Paid for ${esc(C.done.name)}</b> from your private ${C.done.via || 'tETH'}. The relay is handing it over to <code>${esc(C.done.to)}</code>; you can leave this page.`
       : `<b>Yours: ${esc(C.done.name)}</b>${C.done.private ? `, paid from your private ${C.done.via || 'tETH'}` : ''}. It went to <code>${esc(C.done.to)}</code>.${txLink(C.done.hash)}`}</p></div>` : '';
     const tiles = list.map((x) => tile(x)).join('');
-    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}
+    cardsEl.innerHTML = `<h2>${titleText()}</h2>${done}${justSoldHtml()}${floorLine()}
       <div class="filters"><div class="kcs" role="group" aria-label="Show">${chips}</div>
         <div class="kcs" role="group" aria-label="Sort">${[['cheap', 'Cheapest first'], ['rare', 'Rarest first']].map(([k, t]) => `<button class="kc" type="button" data-sort="${k}" aria-pressed="${C.sort === k}">${t}</button>`).join('')}</div></div>
       ${C.list.length ? `<ul class="cards">${tiles || '<li class="empty">None of these for sale right now.</li>'}</ul>` : '<p class="empty">Nothing for sale right now. Holders list from <b>Your cards</b> below.</p>'}
@@ -419,7 +458,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<li class="card${busy || C.pick === x.id ? ' busy' : ''}" data-id="${esc(x.id)}">
       <button class="artlink" type="button" data-view="${esc(x.id)}" aria-label="${esc(cardName(L.collection, L.tokenId))}: details">${artTag(L.collection, L.tokenId)}</button>
       <div class="cprices">${prices}</div>
-      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}${transmutedBadge(L.collection, L.tokenId)}${mine ? '<small>yours</small>' : ''}${soon ? `<small class="soon">${esc(untilText(L.expiry))}</small>` : ''}</span></div>
+      <div class="cname"><b><button class="cnamebtn" type="button" data-view="${esc(x.id)}" tabindex="-1">${esc(cardName(L.collection, L.tokenId))}</button></b><span class="cmeta">${tileRank(L.collection, L.tokenId)}${transmutedBadge(L.collection, L.tokenId)}${mine ? '<small>yours</small>' : ''}${offerPill(L.collection, L.tokenId)}${soon ? `<small class="soon">${esc(untilText(L.expiry))}</small>` : ''}</span></div>
       <div class="cbuy">${mine ? `<button class="btn ghost" type="button" data-call="${esc(x.id)}" ${off ? 'disabled' : ''}>Take it off sale</button>` : `<button class="btn ghost" type="button" data-pick="${esc(x.id)}" aria-expanded="${C.pick === x.id}" ${off ? 'disabled' : ''}>Buy</button>`}</div>
       ${C.noteAt === x.id && C.view?.id !== x.id ? NOTE : ''}
     </li>`;
@@ -509,7 +548,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     if (buying && view.id) compare(view.id);
     // the card's own last sale, for its page
     const lx = view.id ? C.list.find((y) => y.id === view.id)?.listing : view.k && Array.isArray(C.mine) ? C.mine.find((y) => keyOf(y.collection, y.tokenId) === view.k) : null;
-    if (lx) { readLast(lx.collection, lx.tokenId); readHistory(lx.collection, lx.tokenId); }
+    if (lx) { readLast(lx.collection, lx.tokenId); readHistory(lx.collection, lx.tokenId); readBids(); }
   }
   // For a card priced in both: what its TAC price costs in ETH through the zap, against its ETH price (kept a minute). The panel shows the swap path first only when
   // it saves enough, and only if nobody has chosen a way yet; a quote that fails or does not beat the ETH price changes nothing.
@@ -574,6 +613,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
         <div class="cm-sale"><div class="cprices">${prices}</div>
           <p class="cm-meta">Sold by ${addrLink(L.seller)}${mine ? ' (you)' : ''} · ${esc(untilText(L.expiry))}</p>${lastLine(L.collection, L.tokenId)}
           ${act}</div>
+        ${offersHtml(L.collection, L.tokenId)}
         ${aboutHtml(L.collection, L.tokenId)}
         ${historyHtml(L.collection, L.tokenId)}
         ${linksHtml(L.collection, L.tokenId)}
@@ -586,6 +626,7 @@ export function mountCards({ conn, rpc, $, esc, prices, quoteEthToTac = null, TA
     return `<div class="cm">${headHtml(m.collection, m.tokenId)}
         <div class="cm-sale">${status}${lastLine(m.collection, m.tokenId)}<button class="btn${l ? ' ghost' : ''}" type="button" data-sell="${esc(k)}" ${off ? 'disabled' : ''}>${shut ? 'Opens soon' : l ? 'Change price' : 'Sell it'}</button>
           ${kindOf(m.collection, m.tokenId) === 'vanity' ? '' : `<button class="btn ghost" type="button" data-usepfp="${esc(k)}" ${isPic || C.busy ? 'disabled' : ''}>${isPic ? 'Your picture ✓' : 'Use as my picture'}</button><p class="cnote" id="pfpnote" role="status"></p>`}</div>
+        ${offersHtml(m.collection, m.tokenId)}
         ${aboutHtml(m.collection, m.tokenId)}
         ${historyHtml(m.collection, m.tokenId)}
         ${linksHtml(m.collection, m.tokenId)}

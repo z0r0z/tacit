@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=8aeb9847">
+<link rel="modulepreload" href="/shop/app.js?cb=a154f677">
 <link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -40,11 +40,12 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=4ab08877">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=aeb994e1">
 <link rel="modulepreload" href="/shop/cards.js?cb=6303e437">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=52a679ff">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/shop/offers.js?cb=8fa48351">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -396,6 +397,17 @@ html.cm-open { overflow: hidden; }
 .privnote b { color: var(--ink); font-weight: 500; }
 .guidefill { margin: 4px 0 8px; }
 .hint.guide b { color: var(--ink); font-weight: 500; }
+.cm-offers { margin: 18px 0 0; }
+.cm-offers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.cm-offers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cm-offers li { display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.of-p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.of-p .tk { width: 16px; height: 16px; } .of-p .usd { font-style: normal; font-weight: 400; font-size: 12px; color: var(--mute); }
+.of-w { font-size: 12px; color: var(--mute); }
+.offerpill { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.floorline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 10px; font-size: 13px; }
+.floorline b { font-weight: 500; } .floorline span { color: var(--mute); font-size: 12px; } .floorline .tk { width: 16px; height: 16px; vertical-align: -3px; }
+.floorline .usd { font-style: normal; color: var(--mute); font-size: 12px; }
 .cm-hist { margin: 20px 0 0; }
 .cm-hist h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
 .cm-hist ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 190px; overflow-y: auto; }
@@ -774,7 +786,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=8aeb9847"></script>
+<script type="module" src="/shop/app.js?cb=a154f677"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
