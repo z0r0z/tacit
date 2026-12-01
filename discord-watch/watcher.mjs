@@ -204,6 +204,26 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
     } catch (e) { try { log(`bug error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
   })());
 
+  // A message that tags the bot (its mention, written in the text: a reply that only pings it does not count) in the bugs channel or in a channel everyone can read is a request for a maintainer's eye. It goes to the
+  // API's report route with `tag: true`: the API answers it under the message ("noted") and tells the review channel where it is, so a maintainer's ✅ finds it; and when the one who tags may ask for a change, the tag
+  // is their ✅ on their own message and a run starts. The mention itself is taken out of the text, secrets are masked, and a tag in a ticket, ignored or private channel is not heard (as for a ✅).
+  const tagged = (m) => track((async () => {
+    try {
+      const id = config.botUserId, raw = String(m?.content ?? '');
+      if (!id || !cfg.bugsChannelId || !m || m.authorBot || m.webhookId || m.system || m.edited || String(m.guildId) !== String(cfg.guildId)) return { skipped: 'not a tag' };
+      const mention = new RegExp(`<@!?${String(id).replace(/\D/g, '')}>`, 'g');
+      if (!mention.test(raw)) return { skipped: 'not a tag' };
+      if (String(m.authorId) === String(id)) return { skipped: 'own message' };
+      const bugs = inBugs(m.guildId, m.channelId);
+      if (!bugs && !(await openChannel({ channelId: m.channelId }))) { log(`bug tag ignored: the channel is not open to everyone message=${m.id} by=${m.authorId}`); return { skipped: 'not an open channel' }; }
+      const text = cutSnippet(redactSecrets(raw.replace(mention, ' ')), 1500), shots = Math.min(10, Math.max(0, Math.floor(Number(m.images)) || 0));
+      if (text.length < (shots ? 8 : 12)) return { skipped: 'too short' };   // a bare tag says nothing to look at
+      const r = await post({ guild: m.guildId, channel: m.channelId, message: m.id, author: { id: String(m.authorId), username: plain(m.authorUsername, 40) || 'unknown', roles: (m.memberRoleIds || []).map(String).slice(0, 60) }, text, tag: true, ...(bugs ? {} : { open: true }), ...(shots ? { images: shots } : {}) }, '/bugs/report');
+      log(`bug tag message=${m.id} by=${m.authorId} ${r.ok ? 'sent' : `FAILED status=${r.status || 'no answer'}`}${bugs ? '' : ' (not the bugs channel)'}`);
+      return { sent: r.ok, status: r.status };
+    } catch (e) { try { log(`bug error: ${plain(e?.message, 80)}`); } catch { /* the log itself failed */ } return { skipped: 'error' }; }
+  })());
+
   // What goes along with a ✅: the checked message as it is NOW (an edit since the report counts), the few messages before and after it, and the message it replies to, so that a report spread
   // over several messages (a screenshot first, the words after) is read whole. Every text is masked here (a recovery phrase or a key never leaves this process), and a neighbour is left out when it is
   // from a bot, is not an ordinary message or reply, has nothing in it, is more than two hours away from the checked message, or the rules would flag it (a scam is not handed on as context).
@@ -270,9 +290,9 @@ export function makeWatcher({ config, fetchImpl = fetch, judge = null, now = Dat
   })());
 
   // A new message, as index.mjs hands it over: read for moderation first, and only one the rules did not flag goes on to the bugs flow (a scam posted in the bugs channel is not thanked).
-  async function message(m) { const r = await handle(m); if (!r?.rules?.length) await bug(m); return r; }
+  async function message(m) { const r = await handle(m); if (!r?.rules?.length) { const b = await bug(m); if (b?.skipped) await tagged(m); } return r; }   // (a tag is looked at only when the message was not taken as a new report)
 
   // resolves once every message that is being looked at has been dealt with (the service waits for this, briefly, when it is stopped)
   const drain = async () => { while (active.size) await Promise.allSettled([...active]); };
-  return { handle, message, bug, approve, isStaff, drain, takeTally };
+  return { handle, message, bug, tagged, approve, isStaff, drain, takeTally };
 }
