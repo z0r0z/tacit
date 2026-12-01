@@ -180,6 +180,22 @@ test('a slow gateway is not waited for: the next is asked after the pause, its a
   assert.equal(asked[0], winner);
 });
 
+test('a gateway that has started answering is not hedged within the short pause: a slow body is the link, not the gateway', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  // the first gateway asked sends its headers at once and its bytes 300 ms later, five times the pause
+  const fetchImpl = async (url, o) => {
+    asked.push(new URL(url).host);
+    const r = await good(url, o);
+    if (asked.length > 1) return r;
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return new Response(new ReadableStream({ async start(c) { await new Promise((res) => setTimeout(res, 300)); c.enqueue(bytes); c.close(); } }), { status: 200 });
+  };
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60, hedgeBodyMs: 5000 });
+  assert.ok(got.length > 0);
+  assert.equal(asked.length, 1, `the slow body was waited for, not duplicated (${asked.length} gateways asked)`);
+});
+
 test('a gateway that fails at once starts the next one at once, not after the pause', async () => {
   const { cid, good } = await raceWorld();
   const asked = [];

@@ -241,14 +241,17 @@ let fastest = null;
 // has failed, which starts the next at once), and so on; the first answer whose bytes hash to the CID wins and the others are cancelled. One at a time, a gateway that was slow
 // (20 s before it gives up) held every piece behind it: on 2026-12-01 a first read of the pool's snapshot took 6 s to 35 s, and the gateways differ by 100x (filebase 0.04-0.15 s a
 // piece, orbitor 0.7-1.8 s, pinata 4-7 s, trustless-gateway.link answering 5xx). A gateway that served other bytes is never asked again; a second pass follows a pass in which every one failed.
-export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200 }) {
+// The pause is for a gateway that does not ANSWER: once one has sent its headers the next waits `hedgeBodyMs` instead, because a body that is slow is the link, not the gateway, and a second
+// download beside it only shares the same link (2 Mbps, 2026-12-01: 38 s with one gateway at a time, 52 s with a second asked after 1.2 s whatever, 38 s with this).
+export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200, hedgeBodyMs = 8000 }) {
   const want = cidSha(cid);
   if (!want) throw new Error(`pool-snapshot: ${cid} is not a raw-block CID`);
   let last = null;
   const liars = new Set();
-  const ask = async (g, signal) => {
+  const ask = async (g, signal, answering = () => {}) => {
     const raw = /trustless-gateway/.test(g);
     const r = await fetchImpl(g + cid + (raw ? '?format=raw' : ''), { headers: raw ? { accept: 'application/vnd.ipld.raw' } : {}, signal });
+    answering();
     if (!r.ok) { last = new Error(`${new URL(g).host}: HTTP ${r.status}`); if (r.status === 404 || r.status === 410) liars.add(g); return null; }
     const bytes = new Uint8Array(await r.arrayBuffer());
     if (bytes.length <= SNAPSHOT.maxPiece && hex(sha256(bytes)) === hex(want)) return bytes;
@@ -267,7 +270,7 @@ export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.g
         if (over || started >= order.length) return;
         const i = started++, g = order[i], c = new AbortController(), t = setTimeout(() => c.abort(), timeoutMs);
         ctls[i] = c;
-        ask(g, c.signal).catch((e) => { last = e; return null; }).then((bytes) => {
+        ask(g, c.signal, () => { if (!over && hedge && started < order.length) { clearTimeout(hedge); hedge = setTimeout(startNext, hedgeBodyMs); } }).catch((e) => { last = e; return null; }).then((bytes) => {
           clearTimeout(t);
           settled++;
           if (over) return;
