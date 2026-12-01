@@ -87,6 +87,7 @@ let ethHead = 5000;
 const ethCalls = [];
 let ethBalanceAt = () => null;
 let rpcStub = () => null;
+let btcBlockTs = null; // timestamp the Bitcoin block API reports for a snapshot block (null: unreadable)
 let onTipRead = null;   // runs while a vote's weight is being checked
 let walkOutOfTime = false;   // the custody walk stops at its deadline (a history too long for one request)
 const walkOpts = [];         // what each walk was asked with
@@ -109,6 +110,8 @@ const gov = buildGovernance({
   },
   ancestryOutOfTime: (r) => !!r && !r.ok && /ancestry walk ran out of time/.test(r.reason),
   async apiJson(_e, path) {
+    const bb = path.match(/^\/blocks\/(\d+)$/);
+    if (bb) { if (btcBlockTs === null) throw new Error('no block time'); return [{ height: Number(bb[1]), timestamp: btcBlockTs }]; }
     const m = path.match(/\/tx\/([0-9a-f]{64})/); const vouts = [];
     const owner = ownerOf.get(m && m[1]) || holderPub;
     for (let i = 0; i < 4; i++) vouts.push({ scriptpubkey: '0014' + bytesToHex(hash160(owner)) });
@@ -238,6 +241,36 @@ test('snapshot: a proposal must snapshot the current tip', async () => {
   const { res } = await createAt('fresh', { snapshot_height: TIP - 1 }); // one block of slack: tip read, proof built, a block lands
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.proposal.eth_snapshot_block, ethHead - 12);
+});
+
+test('snapshot: the Ethereum block is aligned to the Bitcoin snapshot block time, so a bridge cannot be counted on both sides', async () => {
+  // Ethereum block n has timestamp T0 + (n - head) * 12 s, with a little jitter; head = 5000, settled head = 4988.
+  const T0 = 1_800_000_000;
+  const blockTs = (n) => T0 + (n - 5000) * 12 + (n % 3);
+  rpcStub = (method, params) => {
+    if (method !== 'eth_getBlockByNumber') return null;
+    const n = parseInt(params[0], 16);
+    return n > 5000 || n < 1 ? null : { number: params[0], timestamp: '0x' + blockTs(n).toString(16) };
+  };
+  const snap = async (title) => { const { res } = await createAt(title); assert.equal(res.status, 200, JSON.stringify(res.body)); return res.body.proposal.eth_snapshot_block; };
+  try {
+    btcBlockTs = T0 - 600; // the Bitcoin block was found ~10 min before the Ethereum head
+    const b = await snap('aligned 10 min back');
+    assert.ok(blockTs(b) <= btcBlockTs && blockTs(b + 1) > btcBlockTs, `block ${b} is the last one at or before the Bitcoin block time`);
+    assert.ok(b < 4988 && b >= 4988 - 60, `about 50 blocks behind the settled head, got ${b}`);
+
+    btcBlockTs = T0 - 5; // newer than the settled head (head - 12 is ~2.4 min back): nothing to align, the plain rule
+    assert.equal(await snap('bitcoin block is fresh'), 4988);
+
+    btcBlockTs = T0 - 12 * 700; // older than the look-back bound: fall back rather than read ancient state
+    assert.equal(await snap('bitcoin block too old'), 4988);
+
+    btcBlockTs = null; // block time unreadable: the plain rule
+    assert.equal(await snap('bitcoin block time unreadable'), 4988);
+
+    btcBlockTs = T0 - 600; rpcStub = () => null; // no Ethereum block times: the plain rule
+    assert.equal(await snap('ethereum block times unreadable'), 4988);
+  } finally { btcBlockTs = null; rpcStub = () => null; }
 });
 
 test('snapshot: the shielded note count is read at the Ethereum snapshot block, not at head', async () => {
