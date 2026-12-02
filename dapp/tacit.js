@@ -2761,6 +2761,11 @@ function _markAssetNotesSpent(notes) {
     if (u && typeof u.txid === 'string') _spentAssetNotes.set(`${u.txid}:${u.vout | 0}`, Date.now() + _RECENT_SPENT_TTL_MS);
   }
 }
+// Notes a transaction built elsewhere has just spent (the fast bridge's bind and return): hidden and not picked again, as after a send of this module's own.
+function markNotesSpent(notes) {
+  _markAssetNotesSpent((notes || []).map((n) => ({ utxo: { txid: n.txid, vout: Number(n.vout) } })));
+  invalidateHoldingsCache();
+}
 function _assetNoteJustSpent(txid, vout) {
   const key = `${txid}:${vout | 0}`;
   const exp = _spentAssetNotes.get(key);
@@ -63123,7 +63128,7 @@ export {
   buildAndBroadcastCXferMulti,
   buildAndBroadcastCBurn,
   carveExactAmount,
-  scanHoldings, invalidateHoldingsCache,
+  scanHoldings, invalidateHoldingsCache, markNotesSpent, _assetNoteJustSpent as noteJustSpent,
   governanceApi,      // TAC governance for pages that load tacit.js under a key (dapp/govern/): Bitcoin votes and proposals
   _burndepUxSingleton as bridgeUx, _crossoutUxSingleton as crossoutUx, addBridgedAsset, _crossoutNotesSingleton as crossoutNotes, pickSafeCommitSats,
   discoverStealthFromTxid, scanAssetForStealthReceipts,

@@ -477,6 +477,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     if (sum < want) throw new Error(`your ${ticker} on Bitcoin does not cover that amount in one go`);
     const pair = binder.bindTransfer({ asset: hexToBytes(asset), notes: picked, sizes: sum > want ? [want, sum - want] : [want], satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
+    T.markNotesSpent?.(picked);      // the wallet's own lists drop them at once
     return { txid: pair.revealTxid, rest: sum > want ? sum - want : 0n };
   }
 
@@ -494,6 +495,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     const back = asset === TAC_ASSET ? binder.unbindTransfer : binder.returnTransfer;
     const pair = back({ asset: hexToBytes(asset), note: n, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
+    T.markNotesSpent?.([n]);
     return { txid: pair.revealTxid };
   }
 

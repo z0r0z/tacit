@@ -191,6 +191,7 @@ test('tETH: made ready in its own sizes with its own fee, and back to the tradin
   await assert.rejects(bt.bind({ amount: 50_000n }), /between 0\.001 and 0\.5 tETH/);
   W.live.add(liveKey(src.txid, 0)); W.reflected.clear(); W.storage.clear(); W.posted.length = 0;
   const { txid } = await bt.bind({ amount: 300_000n });
+  assert.ok(T.noteJustSpent(src.txid, 0), 'the wallet drops the spent note at once, so no list shows it twice');
   const { parseTx } = await import('../worker-relay/src/lib/btc-pool-chain.js');
   const view = (hex) => { const p = parseTx(hexToBytes(hex)).tx; return { vin: p.vin.map((i) => ({ txid: i.txid, vout: i.vout, witness: i.witness.map(bytesToHex) })), vout: p.vout.map((o) => ({ scriptpubkey: bytesToHex(o.scriptPubKey), value: Number(o.value) })) }; };
   const bind = { txid, status: { confirmed: true, block_height: W.tip - 30 }, ...view(W.posted[1]) };
@@ -209,6 +210,7 @@ test('tETH: made ready in its own sizes with its own fee, and back to the tradin
   assert.deepEqual([fees, exits.at(-1).fee, exits.at(-1).notes[0].value], [['cETH'], 10_000n, '300000']);
   W.posted.length = 0;
   await bt.unbind(ready);
+  assert.ok(T.noteJustSpent(ready.txid, ready.vout));
   const back = view(W.posted[1]), env = T.txOutputEnvelope(back);
   assert.equal(env.opcode, 0x39, 'a bound transfer: only TAC folds a plain one');
   assert.equal(back.vout[0].scriptpubkey, bytesToHex(own), 'to the trading address');
