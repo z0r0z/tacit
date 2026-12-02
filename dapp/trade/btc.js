@@ -1,4 +1,4 @@
-import { makeBtcSession, short } from '/trade/btc-session.js?cb=ac2826ef';
+import { makeBtcSession, short } from '/trade/btc-session.js?cb=1d32c2f1';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
 import { signInSheet, pickWalletSheet } from '/trade/sign-in.js?cb=36c51eb5';
 import { count } from '/metrics.js?cb=48a20c0d';
