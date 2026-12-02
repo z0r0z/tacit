@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=113f34cb"></script>
+<script src="/front-route.js?cb=e022b91a"></script>
 <script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=50547008">
+<link rel="modulepreload" href="/front/main.js?cb=35dfba9b">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -405,12 +405,13 @@ main:focus { outline: none; }
 .pxb { border-color: color-mix(in srgb, var(--orange) 45%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 5%, transparent); border-radius: 22px; }
 .pxb-c { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .pxb-p { display: flex; align-items: center; gap: 10px; font: 400 11px/1 var(--mono); color: var(--mute); }
-.pxb-p[hidden] { display: none; }
+.pxb-p { min-height: 11px; }
+.pxb-p[hidden] { display: flex !important; visibility: hidden; }      /* (its room is kept until it is read, so the page does not move) */
 .pxb-bar { flex: 1 1 auto; max-width: 240px; height: 4px; border-radius: 2px; background: var(--hair-2); overflow: hidden; }
 #pxb-fill { display: block; height: 100%; width: 0; background: var(--orange); border-radius: inherit; transition: width .6s ease; }
 @media (prefers-reduced-motion: reduce) { #pxb-fill { transition: none; } }
 .pxb-m { display: none; }
-@media (max-width: 560px) { .pxb-w { display: none; } .pxb-m { display: inline; } .pxb-p { flex-wrap: wrap; gap: 6px 10px; } .pxb-bar { flex: 1 0 100%; max-width: none; } }
+@media (max-width: 560px) { .pxb-p { min-height: 21px; } .pxb-w { display: none; } .pxb-m { display: inline; } .pxb-p { flex-wrap: wrap; gap: 6px 10px; } .pxb-bar { flex: 1 0 100%; max-width: none; } }
 /* the front page under the card: the farms and their APR, and of the pills only the airdrop's;
    the card's pool line waits for an amount, and its Bitcoin and Ethereum switch is the Swap tab's (Shield's From lists Bitcoin's coins) */
 :root:not([data-page]) #hx .swc:has(#amt:placeholder-shown) #homes:has(> .one) { display: none; }
@@ -640,12 +641,12 @@ html:not([data-page="spx"]) .bound-mkt .bb-opt b { display: block; margin-bottom
 /* the card opened on the Bitcoin and ETH swap (hxPromoStart): it is as tall as that swap ends up from the first paint, so the page under it does not move while the lane loads
    and fills in. The mark is taken off <html> at the visitor's first press in the card. The heights are the lane's own with its three rows (Market, Limits, Providers) at
    each width, signed out: measure them again when the lane changes (tests/front-promo.mjs holds them to it). */
-html[data-hx-first="lane"] .hx { min-height: 696px; }
-@media (max-width: 640px) { html[data-hx-first="lane"] .hx { min-height: 690px; } }
-@media (max-width: 402px) { html[data-hx-first="lane"] .hx { min-height: 707px; } }
-@media (max-width: 386px) { html[data-hx-first="lane"] .hx { min-height: 726px; } }
-@media (max-width: 344px) { html[data-hx-first="lane"] .hx { min-height: 727px; } }
-@media (max-width: 322px) { html[data-hx-first="lane"] .hx { min-height: 746px; } }
+html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 696px; }
+@media (max-width: 640px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 690px; } }
+@media (max-width: 402px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 707px; } }
+@media (max-width: 386px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 726px; } }
+@media (max-width: 344px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 727px; } }
+@media (max-width: 322px) { html[data-hx-first="lane"] .hx:has(#hx-body) { min-height: 746px; } }
 /* Earn's own positions: a row each, its pair (in a ring while farming), what it is worth and has earned, and its presses */
 .hx-pos { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--hair); }
 .hx-pos .rows-h { display: flex; justify-content: space-between; margin: 0 2px 6px; font-size: 12px; color: var(--mute); }
@@ -3207,6 +3208,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=50547008"></script>
+<script type="module" src="/front/main.js?cb=35dfba9b"></script>
 </body>
 </html>

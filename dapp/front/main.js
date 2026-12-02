@@ -14857,7 +14857,7 @@ const hxSig = () => `${HX.tab}|${hxAmtKind()}`;
 const HX_PROMO = 'from=BTC&to=ETH', HX_PROMO_OFF = 'tacit-hx-promo-off-v1';
 const hxPromoOk = () => !SPXP && !TACP.on && !SWC.url && HX.tab === 'swap' && location.pathname === '/' && !location.hash && !document.documentElement.dataset.sec && !store.get(HX_PROMO_OFF);
 function hxPromoStart() {
-  if (!hxPromoOk()) return;
+  if (!hxPromoOk()) { delete document.documentElement.dataset.hxFirst; return; }      // (front-route.js held the height from the first paint)
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
   HX.tab = 'swap'; HX.flow = null; SWC.ask = new URLSearchParams(HX_PROMO);
   // the card holds the height the lane ends at (styles: data-hx-first) until the visitor's first press here, so nothing under it moves by itself: not while the lane loads
