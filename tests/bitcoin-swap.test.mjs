@@ -292,6 +292,9 @@ console.log('\nAn add that goes out, read as the pool\'s indexer reads it:');
   const sideA = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TETH), deltaX: P.da, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: NOTE_TXID, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.da, BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_a), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(1), refundBlinding: hexToBytes(d.refund_a_blinding) });
   const sideB = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TAC), deltaX: P.db, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: TAC_NOTE, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.db, TAC_BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_b), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(2), refundBlinding: hexToBytes(d.refund_b_blinding) });
   ok('both kernel signatures verify under the pool\'s own id (the indexer\'s check)', sideA && sideB, `A ${sideA} B ${sideB}`);
+  // the fee follows the next-block rate (10 sat/vB in this market, where the within-an-hour rate is 2)
+  const commit = esploraOf(broadcasts[0], r.commitTxid), paid = commit.vout[0].value + 546 * 2 - tx.vout.reduce((t, o) => t + o.value, 0);
+  ok('a pool op is built at the next-block rate, not the within-an-hour one', (await dapp.bitcoinPoolFeeRate()) === 10 && paid >= 4000, `reveal fee ${paid}`);
 }
 
 // A page that has not read the pool list yet (a fresh visit) scans a key holding the share the add above minted: the real holdings scan, no stand-in.

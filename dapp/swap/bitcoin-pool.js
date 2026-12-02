@@ -58,7 +58,7 @@ const ageText = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m
 // the Taproot address), refresh() (the lane reads the key again), say(text) (the lane's line), price(px) (the lane's price text), swap() (to the Swap view)
 export function makePoolView({ host, ctx }) {
   const P = { pool: null, noPool: false, pos: null, amt: { a: '', b: '' }, last: 'a', need: null, adds: loadAdds(), busy: false, line: '', cls: '', open: false, readAt: 0, posAt: 0, loading: null,
-    check: null, checked: '', pick: 'all', rneed: null, rbusy: false, rarm: '', rline: '', rcls: '' };
+    check: null, checked: '', pick: 'all', rneed: null, rate: null, rbusy: false, rarm: '', rline: '', rcls: '' };
   let timer = 0, poll = 0;
   const $ = (id) => host.querySelector(`#${id}`);
   const T = () => ctx.T();
@@ -116,7 +116,9 @@ export function makePoolView({ host, ctx }) {
     try { P.pos = (await T().bitcoinPoolPositions()).find((x) => P.pool && x.poolId === P.pool.poolId) || null; } catch { P.posAt = 0; }
     paint();
   }
+  const rateText = () => `${Number(P.rate).toLocaleString('en-US', { maximumFractionDigits: 2 })} sat/vB, the next-block rate`;
   async function readNeed() {
+    try { P.rate = await T().bitcoinPoolFeeRate(); } catch { P.rate = null; }
     try { P.need = await T().bitcoinPoolFundsNeeded(); } catch { /* the gate falls back to the swap's figure */ }
     try { P.rneed = await T().bitcoinPoolRemoveFundsNeeded(); } catch { }
     paint();
@@ -197,6 +199,7 @@ export function makePoolView({ host, ctx }) {
           ['You get', `${pl.shares.toLocaleString('en-US')} of the pool’s ${pl.total.toLocaleString('en-US')} shares`],
           ['Your share', pctText(pl.bps)],
           ['Sends', 'up to 3 pairs of Bitcoin transactions: cut the tETH, cut the TAC, add'],
+          ...(P.rate != null ? [['Fee rate', rateText()]] : []),
           ...(P.need != null ? [['Bitcoin fees', `keep about ${P.need.toLocaleString('en-US')} sats; usually less is spent`]] : []),
           ['Takes', 'a few minutes to send, then one Bitcoin block or several'],
           ...(removeEnabled() ? [] : [['Taking it out', 'not available in this app yet']]),
@@ -257,6 +260,7 @@ export function makePoolView({ host, ctx }) {
       ['Burns', `${q.shares.toLocaleString('en-US')} shares`],
       ['You get back', paused() ? 'shown once the check passes' : `about ${fmt(q.teth, TETH)} tETH + ${fmt(q.tac, TAC)} TAC`],
       ['To', addr ? `your Bitcoin address, ${addr.slice(0, 10)}…${addr.slice(-6)}` : 'your Bitcoin address'],
+      ...(P.rate != null ? [['Fee rate', rateText()]] : []),
       ...(P.rneed != null ? [['Bitcoin fees', `keep about ${P.rneed.toLocaleString('en-US')} sats`]] : []),
       ['Proof', 'made on this device: a 6.4 MB download the first time, then under a minute'],
       ['Credited', 'once the pool takes it, after Bitcoin confirms it'],

@@ -1,4 +1,4 @@
-import { openBtcWallet } from '/trade/btc-session.js?cb=06f974f1';
+import { openBtcWallet } from '/trade/btc-session.js?cb=de433df6';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=362e21c4';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
@@ -19,7 +19,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 // (docs/FAST-BRIDGE.md). The providers are the ones /fast/lp.json names, each with the key it signs for, and the ones that post
 // their ads on the boards it names. A provider run on this machine can be named in the address
 // (?lp=<url>&claimPub=<hex>&board=<url>) when the page is open from localhost.
-const TACIT_URL = '/tacit.js?cb=4159308e';
+const TACIT_URL = '/tacit.js?cb=4501151f';
 // the bridge itself (the lock, the settle, the key's own provider) loads when a key opens; a touch on the page fetches its modules ahead
 let warmed = false;
 const warm = () => { if (warmed) return; warmed = true; const t = document.getElementById('warm'); if (t) document.head.append(t.content.cloneNode(true)); };
