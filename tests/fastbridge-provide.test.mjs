@@ -168,17 +168,19 @@ test('a price for TAC that came out of the shielded pool: the field shows only w
   assert.equal(m.$('pv-lin-f').hidden, true, 'taking any TAC needs no price');
   m.$('pv-any').checked = false; m.$('pv-any').dispatchEvent(new m.dom.window.Event('change', { bubbles: true }));
   assert.equal(m.$('pv-lin-f').hidden, false, 'refusing it, the price can be named');
-  assert.match(text(m.$('pv-set')), /Leave it blank to keep refusing/);
+  assert.match(text(m.$('pv-set')), /Leave a field blank to refuse/);
   for (const bad of ['abc', '0', '0.001', '51', '-2']) {
     m.$('pv-lin').value = bad; m.$('pv-go').click();
     await until(() => /The extra fee is a percentage from 0\.01 to 50/.test(m.$('pv-st').textContent), `refused: ${bad}`);
     assert.equal(m.stub.calls.starts.length, 0, `nothing started for ${bad}`);
   }
-  m.$('pv-lin').value = '2'; m.$('pv-go').click();
+  m.$('pv-lin').value = '2'; m.$('pv-long').value = '1'; m.$('pv-go').click();
   await until(() => m.stub.calls.starts.length === 1, 'the start');
   assert.equal(m.stub.calls.starts[0].settings.anyTac, false);
   assert.equal(m.stub.calls.starts[0].settings.lineageBps, 200);
   assert.equal(m.saved.at(-1).lineageBps, 200, 'kept for the key');
+  assert.equal(m.stub.calls.starts[0].settings.longHistoryBps, 100);
+  assert.equal(m.saved.at(-1).longHistoryBps, 100);
   const again = mount({ refreshMs: 20, kept: [['03' + 'cd'.repeat(32), { feeBps: 30, maxAmount: String(100n * TAC), anyTac: false, lineageBps: 150 }]] });
   await again.load();
   assert.equal(again.$('pv-lin').value, '1.50'); assert.equal(again.$('pv-lin-f').hidden, false);
@@ -195,12 +197,12 @@ test('a price for TAC that came out of the shielded pool: the field shows only w
   assert.ok(!('lineageBps' in none.stub.calls.starts[0].settings));
 });
 
-test('taking TAC that came out of the shielded pool is on unless it is switched off: the panel says what it means, keeps the choice for the key and sends it with the start', async () => {
+test('unrestricted TAC acceptance is on unless it is switched off: the panel says what it means, keeps the choice for the key and sends it with the start', async () => {
   const m = mount({ refreshMs: 20 });
   await m.load();
   assert.equal(m.$('pv-any').checked, true, 'the provider takes any TAC unless it is told not to');
-  assert.match(text(m.$('pv-set')), /Take TAC that came out of the shielded pool/);
-  assert.match(text(m.$('pv-set')), /cannot be bridged home afterwards, only traded on Bitcoin/);
+  assert.match(text(m.$('pv-set')), /Take any TAC at the ordinary fee/);
+  assert.match(text(m.$('pv-set')), /Long histories and shielded-pool exits/);
   m.$('pv-any').checked = false;
   m.$('pv-go').click();
   await until(() => m.stub.calls.starts.length === 1, 'the start');
@@ -378,7 +380,7 @@ test('what the panel tells a provider as it goes: how it earns, that earnings ar
   m.stub.session.status = async () => ({ ...m.stub.st });
   await until(() => /bring home what the bridge can carry/.test(text(m.$('pv-run'))), 'the poll');
   assert.match(text(m.$('pv-run')), /arrives as TAC on Bitcoin/);
-  assert.match(text(m.$('pv-run')), /cannot be bridged home, only traded/, 'not all of it can come home, and the panel says which');
+  assert.match(text(m.$('pv-run')), /Long histories and shielded-pool exits can prevent TAC from being bridged home/, 'not all of it can come home, and the panel says which');
   assert.equal(m.$('pv-run').querySelector('a[href="/#card=bridge"]')?.textContent.startsWith('bring home what the bridge can carry'), true);
   assert.match(text(m.$('pv-inv')), /You have under 10 private TAC free, so new bridges go to other providers/);
   assert.doesNotMatch(text(m.$('pv-inv')), /earnings home/, 'the line about what is lent says nothing of what can come home');

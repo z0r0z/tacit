@@ -153,9 +153,10 @@ test('followed: a note the bridge\'s proof cannot follow is left out and the pic
   assert.deepEqual(err.refused.map((r) => [r.txid[0], r.through, r.amount]), [['a', 'shielded', 5000n]]);
   assert.equal(err.left, 800n);
 
-  // everything followed: the set comes back as it was, and a history too long for the proof is not refused
   const same = [small, big, n('d', 1n)];
-  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: { state: 'long', hops: 300, max: 255 }, d: { state: 'tracked' } })), same);
+  const long = { state: 'long', hops: 300, max: 255 };
+  assert.deepEqual(await followed([same], picker(10n), verdicts({ b: { state: 'traced' }, c: long, d: { state: 'tracked' } })), [same[0], same[2]]);
+  await assert.rejects(followed([[big]], picker(10n), verdicts({ c: long })), { code: 'lineage' });
 });
 
 test('followed: a note whose history could not be read stops the lock; one that is refused is dealt with first', async () => {
@@ -294,7 +295,14 @@ test('the provider\'s screen: a note the bridge\'s proof cannot follow refuses t
 });
 
 test('a provider that refuses TAC out of the shielded pool but names a price says so in its signed ad, and the user\'s side reads it; one that takes any TAC, or names none, says nothing of a price', async () => {
-  for (const [settings, want] of [[{ anyTac: false, lineageBps: 200 }, 200], [{ anyTac: false }, null], [{ anyTac: true, lineageBps: 200 }, null]]) {
+  for (const [settings, want] of [
+    [{ anyTac: false, lineageBps: 200 }, 200],
+    [{ anyTac: false, lineageBps: 200, longHistoryBps: 500 }, 500],
+    [{ anyTac: false, longHistoryBps: 100 }, 100],
+    [{ anyTac: false, longHistoryBps: null }, null],
+    [{ anyTac: false }, null],
+    [{ anyTac: true, lineageBps: 200 }, null],
+  ]) {
     const pPriv = key(11), pPub = bytesToHex(secp.getPublicKey(pPriv, true));
     let providerAddress = null;
     const { fetchImpl, posts } = world({ coinsFor: (addr) => (addr === providerAddress ? [{ txid: 'c'.repeat(64), vout: 0, value: 200000, status: { confirmed: true, block_height: 1 } }] : []) });

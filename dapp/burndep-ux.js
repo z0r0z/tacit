@@ -370,7 +370,7 @@ export function makeBurnDepositUx(deps) {
       let v;
       if (r && r.live.has(key) && !r.liveBound.get(key)) v = { state: 'tracked' };
       else {
-        try { const t = await traceNote({ txid: n.txid, vout: n.vout, assetId: tacAssetId, onProgress }); v = t.hops <= MAX_HOPS_SOURCE ? { state: 'traced', hops: t.hops } : { state: 'long', hops: t.hops, max: MAX_HOPS_SOURCE }; }
+        try { const t = await traceNote({ txid: n.txid, vout: n.vout, assetId: tacAssetId, onProgress }); v = t.hops <= MAX_HOPS_SOURCE ? { state: 'traced', hops: t.hops, max: MAX_HOPS_SOURCE } : { state: 'long', hops: t.hops, max: MAX_HOPS_SOURCE }; }
         catch (e) {
           const m = String((e && e.message) || e), through = unprovableThrough(m), at = /burndep-live-tracer: (?:input )?([0-9a-f]{64})/i.exec(m), long = /provenance exceeded (?:maxDepth \((\d+)\)|\d+ outpoints)/.exec(m);
           v = e && e.code === 'trace_reading' ? { state: 'unread', reading: true, read: e.read, error: m }

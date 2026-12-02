@@ -14,7 +14,7 @@ import { makeQuoter } from '../dapp/fastbridge-provider.js';
 import { termsOf } from '../dapp/fastbridge-client.js';
 import { signAd, checkAd, AD_MEMBERS } from '../dapp/fastbridge-board.js';
 import { secp, bytesToHex } from '../dapp/vendor/tacit-deps.min.js';
-const { lineageScreen, noteId } = await import('../dapp/fast/wire.js');
+const { lineageScreen, noteId, pricedLineage } = await import('../dapp/fast/wire.js');
 
 let ran = 0, passed = 0;
 async function test(name, fn) { ran++; try { await fn(); passed++; console.log(`  ok - ${name}`); } catch (e) { console.log(`  FAIL - ${name}\n${e.stack}`); process.exitCode = 1; } }
@@ -66,6 +66,32 @@ await test('the screen: a lock for a lineage quote goes through for a note the p
   assert.equal(await screen(tbl)([n('1'), n('2')], { lineage: true }), null, 'priced for it: let through');
   const unread = await screen({ 1: { state: 'tracked' } })([n('1'), n('2')], { lineage: true });
   assert.equal(unread.retry, true, 'a price does not excuse a note nobody read');
+});
+
+await test('class floors apply to the whole lock, including mixed inputs and old underpriced quotes', async () => {
+  const notes = ['clean', 'long', 'exit', 'other', 'boundary', 'edge', 'unread'].map((txid) => ({ txid, vout: 0 }));
+  const [clean, long, exit, other, boundary, edge, unread] = notes;
+  const verdicts = new Map([
+    [noteId(clean), { state: 'tracked' }],
+    [noteId(long), { state: 'long' }],
+    [noteId(exit), { state: 'unprovable', through: 'shielded' }],
+    [noteId(other), { state: 'unprovable', through: 'pool' }],
+    [noteId(boundary), { state: 'traced', hops: 254, max: 255 }],
+    [noteId(edge), { state: 'traced', hops: 253, max: 255 }],
+  ]);
+  const vet = async () => verdicts;
+  const policy = pricedLineage(vet, { longHistoryBps: 200, poolExitBps: 500 });
+  const paid = (fee) => ({ lineage: true, quote: { btcValue: '10000', evmAmount: String(10000 - fee) } });
+  assert.equal(policy.lineageBps, 500);
+  assert.equal(await policy.screen([clean, edge]), null);
+  assert.match((await policy.screen([long])).why, /haircut/);
+  assert.equal(await policy.screen([clean, long, boundary], paid(200)), null);
+  assert.match((await policy.screen([clean, exit], paid(499))).why, /haircut/);
+  assert.equal(await policy.screen([long, exit], paid(500)), null);
+  assert.match((await policy.screen([other], paid(500))).why, /no price/);
+  assert.equal((await policy.screen([exit, unread], paid(500))).retry, true);
+  const onlyLong = pricedLineage(vet, { longHistoryBps: 200 });
+  assert.match((await onlyLong.screen([exit], paid(500))).why, /no price/);
 });
 
 await test('terms and the signed ad: lineageBps is read only from a provider that screens, and only in range', () => {

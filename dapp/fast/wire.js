@@ -63,10 +63,42 @@ export function untrackedFirst(notes, tracks, covers) {
 //   tiers   sets of the key's notes, in the order they are tried
 //   pick    (set) -> the notes a lock for the quote would spend from it, or null when it does not cover
 //   vet     (notes) -> Map note id -> a verdict, by `state` (burndep-ux.js lineage): 'tracked', 'traced', 'long', 'unprovable', 'unread'
+export const noteId = (n) => `${n.txid}:${n.vout}`;
+
+// The lock and subsequent take add two transfers to a traced input.
+const longLineage = (v) => v?.state === 'long' || (v?.state === 'traced' && v.hops + 2 > v.max);
+
+export function pricedLineage(vet, { longHistoryBps, poolExitBps }) {
+  const rate = (bps) => Number.isInteger(bps) && bps > 0 && bps <= 10000 ? bps : 0;
+  const long = rate(longHistoryBps), pool = rate(poolExitBps);
+  return {
+    lineageBps: Math.max(long, pool),
+    async screen(inputs, { lineage, quote } = {}) {
+      const verdicts = await vet(inputs);
+      const risks = inputs.map((n) => {
+        const v = verdicts.get(noteId(n));
+        if (longLineage(v)) return long || Infinity;
+        if (v?.state === 'tracked' || v?.state === 'traced') return 0;
+        if (v?.state === 'unprovable') return v.through === 'shielded' && pool ? pool : Infinity;
+        return null;
+      });
+      if (!risks.length || risks.includes(null)) return { why: 'the history of a note could not be read just now', retry: true };
+      const floor = Math.max(...risks);
+      if (!floor) return null;
+      if (floor === Infinity) return { why: 'this provider has no price for this note history' };
+      // Price the whole lock because input amounts can be private and their risks propagate to the output.
+      if (lineage && quote) {
+        const amount = BigInt(quote.btcValue), paid = amount - BigInt(quote.evmAmount);
+        if (paid * 10000n >= amount * BigInt(floor)) return null;
+      }
+      return { why: 'the quote does not cover the configured haircut' };
+    },
+  };
+}
+
 // Resolves to the first set whose pick is whole and has each note followed (the lock then picks the same notes from it). A note that cannot
 // be followed is left out and the pick made again; when what is left covers nothing, the error says what was left out (code 'lineage'), and
 // one the service could not tell about stops the lock too (code 'lineage_unread'), since a lock built on a guess costs the same.
-export const noteId = (n) => `${n.txid}:${n.vout}`;
 export async function followed(tiers, pick, vet) {
   const refused = new Map();
   for (const tier of tiers) {
@@ -75,7 +107,10 @@ export async function followed(tiers, pick, vet) {
       const p = await pick(set);
       if (!p) break;
       const verdicts = await vet(p);
-      const bad = p.filter((n) => verdicts.get(noteId(n))?.state === 'unprovable');
+      const bad = p.filter((n) => {
+        const v = verdicts.get(noteId(n));
+        return v?.state === 'unprovable' || longLineage(v);
+      });
       if (bad.length) {
         for (const n of bad) refused.set(noteId(n), { txid: n.txid, vout: n.vout, amount: n.amount, ...verdicts.get(noteId(n)) });
         set = set.filter((n) => !refused.has(noteId(n)));
@@ -549,14 +584,20 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
   const screen = lineageScreen(vet);
-  const configOf = (s) => ({
-    claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
-    policy: {
-      minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
-    },
-  });
+  const configOf = (s) => {
+    const priced = s.anyTac === false && s.longHistoryBps !== undefined
+      ? pricedLineage(vet, { longHistoryBps: s.longHistoryBps, poolExitBps: s.lineageBps })
+      : null;
+    const lineageBps = priced ? priced.lineageBps : s.lineageBps;
+    return {
+      claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
+      quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(lineageBps) && lineageBps > 0 ? { lineageBps } : {}) },
+      policy: {
+        minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
+        minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: priced ? priced.screen : screen } : {}),
+      },
+    };
+  };
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
   // requests and posts the ad on every board. Settings: { feeBps, flatFee, minAmount, maxAmount } in base units, and `anyTac` (taken unless false: see `screen`).
   async function start({ settings = {}, accept = true } = {}) {
