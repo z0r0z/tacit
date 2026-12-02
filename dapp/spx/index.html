@@ -14,9 +14,9 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=6b201f8e"></script>
+<script src="/front-route.js?cb=990db3ed"></script>
 <script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=4116969b" as="style">
+<link rel="preload" href="/swap/card.css?cb=b15208b5" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=59c11e4e">
+<link rel="modulepreload" href="/front/main.js?cb=71d57087">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -91,7 +91,7 @@
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/activity.js?cb=ca969f85">
-<link rel="modulepreload" href="/swap/card.js?cb=d5ec2cc9">
+<link rel="modulepreload" href="/swap/card.js?cb=9c56ad2c">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -382,6 +382,15 @@ main:focus { outline: none; }
 .says:not(:has(.news:not([hidden]))) { display: none; }
 .news { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; min-height: 34px; padding: 6px 16px; border: 1px solid var(--hair-2); border-radius: 17px; font-size: 12.5px; line-height: 1.4; color: var(--mute); text-decoration: none; transition: border-color .15s; }
 .newsl { display: flex; justify-content: center; }
+/* the Bitcoin pool's note: a pill of the same make, with a way to put it away for good */
+.pooln { align-items: center; gap: 4px; max-width: 100%; }
+.pooln[hidden] { display: none; }
+.pooln .news { min-width: 0; }
+.pooln .news .tk + .tk { margin-left: -8px; }
+.news-x { flex: none; position: relative; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--mute); font: inherit; font-size: 17px; line-height: 1; cursor: pointer; }
+.news-x::after { content: ''; position: absolute; inset: -6px; }
+.news-x:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+@media (hover: hover) { .news-x:hover { color: var(--ink); } }
 .pxs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; min-height: 20px; margin: 14px 0 0; font-size: 12px; line-height: 20px; color: var(--mute); opacity: 0; transition: opacity .35s; }
 .pxs.on { opacity: 1; }
 .pxs .px { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; white-space: nowrap; }
@@ -480,11 +489,11 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 580px; }
-@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 577px; } }
-@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 602px; } }
+:where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
+@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 370px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 356px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
+@media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
 /* Until the script draws it the card is the places of its tabs, its two fields, the block under them and its button, in quiet blocks of its own colours (the script's first draw
    replaces them), so the card is there from the first paint and nothing in it moves when its parts arrive. */
 .hx-sk { display: grid; gap: 8px; padding: 12px 16px 16px; }
@@ -492,6 +501,8 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 .hx-sk .t { height: 24px; margin: 0 -8px 8px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .hx-sk .f { height: 130px; }
 .hx-sk .p { height: 81px; }
+:where(:root:not([data-page="spx"])) .hx-sk .p { height: 70px; }
+@media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx-sk .p { height: 67px; } }
 .hx-sk .g { height: 54px; margin-top: 8px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 /* What /front-guard.js says under the skeleton when the script has not drawn the card (a file of it never arrived, or is slow): one line and the reload. */
 .hx-say { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 0 16px 16px; font: 500 13px var(--mono); color: var(--mute); }
@@ -2287,7 +2298,7 @@ html:not([data-page="spx"]) {
 }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=4116969b" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=b15208b5" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -2804,6 +2815,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="newsl below">
         <a class="news" id="air-news" href="/rewards/"><span class="dot" data-dot="tac"></span><b>TAC airdrop</b><span data-foot="tac">Is your wallet in it?</span><span class="go"><span class="w">Check yours </span>→</span></a>
       </div>
+      <div class="newsl pooln" id="pool-news" hidden>
+        <a class="news" id="pool-news-a" href="/swap/#pool" hidden><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><b>Bitcoin pool</b><span>Swap tETH and TAC, or add both for your share of the 0.30% swap fee</span><span class="go">→</span></a>
+        <button type="button" class="news-x" id="pool-news-x" aria-label="Dismiss the Bitcoin pool note">×</button>
+      </div>
     </div>
     <div class="pxs" id="pxs" role="group" aria-label="Prices in dollars"></div>
     <div class="tape" id="tape" role="region" aria-label="Recent activity on Tacit" hidden>
@@ -3154,6 +3169,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=59c11e4e"></script>
+<script type="module" src="/front/main.js?cb=71d57087"></script>
 </body>
 </html>

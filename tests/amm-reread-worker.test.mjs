@@ -130,6 +130,15 @@ if (W.ammRepairDoubledAdd) {
     }
   }
   {
+    // 12-02 01ced38af3: filled, then rewritten as a refund by a second scanner without the guard. The record put back is the pool's own applied entry.
+    const t = setup(FIX.swap), s3 = R.swaps[2];
+    await t.kv.put(`ammswapok:mainnet:${s3.txid}`, JSON.stringify({ h: s3.h, pool_id: R.pool, outcome: 'passthrough', pass_reason: 'slippage', refund_amount: '2000', receipt: { asset_id: 'x', commitment: 'y' }, change: null }));
+    await ammRepairDoubledAdd(t.env, 'mainnet');
+    const got = await ammSwapAcceptedGet(t.env, 'mainnet', s3.txid);
+    ok(got.outcome === 'execute' && got.h === 978462 && got.delta_out_actual === '228618' && got.quoted_delta_out === '228618' && got.receipt.asset_id === s3.asset && got.receipt.commitment === s3.commitment && got.change === null,
+      'repair: the canary swap of block 978462 reads filled again', JSON.stringify(got));
+  }
+  {
     let p = { last_swap_height: 100, last_swap_txid: 'old' };
     ok(ammSettled(p, 'x', 99) && !ammSettled(p, 'x', 100) && ammSettled(p, 'old', 500), 'older ops of an unlisted record count as taken in');
     for (let i = 0; i < AMM_APPLIED_MAX + 5; i++) p = { ...p, ...ammMarkApplied(p, `t${i}`, 100 + i) };

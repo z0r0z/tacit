@@ -78,6 +78,8 @@ let MEMPOOL_STATUS = { confirmed: false };   // what the explorer says of a sent
 
 async function fresh(path = '/swap/', viewport = { width: 1100, height: 1000 }, seed = null) {
   const page = await b.newPage({ viewport });
+  // the market the lane compares the pool with (the card reads it on Ethereum, which these tests block): here the stub pool's own price
+  await page.addInitScript(() => { window.__tacitBtcMarket = { perEth: 9135.2, ethUsd: 2000 }; });
   if (seed) await page.addInitScript((kv) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); } }, seed);
   const errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -141,18 +143,21 @@ console.log('a quote, a price warning, the key, the balances');
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/lane-quote.png` });
   ok(/^Swap$/.test(await text(page, '#b-go')) && !(await page.$eval('#b-go', (e) => e.disabled)), 'the button now says Swap');
   await type(page, '0.001');
-  ok(/83%/.test(await text(page, '#b-rcpt')) && await visible(page, '#b-ack') && await page.$eval('#b-go', (e) => e.disabled), 'a swap 83% under the pool’s price asks to be accepted, and waits for it');
-  await page.check('#b-ackbox');
+  ok(/83%/.test(await text(page, '#b-rcpt')) && await visible(page, '#b-ack') && await visible(page, '#b-typel') && !(await visible(page, '#b-ackl')) && await page.$eval('#b-go', (e) => e.disabled), 'a swap 83% under the market asks for the number to be typed, and waits for it');
+  ok(/Against the market\s*about 83% less/.test(await text(page, '#b-rcpt')) && /Type 83 to accept/.test(await text(page, '#b-typetext')), 'and says how far under the market it is');
+  await page.fill('#b-acktype', '8');
+  ok(await page.$eval('#b-go', (e) => e.disabled), 'a part of the number is not enough');
+  await page.fill('#b-acktype', '83');
   ok(!(await page.$eval('#b-go', (e) => e.disabled)), 'accepting enables the swap');
   // the lane reads the pool again every 45 s and re-quotes: the same quote keeps the box ticked and the button ready
   await page.waitForTimeout(47000);
-  ok((await page.$eval('#b-ackbox', (e) => e.checked)) && !(await page.$eval('#b-go', (e) => e.disabled)), 'the acceptance stands through the lane\'s own refresh when the quote is unchanged');
+  ok((await page.inputValue('#b-acktype')) === '83' && !(await page.$eval('#b-go', (e) => e.disabled)), 'the acceptance stands through the lane\'s own refresh when the quote is unchanged');
   await type(page, '0.002');
   await page.waitForFunction(() => !document.querySelector('#b-out').classList.contains('ph'), null, { timeout: 8000 });
-  ok(!(await page.$eval('#b-ackbox', (e) => e.checked)) && (await page.$eval('#b-go', (e) => e.disabled)), 'a new amount asks again');
+  ok((await page.inputValue('#b-acktype')) === '' && (await page.$eval('#b-go', (e) => e.disabled)), 'a new amount asks again');
   await type(page, '0.001');
   await page.waitForFunction(() => !document.querySelector('#b-out').classList.contains('ph'), null, { timeout: 8000 });
-  await page.check('#b-ackbox');
+  await page.fill('#b-acktype', '83');
   await type(page, '0.5');
   ok(/Move your bridged tETH first/.test(await text(page, '#b-go')) && !(await page.$eval('#b-go', (e) => e.disabled)), 'more than the trading address holds, with a bridged note waiting, leads to the move and not to a dead end (TAC the key does not hold is still refused, below)');
   await page.click('[data-quick="0.0125"]');
@@ -503,6 +508,56 @@ const poolReady = (page) => page.waitForFunction(() => /Holds/.test(document.que
   await page.click('#b-pool [data-view=swap]');
   ok(await visible(page, '#b-swapv') && !(await visible(page, '#b-pool')), '"Swap in this pool" returns to the swap form');
   ok(errs.length === 0 && csp.filter((x) => !/tacit-node-gw/.test(x)).length === 0, `no page errors or CSP violations from the pool view (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+
+console.log('a pool far from the market');
+{
+  // the market prices tETH 16 times higher than the stub pool does, as the live pool stood on 2026-12-02
+  const { page, errs, csp } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, FLAG);
+  await page.addInitScript(() => { window.__tacitBtcMarket = { perEth: 150000, ethUsd: 1663 }; });
+  await page.reload();
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; }, { TAC });
+  await page.click('#b-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 0\.05 tETH/.test(document.querySelector('#b-bal').textContent), null, { timeout: 8000 });
+  await type(page, '0.00002');
+  const r = await text(page, '#b-rcpt');
+  ok(/Market price\s*1 tETH ≈ 150000 TAC/.test(r) && /Against the market\s*about 94% less/.test(r) && await page.$eval('#b-rcpt dd.err', () => true).catch(() => false), `a swap says the market price and how far under it is (${r.slice(0, 220)})`);
+  ok(/Type 94 to accept/.test(await text(page, '#b-typetext')) && await page.$eval('#b-go', (e) => e.disabled), 'a 1.4% price impact does not hide it: the swap waits for the number');
+  await page.fill('#b-acktype', '94');
+  ok(!(await page.$eval('#b-go', (e) => e.disabled)) && (await calls(page, 'swap')).length === 0, 'typed, the button is ready (and nothing was sent by typing)');
+  await page.click('#b-flip');
+  await type(page, '0.1');
+  ok(/about \d+% more/.test(await text(page, '#b-rcpt')) && !(await visible(page, '#b-ack')), 'the cheap direction says it is above the market and asks for nothing');
+  await page.click('[data-lview=pool]');
+  await poolReady(page);
+  const st = await text(page, '#pl-stats');
+  ok(/at market/.test(st) && /Market\s*1 tETH ≈ 150000 TAC · tETH \$1,663 · TAC \$0\.01/.test(st), `the pool says what it holds is worth and the market (${st.slice(0, 260)})`);
+  ok(/priced far from the market: it gives 94% less TAC for tETH/.test(await text(page, '#pl-mkt')), `and warns in words (${await text(page, '#pl-mkt')})`);
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => !document.querySelector('#pl-ack').hidden, null, { timeout: 5000 });
+  const t = await text(page, '#pl-typetext');
+  const m = /lose about (\d+)% .*Type (\d+) to add anyway/.exec(t);
+  ok(!!m && m[1] === m[2] && Number(m[1]) > 40 && await page.$eval('#pl-go', (e) => e.disabled), `adding says what is lost and waits for the number (${t})`);
+  await page.fill('#pl-acktype', m ? m[1] : '0');
+  ok((await calls(page, 'add')).length === 0 && /Add liquidity/.test(await text(page, '#pl-go')), `typed, still nothing is sent until the press (${await text(page, '#pl-go')})`);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-off-market.png`, fullPage: true });
+  ok(errs.length === 0 && csp.filter((x) => !/tacit-node-gw|api\.tacit/.test(x)).length === 0, `no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+
+console.log('no market price');
+{
+  const { page } = await fresh('/swap/#bitcoin');
+  await page.addInitScript(() => { window.__tacitBtcMarket = null; });
+  await page.reload();
+  await laneReady(page);
+  await page.click('#b-go');
+  await page.waitForFunction(() => window.__stub.unlocked, null, { timeout: 8000 });
+  await type(page, '0.00002');
+  await page.waitForFunction(() => /could not be read/.test(document.querySelector('#b-rcpt')?.textContent || ''), null, { timeout: 12000 });
+  ok(await visible(page, '#b-ackl') && /compared this price with the market myself/.test(await text(page, '#b-acktext')) && await page.$eval('#b-go', (e) => e.disabled), 'with no market price the swap asks for a tick and says why');
   await page.close();
 }
 

@@ -33,6 +33,7 @@ import { createTokPool } from './lib/points-tokpool-service.js';
 import { parseTokPools } from './lib/points-tokpool.js';
 import { createMine } from './lib/points-mine-service.js';
 import { createBtcHold, btcHoldReaders, backPayCfg } from './lib/points-btchold-service.js';
+import { chainBinding } from './lib/points-btchold.js';
 import { makeLoopWatchdog } from './lib/loop-watchdog.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
@@ -635,14 +636,14 @@ function pointsForWeiname(amountWei, priorCount) {
   return (Number(amountWei) / 1e18) * CFG.pointsBasePerWeiname * earlyAdopterBonus(priorCount);
 }
 
-// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow). Mainnet
-// only. zRouter pays its whole ETH balance into NameNFT.reveal{value}, then transfers the new tokenId to the
-// real registrant — so the signal is NameNFT's own NameRegistered(tokenId, label, owner, expiresAt) with
-// owner == zRouter (the router registers, then hands it off), paired by tokenId with a same-tx ERC-721
-// Transfer(from=zRouter, to=recipient, id=tokenId) for who actually receives it (falls back to the
-// transaction's own signer if no such Transfer is found). Same Blockscout-pagination approach as PM/
-// CollateralEngine/Privacy Pools, for the same reason: this address's own eth_getLogs range could hit the
-// same RPC cap on a cold-start backfill.
+// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow), or for several
+// years at once through WeiTerms (wei.domains' helper). Mainnet only. Either contract pays NameNFT, registers the
+// name as itself and then transfers the new tokenId to the real registrant — so the signal is NameNFT's own
+// NameRegistered(tokenId, label, owner, expiresAt) with owner == one of them, paired by tokenId with a same-tx
+// ERC-721 Transfer(from=that contract, to=recipient, id=tokenId) for who actually receives it (falls back to the
+// transaction's own signer if no such Transfer is found). A later renewal registers nothing and is not counted.
+// Same Blockscout-pagination approach as PM/CollateralEngine/Privacy Pools, for the same reason: this address's own
+// eth_getLogs range could hit the same RPC cap on a cold-start backfill.
 //
 // Unlike wrap/sweep, this ETH is spent for good — NameNFT keeps it outright, there's no round trip a farmer
 // could loop — so this scores immediately with no gaming mitigation needed, and a free .id.wei name (0 ETH
@@ -653,7 +654,8 @@ async function scanWeinameCycle(store) {
   let newestSeen = null;
   let params = '';
   const registeredCandidates = [];
-  const transfersByTx = new Map(); // tx_hash -> Map(tokenId -> recipient)
+  const transfersByTx = new Map(); // tx_hash -> Map(`from:tokenId` -> recipient)
+  const registrars = new Set([ADDR.zRouter, ADDR.weiTerms].map((a) => a.toLowerCase()));
 
   for (;;) {
     const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.nameNft}/logs${params}`);
@@ -674,11 +676,11 @@ async function scanWeinameCycle(store) {
       const method = item.decoded.method_call;
       const p = Object.fromEntries(item.decoded.parameters.map((x) => [x.name, x.value]));
       const blockTime = Math.floor(new Date(item.block_timestamp).getTime() / 1000);
-      if (method.startsWith('NameRegistered(') && String(p.owner).toLowerCase() === ADDR.zRouter.toLowerCase()) {
-        registeredCandidates.push({ item, tokenId: String(p.tokenId), blockNumber, blockTime });
-      } else if (method.startsWith('Transfer(') && String(p.from).toLowerCase() === ADDR.zRouter.toLowerCase()) {
+      if (method.startsWith('NameRegistered(') && registrars.has(String(p.owner).toLowerCase())) {
+        registeredCandidates.push({ item, tokenId: String(p.tokenId), registrar: String(p.owner).toLowerCase(), blockNumber, blockTime });
+      } else if (method.startsWith('Transfer(') && registrars.has(String(p.from).toLowerCase())) {
         const byToken = transfersByTx.get(item.transaction_hash) ?? new Map();
-        byToken.set(String(p.id), String(p.to).toLowerCase());
+        byToken.set(`${String(p.from).toLowerCase()}:${String(p.id)}`, String(p.to).toLowerCase());
         transfersByTx.set(item.transaction_hash, byToken);
       }
     }
@@ -699,9 +701,9 @@ async function scanWeinameCycle(store) {
   if (capToBoostCoverage(newestCandidate) < newestCandidate) return;
 
   let priorCount = store.countByActivity('weiname');
-  for (const { item, tokenId, blockNumber, blockTime } of registeredCandidates) {
+  for (const { item, tokenId, registrar, blockNumber, blockTime } of registeredCandidates) {
     const txHash = item.transaction_hash;
-    const recipient = transfersByTx.get(txHash)?.get(tokenId);
+    const recipient = transfersByTx.get(txHash)?.get(`${registrar}:${tokenId}`);
     let depositor;
     if (recipient) {
       depositor = recipient;
@@ -716,14 +718,16 @@ async function scanWeinameCycle(store) {
     // separate internal transfer before zRouter sweeps that refund out to the buyer — so a plain zRouter→NameNFT
     // sum counts the gross amount forwarded, not the net amount actually kept, whenever a reveal executes for
     // less than the router's balance at call time (premium decay between quote and mining, or dust left over
-    // from an earlier leg of the same multicall). Same grace window and fail-closed direction as the V4
+    // from an earlier leg of the same multicall). WeiTerms the same way: it sends the whole payment to the reveal,
+    // gets the excess back, then pays each further year's renewal, so what NameNFT keeps from it is every year's
+    // fee. Same grace window and fail-closed direction as the V4
     // settlement check: a fresh lookup that's genuinely still unindexed retries the whole cycle, but past 30
     // minutes from this registration's own block, treat it as unresolved and skip crediting for it rather than
     // guessing (a registration itself is never in doubt — NameRegistered came from NameNFT's own canonical
     // address — only how much ETH it cost is uncertain here).
     let amountWei;
     try {
-      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, ADDR.zRouter, ADDR.nameNft);
+      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, registrar, ADDR.nameNft);
       if (!indexed) throw new Error(`internal-transactions not yet indexed for ${txHash}`);
       amountWei = net;
     } catch (err) {
@@ -1923,11 +1927,11 @@ function startHttp(store, evmState) {
           if (!btchold || !btcholdPay) { res.end(JSON.stringify({ enabled: false })); return; }
           const pay = btcholdPay.view({ address }), held = btchold.view({ address });
           const back = btcholdBack?.view({ address });
-          const { units, ...totals } = held;
+          const { units, pending, pendingUnits, ...totals } = held;
           res.end(JSON.stringify({ enabled: pay.enabled, endSec: pay.endSec, pocket: pay.pocket, terms: pay.terms, next: pay.next, lastPaidDay: pay.lastPaidDay, ...totals,
             ...(back ? { back: { day: btcholdBack.day, first: btcholdBack.first, pocket: back.pocket, capWeiPerPoint: String(btcholdBack.capWeiPerPoint), paid: btcholdBack.paid() } } : {}),
             // what an address has been credited is the campaign's days and its back pay together
-            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0 } } : {}) }));
+            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0, pending: pending ?? 0, pendingUnits: pendingUnits ?? 0 } } : {}) }));
           return;
         }
         const day = Number(tbRoute[1]), kept = btcholdPay?.dayRecord(day);
@@ -2262,7 +2266,7 @@ function setupBtcHold(store) {
   const schedule = parseLpSchedule(CFG.pointsTethbtcSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_SCHEDULE')));
   const set = parseLpSettings({ pocket: CFG.pointsTethbtcPocket, endSec: CFG.pointsTethbtcEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_TETHBTC_')));
   if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
-  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi }), endSec: set.endSec, log });
+  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi, client: publicClient, pool: ADDR.pool }), binding: chainBinding(1, ADDR.pool), endSec: set.endSec, log });
   const campaign = createMine({
     ...lpDeps(store), fetchJson: async (url) => service.tally(Number(new URL(url).searchParams.get('day'))),
     cfg: { schedule, feedUrl: 'btchold://tally', pocketWei: set.pocketWei, endSec: set.endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
@@ -2449,6 +2453,8 @@ async function main() {
     } catch (err) {
       log('settle cycle failed:', err?.message || err);
     }
+    // tETH on Bitcoin notes registered before the proof reached them join once it has (lib/points-btchold-service.js)
+    if (btchold) { wd.stage('tethbtc-verify'); try { await stage('tethbtc-verify', () => btchold.verifyPending()); } catch (err) { log('tETH on Bitcoin: waiting notes not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
     for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
