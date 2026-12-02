@@ -6837,6 +6837,8 @@ async function ammRepairDoubledAdd(env, network) {
 const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
 // Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
 const AMM_MAINNET_NEW_POOLS = new Set([]);
+// Every mainnet pool follows reflection. (Tests that replay mainnet blocks with the scan applying ops turn this off.)
+const AMM_MAINNET_FOLLOW = { all: true };
 // The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
 const _ammFollowedCache = new Map(); // network -> { at, set }
 async function ammFollowedSet(env, network) {
@@ -6844,10 +6846,21 @@ async function ammFollowedSet(env, network) {
   if (c && Date.now() - c.at < 30_000) return c.set;
   const set = new Set([...AMM_HELD_POOLS, ...(network === 'mainnet' ? AMM_MAINNET_NEW_POOLS : [])]);
   try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
+  // every mainnet pool follows reflection (ammHeld below says so whatever this list holds; the list is what amm-follow settles)
+  if (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) {
+    try {
+      const prefix = `ammpool:${network}:`;
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix, cursor });
+        for (const k of page.keys) set.add(k.name.slice(prefix.length).toLowerCase());
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+    } catch { }
+  }
   _ammFollowedCache.set(network, { at: Date.now(), set });
   return set;
 }
-const ammHeld = async (env, network, id) => (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
+const ammHeld = async (env, network, id) => (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) || (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
 const ammScanPoolGet = async (env, network, id) => ((await ammHeld(env, network, id)) ? null : ammPoolGet(env, network, id));
 // The scan notes an op on a followed pool for amm-follow to settle once the attested state covers its block.
 const _ammFollowPairs = new Map(); // network -> { at, pools: [{ id, a, b }] }
@@ -27754,6 +27767,8 @@ async function scanForEtches(env, network) {
           if (!inp || typeof inp.txid !== 'string' || typeof inp.vout !== 'number') { inputsResolved = false; break; }
           try {
             const parent = await commitmentForUtxo(env, inp.txid, inp.vout, network);
+            // each input is of the asset its intent spends (direction 0 spends asset A), as for T_SWAP_VAR
+            if (String(parent.asset_id).toLowerCase() !== String(env_.intents[i].direction === 0 ? sbPool.asset_a : sbPool.asset_b).toLowerCase()) { inputsResolved = false; break; }
             const cp = compressedPointFromHex(parent.commitment);
             inputCommitmentsByIntent[i] = [cp];
           } catch { inputsResolved = false; break; }
@@ -28269,7 +28284,7 @@ async function scanForEtches(env, network) {
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
-        { const fs = await ammFollowedSet(env, network); if ((sr.hops || []).some((hp) => fs.has(String(hp.pool_id || '').toLowerCase()))) continue; }
+        { let held = false; for (const hp of sr.hops || []) if (await ammHeld(env, network, hp.pool_id)) { held = true; break; } if (held) continue; }
         // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
         let routePlan = null;
         for (const hop of sr.hops || []) {
@@ -29439,7 +29454,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, ammFollowTick, ammFollowWriter, ammFollowedSet,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,

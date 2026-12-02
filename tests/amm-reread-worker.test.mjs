@@ -11,6 +11,7 @@ const { scanForEtches, ammPoolGet, ammPoolPut, ammPairAppend, ammSwapAcceptedGet
 const FIX = JSON.parse(readFileSync(new URL('./fixtures/amm-reread-mainnet.json', import.meta.url), 'utf8'));
 // the sections below replay this pool's own blocks: they run with no pool held (the hold and the record pass have a section of their own at the end)
 const HELD = [...W.AMM_HELD_POOLS]; W.AMM_HELD_POOLS.clear();
+if (W.AMM_MAINNET_FOLLOW) W.AMM_MAINNET_FOLLOW.all = false;   // the sections below replay mainnet blocks with the scan applying ops
 
 let fails = 0;
 const ok = (c, m, d = '') => { console.log((c ? 'ok   ' : 'FAIL ') + m + (c || !d ? '' : ` — ${d}`)); if (!c) fails++; };
@@ -146,6 +147,7 @@ if (W.ammRepairDoubledAdd) {
 // The held pool: its record set once to reflection's (the 84552c02 founding), its ops' records to match, and no op applied to it after.
 {
   for (const p of HELD) W.AMM_HELD_POOLS.add(p);
+  if (W.AMM_MAINNET_FOLLOW) W.AMM_MAINNET_FOLLOW.all = true;
   const R = W.AMM_REALIGN_1, c = FIX.add, t = setup(c);
   const before = { ...c.pool, init_txid: R.second.txid, reserve_a: '247741', reserve_b: '430279311', lp_total_shares: '10269782' };
   await t.seed(before);

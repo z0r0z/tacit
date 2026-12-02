@@ -1,6 +1,8 @@
 // Mainnet pool founding (T_LP_ADD variant 1): a pool that is not on the worker's list is not registered; one that is follows
 // reflection from its founding, so the scan writes no records of its own for its ops, and the dapp credits none from them.
-// Network-free: chain, KV and the worker's routes are stubbed.
+// And on mainnet the dapp credits a note a pool op paid out only as the reflection's checked set holds it: a record of the op
+// alone is not enough, and one the set has not reached yet is asked again later. Network-free: chain, KV and the worker's routes
+// are stubbed; the checked set is set directly.
 //
 // Run: node tests/amm-mainnet-new-pools.test.mjs
 import * as secp from '@noble/secp256k1';
@@ -100,7 +102,15 @@ function addTx({ variant, poolId, dA, dB, shares, h, expiry, feeBps }) {
 }
 async function scanBlock(h, list) { blocks.set(h, list); tip = h; for (const k of [...kvm.keys()]) if (k.includes('last_scanned')) kvm.delete(k); await kv.put('meta:last_scanned:mainnet', String(h - 1)); await W.scanForEtches(env, 'mainnet'); }
 // asked once the scan is well past the transaction, so a strict verdict is final rather than 'not decided yet'
-const verdict = async (txid, vout, strict) => { await kv.put('meta:last_scanned:mainnet', String(tip + 100)); dapp.clearValidatorCaches(); const ctx = strict ? { failures: [], exits: new Map() } : null; dapp.setStrictValidation?.(ctx);
+const { keccak_256 } = await import('@noble/hashes/sha3');
+const trackedNotes = new Map();
+let trackedHeight = null;   // null: the set is at the scan's height (past everything)
+const track = (txid, vout, assetHex, commitmentBytes) => {
+  const a = secp.ProjectivePoint.fromHex(bytesToHex(commitmentBytes)).toAffine(), be = (n) => n.toString(16).padStart(64, '0');
+  trackedNotes.set(`${txid}:${vout}`, { asset: assetHex, commitmentHash: bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))), authKey: '00'.repeat(32), bound: false });
+};
+const verdict = async (txid, vout, strict) => { await kv.put('meta:last_scanned:mainnet', String(tip + 100)); dapp.clearValidatorCaches();
+  dapp._testSetTrackedNotes({ height: trackedHeight ?? tip + 100, size: trackedNotes.size, get: (t, v) => trackedNotes.get(`${t}:${v}`) || null }); const ctx = strict ? { failures: [], exits: new Map() } : null; dapp.setStrictValidation?.(ctx);
   try { return await dapp.validateOutpoint(txid, vout, new Map(), async id => txs.get(id) || null, 0, null, null, null, new Map()); } finally { dapp.setStrictValidation?.(null); } };
 
 
@@ -143,5 +153,27 @@ async function run(label, fee, H0) {
   ok(!!pool && (await W.ammFollowedSet(env, 'mainnet')).has(P), 'is registered and follows reflection');
   ok(after.reserve_a === pool.reserve_a && after.reserve_b === pool.reserve_b && after.lp_total_shares === pool.lp_total_shares, 'the scan applied nothing to it', `${after.reserve_a}/${after.reserve_b}`);
 }
+
+console.log('a note a pool op paid out (mainnet)');
+{
+  const P = bytesToHex(idFor(LISTED)), pool = await W.ammPoolGet(env, 'mainnet', P), h = 982000;
+  const a = addTx({ variant: 0, poolId: idFor(LISTED), dA: 1000n, dB: 1000000n, shares: 5n, h, expiry: h + 100 });
+  const C = pointToBytes(pedersenCommit(5n, randomScalar()));
+  await W.ammOpAcceptedPut(env, 'mainnet', a.tx.txid, { h, op: 'lp_add', pool_id: P, outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: '5', commitment: bytesToHex(C) }] });
+  tip = h;
+  ok((await verdict(a.tx.txid, 0, false)) === false && (await verdict(a.tx.txid, 0, true)) === false, 'a record alone is not credited once the set has passed its block');
+  trackedHeight = h - 1;
+  let threw = false; try { await verdict(a.tx.txid, 0, true); } catch (e) { threw = !!e.unavailable; }
+  ok((await verdict(a.tx.txid, 0, false)) === false && threw, 'one the set has not reached is not credited yet, and is not final (strict: unavailable)');
+  trackedHeight = null;
+  const notCredited = async () => { let th = false; try { await verdict(a.tx.txid, 0, true); } catch (e) { th = !!e.unavailable; } return (await verdict(a.tx.txid, 0, false)) === false && th; };
+  track(a.tx.txid, 0, pool.lp_asset_id, pointToBytes(pedersenCommit(5n, randomScalar())));
+  ok(await notCredited(), 'nor when the set holds another commitment there (read again later, strict: unavailable)');
+  track(a.tx.txid, 0, TAC, C);
+  ok(await notCredited(), 'nor under another asset');
+  track(a.tx.txid, 0, pool.lp_asset_id, C);
+  ok((await verdict(a.tx.txid, 0, false)) === true && (await verdict(a.tx.txid, 0, true)) === true, 'it is credited when the set holds it at that asset and commitment');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

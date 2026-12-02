@@ -13815,7 +13815,7 @@ function _trackedNotesReady(ms) { return Promise.race([_trackedNotesLoad(), new 
 const _trackedNow = () => (_tracked.net === currentNetworkName() ? _tracked.set : null);
 // Credits `txid:vout` when the checked set holds it at the commitment and asset its own transaction carries: unbound, or bound by a bound transfer to an
 // address with no Taproot key (a bridged token's note held at P2WPKH, which the fast lane cannot spend).
-async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
+async function _trackedCredit(tracked, txid, vout, tx, validatedSet, { anyAsset = false } = {}) {
   const t = tracked.get(txid, vout);
   if (!t) return false;
   const outEnv = _txOutputEnvelope(tx);
@@ -13826,7 +13826,7 @@ async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   try { pd = await getParentEnvelopeData(outEnv, vout, txid); } catch { pd = null; }
   if (!pd || String(pd.assetIdHex).toLowerCase() !== t.asset) return false;
   // A walk learns an asset's name from its etch; one that is skipped knows TAC's, and walks any other asset it has no name for.
-  if (!getAssetMeta(pd.assetIdHex)) {
+  if (!getAssetMeta(pd.assetIdHex) && !anyAsset) {
     if (t.asset !== CANONICAL_TAC_ASSET_ID_HEX) return false;
     registerAsset({ assetIdHex: CANONICAL_TAC_ASSET_ID_HEX, ticker: 'TAC', decimals: 8, etchTxid: TAC_ETCH_TXID, etchVout: 0 });
   }
@@ -13836,6 +13836,28 @@ async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   if (bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))) !== t.commitmentHash) return false;
   validatedSet.set(`${txid}:${vout}`, true);
   return true;
+}
+// A note a Bitcoin pool or farm op paid out, where a reflection runs: it is the note the reflection's checked set holds. Nothing in its own transaction
+// says where the value came from, so a record of the op is not enough. One the set has not reached yet is asked again later. True when it is credited,
+// a reason when it is not, null where no reflection runs (the op's own checks decide, as before).
+const _POOL_OUTPUT_OPCODES = new Set([T_LP_ADD, T_LP_REMOVE, T_PROTOCOL_FEE_CLAIM, T_SWAP_VAR, T_SWAP_ROUTE]);
+const _isPoolOutputOp = (opcode) => _POOL_OUTPUT_OPCODES.has(opcode) || _FARM_KIND_BY_OPCODE.has(opcode);
+const _reflectionRuns = () => !!(CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool;
+async function _poolOutputCredit(env, txidHex, vout, tx, validatedSet) {
+  if (!_isPoolOutputOp(env.opcode) || !_reflectionRuns()) return null;
+  const set = (await _trackedNotesReady(8000)) || _trackedNow();
+  if (!set) { _strictUnavailable(`pool output ${txidHex}:${vout}: tracked notes unavailable`); return _REASON_FETCH_FAILED; }
+  if (await _trackedCredit(set, txidHex, vout, tx, validatedSet, { anyAsset: true })) return true;
+  if (set.get(txidHex, vout)) {
+    // the set holds a note here that the op's record could not be matched to: a farm receipt says why; otherwise it is read again later
+    if (_FARM_KIND_BY_OPCODE.has(env.opcode)) { const { reason } = await _farmMintNote(env, txidHex, vout, tx); if (reason) return reason; }
+    else { _strictUnavailable(`pool output ${txidHex}:${vout}: record not matched yet`); return _REASON_FETCH_FAILED; }
+    return _REASON_INVALID;
+  }
+  const h = _confirmedHeight(tx);
+  if (Number.isFinite(h) && Number(set.height) >= h) return _REASON_INVALID;
+  _strictUnavailable(`pool output ${txidHex}:${vout}: not reached yet`);
+  return _REASON_FETCH_FAILED;
 }
 async function _boundSpendPending(tx, label, validatedSet) {
   const bound = tx.vin.slice(1).map(v => `${v.txid}:${v.vout}`).filter(k => _boundOutpointKeys.has(k));
@@ -14098,6 +14120,11 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
       expanding = node.key;
       const { tx, env } = decodedMap.get(node.txid) || { tx: null, env: null };
       if (!tx || !env) continue;
+      // A pool output is judged against the checked set (_poolOutputCredit), and so is every note between it and the root: a walk
+      // that started without the set starts again with it, so it stops at a later note the set holds rather than at a spent output.
+      if (!tracked && _reflectionRuns() && _isPoolOutputOp(env.opcode) && await _trackedNotesReady(8000)) {
+        return validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _depthUnused, metadataOut, rpBatch, pmintStatusOut, validatedReasons);
+      }
       // A note the reflection tracks is valid as attested on Ethereum: its history is not walked.
       if (tracked && await _trackedCredit(tracked, node.txid, node.vout, tx, validatedSet)) continue;
       if (env.opcode === T_CXFER || env.opcode === T_BURN || env.opcode === T_CXFER_BPP || env.opcode === T_CXFER_BOUND) {
@@ -14956,6 +14983,12 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     }
     validatedSet.set(key, true);
     return true;
+  }
+
+  {
+    const po = await _poolOutputCredit(env, txidHex, vout, tx, validatedSet);
+    if (po === true) return true;
+    if (po) { _markInvalid(validatedSet, validatedReasons, key, po); return false; }
   }
 
   if (env.opcode === T_PROTOCOL_FEE_CLAIM) {
@@ -15953,7 +15986,7 @@ function _testInjectHoldingsCache(c) { _holdingsCache = c && c.pubHex === undefi
 
 let _scanHoldingsOverride = null;
 function _testSetScanHoldingsOverride(fn) { _scanHoldingsOverride = fn; }
-function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; }        // as a page that has not read the pool list yet
+function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; _poolListCache = null; _poolListCacheUntil = 0; }        // as a page that has not read the pool list yet
 function _testClearRecentSpends() { _recentlySpentUtxos.clear(); _ownChange.clear(); invalidateUtxoCache(); }
 function _testSetTrackedNotes(set) { Object.assign(_tracked, { set, at: Date.now(), net: currentNetworkName(), p: null }); }
 const _persistedValidatedTrue = new Map();
