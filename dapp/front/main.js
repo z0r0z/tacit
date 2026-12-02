@@ -1867,10 +1867,10 @@ function resumeActivity() {
 const render = {}, load = {};
 // TAC's page is front/tac.js: it loads when TAC's page opens (/tac/ preloads it), or when a link to it is pointed at or focused.
 // front-tac:begin
-const tacCtx = () => ({ $, $$, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
+const tacCtx = () => ({ $, $$, xbCompact, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine, get CH() { return CH; }, get T() { return T; }, get TACP() { return TACP; }, get TCARD() { return TCARD; }, get TCO() { return TCO; }, get TPOOL() { return TPOOL; }, get TREQ() { return TREQ; }, get brLooking() { return brLooking; } });
 // front-tac:end
 let TAC_CODE = null;
-const tacReady = lazy(() => import('/front/tac.js?cb=7747e9f3').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
+const tacReady = lazy(() => import('/front/tac.js?cb=2655d0f9').then((m) => { TAC_CODE ||= m.default(tacCtx()); }));
 const withTac = (f) => (TAC_CODE ? f() : tacReady().then(f, () => {}));
 for (const k of ["tac"]) render[k] = () => { if (!TAC_CODE) withTac(() => rerender(k)); };
 for (const k of ["tac"]) load[k] = () => tacReady().then(() => load[k]());
@@ -3980,7 +3980,7 @@ const XA = {
     held: 'tETH on your Bitcoin address', see: 'Private ETH, Bitcoin', none: 'You have no private tETH yet. The Shield tab turns ETH into it.', after: 'There it can be brought back to Ethereum below once Bitcoin’s proof has recorded it.',
     id: '0x' + CHAIN_ASSETS.teth.id },
   tac: { key: 'tac', ticker: 'TAC', pool: 'cTAC', k: 'tac', icon: 'tk-tac', flag: 'tacit-tac-btc', sheet: 'tac', status: '#bt-status', pre: 'xt', bpre: 'xc', dp: 4, mixed: true, floor: true, min: 2_000_000_000n,
-    held: 'Bridged TAC on your Bitcoin address', see: 'TAC, Bridge, To Bitcoin', none: 'You have no private TAC yet. Shield TAC above, buy it on the Buy tab, or bring it from Bitcoin on the From Bitcoin side.', after: 'There it can be brought back to Ethereum below once Bitcoin’s proof has recorded it.',
+    held: 'Bridged TAC on your Bitcoin address', see: 'TAC, Bridge, From Bitcoin', none: 'You have no private TAC yet. Shield TAC above, buy it on the Buy tab, or bring it from Bitcoin on the From Bitcoin side.', after: 'Once Bitcoin’s proof records it, you can bring it back on the From Bitcoin side.',
     id: '0x' + CHAIN_ASSETS.tac.id },
   cbtc: { key: 'cbtc', ticker: 'cBTC', pool: 'cBTC', k: 'cbtc', icon: 'tk-cbtc', flag: 'tacit-cbtc-btc', seg: true, sheet: 'borrow', status: '#bw-status', pre: 'xk', bpre: 'xkb', dp: 8,
     held: 'cBTC on your Bitcoin address', see: 'Borrow, On Bitcoin', none: 'You have no private cBTC yet. Buy some in Swap.', after: 'There it can be brought back to Ethereum below once Bitcoin’s proof has recorded it, or burned to redeem a lock.',
@@ -4301,15 +4301,16 @@ const xbWhy = (n) => n.amount == null ? (n.openErr ? 'Its amount could not be re
   : n.live === undefined ? 'Bitcoin’s proof could not be read. Refresh in a minute.' : '';
 const xbNote = (n, a = XA.teth) => html`<label class="pick brn${xbReady(n) ? '' : ' off'}"><input type="radio" name="${a.bpre}-note" value="${xbId(n)}" ${xbReady(n) ? '' : 'disabled'} ${xbOf(a).pick === xbId(n) ? 'checked' : ''}>
   <span><b class="num">${n.amount != null ? fmt(n.amount, xdec(a), a.dp) : '?'} ${a.ticker}</b>${xbReady(n) ? '' : html`<small>${xbWhy(n)}</small>`}</span></label>`;
-function xbSection(pub, a = XA.teth) {
+function xbSection(pub, a = XA.teth, compact = false) {
   const XB = xbOf(a), rows = xbRows(pub, a), b = XB.pub === pub ? XB : null, looked = XB.asked === pub || rows.length > 0 || xoJournaled(pub, a) || xbJournaled(pub, a) || xoArrivedLately(pub, a);
   if (looked && !b?.notes && !XB.loading && !b?.err) loadBridged(false, a).then(() => rerender(a.sheet)).catch(() => {});
   const notes = (b?.notes || []).filter((n) => !T.bridgeUx().isReserved(n.txid, n.vout)), open = notes.filter(xbReady);
   if (XB.pick === 'all' ? open.length < 2 : XB.pick && !open.some((n) => xbId(n) === XB.pick)) XB.pick = null;
   if (!XB.pick && open.length === 1) XB.pick = xbId(open[0]);
   const allOpt = open.length > 1 ? html`<label class="pick brn"><input type="radio" name="${a.bpre}-note" value="all" ${XB.pick === 'all' ? 'checked' : ''}><span><b class="num">All ${open.length} ready notes</b><small>${fmt(open.reduce((t, n) => t + BigInt(n.amount), 0n), xdec(a), a.dp)} ${a.ticker} in all, each burned on its own</small></span></label>` : '';
+  if (compact && !notes.length && !b?.unread && !b?.err && !(!b?.notes && xbHeld(pub, a)?.n)) return '';
   return html`
-    ${rows.length ? html`<div class="lbl"><span>Coming back</span></div><ul class="acts brs">${rows.map(brRow)}</ul><div class="status" role="status" id="${a.bpre}-rstatus"></div>` : ''}
+    ${!compact && rows.length ? html`<div class="lbl"><span>Coming back</span></div><ul class="acts brs">${rows.map(brRow)}</ul><div class="status" role="status" id="${a.bpre}-rstatus"></div>` : ''}
     <div class="lbl"><span>${a.held}</span>${looked && (b?.notes || b?.err) ? html`<button type="button" id="${a.bpre}-re">refresh</button>` : ''}</div>
     ${!looked ? html`<p class="note">${a.ticker} you have bridged to Bitcoin is listed here. <button class="link" type="button" id="${a.bpre}-look">Look for it</button></p>`
       : !b?.notes ? (b?.err ? html`<p class="note err">${errText(b.err)}</p>` : html`<p class="note">Reading your ${a.ticker} on Bitcoin…</p>`)
@@ -4318,12 +4319,12 @@ function xbSection(pub, a = XA.teth) {
     <div class="rcpt" id="${a.bpre}-rcpt" hidden></div>
     <label class="pick" id="${a.bpre}-ackrow" hidden><input type="checkbox" id="${a.bpre}-ack"><span>I understand a burn cannot be undone once it confirms on Bitcoin.</span></label>
     <button class="btn" type="button" id="${a.bpre}-go" disabled ${open.length ? '' : 'hidden'}>Bring back to Ethereum</button>
-    <details class="lockmore"><summary>A return you started isn’t listed</summary>
+    ${compact ? '' : html`<details class="lockmore"><summary>A return you started isn’t listed</summary>
       <p class="note">One started on another device, or whose page was cleared, is rebuilt from its burn transaction and this key.</p>
       <div class="amt text"><input id="${a.bpre}-txid" placeholder="Burn transaction id" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Burn transaction id"></div>
       <button class="btn ghost" type="button" id="${a.bpre}-find">Find it</button>
       <div class="status" role="status" id="${a.bpre}-fstatus"></div>
-    </details>`;
+    </details>`}`;
 }
 async function xbBringNow({ run, a, pub, r, status, where, after }) {
   const XB = xbOf(a), noteArg = (n) => ({ txid: n.txid, vout: n.vout, amount: n.amount, blinding: n.blinding, assetId: a.id, p2tr: n.p2tr !== false });
@@ -4400,6 +4401,30 @@ async function xbReview(a, pub) {
 }
 const xbShortText = (R, pub) => (R.count > 1 ? `This key’s Bitcoin address has ${fmt(BigInt(R.have), 8, 8)} BTC free for fees, enough for ${R.reach} of ${R.count}. ${R.reach ? 'The rest come back when you add bitcoin and press again.' : 'Add some from Receive on the Bitcoin tab.'}`
   : `This key’s Bitcoin address has ${fmt(BigInt(R.have || 0), 8, 8)} BTC free for fees, short of the ${(R.need || 0).toLocaleString('en-US')} sats this needs.${BTC.pub === pub && BTC.pending > 0n ? ` ${fmt(BTC.pending, 8, 8)} BTC is still arriving; once it confirms, check again.` : ' Add some from Receive on the Bitcoin tab.'}`);
+const xbFund = (need, pub) => html`<p class="note err">To pay the fee, your Bitcoin address needs ${need.toLocaleString('en-US')} sats.${BTC.pub === pub && BTC.pending > 0n ? ` ${fmt(BTC.pending, 8, 8)} BTC is on its way: press refresh once it confirms.` : ' Add some, then press refresh.'}</p><a class="btn" href="#bitcoin/receive" data-link="bitcoin/receive">Add bitcoin</a>`;
+// A token's returns shown beside its way in from Bitcoin: looked for as the side opens, nothing shown until there is a note. True once one is listed.
+function xbCompact(el, status, a) {
+  const pub = S.key.pubHex, XB = xbOf(a);
+  // an amount this device has no record of is read from the notes this key spent, so those are read first
+  if (!P.scan && !P.err) {
+    scanPrivate().then(() => rerender(a.sheet)).catch(() => rerender(a.sheet));
+    if (xbHeld(pub, a)?.n) mount(el, html`<p class="note">Reading your bridged ${a.ticker}…</p>`);
+    return false;
+  }
+  XB.asked = pub;
+  // and a list read before they were in is read once more
+  if (XB.pub === pub && XB.again !== pub && XB.notes?.some((n) => n.amount == null)) {
+    XB.again = pub;
+    loadBridged(true, a).then(() => rerender(a.sheet)).catch(() => {});
+  }
+  const joined = XB.loading;
+  const view = xbSection(pub, a, true);
+  if (joined) joined.then(() => rerender(a.sheet)).catch(() => {});
+  if (!view) return false;
+  mount(el, view);
+  wireHeld(el, status, a);
+  return true;
+}
 function wireHeld(el, status, a = XA.teth) {
   const pub = S.key.pubHex, XB = xbOf(a), q = (name) => $(`#${a.bpre}-${name}`, el);
   $$('[data-bract]', el).forEach((x) => x.onclick = () => busy(x, (run) => brAct(run, x.dataset.bract, x.dataset.brid)));
@@ -4428,7 +4453,7 @@ function wireHeld(el, status, a = XA.teth) {
   const go = q('go'), rc = q('rcpt'), ackRow = q('ackrow'), ack = q('ack');
   if (!go) return;
   let review = null, seq = 0;
-  const gateOk = () => { go.disabled = !review || review.short || !ack.checked; };
+  const gateOk = () => { go.disabled = !review || review.short || !ack.checked; go.hidden = !!review?.short || !readyNotes().length; ackRow.hidden = !review || review.short; };
   ack.onchange = gateOk;
   const noteOf = () => (XB.notes || []).find((n) => xbId(n) === XB.pick);
   const readyNotes = () => (XB.notes || []).filter((n) => xbReady(n) && !T.bridgeUx().isReserved(n.txid, n.vout));
@@ -4455,17 +4480,17 @@ function wireHeld(el, status, a = XA.teth) {
       mount(rc, html`
         <div class="kv"><span>You get</span><b>${fmt(total, xdec(a), a.dp)} private ${a.ticker} on Ethereum, in ${good.length} notes</b></div>
         <div class="kv"><span>Bitcoin fee</span><b>about ${fee.toLocaleString('en-US')} sats${xoUsd({ sats: fee })} in all</b></div>
-        <div class="kv"><span>Relay fee</span><b>None</b></div>
         <div class="kv"><span>Arrives</span><b>usually a few hours, sometimes up to a day</b></div>`);
       if (good.length < ns.length) rc.insertAdjacentHTML('beforeend', html`<p class="note">${ns.length - good.length} of ${ns.length} can’t come back right now and stay where they are.</p>`.s);
-      if (coins && reach < good.length) warn(rc, html`This key’s Bitcoin address has ${fmt(BigInt(have), 8, 8)} BTC free for fees, enough for ${reach} of ${good.length}. ${reach ? 'The rest come back when you add bitcoin and press again.' : ''} <a href="#bitcoin/receive" data-link="bitcoin/receive">Add bitcoin to it</a>`);
+      if (coins && !reach) rc.insertAdjacentHTML('beforeend', xbFund(Math.min(...costs.map((x) => x.need)), pub).s);
+      else if (coins && reach < good.length) rc.insertAdjacentHTML('beforeend', html`<p class="note">Your Bitcoin covers the fee for ${reach} of ${good.length}. The rest wait until you add more.</p>`.s);
       go.textContent = `Bring back ${good.length} notes`;
-      ackRow.hidden = false; gateOk();
+      gateOk();
     } catch (e) { if (my === seq && rc.isConnected) quoteErr(rc, brFail(e)); }
   };
   const check = async () => {
     const my = ++seq;
-    review = null; ack.checked = false; ackRow.hidden = true; gateOk();
+    review = null; ack.checked = false; gateOk();
     go.textContent = 'Bring back to Ethereum';
     if (XB.pick === 'all') return checkAll(my);
     const n = noteOf();
@@ -4487,10 +4512,9 @@ function wireHeld(el, status, a = XA.teth) {
       mount(rc, html`
         <div class="kv"><span>You get</span><b>${fmt(n.amount, xdec(a), a.dp)} private ${a.ticker} on Ethereum</b></div>
         <div class="kv"><span>Bitcoin fee</span><b>about ${sats.toLocaleString('en-US')} sats${xoUsd({ sats })}</b></div>
-        <div class="kv"><span>Relay fee</span><b>None</b></div>
         <div class="kv"><span>Arrives</span><b>usually a few hours, sometimes up to a day</b></div>`);
-      if (review.short) warn(rc, html`This key’s Bitcoin address has ${fmt(BigInt(cost.have || 0), 8, 8)} BTC free for fees, short of the ${cost.need.toLocaleString('en-US')} sats this needs.${BTC.pub === pub && BTC.pending > 0n ? html` ${fmt(BTC.pending, 8, 8)} BTC is still arriving; once it confirms, check again.` : ''} <a href="#bitcoin/receive" data-link="bitcoin/receive">Add bitcoin to it</a>`);
-      ackRow.hidden = false; gateOk();
+      if (review.short) rc.insertAdjacentHTML('beforeend', xbFund(cost.need, pub).s);
+      gateOk();
     } catch (e) { if (my === seq && rc.isConnected) quoteErr(rc, brFail(e)); }
   };
   $$(`input[name="${a.bpre}-note"]`, el).forEach((r) => r.onchange = () => { XB.pick = r.value; check(); });
@@ -4549,12 +4573,12 @@ async function xoBurnNow({ run, a, x, ready, pub, status, line, where, sheet = a
     after();
   } catch (e) { run.fail(status, waitRanOut(e) || jobSaid(e) ? e : xoFail(e)); }
 }
-function xoOut(el, status, a) {
+function xoOut(el, status, a, side) {
   const pub = S.key.pubHex, held = spendable(a.k), recs = xoRecords(pub, a), p = (name) => `${a.pre}-${name}`;
   xoDiscover(pub);
   if (!T && (xoJournaled(pub, a) || xbJournaled(pub, a))) loadTacit().then(() => rerender(a.sheet)).catch(() => {});
   const open = xoOn(a);
-  const seg = a.seg ? (XSEG[a.key] || xoSegAuto(pub, a, held, recs)) : 'both', toBtc = seg !== 'back', fromBtc = seg !== 'out';
+  const seg = side || (a.seg ? (XSEG[a.key] || xoSegAuto(pub, a, held, recs)) : 'both'), toBtc = seg !== 'back', fromBtc = seg !== 'out';
   mount(el, html`
     ${a.seg ? segSub('xseg', seg, [['out', 'To Bitcoin'], ['back', 'Back to Ethereum']]) : ''}
     ${toBtc ? (open ? html`<p class="lede-s">Burn private ${a.ticker} here and the same amount, less the relay fee, arrives on your own Bitcoin address in a few hours, sometimes up to a day. ${a.after}</p>`
@@ -10173,7 +10197,7 @@ function dashItems() {
         meta: `on Bitcoin · ${xrH.n} note${xrH.n === 1 ? '' : 's'}${xrH.ready < xrH.n ? ` · ${xrH.ready} ready to bring back` : ''}` });
     }
     if (xtH) {
-      out.push({ key: 'tacbridged', icon: 'tk-tac', label: 'TAC', dec: 8, max: 4, v: xtH.v, href: '#bridge/out', show: xtH.v > 0n, ready: xtH.ready,
+      out.push({ key: 'tacbridged', icon: 'tk-tac', label: 'TAC', dec: 8, max: 4, v: xtH.v, href: '#bridge', show: xtH.v > 0n, ready: xtH.ready,
         meta: `bridged to Bitcoin · ${xtH.n} note${xtH.n === 1 ? '' : 's'}${xtH.ready < xtH.n ? ` · ${xtH.ready} ready to bring back` : ''}` }); }
   }
   const who = [...new Set([S.wallet, S.acct?.address].filter(Boolean).map((a) => a.toLowerCase()))].join();
