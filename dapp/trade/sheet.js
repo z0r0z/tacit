@@ -9,6 +9,14 @@
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const CSS = `
+#wallet-pfp { width: 18px; height: 18px; flex: none; border-radius: 50%; object-fit: cover; image-rendering: pixelated; margin-right: 2px; }
+.pfp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 12px 0; }
+.pfp-opt { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--hair-2); border-radius: 12px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; text-align: center; }
+.pfp-opt small { font-size: 11px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pfp-opt.on, .pfp-opt:hover:not(:disabled) { border-color: var(--ink); }
+.pfp-opt:disabled { opacity: .6; cursor: default; }
+.pfp-art { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; background: var(--skel, rgba(128,128,128,.12)); object-fit: cover; image-rendering: pixelated; }
+.pfp-note.bad { color: var(--warn, #b4452c); }
 .bsheet { position: fixed; inset: 0; z-index: 900; display: grid; grid-template-columns: minmax(0, 1fr); place-items: start center; padding: 16px; overflow: auto; overflow-x: hidden; overscroll-behavior: contain; background: var(--scrim); backdrop-filter: blur(2px); }
 .bsheet.top { z-index: 1100; place-items: center; }
 .bsheet [hidden] { display: none !important; }
@@ -43,6 +51,8 @@ const CSS = `
 .wc-qr { margin: 0 auto 14px; width: 224px; padding: 10px; background: #fff; border-radius: 8px; }
 .wc-qr svg { display: block; width: 100%; height: auto; }
 .addr-s { font-size: 11.5px; overflow-wrap: anywhere; }
+/* an address to copy (the Add sats sheet's): all of it shows, on as many lines as it takes (it was cut off at the sheet's edge on a phone), and a tap selects it whole */
+.bsheet .addr code { display: block; font: 500 12.5px/1.45 var(--mono, ui-monospace, monospace); white-space: normal; overflow-wrap: anywhere; word-break: break-all; user-select: all; }
 
 /* Which wallet signs: the front page's list, an icon and a name on each row */
 .bsheet .picker { display: grid; gap: 8px; }

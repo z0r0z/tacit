@@ -7,6 +7,8 @@ import { lockOp } from './tacit-chain-lock.js';
 export { assetField };
 const te = new TextEncoder();
 const OP_HOP = 1;
+// 200 notes a page: this many pages is four million notes, far past any chain this wallet reads
+const SCAN_PAGES_MAX = 20000;
 const OP_MIGRATE = 3;
 const OP_POOL = 4;
 
@@ -48,6 +50,35 @@ export function poolShare(rate) {
   return ceilDiv(MIN_POOL_FEE * s, p);
 }
 export const poolOp = () => Uint8Array.of(OP_POOL);
+
+// A governance vote's body: what the owners of the notes a vote proof spends sign (the proof's public body hash). The proof is never landed: the
+// block program rebuilds a landed spend's body from its own data, 'tacit-block-body-v1' or 'tacit-block-op-body-v1' first, and this one starts
+// with another domain, so no vote proof can be taken as a spend. `id` is the proposal's id (32 bytes, hex), `issued` unix seconds (a later ballot
+// from the same notes replaces an earlier one only if its time is later), `exitShares` the shares the proof's exit opens to. The API builds the
+// same bytes (worker/src/gov-chain.js); tests/gov-chain-parity.test.mjs compares them.
+export const VOTE_BODY_DOMAIN = new TextEncoder().encode('tacit-gov-chain-vote-v1');
+export function voteBodyBytes({ chain, id, choice, issued, exitShares }) {
+  const c = Number(choice);
+  if (!Number.isInteger(c) || c < 0 || c > 255) throw new Error('tacit-chain-wallet: a choice is 0 to 255');
+  const t = BigInt(issued), e = BigInt(exitShares);
+  if (t <= 0n || t >= 1n << 64n || e <= 0n || e >= 1n << 64n) throw new Error('tacit-chain-wallet: a vote body needs a time and shares that fit 64 bits');
+  const hexB = (h, n, what) => {
+    const x = String(h).replace(/^0x/, '').toLowerCase();
+    if (!/^[0-9a-f]*$/.test(x) || x.length !== 2 * n) throw new Error(`tacit-chain-wallet: ${what} is not ${n} bytes`);
+    return Uint8Array.from(x.match(/../g) || [], (b) => parseInt(b, 16));
+  };
+  const out = new Uint8Array(VOTE_BODY_DOMAIN.length + 32 + 32 + 1 + 8 + 8);
+  let at = 0;
+  const put = (b) => { out.set(b, at); at += b.length; };
+  if (chain instanceof Uint8Array && chain.length !== 32) throw new Error('tacit-chain-wallet: chain is not 32 bytes');
+  put(VOTE_BODY_DOMAIN); put(chain instanceof Uint8Array ? chain : hexB(chain, 32, 'chain'));
+  put(hexB(id, 32, 'proposal id')); put(Uint8Array.of(c));
+  const be8 = (v) => { const o = new Uint8Array(8); let x = v; for (let i = 7; i >= 0; i--) { o[i] = Number(x & 0xffn); x >>= 8n; } return o; };
+  put(be8(t)); put(be8(e));
+  return out;
+}
+// The fewest shares worth at least `tierUnits` (TAC units, 1e-8) at the rate: what a vote proof's exit must open to for its tier.
+export const needShares = (tierUnits, rate) => { const [p, s] = rateOf(rate); return ceilDiv(BigInt(tierUnits) * s, p); };
 const hx = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const bytes = (h, n, what) => {
   const b = h instanceof Uint8Array ? h : Uint8Array.from(String(h).replace(/^0x/, '').match(/../g) || [], (x) => parseInt(x, 16));
@@ -140,9 +171,9 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         const page = await leader.notes(treeLeaves.length, 500);
         if (!page?.leaves?.length) break;
         for (const l of page.leaves) treeLeaves.push(BigInt(l));
+        built = null;
       }
-      if (treeLeaves.length > total) treeLeaves.length = total;
-      built = null;
+      if (treeLeaves.length > total) { treeLeaves.length = total; built = null; }
     };
     const tree = () => (built && built.n === treeLeaves.length ? built.tree : (built = { n: treeLeaves.length, tree: Z.tree(treeLeaves) }).tree);
     if (treeLeaves.length > total) { treeLeaves.length = 0; built = null; }
@@ -156,6 +187,31 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     }
     return t;
   }
+
+  // The tree of the chain's first `count` notes (the leaves are append-only, so that is the tree as it stood when it had that many), built from the
+  // leader's notes and kept only if its root is `root`, the one the chain itself gave for that point. Leaves kept from before are tried first; if
+  // they do not make the root they are dropped and read again once.
+  async function snapshotTree(leader, count, root) {
+    const want = BigInt(root);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('tacit-chain-wallet: a note count');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      while (treeLeaves.length < count) {
+        const page = await leader.notes(treeLeaves.length, 500);
+        if (!page?.leaves?.length) break;
+        for (const l of page.leaves) treeLeaves.push(BigInt(l));
+        built = null;
+      }
+      if (treeLeaves.length >= count) {
+        const t = Z.tree(treeLeaves.slice(0, count));
+        if (t.root === want) return t;
+      }
+      treeLeaves.length = 0; built = null;
+    }
+    throw new Error('tacit-chain-wallet: the notes the leader serves do not make the chain’s root at the snapshot');
+  }
+  // The leader's nullifiers, in the order they entered the chain: the first `n` are the ones spent by the point where the chain had n. Null until
+  // that many are known.
+  const nullifierPrefix = (n) => (Number.isSafeInteger(n) && n >= 0 && nfList.length >= n ? new Set(nfList.slice(0, n)) : null);
 
   function keys(seed) {
     const zk = Z.walletKeys(seed, network);
@@ -249,13 +305,52 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     return { submission, deposit, created, publics: signals, nullifiers: signals.slice(3, 5).filter((x) => x !== 0n).map((x) => hx(be(x, 32))) };
   }
 
+  // A governance vote proof: a spend that is never landed. It proves, under the snapshot's note root, that notes this wallet owns are worth at least
+  // `exitShares`, by opening an exit of that many shares; the rest comes back as a change note that no one is ever given (random keys, never
+  // published). Its body hash is the vote's (voteBodyBytes), so the owners sign for this proposal and choice only, and the chain's own body check
+  // refuses it as a spend. `tree` is snapshotTree's; `inputs` one or two notes { index, value, s, leaf, k? } read from the chain.
+  async function voteSpend(k, { inputs = [], tree, root, exitShares, body, onProgress } = {}) {
+    if (!inputs.length || inputs.length > ZK_N_IN) throw new Error('tacit-chain-wallet: a vote proof takes one or two notes');
+    if (new Set(inputs.map((n) => n.index)).size !== inputs.length) throw new Error('tacit-chain-wallet: one note twice');
+    const exitV = BigInt(exitShares);
+    if (exitV <= 0n) throw new Error('tacit-chain-wallet: a vote proof needs shares to open');
+    const total = inputs.reduce((t, n) => t + BigInt(n.value), 0n);
+    if (total < exitV) throw new Error('tacit-chain-wallet: these notes hold less than that tier');
+    const rootF = BigInt(root);
+    if (!tree || tree.root !== rootF) throw new Error('tacit-chain-wallet: the tree is not the snapshot’s');
+    const bh = zkBodyHash(body);
+    const witnessIn = inputs.map((n) => {
+      const path = tree.path(n.index);
+      const own = Z.ownedKeys((n.k || k).zk, n.s);
+      if (Z.leafOf(assetF, n.value, own.npk, own.rho) !== BigInt(n.leaf)) throw new Error('tacit-chain-wallet: a note is not this wallet\'s');
+      if (Z.rootFromPath(BigInt(n.leaf), n.index, path) !== rootF) throw new Error('tacit-chain-wallet: a note is not where the snapshot\'s tree holds it');
+      return { v: BigInt(n.value), rho: own.rho, nk: own.nk, Ak: own.Ak, index: BigInt(n.index), path, sig: Z.sign(own.sk, bh) };
+    });
+    while (witnessIn.length < ZK_N_IN) witnessIn.push(null);
+    const change = total - exitV;
+    const rnd = () => fromBe(randomBytes(31));
+    const outputs = [change > 0n ? { v: change, npk: rnd(), rho: rnd() } : null, null, null];
+    const exitO = { v: exitV, r: randomBlinding() };
+    const w = Z.buildWitness({ root: rootF, bodyHash: bh, assetF, inputs: witnessIn, outputs, exit: exitO, dep: null });
+    const proved = await prover.prove(w.input, { onProgress });
+    const signals = proved.publicSignals.map(BigInt);
+    return {
+      proof: hx(proved.wire),
+      publics: signals.map((x) => x.toString()),
+      exit: { v: exitV.toString(), r: exitO.r.toString() },
+      nullifiers: signals.slice(3, 5).filter((x) => x !== 0n).map((x) => hx(be(x, 32))),
+    };
+  }
+
   async function scan(k, leader, { from = 0, known = [], keep = true } = {}) {
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
-    let next = from;
+    let next = from, rounds = 0;
     for (;;) {
+      // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
+      if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
       const page = await leader.notes(next, 200);
-      if (record && treeLeaves.length === next) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
       const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
       if (openMany && memos.length) { try { said = await openMany(memos, k.memo.secret); } catch { said = null; } }
@@ -268,6 +363,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         if (!mine.some((n) => n.index === next + i)) mine.push({ index: next + i, value: opened.value, s: opened.s, leaf: mineLeaf });
       });
       if (page.next >= page.total || page.leaves.length === 0) { next = page.total; break; }
+      if (!(page.next > next)) throw new Error('the leader\'s note pages do not move on');
       next = page.next;
     }
     const notes = [];
@@ -282,7 +378,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     return { notes, spent, next };
   }
 
-  return { keys, address, encodeAddress, decodeAddress, chainAddressHash, resolve, publish, spend, scan, makeNote, leavesKept, leavesKeep, nullifiersKept, nullifiersKeep, syncNullifiers, Z };
+  return { keys, address, encodeAddress, decodeAddress, chainAddressHash, resolve, publish, spend, scan, makeNote, leavesKept, leavesKeep, nullifiersKept, nullifiersKeep, syncNullifiers, nullifierPrefix, snapshotTree, voteSpend, Z };
 }
 
 export { sha256, lockOp };

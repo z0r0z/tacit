@@ -11,10 +11,11 @@ import { makeAdaptorBtcTx, tacitKit } from '../dapp/adaptor-btc-tx.js';
 import { makeReverseService } from '../dapp/fastbridge-reverse-provider.js';
 import { makeReverseClient, makeReverseCounter } from '../dapp/fastbridge-reverse-client.js';
 import { bigintToBytes32 } from '../dapp/bulletproofs.js';
-import { bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
+import { bytesToHex, hexToBytes, secp } from '../dapp/vendor/tacit-deps.min.js';
 import { tacit, te, scalar, etchNote, fetched } from './lib/btc-sim.mjs';
 import { makeClock, makeBitcoinSim, makeEvmSim, makeEvmParty, partyKeys, pool, sha256, ASSET } from './lib/chain-sim.mjs';
 import { memStore, VALUE } from './lib/fastbridge-world.mjs';
+import { guardedStorage } from '../dapp/safe-storage.js';
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -22,7 +23,7 @@ const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const SEND = 3000n;                                   // what the user sends; the provider keeps 30 bps and 200 of it: 209, so the user takes 2,791
 
 // The provider (a service over a Bitcoin note of 5,000), a user (private TAC of exactly what it sends), and each side's records.
-function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes = 1 } = {}) {
+function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes = 1, cfg = {} } = {}) {
   const clock = makeClock(), btc = makeBitcoinSim(clock), evm = makeEvmSim(clock), kit = tacitKit(tacit);
   const wallet = (name) => makeBtcWallet({ priv: bigintToBytes32(scalar(name + '/btc-wallet')), hrp: 'tb', fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('offline'); }, fetchFeeRate: async () => 3 });
   const uW = wallet('user'), lW = wallet('lp'), uKeys = partyKeys('user'), lKeys = partyKeys('lp');
@@ -45,14 +46,14 @@ function world({ funded = true, maxOpen = 2, maxLocked = null, confs = 1, notes 
   const base = { now: evm.now, lockPosition: evm.lockPosition, jobStatus: evm.jobStatus, submit: evm.submit, lockSpent: evm.lockSpentFn, findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const lBlEvm = { now: evm.now, lockPosition: evm.lockPosition, recipient: lEvm.recipient, claimOp: lEvm.claimOp, submit: evm.submit, claimStatus: evm.jobStatus , findClaim: evm.findClaim, lockNullifier: pool.nullifier };
   const uElEvm = { ...base, lockOp: uEvm.lockOp, refundOp: uEvm.refundOp, refundKey: uEvm.refundKey, available: uEvm.available };
-  const w = { clock, btc, evm, etch, uW, lW, uKeys, lKeys, uEvm, lEvm, uBtc, lBtc, inventory, stores: {} };
+  const w = { clock, btc, evm, etch, uW, lW, uKeys, lKeys, uEvm, lEvm, uBtc, lBtc, inventory, stores: {}, logs: [] };
   const mk = () => ({ swaps: w.stores.swaps ||= memStore(), quotes: w.stores.quotes ||= memStore(), offers: w.stores.offers ||= memStore(), evmOffers: w.stores.evmOffers ||= memStore() });
   w.makeService = (inv) => makeReverseService({
-    seed: lKeys.seed, btc: lBtc, evm: lBlEvm, ...mk(), inventory: inv || { notes: async () => inventory }, now: clock.now,
-    config: { quote: { btcAsset: bytesToHex(etch.asset), evmAsset: ASSET, minAmount: 1000n, maxAmount: 1_000_000n, feeBps: 30, flatFee: 200n, validSecs: 600 }, csvBlocks: 144, evmWindowSecs: 4 * 3600, maxOpen, maxLocked, minConfsFor: () => confs, refreshSecs: 0 },
+    seed: lKeys.seed, btc: lBtc, evm: lBlEvm, ...mk(), inventory: inv || { notes: async () => inventory }, now: clock.now, log: (o) => w.logs.push(o),
+    config: { quote: { btcAsset: bytesToHex(etch.asset), evmAsset: ASSET, minAmount: 1000n, maxAmount: 1_000_000n, feeBps: 30, flatFee: 200n, validSecs: 600 }, csvBlocks: 144, evmWindowSecs: 4 * 3600, maxOpen, maxLocked, minConfsFor: () => confs, refreshSecs: 0, ...cfg },
   });
   w.service = w.makeService();
-  w.call = async (method, path, body) => { const r = await w.service.handle({ method, path, body }); return { status: r.status, body: r.body }; };
+  w.call = async (method, path, body, client) => { const r = await w.service.handle({ method, path, body, ...(client ? { client } : {}) }); return { status: r.status, body: r.body }; };
   w.lp = makeReverseCounter(w.call);
   w.quoteStore = memStore();
   w.client = makeReverseClient({ lp: w.lp, btc: uBtc, evm: uElEvm, store: memStore(), quoteStore: w.quoteStore, seed: uKeys.seed, now: clock.now, policy: { startGraceSecs: 6 * 3600 } });
@@ -129,7 +130,7 @@ test('what the provider refuses, in words: a key that is not a key, an amount ou
   w.clock.advance(601);
   assert.equal((await post('/reverse/start', { quoteId: q.id })).body.why, 'quote expired');
   assert.equal((await w.call('GET', '/reverse/swap/' + 'ab'.repeat(36))).status, 404);
-  assert.equal((await w.call('GET', '/reverse/swap/' + 'ab'.repeat(36) + '/offer')).status, 404);
+  assert.equal((await w.call('GET', '/reverse/swap/' + 'ab'.repeat(36) + '/offer')).body.offer, null, 'an unknown or early id has no offer yet: 200 with offer null, not a 404 in the console');
   assert.equal((await w.call('GET', '/reverse/nothing')).status, 404);
 });
 
@@ -193,6 +194,94 @@ test('the user who starts and then never completes costs the provider only its t
   assert.equal((await w.lp.info()).open, 0, 'the provider has its room again');
 });
 
+test('the fee of the user\'s take is locked with the lock: the user\'s when the swap is done, the provider\'s when it is not, so a start that is never finished costs the provider no take', async () => {
+  // a swap that is done: the take is an output of the lock\'s own script (not a payment to the user\'s address), and the user sweeps it to take the note
+  const w = world();
+  const raw = (await w.call('POST', '/reverse/quote', { amount: String(SEND), claimPub: claimPubOf(w) })).body;
+  assert.ok(raw.takeSats > 0 && raw.takeInLock === true, 'the quote asks for a take, and says it is locked with the lock');
+  const qt = await w.client.quote(SEND);
+  await w.client.start({ quote: qt });
+  await w.run(async () => { const l = await w.lpSwap(); return l && l.phase === 'done' && (await w.userSwap())?.phase === 'done'; });
+  const lp = await w.lpSwap(), user = await w.userSwap();
+  assert.equal(lp.takeInLock, true); assert.ok(lp.takeVout > 0, 'the take is an output of the lock transaction, after the lock');
+  const tx = await w.lBtc.fetchTx(lp.lock.txid), userSpk = bytesToHex(w.uW.prims.p2wpkhScript(w.uW.wallet.pub));
+  assert.equal(tx.vout[lp.takeVout].scriptpubkey, tx.vout[0].scriptpubkey, 'it is locked to the lock\'s own script');
+  assert.ok(!tx.vout.some((o) => o.scriptpubkey === userSpk), 'nothing in the lock transaction is paid to the user\'s address');
+  assert.ok(await w.lBtc.outspend(lp.lock.txid, lp.takeVout), 'the user swept it to take the note');
+  assert.ok(user.takeTxid && await w.btc.resolveNote(user.takeTxid, 0), 'and took the note');
+  // a swap the user never completes: the take comes back to the provider with the note
+  const v = world();
+  await v.client.start({ quote: await v.client.quote(SEND) });
+  let l = await v.lpSwap();
+  for (let i = 0; i < 2500 && l.phase !== 'refunded'; i++) { await v.service.tick(); v.evm.process(); v.clock.advance(60); if ((i + 1) % 10 === 0) v.btc.mine(1, { advance: false }); l = await v.lpSwap(); }
+  assert.equal(l.phase, 'refunded'); assert.equal(l.takeInLock, true);
+  const back = await v.lBtc.outspend(l.lock.txid, l.takeVout);
+  assert.ok(back, 'the take output was spent');
+  assert.ok(l.takeSettled, 'the provider settled the take');
+  const taker = await v.lBtc.fetchTx(back), own = bytesToHex(v.lW.prims.p2wpkhScript(v.lW.wallet.pub));
+  assert.ok(taker.vout.some((o) => o.scriptpubkey === own), 'the transaction that spent it pays the provider\'s own address');
+  assert.ok(!(await v.lBtc.fetchTx(l.lock.txid)).vout.some((o) => o.scriptpubkey === bytesToHex(v.uW.prims.p2wpkhScript(v.uW.wallet.pub))), 'the user was never paid anything');
+});
+
+test('one client address holds one send at a time, whatever key it asks with; another address and the untagged board requests have their own allowance, and a finished send frees the place', async () => {
+  const w = world({ maxOpen: 8, notes: 8, cfg: { maxOpenPerClient: 1, maxOpenPerBoard: 2 } });
+  const keyOf = (n) => bytesToHex(secp.getPublicKey(bigintToBytes32(scalar('claim/' + n)), true));
+  const quote = async (n) => (await w.call('POST', '/reverse/quote', { amount: '3000', claimPub: keyOf(n) })).body;
+  const start = async (q, client) => (await w.call('POST', '/reverse/start', { quoteId: q.id }, client)).body;
+  const A = 'ip:203.0.113.1', B = 'board:ab12cd34ef56ab78';
+  const a1 = await start(await quote(1), A);
+  assert.equal(a1.ok, true, 'the first send is taken');
+  const a2 = await start(await quote(2), A);                       // another key, the same address
+  assert.equal(a2.ok, false); assert.equal(a2.retry, true); assert.match(a2.why, /this address already has a send under way/, 'a new key does not give a new allowance');
+  assert.equal((await start(await quote(3), B)).ok, true, 'another address is not touched');
+  // the requests that come with no address share an allowance of two
+  assert.equal((await start(await quote(4))).ok, true); assert.equal((await start(await quote(5))).ok, true);
+  const third = await start(await quote(6));
+  assert.equal(third.ok, false); assert.match(third.why, /this address already has a send under way/);
+  assert.equal((await w.lp.info()).open, 4);
+  // a send that has ended frees its address's place
+  const rec = await w.stores.swaps.get(a1.swapId);
+  assert.equal(rec.client, A, 'the send is kept with the address that started it');
+  await w.stores.swaps.put({ ...rec, phase: 'refunded' });
+  assert.equal((await start(await quote(7), A)).ok, true, 'the address can start again once its send is over');
+  // with no allowance set (a service that is not told one) there is none, as before
+  const v = world({ maxOpen: 3, notes: 3 });
+  const q1 = (await v.call('POST', '/reverse/quote', { amount: '3000', claimPub: keyOf(1) })).body, q2 = (await v.call('POST', '/reverse/quote', { amount: '3000', claimPub: keyOf(2) })).body;
+  assert.equal((await v.call('POST', '/reverse/start', { quoteId: q1.id }, A)).body.ok, true); assert.equal((await v.call('POST', '/reverse/start', { quoteId: q2.id }, A)).body.ok, true);
+});
+
+test('a swap looks at only so many pool offers: after `maxOfferLooks` the checks that read the pool stop, and an offer already taken is still answered', async () => {
+  const w = world({ cfg: { maxOfferLooks: 3 } });
+  const { swapId } = await w.client.start({ quote: await w.client.quote(SEND) });
+  const offer = { lockLeaf: '11'.repeat(32), deadline: 1, presign: {} };
+  const whys = [];
+  for (let i = 0; i < 5; i++) whys.push((await w.call('POST', `/reverse/swap/${swapId}/evm-offer`, { evmOffer: offer })).body.why);
+  assert.deepEqual(whys.slice(0, 3).map((x) => /not in the pool yet/.test(x)), [true, true, true], 'the first three are looked at');
+  assert.deepEqual(whys.slice(3).map((x) => x), ['this swap has looked at enough offers', 'this swap has looked at enough offers'], 'then no more');
+  // what is malformed costs no look at all
+  const v = world({ cfg: { maxOfferLooks: 1 } });
+  const s2 = (await v.client.start({ quote: await v.client.quote(SEND) })).swapId;
+  for (let i = 0; i < 4; i++) assert.match((await v.call('POST', `/reverse/swap/${s2}/evm-offer`, { evmOffer: 'x' })).body.why, /malformed/);
+  assert.match((await v.call('POST', `/reverse/swap/${s2}/evm-offer`, { evmOffer: offer })).body.why, /not in the pool yet/, 'a look is still there for the offer that is shaped like one');
+});
+
+test('every quote asked for is said in the log, and every one refused with its reason: it is how an operator sees whether anyone wants this direction', async () => {
+  const w = world();
+  const cp = claimPubOf(w), say = () => w.logs.filter((l) => /^reverse quote/.test(l.msg));
+  assert.equal((await w.call('POST', '/reverse/quote', { amount: '3000', claimPub: cp })).status, 200);
+  assert.deepEqual(say().map((l) => [l.msg, l.amount, l.receive]), [['reverse quote', '3000', '2791']], 'a quote: what was sent and what it buys');
+  const big = await w.call('POST', '/reverse/quote', { amount: '6000', claimPub: cp });
+  assert.equal(big.status, 503);
+  assert.deepEqual(say().slice(1).map((l) => [l.msg, l.amount]), [['reverse quote refused', '6000']]);
+  assert.match(say()[1].why, /no TAC on Bitcoin for that amount/, 'a refusal with the reason');
+  await w.call('POST', '/reverse/quote', { amount: '999', claimPub: cp });
+  assert.match(say()[2].why, /between 1000 and 1000000/, 'one outside the terms is said too');
+  // what is not a request for a quote (not a number) says nothing: it costs a line each, and there is no demand in it
+  await w.call('POST', '/reverse/quote', { amount: 'ten', claimPub: cp });
+  assert.equal(say().length, 3);
+  assert.ok(!JSON.stringify(w.logs).includes(cp), 'and the user\'s key is not in the log');
+});
+
 test('a lock offer that is not by the provider\'s key is not taken on: no swap is started on it and the user locks nothing', async () => {
   const w = world();
   const real = w.lp.getOffer;
@@ -240,6 +329,40 @@ test('a read of its notes that fails is remembered for ten seconds, so a stream 
 });
 
 const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+test('quotes are kept in memory until the swap starts: 500 quotes write nothing, the one that starts is kept, an old unused one is pruned and one a swap names is not', async () => {
+  const w = world();
+  const cp = claimPubOf(w), real = await w.lp.quote({ amount: SEND, claimPub: cp });
+  let puts = 0;
+  const qs = memStore(), put = qs.put; qs.del = async (id) => { qs.m.delete(id); }; qs.put = async (r) => { puts++; return put(r); };
+  await qs.put({ id: 'old-unused', validUntil: 10 }); await qs.put({ id: 'old-started', validUntil: 10, swapId: 'abc', startedAt: 5 }); puts = 0;
+  const c = makeReverseClient({ lp: { quote: async () => ({ ...real, id: 'q' + Math.random() }), start: async () => ({ ok: true, swapId: 's1' }) }, btc: w.uBtc, evm: { available: async () => SEND }, store: memStore(), quoteStore: qs, seed: w.uKeys.seed, now: w.clock.now });
+  let last; for (let i = 0; i < 500; i++) last = await c.quote(SEND);
+  assert.equal(puts, 0, 'no quote is written when it is given');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await qs.get('old-unused'), null, 'an old unused quote is pruned');
+  assert.ok(await qs.get('old-started'), 'one a swap names stays');
+  await c.start({ quote: last });
+  assert.equal(puts, 1); assert.equal((await qs.get(last.id)).swapId, 's1');
+});
+
+test('a storage that is full never throws: the write is kept for the visit, only what can be made again is cleared, and a swap record is never touched', async () => {
+  const P = 'tacit-fastbridge-pair-v1:mainnet:pub:';
+  const data = new Map([['tacit-pair-market-v1', 'x'.repeat(50)], [P + 'p:swaps:s1', 'RECORD'], ['foreign', 'y'.repeat(100)], [P + 'p:quotes:q1', '{"id":"q1","validUntil":1}'], [P + 'p:quotes:q2', '{"id":"q2","swapId":"s1"}']]);
+  const cap = 330, used = () => [...data].reduce((n, [k, v]) => n + k.length + v.length, 0);
+  const full = { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => { if (used() - (data.has(k) ? k.length + data.get(k).length : 0) + k.length + String(v).length > cap) throw new Error('QuotaExceededError'); data.set(k, String(v)); }, removeItem: (k) => { data.delete(k); }, key: (i) => [...data.keys()][i] ?? null, get length() { return data.size; } };
+  const g = guardedStorage(full, { regenerable: ['tacit-pair-market-v1', (k, v) => k.startsWith(P) && k.includes(':quotes:') && !/"(swapId|startedAt)"/.test(v)] });
+  g.setItem('tacit-pair-market-v1', 'z'.repeat(120));
+  g.setItem('tacit-pair-provider-strikes-v1', 'k'.repeat(10));
+  assert.equal(data.get(P + 'p:swaps:s1'), 'RECORD', 'a swap record stays');
+  assert.equal(data.get('foreign'), 'y'.repeat(100), 'foreign data stays');
+  assert.ok(data.has(P + 'p:quotes:q2'), 'a quote a swap names stays');
+  assert.ok(!data.has(P + 'p:quotes:q1'), 'an unused quote went');
+  g.setItem('big', 'q'.repeat(10000));
+  assert.equal(g.getItem('big').length, 10000);
+  const dead = guardedStorage({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, get length() { throw new Error('blocked'); } });
+  dead.setItem('a', '1'); assert.equal(dead.getItem('a'), '1'); assert.equal(dead.length, 1);
+});
+
 let passed = 0, ran = 0;
 for (const [name, fn] of tests) {
   if (ONLY && !ONLY.test(name)) continue;

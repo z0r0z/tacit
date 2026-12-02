@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- One page, one inline module. The module's sha256 is pinned in script-src (build/build.mjs recomputes it and
      the ?cb= tokens on every build), so nothing else can run on this origin from here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-MUSc0MJ0SjklH6YxqKuN89zElSvwhPNol9gKwyVX3dw=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rb4/d0oVM4oIkjEKMmecUtOFYIU73dD47IwbEjZpPXw=' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' http://*.onion https://api.0xbow.io https://api.routescan.io https://fastrelay.xyz https://v1.privacypools.com wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://api.tacit.finance https://aggregator-api.kyberswap.com https://tacit-points.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://ethereum-rpc.publicnode.com https://mainnet.gateway.tenderly.co https://eth.drpc.org https://1rpc.io https://rpc.flashbots.net https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://base.drpc.org https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://public.pimlico.io https://api.candide.dev https://mempool.space https://*.mempool.space https://blockstream.info https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <title>tacit pay · ETH</title>
 <meta name="description" content="Private ETH payments on Ethereum, proved on your device and recovered from your key.">
 <meta property="og:type" content="website">
@@ -28,21 +28,21 @@
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
-<link rel="modulepreload" href="/evm-wallet.js?cb=ed67f38d">
+<link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/walletconnect.js?cb=843803d6">
+<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
+<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/tacit-address.js">
 <link rel="modulepreload" href="/bip352.js">
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/qr.js?cb=7ca24213">
 <link rel="modulepreload" href="/gas-relay.js?cb=0dc734de">
-<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/json-rpc.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/evm-pool-tokens.js?cb=16e0e196">
-<link rel="modulepreload" href="/private-route.js?cb=b5c16019">
+<link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
 <!-- preload:end -->
 <!-- The first reads go to these four: their connections open while the modules load. -->
@@ -517,7 +517,7 @@ header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
 header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
 .sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
@@ -540,6 +540,8 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
 .sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
@@ -606,6 +608,8 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -625,16 +629,34 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
 .sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 .sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
 /* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
 .sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
 .sh-t a { position: relative; }
 .sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
 .sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
@@ -658,8 +680,14 @@ html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-si
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-html[data-sec="chains/fast"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="chains/fast"] .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -678,6 +706,8 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p a[aria-current="page"] { background: var(--hair); }
 .sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
@@ -755,7 +785,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5e0caf9e" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -785,28 +815,33 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
           <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-          <a href="/#/payments" title="Payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
           <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-          <a href="/#/chains" title="Chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
             <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
             <hr class="pr">
-            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg>Assets</a>
-            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>TAC</a>
-            <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>Trade</a>
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
             <a href="/pay/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
-            <a href="/bridge/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></svg>Bridges</a>
-            <a href="/btc/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.6" cy="8" r="4.4"/><circle cx="16.4" cy="8" r="4.4"/><path d="M6.4 6h1.9a1 1 0 0 1 0 2H6.4m0 0h2.1a1 1 0 0 1 0 2H6.4M6.4 5.2V10.8"/><path d="M16.4 5.4l-1.5 2.5 1.5 2.7 1.5-2.7zM14.9 7.9h3"/><path d="M5 17.5h14m-2.2-2l2.2 2-2.2 2"/><path d="M19 21.5H5m2.2-2l-2.2 2 2.2 2"/></svg>BTC ⇄ ETH</a>
+            <p class="smg">Make</p>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
-            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -887,9 +922,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </footer>
   <nav class="bn" aria-label="Sections">
     <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-    <a href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
     <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
@@ -907,6 +942,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <div id="pick-body"></div>
   </div>
 </dialog>
+<dialog class="sheet" id="sheet-relays" aria-labelledby="relays-h">
+  <div class="sheet-in">
+    <div class="sheet-head"><h2 id="relays-h" tabindex="-1" autofocus>Relays</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
+    <div id="relays-body"></div>
+  </div>
+</dialog>
 <dialog class="sheet" id="sheet-wc" aria-labelledby="wc-h">
   <div class="sheet-in">
     <div class="sheet-head"><h2 id="wc-h" tabindex="-1" autofocus>Connect a wallet app</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
@@ -921,24 +962,26 @@ import { secp, keccak_256, sha256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { ETH_NODES, BASE_NODES, ROBINHOOD_NODES } from '/eth-nodes.js';
 import { prfBytesToScalar, prfLogin, prfRegister, loadPrfMap, savePrfMap, isPasskeyAvailable } from '/prf-wallet.js';
 import { knownWallets } from '/tacit-wallet-known.js?cb=ec5b5193';
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ed67f38d';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
 import { waitLine, cancellable } from '/sign-wait.js?cb=ab42ced1';
+import { makePqPayee, PQ_ANNOUNCER, PQ_SCHEME } from '/pq-payee.js?cb=0c1f0b31';
 import * as GR from '/gas-relay.js?cb=0dc734de';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=843803d6';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
 import { addressId } from '/address-id.js?cb=01f14d36';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { qrSvg as qrMarkup } from '/qr.js?cb=7ca24213';
 import { keeperIdOf, KEEPERS as POOL_KEEPERS } from '/evm-pool-tokens.js?cb=16e0e196';
-import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays } from '/private-route.js?cb=b5c16019';
+import { keeperFetch, rpcFetch, walletRpcFetch, bundlerFetch, poolHistory, available as routeAvailable, enabled as routeOn, listRelays, setRouteEndpoints } from '/private-route.js?cb=6c16db65';
 globalThis.__tacitBundlerFetch ||= bundlerFetch();
 import { signBoxSync as signBox, boxSigOk as boxRecordOk } from '/box-record.js?cb=c66c8473';
-import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=e90d6a31';
+import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '/tab-key.js?cb=18dd5b40';
+import { keptRoot, keepRoot, dropRoot } from '/tacit-chain-root.js';
 
 if (!secp.etc.hmacSha256Sync) secp.etc.hmacSha256Sync = (k, ...m) => hmac(sha256, k, concatBytes(...m));
 // preload-later:begin
-for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=f91b87b0","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
+for (const u of ["/evm-pool-zk.js","/btc-pool-zk.js","/amm-bjj.js","/evm-pool-wallet.js?cb=69aa27f8","/btc-shielded-pool.js","/vendor/tacit-poseidon.min.js","/btc-pool-zk-boundary.js","/amm-sigma.js","/bulletproofs.js","/bulletproofs-plus.js","/evm-pool-scan.js","/evm-pool-open-relays.js","/evm-pool-gateway.js","/evm-pool-zk-prover.js?cb=00ff69c2"]) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));
 // preload-later:end
 
 const POOL = '0x000000c2A20657CE25f2Ba99737933D031AFBEE9', ROUTER = '0x0000006C96Afa6f1cD4DF8FE19bc0d8B6A6Cd7B5';
@@ -1161,13 +1204,13 @@ function sayLive(el, view) {
 
 const mods = lazy(async () => {
   const [zkm, wm, gw, pm, pos] = await Promise.all([
-    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=f91b87b0'), import('/evm-pool-gateway.js'),
+    import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=69aa27f8'), import('/evm-pool-gateway.js'),
     import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js'),
   ]);
   const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
   return {
     zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), poolAsset: zkm.poolAsset, extDataHash: zkm.extDataHash,
-    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
+    evmPoolKeys: wm.evmPoolKeys, makeEvmPoolWallet: wm.makeEvmPoolWallet, routerDeposit: wm.routerDeposit, zapDeposit: wm.zapDeposit, pqReceiveKeys: wm.pqReceiveKeys, splitDepositCall: wm.splitDepositCall, jsonRpc: wm.jsonRpc, feedStart: wm.feedStart, openNote: wm.openNote, openNotes: wm.openNotes, logFailure: wm.logFailure, sealNote: wm.sealNote, recipientOf: wm.recipientOf, paymentKey: wm.paymentKey, PAYMENT_ATTEMPTS: wm.PAYMENT_ATTEMPTS, verifyPayment: wm.verifyPayment,
     receiveKeys: gw.receiveKeys, receiveBoxAddress: gw.receiveBoxAddress, RECEIVE_FEE_BPS: gw.RECEIVE_FEE_BPS, vkHash: pm.vkHash,
   };
 });
@@ -1186,14 +1229,84 @@ const rpcRegistry = async (c) => { if (!direct.has(c.chainId)) direct.set(c.chai
 // The relays anyone has listed in the relay registry (on Ethereum) for a chain, listed next to the one this page ships with: read once a visit, through a
 // node other than the wallet's own, a few drawn at random (dapp/evm-pool-open-relays.js). A registry that does not answer in time leaves the page with its own
 // relay; a wallet is built after this, so it has them (c.keepers), and each relay it asks has to name the address it was listed under.
+// The person's choice of relays, kept in this browser: those to prefer (asked first, and taken when their fee is among the near-cheapest), those never to
+// ask, and relays of their own ({ base, relayer }: reached through the private route like any listed relay, at <base>/<chain>/evm-pool/keeper).
+const RPICK = 'tacit-pay-relay-pick-v1';
+const rpick = () => {
+  let o = null; try { o = JSON.parse(localStorage.getItem(RPICK) || 'null'); } catch { o = null; }
+  const l = (x) => (Array.isArray(x) ? x.filter((u) => typeof u === 'string' && u.length <= 300).map((u) => u.replace(/\/+$/, '').toLowerCase()).slice(0, 32) : []);
+  const custom = (Array.isArray(o?.custom) ? o.custom : []).filter((x) => /^https:\/\/[\w.-]+(?::\d{1,5})?(?:\/[\w./-]*[\w-])?$/.test(String(x?.base)) && /^0x[0-9a-fA-F]{40}$/.test(String(x?.relayer))).slice(0, 8);
+  return { prefer: l(o?.prefer), avoid: l(o?.avoid), custom };
+};
+const rpickSave = (x) => { try { localStorage.setItem(RPICK, JSON.stringify(x)); } catch { } };
+const customUrl = (x, c) => `${x.base.replace(/\/+$/, '')}/${c.chainId}/evm-pool/keeper`;
+// The page's own curated registry (dapp/pay-registry.js): read once a visit through two public nodes that must agree; its forwarders and Nostr relays go in
+// front of the page's own (hosts this page may reach only), its relays join the draw, and its flag can leave the open registry unread.
+let PAYREG = null;
+const payRegistry = () => (PAYREG ||= (async () => {
+  const [m, lib] = await Promise.all([import('/pay-registry.js'), rpcLib()]), nodes = [...new Set(CHAINS[0].rpc)];
+  const calls = nodes.slice(0, 3).map((u) => { const r = lib.jsonRpc([u]); return (to, data) => r('eth_call', [{ to, data }, 'latest']); });
+  const reg = await m.readPayRegistry({ calls });
+  if (reg) setRouteEndpoints(reg);
+  return { reg, openOff: m.flagOn(reg, m.FLAG_OPEN_OFF) };
+})().catch(() => ({ reg: null, openOff: false })));
+// ── post-quantum notes (dapp/evm-pool-pq.js; the same as tacit.wei's) ──
+// The registry's bits: 7 stops hybrid memos to others (one's own notes keep the self form; memos made are still read), 8 stops making new words here
+// (words from another device are still taken). Read with the registry; until then, both on.
+let REG_FLAGS = 0n;
+// Whether this key writes with its root (pq-keys.js): only once the person turned post-quantum notes on here; a root kept for the Tacit chain alone is read with.
+const pqOn = () => !!S.keys?.pq && S.keys.pq.write !== false;
+const pqWrite = () => ((REG_FLAGS >> 7n) & 1n) === 0n, pqTurnOn = () => ((REG_FLAGS >> 8n) & 1n) === 0n;
+payRegistry().then(({ reg }) => { if (reg) REG_FLAGS = BigInt(reg.flags || 0n); }).catch(() => {});
+const PQ_MOD = lazy(() => import('/evm-pool-pq.js'));
+// A payee's key, from its payment link or the chain. Those seen in links are kept by their hash, sealed under the key with its saved state (the list
+// says whom this browser pays), the newest 32; announced ones are read again each visit.
+const PQ_BOOK = () => `tacit-pay-pq-keys-v1:${S.keys?.address}`, PQ_MEM = new Map();
+async function pqBook() { if (!S.keys) return {}; try { return JSON.parse((await sealing()).openState(S.keys.v, localStorage.getItem(PQ_BOOK())) || '{}') || {}; } catch { return {}; } }
+async function pqLearn(ek) {
+  if (!(ek instanceof Uint8Array) || ek.length !== 1184) return null;
+  const m = await PQ_MOD();
+  try { m.encaps(ek, new Uint8Array(32)); } catch { return null; }      // a key noble refuses (FIPS 203's check) is not kept
+  const h = bytesToHex(m.kemHash(ek));
+  PQ_MEM.set(h, ek);
+  if (S.keys) { try { const b = await pqBook(); delete b[h]; localStorage.setItem(PQ_BOOK(), (await sealing()).sealState(S.keys.v, JSON.stringify(Object.fromEntries([...Object.entries(b).slice(-31), [h, bytesToHex(ek)]])))); } catch {} }
+  return h;
+}
+// A payee's post-quantum key, from a link this browser saw (kept above) or the ERC-5564 announcer on Ethereum, and a send sealed to it (dapp/pq-payee.js, which
+// the front page uses too). Logs are read by this page's own reader (chunked, retried); `write` is the registry's bit 7.
+const T_ANNOUNCE = '0x5f0eab8057630ba7676c49b4f21a0231414e79474595be8e4c432fbf6bf0f4e7', PQ_PUBLISH_GAS = 700_000, PQ_DEAD = '0x000000000000000000000000000000000000dEaD';
+const PAYEE = makePqPayee({
+  range: async (a, b) => logs(await rpcOn(CHAINS[0]), PQ_ANNOUNCER, [T_ANNOUNCE, PQ_SCHEME], a, b),
+  head: async () => Number(BigInt(await (await rpcOn(CHAINS[0]))('eth_blockNumber'))),
+  book: async (k) => PQ_MEM.get(k) || ((b) => (b[k] ? hexToBytes(b[k]) : null))(await pqBook()),
+  write: () => pqWrite(),
+});
+const pqSend = (r, run) => PAYEE.send(r, run);
+// Publishes this key's ML-KEM key from the private balance: a withdrawal of 1 wei into a call escrow whose one call is the announcement (the wei goes on to
+// 0x…dEaD), the relay's fee as for any payment.
+async function pqPublish(c, step) {
+  const pq = pqOn() ? S.keys.pq : null;
+  if (!pq) throw new Error('Turn on post-quantum notes first.');
+  const [gw, R, W] = await Promise.all([import('/evm-pool-gateway.js'), ROUTE_MOD(), walletOn(c)]);
+  const data = gw.calldata('announce(uint256,address,bytes,bytes)', ['uint256', 'address', 'bytes', 'bytes'], [BigInt(PQ_SCHEME), '0x' + bytesToHex(pq.hash.subarray(12)), pq.ek, new Uint8Array()]);
+  const intent = gw.callIntent({ calls: [{ target: PQ_ANNOUNCER, value: 0n, data }], refund: PQ_DEAD, deadline: BigInt((await chainClock(c))() + 3600), nonce: R.randomNonce() });
+  return W.withdrawAndCall({ intent, amount: 1n, gas: PQ_PUBLISH_GAS, via: 'relay', onStep: step });
+}
+const b64url = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = (t) => { try { const s = atob(String(t).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (ch) => ch.charCodeAt(0)); } catch { return null; } };
+
+const RELAYS_SEEN = new Map();      // chainId → every relay this visit could ask (the person's sheet shows them), before the draw
 const OPEN_RELAYS = new Map();
 const openRelaysFor = (c) => {
   if (!OPEN_RELAYS.has(c.chainId)) OPEN_RELAYS.set(c.chainId, (async () => {
     try {
-      const o = await import('/evm-pool-open-relays.js?cb=b2194719'), rpc = await rpcRegistry(CHAINS[0]);
+      const o = await import('/evm-pool-open-relays.js?cb=7f300089'), rpc = await rpcRegistry(CHAINS[0]);
       const real = !!location.hostname && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+      const { reg, openOff } = await Promise.race([payRegistry(), new Promise((resolve) => setTimeout(() => resolve({ reg: null, openOff: false }), 2500))]);
+      const pk = rpick(), extra = [...(c.chainId === 1 ? reg?.relays || [] : []), ...pk.custom.map((x) => ({ url: customUrl(x, c), relayer: x.relayer }))];
+      RELAYS_SEEN.set(c.chainId, extra);
       c.keepers = await Promise.race([
-        o.openRelays({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), chainId: c.chainId, own: chainKeeper(c), pinned: real }),
+        o.openRelays({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), chainId: c.chainId, own: chainKeeper(c), pinned: real, extra, prefer: pk.prefer, avoid: pk.avoid, openOff }),
         new Promise((resolve) => setTimeout(() => resolve([]), 4000)),
       ]);
       listRelays(c.chainId, c.keepers);      // the private route reaches them too, sealed to each one's own key (dapp/route-community.js)
@@ -1309,7 +1422,9 @@ const WC = announceWalletConnect({
   onAsk: (x) => wcSheet.onAsk(x),
 });
 const ROUTES = readJson(ROUTE_PREF) || {};
-const relayUp = () => !!chainKeeper(S.chain) && !CH[S.chain.chainId]?.quoteErr;
+const relayUp = () => !!chainKeeper(S.chain) && (!CH[S.chain.chainId]?.quoteErr || CH[S.chain.chainId].others instanceof Promise);
+const receiveUp = (c) => !!chainKeeper(c) && !CH[c.chainId]?.serviceErr;
+const serviceSig = (c) => { const st = CH[c.chainId]; return `${!!st?.serviceErr}:${st?.serviceQuote?.receiveMin ?? ''}`; };
 const routeOf = (tab) => (ROUTES[tab] === 'wallet' || !chainKeeper(S.chain) ? 'wallet' : 'relay');
 const viaFor = (tab) => {
   if (routeOf(tab) === 'wallet') return 'self';
@@ -1324,7 +1439,7 @@ function otherWallet() { return knownWallets(KNOWN_IDS).other; }
 const viaText = (k) => ({ eth: `Ethereum ${short(k.address || '')}`, btc: `Bitcoin ${short(k.address || '', 6)}`, ext: `a key funded by ${short(k.address || '', 6)}`,
   passkey: `passkey “${k.label || 'Tacit'}”`, local: 'the key saved in this browser', key: 'a pasted key' })[k.mode] || 'your wallet';
 
-const TACIT_URL = '/tacit.js?cb=808b3e1e';
+const TACIT_URL = '/tacit.js?cb=4501151f';
 const SHARED_NET = 'tacit-network-v1', PREV_NET = 'tacit-pay-prev-net-v1';
 const SHARED_WALLET_KEYS = ['tacit-eth-identity', 'tacit-btc-identity', 'tacit-active-mode-v1', 'tacit-ext-mode-v1', 'tacit-ext-state-v1',
   ...['mainnet', 'signet'].flatMap((n) => [`tacit-eth-identity:${n}`, `tacit-btc-identity:${n}`, `tacit-active-mode-v1:${n}`])];
@@ -1332,7 +1447,7 @@ let T = null;
 const loadTacit = lazy(async () => {
   try { const cur = localStorage.getItem(SHARED_NET); if (sessionStorage.getItem(PREV_NET) === null && cur !== 'mainnet') sessionStorage.setItem(PREV_NET, cur ?? ''); localStorage.setItem(SHARED_NET, 'mainnet'); } catch {}
   globalThis.__TACIT_NO_INIT__ = true;
-  (await import('/pass-dialog.js?cb=033f3fbd')).mountPassDialog();
+  (await import('/pass-dialog.js?cb=3361e93e')).mountPassDialog();
   T = await import(TACIT_URL);
   return T;
 });
@@ -1364,7 +1479,12 @@ async function setKey(k, { quiet = false } = {}) {
   if (pubOf(k.priv) !== pubHex) throw new Error('That wallet opened a different key than expected. Nothing was changed.');
   const [m] = await Promise.all([mods(), loadLane()]);
   const keys = m.evmPoolKeys(m.zk, hexToBytes(k.priv));
+  // The key's PQ ID root, where this device keeps one (tacit-chain-root.js): the notes tacit.wei seals against a quantum computer are read with it
+  // (through pq-keys.js, as every page: read with it always; write with it only where the person turned post-quantum notes on)
+  const root = keptRoot(k.priv)?.root || null;
+  if (root) await (await import('/pq-keys.js')).withPqKeys(keys, k.priv);
   forget();
+  S.pqRoot = root;
   S.key = { ...k, pubHex, bp: keys.address };
   S.keys = keys;
   tabKeyWrite({ ...k, pubHex });
@@ -1381,7 +1501,7 @@ async function setKey(k, { quiet = false } = {}) {
   tokSyncOn(S.chain, true);
 }
 function forget() {
-  S.key = null; S.keys = null; Object.assign(BOXQ, { for: null, map: null, at: [] }); BOXST.for = null; Object.assign(SHOWN, { pub: null, k: null, seen: null, told: null }); Object.assign(GIFTQ, { for: null, by: {} }); LINKSHOW.v = null; PLANS.clear();
+  S.key = null; S.keys = null; S.pqRoot = null; Object.assign(BOXQ, { for: null, map: null, at: [] }); BOXST.for = null; Object.assign(SHOWN, { pub: null, k: null, seen: null, told: null }); Object.assign(GIFTQ, { for: null, by: {} }); LINKSHOW.v = null; PLANS.clear();
   for (const c of CHAINS) JUST[c.chainId].length = 0;
   const typed = DRAFT['f-amt'];
   for (const k of Object.keys(DRAFT)) delete DRAFT[k];
@@ -1390,7 +1510,7 @@ function forget() {
   GIFTSEEN.clear(); MADEQ.clear();
   SENT.v = null; say($('#status'), '');
   for (const k of Object.keys(TK)) Object.assign(TK[k], tkBlank());
-  for (const st of Object.values(CH)) { clearTimeout(st.histTimer); Object.assign(st, { W: null, for: null, bal: null, notes: [], quote: null, waiting: null, err: null, syncing: null, at: 0, fails: 0, fill: null, hist: null, histing: null, histNext: null, histErr: null, histFails: 0, histTimer: null, histStart: 0, last: null, waitBoxes: [], quoteErr: null, deferred: false, unread: false, whole: false }); }
+  for (const st of Object.values(CH)) { clearTimeout(st.histTimer); Object.assign(st, { W: null, for: null, bal: null, notes: [], quote: null, waiting: null, err: null, syncing: null, at: 0, fails: 0, fill: null, hist: null, histing: null, histNext: null, histErr: null, histFails: 0, histTimer: null, histStart: 0, last: null, waitBoxes: [], serviceQuote: null, quoteErr: null, serviceErr: null, others: null, deferred: false, unread: false, whole: false }); }
 }
 function lock() { forget(); tabKeyClear(); evm.deselectProvider(); paintWallet(); renderApp(); paintRecover(); }
 function lockForWallet(msg) {
@@ -1487,7 +1607,7 @@ function signIn(id, first = 'eth') {
   const opt = (k, title, sub, cls = '') => html`<button class="opt ${cls}" type="button" data-in="${k}"><span class="opt-t">${title}</span><span class="opt-m">${sub}</span></button>`;
   const errP = html`<p class="opts-err" id="${id}-err" role="alert" hidden></p>`;
   const links = html`<p class="more">${saved ? html`<button class="link" type="button" data-in="local">Saved in this browser</button>` : ''}${evm.canPair() && !openerOn(known) && !openerOn(other) ? html`<button class="link" type="button" data-in="wc">WalletConnect</button>` : ''}<button class="link" type="button" data-in="paste">Paste a key</button>${pk && known ? html`<button class="link" type="button" data-in="new">New passkey wallet</button>` : ''}</p>
-    <div class="amt text" id="${id}-paste" hidden><input id="${id}-hex" type="password" placeholder="64-character Tacit key" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="button" data-in="key">Open</button></div>`;
+    <div class="amt text" id="${id}-paste" hidden><input id="${id}-hex" type="password" placeholder="64-character Tacit key" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="button" data-in="key">Open</button></div>`;
   if (known || other) {
     // A returning visitor: each Tacit wallet this browser opened, by its address and what opens it (they are different keys, each with its own balances), then the other ways in, smaller
     const mine = (k, w, main) => {
@@ -1623,10 +1743,11 @@ const signerFor = (c) => ({
   get address() { return S.wallet; },
   ready: async () => { if (!S.wallet || !S.provider) await connectWallet(); await ensureChain(c.chainId); },
   send: ({ to, data, value }) => walletSend(c, { from: S.wallet, to, data, value: '0x' + BigInt(value || 0).toString(16), chainId: '0x' + c.chainId.toString(16) }),
+  batch: (calls, sent) => sendBatch(c, calls, sent),      // only a call that brings its approvals (`before`) is sent this way
   rpc: async (method, params) => (await rpcApart(c))(method, params),
 });
 
-const stateKey = (c) => `tacit-evm-pool-v1:${c.chainId}:${lc(POOL)}:${S.keys.address}`;
+const stateKey = (c) => `tacit-evm-pool-v1:${c.chainId}:${lc(POOL)}:${S.keys.address}${S.keys.pq?.hash ? ':pq' + bytesToHex(S.keys.pq.hash).slice(0, 16) : ''}`;
 // A long read of a chain's history (a first visit: Base's pool holds hundreds of thousands of notes) runs in the sync worker, which writes
 // the same saved state, so the page is not held for seconds at a time; the page's own wallet, made after it, reads only what came after.
 // Not on the private route or the chain alone, which the worker does not take; a worker that goes quiet for a minute and a half is
@@ -1635,7 +1756,7 @@ const PSW = { w: null, n: 0, wait: new Map() };
 function pswDrop() { PSW.w?.terminate(); PSW.w = null; for (const f of PSW.wait.values()) f({ ok: false }); PSW.wait.clear(); }
 function pswWorker() {
   if (PSW.w) return PSW.w;
-  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=dbe30116', { type: 'module' }); } catch { return null; }
+  try { PSW.w = new Worker('/evm-pool-sync-worker.js?cb=ae22f1ab', { type: 'module' }); } catch { return null; }
   PSW.w.onmessage = (e) => PSW.wait.get(e.data?.id)?.(e.data);
   PSW.w.onerror = pswDrop;
   return PSW.w;
@@ -1663,7 +1784,7 @@ async function syncInWorker(c, back = false) {
       clearTimeout(quiet); PSW.wait.delete(id); resolve(!!m.ok);
     });
     hush();
-    w.postMessage({ id, priv: hexToBytes(S.key.priv), pool: POOL, router: ROUTER, entries, watch: linkIndex(), back, partial: !st.whole,
+    w.postMessage({ id, priv: hexToBytes(S.key.priv), root: S.pqRoot || null, pool: POOL, router: ROUTER, entries, watch: linkIndex(), back, partial: !st.whole,
       chain: { chainId: c.chainId, keeper: chainKeeper(c), keepers: c.keepers, rpc: c.rpc, deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk } });
   });
 }
@@ -1681,7 +1802,7 @@ async function walletOn(c) {
   const store = { open: true, get: kv.get, set: (k, v) => { if (store.open) kv.set(k, v); } };
   st.W = m.makeEvmPoolWallet({
     zk: m.zk, keys: S.keys, keeper: chainKeeper(c), store, feed: !S.chainOnly, prove, fetchImpl: timedFetch, partial: true,
-    chain: { chainId: c.chainId, pool: POOL, router: ROUTER, rpc, deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk, keepers: c.keepers },
+    chain: { chainId: c.chainId, pool: POOL, router: ROUTER, rpc, deployBlock: c.deployBlock, confirmations: c.confirmations, logChunk: c.logChunk, keepers: c.keepers, prefer: () => rpick().prefer, pqWrite },
   });
   st.store = store;
   st.W.connect(signerFor(c));
@@ -1710,7 +1831,7 @@ function backfillChain(c) {
     syncChain(c, true).then(() => historyOf(c, true));
   });
 }
-const sealing = lazy(() => import('/evm-pool-wallet.js?cb=f91b87b0'));
+const sealing = lazy(() => import('/evm-pool-wallet.js?cb=69aa27f8'));
 // `whole`: a state that held the whole history is read whole again, in the worker, before a wallet is made from it (syncInWorker, walletOn), and the
 // balance it showed stays on screen, as older history being read, until then; without it the new state begins at a catch-up point.
 async function freshWallet(c, whole = false) {
@@ -1793,6 +1914,21 @@ function paintSynced(c) {
   if (!S.busy) { if (formStale(c)) renderForm(); else FORM.check?.(); }
   paintRecover(); paintDue();
 }
+// A sync asks the built-in relay alone, once: its quote prices what a spend form shows, and its receive minimum the deposit and receive views. The relays
+// the registry lists are asked only when a spend is priced: a spend asks every relay as it goes (the wallet's quoteFor), and while the built-in relay cannot
+// quote, a form that needs the fee asks them once (askOthers), so a page does not show itself to them on a timer, nor by its timing which pool is open.
+// Their quote stands until the built-in relay answers again.
+const spendQuoteOf = (st, q, err) => (q ? { quote: q, quoteErr: null, others: null } : st.others?.fee != null ? { quote: st.others, quoteErr: null } : { quote: null, quoteErr: err });
+function askOthers(c) {
+  const st = CH[c.chainId], W = st.W, pub = S.key?.pubHex;
+  if (!W || !st.quoteErr || st.others != null || !c.keepers?.length) return;
+  const p = st.others = W.spendQuote().catch(() => null).then((q) => {
+    if (st.W !== W || S.key?.pubHex !== pub || st.others !== p) return;
+    st.others = q || false;
+    if (q && st.quoteErr) Object.assign(st, { quote: q, quoteErr: null });
+    paintSynced(c);
+  });
+}
 function syncChain(c, fresh = false) {
   const st = CH[c.chainId];
   if (!S.key) return Promise.resolve();
@@ -1821,10 +1957,10 @@ function syncChain(c, fresh = false) {
     rest.then(([q, waits]) => {
       if (st.fill !== mine || st.W !== W || S.key?.pubHex !== pub) return;
       const waitBoxes = waits.filter(([, v]) => v != null && v > 0n);
-      Object.assign(st, { quote: q, quoteErr, waiting: waitBoxes.reduce((a, [, v]) => a + v, 0n), waitBoxes });
-      for (const [i] of waitBoxes) watchBox(c, i, true);
-      for (const [i] of waitBoxes) if (i > 0 && BOXST.for === pub && BOXST.top[c.chainId] != null && i > BOXST.top[c.chainId]) BOXST.top[c.chainId] = i;
-      const wk = SHOWN.k != null && waits.find(([i]) => i === SHOWN.k);
+      Object.assign(st, { serviceQuote: q, serviceErr: quoteErr, ...spendQuoteOf(st, q, quoteErr), waiting: waitBoxes.reduce((a, [, v]) => a + v, 0n), waitBoxes });
+      for (const [i, , old] of waitBoxes) if (!old) watchBox(c, i, true);
+      for (const [i, , old] of waitBoxes) if (!old && i > 0 && BOXST.for === pub && BOXST.top[c.chainId] != null && i > BOXST.top[c.chainId]) BOXST.top[c.chainId] = i;
+      const wk = SHOWN.k != null && waits.find(([i, , old]) => i === SHOWN.k && !old);
       if (wk?.[1] > 0n) SHOWN.seen = { k: SHOWN.k, c, v: wk[1], state: 'moving' };
       else if (wk?.[1] === 0n && SHOWN.seen?.k === SHOWN.k && SHOWN.seen.c === c) SHOWN.seen.state = 'in';
       paintSynced(c);
@@ -1833,7 +1969,13 @@ function syncChain(c, fresh = false) {
   }).catch((e) => { if (S.key?.pubHex === pub) Object.assign(st, { err: e, at: Date.now(), fails: st.fails + 1 }); }).finally(() => { if (st.syncing === p) st.syncing = null; paintSynced(c); });
   return p;
 }
+// With a post-quantum root the boxes given out are the root's; the classical ones given out before are read too ([i, v, true]), so ETH left waiting at an
+// address from before is still seen and can be taken in.
 async function boxBalances(c, W, boxes) {
+  const [now, before] = await Promise.all([boxBalancesOf(c, W, boxes), pqOn() ? Promise.all(boxes.map((i) => W.waiting(i, true).then((v) => [i, v, true], () => [i, null, true]))) : []]);
+  return [...now, ...before];
+}
+async function boxBalancesOf(c, W, boxes) {
   const rpc = await rpcOn(c);
   if (rpc.batch && boxes.length > 1) {
     const out = await rpc.batch(boxes.map((i) => ({ method: 'eth_getBalance', params: [W.receiveBoxAt(i), 'latest'] }))).catch(() => null);
@@ -1907,12 +2049,17 @@ async function logs(rpc, address, topics, from, to, onStep, onChunk) {
   return out;
 }
 const BOXQ = { for: null, map: null, at: [] };
+// The key's receive boxes by index: `at[i]` the one given out (with a post-quantum root its own, as tacit.wei gives out, else the classical one), and
+// `map` every box of the key by address, both kinds with a root, so a payment to a classical one given out before the words is still recognised.
 async function boxMap(count = BOXES) {
-  if (BOXQ.for !== S.key.pubHex) Object.assign(BOXQ, { for: S.key.pubHex, map: new Map(), at: [] });
+  const tag = `${S.key.pubHex}:${pqOn() ? bytesToHex(S.keys.pq.hash) : ''}`;
+  if (BOXQ.for !== tag) Object.assign(BOXQ, { for: tag, map: new Map(), at: [] });
   const m = await mods(), map = BOXQ.map;
-  for (let i = map.size; i < count; i++) {
-    const k = m.receiveKeys(m.zk, S.keys.zkWallet, i), address = m.receiveBoxAddress(k.npk, m.RECEIVE_FEE_BPS, ROUTER), e = { i, address, ...k };
-    map.set(lc(address), e); BOXQ.at[i] = e;
+  for (let i = BOXQ.at.length; i < count; i++) {
+    const k = m.receiveKeys(m.zk, S.keys.zkWallet, i), e = { i, address: m.receiveBoxAddress(k.npk, m.RECEIVE_FEE_BPS, ROUTER), ...k, classical: true };
+    map.set(lc(e.address), e);
+    if (S.keys.pq) { const q = m.pqReceiveKeys(m.zk, S.keys, i), eq = { i, address: m.receiveBoxAddress(q.npk, m.RECEIVE_FEE_BPS, ROUTER), npk: q.npk, sk: q.sk, nk: q.nk }; map.set(lc(eq.address), eq); BOXQ.at[i] = pqOn() ? eq : e; }
+    else BOXQ.at[i] = e;
   }
   return map;
 }
@@ -2391,7 +2538,7 @@ async function scanHistory(c, onStep) {
   const reach = async () => {
     for (;;) {
       const d = derive();
-      if (d.top < boxes.size - 20) return d;
+      if (d.top < BOXQ.at.length - 20) return d;
       boxes = await boxMap(d.top + BOXES);
       live();
     }
@@ -2790,7 +2937,7 @@ function renderForm() {
   if (S.busy || (!S.key && SIGNING.on && $('#g-in'))) return;
   const f = $('#form');
   keepFocus(f, () => {
-    FORM.check = null; FORM.needsW = false; FORM.waitShown = undefined; FORM.needsLink = false; FORM.needsGift = false; FORM.relayShown = undefined; FORM.linkK = undefined; FORM.paidShown = undefined;
+    FORM.check = null; FORM.needsW = false; FORM.waitShown = undefined; FORM.serviceShown = undefined; FORM.needsLink = false; FORM.needsGift = false; FORM.relayShown = undefined; FORM.linkK = undefined; FORM.paidShown = undefined;
     if (!S.key) {
       if (KEPT.on) return mount(f, html`<p class="gate-p">Opening your wallet…</p>`);
       if (linkOnly()) { mount(f, html`<p class="gate-p">Have a Tacit wallet? <button class="link" type="button" id="g-open">Open it</button> to keep this private.</p>`); $('#g-open').onclick = openWalletSheet; return; }
@@ -2811,7 +2958,7 @@ function renderForm() {
   });
 }
 const formStale = (c) => c === S.chain && ((FORM.needsW && CH[c.chainId].W) || (FORM.waitShown !== undefined && CH[c.chainId].waiting !== FORM.waitShown)
-  || (FORM.relayShown !== undefined && FORM.relayShown !== relayUp()) || (FORM.linkK !== undefined && FORM.linkK !== linkIndex())
+  || (FORM.serviceShown !== undefined && FORM.serviceShown !== serviceSig(c)) || (FORM.relayShown !== undefined && FORM.relayShown !== relayUp()) || (FORM.linkK !== undefined && FORM.linkK !== linkIndex())
   || (FORM.paidShown !== undefined && FORM.paidShown !== paidSig()));
 const privacyView = (c, amount, to, via) => {
   const p = privacyCheck(c, amount, to, via);
@@ -2931,12 +3078,12 @@ function depositFor(amount, cap, st = cur()) {
   return ROUND.find((d) => d >= from && spendPlan(amount, cap, { notes: [...st.notes, d] })) ?? amount + cap;
 }
 const quoteFee = (c) => { const f = CH[c.chainId].quote?.fee; return f == null || f === '' ? null : BigInt(f); };
-const relayFee = (tab, c = S.chain) => (routeOf(tab) !== 'relay' ? 0n : quoteFee(c));
+const relayFee = (tab, c = S.chain) => { if (routeOf(tab) !== 'relay') return 0n; const f = quoteFee(c); if (f == null) askOthers(c); return f; };
 const capOf = (fee) => (fee == null ? null : (fee * 5n) / 4n);
 const atCap = (fee) => capOf(fee) ?? 0n;
 const upTo = (v) => fmt(((v + 10n ** 12n - 1n) / 10n ** 12n) * 10n ** 12n, 18, 6);
 const tokUp = (v, dec) => { const u = 10n ** BigInt(Math.max(0, dec - 4)); return fmt(((v + u - 1n) / u) * u, dec, 4); };
-const feeRow = (fee, self) => (self ? kvRow('Relay fee', 'none · your wallet pays the network fee') : kvRow('Relay fee', fee ? `at most ${upTo(capOf(fee))} ETH` : 'none'));
+const feeRow = (fee, self) => (self ? kvRow('Relay fee', 'none · your wallet pays the network fee') : kvRow(html`Relay fee <button class="link" type="button" data-relays>Choose relays</button>`, fee ? `at most ${upTo(capOf(fee))} ETH` : 'none'));
 const mergeRow = (fee, n, self) => (!n ? '' : self ? kvRow(`Notes to combine first (${n}×)`, 'your wallet pays the network fee') : kvRow(`Relay fee to combine notes (${n}×)`, fee ? `at most ${upTo(capOf(fee) * BigInt(n))} ETH` : 'none'));
 const keptRow = (change, fee) => kvRow('Stays private', `${fee ? 'at least ' : ''}${ethDown(change)} ETH`);
 let MAXED = null;
@@ -2948,7 +3095,11 @@ const maxOff = (b, why) => { if (!b) return; b.disabled = !!why; if (why) b.titl
 async function feeChanged(c, fee, bridge = null) {
   const st = CH[c.chainId];
   if (bridge) BRIDGE_Q.fee[bridge] = fee;
-  else st.quote = (await st.W?.quote().catch(() => null)) || (st.quote && { ...st.quote, fee: fee.toString() });
+  else {
+    const q = await st.W?.spendQuote().catch(() => null);
+    st.quote = q || (st.quote && { ...st.quote, fee: fee.toString() });
+    if (st.serviceErr && st.quote) st.others = st.quote;      // while the built-in relay cannot quote, this fee stands as the others' did
+  }
 }
 
 const STEP_WORDS = {
@@ -3124,7 +3275,7 @@ async function largeWithdraw(c, onNotes) {
   const host = $('#lg-wd');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return null;
     const ctl = m.attachWithdraw({
       host, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3141,7 +3292,7 @@ async function largeIntake(c) {
   const host = $('#lg-in');
   if (!host) return null;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return null;
     return m.attachIntake({
       host, chain: c, store: kv,
@@ -3164,7 +3315,7 @@ async function largeCards(c, amountInput, hooks) {
   const host = $('#lg-split'), notesHost = $('#lg-notes');
   if (!host || !notesHost) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return;
     m.attach({
       host, notesHost, amountInput, chain: c, store: kv, workerUrl: '/fixed-pool-worker.js?cb=2999c092',
@@ -3185,7 +3336,7 @@ async function largeName(c, W) {
   const host = $('#lg-name');
   if (!host || !S.key || !S.keys) return;
   try {
-    const m = await import('/fixed-pool-pay.js?cb=e6393c31');
+    const m = await import('/fixed-pool-pay.js?cb=014b34b8');
     if (!host.isConnected) return;
     m.attachName({
       host, account: () => S.wallet, shownBox: () => W.receiveBox, ownPool: () => S.key.bp,
@@ -3213,11 +3364,12 @@ function formDeposit(f) {
   if (S.depMode === 'pool' && POOL_ON && S.key) return poolDeposit(f, seg);
   if (S.depMode === 'addr') {
     FORM.waitShown = st.waiting;
+    FORM.serviceShown = serviceSig(c);
     // The next unused box, which a new payment link would also take: watched and taken in like any other, and it moves on once paid.
     const fk = linkIndex(), fresh = fk != null ? BOXQ.at[fk] : null;
     FORM.needsLink = !fresh; FORM.linkK = fk ?? undefined;
     if (fk != null && !fresh) boxMap(fk + 1).then(() => { if (FORM.needsLink && !S.busy && S.tab === 'deposit' && S.depMode === 'addr') renderForm(); });
-    const min = st.quote?.receiveMin ? ((BigInt(st.quote.receiveMin) + 10n ** 12n - 1n) / 10n ** 12n) * 10n ** 12n : null;
+    const min = st.serviceQuote?.receiveMin ? ((BigInt(st.serviceQuote.receiveMin) + 10n ** 12n - 1n) / 10n ** 12n) * 10n ** 12n : null;
     mount(f, html`${seg}
       <div class="blk"><div class="lbl"><span>Your deposit address</span><span>ETH only · ${crow()}</span></div>
         <div class="addr"><code>${W?.receiveBox || '…'}</code>${W ? html`<button class="link" type="button" data-copy="${W.receiveBox}">copy</button>` : ''}</div>
@@ -3231,21 +3383,21 @@ function formDeposit(f) {
         <div class="addr"><code>${fresh.address}</code><button class="link" type="button" data-copy="${fresh.address}">copy</button></div>
         <p class="note">For a payment from a private pool<a class="mk" href="https://v1.privacypools.com" target="_blank" rel="noopener" aria-label="Privacy Pools" title="Privacy Pools"><svg aria-hidden="true"><use href="#i-pp"/></svg></a>, or any source to keep apart from the address above. Use it once: it is also your next payment link’s address.</p></div>` : ''}
       <p class="note mute">Points go to the address that sent the ETH, so a deposit from an exchange or a private pool earns none.</p>
-      ${(st.waitBoxes || []).map(([i, v]) => {
-        const self = (min && v < min) || !relayUp();
-        return html`<div class="callout"><span>${fmt(v, 18, 6)} ETH is ${self ? 'waiting' : 'on its way in'} at ${i ? 'a fresh address' : 'your deposit address'}${self ? (relayUp() ? ', below the relay’s minimum.' : '. The relay can’t take this one right now.') : '. The relay will collect it.'}</span>${self ? html`<button class="btn ghost sm" type="button" id="f-sweep-${i}" data-sweep="${i}">Take it in</button>` : ''}</div>`;
+      ${(st.waitBoxes || []).map(([i, v, old]) => {
+        const self = old || (min && v < min) || !receiveUp(c);
+        return html`<div class="callout"><span>${fmt(v, 18, 6)} ETH is ${self ? 'waiting' : 'on its way in'} at ${i ? 'a fresh address' : 'your deposit address'}${old ? ' from before post-quantum notes' : ''}${self ? (receiveUp(c) ? ', below the relay’s minimum.' : '. The relay can’t take this one right now.') : '. The relay will collect it.'}</span>${self ? html`<button class="btn ghost sm" type="button" id="f-sweep-${old ? 'c' : ''}${i}" data-sweep="${i}" data-old="${old ? '1' : ''}">Take it in</button>` : ''}</div>`;
       })}
-      ${(st.waitBoxes || []).some(([, v]) => (min && v < min) || !relayUp()) ? html`<p class="note">Taking it in yourself has no relay fee. Your wallet pays the network fee and shows as the one collecting.</p>` : ''}
+      ${(st.waitBoxes || []).some(([, v]) => (min && v < min) || !receiveUp(c)) ? html`<p class="note">Taking it in yourself has no relay fee. Your wallet pays the network fee and shows as the one collecting.</p>` : ''}
       <p class="more"><button class="link" type="button" id="f-check">Check for arrivals</button></p>`);
     $$('[data-copy]', f).forEach((b) => b.onclick = () => copy(b.dataset.copy, 'Deposit address copied'));
     const dq = $('#f-dqr');
-    if (dq && W) mount(dq, qrSvg(W.receiveBox, Math.min(dq.clientWidth || 220, 220), 'QR code of your deposit address'));
+    if (dq && W) mount(dq, qrSvg(`ethereum:${W.receiveBox}@${c.chainId}`, Math.min(dq.clientWidth || 220, 220), 'QR code of your deposit address'));      // an EIP-681 URI, so a wallet app that scans it pays on this chain
     $('#f-check').onclick = async () => { try { watchBox(c, 0, true); for (const i of linkRange()) watchBox(c, i); await syncChain(c, true); if (S.chain !== c || S.tok) return; say($('#status'), cur().waiting > 0n ? `${fmt(cur().waiting, 18, 6)} ETH is on its way in.` : cur().err || cur().waiting == null ? 'Could not check just now. Try again in a moment.' : 'Nothing waiting at the deposit address.'); } catch (e) { if (S.chain === c && !S.tok) sayErr($('#status'), e); } };
     $$('[data-sweep]', f).forEach((sw) => sw.onclick = () => act(sw, async (step) => {
       const W2 = await walletOn(c);
       await signerFor(c).ready();
-      const i = Number(sw.dataset.sweep), v = (cur().waitBoxes || []).find(([x]) => x === i)?.[1] ?? 0n;
-      const h = await W2.sweep({ index: i, onStep: step });
+      const i = Number(sw.dataset.sweep), old = sw.dataset.old === '1', v = (cur().waitBoxes || []).find(([x, , o]) => x === i && !!o === old)?.[1] ?? 0n;
+      const h = await W2.sweep({ index: i, classical: old, onStep: step });
       justDid(c, { kind: i ? 'link' : 'box', v, tx: h });
       await finish(c, h, 'self', 'Taken in.');
     }));
@@ -3253,6 +3405,7 @@ function formDeposit(f) {
   } else {
     mount(f, html`${seg}
       ${amountField('f-damt', 'Amount', S.wallet ? html`<button type="button" id="f-max" disabled title="Reading your wallet’s balance on ${c.full}">Wallet <span id="f-wb" class="num"><span class="sk" style="--w:5ch"></span></span> ETH</button>` : html`<button type="button" id="f-conn">Connect wallet</button>`)}
+      ${c.chainId === 1 && S.wallet ? html`<div class="lbl" id="f-paywith"><span>Pay with<select id="f-pay" aria-label="Pay with"><option value="">ETH</option></select></span><span id="f-paybal" class="num"></span></div>` : ''}
       <details class="else"${DRAFT['f-dto'] ? ' open' : ''}><summary class="more" style="cursor:pointer">Deposit to someone else</summary>
         <div class="lbl"><span>To</span><span>a name or an address</span></div>
         <div class="amt text"><input id="f-dto" placeholder="A name or an address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Deposit to"></div>
@@ -3263,6 +3416,32 @@ function formDeposit(f) {
       <p class="note">Proved on this device. You pay the network fee, with no relay fee. The deposit and your wallet show on chain; whose balance it lands in does not.</p>${LARGE_ON && c.chainId === 1 ? html`<div id="lg-notes"></div>` : ''}`);
     let wb = null, dto = null, lastDto = '', split = null;
     const amt = $('#f-damt'), go = $('#f-go'), rc = $('#f-rcpt'), toEl = $('#f-dto');
+    // Pay with a token (Ethereum): the deposit stays in ETH, the token is sold for it in the same transaction (dapp/pay-with.js)
+    const paySel = $('#f-pay'), payBal = $('#f-paybal');
+    let toks = [], pq = { key: '', r: null, bal: null, busy: false, failed: false }, pqT = 0;
+    const payTok = () => (paySel?.value ? toks.find((t) => lc(t.a) === paySel.value) || null : null);
+    if (paySel) PAY_TOKENS().then((ts) => {
+      if (!paySel.isConnected) return;
+      toks = ts;
+      for (const t of ts) { const o = document.createElement('option'); o.value = lc(t.a); o.textContent = t.s; paySel.append(o); }
+      if (S.payWith && ts.some((t) => lc(t.a) === S.payWith)) { paySel.value = S.payWith; FORM.check?.(); }
+    }).catch(() => { $('#f-paywith')?.remove(); });
+    paySel?.addEventListener('change', () => { S.payWith = paySel.value || null; pq = { key: '', r: null, bal: null, busy: false, failed: false }; if (payBal) payBal.textContent = ''; FORM.check?.(); });
+    const payQuote = (t, a) => {
+      const key = `${lc(t.a)}:${a}`;
+      if (pq.key === key) return;
+      pq = { key, r: null, bal: pq.bal?.t === t.a ? pq.bal : null, busy: true, failed: false };
+      clearTimeout(pqT);
+      pqT = setTimeout(async () => {
+        const PW = await PAY_WITH(), read = readOn(c), deadline = BigInt((await chainClock(c))() + 1200);
+        const [r, bal] = await Promise.all([PW.quoteDeposit({ ethCall: read, token: t.a, dec: t.d, depositWei: a, from: S.wallet, deadline }).catch(() => null),
+          tokenBalanceOf({ chain: c, token: t.a }, S.wallet).catch(() => null)]);
+        if (pq.key !== key) return;
+        pq = { key, r, bal: bal == null ? null : { t: t.a, v: bal }, busy: false, failed: !r };
+        if (payBal?.isConnected) payBal.textContent = bal == null ? '' : `Wallet ${fmt(bal, t.d, 4, true)} ${t.s}`;
+        FORM.check?.();
+      }, 350);
+    };
     $('#f-conn')?.addEventListener('click', () => connectWallet().catch((e) => toast(errText(e), true)));
     const wbEl = $('#f-wb'), mx = $('#f-max');
     if (S.wallet) rpcApart(c).then((r) => r('eth_getBalance', [S.wallet, 'latest'])).then((b) => {
@@ -3285,6 +3464,19 @@ function formDeposit(f) {
       const say_ = R.set;
       if (raw && !dto) { go.disabled = true; return /\.(g?wei|eth)$/i.test(raw) ? say_(html`<p class="note">Looking up ${raw.toLowerCase()}…</p>`) : undefined; }
       if (raw && dto.error) { go.disabled = true; return say_(html`<p class="note err" role="alert">${dto.error}</p>`); }
+      const t = payTok();
+      if (mx) mx.hidden = !!t;
+      if (t) {
+        go.textContent = dto?.bp ? `Pay with ${t.s}, deposit to them` : `Pay with ${t.s}, deposit privately`;
+        if (!a) return;
+        payQuote(t, a);
+        if (pq.busy || !pq.key) { go.disabled = true; return say_(html`<p class="note">Finding the price of ${t.s} onchain…</p>`); }
+        if (pq.failed) { go.disabled = true; return say_(html`<p class="note err" role="alert">No onchain route sells ${t.s} for ${fmt(a, 18, 6)} ETH right now. Try another amount or token.</p>`); }
+        const need = pq.r.amountIn;
+        if (pq.bal && pq.bal.v < need) { go.disabled = true; return say_(html`${kvRow('Pays', `${fmt(need, t.d, 6)} ${t.s}`)}<p class="note err" role="alert">More ${t.s} than your wallet holds.</p>`); }
+        return say_(html`${kvRow('Pays', `about ${fmt(need, t.d, 6)} ${t.s}`)}${kvRow('Swapped through', pq.r.name || 'an onchain pool')}${dto?.bp ? kvRow('To', html`${dto.label ? `${dto.label} → ` : ''}${viewAddr(dto.bp, 8)}`) : ''}${kvRow(dto?.bp ? 'Into their private balance' : 'Into your private balance', `${fmt(a, 18, 6)} ETH`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}
+          <p class="note">Sold for ETH and deposited in one transaction; any ETH the sale makes over the deposit goes back to your wallet. Your wallet asks to let the deposit take this ${t.s} first, unless it already may.</p>`);
+      }
       if (a && wb != null && a > wb) { say_(html`<p class="note err" role="alert">More than your wallet holds on ${c.full}.</p>`); go.disabled = true; }
       else if (a && dto?.bp) say_(html`${kvRow('To', html`${dto.label ? `${dto.label} → ` : ''}${viewAddr(dto.bp, 8)}`)}${dto.id ? kvRow('ID', dto.id) : ''}${kvRow('Into their private balance', html`${fmt(a, 18, 6)} ETH on ${cname(c)}`)}${kvRow('Relay fee', 'none · your wallet pays the network fee')}${pointsRow(a)}${split ? html`<p class="note">Whole notes are for your own balance. Clear “To” to deposit this amount as notes and the rest.</p>` : ''}`);
       else if (a && split && !raw) say_(html`${kvRow('Relay fee', 'none · your wallet pays the network fees')}${split.remainder ? pointsRow(split.remainder) : ''}`);
@@ -3293,7 +3485,7 @@ function formDeposit(f) {
     };
     go.onclick = () => {
       if (!S.wallet) return connectWallet().catch((e) => toast(errText(e), true));
-      if (split && !toEl.value.trim()) {
+      if (split && !toEl.value.trim() && !payTok()) {
         const sp = split;
         return act(go, async (step, c) => {
           const r = await sp.run(step, c);
@@ -3315,8 +3507,16 @@ function formDeposit(f) {
         }
         const W2 = await walletOn(c);
         await signerFor(c).ready();
+        const t = payTok();
+        if (t) {
+          const h = await payWithDeposit(c, W2, { t, a, to, toR: dto, shown: pq.r?.amountIn, step });
+          ptsExpect(c, a);
+          if (!to) justDid(c, { kind: 'dep', v: a, from: lc(S.wallet), tx: h });
+          clearDraft('f-damt', 'f-dto');
+          return finish(c, h, 'self', to ? `Paid with ${t.s}: ${exact(a)} ETH into their private balance.` : `Paid with ${t.s}: deposited ${exact(a)} ETH.`);
+        }
         if (to) {
-          const h = await W2.depositTo({ to, amount: a, onStep: step });
+          const h = await pqSend(dto, (pq, plain) => W2.depositTo({ to, amount: a, onStep: step, pq, plain }));
           ptsExpect(c, a);
           clearDraft('f-damt', 'f-dto');
           return finish(c, h, 'self', `Deposited ${exact(a)} ETH into their private balance.`);
@@ -3348,14 +3548,36 @@ const loadLane = lazy(() => import('/tacit-chain-lane.js?cb=25b2f372').then((m) 
 const SHOWN_ADDR = { pub: null, addr: null };
 function shownAddress() {
   if (!LANE || !S.key) return unifiedAddress();
-  if (SHOWN_ADDR.pub === S.key.pubHex) return SHOWN_ADDR.addr;
+  const pqh = pqOn() ? S.keys.pq.hash : null, tag = `${S.key.pubHex}:${pqh ? bytesToHex(pqh) : ''}`;
+  if (SHOWN_ADDR.pub === tag) return SHOWN_ADDR.addr;
   try {
-    const addr = TADDR.encodeTacitAddress({ ...addressBase(), poolKeys: poolKeysOf(S.key.bp), chainHash: LANE.chainLane(S.key.priv) });
-    SHOWN_ADDR.pub = S.key.pubHex; SHOWN_ADDR.addr = addr;
+    // with a post-quantum root, its key's hash too (lane 0x10, as tacit.wei writes it): a payer with the key seals to it
+    const addr = TADDR.encodeTacitAddress({ ...addressBase(), poolKeys: poolKeysOf(S.key.bp), chainHash: LANE.chainLane(S.key.priv), pqHash: pqh });
+    SHOWN_ADDR.pub = tag; SHOWN_ADDR.addr = addr;
     return addr;
   } catch { return unifiedAddress(); }
 }
 const getNames = lazy(async () => { const n = await import('/confidential-names.js'); return n.makeConfidentialNames({ call: n.makeMainnetCall(), secp, keccak256: keccak_256 }); });
+// A name (.wei, .gwei or .eth) in a withdrawal's To: read once to its Ethereum address, which is where the withdrawal goes (the receipt says both).
+// wto(field) is that address once read, else the text as typed; a read in flight calls back so the form is checked again.
+const WTO = new Map();
+const isWName = (s) => /^[^\s/]+\.(g?wei|eth)$/i.test(String(s || '').trim());
+function wto(field, again = () => FORM.check?.()) {
+  const raw = (field?.value || '').trim();
+  if (!isWName(raw)) return raw;
+  const k = raw.toLowerCase(), v = WTO.get(k);
+  if (v?.addr) return v.addr;
+  if (!v) {
+    WTO.set(k, { busy: true });
+    getNames().then((n) => n.resolveAddress(k)).then(
+      (r) => WTO.set(k, r?.address ? { addr: '0x' + String(r.address).replace(/^0x/i, '').toLowerCase() } : { err: `${k} has no Ethereum address set. Ask them for a 0x address.` }),
+      (e) => WTO.set(k, { err: `${k} could not be read: ${errText(e)}` })).finally(again);
+  }
+  return raw;
+}
+// what check() says for a name still being read, or one that cannot be used; null once it is an address
+const wtoSay = (field) => { const raw = (field?.value || '').trim(); if (!isWName(raw)) return null; const v = WTO.get(raw.toLowerCase()); return v?.addr ? null : v?.err ? { err: v.err } : { wait: `Reading ${raw}…` }; };
+const wtoName = (field) => { const raw = (field?.value || '').trim(); return isWName(raw) && WTO.get(raw.toLowerCase())?.addr ? raw.toLowerCase() : null; };
 // the lookups made for the wallet's own address (its primary name, a name upgrade) go to the one node apart from the node that reads this key's pool and boxes, as the page's other wallet reads do
 const getWalletNames = lazy(async () => { const n = await import('/confidential-names.js'), rpc = await rpcApart(CHAINS[0]); return n.makeConfidentialNames({ call: ({ to, data, from }) => rpc('eth_call', [{ to: String(to).toLowerCase(), data, ...(from ? { from: String(from).toLowerCase() } : {}) }, 'latest']), secp, keccak256: keccak_256 }); });
 const OLD_TACIT = 'is from before pool payments, so it cannot receive here yet';
@@ -3368,13 +3590,14 @@ async function resolveRecipient(raw) {
     try { d = TADDR.decodeTacitAddress(lo); } catch { return { error: 'Not a valid Tacit address.' }; }
     if (d.network !== 'mainnet') return { error: 'That Tacit address is for a test network.', final: true };
     if (!d.lanes.pool) return { error: `This Tacit address ${OLD_TACIT}. Ask them for their pool address (bp1…), or pay them at tacit.finance.`, final: true };
-    return (await validPool(d.lanes.pool.poolAddress)) ? { bp: d.lanes.pool.poolAddress, label: short(lo, 10), id: addressId(lo) } : { error: 'That Tacit address carries an invalid pool key.', final: true };
+    return (await validPool(d.lanes.pool.poolAddress)) ? { bp: d.lanes.pool.poolAddress, label: short(lo, 10), id: addressId(lo), ...(d.lanes.pq ? { kemHash: d.lanes.pq.hash } : {}) } : { error: 'That Tacit address carries an invalid pool key.', final: true };
   }
   if (/^[^\s]+\.(g?wei|eth)$/.test(lo)) {
     let r;
     try { r = await (await getNames()).resolveName(lo); } catch (e) { return { error: e.message }; }
     if (!r.pool) return { error: `${r.name} points to a Tacit address that ${OLD_TACIT.replace('is from', 'dates from')}. They can upgrade it from their wallet. Until then, pay them at tacit.finance.` };
-    return (await validPool(r.pool)) ? { bp: r.pool, label: r.name, id: addressId(r.address) } : { error: `${r.name}’s record carries an invalid pool key.` };
+    const kh = (() => { try { return /^tacit1/i.test(r.address || '') ? TADDR.decodeTacitAddress(String(r.address).toLowerCase()).lanes.pq?.hash || null : null; } catch { return null; } })();
+    return (await validPool(r.pool)) ? { bp: r.pool, label: r.name, id: addressId(r.address), ...(kh ? { kemHash: kh } : {}) } : { error: `${r.name}’s record carries an invalid pool key.` };
   }
   return { error: 'Enter a pool address (bp1…), a Tacit address or a .wei name.' };
 }
@@ -3526,7 +3749,8 @@ function formSend(f) {
     const viaLink = walletOk ? html`<p class="more"><button class="link" type="button" id="f-viawallet">Pay ${nm} from my wallet instead</button></p>` : '';
     if (walletOk && (noPrivate || viaWallet)) {
       const backLink = noPrivate ? '' : html`<p class="more"><button class="link" type="button" id="f-private">Pay privately instead</button></p>`;
-      const min = minOf(CH[c.chainId].quote);
+      if (CH[c.chainId].serviceErr) return R.set(html`<p class="note err" role="alert">The relay can’t take a wallet payment right now. Try again in a moment.</p>${backLink}`);
+      const min = minOf(CH[c.chainId].serviceQuote);
       if (min && a < min) return R.set(html`<p class="note err" role="alert">On ${c.full}, a payment from a wallet needs at least ${fmt(min, 18, 6)} ETH for the relay to move it in. Send more.</p>${backLink}`);
       boxPay = { name: nm, box: seen.box, pool: seen.pool };
       R.set(html`${kvRow('To', html`${nm} → ${viewAddr(seen.box, 8)}`)}
@@ -3610,7 +3834,9 @@ function formSend(f) {
       const whole = !via && !!maxFee && !(req && !req.paid) && maxed(amt, W), paysReq = ofReq && !req.tok && (!req.amount || a === req.amount);
       if (paysReq) beginPaid(req, c, a, via === 'self');
       let h;
-      try { h = await W.send({ to: r.bp, amount: whole ? 'max' : a, via, maxFee, onStep: step }); }
+      if (ofReq) await req.pqWait;
+      const pqOf = ofReq && req.kemHash ? { ...r, kemHash: req.kemHash } : r;
+      try { h = await pqSend(pqOf, (pq, plain) => W.send({ to: r.bp, amount: whole ? 'max' : a, via, maxFee, onStep: step, pq, plain })); }
       catch (e) { if (paysReq && !sentMaybe(e)) forgetPaid(req); throw e; }
       if (paysReq) { Object.assign(req, { paid: { h, c, a, self: via === 'self' }, state: 'mining', err: null, lost: null, paidAt: Date.now() }); rememberPaid(req); }
       clearDraft('f-amt', 'f-to');
@@ -3874,8 +4100,9 @@ function formWithdraw(f) {
       ${chainShown(CHAINS[2]) ? html`<button type="button" role="tab" id="dest-4663" data-dest="4663" aria-selected="${l2?.chainId === 4663 ? 'true' : 'false'}" tabindex="${l2?.chainId === 4663 ? '0' : '-1'}" aria-label="Your Robinhood Chain balance" title="Your Robinhood Chain balance">${cname(CHAINS[2], true)}</button>` : ''}
     </div>` : ''}
     ${l2 ? '' : html`<div class="lbl"><span>To</span>${S.wallet ? html`<button type="button" id="f-me">My wallet</button>` : ''}</div>
-      <div class="amt text"><input id="f-wto" placeholder="0x… a fresh address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>`}
+      <div class="amt text"><input id="f-wto" placeholder="0x… or name.wei, a fresh address" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" autocapitalize="off" spellcheck="false" aria-label="Recipient address"></div>`}
     ${amountField('f-wamt', 'Amount', html`<button type="button" id="f-max">Max</button>`)}
+    ${!l2 && c.chainId === 1 ? html`<div class="lbl" id="f-woutrow"><span>Receive as<select id="f-wout" aria-label="Receive as"><option value="">ETH</option></select></span></div>` : ''}
     ${l2 ? '' : routeSeg(tab, quoteFee(c))}
     <div class="rcpt" id="f-rcpt" role="status" hidden></div>
     <button class="btn" type="button" id="f-go" aria-describedby="f-rcpt" disabled>${l2 ? `Move to ${l2.full}` : 'Withdraw'}</button>
@@ -3884,9 +4111,35 @@ function formWithdraw(f) {
   wireRoute(f, tab);
   $$('[data-dest]', f).forEach((b) => b.onclick = () => { S.dest = b.dataset.dest; renderForm(); if (S.dest !== 'addr') bridgeQuote(S.dest); });
   const to = $('#f-wto'), amt = $('#f-wamt'), go = $('#f-go'), rc = $('#f-rcpt');
+  // Receive as a token (Ethereum): the withdrawal's ETH is sold through zRouter in the same transaction, paying the token to the address (dapp/pay-with.js)
+  const outSel = $('#f-wout');
+  let outToks = [], wq = { key: '', q: null, fee: null, busy: false, failed: false, at: 0 }, wqT = 0;
+  const outTok = () => (outSel?.value ? outToks.find((t) => lc(t.a) === outSel.value) || null : null);
+  if (outSel) PAY_TOKENS().then((ts) => {
+    if (!outSel.isConnected) return;
+    outToks = ts;
+    for (const t of ts) { const o = document.createElement('option'); o.value = lc(t.a); o.textContent = t.s; outSel.append(o); }
+    if (S.recvAs && ts.some((t) => lc(t.a) === S.recvAs)) { outSel.value = S.recvAs; FORM.check?.(); }
+  }).catch(() => { $('#f-woutrow')?.remove(); });
+  outSel?.addEventListener('change', () => { S.recvAs = outSel.value || null; wq = { key: '', q: null, fee: null, busy: false, failed: false, at: 0 }; FORM.check?.(); });
+  const outQuote = (t, a, dest, self) => {
+    const key = `${lc(t.a)}:${a}:${lc(dest)}:${self ? 1 : 0}`;
+    if (wq.key === key && (wq.busy || Date.now() - wq.at < 45_000)) return;
+    wq = { key, q: null, fee: null, busy: true, failed: false, at: 0 };
+    clearTimeout(wqT);
+    wqT = setTimeout(async () => {
+      const PW = await PAY_WITH(), deadline = BigInt((await chainClock(c))() + 1200), rpc = await rpcOn(c);
+      const q = await PW.quoteOut({ ethCall: readOn(c), rpc, token: t.a, amount: a, to: dest, deadline }).catch(() => null);
+      let fee = self ? 0n : null;
+      if (q && !self) fee = await walletOn(c).then((W) => W.spendQuote(q.gas)).then((x) => (x?.fee != null ? BigInt(x.fee) : null), () => null);
+      if (wq.key !== key) return;
+      wq = { key, q, fee, busy: false, failed: !q, at: Date.now() };
+      FORM.check?.();
+    }, 350);
+  };
   // whole notes in the large pools: an amount of a whole note or more takes these first, the rest comes from the private balance
   let wd = null, wdPlan = null, wdWarn = null, wdList = [], wdFeePct = MAX_NOTE_FEE_PERCENT;
-  const notesFor = (a) => (!l2 && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
+  const notesFor = (a) => (!l2 && !outTok() && wdPlan && wdList.length && a ? wdPlan(a, wdList.map((x) => x.den)) : null);
   $('#f-me')?.addEventListener('click', () => { to.value = S.wallet; to.dispatchEvent(new Event('input')); });
   const feeNow = () => (l2 ? (BRIDGE_Q.fee[S.dest] ?? null) : relayFee(tab));
   const prepay = () => (l2 ? BRIDGE_Q.prepay[S.dest] || 0n : 0n);
@@ -3903,13 +4156,39 @@ function formWithdraw(f) {
   });
   FORM.check = () => { check(); R.done(); };
   const check = () => {
-    const a = parseUnits(amt.value), fee = feeNow(), bal = cur().bal, raw = to?.value.trim() || '';
+    const a = parseUnits(amt.value), fee = feeNow(), bal = cur().bal, raw = wto(to);
     maxOff($('#f-max'), l2 && fee == null ? 'Max fills in once the relay’s fee for the move is read' : maxWhy(fee, bal));
     go.disabled = true; go.textContent = l2 ? `Move to ${l2.full}` : 'Withdraw';
     const bad = (t) => R.set(html`<p class="note err" role="alert">${t}</p>`);
+    const nm = !l2 ? wtoSay(to) : null;
+    if (nm) return nm.err ? bad(nm.err) : R.set(html`<p class="note">${nm.wait}</p>`);
     if (!l2 && raw && !isAddr(raw)) return /^0x[0-9a-fA-F]{0,39}$/.test(raw) ? R.set(html`<p class="note">An address is 0x and 40 more characters.</p>`) : bad(/^bp1/i.test(raw) ? 'That is a pool address. Use Send to pay it privately.' : /^0x/i.test(raw) ? NOT_ADDR : 'Withdraw takes a 0x address. To pay a Tacit address or a name, use Send.');
     if (!l2 && raw && badSum(raw)) return bad(SUM_MSG);
     if (!l2 && raw && (BigInt(raw) === 0n || [lc(POOL), lc(ROUTER)].includes(lc(raw)))) return bad('That address cannot receive a withdrawal.');
+    const t = !l2 ? outTok() : null;
+    $('#f-max').hidden = !!t;
+    if (t) {
+      go.textContent = `Withdraw as ${t.s}`;
+      if (!a || !raw) return;
+      const selfT = routeOf(tab) === 'wallet';
+      if (!selfT && !relayUp()) return R.set(html`<p class="note">The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.</p>`);
+      outQuote(t, a, raw, selfT);
+      if (wq.busy || !wq.key) return R.set(html`<p class="note">Finding the price of ${t.s} onchain…</p>`);
+      if (wq.failed) return bad(`No onchain route sells ${fmt(a, 18, 6)} ETH for ${t.s} right now. Try another amount or token.`);
+      if (wq.fee == null) return R.set(html`<p class="note">${relayUp() ? 'Reading the relay’s fee…' : 'The relay can’t take this one right now. Send it from your wallet instead, or try again in a moment.'}</p>`);
+      const capT = atCap(wq.fee), planT = spendPlan(a, capT);
+      if (bal != null && !planT) return bad(tooSpread(a, capT) ? spreadText(c, cur(), maxSpend(capT, 0n), 'Withdraw up to') : 'More than your private balance covers with the fee.');
+      const changeT = bal != null && planT ? bal - planT.total : null, r = wq.q.r;
+      R.set(html`${wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow('Arrives', html`at least ${fmt(r.min, t.d, 6)} ${t.s} <span class="mute">about ${fmt(r.out, t.d, 6)}</span>`)}
+        ${kvRow('Swapped through', r.name || 'an onchain pool')}
+        ${kvRow('From your private balance', `${fmt(a, 18, 6)} ETH`)}
+        ${feeRow(wq.fee, selfT)}
+        ${mergeRow(wq.fee, planT?.merges, selfT)}
+        ${changeT != null ? keptRow(changeT, wq.fee) : ''}
+        <p class="note">Sold for ${t.s} in the withdrawal’s own transaction and paid straight to the address. If the price moves past the least shown, nothing is sold and the ETH comes back to your private balance.</p>`);
+      go.disabled = false;
+      return;
+    }
     if (!a || (!l2 && !raw)) return;
     if (fee == null && l2) {
       return R.set(!relayUp() || BRIDGE_Q.failed[S.dest]
@@ -3944,7 +4223,7 @@ function formWithdraw(f) {
     if (bal != null && !plan) return bad(tooSpread(a + prepay(), cap) ? spreadText(c, cur(), maxSpend(cap, prepay()), l2 ? 'Move up to' : 'Withdraw up to') : 'More than your private balance covers with the fee.');
     const change = bal != null && plan ? bal - plan.total : null;
     const whole = !l2 && !self && fee > 0n && maxed(amt);
-    R.set(html`${kvRow(l2 ? html`Arrives on ${cname(l2)}` : 'Arrives', html`${whole ? 'at least ' : ''}${fmt(a, 18, 6)} ETH${l2 ? ', less its sweep fee there' : html` on ${cname(c)}`}`)}
+    R.set(html`${!l2 && wtoName(to) ? kvRow('To', html`${wtoName(to)} <span class="mute">${short(raw)}</span>`) : ''}${kvRow(l2 ? html`Arrives on ${cname(l2)}` : 'Arrives', html`${whole ? 'at least ' : ''}${fmt(a, 18, 6)} ETH${l2 ? ', less its sweep fee there' : html` on ${cname(c)}`}`)}
       ${feeRow(fee, self)}
       ${prepay() ? kvRow('Bridge network fee prepaid, up to', `${fmt(prepay(), 18, 6)} ETH, the unused part joins your balance there`) : ''}
       ${mergeRow(fee, plan?.merges, self)}
@@ -3957,9 +4236,31 @@ function formWithdraw(f) {
     act(go, async (step) => {
     const a = parseUnits(amt.value);
     if (!a) throw new Error('Enter an amount.');
+    const tOut = !l2 ? outTok() : null;
+    if (tOut) {
+      const raw = wto(to), shown = wq.q, fee = wq.fee;
+      if (!raw || !isAddr(raw)) throw new Error('Enter the address to pay.');
+      if (badSum(raw)) throw new Error(SUM_MSG);
+      if (!shown) throw new Error('Read the price first.');
+      const via = viaFor(tab);
+      if (via) await signerFor(c).ready();
+      const [PW, gw, R] = await Promise.all([PAY_WITH(), import('/evm-pool-gateway.js'), ROUTE_MOD()]), W = await walletOn(c);
+      let q = shown;
+      if (Date.now() - wq.at > 60_000 || lc(shown.r.to) !== lc(raw)) {
+        step('reading the price again');
+        q = await PW.quoteOut({ ethCall: readOn(c), rpc: await rpcOn(c), token: tOut.a, amount: a, to: raw, deadline: BigInt((await chainClock(c))() + 1200) });
+        if (!q) throw new Error(`No onchain route sells this for ${tOut.s} right now. Nothing was sent.`);
+        if (q.r.min < shown.r.min) throw Object.assign(new Error(`The price moved: it now pays at least ${fmt(q.r.min, tOut.d, 6)} ${tOut.s} where ${fmt(shown.r.min, tOut.d, 6)} was shown. Nothing was sent; check it and press again.`), { said: true });
+      }
+      const refund = await W.refundBox();
+      const intent = PW.outIntent(gw, { r: q.r, amount: a, refund, nonce: R.randomNonce() });
+      const h = await W.withdrawAndCall({ intent, amount: a, gas: q.gas, maxFee: via ? null : capOf(fee), via: via || 'relay', onStep: step });
+      clearDraft('f-wamt');
+      return finish(c, h, via, `Withdrew ${exact(a)} ETH as ${tOut.s}, at least ${fmt(q.r.min, tOut.d, 6)}, to ${short(raw)}.`);
+    }
     const px = notesFor(a);
     if (px?.total) {
-      const raw = to.value.trim(), rest = a - px.total;
+      const raw = wto(to), rest = a - px.total;
       if (badSum(raw)) throw new Error(SUM_MSG);
       const outs = await wd.exit(step, c, px.picks.map((i) => wdList[i]), raw), got = outs.reduce((t, o) => t + o.receive, 0n);
       const many = outs.length === 1 ? 'note' : 'notes';
@@ -3994,7 +4295,7 @@ function formWithdraw(f) {
       setTimeout(() => syncChain(l2, true), 90_000);
       return;
     }
-    const raw = to.value.trim(), via = viaFor(tab);
+    const raw = wto(to), via = viaFor(tab);
     if (badSum(raw)) throw new Error(SUM_MSG);
     if (via) await signerFor(c).ready();
     const whole = !via && !!maxFee && maxed(amt, W);
@@ -4030,8 +4331,10 @@ async function bridgeQuote(dest) {
 }
 
 const npkHex = (v) => BigInt(v).toString(16).padStart(64, '0');
-function payLink({ bp, n, ns, amount, chain, note }) {
+// `withPq`: false for the QR code, where 1,579 more characters would make it too fine to scan (a payer who scans it finds the key on chain, once published).
+function payLink({ bp, n, ns, amount, chain, note, tok = false, withPq = true }) {
   const q = new URLSearchParams({ pay: bp });
+  if (!tok && withPq && pqOn()) q.set('pq', b64url(S.keys.pq.ek));      // the post-quantum key itself (the address names it only by its hash), as tacit.wei's links carry it
   if (n != null) { q.set('n', npkHex(n)); if (ns) q.set('ns', ns); }
   if (amount) q.set('amount', plain(amount));
   q.set('chain', chain.key);
@@ -4057,7 +4360,7 @@ function linkPaid(k) {
   for (const c of CHAINS) { const h = BOXST.for === S.key.pubHex && BOXST.hit[c.chainId]?.[k]; if (h) return { c, v: null, state: h }; }
   return null;
 }
-const paidSig = () => { const p = linkPaid(SHOWN.k); return p ? `${p.state}:${p.v}` : ''; };
+const paidSig = () => { const p = linkPaid(SHOWN.k); return p ? `${p.state}:${p.v}:${serviceSig(p.c)}` : ''; };
 function announceLink() {
   const p = linkPaid(SHOWN.k);
   if (!S.busy && S.tab === 'receive' && FORM.paidShown !== undefined && FORM.paidShown !== paidSig()) renderForm();
@@ -4091,8 +4394,8 @@ function formReceive(f) {
   FORM.linkK = live ?? undefined;
   FORM.paidShown = paidSig();
   if (k != null && !box) boxMap(k + 1).then(() => { if (FORM.needsLink && !S.busy && S.tab === 'receive') renderForm(); });
-  const min = paid && CH[paid.c.chainId].quote?.receiveMin ? BigInt(CH[paid.c.chainId].quote.receiveMin) : null;
-  const waits = paid?.state === 'moving' && ((min && paid.v != null && paid.v < min) || !chainKeeper(paid.c) || CH[paid.c.chainId].quoteErr);
+  const min = paid && CH[paid.c.chainId].serviceQuote?.receiveMin ? BigInt(CH[paid.c.chainId].serviceQuote.receiveMin) : null;
+  const waits = paid?.state === 'moving' && ((min && paid.v != null && paid.v < min) || !chainKeeper(paid.c) || CH[paid.c.chainId].serviceErr);
   mount(f, html`
     <div class="blk"><div class="lbl"><span>Get paid</span><span>anyone can pay, from any wallet</span></div>
       ${amountField('f-ramt', 'Amount (optional)')}
@@ -4127,7 +4430,7 @@ function formReceive(f) {
   const amount = () => { const t = amtEl.value.trim(), a = t ? parseUnits(t) : null; return { bad: !!t && a == null, a }; };
   let named = null, nseq = 0, ntimer = 0;
   const nameEl = $('#f-rname'), nameNote = $('#f-rnote'), pub = S.key.pubHex;
-  const link = (a) => payLink({ bp: named || (UNIFIED_LIVE ? unifiedAddress() : S.key.bp), n: box?.npk, ns, amount: a, chain: c, note: forEl.value.trim() });
+  const link = (a, withPq = true) => payLink({ bp: named || (UNIFIED_LIVE ? unifiedAddress() : S.key.bp), n: box?.npk, ns, amount: a, chain: c, note: forEl.value.trim(), withPq });
   const checkName = async () => {
     const v = lc(nameEl.value.trim()), my = ++nseq;
     named = null;
@@ -4151,7 +4454,7 @@ function formReceive(f) {
     if (!amtEl.isConnected) return;
     const { bad, a } = amount();
     if (bad) return;
-    const l = link(a), w = qr.clientWidth;
+    const l = link(a, false), w = qr.clientWidth;
     if (drawn && drawn.l === l && drawn.w === w) return;
     drawn = { l, w };
     mount(qr, qrSvg(l, w));
@@ -4320,7 +4623,7 @@ async function payBox(c, shown, a, step) {
   const found = await boxOfName(shown.name, true);
   if (!found.box) throw new Error(found.error || `${shown.name} has not published a deposit address.`);
   if (lc(found.box) !== lc(shown.box) || lc(found.pool) !== lc(shown.pool)) throw new Error('Where that name points changed. Check it and pay again.');
-  const m = await mods(), q = await keeperJson(c, '/quote').catch(() => null);
+  const m = await mods(), q = await keeperJsonAt(chainKeeper(c), '/quote').catch(() => null);
   if (!q) throw new Error('Could not read the relay’s minimum just now. Try again in a moment.');
   const min = minOf(q);
   if (min && a < min) throw new Error(`On ${c.full}, a payment from a wallet needs at least ${fmt(min, 18, 6)} ETH for the relay to move it in. Send more.`);
@@ -4333,6 +4636,7 @@ async function payBox(c, shown, a, step) {
   return h;
 }
 async function shieldTo(r, a, c) {
+  await r.pqWait;
   const res = await resolveRecipient(r.bp);
   if (res.error) throw new Error(res.error);
   pinReq(r, res.bp);
@@ -4341,7 +4645,7 @@ async function shieldTo(r, a, c) {
   Object.assign(r, { err: null, lost: null, state: 'proving', step: 'Getting ready…' }); paintReq();
   const W = S.key ? await walletOn(c) : await payerWallet(c);
   beginPaid(r, c, a, true);
-  const h = await W.depositTo({ to: res.bp, amount: a, onStep: (m) => { r.step = stepWords(m); paintReq(); } });
+  const h = await pqSend({ ...res, kemHash: r.kemHash || res.kemHash }, (pq, plain) => W.depositTo({ to: res.bp, amount: a, onStep: (m) => { r.step = stepWords(m); paintReq(); }, pq, plain }));
   ptsExpect(c, a);
   Object.assign(r, { paid: { h, c, a, self: true }, state: 'mining', paidAt: Date.now(), paying: false }); rememberPaid(r); paintReq(); clearDraft('f-amt', 'f-to');
   const ok = await mined(c, h, 'self');
@@ -4366,8 +4670,9 @@ async function payFromWallet(btn) {
       if (!r.ns || !payee || !boxRecordOk(payee.V.toRawBytes(true), r.n, r.ns)) return await shieldTo(r, a, c);
       const npk = BigInt('0x' + r.n), box = m.receiveBoxAddress(npk, m.RECEIVE_FEE_BPS, ROUTER), rpc = await rpcOn(c);
       if (await reqBoxPaid(r, c).catch(() => false)) { (r.boxPaid ||= {})[c.chainId] = true; throw new Error(BOX_USED); }
-      const q = await keeperJson(c, '/quote').catch(() => null);
-      const min = q?.receiveMin ? ((BigInt(q.receiveMin) + 10n ** 12n - 1n) / 10n ** 12n) * 10n ** 12n : 0n;
+      const q = await keeperJsonAt(chainKeeper(c), '/quote').catch(() => null);
+      if (!q) throw new Error('Could not read the relay’s minimum just now. Try again in a moment.');
+      const min = minOf(q) ?? 0n;
       if (a < min) throw new Error(`On ${c.full}, a payment from a wallet needs at least ${fmt(min, 18, 6)} ETH for the relay to move it in. Pay privately, or send more.`);
       if (!S.wallet || !S.provider) await connectWallet();
       await ensureChain(c.chainId);
@@ -4609,9 +4914,73 @@ function renderWalletSheet() {
     <div class="kv"><span>Pays the network fee when you send it yourself</span>${S.wallet ? html`<b>${viewAddr(S.wallet, 6)} <button class="link" type="button" id="w-wc-change">Change account</button> <button class="link" type="button" id="w-wc-off">Disconnect</button></b>` : html`<button class="link" type="button" id="w-conn">Connect wallet</button>`}</div>
     ${routeAvailable() ? html`<p class="more">Your address is hidden from the relay: every request to it goes through a forwarder. The nodes you read the chain through still see it.</p>` : ''}
     <div id="w-up"></div>
+    ${S.pqRoot && !pqOn() ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Your PQ ID’s notes are read here. New notes are sealed as before until you turn sealing on: then only devices with your PQ ID or its 24 words see them.</small></span><b class="nw">reading</b></div>
+      <p class="more"><button class="link" type="button" id="w-pq-write">Seal new notes with it too</button></p>`
+      : S.pqRoot ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Your notes, and payments to your address, are sealed against a future quantum computer, as tacit.wei seals them.</small></span><b class="nw">on</b></div>
+      <p class="more"><button class="link" type="button" id="w-pq-show" aria-expanded="false" aria-controls="w-pq-words-shown">Show the 24 words</button><button class="link" type="button" id="w-pq-off">Forget them here</button></p>
+      <div class="keyshow" id="w-pq-words-shown" role="region" aria-label="Your 24 words" hidden></div>
+      <div class="kv"><span>Your post-quantum key on chain<br><small class="mute">A payer with only your address finds it there. Published from your private balance, for the relay’s fee.</small></span><b id="w-pq-pub" class="nw">…</b></div>`
+      : PQON.root ? pqOnboard()
+      : html`${pqTurnOn() ? html`<div class="kv"><span>Post-quantum notes<br><small class="mute">Seal your notes against a future quantum computer. Kept as 24 words; tacit.wei takes the same ones.</small></span><b><button class="link" type="button" id="w-pq-new">Turn it on</button></b></div>` : ''}
+      <details class="else" id="w-pq"><summary class="more" style="cursor:pointer">I have words already</summary>
+        <p class="note">If you turned on post-quantum notes in tacit.wei, or have a PQ ID, its 24 words let this page find the notes sealed to it and seal new ones. They are kept on this device, sealed under your key.</p>
+        <textarea id="w-pq-words" rows="3" placeholder="24 words" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-label="Your 24 words" style="width:100%;font:inherit;padding:10px;border-radius:12px;border:1px solid var(--hair);background:var(--field);color:var(--ink)"></textarea>
+        <button class="btn ghost" type="button" id="w-pq-go">Read them</button><p class="note" id="w-pq-say" role="status"></p></details>`}
     ${kept ? html`<p class="more"><button class="link" type="button" id="w-backup">Copy key to back up</button><button class="link" type="button" id="w-reveal" aria-expanded="false" aria-controls="w-secret">Show key</button></p><div class="keyshow" id="w-secret" role="region" aria-label="Your key" hidden></div>` : ''}
     <p class="note">${kept ? 'This key is kept in this browser only, so clearing the browser’s data loses it. Copy it somewhere private: anyone who has it controls these funds, and pasting it back opens them again.' : k.mode === 'key' ? 'You pasted this key and it is not saved in this browser. This tab holds it until 30 minutes without use, through a reload or a reopened tab. Keep your own copy somewhere private: anyone who has it controls these funds.' : 'Your wallet or passkey is the only way back to these funds: keep it safe.'} The key stays in this tab, and locks after 30 minutes without use; payments to your addresses reach you here and everywhere on tacit.finance.</p>`);
   $('#w-copy').onclick = () => copy(UNIFIED_LIVE ? shownAddress() : k.bp, 'Address copied');
+  // The PQ ID's words: kept sealed under the key (tacit-chain-root.js, as the passkey sign-in keeps it), then the key opened again, so its wallets read with the root
+  $('#w-pq-go')?.addEventListener('click', async () => {
+    const say = $('#w-pq-say');
+    let root;
+    try { root = (await import('/tacit-chain-phrase.js')).phraseToRoot($('#w-pq-words').value); } catch (e) { say.textContent = errText(e); return; }
+    try { keepRoot(k.priv, root, null); } catch (e) { say.textContent = errText(e); return; }
+    $('#w-pq-words').value = '';
+    await setKey(S.key, { quiet: true });
+    renderWalletSheet();
+    toast('Post-quantum notes are read now. The first read goes over the pool’s history again.');
+  });
+  $('#w-pq-write')?.addEventListener('click', async () => {
+    try { localStorage.setItem((await import('/pq-keys.js')).PQ_WRITE(S.key.pubHex), '1'); } catch (e) { return toast(errText(e), true); }
+    await setKey(S.key, { quiet: true });
+    renderWalletSheet();
+    toast('New notes are sealed with your PQ ID from here on.');
+  });
+  $('#w-pq-new')?.addEventListener('click', () => { const r = crypto.getRandomValues(new Uint8Array(32)); Object.assign(PQON, { root: r, step: 'show', ask: null }); renderWalletSheet(); });
+  pqOnboardWire(k);
+  const pqShow = $('#w-pq-show'), pqShown = $('#w-pq-words-shown');
+  let pqFor_ = 0;
+  const pqHide = () => { clearTimeout(pqFor_); if (!pqShown) return; pqShown.hidden = true; pqShown.textContent = ''; pqShow.textContent = 'Show the 24 words'; pqShow.setAttribute('aria-expanded', 'false'); };
+  pqShow?.addEventListener('click', async () => {
+    if (!pqShown.hidden) return pqHide();
+    const words = (await import('/tacit-chain-phrase.js')).rootToPhrase(S.pqRoot);
+    mount(pqShown, html`<code>${words}</code><p class="note">Write them down. With them and your key, anyone can read and spend these notes; without them, notes sealed to them cannot be found again. They hide in a minute.</p>`);
+    pqShown.hidden = false; pqShow.textContent = 'Hide the words'; pqShow.setAttribute('aria-expanded', 'true');
+    pqFor_ = setTimeout(pqHide, 60000);
+  });
+  const pubEl = $('#w-pq-pub');
+  if (pubEl && S.keys?.pq) {
+    const kh = bytesToHex(S.keys.pq.hash), paint = () => {
+      if (!pubEl.isConnected) return;
+      if (PAYEE.keys.has(kh)) return mount(pubEl, html`published`);
+      mount(pubEl, html`${PAYEE.state.ok ? 'not yet' : PAYEE.state.at ? 'could not read' : 'reading…'} · <button class="link" type="button" id="w-pq-pubgo">Publish it</button>`);
+      $('#w-pq-pubgo').onclick = () => act($('#w-pq-pubgo'), async (step, c) => { const h = await pqPublish(CHAINS[0], step); await finish(CHAINS[0], h, null, 'Published your post-quantum key.'); PAYEE.scan(true).then(paint); });
+    };
+    paint(); PAYEE.scan().then(paint);
+  }
+  $('#w-pq-off')?.addEventListener('click', async () => {
+    // A root the passkey keeps (a PQ ID, which the Tacit chain uses too) is not dropped here: sealing with it is turned off, and it is read with as before.
+    const cred = keptRoot(k.priv)?.credentialId;
+    if (cred) {
+      if (!confirm('Stop sealing new notes with your PQ ID? Notes already sealed with it stay readable here.')) return;
+      try { localStorage.removeItem((await import('/pq-keys.js')).PQ_WRITE(S.key.pubHex)); } catch {}
+    } else {
+      if (!confirm('Forget the 24 words on this device? Notes sealed to them stop showing here until you enter them again. Have them written down first.')) return;
+      dropRoot(k.priv);
+    }
+    await setKey(S.key, { quiet: true });
+    renderWalletSheet();
+  });
   $('#w-backup')?.addEventListener('click', () => navigator.clipboard.writeText(k.priv).then(() => toast('Key copied. Keep it somewhere private.'), () => toast('Could not copy the key: the browser refused clipboard access.', true)));
   // Show key: on screen to read or write down, so it never passes through the clipboard; hides on a second tap, on Lock, when the sheet closes and after a minute
   const reveal = $('#w-reveal'), secret = $('#w-secret');
@@ -4640,7 +5009,91 @@ function wireDisconnect(el) {
     busyBtn(e.currentTarget, () => connectWallet({ change: true }).then(renderWalletSheet)).catch((err) => toast(errText(err), true));
   });
 }
+// Turning post-quantum notes on: 32 random bytes as 24 words, shown once, then three of them asked back before they are kept (sealed under the key, as
+// the passkey sign-in keeps a PQ ID's root) and the key opened again with them.
+const PQON = { root: null, step: 'show', ask: null };
+function pqOnboard() {
+  return html`<div class="blk" id="w-pq-on"><div class="lbl"><span>Your 24 words</span><span>${PQON.step === 'show' ? 'write them down' : 'check'}</span></div>
+    ${PQON.step === 'show' ? html`<div class="keyshow"><code id="w-pq-phrase">…</code></div><p class="note">Write them down, in order, somewhere private. They are the only way back to notes sealed with them, here or in tacit.wei.</p>
+      <div class="row2"><button class="btn ghost" type="button" id="w-pq-cancel">Not now</button><button class="btn" type="button" id="w-pq-wrote">I wrote them down</button></div>`
+    : html`<p class="note">Type words ${PQON.ask.map((i) => i + 1).join(', ')} of the 24.</p>
+      ${PQON.ask.map((i) => html`<div class="amt text"><input id="w-pq-a${i}" placeholder="word ${i + 1}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Word ${i + 1}"></div>`)}
+      <div class="row2"><button class="btn ghost" type="button" id="w-pq-back">Show them again</button><button class="btn" type="button" id="w-pq-keep">Turn it on</button></div><p class="note" id="w-pq-said" role="status"></p>`}</div>`;
+}
+async function pqOnboardWire(k) {
+  if (!PQON.root || !$('#w-pq-on')) return;
+  const ph = await import('/tacit-chain-phrase.js'), words = ph.rootToPhrase(PQON.root).split(' ');
+  const el = $('#w-pq-phrase');
+  if (el) el.textContent = words.join(' ');
+  $('#w-pq-cancel')?.addEventListener('click', () => { PQON.root.fill(0); Object.assign(PQON, { root: null, step: 'show', ask: null }); renderWalletSheet(); });
+  $('#w-pq-wrote')?.addEventListener('click', () => {
+    const ask = new Set(); while (ask.size < 3) ask.add(crypto.getRandomValues(new Uint8Array(1))[0] % 24);
+    Object.assign(PQON, { step: 'check', ask: [...ask].sort((a, b) => a - b) }); renderWalletSheet();
+  });
+  $('#w-pq-back')?.addEventListener('click', () => { PQON.step = 'show'; renderWalletSheet(); });
+  $('#w-pq-keep')?.addEventListener('click', async () => {
+    const wrong = PQON.ask.filter((i) => ($(`#w-pq-a${i}`).value || '').trim().toLowerCase() !== words[i]);
+    if (wrong.length) { $('#w-pq-said').textContent = `Word ${wrong.map((i) => i + 1).join(' and ')} ${wrong.length > 1 ? 'are' : 'is'} not right. Check what you wrote down.`; return; }
+    try { keepRoot(k.priv, PQON.root, null); } catch (e) { $('#w-pq-said').textContent = errText(e); return; }
+    Object.assign(PQON, { root: null, step: 'show', ask: null });
+    await setKey(S.key, { quiet: true });
+    renderWalletSheet();
+    toast('Post-quantum notes are on. Your notes from here on are sealed with your words.');
+  });
+}
 function openWalletSheet() { renderWalletSheet(); if (!$('#sheet-wallet').open) $('#sheet-wallet').showModal(); }
+// Relays: who a send or withdrawal from the private balance asks for a quote on this chain, and the person's choice. The page's own relay is always
+// asked (it is the one that watches the deposit addresses it gave out); any other can be preferred or set aside, and a relay of one's own added. A choice
+// applies from the next time the page opens (its wallets are built with the relays drawn then).
+function renderRelays(c = S.chain) {
+  const body = $('#relays-body'), p = rpick(), norm = (u) => String(u).replace(/\/+$/, '').toLowerCase(), own = norm(chainKeeper(c) || '');
+  const seen = new Map();
+  for (const e of [{ url: chainKeeper(c), own: true }, ...(c.keepers || []), ...(RELAYS_SEEN.get(c.chainId) || [])]) if (e?.url && !seen.has(norm(e.url))) seen.set(norm(e.url), e);
+  for (const u of [...p.prefer, ...p.avoid]) if (!seen.has(u) && /\/evm-pool\/keeper$/.test(u)) seen.set(u, { url: u });
+  const asked = new Set((c.keepers || []).map((e) => norm(e.url)));
+  const row = (e) => {
+    const k = norm(e.url), host = (() => { try { return new URL(e.url).host; } catch { return e.url; } })(), mine = p.custom.some((x) => norm(customUrl(x, c)) === k);
+    const off = p.avoid.includes(k), pref = p.prefer.includes(k);
+    const say = k === own ? 'Tacit’s relay · always asked' : off ? 'set aside: never asked' : pref ? 'preferred' : asked.has(k) ? 'asked this visit' : OPEN_RELAYS.has(c.chainId) ? 'not drawn this visit' : 'in the open registry';
+    return html`<div class="kv"><span>${k === own ? 'Tacit' : host.split('.')[0]}<br><small class="mute" title="${host}">${host} · ${say}${mine ? ' · yours' : ''}</small></span>
+      <b>${off ? html`<button class="link" type="button" data-rl-on="${k}">Ask again</button>` : html`<button class="link" type="button" data-rl-pref="${k}" aria-pressed="${String(pref)}">${pref ? 'Preferred' : 'Prefer'}</button>${k === own ? '' : html` · <button class="link" type="button" data-rl-off="${k}">Never ask</button>`}`}${mine ? html` · <button class="link" type="button" data-rl-del="${k}">Remove</button>` : ''}</b></div>`;
+  };
+  mount(body, html`<p class="note">A send or a withdrawal from your private balance asks these relays for a quote and goes through one of the cheapest; each is reached through the private route and has to answer with the address it is listed under.</p>
+    ${[...seen.values()].map(row)}
+    <div class="lbl"><span>Add your own relay</span></div>
+    <div class="amt text"><input id="rl-base" placeholder="https://your-relay.example" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Your relay's address"></div>
+    <div class="amt text"><input id="rl-who" placeholder="0x… the address it relays from" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="The address your relay relays from"></div>
+    <button class="btn ghost" type="button" id="rl-add">Add it</button>
+    <p class="note" id="rl-say" role="status"></p>
+    <p class="note mute">Choices are kept in this browser and apply the next time this page opens. <button class="link" type="button" id="rl-reload">Open it again now</button></p>`);
+  const save = (x) => { rpickSave(x); renderRelays(c); $('#rl-say').textContent = 'Saved. It applies the next time this page opens.'; };
+  $$('[data-rl-pref]', body).forEach((b) => b.onclick = () => { const k = b.dataset.rlPref; save({ ...p, prefer: p.prefer.includes(k) ? p.prefer.filter((x) => x !== k) : [...p.prefer, k] }); });
+  $$('[data-rl-off]', body).forEach((b) => b.onclick = () => { const k = b.dataset.rlOff; save({ ...p, prefer: p.prefer.filter((x) => x !== k), avoid: [...new Set([...p.avoid, k])] }); });
+  $$('[data-rl-on]', body).forEach((b) => b.onclick = () => { const k = b.dataset.rlOn; save({ ...p, avoid: p.avoid.filter((x) => x !== k) }); });
+  $$('[data-rl-del]', body).forEach((b) => b.onclick = () => { const k = b.dataset.rlDel; save({ prefer: p.prefer.filter((x) => x !== k), avoid: p.avoid.filter((x) => x !== k), custom: p.custom.filter((x) => norm(customUrl(x, c)) !== k) }); });
+  $('#rl-add').onclick = () => {
+    const base = $('#rl-base').value.trim().replace(/\/+$/, '').replace(/\/\d+\/evm-pool\/keeper$/, ''), who = $('#rl-who').value.trim();
+    if (!/^https:\/\/[\w.-]+(?::\d{1,5})?(?:\/[\w./-]*[\w-])?$/.test(base)) { $('#rl-say').textContent = 'A relay’s address starts https:// and names its host.'; return; }
+    if (!isAddr(who)) { $('#rl-say').textContent = 'The address it relays from is 0x and 40 more characters: a relay has to answer with it.'; return; }
+    if (p.custom.some((x) => norm(x.base) === norm(base))) { $('#rl-say').textContent = 'That relay is already yours.'; return; }
+    save({ ...p, custom: [...p.custom, { base, relayer: who }], prefer: [...new Set([...p.prefer, norm(customUrl({ base }, c))])] });
+  };
+  $('#rl-reload').onclick = () => location.reload();
+}
+// Every relay the open registry lists (not only those drawn for this visit), read once when the sheet first opens, so each one can be preferred or set aside.
+const RELAYS_ALL = new Map();
+const allRelays = (c) => { if (!RELAYS_ALL.has(c.chainId)) RELAYS_ALL.set(c.chainId, (async () => {
+  const o = await import('/evm-pool-open-relays.js?cb=7f300089'), rpc = await rpcRegistry(CHAINS[0]);
+  const real = !!location.hostname && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const { reg, openOff } = await Promise.race([payRegistry(), new Promise((resolve) => setTimeout(() => resolve({ reg: null, openOff: false }), 2500))]);
+  const all = await o.openRelays({ call: (to, data) => rpc('eth_call', [{ to, data }, 'latest']), chainId: c.chainId, own: chainKeeper(c), pinned: real, extra: c.chainId === 1 ? reg?.relays || [] : [], openOff, max: 64 });
+  RELAYS_SEEN.set(c.chainId, [...(RELAYS_SEEN.get(c.chainId) || []), ...all]);
+})().catch(() => { RELAYS_ALL.delete(c.chainId); })); return RELAYS_ALL.get(c.chainId); };
+document.addEventListener('click', (e) => {
+  if (!e.target.closest?.('[data-relays]')) return;
+  e.preventDefault(); const c = S.chain; renderRelays(c); if (!$('#sheet-relays').open) $('#sheet-relays').showModal();
+  allRelays(c).then(() => { if ($('#sheet-relays').open && S.chain === c) renderRelays(c); });
+});
 $('#wallet').onclick = openWalletSheet;
 $$('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 $$('dialog.sheet').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
@@ -4651,14 +5104,16 @@ async function busyBtn(btn, fn) {
   try { return await fn(); } finally { btn.removeAttribute('aria-busy'); btn.disabled = false; }
 }
 
-const GIFT = { v: null, W: null, bal: null, fee: null, err: null, busy: false, step: '', done: null, to: '' };
+const GIFT = { v: null, W: null, bal: null, fee: null, err: null, busy: false, step: '', done: null, to: '', asked: null };
+// A link's fee is the built-in relay's; while that relay cannot quote, the others are asked once for the link (syncChain says why), not on each retry.
+const giftOthers = (g, W) => (GIFT.asked === g ? null : ((GIFT.asked = g), W.spendQuote().catch(() => null)));
 async function loadGift() {
   const g = GIFT.v;
   if (!g) return;
   try {
     const W = GIFT.v === g && GIFT.W || await giftWallet(g.seed, g.chain);
     if (GIFT.v === g) GIFT.W = W;
-    const [st, q] = await Promise.all([giftSync(W), W.quote().catch(() => null)]);
+    const [st, q] = await Promise.all([giftSync(W), W.quote().catch(() => giftOthers(g, W))]);
     if (GIFT.v === g) Object.assign(GIFT, { bal: st.balance, fee: q?.fee != null ? BigInt(q.fee) : GIFT.fee, err: null });
   } catch (e) { if (GIFT.v === g) GIFT.err = e; }
   paintGift();
@@ -4724,10 +5179,11 @@ async function claimGift(to) {
   try {
     const W = GIFT.v === g && GIFT.W || await giftWallet(g.seed, g.chain);
     if (GIFT.v === g) GIFT.W = W;
-    const [st, q] = await Promise.all([giftSync(W), W.quote()]);
+    // the quote the amount said is reckoned from is the one the spend goes through, so what is said is what was sent (a relay that refuses it hands on to another)
+    const [st, q] = await Promise.all([giftSync(W), W.spendQuote(null, maxFee)]);
     if (!st.balance) throw new Error('This link has already been taken.');
     const amount = st.balance - BigInt(q.fee), onStep = (m) => { GIFT.step = stepWords(m); };
-    const h = to ? await W.withdraw({ to, amount: 'max', maxFee, onStep }) : await W.send({ to: bp, amount: 'max', maxFee, onStep });
+    const h = to ? await W.withdraw({ to, amount: 'max', maxFee, quote: q, onStep }) : await W.send({ to: bp, amount: 'max', maxFee, quote: q, onStep });
     const inBlock = await mined(g.chain, h, null);
     if (GIFT.v === g) Object.assign(GIFT, { done: { h, a: amount, to, inBlock }, bal: 0n });
     toast(!inBlock ? UNMINED : to ? `Sent ${exact(amount)} ETH to ${short(to)}.` : `${exact(amount)} ETH is in your private balance.`);
@@ -4821,7 +5277,7 @@ const TOKENS = (SHOW_ALL ? Object.entries(TOKEN_POOLS) : []).flatMap(([chainId, 
 const tokOf = (k, c = null) => TOKENS.find((t) => t.key === lc(k) && (!c || t.chain === c)) || null;
 const tokIcon = (t, cls = 'sm') => (TOKEN_LOGOS[t.key] ? html`<img class="tk ${cls}" src="${TOKEN_LOGOS[t.key]}" alt="" aria-hidden="true">` : html`<svg class="tk ${cls}" aria-hidden="true"><use href="#tk-${t.key}"/></svg>`);
 const plainOf = (v, dec) => fmt(v, dec, dec).replace(/,/g, '');
-const tkBlank = () => ({ W: null, for: null, bal: null, notes: [], quote: null, qErr: null, err: null, syncing: null, at: 0, self: false, pool: null, poolAt: 0 });
+const tkBlank = () => ({ W: null, for: null, bal: null, notes: [], quote: null, qErr: null, others: null, err: null, syncing: null, at: 0, self: false, pool: null, poolAt: 0 });
 const TK = Object.fromEntries(TOKENS.map((t) => [t.id, tkBlank()]));
 S.tok = tokOf(readJson(TOK_PREF) || '', S.chain);
 
@@ -4865,7 +5321,35 @@ function tokSigner(t) {
   s.batch = (calls, sent) => sendBatch(t.chain, calls, sent);
   return s;
 }
-const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=c4135f43'));
+const ROUTE_MOD = lazy(() => import('/swap/route.js?cb=5238ddec'));
+const PAY_WITH = lazy(() => import('/pay-with.js?cb=972e50fe'));
+const PAY_TOKENS = lazy(async () => { const [PW, L] = await Promise.all([PAY_WITH(), import('/swap/tokens.js?cb=73f33d2c')]); return PW.payTokens(L.LIST); });
+// Waits for a transaction of the wallet's own on chain `c`; a failed one throws (`failed` says what did not happen).
+async function minedOn(c, h, failed = 'The approval failed. Nothing was lost but its network fee.') {
+  for (let i = 0; i < 120; i++) { const s = await receiptOf(c, h, true).catch(() => null); if (s === 'ok') return; if (s === 'reverted') throw Object.assign(new Error(failed), { said: true }); await sleep(3000); }
+  throw Object.assign(new Error('It has not landed yet. Check your wallet before sending anything again.'), { said: true });
+}
+// A deposit (or a deposit to someone's pool address) paid with token `t`: the price read again, held to what was shown and 1% over; the zap let take
+// exactly the sale's amount (an allowance in place, a permit, the approval in one batch with the deposit, or an approval first); then the deposit, the
+// zap's call in place of the pool's. A wallet that turns the batch down gets the approval on its own first and the deposit after it.
+async function payWithDeposit(c, W, { t, a, to = null, toR = null, shown, step }) {
+  const [PW, m] = await Promise.all([PAY_WITH(), mods()]), read = readOn(c), deadline = BigInt((await chainClock(c))() + 1200);
+  step('reading the price again');
+  const r = await PW.quoteDeposit({ ethCall: read, token: t.a, dec: t.d, depositWei: a, from: S.wallet, deadline });
+  if (!r) throw Object.assign(new Error(`No onchain route sells ${t.s} for this deposit right now. Nothing was sent.`), { said: true });
+  if (shown != null && r.amountIn > PW.mostOf(shown)) throw Object.assign(new Error(`The price moved: the deposit now takes ${fmt(r.amountIn, t.d, 6)} ${t.s}. Nothing was sent; check it and press again.`), { said: true });
+  const sg = { ...signerFor(c), address: S.wallet, batch: (calls, sent) => sendBatch(c, calls, sent), canBatch: () => canBatch(c),
+    signTyped: async (typed) => { await ensureChain(c.chainId); return S.provider.request({ method: 'eth_signTypedData_v4', params: [S.wallet, JSON.stringify(typed)] }); } };
+  const pull = await PW.zapPullWith({ ethCall: read, signer: sg, mined: (h) => minedOn(c, h), calldata: async () => (await import('/evm-pool-gateway.js')).calldata, token: t.a, sym: t.s, amount: r.amountIn, deadline, onStep: step });
+  const zap = (tx) => m.zapDeposit(PW.ZAP, tx, { token: t.a, amountIn: r.amountIn, swap: r.callData, pull });
+  const run = (selfCall) => (to ? pqSend(toR || {}, (pq, plain) => W.depositTo({ to, amount: a, selfCall, onStep: step, pq, plain })) : W.deposit({ amount: a, selfCall, onStep: step }));
+  if (!pull.before?.length) return run(zap);
+  return run((tx) => ({ ...zap(tx), before: pull.before })).catch(async (e) => {
+    if (!e?.noBatch) throw e;
+    for (const call of pull.before) { step(call.data.endsWith('0'.repeat(64)) ? 'reset the allowance' : 'approve'); await minedOn(c, await sg.send(call)); }
+    return run(zap);
+  });
+}
 const readOn = (c) => async (to, data) => (await rpcOn(c))('eth_call', [{ to, data }, 'latest']);
 const tokenBalanceOf = async (t, who) => BigInt(await readOn(t.chain)(t.token, '0x70a08231' + strip(who).toLowerCase().padStart(64, '0')));
 // USDT on Ethereum changes an allowance only through zero
@@ -4905,8 +5389,13 @@ async function tokPull(t, amount, step) {
   return tokApprove(t, amount, step, acc.allowed);
 }
 
-// A token pool's chain as its wallet takes it (the relay's address it expects is that chain's, which the wallet knows).
-const tokChain = async (t) => ({ chainId: t.chainId, pool: t.pool, router: t.router, token: t.token, rpc: await rpcOn(t.chain), deployBlock: t.from, confirmations: t.chain.confirmations, logChunk: t.chain.logChunk, maxRelayFee: t.maxRelayFee });
+// A token pool's chain as its wallet takes it. A chain's registered multi-keeper is projected to this pool's route and pinned to the same relayer address.
+const tokChain = async (t) => {
+  const [rpc, o] = await Promise.all([rpcOn(t.chain), openRelaysFor(t.chain).then(() => import('/evm-pool-open-relays.js?cb=7f300089'))]);
+  const keepers = o.keepersForPool(t.chain.keepers, t.chainId, t.id);
+  listRelays(t.chainId, keepers);      // the sealed community route takes the projected URL too, not only the native pool's
+  return { chainId: t.chainId, pool: t.pool, router: t.router, token: t.token, rpc, deployBlock: t.from, confirmations: t.chain.confirmations, logChunk: t.chain.logChunk, maxRelayFee: t.maxRelayFee, keepers };
+};
 async function tokWallet(t) {
   const st = TK[t.id];
   if (st.W && st.for === S.key.pubHex) return st.W;
@@ -4926,7 +5415,7 @@ function tokSync(t, fresh = false) {
     const W = await tokWallet(t);
     const [s, q] = await Promise.all([W.sync(), W.quote().then((x) => x, (e) => { st.qErr = e; return null; })]);
     if (S.key?.pubHex !== pub || st.W !== W) return;
-    Object.assign(st, { bal: s.balance, notes: W.notes().map((n) => BigInt(n.v)), err: null, at: Date.now(), ...(q ? { quote: q, qErr: null } : {}) });
+    Object.assign(st, { bal: s.balance, notes: W.notes().map((n) => BigInt(n.v)), err: null, at: Date.now(), ...(q ? { quote: q, qErr: null, others: null } : {}) });
   }).catch((e) => { if (S.key?.pubHex === pub) Object.assign(st, { err: e, at: Date.now() }); })
     .finally(() => { if (st.syncing === p) st.syncing = null; paintAssets(); if (S.tok === t) { paintBal(); if (!S.busy) FORM.check?.(); } });
   return p;
@@ -5003,7 +5492,7 @@ async function tokAct(btn, fn) {
   try { await st.syncing?.catch(() => {}); await fn(step, t); }
   catch (e) {
     err = e;
-    if (e?.feeMoved != null) st.quote = null;
+    if (e?.feeMoved != null) Object.assign(st, { quote: null, others: null });
     say(status, html`<span class="err">${e?.feeMoved != null ? `The relay fee changed to ${fmt(e.feeMoved, t.dec, 6)} ${t.sym}. Check it and press again.` : errText(e)}</span>${relayTrouble(e) && !st.self && (S.tab === 'send' || S.tab === 'withdraw') ? html` <button class="link" type="button" id="use-wallet">Send it from your wallet instead</button>` : ''}`);
   } finally {
     clearInterval(timer);
@@ -5024,7 +5513,18 @@ const tokAmountField = (id, label, t, extra = '') => html`
   <div class="amt"><input id="${id}" inputmode="decimal" data-dec="${t.dec ?? 18}" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="${label}"><span class="u">${tokIcon(t)}${t.sym}</span></div>`;
 // A spend goes through the relay, its fee in the token out of the private balance, or from the wallet (no relay fee, the wallet seen as sender).
 const tokRelay = (t) => !TK[t.id].self && !!t.keeper;
-const tokFee = (t) => { const q = TK[t.id].quote; return !tokRelay(t) ? 0n : q?.fee != null && q.fee !== '' ? BigInt(q.fee) : null; };
+const tokFee = (t) => { const q = TK[t.id].quote; if (!tokRelay(t)) return 0n; if (q?.fee != null && q.fee !== '') return BigInt(q.fee); tokOthers(t); return null; };
+// A token pool's askOthers: its built-in relay could not quote, and a form needs the fee (syncChain says why only then).
+function tokOthers(t) {
+  const st = TK[t.id], W = st.W, pub = S.key?.pubHex;
+  if (!W || !st.qErr || st.others != null || !t.chain.keepers?.length) return;
+  const p = st.others = W.spendQuote().catch(() => null).then((q) => {
+    if (st.W !== W || S.key?.pubHex !== pub || st.others !== p) return;
+    st.others = q || false;
+    if (q && !st.quote) st.quote = q;
+    if (S.tok === t && !S.busy) { paintBal(); FORM.check?.(); }
+  });
+}
 const tokRoute = (t) => html`<p class="route">${tokRelay(t)
   ? html`Sent by the relay, no network fee to pay${tokFee(t) != null ? html` · relay fee at most <b class="num">${tokUp(capOf(tokFee(t)), t.dec)} ${t.sym}</b>, from your private balance` : ''} · <button class="link" type="button" data-troute="wallet">send from my wallet instead</button>`
   : html`Sent from your wallet${S.wallet ? html` <span class="nw">${viewAddr(S.wallet)}</span>` : ''}: you pay the network fee, no relay fee${t.keeper ? html` · <button class="link" type="button" data-troute="relay">use the relay</button>` : ''}`}</p>`;
@@ -5143,8 +5643,10 @@ function tokWithdraw(f, t) {
   const to = $('#f-to'), amt = $('#f-amt'), go = $('#f-go'), rc = $('#f-rcpt');
   const ok = (a) => isAddr(a) && !badSum(a) && payable(a) && ![lc(t.pool), lc(t.router), lc(t.token)].includes(lc(a));
   FORM.check = () => {
-    const a = parseUnits(amt.value, t.dec), raw = to.value.trim();
+    const a = parseUnits(amt.value, t.dec), raw = wto(to);
     go.disabled = true; rc.hidden = true; tokMaxOn(t);
+    const nm = wtoSay(to);
+    if (nm) { mount(rc, html`<p class="note${nm.err ? ' err" role="alert' : ''}">${nm.err || nm.wait}</p>`); rc.hidden = false; return; }
     if (raw && !isAddr(raw) && !/^0x[0-9a-fA-F]{0,39}$/.test(raw)) { mount(rc, html`<p class="note err" role="alert">${/^bp1/i.test(raw) ? 'That is a pool address. Use Send to pay it privately.' : /^0x/i.test(raw) ? NOT_ADDR : 'Withdraw takes a 0x address. To pay a Tacit address or a name, use Send.'}</p>`); rc.hidden = false; return; }
     if (raw && !ok(raw) && isAddr(raw)) { mount(rc, html`<p class="note err" role="alert">${badSum(raw) ? SUM_MSG : 'Not an address to pay.'}</p>`); rc.hidden = false; return; }
     if (!raw || !a || !ok(raw)) return;
@@ -5155,7 +5657,7 @@ function tokWithdraw(f, t) {
   $('#f-me')?.addEventListener('click', () => { to.value = S.wallet; to.dispatchEvent(new Event('input')); });
   $('#f-max')?.addEventListener('click', () => { const v = tokMax(t); amt.value = v ? plainOf(v, t.dec) : ''; amt.dispatchEvent(new Event('input')); });
   go.onclick = () => tokAct(go, async (step) => {
-    const amount = parseUnits(amt.value, t.dec), dest = to.value.trim();
+    const amount = parseUnits(amt.value, t.dec), dest = wto(to);
     if (!amount) throw new Error('Enter an amount.');
     if (!ok(dest)) throw new Error('Enter an Ethereum address to pay.');
     const W = await tokWallet(t), relay = tokRelay(t), fee = tokFee(t);
@@ -5282,7 +5784,10 @@ function applyHash() {
   const tok = tokOf(q.get('asset') || words.find((w) => tokOf(w)) || '', c), asked = (q.get('asset') || '').trim();
   // an asset with no pool here on that chain is not read as ETH, whose units differ
   if (asked && !tok && lc(asked) !== 'eth') return toast(`This link asks for ${noteOf(asked)}${c ? ` on ${c.full}` : ''}, which this page does not take, so nothing was filled in.`, true);
-  const bp = (q.get('pay') || '').trim(), n = (q.get('n') || '').trim().toLowerCase(), amount = parseUnits((q.get('amount') || '').trim().replace(/(\.\d*?)0+$/, '$1'), tok?.dec ?? 18) || null;
+  const bp = (q.get('pay') || '').trim(), amtText = (q.get('amount') || '').trim();
+  // the values of a request link are short: one that is not is not a request (a name of thousands of labels would be hashed and asked of the chain a label at a time, and the link stays in the address bar)
+  if (bp.length > 400 || amtText.length > 64) return toast('This link is too long to be a payment request, so nothing was filled in.', true);
+  const n = (q.get('n') || '').trim().toLowerCase(), amount = parseUnits(amtText.replace(/(\.\d*?)0+$/, '$1'), tok?.dec ?? 18) || null;
   const pfText = (q.get('proof') || '').trim(), pf = /^([a-z0-9]+):(0x[0-9a-f]{64}):([01]):([0-9a-f]{1,64})$/i.exec(pfText);
   if (pf && chainOf(pf[1]) && PROOF.v?.src !== pfText) { PROOF.v = { chain: chainOf(pf[1]), tx: pf[2], k: Number(pf[3]), e: BigInt('0x' + pf[4]), src: pfText }; PROOF.res = null; }
   const gs = lc((q.get('gift') || '').trim());
@@ -5301,6 +5806,12 @@ function applyHash() {
     if (REQ.v?.src !== h) {
       // held: opened while a payment ran, so its chain, token and the Send tab are not taken up here; act does once the payment ends (takeUpHeld)
       REQ.v = { bp, n: /^[0-9a-f]{1,64}$/.test(n) && !tok ? n : null, ns: /^[0-9a-f]{128}$/i.test((q.get('ns') || '').trim()) && !tok ? q.get('ns').trim() : null, amount, note: noteOf(q.get('for')), src: h, tok, held: S.busy > 0 };
+      // the payee's post-quantum key, which their link carries (base64url, or hex): kept by its hash, and the request is paid sealed to it
+      const pqText = (q.get('pq') || '').trim();
+      if (pqText && !tok) {
+        const req = REQ.v;
+        req.pqWait = pqLearn(/^[0-9a-f]{2368}$/i.test(pqText) ? hexToBytes(pqText) : unb64url(pqText)).then((kh) => { if (kh) req.kemHash = hexToBytes(kh); }).catch(() => {});
+      }
       const was = paidReqs()[h], wc = was && chainOf(was.chain);
       // a record with no hash: a payment of it began in this browser and the page closed before it was out (beginPaid)
       if (wc) { try { Object.assign(REQ.v, { paid: { h: was.h || null, c: wc, a: BigInt(was.a), self: !!was.self }, state: !was.h ? 'started' : was.mined ? 'before' : 'pending', paidAt: was.at, restored: true }); } catch {} }

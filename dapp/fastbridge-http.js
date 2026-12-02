@@ -25,8 +25,8 @@ export function makeCounter(call) {
       if (r.status !== 200 || !r.body) throw fail(r, 'the liquidity provider did not give its terms');
       return r.body;
     },
-    async quote(amount, riskClass) {
-      const r = await call('POST', '/quote', { amount: String(amount), ...(riskClass === undefined ? {} : { riskClass }) });
+    async quote(amount, { lineage = false, riskClass } = {}) {
+      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}), ...(riskClass !== undefined ? { riskClass } : {}) });
       if (r.status !== 200 || !r.body) throw fail(r, 'no quote');
       return r.body;
     },
@@ -36,7 +36,7 @@ export function makeCounter(call) {
     async extend({ quoteId, txid, lock = null, offer = null }) { return answered(await call('POST', '/extend', { quoteId, txid, ...(lock ? { lock } : {}), ...(offer ? { offer } : {}) }), 'the reservation was not extended'); },
     async getEvmOffer(swapIdHex) {
       const r = await call('GET', `/swap/${swapIdHex}/offer`);
-      if (r.status === 404) return null;
+      if (r.status === 404 || (r.status === 200 && r.body && r.body.offer === null)) return null;
       if (r.status !== 200 || !r.body) throw fail(r, 'the pool lock\'s offer could not be read');
       return r.body;
     },

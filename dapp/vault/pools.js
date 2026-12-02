@@ -1,7 +1,8 @@
-import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=3c1d1b84';
-import * as M from '/vault/math.js?cb=ac1ed53e';
+import { word, addrWord, wordAt, SEL, encApprove } from '/vault/chain.js?cb=d6944a3e';
+import * as M from '/vault/math.js?cb=57814eee';
 import { MULTICALL3, batchSupport, simulateBundle, sendBundle } from '/vault/batch.js?cb=4beda57b';
 import { planReopen } from '/vault/reopen.js?cb=40aab9d5';
+import { quoteBuy, GAS_KEEP as BUY_GAS } from '/vault/close.js?cb=616e20d7';
 
 const WAD = 10n ** 18n, ZERO = '0x0000000000000000000000000000000000000000';
 const MIN_LIQUIDITY = 1000n, EMPTY_LP = 1000000n;
@@ -99,7 +100,7 @@ export function reopenSteps(m, pool, factory, plan, from) {
 export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthOf, symOf, connect, txLink, onChange }) {
   // `add`: whether the add-liquidity form is open, null until the holder opens or closes it (until then a market not yet open, a holder's own
   // liquidity or an amount typed opens it)
-  const P = { by: {}, busy: false, key: null, sel: {}, side: 's', text: { s: '', q: '' }, shape: '', msg: '', reading: {}, failed: false, camp: null, campAt: 0, campFor: null, add: null };
+  const P = { by: {}, busy: false, key: null, sel: {}, side: 's', text: { s: '', q: '' }, shape: '', msg: '', reading: {}, failed: false, camp: null, campAt: 0, campFor: null, add: null, rm: null };
   const recipient = cfg?.recipient || ZERO, quotes = cfg?.quotes || {};
   const keys = [...new Set((cfg?.markets || []).map((k) => k.vault))];
   const quoteByAddr = (a) => Object.entries(quotes).map(([sym, q]) => ({ sym, ...q })).find((q) => (q.addr || ZERO).toLowerCase() === a.toLowerCase()) || null;
@@ -190,7 +191,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         hold.push({ to: synth, data: SEL.balanceOf + acct }, { to: synth, data: SEL.allowance + acct + addrWord(cfg.factory) });
         for (const s of qsyms) { const q = quotes[s]; hold.push(...(q.addr ? [{ to: q.addr, data: SEL.balanceOf + acct }, { to: q.addr, data: SEL.allowance + acct + addrWord(cfg.factory) }] : [{ to: MULTICALL3, data: SELS.ethBalance + acct }])); }
       }
-      const r = await batch([...calls, ...hold]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
+      const palw = acc ? markets.flatMap((x) => (x.m.quote.addr ? [{ to: x.m.quote.addr, data: SEL.allowance + acct + addrWord(x.pool) }] : [])) : [];   // what the account has let each pool take of its token quote (a purchase from the pool, vault/close.js)
+      const r = await batch([...calls, ...hold, ...palw]), w = (i) => (r[i] == null ? null : wordAt(r[i], 0));
       markets = markets.map((x, i) => {
         const b = i * per;
         return { ...x, exists: w(b) === 1n, r0: w(b + 1) ?? 0n, r1: w(b + 2) ?? 0n, supply: w(b + 3) ?? 0n, sqrtNow: w(b + 4), mine: acc ? w(b + 5) ?? 0n : 0n };
@@ -200,6 +202,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         let j = markets.length * per;
         held.acc = acc; held.balS = w(j++) ?? 0n; held.allowS = w(j++) ?? 0n; held.quote = {};
         for (const s of qsyms) { const bal = w(j++) ?? 0n; held.quote[s] = { bal, allow: quotes[s].addr ? w(j++) ?? 0n : 2n ** 256n - 1n }; }
+        markets = markets.map((x) => (x.m.quote.addr ? { ...x, allowP: w(j++) ?? 0n } : { ...x, allowP: null }));
       }
       P.by[key] = { markets, hold: held, discAt, at: Date.now() };
       if (key === P.key) P.failed = false;
@@ -293,7 +296,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         <p class="hint" id="pl-hint"></p>
         <button class="btn" id="pl-go" type="button"></button>
         </details>
-        ${st.mine > 0n ? '<div class="chips" id="pl-rm" role="group" aria-label="Take liquidity out"><button type="button" data-rm="25">Take 25%</button><button type="button" data-rm="50">50%</button><button type="button" data-rm="100">All</button></div>' : ''}
+        ${st.mine > 0n ? '<div class="rmbox" id="pl-rmbox"><p class="rwd-h">Withdraw your liquidity</p><div class="chips" id="pl-rm" role="group" aria-label="How much liquidity to withdraw"><button type="button" data-rm="25" aria-pressed="false">25%</button><button type="button" data-rm="50" aria-pressed="false">50%</button><button type="button" data-rm="75" aria-pressed="false">75%</button><button type="button" data-rm="100" aria-pressed="false">All</button></div><p class="hint" id="pl-rm-hint"></p><button class="btn ghost" id="pl-rm-go" type="button" disabled></button></div>' : ''}
         ${statusBox()}`);
       bit('#pl-s').value = P.text.s; bit('#pl-q').value = P.text.q;
     }
@@ -312,9 +315,21 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       r.hidden = html == null; if (html != null) setText(cell, html);
     }
     const block = bit('#pl-reward'); if (block) block.hidden = camp.bonus == null && camp.earn == null;
+    drawRm(st);
     setText('#pl-bs', st.balS == null ? '' : `Balance ${esc(sFmt(st.balS, 4))} · Max`);
     setText('#pl-bq', st.balQ == null ? '' : `Balance ${esc(qFmt(m, st.balQ, 4))} · Max`);
     drawButton(st);
+  }
+  // Withdrawing is two steps: pick how much (the chips only select), read what comes back, then confirm.
+  function drawRm(st) {
+    const go = bit('#pl-rm-go'); if (!go) return;
+    const m = st.m, sym = symOf(P.key), qs = m.quote.sym, pct = P.rm;
+    for (const b of el.querySelectorAll('#pl-rm button')) b.setAttribute('aria-pressed', String(Number(b.dataset.rm) === pct));
+    if (!pct || !(st.mine > 0n) || !(st.supply > 0n)) { setText('#pl-rm-go', 'Choose how much'); go.disabled = true; const h = bit('#pl-rm-hint'); if (h && h.__h !== 'pick') { h.__h = 'pick'; h.textContent = 'Pick a share of your liquidity. You get both tokens back, in the pool’s current proportion.'; } return; }
+    const lp = st.mine * BigInt(pct) / 100n, r = m.synthIs1 ? { s: st.r1, q: st.r0 } : { s: st.r0, q: st.r1 };
+    const hint = `You get about ${qFmt(m, lp * r.q / st.supply, 4)} ${qs} + ${sFmt(lp * r.s / st.supply, 4)} ${sym}, sent to your wallet. You can withdraw the rest later.`;
+    const h = bit('#pl-rm-hint'); if (h && h.__h !== hint) { h.__h = hint; h.textContent = hint; }
+    setText('#pl-rm-go', pct === 100 ? 'Withdraw all' : `Withdraw ${pct}%`); go.disabled = P.busy;
   }
   function drawButton(st) {
     const go = bit('#pl-go'), hint = bit('#pl-hint');
@@ -353,6 +368,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     setText('#pl-go', esc(label)); go.disabled = dis;
     if (hint) { const h = esc(why || note); if (hint.__h !== h) { hint.__h = h; hint.textContent = why || note; } }
     for (const b of el.querySelectorAll('#pl-rm button, #pl-pick button')) b.disabled = P.busy;
+    if (bit('#pl-rm-go')) drawRm(st);
   }
   function mirror(st) {
     const m = st.m, other = P.side === 's' ? 'q' : 's', pl = planNow(st), box = bit(`#pl-${other}`);
@@ -459,7 +475,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       if (!st || !(st.mine > 0n)) throw new Error('There is nothing to take out.');
       const lp = st.mine * BigInt(pct) / 100n, o0 = lp * st.r0 / st.supply, o1 = lp * st.r1 / st.supply;
       if (!(lp > 0n)) throw new Error('That is too small.');
-      await send(from, st.pool, SELS.removeLiquidity + word(lp) + word(o0 * 99n / 100n) + word(o1 * 99n / 100n) + addrWord(from), 0n, 'Taken out.');
+      await send(from, st.pool, SELS.removeLiquidity + word(lp) + word(o0 * 99n / 100n) + word(o1 * 99n / 100n) + addrWord(from), 0n, 'Withdrawn. Both tokens are back in your wallet.');
+      P.rm = null;
     });
   }
 
@@ -478,17 +495,18 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const st = view(P.key);
     if (!st) return;
     const b = e.target.closest('#pl-bs, #pl-bq'), rm = e.target.closest('[data-rm]'), mk = e.target.closest('[data-m]');
-    if (mk && !P.busy) { P.sel[P.key] = mk.dataset.m; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; draw(); return; }
+    if (mk && !P.busy) { P.sel[P.key] = mk.dataset.m; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; P.rm = null; draw(); return; }
     if (b && !P.busy) {
       const side = b.id === 'pl-bs' ? 's' : 'q', a = maxOf(st, side), dec = side === 's' ? 18 : st.m.quote.dec;
       P.side = side; P.text[side] = a > 0n ? M.plain(a, dec) : ''; bit(`#pl-${side}`).value = P.text[side];
       mirror(st); drawButton(st); return;
     }
-    if (rm && !P.busy) { take(Number(rm.dataset.rm)); return; }
+    if (rm && !P.busy) { P.rm = Number(rm.dataset.rm); drawRm(st); return; }
+    if (e.target.closest('#pl-rm-go') && !P.busy) { if (P.rm) take(P.rm); return; }
     if (e.target.closest('#pl-go') && !P.busy) act();
   });
   function show(key) {
-    if (key !== P.key) { P.key = key; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; }
+    if (key !== P.key) { P.key = key; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; P.rm = null; }
     draw();
     for (const k of keys) if (!V(k) && synthOf(k)) read(k);
     readCampaign();
@@ -510,5 +528,21 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   // whether some market of `key` holds liquidity at a price it trades at
   // (null until the markets of `key` have been read)
   const live = (key) => (!keys.includes(key) || !V(key) ? null : list(key).some((m) => seeded(m) && !drained(m) && inRange(m)));
-  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live };
+  // The cheapest way to buy `want` of the vault's token now, from the pools as last read (vault/close.js quoteBuy), with what the account holds of the quote and has let the pool take:
+  // { ok: true, pool, tokenIn, amountIn, maxIn, out, minOut, qsym, qdec, bal, allow, tier, fee } or { ok: false, why: 'reading' | 'none' (no market trades) | 'thin' (none can sell that much) }.
+  // A market the account cannot pay for comes last; among those of one quote the one that takes the least wins.
+  function buyPlan(key, want) {
+    const v = V(key);
+    if (!v) return { ok: false, why: 'reading' };
+    const trading = list(key).filter((x) => seeded(x) && !drained(x) && inRange(x));
+    if (!trading.length) return { ok: false, why: 'none' };
+    const mine = v.hold?.acc && W.account && v.hold.acc.toLowerCase() === W.account.toLowerCase() ? v.hold : null;
+    const found = trading.map((x) => ({ x, q: quoteBuy(x.m, { supply: x.supply, r0: x.r0, r1: x.r1 }, want) })).filter((c) => c.q).map((c) => ({ ...c, bal: mine?.quote?.[c.x.m.quote.sym]?.bal ?? null }));
+    if (!found.length) return { ok: false, why: 'thin' };
+    const poor = (c) => (c.bal != null && c.bal < (c.q.tokenIn === ZERO ? c.q.maxIn + BUY_GAS : c.q.maxIn) ? 1 : 0);
+    found.sort((a, b) => poor(a) - poor(b) || (a.x.m.quote.sym === b.x.m.quote.sym ? (a.q.maxIn < b.q.maxIn ? -1 : a.q.maxIn > b.q.maxIn ? 1 : 0) : 0));
+    const { x, q, bal } = found[0];
+    return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
+  }
+  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }

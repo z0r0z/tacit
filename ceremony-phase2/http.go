@@ -116,6 +116,10 @@ func (c *Coordinator) Handler() http.Handler {
 		isHead := n == fmt.Sprintf("phase2-%d", c.state.HeadIndex)
 		c.mu.Unlock()
 		if holder && isHead {
+			if err := c.CheckSource(tok, c.clientIP(r), false); err != nil {
+				writeErr(w, err)
+				return
+			}
 			cw := &countingWriter{ResponseWriter: w, flush: func(k int64) { c.headServed(tok, k) }}
 			defer cw.done()
 			w = cw
@@ -149,7 +153,32 @@ func (c *Coordinator) Handler() http.Handler {
 		}
 		writeJSON(w, 200, st)
 	})
+	mux.HandleFunc("POST /api/community", func(w http.ResponseWriter, r *http.Request) {
+		if c.PrioritySecret == "" || r.Header.Get("X-Ceremony-Priority-Key") != c.PrioritySecret {
+			writeJSON(w, 404, map[string]string{"error": "not found"})
+			return
+		}
+		var body struct {
+			Supporter string   `json:"supporter"`
+			Level     int      `json:"level"`
+			Signals   []string `json:"signals"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 2048)).Decode(&body); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid community proof"})
+			return
+		}
+		st, err := c.UpgradeCommunity(token(r), body.Supporter, body.Level, body.Signals)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, 200, st)
+	})
 	mux.HandleFunc("POST /api/claim", func(w http.ResponseWriter, r *http.Request) {
+		if err := c.CheckSource(token(r), c.clientIP(r), false); err != nil {
+			writeErr(w, err)
+			return
+		}
 		s, err := c.Claim(token(r))
 		if err != nil {
 			writeErr(w, err)
@@ -186,6 +215,10 @@ func (c *Coordinator) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 411, map[string]string{"error": "the upload needs a Content-Length"})
 		return
 	}
+	if err := c.CheckSource(token(r), c.clientIP(r), true); err != nil {
+		writeErr(w, err)
+		return
+	}
 	t, until, err := c.beginUpload(token(r), r.ContentLength)
 	if err != nil {
 		writeErr(w, err)
@@ -203,7 +236,7 @@ func (c *Coordinator) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	name := f.Name()
 	defer os.Remove(name) // a no-op once the file became the head
-	n, err := io.Copy(f, &floorReader{r: http.MaxBytesReader(w, r.Body, r.ContentLength), t0: time.Now()})
+	n, err := io.Copy(f, &floorReader{r: http.MaxBytesReader(w, r.Body, r.ContentLength), t0: time.Now(), size: r.ContentLength, limit: until.Add(c.slotCap() / 8)})
 	if err == nil && n != r.ContentLength {
 		err = io.ErrUnexpectedEOF
 	}

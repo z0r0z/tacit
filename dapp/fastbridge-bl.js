@@ -48,6 +48,13 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 
+// The most all the bumps of a lock may pay: 1% of the amount, or more for a small amount (up to `lockBumpMaxSats` and `lockBumpShareBps` of it), never past what its change holds
+export function lockBumpCap(amount, changeValue, policy = {}) {
+  const a = Number(amount), pct = Math.floor((a * (policy.lockBumpMaxBps ?? 100)) / 10000);
+  const small = Math.min(policy.lockBumpMaxSats ?? 1500, Math.floor((a * (policy.lockBumpShareBps ?? 600)) / 10000));
+  return Math.min(Math.max(pct, small), Number(changeValue) - 547);
+}
+
 export function makeBitcoinLocker(ctx) {
   const { seed, store, policy, btc, evm, counter } = ctx;
   const secrets = (rec) => X.deriveSwapSecrets({ seed, swapId: hexToBytes(rec.id) });
@@ -148,9 +155,11 @@ export function makeBitcoinLocker(ctx) {
     }));
     return { recs, pair };
   }
+  // A swap that ended 'aborted' (its lock never went out before the quote ran out) holds nothing: its note is free and a new swap may take its place.
+  const inSwap = async (id) => { const r = await store.get(id); return !!r && r.phase !== 'aborted'; };
   async function startBatch(args) {
     const { recs } = await buildSatsBatch(args);
-    for (const r of recs) if (await store.get(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
+    for (const r of recs) if (await inSwap(r.id)) throw new Error('fastbridge: this coin is already part of a swap');
     for (const r of recs) await store.put(r);
     return recs;
   }
@@ -160,7 +169,8 @@ export function makeBitcoinLocker(ctx) {
     return { fee: pair.revealFee, vsize: btc.tx.vsizeOf(pair.revealTx), ...(change > 0 ? { change: { vout: change, value: pair.revealTx.outputs[change].value } } : {}) };
   }
   // A lock of sats that a block went by without is bumped (child pays for parent) from its change: a child whose fee lifts the two to the rate the explorers give
-  // for the next block, never more than `lockBumpMaxBps` of the amount between all its bumps (1%), asked again after each block that still goes by without it, up
+  // for the next block, never more than lockBumpCap between all its bumps (1% of the amount, or for a small amount up to `lockBumpMaxSats` (1,500) when that is not over 6% of it:
+  // 1% of 26,000 sats cannot lift a lock out of a backlog, 2026-11-26), asked again after each block that still goes by without it, up
   // to `lockMaxBumps` times. The lock keeps its txid, which the counterparty holds. A bump that cannot be made changes nothing: the lock waits as it would have.
   async function bumpLock(rec) {
     if (!X.isSats(rec.asset) || policy.lockBump === false || !btc.tx.childSats || !rec.lock.change || rec.lock.fee == null || !rec.lock.vsize || !btc.tip) return;
@@ -169,8 +179,8 @@ export function makeBitcoinLocker(ctx) {
     if (tip < rec.bumpTip + (policy.lockBumpBlocks ?? 1)) return;
     const last = rec.cpfp || null;
     if ((last ? last.bumps : 0) >= (policy.lockMaxBumps ?? 4)) return;
-    const rate = Math.ceil(await btc.feeRate(0)), childVb = btc.tx.childVsize ? btc.tx.childVsize() : 110;
-    const cap = Math.min(Math.floor((Number(rec.amount) * (policy.lockBumpMaxBps ?? 100)) / 10000), rec.lock.change.value - 547);
+    const rate = Math.ceil(await (btc.nextFeeRate ? btc.nextFeeRate() : btc.feeRate(0))), childVb = btc.tx.childVsize ? btc.tx.childVsize() : 110;
+    const cap = lockBumpCap(rec.amount, rec.lock.change.value, policy);
     let fee = rate * (rec.lock.vsize + childVb) - rec.lock.fee;
     if (last) fee = Math.max(fee, last.fee + childVb + 1);                 // (a replacement pays more than the child it replaces, by the relay's increment)
     fee = Math.min(fee, cap);
@@ -183,12 +193,12 @@ export function makeBitcoinLocker(ctx) {
   async function start(args) {
     if (X.isSats(args.asset)) {
       const { rec } = await buildSats(args);
-      if (await store.get(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
+      if (await inSwap(rec.id)) throw new Error('fastbridge: this coin is already part of a swap');
       await store.put(rec);
       return rec;
     }
     if (!args.notes.length) throw new Error('fastbridge: no note to lock');
-    if (await store.get(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
+    if (await inSwap(hx(X.swapIdOf(args.notes[0].txid, args.notes[0].vout)))) throw new Error('fastbridge: this note is already part of a swap');
     const { rec } = await build(args);
     await store.put(rec);
     return rec;
@@ -285,7 +295,7 @@ export function makeBitcoinLocker(ctx) {
       case 'built': {
         // A lock already on the network moves on, whatever an earlier send was told. One that never went out is not sent once its quote has
         // run out (and a few minutes more), since the counterparty no longer holds the payout for it; its notes stay where they are.
-        const seen = (await btc.status(rec.lock.txid)).confirmations > 0 || (btc.fetchTx ? !!(await btc.fetchTx(rec.lock.txid)) : false);
+        const seen = (await btc.status(rec.lock.txid)).confirmations > 0 || (btc.fetchTx ? !!(await btc.fetchTx(rec.lock.txid, { quick: true })) : false);
         if (!seen) {
           if (rec.validUntil && ctx.now() > Number(rec.validUntil) + 600) return save(rec, { phase: 'aborted', why: 'the lock was not sent before the quote ran out' });
           await btc.broadcast(rec.lock, null);
@@ -330,7 +340,18 @@ export function makeBitcoinLocker(ctx) {
         return save(rec, { phase: 'offered', offeredAt: ctx.now(), offerWhy: null });
       }
       case 'offered': {
+        // A lock found again from the key: the provider is asked for its offer with a growing gap (a minute, doubling to a quarter hour), not at every pass, and with none
+        // seen after twenty minutes it is not coming: the swap goes to the refund. Until an offer is seen, the page says nothing of the provider sending anything.
+        const fromKey = !!rec.claimFromKey && !rec.offerSeen, looks = rec.offerLooks || 0;
+        if (fromKey && rec.offerLookAt && ctx.now() - rec.offerLookAt < Math.min(60 * 2 ** Math.min(looks, 4), 900)) return rec;
         const evmOffer = await counter.getEvmOffer(rec.id);
+        if (fromKey) {
+          if (!evmOffer) {
+            if (ctx.now() - rec.offeredAt > Math.min(policy.offerWaitSecs, 1200)) return save(rec, { phase: 'refund-wait', why: 'the provider sent no offer for it' });
+            return save(rec, { offerLookAt: ctx.now(), offerLooks: looks + 1 });
+          }
+          rec = await save(rec, { offerSeen: true });
+        }
         if (evmOffer && !/^[0-9a-f]{64}$/.test(strip(evmOffer.lockLeaf || ''))) return save(rec, { phase: 'refund-wait', why: 'offer: malformed lock leaf' });
         // An offer whose lock the pool does not show yet is waited for, not refused: the lock may still be landing.
         const position = evmOffer ? await evm.lockPosition(evmOffer.lockLeaf) : null;

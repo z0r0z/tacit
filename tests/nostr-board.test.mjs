@@ -99,3 +99,32 @@ test('the pages that read the board let the browser reach every relay', () => {
     for (const r of NOSTR_RELAYS) assert.ok(csp.includes(r), `${page} lets the page reach ${r}`);
   }
 });
+
+// A relay is somebody else's server: it can send a frame of megabytes, or more events than were asked for.
+test('a frame larger than any post is never parsed, and a relay cannot give more posts than were asked for', async () => {
+  const posts = Array.from({ length: 120 }, (_, i) => makePost(job(i + 1), { pool: POOL, nowSec: NOW / 1000 }));      // 120 real, distinct posts
+  const realParse = JSON.parse;
+  let big = 0;
+  class WS {
+    constructor() { setTimeout(() => this.onopen?.(), 0); }
+    send(s) {
+      const x = realParse(s);
+      if (x[0] !== 'REQ') return;
+      const out = (frame) => setTimeout(() => this.onmessage?.({ data: frame }), 0);
+      out('x'.repeat(300 * 1024));                                                           // a frame past the cap
+      out(JSON.stringify(['EVENT', x[1], { ...posts[0], content: 'y'.repeat(300 * 1024) }])); // an event too large for a frame
+      for (const e of posts) out(JSON.stringify(['EVENT', x[1], e]));
+      out(JSON.stringify(['EOSE', x[1]]));
+    }
+    close() {}
+  }
+  JSON.parse = (t, ...r) => { if (String(t).length > 100_000) big++; return realParse(t, ...r); };
+  try {
+    const b = makeNostrBoard({ pool: POOL, relays: ['wss://spam.example'], WS, now: () => NOW });
+    const jobs = await b.read({ limit: 50 });
+    assert.equal(big, 0, 'no frame of 300 KB reached the parser');
+    assert.equal(jobs.length, 50, 'of 120 real posts a relay sent, the 50 that were asked for are read');
+    const all = await makeNostrBoard({ pool: POOL, relays: ['wss://spam.example'], WS, now: () => NOW }).read({ limit: 200 });
+    assert.equal(all.length, 120, 'and with room for them all of them are');
+  } finally { JSON.parse = realParse; }
+});

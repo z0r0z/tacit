@@ -222,8 +222,13 @@ Each bridge a provider takes moves TAC out of its private pool balance, so it ru
    `maxPerDayTac` in a day. The treasury takes the permission back at any time with an approval of 0.
 
 It needs ETH at its address for the pull, the deposit and a settle sent from it when the relay is not sending them (enough for about 1.5 million gas at twice the gas price of the moment; `minEth` sets a floor under that). Its sends take turns with the settles the provider sends itself from the same
-address (one send at a time, each reading the nonce the one before left), so it does not wait for a quiet hour. An attempt that shielded is followed by the next after `afterShieldSecs` (default 60); one that failed, or found nothing to bring in, after `minIntervalSecs` (default 1800). Neither runs in a dry run, and the second needs a treasury in the config. A deposit whose settle fails stops it for good, with the deposit named in an alert: the TAC is
-in the pool's hands until it is settled. Try it first with a small `chunkTac` (100) and a small approval.
+address (one send at a time, each reading the nonce the one before left), so it does not wait for a quiet hour. An attempt that shielded is followed by the next after `afterShieldSecs` (default 60); one that failed, or found nothing to bring in, after `minIntervalSecs` (default 1800). Neither runs in a dry run, and the second needs a treasury in the config. Try it first with a small `chunkTac` (100) and a small approval.
+
+**A deposit whose settle did not go through** (the log says "settle timed out ... which it may have taken all the same") is in the pool, which holds it as pending until
+this key's own proof clears it, so the TAC is safe and is never deposited a second time. The provider keeps the deposit (its transaction and wrap number, in `refill.json`
+on the data disk) the moment it is mined, alerts once, asks the relay to settle it again every `resumeSecs` (default 300), and deposits nothing more until it is settled; a
+restart asks at once. When it is through it says so in an alert and refilling goes on, and a failure that lasts is alerted again every six hours. By hand, from a checkout:
+`FB_LP_KEY=<key> node tools/fastbridge-lp-settle.mjs <the deposit's transaction>` checks that the deposit is this key's and pending (add `--send` to settle it); it sends nothing else.
 
 ## Selling the other way (off unless switched on)
 
@@ -256,7 +261,9 @@ anything is switched on anywhere.
 | `FB_LP_REVERSE_MAX_TAC` | the most TAC out at once whatever is funded, up to 8 places (2000) |
 
 The same keys under `reverse` in the config file work too (`enabled`, `feeBps`, `flatFee`, `minAmount`, `maxAmount`, `maxOpen`, `maxTac`, `csvBlocks`, `anyTac`,
-`refreshSecs`, `validSecs`), and a value in the environment wins. The most a stream of requests can tie up is `maxOpen` sends, within `maxTac`, of what is at the
+`refreshSecs`, `validSecs`, `maxOpenPerClient`, `maxOpenPerBoard`), and a value in the environment wins. One client address holds one send at a time (`maxOpenPerClient`, 1; the
+key it asks with does not matter), and the requests that come with no address of their own share `maxOpenPerBoard` (2). The fee of the user's take is locked with the
+lock, as on the forward side: it is the user's when the swap is done and comes back to the provider with the note when it is not. The most a stream of requests can tie up is `maxOpen` sends, within `maxTac`, of what is at the
 address: a quote holds nothing, a start takes the note out of what is offered, and a note in a swap is never lent twice. The records are in `dataDir/reverse/`
 (`swaps`, `quotes`, `offers`, `evm-offers`); back up `reverse/swaps` as `swaps`.
 
@@ -332,6 +339,27 @@ everything it does is logged; a failure is alerted (at most hourly per kind).
   contract's keeper buys TAC with it for the reserve in its own small, spaced buys. `/info` `buyback: { on, to, startedAt, owedEth, routedEth, feesEth, sends, tacBought, lastTx, lastAt }`:
   `routedEth` is what reached the contract, `tacBought` (TAC wei) the provider's share of the contract's buys since its first send, pro rata to its part of the
   contract's ETH at each buy.
+- **Rebalancing its two sides** (`lib/rebalance.mjs`; off unless `FB_LP_REBALANCE=dry` or `on`). Every ETH-for-BTC swap drains Bitcoin and every BTC-for-ETH swap drains ETH, so one side accrues. When the ETH share of what it holds (private notes, public ETH above the gas reserve, and its Bitcoin at the market) leaves a band around half (`FB_LP_REBALANCE_BAND_BPS`, 1500: outside 35 to 65 percent), it swaps the surplus toward the middle on the cheaper of THORChain and MAYAChain (native ETH and BTC, no wrapped tokens): it unshields the ETH it needs from its own notes, sends it from its own address to the venue's vault with the quote's memo, and the BTC lands at its own reverse address. A swap pays a fixed outbound fee, so small ones are dear: it swaps at least `FB_LP_REBALANCE_MIN_ETH` (0.15), at most `FB_LP_REBALANCE_MAX_ETH` (0.3) at a time and `FB_LP_REBALANCE_MAX_DAY_ETH` (0.6) a day, and takes no quote that costs over `FB_LP_REBALANCE_MAX_COST_BPS` (120) against the market. Nothing is sent to an address one source gave: Ethereum must vouch for the vault (the venue's router, pinned in the code, has paid out of it at least three times in the last ~30 hours, and the router the node names must be that one), and where two or more nodes answer they must agree on it; with nothing to vouch for the vault, two must agree (`FB_LP_REBALANCE_NODES_THORCHAIN` / `_MAYACHAIN` set the lists), trading on both chains open, and the memo a plain swap to its own address. With `FB_LP_REBALANCE_FRESH=on` (off unless set) the ETH it sells goes out of an address used for that swap only: unshielded from its own notes to a key derived from the provider's key and a counter (`fresh.next` in its state; always found again from the key and the count), which holds the swap and `FB_LP_REBALANCE_FRESH_GAS_ETH` (0.0015) for gas, so the venue never sees the pool account and the pool sees withdrawals to many addresses; what is left of the gas stays at that address. The ETH it buys comes to such an address too (its memo names it), is waited for there, and is shielded from it by the auto-shield through the same wrap counter and pending record as the pool account's own deposits (`shieldFrom` in lib/shield.mjs; the pool does not tie a native-ETH deposit to who sends it), keeping what a deposit's gas needs. A Bitcoin send that has not confirmed after `FB_LP_REBALANCE_BUMP_SECS` (1800) is replaced by the same transaction (the same inputs, so the two cannot both be paid) at a quarter over the market fee, up to `FB_LP_REBALANCE_MAX_BUMPS` (4) times and `FB_LP_REBALANCE_MAX_FEE_RATE` (25 sat/vB); whichever of them confirms closes the swap. A swap is closed only when the venue says it has paid out (its status API: the outbound signed, and whether it was a refund), the next waits `FB_LP_REBALANCE_COOLDOWN_SECS` (7200) after that, and nothing is planned while the auto-shield has a deposit on its way into the pool: until then what it bought is in neither the balances nor the notes, and the sides read lopsided (a second swap was made that way on 11-27, an hour after the first). A swap is made only when two looks in a row (`FB_LP_REBALANCE_CONFIRM_LOOKS`, 2) call for it, and the Bitcoin it counts includes coins on their way between its own addresses, so one odd reading of a balance is never acted on. One swap at a time, each step kept before it is done; a restart never sends twice, and one that may have gone out stops it and alerts. A venue that is halted (THORChain halts a chain while its blocks stall) is skipped and the other is used. Start with `dry`: it logs and alerts what it would do. Selling BTC for ETH works the same way the other direction does: the sats are spent from the reverse address only (its confirmed plain coins that no swap names, never leaving under `FB_LP_REBALANCE_KEEP_SATS`, 150000, for the ETH-for-BTC side), in one transaction to the venue's vault with the memo in an OP_RETURN, change back to the reverse address, at a fee of at most 1% of the send; the vault must show recent outbound payments (OUT: or REFUND: memos spending from it) on Bitcoin; the ETH lands at the pool account, where the auto-shield takes it. The signed transaction is kept before it is sent, and sent again as the same bytes after a restart.
+- **Shielding its own ETH** (`lib/shield.mjs`; off unless `FB_LP_AUTO_SHIELD=on`). ETH sent to the pool account (`poolAccount`, the Ethereum address of the key) is plain
+  ETH until it is deposited into the pool as private notes; with this on the provider does that itself, the step `tools/fastbridge-lp-shield.mjs <ETH> --eth --send` is by
+  hand (the tool and the daemon share `lib/shield-core.mjs`). `FB_LP_SHIELD_RESERVE_ETH` (0.02, at least 0.0005) is the public ETH it never touches, for gas;
+  `FB_LP_SHIELD_MIN_ETH` (0.02) the smallest deposit; `FB_LP_SHIELD_EVERY_SECS` (600) the least gap between deposits. It deposits the balance less the reserve (whole 1e-8 units),
+  only while nothing is under way on the forward side (no open swap, hold or promise), one deposit at a time. Its state is `dataDir/upkeep/shield.json`
+  (`nextIndex`, and `pending` with the index, amount, account nonce and transaction): the pending deposit is written before it is sent, so a restart waits for it and settles it, and
+  never sends it again. The key's next wrap index is kept there; it is read from the pool's history (minutes) only when none is kept, once. Each deposit is first run as a call:
+  one that would revert is not sent, and a used index (`DepositExists`) stops auto-shield with an alert, to read the history again at the next start. A deposit that reverted also
+  stops it with an alert. A deposit whose settle fails is not stopped on: the settle is asked again, `FB_LP_SHIELD_EVERY_SECS` times the tries apart (at most an hour),
+  alerted on the first try and the sixth, and nothing new is deposited while it waits (the deposit is on the chain; a restart settles it too). ETH that falls by 0.01 or more with nothing of the provider's under way is alerted
+  and skipped. One log line per action (`auto-shield: ...`); `/info` `refill.autoShield: { on, halted, pending, shielded }`.
+- **Low-balance alerts** (always on; `lib/refill-watch.mjs`). Each goes through the alert (webhook, below), is said when it begins and again every four hours while it lasts, and
+  once more, as an info, when it ends:
+  `private ETH to lend is low` (free pool ETH under `FB_LP_ALERT_LOW_ETH`, 0.05: send ETH to `poolAccount`), `Bitcoin is low` (sats at the main and reverse addresses under
+  `FB_LP_ALERT_LOW_SATS`, 100000: send BTC to the address named), `the pool account is low on gas` (public ETH under `FB_LP_ALERT_LOW_GAS_ETH`, half the gas reserve unless set: send ETH to `poolAccount`; the auto-shield keeps the reserve and each deposit's own gas back, so it does not trip this) and
+  `ETH ... has sat unshielded` (public ETH over the reserve and the smallest deposit for 30 minutes with auto-shield off: run the tool or switch it on). `/info` shows the same
+  as `refill: { poolAccount, btcAddresses, freeEth, lowEth, sats, lowSats, publicEth, gasReserveEth, minChunkEth, alerting, autoShield }` (ETH in ETH, no secrets).
+
+To turn it on, the owner sets `FB_LP_AUTO_SHIELD=on` and `FB_LP_ALERT_WEBHOOK=<a Slack or Discord incoming-webhook URL>` in the service's environment on Render (a redeploy
+applies them). With no webhook the alerts are in the log only.
 
 ## Watching it
 
@@ -386,6 +414,8 @@ node tests/fastbridge-lp.test.mjs       # this service: API, quotes, store, expl
 node tests/fastbridge-reverse-service.test.mjs   # the reverse side: its service and the user's client over the same machines
 node tests/fastbridge-lp-reverse.test.mjs      # what the process puts around it: its key, options, notes and routing
 node tests/fastbridge-lp-upkeep.test.mjs       # a pair provider's upkeep: coin moves, accounting, the lean, note merges, buybacks
+node tests/fastbridge-lp-rebalance.test.mjs    # the rebalancing: when it swaps, which venue, and that nothing goes to an address the nodes do not agree on
+node tests/fastbridge-lp-wire.test.mjs         # the upkeep wired together starts (rebalancing, fresh addresses, auto-shield) with its dependencies stood in for
 node tests/fastbridge-fork.mjs          # the Ethereum side against the live pool on a mainnet fork (needs anvil, FORK, EXEC)
 ```
 

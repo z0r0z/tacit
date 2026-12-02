@@ -339,7 +339,7 @@ function btcBoardLane() {
       catch (e) { return /revert|execution|invalid/i.test(String(e && (e.shortMessage || e.message))) ? false : 'unchecked'; }
     },
     cycleLimit: CFG.reflectCycleLimit, gasLimit: CFG.reflectGasLimit, waitMs: CFG.btcStateBoardWaitSecs * 1000, maxWaitMs: CFG.btcStateBoardMaxWaitSecs * 1000,
-    perMBSecs: CFG.btcStateBoardSecsPerMB, maxBytes: CFG.btcStateBoardMaxBytes, log: boardLog,
+    perMBSecs: CFG.btcStateBoardSecsPerMB, maxBytes: CFG.btcStateBoardMaxBytes, unclaimedMs: CFG.btcStateBoardUnclaimedSecs * 1000, log: boardLog,
   });
   return btcBoard;
 }

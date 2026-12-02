@@ -4,7 +4,7 @@
 // private, and the relay bonds it. What the key holds in the private farms is the rewards page's panel (rewards/farms.js), on one
 // sign-in with the deposits. The borrow markets' pools are joined on the vault page: their tiles lead there.
 // Figures are read as /assets/ and /rewards/ read them (trade/farm-read.js, trade/lp-campaign.js), so a farm's APR is the same on each.
-import { makeConnect } from '/trade/connect.js?cb=41394526';
+import { makeConnect } from '/trade/connect.js?cb=644623fa';
 import { rpc, api, esc, usd, fmtUnits, parseUnits, plain, $ } from '/trade/util.js?cb=9c8b4133';
 import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
@@ -13,7 +13,7 @@ import { aprText, readPrecision, readSpot, readStake, privateFarms, poolWorthEth
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
 import { exitSaid, walletSettle, ownWhy } from '/farm-ops.js?cb=c5192cc4';
-import { quoteEthToToken } from '/swap/route.js?cb=c4135f43';
+import { quoteEthToToken } from '/swap/route.js?cb=5238ddec';
 import { zapPlanExt, offMarket, ackFor, pairCost, payback, streamDays } from '/lp-zap.js?cb=1cc6342a';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { readReserves, marketOf, otherOf, zapMath, zapQuote, zapRun, bondShare, readNotes, looseOf, declined, assetRow, publicRate, ackKind, askedMore, poolRatio, CETH, ZAP_GAS } from '/farm/zap.js?cb=a9471e7a';
@@ -30,7 +30,8 @@ const health = nodeHealth({ store: { getItem: store.get, setItem: store.set } })
 const call = batchReads(({ to, data, from }) => rpc('eth_call', [{ to: to.toLowerCase(), data, ...(from ? { from: from.toLowerCase() } : {}) }, 'latest'], undefined, { health })
   .catch((e) => { throw e?.revert ? Object.assign(e, { code: 3 }) : e; }));
 const txLink = (h) => `<a href="https://etherscan.io/tx/${h}" target="_blank" rel="noopener noreferrer">${h.slice(0, 10)}…${h.slice(-6)} ↗</a>`;
-const tk = (k) => `<svg class="tk" aria-hidden="true"><use href="#tk-${k}"/></svg>`;
+const LOGOS = { spx: '/swap/logos/0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c.webp' };
+const tk = (k) => (LOGOS[k] ? `<img class="tk" src="${LOGOS[k]}" alt="" aria-hidden="true" width="16" height="16" decoding="async">` : `<svg class="tk" aria-hidden="true"><use href="#tk-${k}"/></svg>`);
 const pairIcons = (icons) => `<span class="pairtk">${icons.map(tk).join('')}</span>`;
 const pctTxt = (x) => `${x.toFixed(x < 10 ? 1 : 0)}%`;
 const sharePct = (f) => `${(f * 100).toFixed(f >= 0.1 ? 0 : f >= 0.01 ? 1 : 2)}%`;
@@ -42,7 +43,7 @@ const note = $('#note'), said = (t) => { note.textContent = ''; setTimeout(() =>
 
 const connect = makeConnect({
   describe: 'Farm TAC with ETH, in public or in private.',
-  name: 'tacit farm',
+  name: 'tacit farm', idle: 'Sign in',
   busy: () => busyNow() || !!pubUi?.busy(),
   say: (html, bad) => { const el = $('#menu-note'); el.innerHTML = html; el.classList.toggle('err', !!bad); },
   onChange: () => onWallet(),
@@ -223,7 +224,9 @@ function chefsPick(list) {
 let FARMS = farms(), readTimer = 0;
 async function readAll() {
   clearTimeout(readTimer);
-  readTimer = setTimeout(() => { if (!document.hidden && !Z.busy) readAll(); else readTimer = setTimeout(readAll, 30e3); }, 120e3);
+  // a hidden or busy tab re-checks every 30 s without reading; coming back to the tab reads at once
+  const tick = () => { if (!document.hidden && !Z.busy) readAll(); else readTimer = setTimeout(tick, 30e3); };
+  readTimer = setTimeout(tick, 120e3);
   const facts = readPrecision(call).catch(() => null);
   const spot = readSpot((calls) => Promise.all(calls.map((c) => call(c).catch(() => null))));
   const prog = api('/farm/program?network=mainnet');
@@ -254,7 +257,7 @@ function tileFor(f) {
   let a = $(`#d-${f.id}`);
   if (a) return a;
   const li = document.createElement('li');
-  li.innerHTML = `<a class="dish" id="d-${esc(f.id)}" href="#${esc(f.id)}" data-farm="${esc(f.id)}"><span class="plate">${f.icons.map(tk).join('')}</span><b class="nm"></b><span class="kind">Private pool</span><span class="how">Deposit <b>ETH</b><br>Earn <b>TAC</b></span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a>`;
+  li.innerHTML = `<a class="dish" id="d-${esc(f.id)}" href="#${esc(f.id)}" data-farm="${esc(f.id)}"><span class="plate">${f.icons.map(tk).join('')}</span><b class="nm"></b><span class="kind">Private pool</span><span class="sel">Select</span><span class="apy"><span>APR</span><b class="num apr"></b></span><span class="sub"><span class="day"></span></span></a>`;
   li.querySelector('.nm').textContent = f.name;
   const at = $$('#dishes a[data-farm]').pop()?.closest('li');
   if (at) at.after(li); else $('#dishes').prepend(li);
@@ -272,11 +275,11 @@ function paintTiles() {
     $('.kind', a).title = size && !dry ? 'What the pool holds, in dollars: its APR is shared by everyone in it, so a small pool pays a small deposit a lot and a large one little.' : '';
     $('.sel', a).textContent = f.yours ? 'Manage' : 'Select';
     $('.day', a).textContent = f.live && f.perDay ? `${tacTxt(f.perDay)} TAC a day` : '';
-    flag(a, 'tag', f.id === pick ? 'Chef’s pick' : '', 'The most TAC over a week for 0.1 ETH, once the way in is paid');
+    flag(a, 'tag', f.id === pick ? 'Chef’s pick · most TAC for 0.1 ETH' : '', 'The most TAC over a week for 0.1 ETH, once the way in is paid');
     flag(a, 'yours', f.yours ? 'Yours' : '');
     const dear = f.cost != null && f.cost >= 5;
-    flag($('.sub', a), 'cost', dear ? `0.1 ETH entry −${pctTxt(f.cost)}` : '', dear ? costWhy(f) : '');
-    flag($('.sub', a), 'offm', f.off ? `Off the market · ${pctTxt(f.off.gap * 100)} ${f.off.dear ? 'above' : 'below'}` : '', f.off ? offSaid(f, f.off) : '');
+    flag($('.sub', a), 'cost', dear ? `Putting in 0.1 ETH costs about ${pctTxt(f.cost)} on the way in` : '', dear ? costWhy(f) : '');
+    flag($('.sub', a), 'offm', f.off ? `Its price for ${otherOf(f.pool?.pair || f.name)} is ${pctTxt(f.off.gap * 100)} ${f.off.dear ? 'above' : 'below'} the market` : '', f.off ? offSaid(f, f.off) : '');
   }
 }
 // a line a tile has only when there is something to say
@@ -383,7 +386,7 @@ function paintStation() {
 // ── the TAC/ETH farm: the Precision farm's form, with amounts a press away under its ETH field ──
 let pubP = null, pubUi = null;
 function mountPublic() {
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=431619ca'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=6111c81f'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
@@ -635,7 +638,7 @@ const ownSender = (t) => walletSettle(t, wallet, async () => W.account || (await
 let keyP = null, key = null, K = null, mineUi = null, mineP = null, uxP = null, ownP = null, runner = null;
 const getUx = () => (uxP ||= import('/trade/poolux.js?cb=59d125e5').then((m) => m.getUx()).catch((e) => { uxP = null; throw e; }));
 function session() {
-  return keyP ||= import('/trade/key.js?cb=e9a3a06d').then((m) => {
+  return keyP ||= import('/trade/key.js?cb=362e21c4').then((m) => {
     K = m;
     key = m.makeKeySession({ moved: (why) => { mineUi ? mineUi.forget(why) : key.lock(); statusEl.innerHTML = `<span class="err">${esc(why)}</span>`; }, busy: busyNow });
     key.onChange(onKey);
@@ -836,7 +839,7 @@ $('#pz-loose').addEventListener('click', async (e) => {
 
 // the key's positions in the private farms: the rewards page's panel, on this page's key
 function mountMine() {
-  return mineP ||= import('/rewards/farms.js?cb=f72e0b8a').then((m) => {
+  return mineP ||= import('/rewards/farms.js?cb=2e889e8f').then((m) => {
     mineUi = m.mountFarms($('#pf-mine'), { pick: pickProvider, session: key, wallet, W, connect: () => connect.connect(), program: () => S.prog,
       names: () => new Map(S.priv.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = S.priv.find((x) => String(x.pid) === String(pid))?.icons; return icons ? pairIcons(icons) : ''; },
       onRead: (list) => { S.mine = new Map(list.map((p) => [Number(p.pid), p])); paint(); },

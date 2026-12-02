@@ -153,7 +153,7 @@ export function makeEthereumLocker(ctx) {
     const note = sats ? null : await btc.resolveNote(offer.btc.txid, offer.btc.vout);
     if (policy.screen && !sats) {
       let s;
-      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), quote); } catch { return reject('the history of the notes could not be read just now', true); }
+      try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true }, quote); } catch { return reject('the history of the notes could not be read just now', true); }
       if (s) return reject(s.why, s.retry === true);
     }
     const chain = {
@@ -275,7 +275,7 @@ export function makeEthereumLocker(ctx) {
       const tries = ((rec.presig && rec.presig.tries) || 0) + 1, retry = ctx.now() + Math.min(900, 30 * tries);
       try {
         const own = btc.prims.p2wpkhScript(btc.wallet.pub);
-        const rate = Math.max(2, Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.5)));
+        const rate = Math.max(2, Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.2)));
         const fee = TP.takeFee({ dest: own, feeRate: rate, lockValue: rec.lockValue });
         if (!(rec.lockValue - fee >= TP.MIN_OUT)) return save(rec, { presig: { published: false, tries: 99, why: 'the lock is too small to pre-sign a take' } });
         const p = TP.makePresig({
@@ -299,7 +299,7 @@ export function makeEthereumLocker(ctx) {
         if (!checked(rec)) return unchecked(rec);
         const st = await btc.status(rec.lockTxid);
         const need = policy.minConfsFor(confValue(rec));
-        if (st.confirmations < need) {
+        if (!(st.confirmations >= need)) {
           // (an early record waits `earlyConfirmWaitSecs` when the side sets it: a provider does not hold its payout for a lock that never confirms longer than it
           // holds a reservation for one)
           const waitMax = rec.early && policy.earlyConfirmWaitSecs != null ? policy.earlyConfirmWaitSecs : (policy.maxConfirmWaitSecs ?? 43200);
@@ -323,7 +323,7 @@ export function makeEthereumLocker(ctx) {
           if (a.spent) return save(rec, { phase: 'aborted', why: 'the lock output was spent before it could be answered' });
           if (a.value !== rec.lockValue || (rec.lockSpk && strip(a.scriptpubkey) !== strip(rec.lockSpk))) return save(rec, { phase: 'aborted', why: 'the explorers do not show the lock this offer named' });
           // (explorers that have not all seen the new block yet are a few seconds behind: asked again in `agreeLagSecs`, not after the whole wait)
-          if (a.confirmations < need) return save(rec, { agreeAt: ctx.now() - Math.max(0, (policy.agreeEverySecs ?? 45) - (policy.agreeLagSecs ?? 15)) });
+          if (!(a.confirmations >= need)) return save(rec, { agreeAt: ctx.now() - Math.max(0, (policy.agreeEverySecs ?? 45) - (policy.agreeLagSecs ?? 15)) });
           // ETH is locked only against a lock two explorers show alike: one that answers alone is waited on until a second does (or the swap's wait for
           // its confirmations runs out, before anything is locked), never taken on its word.
           if (a.thin) {
@@ -366,7 +366,7 @@ export function makeEthereumLocker(ctx) {
           if (deadline - nowSecs >= (policy.minClaimSecs ?? 1800)) return rec;
           return save(rec, { phase: 'aborted', why: bad.join('; ') });
         }
-        return save(rec, { phase: 'locking', deadline, lockHeight: height });
+        return save(rec, { phase: 'locking', deadline, lockHeight: height, lockingAt: ctx.now() });
       }
       case 'locking': {
         const { T, rEvmLock } = secretsOf(rec);
@@ -384,7 +384,7 @@ export function makeEthereumLocker(ctx) {
           if (rec.deadline - nowSecs < policy.minClaimSecs) return save(rec, { phase: 'aborted', why: 'too late to lock' });
           const args = { rec, rEvmLock, T, deadline: rec.deadline, recipient: rec.offer.evm.recipient, refundXonly: refund.xonly, prefer: rec.lockNote || null };
           const failures = rec.buildFailures || 0;
-          const next = { buildRetryAt: ctx.now() + Math.min(policy.buildRetryMaxSecs ?? 600, (policy.buildRetrySecs ?? 30) * 2 ** Math.min(failures, 10)), buildFailures: failures + 1 };
+          const next = { buildRetryAt: ctx.now() + Math.min(policy.buildRetryMaxSecs ?? 60, (policy.buildRetrySecs ?? 30) * 2 ** Math.min(failures, 10)), buildFailures: failures + 1 };
           let built;
           try {
             built = await evm.lockOp(args);
@@ -463,7 +463,7 @@ export function makeEthereumLocker(ctx) {
         // (a take a block went by without is replaced only when the next block's rate has caught up with it: one that is still above it missed by chance)
         const missedBlock = async (t) => t.tip != null && ctx.now() - t.at >= (policy.takeMissMinSecs ?? 120) && (await tipNow()) >= t.tip + (policy.takeMissBlocks ?? 1) && Math.ceil(await btc.feeRate()) >= Number(t.feeRate || 0);
         if (satsTake && !rec.take) {
-          const feeRate = Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.5));
+          const feeRate = Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.2));
           const pair = await buildSatsTake(feeRate);
           await save(rec, { take: takeRecord(pair, feeRate, 0, await tipNow()), takes: [pair.revealTxid] });
         }
@@ -475,7 +475,12 @@ export function makeEthereumLocker(ctx) {
             // another page or an earlier visit, which this record never saw. The swap is done.
             const tx = btc.fetchTx ? await btc.fetchTx(spent).catch(() => null) : null;
             const input = tx && (tx.vin || []).find((i) => i.txid === rec.lockTxid && Number(i.vout) === Number(rec.lockVout));
-            if (input && input.sequence != null && Number(input.sequence) !== Number(rec.csvBlocks)) return save(rec, { phase: 'done', takenBy: spent });
+            if (input && input.sequence != null && Number(input.sequence) !== Number(rec.csvBlocks)) {
+              // (what reached this key's address, for the page's words: the take's outputs to it, which is the lock less the fee the other page or the watcher paid)
+              let paid = 0n;
+              try { const own = hx(btc.prims.p2wpkhScript(btc.wallet.pub)); for (const o of tx.vout || []) if (strip(String(o.scriptpubkey || '')).toLowerCase() === own) paid += BigInt(o.value); } catch { paid = 0n; }
+              return save(rec, { phase: 'done', takenBy: spent, ...(paid > 0n ? { takenGot: String(paid) } : {}) });
+            }
             return save(rec, { phase: 'lost', why: 'the lock was spent by another transaction (its refund, once the timelock had run) before a take confirmed' });
           }
         }
@@ -487,7 +492,7 @@ export function makeEthereumLocker(ctx) {
           const sk = claimSecret({ dClaimer: btc.wallet.priv, t: BigInt(rec.t), lock });
           const sweepAt = (feeRate) => btc.tx.claimSats({ lockOut: { txid: rec.lockTxid, vout: rec.takeVout, value: rec.takeValue }, lock, sk, feeRate, maxFee: Math.floor(rec.takeValue * (policy.sweepMaxFeeShare ?? 0.5)) });
           if (!rec.sweep) {
-            const feeRate = Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.5));
+            const feeRate = Math.ceil((await btc.feeRate()) * (policy.takeFeeFactor ?? 1.2));
             let pair = null;
             try { pair = sweepAt(feeRate); } catch (err) { if (!/does not cover the fee|no spendable amount/.test(String((err && err.message) || err))) throw err; }
             if (!pair) return save(rec, { sweepSkipped: true });

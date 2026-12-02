@@ -3,7 +3,7 @@
 //   node tests/fastbridge-sweep.test.mjs        (Node 22)
 
 import assert from 'node:assert/strict';
-import { sweepRoom, splitAmount, assignNotes, takers, feeAt, MAX_LEGS, LEG_PENALTY } from '../dapp/fast/sweep.js';
+import { sweepRoom, splitAmount, assignNotes, takers, feeAt, reachable, coverable, MAX_LEGS, LEG_PENALTY } from '../dapp/fast/sweep.js';
 import { pickNotes } from '../dapp/fastbridge-client.js';
 
 const tests = [];
@@ -128,6 +128,35 @@ test('notes that cannot be shared out: they do not add up, or one part would nee
   assert.equal(assignNotes([700n * TAC, 100n * TAC], dust, pickNotes), null, 'seven inputs is over the six a lock takes');
   assert.ok(assignNotes([300n * TAC, 400n * TAC], dust, pickNotes), 'three and four inputs are fine');
   assert.equal(assignNotes([100n * TAC], [], pickNotes), null);
+});
+
+test('what the notes can fund: the most a lock can cover, up to the six inputs a lock takes', () => {
+  assert.equal(coverable([note(1, 600), note(2, 300)], pickNotes), 900n * TAC);
+  assert.equal(coverable([], pickNotes), 0n);
+  const dust = Array.from({ length: 8 }, (_, i) => note(i + 1, 100));
+  assert.equal(coverable(dust, pickNotes), 600n * TAC, 'eight notes of 100, six at most in one lock');
+});
+
+test('the most the key can bridge now: one part as far as the notes cover it, or a split the notes can be shared out for, the larger', () => {
+  const ps = [prov('a', { available: 500, bps: 100 }), prov('b', { available: 400, bps: 200 })];
+  const at = (notes, o = {}) => reachable({ providers: ps, notes, pick: pickNotes, ...o });
+  // 600 and 300: one part carries 500 (a's room); two parts can be 500 + 300, each from a note of its own, and that is the most
+  assert.equal(at([note(1, 600), note(2, 300)]), 800n * TAC);
+  // one note of 900: it funds one lock, so the room of one provider is the most
+  assert.equal(at([note(1, 900)]), 500n * TAC);
+  // two notes that each carry a whole part: both providers' room together
+  assert.equal(at([note(1, 500), note(2, 400)]), 900n * TAC);
+  // the notes are the limit, not the provider
+  assert.equal(at([note(1, 30)]), 30n * TAC);
+  assert.equal(at([note(1, 5)]), 0n, 'under every provider\'s least');
+  assert.equal(at([]), 0n);
+  // a provider left out is not counted; one that is full does not count either
+  assert.equal(at([note(1, 900)], { exclude: new Set(['a']) }), 400n * TAC);
+  assert.equal(reachable({ providers: [prov('a', { available: 0 })], notes: [note(1, 900)], pick: pickNotes }), 0n);
+  // what it says can be bridged is bridged: a split of it exists and its notes can be shared out
+  const notes = [note(1, 600), note(2, 300)], most = at(notes);
+  const [plan] = splitAmount({ amount: most, providers: ps });
+  assert.ok(plan && assignNotes(plan.legs.map((l) => l.amount), notes, pickNotes), 'the amount it names can be started');
 });
 
 let passed = 0, ran = 0;

@@ -1,4 +1,4 @@
-# Build tacit-prover (contracts/sp1/confidential/device-prover) for macOS on Apple silicon and Linux x86-64, and attach both, with
+# Build tacit-prover (contracts/sp1/confidential/device-prover) for macOS on Apple silicon, Linux x86-64 and Linux arm64, and attach all, with
 # their SHA-256, to a DRAFT release: someone checks the draft and publishes it. The page's "Get tacit-prover" link points at the
 # published release, so nobody needs Rust or Go to prove on their own machine. The guest ELF is committed and pinned (build.rs),
 # and the prover refuses to start unless the guest's verifying key is the pool's.
@@ -19,6 +19,7 @@ jobs:
         include:
           - { os: macos-15, name: tacit-prover-macos-arm64 }
           - { os: ubuntu-22.04, name: tacit-prover-linux-x86_64 }   # GLIBC 2.35, as the other prover builds
+          - { os: ubuntu-22.04-arm, name: tacit-prover-linux-aarch64 }   # a Linux VM on an Apple-silicon Mac, or an arm64 server (same glibc floor; CPU only, Metal is macOS's)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

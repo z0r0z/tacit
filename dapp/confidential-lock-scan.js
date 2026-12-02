@@ -23,19 +23,33 @@ export function makeConfidentialLockScan({ pool }) {
   const strayLockMemos = (memos, own) => (memos || []).filter((m, k) => k !== own && m != null && STEALTH_MEMO_BYTES.has(strip0x(m).length / 2));
   const addCandidate = (list, m) => { if (m != null && !list.some((c) => String(c).toLowerCase() === String(m).toLowerCase())) list.push(m); };
 
+  // A count or a length read from calldata is only as large as the bytes that are there: it is checked before anything is looped over or padded to it, so a short input cannot ask
+  // for millions of memos or a string of megabytes (a settle any calldata carries is read here, and the input of a transaction is whatever its sender made it). A last word may
+  // be short of its padding (up to 31 bytes), which the readers fill with zeros.
+  const PAD_SLACK = 62;
+  const bytesFit = (data, start, len) => Number.isSafeInteger(len) && len >= 0 && Number.isSafeInteger(start) && start >= 0 && start + len * 2 <= data.length + PAD_SLACK;
+  const wordsFit = (data, off, count) => Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(off) && off >= 0 && (off + 32 + count * 32) * 2 <= data.length;
+  // The bytes read in all are bounded by the bytes there are (`room`, with the slack of the last word's padding): an honest encoding has no two parts on the same bytes, so
+  // memos that all point at one payload are not each read in full.
+  const roomFor = (data) => ({ left: Math.floor(data.length / 2) + 31 });
+  const readBytesIn = (data, room = roomFor(data)) => (byteOff) => {
+    const len = Number(u256At(data, byteOff));
+    const start = (byteOff + 32) * 2;
+    if (!bytesFit(data, start, len)) throw new Error('settle calldata: its bytes do not fit its input');
+    if ((room.left -= len) < 0) throw new Error('settle calldata: its parts overlap');
+    return '0x' + data.slice(start, start + len * 2).padEnd(len * 2, '0');
+  };
+
   function decodeSettleCalldata(inputHex) {
     const data = strip0x(inputHex).slice(8);
-    const readBytes = (byteOff) => {
-      const len = Number(u256At(data, byteOff));
-      const start = (byteOff + 32) * 2;
-      return '0x' + data.slice(start, start + len * 2).padEnd(len * 2, '0');
-    };
+    const readBytes = readBytesIn(data);
     const offPv = Number(u256At(data, 0));
     const offProof = Number(u256At(data, 32));
     const offMemos = Number(u256At(data, 64));
     const publicValues = readBytes(offPv);
     const proof = readBytes(offProof);
     const count = Number(u256At(data, offMemos));
+    if (!wordsFit(data, offMemos, count)) throw new Error('settle calldata: its memo count does not fit its input');
     const memos = [];
     for (let i = 0; i < count; i++) {
       const rel = Number(u256At(data, offMemos + 32 + i * 32));
@@ -44,19 +58,16 @@ export function makeConfidentialLockScan({ pool }) {
     return { publicValues, proof, memos };
   }
 
-  function decodeSettleTuple(data, byteOff) {
+  function decodeSettleTuple(data, byteOff, room = null) {
     const local = data.slice(byteOff * 2);
-    const readBytes = (o) => {
-      const len = Number(u256At(local, o));
-      const start = (o + 32) * 2;
-      return '0x' + local.slice(start, start + len * 2).padEnd(len * 2, '0');
-    };
+    const readBytes = readBytesIn(local, room || roomFor(local));
     const offPv = Number(u256At(local, 0));
     const offProof = Number(u256At(local, 32));
     const offMemos = Number(u256At(local, 64));
     const publicValues = readBytes(offPv);
     const proof = readBytes(offProof);
     const count = Number(u256At(local, offMemos));
+    if (!wordsFit(local, offMemos, count)) throw new Error('settle calldata: its memo count does not fit its input');
     const memos = [];
     for (let i = 0; i < count; i++) {
       const rel = Number(u256At(local, offMemos + 32 + i * 32));
@@ -68,10 +79,11 @@ export function makeConfidentialLockScan({ pool }) {
   function decodeSettleCallArray(data, headByteOff) {
     const arrOff = Number(u256At(data, headByteOff));
     const count = Number(u256At(data, arrOff));
-    const out = [];
+    if (!wordsFit(data, arrOff, count)) throw new Error('settle calldata: its call count does not fit its input');
+    const out = [], room = roomFor(data);
     for (let i = 0; i < count; i++) {
       const elOff = Number(u256At(data, arrOff + 32 + i * 32));
-      out.push(decodeSettleTuple(data, arrOff + 32 + elOff));
+      out.push(decodeSettleTuple(data, arrOff + 32 + elOff, room));
     }
     return out;
   }

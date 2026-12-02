@@ -2,16 +2,16 @@
 // published proof, send a waiting settle from the open board, each from the visitor's own wallet, which pays the network fee and keeps any
 // fee the settle pays. Every call is permissionless on chain; no Tacit key touches this page. Moved here from the community ops page
 // (/weld/keeper/ now sends its visitors to these tabs), with the same modules doing the planning and building.
-import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=ed67f38d';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=843803d6';
-import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=1c3a7226';
+import { makeEvmWallet, declinedWords } from '/evm-wallet.js?cb=997f4b15';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { makeHeaderRelayAdvance } from '/header-relay-advance.js?cb=36b781bc';
 import { addrView } from '/address-view.js?cb=58dd4914';
 import { POOL, SEL_ANCESTRY, ATTEST_GAS, SETTLE_GAS, readProof, attestRefusal, encodeAttest, needsAncestry, ancestryCalls, ethText, ethFeeWei, feeWeiOf, readPrices, boardSummary, sendable, pickSettle, readBoard, reportLanded, settleCalldata } from '/community-ops.js';
 import { bodyType } from '/rpc-body.js';
 import { secp, keccak_256, sha256 } from '/vendor/tacit-deps.min.js';
 import { makeEvmAccount } from '/evm-account.js?cb=282a0d33';
-import { makeEvmTx } from '/evm-tx.js?cb=4e36f545';
-import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=0feadbff';
+import { makeEvmTx } from '/evm-tx.js?cb=3c688d83';
+import { makeNostrBoard, mergeBoards } from '/nostr-board.js?cb=da974721';
 import { makeAutoRelay, AUTO_RESERVE_WEI } from '/prove/autorelay.js?cb=6d43079e';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -84,7 +84,7 @@ const S = { provider: null, address: null };
 const TX_HASH = /^0x[0-9a-f]{64}$/i;
 
 async function rpc(method, params) {
-  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': bodyType(RPC) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then((r) => r.json());
+  const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': bodyType(RPC) }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(30_000) }).then((r) => r.json());
   // A node reports a contract's revert reason as data next to the message; keep it so a caller can read it.
   if (r.error) throw new Error(r.error.message + (typeof r.error.data === 'string' ? ` ${r.error.data}` : ''));
   return r.result;
@@ -531,7 +531,7 @@ function relayAcct(make = false) {
   return A.acct;
 }
 async function sendPrivate(raw) {
-  const j = await fetch(PROTECT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }) }).then((r) => r.json());
+  const j = await fetch(PROTECT, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [raw] }), signal: AbortSignal.timeout(30_000) }).then((r) => r.json());
   if (j.error || !TX_HASH.test(j.result || '')) throw new Error(j.error?.message || 'Flashbots Protect did not take it');
   return j.result.toLowerCase();
 }
@@ -670,7 +670,7 @@ let payStarted = false;
 export function startPay() {
   if (payStarted) return;
   payStarted = true;
-  Promise.all([import('/prove/pay-relays.js?cb=6a3fca14'), import('/private-route.js?cb=b5c16019')])
+  Promise.all([import('/prove/pay-relays.js?cb=337f5377'), import('/private-route.js?cb=6c16db65')])
     .then(([m, r]) => m.startPayRelays({ $, esc, short, toast, rpc, send, waitReceipt, landed, txLink, S, connect, busy }, { forwarders: r.ROUTE.forwarders }))
     .catch(() => { payStarted = false; });
 }

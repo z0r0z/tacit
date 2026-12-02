@@ -5,14 +5,21 @@
 
 // What a provider keeps of an amount at its terms ({ feeBps, flatFee }): a rate on the amount, rounded down, and a flat part. The provider's own sum
 // (fastbridge-provider.js `price`), so a want's price is judged as the provider's quote will be.
-export const feeOf = (terms, amount) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0);
+export const feeOf = (terms, amount, { lineage = false } = {}) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (lineage ? lineageFeeOf(terms, amount) : 0n);
+
+// A provider that screens TAC by its history can still take a note the bridge's proof cannot follow, for a price: `lineageBps` in its terms is what it keeps on top,
+// as a rate on the amount. A provider with none (null, or 0) offers no such price, and a bridger is never quoted one.
+export const offersLineage = (terms) => !!terms && Number.isInteger(terms.lineageBps) && terms.lineageBps > 0 && terms.lineageBps <= 10000;
+export const lineageFeeOf = (terms, amount) => (offersLineage(terms) ? (BigInt(amount) * BigInt(terms.lineageBps)) / 10000n : 0n);
 
 // Whether a provider with these terms meets a want's price: it keeps no more of the amount than the most the want names. A want that names none, or one
 // whose price cannot be read, is met by any provider (an unreadable price is no price).
 export const meetsPrice = (terms, want) => !Number.isInteger(want.maxFeeBps) || want.maxFeeBps < 0 || feeOf(terms, want.amount) * 10000n <= BigInt(want.amount) * BigInt(want.maxFeeBps);
 
-// Whether quote `q` is no worse for the holder than quote `than`, which the holder confirmed: no less paid out, no more kept on Bitcoin, no longer
-// a timelock, and no warning that `than` did not carry. A press starts only a quote that is no worse than the one it confirmed.
+// Whether quote `q` is no worse for the holder than quote `than`, which the holder confirmed: no less paid out, no more kept on Bitcoin (and a take that was returned on a refund still is), no longer
+// a timelock, no more confirmations to wait for, and no warning that `than` did not carry. A press starts only a quote that is no worse than the one it confirmed.
 export const noWorse = (q, than) => BigInt(q.evmAmount) >= BigInt(than.evmAmount) && Number(q.takeSats ?? 0) <= Number(than.takeSats ?? 0)
   && Number(q.csvBlocks ?? 0) <= Number(than.csvBlocks ?? 0)
+  && (q.takeInLock === true || than.takeInLock !== true)         // a take that came back on a refund does not become one the provider keeps
+  && Number(q.minConfs ?? 1) <= Number(than.minConfs ?? 1)       // nor does the wait for confirmations grow
   && ['highFee', 'highTake', 'takeAbove', 'aboveTerms', 'aboveWant'].every((k) => !q[k] || !!than[k]);

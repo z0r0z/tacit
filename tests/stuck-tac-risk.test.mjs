@@ -43,19 +43,19 @@ function service(verdict, riskPricing=cfg) {
 }
 test('service advertises a conservative legacy fee and explicit classes use sealed amounts',async()=>{
   const w=service(clean);const info=await w.counter.info();
-  const old=await w.counter.quote(10001n), low=await w.counter.quote(10000n,'clean');
+  const old=await w.counter.quote(10001n), low=await w.counter.quote(10000n,{riskClass:'clean'});
   assert.equal(old.evmAmount,'9100');assert.equal(low.evmAmount,'9900');
   assert.ok(10001n-BigInt(old.evmAmount)<=feeOf(info,10001n));
   assert.equal((await w.svc.quoter.get(low.id)).evmAmount,'9900');
-  await assert.rejects(w.counter.quote(10000n,'fake'),/unknown TAC risk class/);
+  await assert.rejects(w.counter.quote(10000n,{riskClass:'fake'}),/unknown TAC risk class/);
   const tampered=low.id.slice(0,-1)+(low.id.endsWith('0')?'1':'0');assert.equal(await w.svc.quoter.get(tampered),null);
 });
 test('actual admission refuses a clean quote against long history, accepts a sufficiently priced valid lock',async()=>{
-  const w=service(long);const cheap=await w.counter.quote(10000n,'clean');
+  const w=service(long);const cheap=await w.counter.quote(10000n,{riskClass:'clean'});
   const rejected=await w.svc.el.receive({quoteId:cheap.id,offer:w.offer(cheap)});
   assert.equal(rejected.ok,false);assert.match(rejected.why,/does not cover/);assert.equal((await w.store.list()).length,0);
   assert.deepEqual(w.seen(),[{txid:w.prev,vout:0}]);
-  const fair=await w.counter.quote(10000n,'long');const accepted=await w.svc.el.receive({quoteId:fair.id,offer:w.offer(fair)});
+  const fair=await w.counter.quote(10000n,{riskClass:'long'});const accepted=await w.svc.el.receive({quoteId:fair.id,offer:w.offer(fair)});
   assert.equal(accepted.ok,true,accepted.why);assert.equal(accepted.rec.phase,'accepted');
 });
 test('disabled feature preserves legacy quote and info shape',async()=>{

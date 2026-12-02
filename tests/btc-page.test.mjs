@@ -68,9 +68,9 @@ const chainlink = (data) => {
 const BTC_STUB = `
 const W = window.__btc = { unlocked: false, signIns: 0, funds: 0, fundAsk: null, mode: 'eth' };
 const T = { wallet: { priv: new Uint8Array(32).fill(7), address: () => 'bc1qtestaddress0000000000000000000000000' } };
-const session = { get unlocked() { return W.unlocked; }, get key() { return W.unlocked ? { pubHex: '02' + 'ab'.repeat(32), mode: W.mode, address: W.mode === 'eth' ? '0x' + '12'.repeat(20) : undefined } : null; }, get T() { return T; }, load: async () => T, turn: async (fn) => fn() };
+const session = { get unlocked() { return W.unlocked; }, get key() { return W.unlocked ? { pubHex: '02' + 'ab'.repeat(32), mode: W.mode, address: W.mode === 'eth' ? '0x' + '12'.repeat(20) : undefined } : null; }, get T() { return T; }, get address() { return W.unlocked ? 'bc1qtestaddress0000000000000000000000000' : null; }, load: async () => T, turn: async (fn) => fn() };
 // (a Bitcoin wallet in the browser when W.canSend: its payment to the key's address is recorded, or declined with W.declineSend)
-export function makeBitcoin({ onChange }) { W.change = onChange; return { session, signIn: async () => { W.unlocked = true; W.signIns++; onChange?.(); }, fund: (o) => { W.funds++; W.fundAsk = o || null; },
+export function makeBitcoin({ onChange }) { W.change = onChange; return { session, lock: () => { W.unlocked = false; W.locks = (W.locks || 0) + 1; onChange?.(); }, signIn: async () => { W.unlocked = true; W.signIns++; onChange?.(); }, fund: (o) => { W.funds++; W.fundAsk = o || null; },
   // (as trade/btc.js sendIn: a wallet whose coins may carry TAC, or that could not be checked, is never asked; W.asked counts the wallet's prompts)
   canSendIn: () => !!W.canSend, sendIn: async (sats) => {
     if (W.carriers) throw Object.assign(new Error('Your Bitcoin wallet holds TAC on some of its coins.'), { carriers: 1 });
@@ -268,13 +268,16 @@ const RPCV = { balance: 10n ** 18n, receipt: { status: '0x1' } };
 const hex = (v) => '0x' + BigInt(v).toString(16);
 // the house provider's /info, with what its upkeep adds (fastbridge-lp/lib/automation.mjs): null answers 404, as a provider without it does
 const HOUSE = 'https://tacit-fastbridge-pair-lp.onrender.com';
-let houseInfo = { v: 1, stats: { since: 1795608000, swaps: 4, reinvestedEth: '1234567', netEth: '1234567', capacity: { eth: '320000000', sats: '1500000', valueEth: '365000000' } }, target: { eth: '1000000000', btcAsEth: '1000000000', reached: false }, skewBps: 0, buyback: { on: false, startedAt: null, routedEth: '0', tacBought: '0', sends: 0 } };
+let houseInfo = { v: 1, stats: { since: 1795608000, swaps: 4, swapsForward: 3, swapsReverse: 1, refunds: 0, volumeSwaps: 4, volumeForward: 3, volumeReverse: 1, volumeSince: 1795608000, volumeSats: '1500000', volumeEth: '6500000', medianSecs: 1320, reinvestedEth: '1234567', netEth: '1234567', capacity: { eth: '320000000', sats: '1500000', valueEth: '365000000' } }, target: { eth: '1000000000', btcAsEth: '1000000000', reached: false }, skewBps: 0, buyback: { on: false, startedAt: null, routedEth: '0', tacBought: '0', sends: 0 } };
+const BAD = [], FLAKY = { on: false, asked: [] };
 // the network: the board and the public nodes are answered here, everything else off the machine is refused
 async function wire(page, { ads, boardDelayMs = 0 }) {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const req = route.request(), url = req.url();
     if (url === `${HOUSE}/info`) return houseInfo ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(houseInfo) }) : route.fulfill({ status: 404, body: '{}' });
-    if (url === `${BOARD}/ads`) { if (boardDelayMs) await sleep(boardDelayMs); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ads }) }).catch(() => {}); }
+    if (url === `${BOARD}/ads`) { if (ads === null) return route.abort('connectionrefused').catch(() => {}); if (boardDelayMs) await sleep(boardDelayMs); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ ads }) }).catch(() => {}); }
+    // nodes that answer a browser with a 429 that carries no CORS headers (a CORS block, a console line for each request): the page must never ask them. FLAKY: publicnode refuses like that when a test sets it
+    if (/mevblocker|buidlguidl/.test(url) || (FLAKY.on && /publicnode/.test(url))) { (/publicnode/.test(url) ? FLAKY.asked : BAD).push(url); return route.abort('failed'); }
     if (req.method() === 'POST' && /publicnode|drpc|1rpc|tenderly|mevblocker|blastapi|buidlguidl|thirdweb|stakely|nodereal|flashbots|tacit-node-gw/.test(url)) {
       let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch { /* not JSON */ }
       const answer = { eth_getBalance: () => hex(RPCV.balance), eth_gasPrice: () => hex(10n ** 9n), eth_estimateGas: () => hex(120000n), eth_getTransactionReceipt: () => RPCV.receipt, eth_getTransactionByHash: () => ({ hash: '0x' }), eth_blockNumber: () => '0x1500000' };
@@ -313,7 +316,7 @@ console.log('the page: the marks, the line, the lane');
   const marks = await page.$$eval('.hero .mk use', (us) => us.map((u) => u.getAttribute('href')));
   const size = await page.$eval('.hero .mk .tk', (e) => e.getBoundingClientRect().width);
   ok(JSON.stringify(marks) === JSON.stringify(['#tk-btc', '#tk-eth']) && size >= 64, `the hero has the front page's BTC and ETH marks, large (${JSON.stringify(marks)}, ${Math.round(size)} px)`);
-  ok(/Chains/.test(await text(page, '#sec-head h1')) && /BTC\s*⇄\s*ETH/.test(await text(page, '#sec-head [aria-current="page"]')) && /Swap Bitcoin and ETH directly/.test(await text(page, '#sec-head .sh-n')) && !(await page.$eval('.hero h1', (e) => e.offsetParent !== null)), 'the Chains head names this page; the page keeps one heading, not two');
+  ok(/Bridge/.test(await text(page, '#sec-head h1')) && /BTC\s*⇄\s*ETH/.test(await text(page, '#sec-head [aria-current="page"]')) && /Swap Bitcoin for ETH or back/.test(await text(page, '#sec-head .sh-n')) && !(await page.$eval('.hero h1', (e) => e.offsetParent !== null)), 'the Bridge head names this page; the page keeps one heading, not two');
   ok(await page.isVisible('#atomic #a-go') && /Sign in to swap/.test(await text(page, '#a-go')) && /From.*Bitcoin/.test(await text(page, '#a-pay')) && /To.*Ethereum, private/.test(await text(page, '#a-get')), 'the lane is mounted, BTC to ETH, and asks for the wallet');
 
   console.log('providers, read with no wallet open');
@@ -329,6 +332,13 @@ console.log('the page: the marks, the line, the lane');
   await page.waitForFunction(() => !document.querySelector('#pv-fund').hidden, null, { timeout: 10000 });
   const fundLine = await text(page, '#pv-fund');
   ok(/back into its capacity until it holds 10 ETH and as much in BTC\. Past that, they go to TAC buybacks\./.test(fundLine) && /3\.6 of 20 ETH/.test(fundLine) && /0\.01234567 ETH of fees reinvested since Nov 2\d/.test(fundLine) && !/TAC bought/.test(fundLine), `the house provider's fees: the rule, capacity against its target, what was reinvested; no buyback figure before buybacks start (${fundLine})`);
+  ok(/Tacit’s provider has finished 4 swaps \(3 BTC to ETH, 1 ETH to BTC\) since Nov 2\d\./.test(fundLine) && !/refunded/.test(fundLine), `the track record: swaps finished by direction, without a refund counter (${fundLine.slice(0, 140)})`);
+  await page.waitForFunction(() => !document.querySelector('#rec').hidden, null, { timeout: 10000 });
+  const recTxt = await text(page, '#rec');
+  ok(/4\s*swaps finished\s*3\s*BTC → ETH\s*1\s*ETH → BTC\s*0\.015\s*BTC traversed\s*0\.065\s*ETH traversed\s*~22\s*min, typical swap/.test(recTxt) && !/refunded/.test(recTxt), `the track record at the top: swaps, both assets traversed, and no refund counter (${recTxt})`);
+  ok(await page.$eval('#rec', (e) => getComputedStyle(e).display === 'grid' && getComputedStyle(e).gridTemplateColumns.split(' ').length === 3), 'the track record uses a balanced three-column grid');
+  const tint = await page.evaluate(() => [...document.querySelectorAll('#rec .rt')].map((e) => getComputedStyle(e).borderTopColor));
+  ok(tint[1] === 'rgb(247, 147, 26)' && tint[2] === 'rgb(98, 126, 234)', `BTC → ETH is orange and ETH → BTC is blue (${tint.join(' | ')})`);
   const barW = await page.$eval('#pv-fund .bar i', (e) => e.getBoundingClientRect().width / e.parentElement.getBoundingClientRect().width);
   ok(Math.abs(barW - 0.1825) < 0.01, `the bar is at 18% of the target (${barW.toFixed(3)})`);
 
@@ -353,6 +363,18 @@ console.log('the page: the marks, the line, the lane');
 
   console.log('the wallet opens: the swaps');
   ok(/Sign in above/.test(await text(page, '#mine-say')) && await page.isHidden('#mine-keep'), `before: the swaps section says how to see them (${await text(page, '#mine-say')}, ${await page.isHidden('#mine-keep')})`);
+  ok(/^Sign in$/.test(await text(page, '#wallet')) && await page.isVisible('#wallet') && !(await page.$eval('#wallet-dot', (e) => e.classList.contains('on'))), 'the header has a Sign in chip while no wallet is open');
+  await page.click('#wallet');
+  await page.waitForFunction(() => window.__btc.unlocked && /tacit1/.test(document.querySelector('#wallet').textContent), null, { timeout: 15000 });
+  ok((await atom(page, '0') , await page.$eval('#wallet-dot', (e) => e.classList.contains('on'))) && (await page.evaluate(() => window.__btc.signIns)) === 1, 'the chip opens the same sign-in, and then shows the wallet with its dot on');
+  await page.waitForFunction(() => !/Sign in to swap/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
+  ok(!/Sign in to swap/.test(await text(page, '#a-go')), 'the card reflects the same signed-in state');
+  await page.click('#wallet');
+  ok(/^tacit1\w{10}…\w{6}$/.test(await text(page, '#wallet-label')) && /^tacit1/.test(await text(page, '#acct-tacit')) && /^bc1q/.test(await text(page, '#acct-id')) && /lands here/.test(await text(page, '#acct-pop')) && (await page.$$('#acct-pop [data-copy]')).length === 2, 'the chip names the key by its tacit1 address; the menu lists it and the Bitcoin address, each with Copy');
+  await SHOT(page, 'chip-open', false);
+  await page.click('#acct-pop [data-acct=out]');
+  await page.waitForFunction(() => /^Sign in$/.test(document.querySelector('#wallet').textContent) && /Sign in to swap/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
+  ok(true, 'Sign out from the chip locks it: the chip and the card both ask to sign in again');
   await page.click('#a-go');
   await page.waitForFunction(() => window.__btc.unlocked && !document.querySelector('#mine-list').hidden, null, { timeout: 30000 });
   ok(await page.isHidden('#a-sent') && (await page.$$('#mine-list > div')).length === 2, 'the swaps are listed in their own section, not under the lane');
@@ -362,7 +384,7 @@ console.log('the page: the marks, the line, the lane');
   ok(/If it stops, your BTC returns in 2\d h/.test(mine) && /Done/.test(await text(page, '#mine-list .ok')), 'its refund time, and a finished swap marked done');
   ok(await page.isVisible('#keep-save') && (await text(page, '#mine-say')) === '', 'a copy of the swaps can be saved');
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 8000 }).catch(() => null), page.click('#keep-save')]);
-  ok(!!dl && /^tacit-btc-eth-swaps-\d{4}-\d\d-\d\d\.json$/.test(dl.suggestedFilename()), `Save a copy downloads the swaps (${dl && dl.suggestedFilename()})`);
+  ok(!!dl && /^tacit-btc-eth-swaps-\d{4}-\d\d-\d\d\.json$/.test(dl.suggestedFilename()), `Back up downloads the swaps (${dl && dl.suggestedFilename()})`);
   await page.waitForFunction(() => /Balance 0\.5 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 8000 });
   await page.fill('#a-amt', '0.02');
   await page.waitForFunction(() => /^Swap BTC → ETH$/.test(document.querySelector('#a-go').textContent), null, { timeout: 8000 });
@@ -472,6 +494,15 @@ console.log('no provider online');
   await page.close();
 }
 
+console.log('the providers cannot be reached (a network that blocks them)');
+{
+  const { page } = await fresh({ ads: null });
+  await page.waitForFunction(() => /could not be reached/.test(document.querySelector('#cap').textContent), null, { timeout: 20000 });
+  ok(/providers not reached just now/.test(await text(page, '#live')) && !/no provider online/.test(await text(page, '#live')), `not "none online" when nothing answered (${await text(page, '#live')})`);
+  ok(/not reached just now/.test(await text(page, '#atomic')) && !/none online/.test(await text(page, '#atomic')), 'the card says the same');
+  await page.close();
+}
+
 console.log('a phone width, light and dark');
 for (const scheme of ['light', 'dark']) {
   const { page, errs, csp } = await fresh({ viewport: { width: 390, height: 860 }, scheme });
@@ -484,6 +515,36 @@ for (const scheme of ['light', 'dark']) {
   await SHOT(page, `phone-${scheme}`);
   if (scheme === 'dark') { await page.setViewportSize({ width: 1200, height: 1000 }); await SHOT(page, 'desktop-dark'); }
   ok(errs.length === 0 && csp.length === 0, `${scheme}: no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+
+console.log('Your swaps: a swap that stopped before anything moved is "stopped", not "needs attention"');
+{
+  const steps = "['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'].map((title, i) => ({ key: ['lock', 'match', 'claim', 'take'][i], title, state: 'todo' }))";
+  const rec = (id, extra) => `{ id: '${id}', dir: 'b2e', state: 'stopped', title: 'Stopped', detail: 'The quote ran out before your BTC was sent, so it never left your Bitcoin address.', pay: 26000n, get: 0n, steps: ${steps}, etaSecs: 0, at: Math.floor(Date.now() / 1000) - 600, refundAt: null, backBy: null${extra || ''} }`;
+  const { page } = await fresh({ init: `window.__atom.recs = [${rec('swCalm', ', calm: true')}];` });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#mine-list [data-rec="swCalm"]'), null, { timeout: 15000 });
+  ok(await page.$eval('#mine-list [data-rec="swCalm"]', (e) => e.classList.contains('idle')) && (await raw(page, '#mine-sum')) === '1 stopped', `a calm stop is one stopped, not one that needs attention (${await raw(page, '#mine-sum')})`);
+  await page.close();
+  const w = await fresh({ init: `window.__atom.recs = [${rec('swWarn')}];` });
+  await w.page.click('#a-go');
+  await w.page.waitForFunction(() => document.querySelector('#mine-list [data-rec="swWarn"]'), null, { timeout: 15000 });
+  ok(/1 needs attention/.test(await raw(w.page, '#mine-sum')), `a stop that is not calm still needs attention (${await raw(w.page, '#mine-sum')})`);
+  await w.page.close();
+}
+
+console.log('the amount field reads what is pasted as the number it means');
+{
+  const { page, errs } = await fresh({});
+  await listed(page);
+  const cases = ['0.05', '0,05', '1e-3', '5E-4', 'Amount: 1e-3 BTC', '2.5e-1', '1e30', '\uFF11\uFF12', '\u0661\u0662\u066B\u0665', '\u0660.\u0660\u0665', 'abc', '0.0500000001', '0.05 BTC'];
+  const got = await page.evaluate(async (cs) => { const a = await import('/swap/atomic.js'); return cs.map(a.cleanAmt); }, cases);
+  ok(JSON.stringify(got) === JSON.stringify(['0.05', '0.05', '0.001', '0.0005', '0.001', '0.25', '', '12', '12.5', '0.05', '', '0.05000000', '0.05']), `the sanitizer: a comma is the point, scientific notation is the number (1e-3 was 13), digits of other scripts are digits, text round a number is left out (${JSON.stringify(got)})`);
+  await page.focus('#a-amt'); await page.keyboard.insertText('5e-4');
+  await page.waitForFunction(() => document.querySelector('#a-amt').value === '0.0005', null, { timeout: 5000 });
+  ok(true, 'a pasted 5e-4 is 0.0005 in the field');
+  ok(errs.length === 0, 'no page errors');
   await page.close();
 }
 
@@ -501,8 +562,9 @@ console.log('One press: the connected wallet\u2019s own ETH is shown, counted by
   await SHOT(page, 'w-1280-light'); await page.emulateMedia({ colorScheme: 'dark' }); await SHOT(page, 'w-1280-dark'); await page.setViewportSize({ width: 390, height: 900 }); await SHOT(page, 'w-390-dark'); await page.emulateMedia({ colorScheme: 'light' }); await SHOT(page, 'w-390-light'); await page.setViewportSize({ width: 1200, height: 1000 });
   ok(/^Adds 0\.011 ETH from your wallet first, then swaps\./.test(await text(page, '#a-q')), 'the note says the press adds ETH from the wallet first');
   await page.fill('#a-amt', '0.013'); await page.dispatchEvent('#a-amt', 'input');
-  await page.waitForFunction(() => /^Not enough ETH: you have 0\.014 in your wallet and 0 private; need 0\.016 including fees$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
-  ok(await page.$eval('#a-go', (e) => e.disabled), 'too little ETH in the wallet says so, with the numbers');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Not enough ETH', null, { timeout: 15000 });
+  ok(await page.$eval('#a-go', (e) => e.disabled), 'too little ETH in the wallet: the button says so, short');
+  ok(/^You have 0 ETH private and 0\.014 in your wallet\. This swap needs about 0\.016 ETH in all, including fees\.$/.test(await text(page, '#a-q')), `and the line under it gives the numbers, the same ones the balance line shows (${await text(page, '#a-q')})`);
   ok(errs.length === 0, `no page errors (${errs.join(' | ')})`);
   await page.close();
   RPCV.balance = 10n ** 18n;
@@ -565,6 +627,83 @@ console.log('One press: a swap of ETH the private balance is short of (the ETH m
   await page.waitForFunction(() => /^Nothing was sent\.$/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
   ok((await page.evaluate(() => window.__add.asked.length)) === 1 && (await atom(page, 'A.calls.start.length')) === 0 && !(await page.evaluate(() => localStorage.getItem('tacit-btc-add-eth-v1:02' + 'ab'.repeat(32)))), 'declined in the wallet: nothing was sent, nothing is kept, and no swap was started');
   await page.close();
+}
+
+console.log('From the wallet: the From coin chooses where the ETH comes from, a link names it, and one press adds exactly the amount and swaps');
+{
+  RPCV.balance = 10n ** 18n;
+  // 1 ETH private and 1 ETH in the wallet: by default the swap is paid from the private balance, and the From coin offers the wallet
+  const { page, errs, csp } = await fresh({ path: '/btc/?dir=e2b&amt=0.05', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 15000 });
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap' && /Ethereum, private/.test(await text(page, '#a-pay-at')) && (await page.$eval('#a-pay-coin use', (u) => u.getAttribute('href'))) === '#tk-teth', 'by default the ETH is paid from the private balance (tETH), as before');
+  ok(await page.$eval('#a-pay-coin', (e) => e.classList.contains('srcpick') && e.getAttribute('aria-haspopup') === 'listbox'), 'the From coin is a choice (a caret, a button for the keyboard)');
+  await page.click('#a-pay-coin');
+  const rows = await page.$$eval('#a-srcm [data-src]', (bs) => bs.map((b) => `${b.dataset.src}:${b.getAttribute('aria-selected')}:${b.textContent.replace(/\s+/g, ' ').trim()}`));
+  ok(rows.length === 2 && /^private:true:tETHyour private balance1$/.test(rows[0]) && /^wallet:false:ETHyour wallet1$/.test(rows[1]), `it lists the private balance (tETH) and the wallet's ETH, each with what it holds (${rows})`);
+  await SHOT(page, 'src-menu');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'private'), 'opened, the focus is on the row in use');
+  await page.keyboard.press('ArrowDown');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'the down arrow moves to the next row');
+  await page.keyboard.press('ArrowDown');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'private'), 'and wraps round');
+  await page.keyboard.press('End');
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'End goes to the last');
+  await page.waitForTimeout(6500);
+  ok(await page.evaluate(() => document.activeElement?.dataset?.src === 'wallet'), 'a repaint of the lane (it polls) does not take the focus off the row');
+  await page.keyboard.press('Escape');
+  ok(await page.$eval('#a-srcm', (e) => e.hidden), 'Escape closes it');
+  ok(await page.evaluate(() => document.activeElement?.id === 'a-pay-coin') && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'false', 'Escape gives the focus back to the coin, which says it is closed');
+  await page.focus('#a-pay-coin'); await page.keyboard.press('ArrowDown');
+  ok(!(await page.$eval('#a-srcm', (e) => e.hidden)) && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'true', 'the down arrow on the coin opens it, and the coin says it is open');
+  await page.click('#a-amt');
+  ok((await page.$eval('#a-srcm', (e) => e.hidden)) && (await page.getAttribute('#a-pay-coin', 'aria-expanded')) === 'false', 'a click elsewhere closes it, and the coin says so (it kept saying open)');
+  await page.click('#a-pay-coin'); await page.click('#a-srcm [data-src="wallet"]');
+  await page.waitForFunction(() => document.querySelector('#a-pay-coin use')?.getAttribute('href') === '#tk-eth', null, { timeout: 5000 });
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')) && /Balance 1 ETH in your wallet · 1 ETH private/.test(await text(page, '#a-bal')), `the wallet's ETH is the source: the public ETH mark, its balance first (${await text(page, '#a-bal')})`);
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'oneclick' && /^Swap 0\.05 ETH → BTC$/.test(await text(page, '#a-go')), 'with the private balance able to pay it, the button is still the one press that adds the amount from the wallet');
+  const hint = await text(page, '#a-q');
+  ok(/^Adds 0\.05 ETH from your wallet to your private balance, then swaps it\. If the swap stops, the ETH returns to your private balance\./.test(hint) && /The deposit is public\./.test(hint), `and says what it does (${hint})`);
+  ok(/from-at=wallet/.test(page.url()) && /dir=e2b/.test(page.url()) && /amt=0\.05/.test(page.url()), `the address names it, for a link to give (${page.url()})`);
+  await page.click('#a-quick [data-quick]:last-child');
+  const mxw = await page.inputValue('#a-amt');
+  ok(mxw === '0.997', `Max is the wallet's ETH less the 0.003 it keeps back for gas and fees, not the private balance added to it (${mxw})`);
+  await page.fill('#a-amt', '0.05'); await page.dispatchEvent('#a-amt', 'input');
+  await page.waitForFunction(() => /^Swap 0\.05 ETH → BTC$/.test(document.querySelector('#a-go').textContent) && !document.querySelector('#a-go').disabled, null, { timeout: 15000 });
+  await page.click('#a-go');
+  await page.waitForFunction(() => window.__atom.calls.start.length === 1, null, { timeout: 15000 });
+  const add = await page.evaluate(() => window.__add);
+  ok(add.wraps.length === 1 && add.wraps[0].wei === '50000000000000000' && add.asked.length === 1, `one wallet transaction of exactly the amount, though the private balance held enough (${JSON.stringify(add.wraps)})`);
+  ok((await atom(page, 'A.calls.coming[0]')) === '5000000', `the swap starts once the deposit is mined, which it names as coming (${await atom(page, 'A.calls.coming[0]')})`);
+  ok(errs.length === 0 && csp.length === 0, `no page errors or CSP violations (${errs.concat(csp).join(' | ')})`);
+  await page.close();
+}
+{
+  // a link that names the wallet opens on it, with the amount quoted once the wallet is open; one that does not leaves the private balance
+  const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 0n;' });
+  await page.waitForFunction(() => document.querySelector('#a-pay-coin use')?.getAttribute('href') === '#tk-eth', null, { timeout: 10000 });
+  ok(/Ethereum, your wallet/.test(await text(page, '#a-pay-at')) && (await page.inputValue('#a-amt')) === '0.05', 'a link with from-at=wallet opens on the wallet’s ETH with the amount in the field');
+  await page.click('#a-go');
+  await page.waitForFunction(() => /^Swap 0\.05 ETH → BTC$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
+  ok((await atom(page, 'A.calls.quote.length')) >= 1 && (await atom(page, 'A.calls.quote.at(-1).amount')) === '5000000', 'once the wallet is open the amount is quoted, and the one press is offered');
+  await page.close();
+  const b = await fresh({ path: '/btc/?dir=e2b&amt=0.05', init: 'window.__atom.bal.eth = 0n;' });
+  ok(/Ethereum, private/.test(await text(b.page, '#a-pay-at')) && !/from-at/.test(b.page.url()), 'a link without it is paid from the private balance');
+  await b.page.close();
+}
+{
+  // the wallet holds too little: the button says so, and the line under it gives the numbers
+  RPCV.balance = 10n ** 16n;
+  const { page } = await fresh({ path: '/btc/?dir=e2b&amt=0.05&from-at=wallet', init: 'window.__add.restored = true; window.__atom.bal.eth = 100000000n;' });
+  await page.click('#a-go');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Not enough ETH', null, { timeout: 15000 });
+  ok(await page.$eval('#a-go', (e) => e.disabled) && /^You have 0\.01 ETH in your wallet\. This swap needs about 0\.053 ETH there in all, including fees\./.test(await text(page, '#a-q')), `a wallet with too little says what it holds and what is needed (${await text(page, '#a-q')})`);
+  ok(/Pay from your private balance instead \(1 ETH\)$/.test(await text(page, '#a-q')) && !!(await page.$('#a-q button[data-src="private"]')), 'and, the private balance holding enough, offers it in the same line');
+  await page.click('#a-q button[data-src="private"]');
+  await page.waitForFunction(() => document.querySelector('#a-go').textContent === 'Swap ETH → BTC', null, { timeout: 5000 });
+  ok((await page.$eval('#a-go', (e) => e.dataset.act)) === 'swap', 'and the private balance, which holds enough, is one choice away');
+  await page.close();
+  RPCV.balance = 10n ** 18n;
 }
 {
   // Cancel, while it costs the provider nothing: the deposit sent but not mined, so the provider has not been asked
@@ -708,6 +847,24 @@ console.log('One press of BTC: paid in from a Bitcoin wallet and swapped, the ET
   await page.click('#a-go');
   await page.waitForFunction(() => /^Nothing was sent\.$/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
   ok((await atom(page, 'A.calls.start.length')) === 0 && (await page.evaluate(() => window.__btc.sent.length)) === 1 && !(await page.$('#mine-list [data-rec="press"]')) && /^Swap 0\.002 BTC → ETH$/.test(await text(page, '#a-go')), 'declined: nothing was sent, no swap was started, and the button offers it again');
+  await page.close();
+}
+{
+  // a payment that never shows on Bitcoin (the explorers do not list it in two minutes): nothing is swapped, and the line keeps the payment's link to look it up by
+  const { page, errs } = await fresh({ init: 'window.__atom.bal.sats = 0n; window.__atom.arrive = false;' });
+  await page.evaluate(() => { window.__btc.canSend = true; });
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Balance 0 BTC/.test(document.querySelector('#a-bal').textContent), null, { timeout: 15000 });
+  await page.fill('#a-amt', '0.002');
+  await page.waitForFunction(() => /^Swap 0\.002 BTC → ETH$/.test(document.querySelector('#a-go').textContent), null, { timeout: 15000 });
+  await page.clock.install();
+  await page.click('#a-go');
+  await page.waitForFunction(() => /Payment sent/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  await page.clock.runFor(130000);
+  await page.waitForFunction(() => /is not showing on Bitcoin yet/.test(document.querySelector('#a-q').textContent), null, { timeout: 15000 });
+  ok(/^The payment .* is not showing on Bitcoin yet\. Nothing was swapped/.test(await text(page, '#a-q')), 'the line says the payment is not showing and that nothing was swapped');
+  ok((await page.$$('#a-q a[href="https://mempool.space/tx/' + 'f0'.repeat(32) + '"]')).length === 1, 'and it still links the payment, to look it up by');
+  ok((await atom(page, 'A.calls.start.length')) === 0 && errs.length === 0, `no swap was started, no page errors (${errs.join(' | ')})`);
   await page.close();
 }
 {
@@ -974,7 +1131,7 @@ console.log('the sections under the tile: closed lines that open (disclosures)')
   ok(!(await page.$eval('#mybtc', (e) => e.open)) && !(await page.$eval('#myeth', (e) => e.open)), 'a swap under way opens Your swaps; the wallet panels stay closed');
   await page.waitForFunction(() => /0\.5 BTC/.test(document.querySelector('#yb-sum').textContent) && /private/.test(document.querySelector('#ye-sum').textContent), null, { timeout: 15000 });
   ok(/^1 in progress · 1 done$/.test(await raw(page, '#mine-sum')) && (await raw(page, '#yb-sum')) === '0.5 BTC' && (await raw(page, '#ye-sum')) === '4 private', `the lines say it: ${await raw(page, '#mine-sum')}, ${await raw(page, '#yb-sum')}, ${await raw(page, '#ye-sum')}`);
-  ok(/Read only a copy you saved yourself/.test(await text(page, '#mine-keep')) && await page.isVisible('#mine-list [data-rec="sw1"] .stay'), 'the warning and the swap\'s "keep this page open" are in the open section, in view');
+  ok(/restore one you made yourself/.test(await text(page, '#mine-keep')) && await page.isVisible('#mine-list [data-rec="sw1"] .stay'), 'the warning and the swap\'s "keep this page open" are in the open section, in view');
   await page.click('#mine > summary');
   await sleep(150);
   ok(!(await page.$eval('#mine', (e) => e.open)), 'Your swaps closes when the visitor closes it');
@@ -996,6 +1153,23 @@ console.log('the sections under the tile: closed lines that open (disclosures)')
 {
   const html = readFileSync(new URL('../dapp/btc/index.html', import.meta.url), 'utf8');
   ok(/Running a node also helps:[^<]*<a href="\/nodes\/">\/nodes\/<\/a> and ranked by uptime and accuracy/.test(html), 'the provider area points at /nodes/');
+}
+
+console.log('the console stays clean: nodes that refuse a browser are not asked');
+{
+  BAD.length = 0; FLAKY.on = true;
+  const { page, errs } = await fresh();
+  await page.click('#a-go');
+  await page.waitForFunction(() => window.__btc.unlocked, null, { timeout: 30000 });
+  await page.fill('#a-amt', '0.01');
+  await sleep(4000);
+  await page.fill('#a-amt', '0.02');
+  await sleep(4000);
+  FLAKY.on = false;
+  ok(BAD.length === 0, `mevblocker and BuidlGuidl are not asked on load, sign-in or a quote (${BAD.join(' ')})`);
+  ok(FLAKY.asked.length <= 2, `a node that refused is not asked again in the page (${FLAKY.asked.length} asks)`);
+  ok(errs.length === 0, `no page errors (${errs.join(' | ')})`);
+  await page.close();
 }
 
 await b.close();

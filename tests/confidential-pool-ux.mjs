@@ -100,8 +100,50 @@ test('fetchEvents: scans that ask at the same moment share one walk of the histo
   assert.deepEqual(got.map((g) => g.length), [0, 0, 0]);
   const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
   assert.equal(full.length, 1, 'the history is walked once, not once for each scan that asked');
-  assert.ok(reads.length >= 2 && reads.length <= 3, `the two that waited read at most what the first did not (${reads.length} reads)`);   // a waiter whose read is already covered by the one before it reads nothing
+  assert.ok(reads.length >= 1 && reads.length <= 3, `the two that waited read at most what the first did not (${reads.length} reads)`);   // a waiter whose read is already covered by the one before it reads nothing
   for (const r of reads.filter((x) => !full.includes(x))) assert.equal(r.fromBlock, '0x' + (head - 63).toString(16), 'the last 64 blocks');
+});
+
+test('fetchEvents: a scan that waited, and asked for the head the first one read to, takes its answer and reads nothing more', async () => {
+  const head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + head.toString(16) }) };
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  assert.equal(reads.length, 1, `one walk of the history for four scans at the same head, and no re-read of the last 64 blocks for the ones that waited (${reads.length} reads)`);
+  // a scan that asks after that read finished, and is not one that waited, still looks at the chain: the last 64 blocks, as ever
+  await ux.fetchEvents();
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].fromBlock, '0x' + (head - 63).toString(16));
+});
+
+test('fetchEvents: a scan that waited but asked for a newer head than the first one read to reads the blocks after it again', async () => {
+  let head = Number(DEPLOY_BLOCK) + 1000;
+  const reads = [];
+  const ux = makeConfidentialPoolUx({
+    ...deps,
+    logStore: null,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (body.method === 'eth_blockNumber') return { ok: true, json: async () => ({ result: '0x' + (head++).toString(16) }) };   // every ask for the head finds a newer one
+      if (body.method === 'eth_getLogs') { reads.push(body.params[0]); await new Promise((r) => setTimeout(r, 25)); return { ok: true, json: async () => ({ result: [] }) }; }
+      return { ok: true, json: async () => ({ result: '0x0' }) };
+    },
+  });
+  await Promise.all([ux.fetchEvents(), ux.fetchEvents(), ux.fetchEvents()]);
+  const full = reads.filter((r) => r.fromBlock === '0x' + DEPLOY_BLOCK.toString(16));
+  assert.equal(full.length, 1, 'the history is still walked once');
+  const tails = reads.filter((r) => !full.includes(r));
+  assert.ok(tails.length >= 1, `a scan whose head is newer than the finished read's looks at the chain for the blocks after it (${reads.length} reads)`);
+  for (const r of tails) assert.ok(parseInt(r.toBlock, 16) > Number(DEPLOY_BLOCK) + 1000, 'and reads up to its own head');
 });
 
 // A chain of LeavesInserted logs (one leaf each, empty memos) at the given block offsets from the deploy block, served
@@ -1327,6 +1369,12 @@ test('relay.waitForSettle: asks whileQueued only while the job waits unclaimed, 
   assert.deepEqual(asked, ['pending', 'pending', 'pending'], 'asked at every poll while pending, never once the relay had it (proving, proving)');
   i = 0;
   await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => i >= 2 }), (e) => e.staleQueued === true && e.jobId === 'j1' && /^not proved: the pool moved while this waited/.test(e.message) && /0x29b3c833\)$/.test(e.message));
+  i = 0; const left = [];
+  await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => true, onLeft: (id) => left.push(id) }), (e) => e.staleQueued === true);
+  assert.deepEqual(left, ['j1'], 'the job walked away from is named, so the page stops holding its notes for it');
+  i = 0; let gone = 0;
+  await assert.rejects(ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, queuedCheckMs: 0, whileQueued: async () => true, onLeft: () => { gone++; throw new Error('page gone'); } }), (e) => e.staleQueued === true);
+  assert.equal(gone, 1, 'an onLeft that throws never changes how the wait ends');
   i = 0; let n = 0;
   await ux.relay.waitForSettle('j1', { intervalMs: 0, sleep: async () => {}, whileQueued: async () => { n++; return true; } });
   assert.equal(n, 0, 'with the default pace (six seconds) a quick wait is not asked at all');
@@ -1957,17 +2005,17 @@ test('balance: a full scan counts the wallet account\'s public TAC toward the ho
   const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl });
   const key = '0x' + '33'.repeat(32);
   assert.equal(ux.holderFeeBps(), 30n);
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.ok(calls > 0, 'read the TAC balance');
   assert.equal(ux.holderFeeBps(), 20n, '5,000 TAC on the account -> the 1,000 tier');
   tacWei = 50n * 10n ** 18n;
   await ux.balance(key, { cbtc: false, bridge: false, fromBlock: 1 });
   assert.equal(ux.holderFeeBps(), 20n, 'a windowed scan leaves the tier alone');
   failCall = true;
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.equal(ux.holderFeeBps(), 20n, 'a failed read keeps the last reading');
   failCall = false;
-  await ux.balance(key, { cbtc: false, bridge: false });
+  await ux.balance(key, { cbtc: false });
   assert.equal(ux.holderFeeBps(), 30n, 'below 100 TAC -> the standard rate');
 });
 
@@ -1988,10 +2036,10 @@ test('balance: a connected wallet\'s public TAC also counts toward the holder ra
   const ux = makeConfidentialPoolUx({ ...deps, network: 'mainnet', fetchImpl });
   try {
     setExternalTacHolders(() => [EXT, 'not-an-address']);
-    await ux.balance('0x' + '44'.repeat(32), { cbtc: false, bridge: false });
+    await ux.balance('0x' + '44'.repeat(32), { cbtc: false });
     assert.equal(ux.holderFeeBps(), 20n, '1,500 TAC in the connected wallet -> the 1,000 tier');
     setExternalTacHolders(() => { throw new Error('wallet gone'); });
-    await ux.balance('0x' + '44'.repeat(32), { cbtc: false, bridge: false });
+    await ux.balance('0x' + '44'.repeat(32), { cbtc: false });
     assert.equal(ux.holderFeeBps(), 30n, 'no connected wallet -> only the account\'s own TAC counts');
   } finally { setExternalTacHolders(() => []); }
 });

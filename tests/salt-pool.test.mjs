@@ -428,3 +428,67 @@ test('a salt is never called spent on an answer the chain could not give', async
   assert.equal(b2.bank[0].spent, true, 'the mark survives');
   assert.equal(b2.free, 0);
 });
+
+test('a seen salt is kept until its day can no longer be sent, and no longer', async () => {
+  const ttls = new Map(), kv = { get: async () => null, put: async (k, v, o) => { if (k.startsWith('sl:seen:')) ttls.set(k, o?.expirationTtl); } };
+  const t = 100 * DAY + 6 * 3_600_000, pool = makeSaltPool({ kv, cfg: { ...SALT_POOL, minBits: 8, sendEveryMs: 0 }, now: () => t });
+  const today = grind(100, 8), yesterday = grind(99, 8);
+  assert.equal((await pool.submit({ miner: A, salts: [today.salt, yesterday.salt], client: 'c1' })).body.accepted, 2);
+  // today's can come back until the end of tomorrow (42 h away), yesterday's until the end of today (18 h away)
+  assert.equal(ttls.get(`sl:seen:${today.salt}`), 42 * 3600 + SALT_POOL.seenSlackSecs);
+  assert.equal(ttls.get(`sl:seen:${yesterday.salt}`), 18 * 3600 + SALT_POOL.seenSlackSecs);
+});
+
+// What a day may cost to keep: shares all miners together, the addresses that may earn, the grinding-now list, and the reads the page costs.
+test('bounds: a day takes only so many shares from everyone (Tacit\'s own are not counted), the next day starts again, and a refused share says why', async () => {
+  let t = 100 * DAY + 5000;
+  const pool = makeSaltPool({ kv: kvStore(), cfg: { ...SALT_POOL, minBits: 8, sendEveryMs: 0, maxSharesPerDay: 3, house: [SALT_POOL.deployer] }, now: () => t });
+  const mk = (n, day = 100) => Array.from({ length: n }, () => grind(day, 8).salt);
+  const first = await pool.submit({ miner: A, salts: mk(5), client: 'c1' });
+  assert.equal(first.body.accepted, 3, 'three of the five count');
+  assert.deepEqual([...new Set(first.body.rejected.map((r) => r.why))], ['today\'s salts are full; try again tomorrow']);
+  assert.equal((await pool.submit({ miner: B, salts: mk(2), client: 'c2' })).body.accepted, 0, 'another miner finds the day full');
+  const house = await pool.submit({ miner: SALT_POOL.deployer, salts: mk(4), client: 'c3' });
+  assert.equal(house.body.accepted, 4, 'Tacit\'s own machines bank what they find whatever the day holds');
+  t += DAY;
+  assert.equal((await pool.submit({ miner: B, salts: mk(2, 101), client: 'c2' })).body.accepted, 2, 'the next day takes shares again');
+});
+
+test('bounds: the day\'s miner list is full for a new address, which waits for tomorrow, while one already in it keeps earning', async () => {
+  let t = 100 * DAY + 5000;
+  const kv = kvStore(), pool = makeSaltPool({ kv, cfg: { ...SALT_POOL, minBits: 8, sendEveryMs: 0, maxMiners: 2 }, now: () => t });
+  const who = (n) => '0x' + n.toString(16).padStart(2, '0').repeat(20);
+  assert.equal((await pool.submit({ miner: who(1), salts: [grind(100, 8).salt], client: 'c' })).status, 200);
+  assert.equal((await pool.submit({ miner: who(2), salts: [grind(100, 8).salt], client: 'c' })).status, 200);
+  const third = await pool.submit({ miner: who(3), salts: [grind(100, 8).salt], client: 'c' });
+  assert.equal(third.status, 429); assert.match(third.body.error, /all the miners they can take/); assert.ok(third.body.retryMs > 0);
+  assert.equal([...kv.m.keys()].filter((k) => k.startsWith('sl:m:')).length, 2, 'a refused address writes nothing');
+  assert.equal((await pool.submit({ miner: who(1), salts: [grind(100, 8).salt], client: 'c' })).body.accepted, 1, 'a miner already in the day keeps earning');
+  t += DAY;
+  assert.equal((await pool.submit({ miner: who(3), salts: [grind(101, 8).salt], client: 'c' })).status, 200, 'tomorrow it is let in');
+});
+
+test('bounds: the grinding-now list keeps the newest addresses and Tacit\'s own, and the page\'s reads of the day\'s miners are one in a short time', async () => {
+  let t = 100 * DAY + 5000;
+  const reads = [], base = kvStore(), kv = { ...base, async get(k) { reads.push(k); return base.get(k); } };
+  const pool = makeSaltPool({ kv, cfg: { ...SALT_POOL, minBits: 8, sendEveryMs: 0, maxLive: 2, readCacheMs: 20_000, house: [SALT_POOL.deployer] }, now: () => t });
+  const who = (n) => '0x' + n.toString(16).padStart(2, '0').repeat(20);
+  await pool.submit({ miner: SALT_POOL.deployer, salts: [grind(100, 8).salt], client: 'h' });
+  for (const n of [1, 2, 3]) { t += 1000; await pool.submit({ miner: who(n), salts: [grind(100, 8).salt], client: `c${n}` }); }
+  const live = (await pool.summary()).body.live.map((m) => m.miner);
+  assert.equal(live.length, 2); assert.ok(live.includes(SALT_POOL.deployer), 'Tacit\'s own machine stays in the list'); assert.ok(live.includes(who(3)) && !live.includes(who(1)), 'then the newest');
+  reads.length = 0; await pool.summary(); await pool.summary(); await pool.summary();
+  assert.equal(reads.filter((k) => k.startsWith('sl:m:') || k.startsWith('sl:miners:')).length, 0, 'three more reads of the page cost no read of the miners (kept for a short time)');
+  t += 21_000; reads.length = 0; await pool.summary();
+  assert.ok(reads.filter((k) => k.startsWith('sl:m:')).length >= 3, 'and they are read again after it');
+  await pool.submit({ miner: who(4), salts: [grind(100, 8).salt], client: 'c4' }); reads.length = 0; await pool.summary();
+  assert.ok(reads.some((k) => k.startsWith('sl:miners:')), 'a send drops what was kept');
+});
+
+test('bounds: the environment sets the day\'s limits within their bounds', () => {
+  const c = saltPoolConfig({ SALT_MAX_SHARES_DAY: '50000', SALT_MAX_MINERS: '300' });
+  assert.equal(c.maxSharesPerDay, 50_000); assert.equal(c.maxMiners, 300);
+  const d = saltPoolConfig({ SALT_MAX_SHARES_DAY: '5', SALT_MAX_MINERS: 'many' });
+  assert.equal(d.maxSharesPerDay, SALT_POOL.maxSharesPerDay, 'a day of under a thousand shares is refused'); assert.equal(d.maxMiners, SALT_POOL.maxMiners);
+  assert.equal(saltPoolConfig({}).maxSharesPerDay, 200_000); assert.equal(saltPoolConfig({}).maxMiners, 2_000);
+});

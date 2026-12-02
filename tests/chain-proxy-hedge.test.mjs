@@ -49,6 +49,18 @@ console.log('\na rate-limited first host is skipped without waiting:');
   ok('the limited host is cooling for its Retry-After', worker._upstreamHealth.size === 1);
 }
 
+console.log('\na host that answers 501 does not serve that path: skipped, nothing held against it:');
+{
+  reset();
+  scenario = (host, n, total) => total === 1 ? new Response('not here', { status: 501 }) : new Response('[]', { status: 200 });
+  const t0 = Date.now();
+  const r = await call();
+  ok('falls through to the next host', r.status === 200 && calls.length === 2);
+  ok('without waiting out the hedge delay', Date.now() - t0 < 120, (Date.now() - t0) + 'ms');
+  ok('no cooldown for the host (it still serves its other paths)', worker._upstreamHealth.size === 0, String(worker._upstreamHealth.size));
+  ok('and no failure on its score', ![...worker._upstreamScore.keys()].some((k) => k.includes(calls[0].host)));
+}
+
 console.log('\nevery host limited:');
 {
   reset();

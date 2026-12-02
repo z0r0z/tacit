@@ -45,7 +45,7 @@ export const CHAINS = {
   4663: { rpc: ['https://rpc.mainnet.chain.robinhood.com'], bs: null, final: 3600, slot: 0.1 },
 };
 export const API = 'https://api.tacit.finance';
-const ESPLORA = ['https://mempool.space/api', 'https://blockstream.info/api'];
+const ESPLORA = ['https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api', 'https://blockstream.info/api'];
 const TX_FINAL = 300;
 const BOARD_MAX = 500;
 const TIMED_MAX = 300;

@@ -2,6 +2,9 @@
 // Bearer-token auth, tolerant of empty bodies, ack is best-effort (the worker
 // re-serves on a lost ack; the on-chain digest-chain / nullifier makes it idempotent).
 
+import https from 'node:https';
+import http from 'node:http';
+import { createGunzip } from 'node:zlib';
 import { CFG } from './config.js';
 import { scrubPublic } from './safe-err.js';
 
@@ -10,9 +13,36 @@ import { scrubPublic } from './safe-err.js';
 // of these routes.
 const auth = () => ({ authorization: `Bearer ${CFG.boxToken}` });
 
+// What a failed request says: fetch's own "fetch failed" hides why (a reset, a timeout, DNS); the cause's code is named, never the URL.
+const whyFailed = (e) => {
+  const code = e?.cause?.code || e?.code || e?.cause?.name;
+  return code && !String(e.message).includes(code) ? Object.assign(new Error(`${e.message} (${code})`), { cause: e.cause || e }) : e;
+};
+// One GET whose answer takes minutes of work on the API, with an explicit idle limit. fetch gives up on a response that has not started within five
+// minutes (undici's headersTimeout) and cannot be told otherwise without a dependency this package does not list; the reflection job takes the API 5 to 14 minutes
+// to assemble (2026-11-28), so from the first job that took longer than five the lane was refused every batch ("fetch failed"), each one built for nobody.
+function slowGet(url, { headers = {}, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = (u.protocol === 'http:' ? http : https).request(u, { method: 'GET', headers: { 'accept-encoding': 'gzip', ...headers } }, (res) => {
+      const chunks = [];
+      const out = /gzip/i.test(String(res.headers['content-encoding'] || '')) ? res.pipe(createGunzip()) : res;
+      out.on('data', (c) => chunks.push(c));
+      out.on('end', () => resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      out.on('error', reject);
+      res.on('error', reject);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`), { code: 'ETIMEDOUT' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
 // `{}` when the API refuses; with `status`, `{ unavailable: <HTTP status> }`, for a caller that must tell a refusal from "nothing to do".
-async function getJson(path, { status = false } = {}) {
-  const res = await fetch(`${CFG.workerBase}${path}`, { headers: auth() });
+// `patientMs`: the answer is minutes of work, wait that long for it (slowGet). `timeoutMs`: a read the caller can do without gives up after that long.
+async function getJson(path, { status = false, patientMs = 0, timeoutMs = 0 } = {}) {
+  let res;
+  try { res = patientMs > 0 ? await slowGet(`${CFG.workerBase}${path}`, { headers: auth(), timeoutMs: patientMs }) : await fetch(`${CFG.workerBase}${path}`, { headers: auth(), ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}) }); }
+  catch (e) { throw whyFailed(e); }
   if (!res.ok) return status ? { unavailable: res.status } : {};
   try { return await res.json(); } catch { return {}; }
 }
@@ -32,17 +62,19 @@ async function postJson(path, body, { timeoutMs = 0 } = {}) {
 }
 
 // ── Reflection ──
+// The API's own thread for one job gives up at 15 minutes (REFLECTION_JOB_TIMEOUT_MS), so the lane waits a little longer than that for the answer.
+const REFLECTION_JOB_PATIENCE_MS = Number(process.env.REFLECTION_JOB_PATIENCE_MS) || 17 * 60_000;
 export async function reflectionJob({ maxBlocks = 0 } = {}) {
   // { input, jobId(newDigest), attestedTo, blocks, pending } | {} when caught up | { unavailable } when the API could not assemble one
   // maxBlocks (> 0) asks for a batch of at most that many blocks, under the API's own cap (lib/block-cap.js).
   const ask = maxBlocks > 0 ? `&maxBlocks=${Math.floor(maxBlocks)}` : '';
-  return getJson(`/reflection/job?network=${encodeURIComponent(CFG.network)}${ask}`, { status: true });
+  return getJson(`/reflection/job?network=${encodeURIComponent(CFG.network)}${ask}`, { status: true, patientMs: REFLECTION_JOB_PATIENCE_MS });
 }
 // The height the API's attested cursor stands at (its persisted record, no assembly); null when it cannot be read, in which case a caller
 // carries on as it did before it read this.
 export async function reflectionAttestedHeight() {
   try {
-    const h = Number((await getJson(`/reflection/state?network=${encodeURIComponent(CFG.network)}`))?.attestedHeight);
+    const h = Number((await getJson(`/reflection/state?network=${encodeURIComponent(CFG.network)}`, { timeoutMs: 15_000 }))?.attestedHeight);
     return Number.isFinite(h) && h > 0 ? h | 0 : null;
   } catch { return null; }
 }
@@ -188,6 +220,11 @@ export async function gasOrders(limit = 20) {
   return Array.isArray(r.orders) ? r.orders : [];
 }
 export const gasClear = (x) => postJson('/gas/done', { id: x.id, payer: x.order.payer, nonce: x.order.nonce });
+export async function shopOrders(limit = 20) {
+  const r = await getJson(`/shop/orders?limit=${limit}`);
+  return Array.isArray(r.orders) ? r.orders : [];
+}
+export const shopClear = (x) => postJson('/shop/done', { id: x.id });
 export async function confidentialOpenList(limit = 32) {
   const r = await getJson(`/confidential/open?limit=${limit}`);
   return Array.isArray(r.jobs) ? r.jobs : [];

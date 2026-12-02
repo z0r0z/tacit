@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,14 +22,15 @@ import (
 // Receipt of an accepted contribution, signed by the coordinator. A contributor shares it; anyone checks it against the
 // published transcript and the files.
 type Receipt struct {
-	Index            int    `json:"index"` // the file this contribution produced: phase2-<index>
-	Name             string `json:"name"`
-	Handle           string `json:"handle"`
-	ContributionHash string `json:"contribution_hash"` // SHA-256 of the serialized accumulator (as Succinct's tool prints it)
-	FileSHA256       string `json:"file_sha256"`
-	PrevFileSHA256   string `json:"prev_file_sha256"`
-	At               string `json:"at"`
-	Signature        string `json:"signature,omitempty"`
+	Index            int      `json:"index"` // the file this contribution produced: phase2-<index>
+	Name             string   `json:"name"`
+	Handle           string   `json:"handle"`
+	ContributionHash string   `json:"contribution_hash"` // SHA-256 of the serialized accumulator (as Succinct's tool prints it)
+	FileSHA256       string   `json:"file_sha256"`
+	PrevFileSHA256   string   `json:"prev_file_sha256"`
+	At               string   `json:"at"`
+	Support          []string `json:"support,omitempty"` // coordinator-verified community signals; the external wallet stays private
+	Signature        string   `json:"signature,omitempty"`
 }
 
 func (r Receipt) signedBytes() []byte {
@@ -57,6 +59,15 @@ type Config struct {
 	SlotCap     time.Duration // from the claim, the time to download, contribute and upload (2 h)
 	QueueCap    int           // places in the queue (100)
 	PerIP       int           // places one client address may hold (1; negative: no limit)
+	// PerNet24 and PerNet16: places one network may hold at once, an IPv4 /24 or /16 (an IPv6 /40 or /32); 0: no limit. One person with many
+	// addresses in one network, or one party filling the queue from a block, cannot crowd everyone else out.
+	PerNet24, PerNet16 int
+	// PerName: contributors (in the queue and already accepted) that may share a numbered name, "hd-1", "hd-2", ... (the same text before a
+	// trailing number); 0: no limit. One party running many numbered instances cannot take every slot. Names without a trailing number are not limited.
+	PerName int
+	// NoPool: the prover pool's lane is closed (a pool machine's join is refused and its unclaimed places are dropped at start-up), so
+	// every slot goes to a person while people are waiting.
+	NoPool bool
 	// A claimed slot must show progress, so a place cannot be held by polling alone: from the claim, the head's
 	// download must start within DownloadStart (10 min) and be complete within DownloadBy (75 min), and the upload must
 	// start within UploadStart (105 min). An offline contributor, who uploads without downloading, starts the upload
@@ -71,6 +82,17 @@ type Config struct {
 	// AcceptedPerIP: contributions accepted from one client address (an IPv6 /48) over the whole ceremony, after which it
 	// may not join again (0: no limit). Kept in accepted.json, never published.
 	AcceptedPerIP int
+	// PerSource: contributions accepted over the whole ceremony from one transfer address (an IPv6 /48): the address that downloads the head
+	// and uploads the contribution, which is not always the address the place was joined from (a place can be joined through any number of
+	// proxies, while the gigabyte of a slot cannot be moved without showing its source). Once an address has contributed this many times,
+	// its joins, claims, head downloads and uploads are refused, and a place that tries one is dropped so the line moves on (0: no limit).
+	// Requests that arrive from a trusted proxy with no client address are not counted. Kept in sources.json, never published.
+	PerSource int
+	// CommunityEvery reserves every Nth newly available turn for the oldest verified community ticket. Zero disables
+	// the lane. It never moves a ticket whose claim window has begun, so enabling it cannot disturb the live slot.
+	CommunityEvery int
+	// PrioritySecret authenticates the private proxy-to-coordinator upgrade route. It is never sent to a browser.
+	PrioritySecret string
 	// The client's address is the socket's unless the connection comes from one of TrustedProxies, in which case it is
 	// the last address in ClientIPHeader (e.g. X-Forwarded-For).
 	ClientIPHeader string
@@ -136,7 +158,10 @@ type ticket struct {
 	HeadSince time.Time `json:"head_since,omitzero"`
 	Claimed   time.Time `json:"claimed,omitzero"`
 	// Lane "pool": a machine of the prover pool that contributes when idle; it waits behind every person in the queue.
-	Lane      string `json:"lane,omitempty"`
+	Lane      string   `json:"lane,omitempty"`
+	Community int      `json:"community,omitempty"`
+	Supporter string   `json:"supporter,omitempty"`
+	Signals   []string `json:"signals,omitempty"`
 	lastSeen  time.Time
 	partBusy  bool // a part of a chunked upload is arriving (parts.go)
 	uploading bool // the upload's body is arriving
@@ -147,6 +172,7 @@ type ticket struct {
 	uploadFirst   time.Time // when the first part of a chunked upload arrived
 	partBytes     int64     // bytes of the chunked upload stored and confirmed
 	refused       int
+	src           string // the transfer address key the upload came from (counted in sources when the contribution is accepted)
 }
 
 // Coordinator: one contributor at a time, first come first served; an upload becomes the head only if it verifies
@@ -160,6 +186,8 @@ type Coordinator struct {
 	queue     []*ticket
 	bans      []netip.Prefix
 	accepted  map[string]int // contributions accepted per client address key (accepted.json)
+	sources   map[string]int // contributions accepted per transfer address key (sources.json)
+	lastTick  time.Time      // when expireL last ran: every poll and every request runs it, so a long gap means nothing reached the coordinator
 	key       ed25519.PrivateKey
 	finishRes map[string]*finishResult // the outcome of a finish call, by token (parts.go)
 	verifyMu  sync.Mutex               // one check of a contribution at a time (each holds several GB)
@@ -282,6 +310,13 @@ func open(dir string, now func() time.Time) (*Coordinator, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, "sources.json")); err == nil {
+		if err := json.Unmarshal(b, &c.sources); err != nil {
+			return nil, fmt.Errorf("sources.json: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	// parts of a chunked upload that no claimed place owns (the holder's are kept: its client carries on from them)
 	keep := map[string]bool{}
 	for _, t := range c.queue {
@@ -348,10 +383,43 @@ func short(tok string) string {
 	return tok
 }
 
+// outageGrace: the most a silence of the whole coordinator moves the head's slot clocks on (expireL).
+const outageGrace = 15 * time.Minute
+
+func minTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return b
+	}
+	return a
+}
+
 // expireL drops places whose client stopped polling, a head that did not claim in time, and a slot past its cap; it
 // starts the claim window of each new head (lock held).
 func (c *Coordinator) expireL() {
 	now := c.clock()
+	// Nothing reached the coordinator for longer than a place may go without polling: the clients could not poll (the machine, or the network in
+	// front of it, was down), so the silence is ours, not theirs. Every place starts its minute again, instead of the whole queue being dropped in one
+	// breath when the first request after the outage arrives (a place's own poll is judged before it is recorded, so it would be dropped too).
+	if !c.lastTick.IsZero() && now.Sub(c.lastTick) > c.heartbeat() && len(c.queue) > 0 {
+		gap := now.Sub(c.lastTick)
+		c.logf("queue: no request for %s (an outage, not the contributors'): %d places keep their turn", gap.Round(time.Second), len(c.queue))
+		for _, t := range c.queue {
+			t.lastSeen = now
+		}
+		// The head's clocks (its claim window, and a claimed slot's progress and cap) did not run for it either: it could not claim, download or upload
+		// while nothing got through. They are moved on by the silence, up to outageGrace, so a long outage cannot extend a slot without end.
+		if h := c.queue[0]; true {
+			shift := min(gap, outageGrace)
+			if !h.HeadSince.IsZero() {
+				h.HeadSince = minTime(h.HeadSince.Add(shift), now)
+			}
+			if !h.Claimed.IsZero() {
+				h.Claimed = minTime(h.Claimed.Add(shift), now)
+			}
+		}
+		c.saveQueueL()
+	}
+	c.lastTick = now
 	changed := false
 	kept := c.queue[:0]
 	for _, t := range c.queue {
@@ -364,6 +432,7 @@ func (c *Coordinator) expireL() {
 	}
 	c.queue = kept
 	for len(c.queue) > 0 {
+		c.arrangeCommunityL()
 		t := c.queue[0]
 		if t.HeadSince.IsZero() {
 			t.HeadSince = now
@@ -379,6 +448,34 @@ func (c *Coordinator) expireL() {
 	}
 	if changed {
 		c.saveQueueL()
+	}
+}
+
+// arrangeCommunityL selects a community turn only at the instant a new claim window is about to start. The head index
+// makes the cadence deterministic across restarts. A claimed ticket, or even an unclaimed ticket whose window already
+// began, is never moved.
+func (c *Coordinator) arrangeCommunityL() {
+	if c.CommunityEvery < 2 || len(c.queue) < 2 || !c.queue[0].HeadSince.IsZero() || !c.queue[0].Claimed.IsZero() {
+		return
+	}
+	next := c.state.HeadIndex - c.state.BaseIndex + 1
+	if next%c.CommunityEvery != 0 {
+		return
+	}
+	best := -1
+	for i, t := range c.queue {
+		if t.Lane == "pool" || t.Community <= 0 || !t.Claimed.IsZero() {
+			continue
+		}
+		if best < 0 || t.Community > c.queue[best].Community {
+			best = i
+		}
+	}
+	if best > 0 {
+		t := c.queue[best]
+		copy(c.queue[1:best+1], c.queue[0:best])
+		c.queue[0] = t
+		c.logf("queue: %s (%s) selected for community turn (%s)", short(t.Token), t.Name, strings.Join(t.Signals, ","))
 	}
 }
 
@@ -405,6 +502,8 @@ func (c *Coordinator) slotOverL(t *ticket, now time.Time) string {
 	case t.uploadStarted || t.uploading:
 	case t.served == 0 && in > c.downloadStart():
 		return fmt.Sprintf("the head's download did not start within %s", c.downloadStart())
+	case t.served < c.headSize/4 && in > downloadFloorAfter:
+		return fmt.Sprintf("less than a quarter of the head was downloaded in %s", downloadFloorAfter)
 	case t.served < c.headSize && in > c.downloadBy():
 		return fmt.Sprintf("the head's download was not complete within %s", c.downloadBy())
 	case in > c.uploadStart():
@@ -426,6 +525,132 @@ func (c *Coordinator) cannotFinishL(t *ticket, now time.Time) bool {
 	}
 	end := t.uploadFirst.Add(time.Duration(float64(ran) * float64(c.headSize) / float64(t.partBytes)))
 	return end.After(t.Claimed.Add(c.slotCap() + c.slotCap()/8))
+}
+
+// netKey: the network of an address, its first bits4 bits (IPv4) or bits6 bits (IPv6) as a prefix.
+func netKey(ip string, bits4, bits6 int) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	bits := bits6
+	if a.Is4() {
+		bits = bits4
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
+// TrimPool drops the unclaimed places in the pool lane when the lane is closed (NoPool).
+func (c *Coordinator) TrimPool() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.NoPool {
+		return 0
+	}
+	kept := make([]*ticket, 0, len(c.queue))
+	dropped := 0
+	for _, t := range c.queue {
+		if t.Lane == "pool" && t.Claimed.IsZero() {
+			dropped++
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if dropped > 0 {
+		c.queue = kept
+		c.saveQueueL()
+		c.logf("queue: %d pool places were dropped (the pool lane is closed)", dropped)
+	}
+	return dropped
+}
+
+// numberedStem: the text before a trailing number in a name ("hd-12" and "hd 3" both give "hd"), and whether the name has one. Hex addresses used as
+// names and names with no trailing number are not stems.
+func numberedStem(name string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(name))
+	if strings.HasPrefix(s, "0x") {
+		return "", false
+	}
+	i := len(s)
+	for i > 0 && s[i-1] >= '0' && s[i-1] <= '9' {
+		i--
+	}
+	if i == len(s) || len(s)-i > 3 { // no trailing number, or too long a number to be an instance counter
+		return "", false
+	}
+	stem := strings.TrimRight(s[:i], " -_.#:")
+	if len(stem) < 2 {
+		return "", false
+	}
+	return stem, true
+}
+
+// TrimNames drops the unclaimed places beyond PerName from one numbered name (counting contributions already accepted), keeping the earliest.
+func (c *Coordinator) TrimNames() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.PerName <= 0 {
+		return 0
+	}
+	count := map[string]int{}
+	for _, r := range c.state.Receipts {
+		if s, ok := numberedStem(r.Name); ok {
+			count[s]++
+		}
+	}
+	kept := make([]*ticket, 0, len(c.queue))
+	dropped := 0
+	for _, t := range c.queue {
+		if s, ok := numberedStem(t.Name); ok {
+			if count[s] >= c.PerName && t.Claimed.IsZero() {
+				dropped++
+				continue
+			}
+			count[s]++
+		}
+		kept = append(kept, t)
+	}
+	if dropped > 0 {
+		c.queue = kept
+		c.saveQueueL()
+		c.logf("queue: %d places beyond the limit for numbered names were dropped", dropped)
+	}
+	return dropped
+}
+
+// TrimNetworks drops the places beyond PerNet24 and PerNet16 from one network, keeping the earliest in the queue and always a claimed slot.
+// For when the limits are turned on with a queue that one network's places already fill.
+func (c *Coordinator) TrimNetworks() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.PerNet24 <= 0 && c.PerNet16 <= 0 {
+		return 0
+	}
+	n24, n16 := map[string]int{}, map[string]int{}
+	kept := make([]*ticket, 0, len(c.queue))
+	dropped := 0
+	for _, t := range c.queue {
+		k24, k16 := netKey(t.IP, 24, 40), netKey(t.IP, 16, 32)
+		over := (c.PerNet24 > 0 && n24[k24] >= c.PerNet24) || (c.PerNet16 > 0 && n16[k16] >= c.PerNet16)
+		if over && t.Claimed.IsZero() {
+			dropped++
+			continue
+		}
+		n24[k24]++
+		n16[k16]++
+		kept = append(kept, t)
+	}
+	if dropped > 0 {
+		c.queue = kept
+		c.saveQueueL()
+		c.logf("queue: %d places beyond the per-network limits were dropped", dropped)
+	}
+	return dropped
 }
 
 func (c *Coordinator) findL(tok string) (*ticket, int) {
@@ -530,11 +755,13 @@ func (c *Coordinator) Ban(prefix string) (int, error) {
 
 // Status of a place in the queue, as the client sees it.
 type Status struct {
-	Ahead       int    `json:"ahead"`
-	State       string `json:"state"` // "waiting", "claim" (yours: claim it), "active" (claimed)
-	ClaimBy     string `json:"claim_by,omitempty"`
-	Expires     string `json:"expires,omitempty"`
-	PollSeconds int    `json:"poll_seconds"`
+	Ahead       int      `json:"ahead"`
+	State       string   `json:"state"` // "waiting", "claim" (yours: claim it), "active" (claimed)
+	ClaimBy     string   `json:"claim_by,omitempty"`
+	Expires     string   `json:"expires,omitempty"`
+	PollSeconds int      `json:"poll_seconds"`
+	Community   int      `json:"community,omitempty"`
+	Signals     []string `json:"signals,omitempty"`
 }
 
 func (c *Coordinator) pollSeconds() int {
@@ -543,7 +770,7 @@ func (c *Coordinator) pollSeconds() int {
 }
 
 func (c *Coordinator) statusL(t *ticket, i int) Status {
-	s := Status{Ahead: i, State: "waiting", PollSeconds: c.pollSeconds()}
+	s := Status{Ahead: i, State: "waiting", PollSeconds: c.pollSeconds(), Community: t.Community, Signals: append([]string(nil), t.Signals...)}
 	if i == 0 {
 		if t.Claimed.IsZero() {
 			s.State = "claim"
@@ -554,6 +781,31 @@ func (c *Coordinator) statusL(t *ticket, i int) Status {
 		}
 	}
 	return s
+}
+
+// UpgradeCommunity marks an existing place as verified without changing the current head. The next community turn is
+// selected by expireL only after the live claim window ends.
+func (c *Coordinator) UpgradeCommunity(tok, supporter string, level int, signals []string) (Status, error) {
+	if level < 1 || level > 2 || !regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`).MatchString(supporter) || len(signals) < 1 || len(signals) > 3 {
+		return Status{}, refuse(400, "invalid community proof", nil)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expireL()
+	t, i := c.findL(tok)
+	if t == nil {
+		return Status{}, refuse(404, "no such place in the queue (it may have run out)", nil)
+	}
+	if t.Lane != "" {
+		return Status{}, refuse(403, "the community lane is for people", nil)
+	}
+	if level < t.Community {
+		level = t.Community
+	}
+	t.Community, t.Supporter, t.Signals = level, strings.ToLower(supporter), append([]string(nil), signals...)
+	c.saveQueueL()
+	c.logf("queue: %s (%s) verified for community level %d (%s)", short(t.Token), t.Name, level, strings.Join(signals, ","))
+	return c.statusL(t, i), nil
 }
 
 // Join the queue.
@@ -568,6 +820,9 @@ func (c *Coordinator) JoinLane(name, handle, ip, lane string) (string, Status, e
 	}
 	if lane != "" && lane != "pool" {
 		return "", Status{}, refuse(400, `lane is "" or "pool"`, nil)
+	}
+	if lane == "pool" && c.NoPool {
+		return "", Status{}, refuse(403, "the prover pool is not taking turns right now; people are waiting", nil)
 	}
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -585,8 +840,41 @@ func (c *Coordinator) JoinLane(name, handle, ip, lane string) (string, Status, e
 	if c.AcceptedPerIP > 0 && c.accepted[ipKey(ip)] >= c.AcceptedPerIP {
 		return "", Status{}, refuse(429, fmt.Sprintf("this address has already contributed %d times; thank you", c.accepted[ipKey(ip)]), nil)
 	}
+	if key, ok := c.sourceKeyL(ip); ok && c.PerSource > 0 && c.sources[key] >= c.PerSource {
+		return "", Status{}, refuse(429, fmt.Sprintf("this address has already contributed %d times; thank you", c.sources[key]), nil)
+	}
 	if len(c.queue) >= c.queueCap() {
 		return "", Status{}, refuse(429, "the queue is full; try again later", nil)
+	}
+	if stem, ok := numberedStem(name); ok && c.PerName > 0 {
+		n := 0
+		for _, t := range c.queue {
+			if s, ok := numberedStem(t.Name); ok && s == stem {
+				n++
+			}
+		}
+		for _, r := range c.state.Receipts {
+			if s, ok := numberedStem(r.Name); ok && s == stem {
+				n++
+			}
+		}
+		if n >= c.PerName {
+			return "", Status{}, refuse(429, "several contributors already share that numbered name; please use a name of your own", nil)
+		}
+	}
+	if c.PerNet24 > 0 || c.PerNet16 > 0 {
+		k24, k16, n24, n16 := netKey(ip, 24, 40), netKey(ip, 16, 32), 0, 0
+		for _, t := range c.queue {
+			if netKey(t.IP, 24, 40) == k24 {
+				n24++
+			}
+			if netKey(t.IP, 16, 32) == k16 {
+				n16++
+			}
+		}
+		if (c.PerNet24 > 0 && n24 >= c.PerNet24) || (c.PerNet16 > 0 && n16 >= c.PerNet16) {
+			return "", Status{}, refuse(429, "this network already holds several places in the queue; try again later", nil)
+		}
 	}
 	if lim := c.perIP(); lim > 0 {
 		k, n := ipKey(ip), 0
@@ -668,6 +956,52 @@ func (c *Coordinator) Claim(tok string) (Slot, error) {
 	}
 	return Slot{Index: c.state.HeadIndex, SHA256: c.state.HeadSHA256, Size: c.headSize, URL: fmt.Sprintf("/f/phase2-%d", c.state.HeadIndex),
 		Expires: t.Claimed.Add(c.slotCap()).UTC().Format(time.RFC3339)}, nil
+}
+
+// sourceKeyL: the counting key of a transfer address, and whether the address counts at all. An address inside a trusted proxy's range is the proxy,
+// not a person (the proxy sent no client address for that request), and an unreadable one cannot be told apart: neither is counted or refused.
+func (c *Coordinator) sourceKeyL(ip string) (string, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "", false
+	}
+	a = a.Unmap()
+	for _, p := range c.TrustedProxies {
+		if p.Contains(a) {
+			return "", false
+		}
+	}
+	return ipKey(ip), true
+}
+
+// CheckSource is asked before a slot holder's claim, head download or upload is served, with the address the request came from. An address that has
+// already contributed PerSource times is refused and the place is dropped, so the slot passes to the next place at once instead of waiting out a
+// timer. With upload set, the address is remembered as the contribution's source, to be counted if the contribution is accepted. A token that is
+// not in the queue is left to the other checks to refuse.
+func (c *Coordinator) CheckSource(tok, ip string, upload bool) error {
+	if c.PerSource <= 0 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, ok := c.sourceKeyL(ip)
+	if !ok {
+		return nil
+	}
+	t, _ := c.findL(tok)
+	if t == nil {
+		return nil
+	}
+	if n := c.sources[key]; n >= c.PerSource {
+		c.logf("queue: %s (%s) left: its transfer address has contributed %d times", short(t.Token), t.Name, n)
+		c.removeL(t)
+		c.expireL()
+		return refuse(403, fmt.Sprintf("this address has already contributed %d times; thank you", n), nil)
+	}
+	if upload {
+		t.src = key
+	}
+	return nil
 }
 
 // Leave the queue.
@@ -900,6 +1234,9 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 	}
 	syncDir(c.Dir)
 	r := Receipt{Index: idx, Name: name, Handle: handle, ContributionHash: hash, FileSHA256: sum, PrevFileSHA256: headSHA, At: c.clock().UTC().Format(time.RFC3339)}
+	if owner != nil {
+		r.Support = append([]string(nil), owner.Signals...)
+	}
 	r.Signature = hex.EncodeToString(ed25519.Sign(c.key, r.signedBytes()))
 	ns := c.state
 	ns.Receipts = append(append([]Receipt(nil), c.state.Receipts...), r)
@@ -918,6 +1255,17 @@ func (c *Coordinator) accept(upload, name, handle string, owner *ticket) (*Recei
 		if b, err := json.Marshal(c.accepted); err == nil {
 			if err := writeFileAtomic(filepath.Join(c.Dir, "accepted.json"), b, 0o600); err != nil {
 				c.logf("could not save accepted.json: %v", err)
+			}
+		}
+	}
+	if owner != nil && owner.src != "" {
+		if c.sources == nil {
+			c.sources = map[string]int{}
+		}
+		c.sources[owner.src]++
+		if b, err := json.Marshal(c.sources); err == nil {
+			if err := writeFileAtomic(filepath.Join(c.Dir, "sources.json"), b, 0o600); err != nil {
+				c.logf("could not save sources.json: %v", err)
 			}
 		}
 	}

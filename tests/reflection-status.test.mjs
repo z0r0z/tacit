@@ -29,7 +29,7 @@ ok('an unseeded network is a clean 404', s.status === 404);
   const rec = (txid, height, completed = false) => ({ burnTxidDisplay: '0x' + txid.repeat(32), height, completed });
   const pendingRecord = JSON.stringify({ attestedHeight: 970000, tipHeight: 970010, snapshot: { burnNodes: [['0x00', '0x01', '0x00', true]], pendingDepositRecords: [rec('aa', 969000), rec('bb', 969500), rec('cc', 968000, true), rec('dd', 969900)] } });
   const registered = new Set(['bb'.repeat(32), 'dd'.repeat(32)]);
-  const env2 = { REGISTRY_KV: { get: async (k) => (k === 'reflection:scan:signet' ? pendingRecord : (registered.has(k.split(':').pop()) ? '{}' : null)), put: async () => {}, delete: async () => {} } };
+  const env2 = { REGISTRY_KV: { get: async (k) => (k === 'reflection:scan:signet' ? pendingRecord : (registered.has(k.split(':').pop()) ? '{}' : null)), list: async ({ prefix }) => ({ keys: [...registered].map((t) => ({ name: `${prefix}${t}` })), list_complete: true }), put: async () => {}, delete: async () => {} } };
   const b2 = await (await worker.default.fetch(new Request('https://api.test/reflection/status?network=signet'), env2, { waitUntil() {} })).json();
   ok('counts the open pending burns that have no bundle registered', b2.burnsAwaitingBundle === 1);
   ok('reports the height of the oldest of them', b2.oldestAwaitingHeight === 969000);

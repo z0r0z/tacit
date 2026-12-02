@@ -650,6 +650,33 @@ async function echoServer(opts) {
   return { seen, get, who };
 }
 
+test('a body that is not declared JSON is refused unread: a page of another site can send one without being asked first; JSON bodies and requests with no body are taken as before', async () => {
+  let handled = 0;
+  const server = makeHttpServer({ handle: async ({ body }) => { handled++; return { status: 200, body: { got: body } }; }, kindOf: () => 'default', limits: { default: [1000, 3600] }, origins: ['https://tacit.finance'] });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const base = `http://127.0.0.1:${server.address().port}`, json = JSON.stringify({ a: 1 });
+  const send = (method, headers, body) => realFetch(base + '/x', { method, headers, body });
+  for (const method of ['POST', 'PUT']) {
+    for (const type of ['text/plain', 'text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonx']) {
+      const r = await send(method, { 'content-type': type, origin: 'https://evil.example' }, json);
+      assert.equal(r.status, 415, `${method} as ${type} is refused`);
+    }
+    assert.equal((await send(method, undefined, json)).status, 415, `${method} with no content type is refused (fetch gives a string body text/plain)`);
+  }
+  assert.equal(handled, 0, 'none of them reached the handler');
+  assert.deepEqual(await (await send('POST', { 'content-type': 'application/json' }, json)).json(), { got: { a: 1 } });
+  assert.equal((await send('PUT', { 'content-type': 'Application/JSON; charset=utf-8' }, json)).status, 200, 'the type is read as a type: case and parameters do not matter');
+  assert.equal((await send('POST', undefined, undefined)).status, 200, 'a request with no body needs none');
+  assert.equal((await send('GET', undefined, undefined)).status, 200);
+  assert.equal(handled, 4, 'the two JSON bodies, the bodyless POST and the GET');
+  // and the page's own JSON request still passes the browser's check: the server answers the preflight for its listed origin only
+  const pre = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(pre.headers.get('access-control-allow-origin'), null, 'another site is not given the preflight');
+  const ok = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://tacit.finance', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://tacit.finance');
+});
+
 test('behind Render the client is the address its Cloudflare edge added to the forwarded list, the one before the edge\'s own', async () => {
   const { get, who } = await echoServer({ trustProxy: true });
   // as Render passes a request on: what the client sent (if anything), the address the edge accepted, the edge's own address
@@ -685,6 +712,24 @@ test('the client address rule can be named: hops from the right, the proxies pas
   assert.throws(() => makeHttpServer({ handle: async () => ({}), clientIp: { proxies: ['10.0.0.0'] } }), /address range/);
   const plain = await echoServer({ trustProxy: false });
   assert.equal(await plain.who({ 'true-client-ip': '203.0.113.5', 'x-forwarded-for': '203.0.113.5' }), '127.0.0.1', 'with no proxy named no header is read');
+});
+
+test('an answer the service cannot give is still one a page may read: it carries the CORS headers, and the failure is logged', async () => {
+  const lines = [];
+  const server = makeHttpServer({ handle: async () => { throw new TypeError('a read of state that is not there'); }, origins: ['https://tacit.finance'], kindOf: () => 'default', limits: { default: [100, 1] }, log: (o) => lines.push(o) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const named = await realFetch(base + '/info?x=1', { headers: { origin: 'https://tacit.finance' } });
+  assert.equal(named.status, 500);
+  assert.equal(named.headers.get('access-control-allow-origin'), 'https://tacit.finance', 'a browser reads the 500 as the answer it is, not as a blocked request');
+  assert.equal(named.headers.get('vary'), 'origin');
+  assert.deepEqual(await named.json(), { error: 'the service could not answer' });
+  const other = await realFetch(base + '/info', { headers: { origin: 'https://example.org' } });
+  assert.equal(other.status, 500);
+  assert.equal(other.headers.get('access-control-allow-origin'), null, 'an origin that is not named is not given it');
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].level === 'error' && lines[0].method === 'GET' && lines[0].path === '/info' && /not there/.test(lines[0].error), 'the failure is logged with its path and what threw, and not its query');
 });
 
 test('one client address may have only a few provider keys on the board at once, and gets them back as the ads run out', async () => {

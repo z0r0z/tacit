@@ -1,6 +1,6 @@
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=41394526';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
 import { declinedWords } from '/wallet-prompts.js';
-import { esc } from '/trade/sheet.js?cb=d857446c';
+import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { rpc, RPCS, $, short, fmtUnits } from '/trade/util.js?cb=9c8b4133';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { bodyType } from '/trade/rpc.js';
@@ -75,7 +75,7 @@ const W = conn.W;
 $('#wallet-chip').hidden = false;
 
 const get = (url) => fetch(url, { signal: AbortSignal.timeout(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api'];
+const BTC_API = 'https://api.tacit.finance', POOL = '0x000000000Ed1eabD231Be41d93b719056F7febFC', BTC_NODES = ['https://blockstream.info/api', 'https://mempool.space/api', 'https://tacit-node-gw.onrender.com/btc/api'];
 async function esplora(path, text = false) {
   let missing = 0;
   for (const base of BTC_NODES) {

@@ -23,7 +23,7 @@ accepting new swaps, let the existing ones complete/refund, and then restart.
 
 `POST /quote` accepts optional `riskClass: "clean" | "long" | "poolExit"` in
 addition to the existing `amount` (integer base units). For instance, a client can
-use `counter.quote(10000000000n, 'long')` or send
+use `counter.quote(10000000000n, { riskClass: 'long' })` or send
 `{"amount":"10000000000","riskClass":"long"}`. The regular page can keep
 requesting quotes without a class; these use the highest configured haircut.
 `/info` includes optional `riskPricing` and advertises the worst percentage plus
@@ -76,3 +76,6 @@ admission against mocked confirmed Bitcoin locks with real commitments/scripts.
 No mainnet transactions, signet, Ethereum fork, real lineage network calls,
 full live daemon startup, or browser end-to-end UI were tested. The full existing
 integration suite requires the repository's dependencies; see PR test results.
+
+The upstream binary `lineageBps` mode remains unchanged when this option is disabled.
+Do not configure `lineageBps` and `riskPricing` together; they are alternative policies.

@@ -1,4 +1,4 @@
-import '/relay-route.js?cb=7a415964';
+import '/relay-route.js?cb=6a45a703';
 // The tip splitter page: what an EthSplitter holds, who it pays and in what proportion, a button that sends the balance on, a form the owner
 // uses to change the list, and a form that deploys a new one. Reads go to Ethereum's public nodes, one after another; sends go through the
 // injected wallet. Nothing is kept except the address of the splitter being looked at (and the arguments of the one deployed here, for
@@ -444,7 +444,7 @@ if (provider()?.on) {
   let missed = false;
   loadRelay(); setInterval(() => { if (document.hidden) missed = true; else loadRelay(); }, 120000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && missed) { missed = false; loadRelay(); } });
-  rpc('eth_gasPrice', []).then((g) => { S.gas = BigInt(g); paintDeploy(); }).catch(() => {});
+  rpc('eth_gasPrice', []).then((g) => { S.gas = BigInt(g); if (!typing($('#p-deploy'))) paintDeploy(); }).catch(() => {});   // not under someone typing: the fee shows on the next redraw
   paintChip();
   if (provider()) provider().request({ method: 'eth_accounts' }).then((a) => { if (a[0]) { S.account = lc(a[0]); paint(); } }).catch(() => {});
   const fromHash = location.hash.replace(/^#/, '');

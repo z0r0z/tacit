@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ipfs.filebase.io https://mempool.space https://*.mempool.space https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://blockstream.info https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://api.tacit.finance https://tacit-api.onrender.com https://tacit-points.onrender.com https://www.tacitscan.io https://ipfs.orbitor.dev https://uploads.pinata.cloud https://gateway.pinata.cloud https://gateway.liquify.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://1rpc.io https://eth.drpc.org https://sepolia.drpc.org https://mainnet.gateway.tenderly.co https://sepolia.gateway.tenderly.co https://tacit-btc-pool.onrender.com https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://tacit-sats-faucet.onrender.com https://tacit-sp-index.onrender.com https://tacit-join-board.onrender.com https://base.drpc.org https://base.rpc.blxrbdn.com https://rpc.flashbots.net https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' wss://relay.walletconnect.org https://verify.walletconnect.org https://verify.walletconnect.com https://ipfs.filebase.io https://mempool.space https://*.mempool.space https://mempool.emzy.de https://mempool.bitaroo.net https://mempool.ninja https://btcscan.org https://blockstream.info https://api.coinbase.com https://api.kraken.com https://api.coingecko.com https://api.tacit.finance https://tacit-api.onrender.com https://tacit-points.onrender.com https://www.tacitscan.io https://ipfs.orbitor.dev https://uploads.pinata.cloud https://gateway.pinata.cloud https://gateway.liquify.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://mainnet.base.org https://base-rpc.publicnode.com https://base-mainnet.public.blastapi.io https://rpc.mainnet.chain.robinhood.com https://robinhood.drpc.org https://robinhood-rpc.publicnode.com https://tacit-evm-pool-keepers.onrender.com https://tacit-evm-pool-forwarder.onrender.com https://tacit-evm-pool-forwarder-2.onrender.com wss://relay.primal.net wss://nos.lol wss://offchain.pub https://1rpc.io https://eth.drpc.org https://sepolia.drpc.org https://mainnet.gateway.tenderly.co https://sepolia.gateway.tenderly.co https://tacit-btc-pool-mainnet.onrender.com https://tacit-btc-pool-relay-mainnet.onrender.com https://base.drpc.org https://base.rpc.blxrbdn.com https://rpc.flashbots.net https://rpc.mevblocker.io https://mainnet.rpc.buidlguidl.com https://tacit-node-gw.onrender.com https://eth-mainnet.nodereal.io https://1.rpc.thirdweb.com https://eth-mainnet.public.blastapi.io https://ethereum-json-rpc.stakely.io; frame-src 'self' https://verify.walletconnect.org https://verify.walletconnect.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>tacit sats</title>
 <meta property="og:type" content="website">
@@ -24,6 +24,8 @@
 <meta name="theme-color" content="#17150F" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤫</text></svg>">
 <link rel="preconnect" href="https://tacit-btc-pool-mainnet.onrender.com" crossorigin>
+<link rel="preconnect" href="https://api.tacit.finance" crossorigin>
+<link rel="modulepreload" href="/sats/app.js?cb=fe751535">
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('../fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('../fonts/instrument-serif-400-latin.woff2') format('woff2'); }
@@ -96,7 +98,7 @@ h1 { font: 400 var(--t-h1)/.95 var(--serif); margin: var(--s4) 0 var(--s2); lett
 h2 { font: 400 var(--t-h2)/1.15 var(--serif); margin: 0 0 var(--s4); }
 h3 { font: 400 var(--t-h3)/1.2 var(--serif); margin: var(--s6) 0 var(--s3); }
 .eyebrow { font: var(--t-xs)/1.4 var(--mono); color: var(--mute); letter-spacing: .06em; text-transform: uppercase; margin: 0 0 var(--s2); }
-.block { margin: 0 0 var(--s8); }
+.block { margin: 0 0 var(--s8); content-visibility: auto; contain-intrinsic-size: auto 520px; }
 .block > h2 { padding-top: var(--s5); border-top: 1px solid var(--ink); }
 
 /* ── hero ── */
@@ -308,7 +310,7 @@ header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
 header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
 .sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
@@ -331,6 +333,8 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
 .sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
@@ -397,6 +401,8 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -416,16 +422,34 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
 .sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 .sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
 /* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
 .sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
 .sh-t a { position: relative; }
 .sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
 .sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
@@ -449,8 +473,14 @@ html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-si
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-html[data-sec="chains/fast"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="chains/fast"] .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -469,6 +499,8 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p a[aria-current="page"] { background: var(--hair); }
 .sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
@@ -546,7 +578,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5e0caf9e" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -562,28 +594,33 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
           <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-          <a href="/#/payments" title="Payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
           <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-          <a href="/#/chains" title="Chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
             <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
             <hr class="pr">
-            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg>Assets</a>
-            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>TAC</a>
-            <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>Trade</a>
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
-            <a href="/bridge/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></svg>Bridges</a>
-            <a href="/btc/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.6" cy="8" r="4.4"/><circle cx="16.4" cy="8" r="4.4"/><path d="M6.4 6h1.9a1 1 0 0 1 0 2H6.4m0 0h2.1a1 1 0 0 1 0 2H6.4M6.4 5.2V10.8"/><path d="M16.4 5.4l-1.5 2.5 1.5 2.7 1.5-2.7zM14.9 7.9h3"/><path d="M5 17.5h14m-2.2-2l2.2 2-2.2 2"/><path d="M19 21.5H5m2.2-2l-2.2 2 2.2 2"/></svg>BTC ⇄ ETH</a>
+            <p class="smg">Make</p>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
-            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -602,15 +639,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <section class="block" id="try" aria-labelledby="try-h">
     <h2 id="try-h">Try it</h2>
-    <p class="note" id="signet-off">Signet testing is switched off, and swapping sats with TAC now lives in the main app: <a href="/">open tacit.finance</a>. This page still works on mainnet.</p>
     <div class="app" id="app">
       <section class="panel" id="wallet" aria-labelledby="wallet-h">
         <div class="panel-head">
           <h2 id="wallet-h">Wallet</h2>
-          <div class="seg" id="net" role="group" aria-label="Network">
-            <button type="button" data-net="signet" aria-pressed="false" disabled title="Signet is switched off">signet</button>
-            <button type="button" class="mainnet" data-net="mainnet" aria-pressed="true">mainnet</button>
-          </div>
         </div>
         <p class="note hidden" id="mainnet-note">Mainnet moves real bitcoin. Sends, silent payments and the shielded pool for TAC and cBTC all work here.</p>
 
@@ -633,7 +665,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
               <span class="opt-m" id="create-m">Works in every browser. A new key, locked with a passphrase you set next. Back it up.</span>
             </button>
             <p class="aside">Have a Tacit key? <button type="button" class="link-btn" id="btn-import">Restore from key</button></p>
-            <div class="row hidden" id="import-row"><input type="password" id="import-key" placeholder="64-character hex key" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Tacit private key"><button type="button" class="btn sm" id="btn-import-go">Restore</button></div>
+            <div class="row hidden" id="import-row"><input type="password" id="import-key" placeholder="64-character hex key" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-label="Tacit private key"><button type="button" class="btn sm" id="btn-import-go">Restore</button></div>
             <p class="divider">already have a wallet?</p>
             <button type="button" class="opt" id="btn-eth">
               <span class="opt-t">Connect Ethereum wallet</span>
@@ -661,10 +693,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <div class="kv hidden" id="w-assets-row"><span>tokens</span><b id="w-assets">—</b></div>
             <div class="kv"><span>address</span><b id="w-addr">—</b>
               <span class="acts"><button type="button" class="link-btn" id="copy-addr">copy</button><a id="view-addr" target="_blank" rel="noopener noreferrer">explorer ↗</a></span></div>
-          </div>
-          <div class="callout hidden" id="faucet-hint">
-            <p>Empty wallet. Get 5,000 test sats; the balance updates on its own.</p>
-            <div class="row"><button class="btn sm" id="faucet">Get signet sats</button><span class="small muted">or <a href="https://signetfaucet.com" target="_blank" rel="noopener noreferrer">signetfaucet.com</a></span></div>
           </div>
           <div class="callout hidden" id="backup">
             <p>This key controls the wallet. Save it somewhere safe: clearing this browser loses it.</p>
@@ -694,7 +722,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="tabs" role="tablist" aria-label="Payments">
         <button role="tab" id="tab-send" aria-controls="panel-send" aria-selected="true" tabindex="0">Send</button>
         <button role="tab" id="tab-receive" aria-controls="panel-receive" aria-selected="false" tabindex="-1">Receive</button>
-        <button role="tab" id="tab-mix" aria-controls="panel-mix" aria-selected="false" tabindex="-1">Mix</button>
         <button role="tab" id="tab-secret" aria-controls="panel-secret" aria-selected="false" tabindex="-1"><span class="star" aria-hidden="true">●</span> Secret payment</button>
         <button role="tab" id="tab-eth" aria-controls="panel-eth" aria-selected="false" tabindex="-1">ETH</button>
       </div>
@@ -733,37 +760,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <p class="empty">Connect a wallet above to find payments sent to your private addresses.</p>
       </section>
 
-      <section role="tabpanel" id="panel-mix" aria-labelledby="tab-mix" tabindex="0" hidden>
-        <div id="mix">
-          <p class="note" id="mix-placeholder">Connect a wallet above to start. Mix turns your sats into a coin with no history.</p>
-          <!-- Mounted by /sats/mix.js. Until then, a preview of its steps (keep in step with STEPS there). -->
-          <div id="mix-steps">
-            <ol class="steps" aria-label="Mix steps">
-              <li class="step is-locked"><span class="step-n">1</span><div><div class="step-head"><span class="step-title">Make an entry</span></div><div class="step-body">One coin of the round’s size, paid to your own silent address, so every coin in the round looks the same.</div></div></li>
-              <li class="step is-locked"><span class="step-n">2</span><div><div class="step-head"><span class="step-title">Let it settle</span></div><div class="step-body">6 blocks, about an hour. Rounds count only coins this settled, so yours can’t be singled out as new.</div></div></li>
-              <li class="step is-locked"><span class="step-n">3</span><div><div class="step-head"><span class="step-title">Join a round</span></div><div class="step-body">You and at least 2 other wallets each put in one coin and get back one equal coin. The shuffle hides which is whose from the board and from each other.</div></div></li>
-              <li class="step is-locked"><span class="step-n">4</span><div><div class="step-head"><span class="step-title">Find your mixed coin</span></div><div class="step-body">After a block, your wallet finds its output with its own scan key. Nothing about it is stored anywhere else.</div></div></li>
-              <li class="step is-locked"><span class="step-n">5</span><div><div class="step-head"><span class="step-title">Get private cBTC with it</span></div><div class="step-body">Spend the mixed coin alone on a test cBTC lot, straight into the pool. The lot’s price is public; where the sats came from is not.</div></div></li>
-            </ol>
-          </div>
-        </div>
-      </section>
-
       <section role="tabpanel" id="panel-secret" aria-labelledby="tab-secret" tabindex="0" hidden>
         <div id="secret">
-          <p class="note" id="secret-placeholder">Connect a wallet above to start. Each step is one signet transaction.</p>
-          <p class="callout" id="mix-hint"><span>Optional first: put your sats through a join, so the cBTC you buy has no history.</span> <button type="button" class="link-btn" id="btn-mix-hint">Mix your sats</button></p>
-          <!-- Mounted by /sats/secret.js. Until then, a preview of its steps (keep in step with STEPS there). -->
-          <div id="secret-steps">
-            <ol class="steps" aria-label="Secret payment steps">
-              <li class="step is-locked"><span class="step-n">1</span><div><div class="step-head"><span class="step-title">Get signet sats</span></div><div class="step-body">Free test sats for fees and the cBTC price.</div></div></li>
-              <li class="step is-locked"><span class="step-n">2</span><div><div class="step-head"><span class="step-title">Get private cBTC</span></div><div class="step-body">Swap sats for test cBTC straight into the pool, in one transaction.</div></div></li>
-              <li class="step is-locked"><span class="step-n">3</span><div><div class="step-head"><span class="step-title">Pay privately</span></div><div class="step-body">Pay a pool address. Amount and source stay hidden.</div></div></li>
-              <li class="step is-locked"><span class="step-n">4</span><div><div class="step-head"><span class="step-title">Receive</span></div><div class="step-body">Find pool payments sent to you.</div></div></li>
-              <li class="step is-locked"><span class="step-n">5</span><div><div class="step-head"><span class="step-title">Exit</span></div><div class="step-body">Leave the pool as ordinary cBTC in your wallet.</div></div></li>
-              <li class="step is-locked"><span class="step-n">6</span><div><div class="step-head"><span class="step-title">Back to sats</span></div><div class="step-body">Swap private cBTC for sats in one transaction. Change stays in the pool.</div></div></li>
-            </ol>
-          </div>
+          <p class="note" id="secret-placeholder">Connect a wallet above to start. Shield, pay and withdraw TAC in the pool; each step is one Bitcoin transaction.</p>
+          <div id="secret-steps" class="hidden"></div>
         </div>
       </section>
 
@@ -778,34 +778,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <section class="block" id="how" aria-labelledby="how-h">
     <h2 id="how-h">How it works</h2>
-    <p>The pool holds Tacit tokens: test cBTC, a bitcoin-backed token, on signet; TAC and cBTC on mainnet. Sats can mix first, with no coordinator, then swap into cBTC. cBTC is shielded into the pool, paid privately inside it, and withdrawn the same way.</p>
-    <figure class="diagram">
-      <svg viewBox="0 0 340 178" role="img" aria-labelledby="diagram-t" fill="none" stroke="currentColor" stroke-width="1">
-        <title id="diagram-t">sats swap to cBTC; cBTC is shielded into the pool and paid privately; it is withdrawn as cBTC and swaps back to sats</title>
-        <g font-family="IBM Plex Mono, monospace" font-size="13" text-anchor="middle" fill="currentColor" stroke="none">
-          <text x="50" y="30">sats</text><text x="110" y="30">⇄</text><text x="170" y="30">swap</text><text x="230" y="30">⇄</text><text x="290" y="30">cBTC</text>
-          <text x="50" y="95">shield</text><text x="110" y="95">→</text><text x="170" y="95">pay</text><text x="230" y="95">→</text><text x="290" y="95">withdraw</text>
-          <text x="50" y="160">cBTC</text><text x="110" y="160">⇄</text><text x="170" y="160">swap</text><text x="230" y="160">⇄</text><text x="290" y="160">sats</text>
-        </g>
-        <g font-family="IBM Plex Mono, monospace" font-size="10" fill="currentColor" stroke="none" opacity=".6"><text x="334" y="122" text-anchor="end">pool</text></g>
-        <rect x="8.5" y="10.5" width="84" height="30"/><rect x="128.5" y="10.5" width="84" height="30"/><rect x="248.5" y="10.5" width="84" height="30"/>
-        <rect x="2.5" y="64.5" width="335" height="62" stroke-dasharray="3 3"/>
-        <rect x="8.5" y="75.5" width="84" height="30"/><rect x="128.5" y="75.5" width="84" height="30"/><rect x="248.5" y="75.5" width="84" height="30"/>
-        <rect x="8.5" y="140.5" width="84" height="30"/><rect x="128.5" y="140.5" width="84" height="30"/><rect x="248.5" y="140.5" width="84" height="30"/>
-        <path d="M290.5 41v12H50.5v17"/><path d="M46.5 66l4 6 4-6"/>
-        <path d="M290.5 106v25"/><path d="M290.5 131H50.5v4"/><path d="M46.5 131l4 6 4-6"/>
-      </svg>
-      <figcaption>Inside the dashed line, amounts and owners are hidden.</figcaption>
-    </figure>
-
-    <h3>Live on signet</h3>
-    <ol class="lines">
-      <li><span><a href="https://mempool.space/signet/tx/300c35da02c324d777cbc46ee515c7b29f96b0b403c82fe7f171600317dab40a" target="_blank" rel="noopener noreferrer">Alice buys 10,000 test cBTC straight into the pool</a></span><span>block 323700</span></li>
-      <li><span><a href="https://mempool.space/signet/tx/822485be7674e55c785aeddaab0b65c5fb2f64f11b49e6d37da35c4e8ed5c73a" target="_blank" rel="noopener noreferrer">Alice pays Bob, posted by a relay</a></span><span>block 323702</span></li>
-      <li><span>Bob scans and finds 6,000</span><span>on his device</span></li>
-      <li><span><a href="https://mempool.space/signet/tx/88e213ce5c8db508e73e3415c6517ed76b8e49acccd10b7523e7f5ebc391586c" target="_blank" rel="noopener noreferrer">Bob swaps 4,000 back to sats, keeps the rest private</a></span><span>block 323708</span></li>
-      <li><span><a href="https://mempool.space/signet/tx/c792b4522a6da9a2877ff2568837c5e5434ae4503c186023922210d69961ab0f" target="_blank" rel="noopener noreferrer">Eight wallets mix sats in one join</a></span><span>block 323693</span></li>
-    </ol>
+    <p>The pool holds Tacit tokens, TAC and cBTC. A token is shielded into the pool, paid privately inside it, and withdrawn the same way. Every step is one Bitcoin transaction, and every payment carries a proof any node can check.</p>
 
     <h3>The pool right now</h3>
     <div class="live" id="live" aria-live="polite">
@@ -846,24 +819,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         </ul>
       </div>
     </div>
-    <p class="eyebrow">Size on signet</p>
-    <ul class="lines compact">
-      <li><span>buy and shield</span><span>997 vB</span></li>
-      <li><span>private payment</span><span>806 vB</span></li>
-      <li><span>back to sats</span><span>1,077 vB</span></li>
-      <li><span>+ commit, when self-posted (relays batch it)</span><span>153 vB</span></li>
-    </ul>
   </section>
 
   <section class="block" id="faq" aria-labelledby="faq-h">
     <h2 id="faq-h">Questions</h2>
-    <details><summary>What is this?</summary><p>A working demo of private payments on Bitcoin. Send sats, pay a silent address, mix sats with other wallets into equal coins with no history, or move cBTC through a shielded pool that hides amounts and owners.</p></details>
+    <details><summary>What is this?</summary><p>Private payments on Bitcoin. Send sats, pay a silent address, or move TAC through a shielded pool that hides amounts and owners.</p></details>
     <details><summary>Is it a sidechain?</summary><p>No. Every step is an ordinary Bitcoin transaction. Indexers replay Bitcoin and check each proof; there is no other chain, federation or operator.</p></details>
-    <details><summary>Where are my sats? What is cBTC?</summary><p>Sats and silent payments stay sats in your wallet. On signet, the pool holds cBTC, a Tacit token backed by locked BTC and a slashable escrow; sats turn into cBTC and back to sats by atomic swap, no custodian either way. On mainnet the pool carries TAC and cBTC.</p></details>
+    <details><summary>Where are my sats? What is cBTC?</summary><p>Sats and silent payments stay sats in your wallet. The pool carries TAC and cBTC, a Tacit token backed by locked BTC and a slashable escrow.</p></details>
     <details><summary>Who can see what?</summary><p>Anyone sees that a pool transaction happened. Only payer and payee know the amount and who paid whom. Silent and shielded addresses give each payment a fresh output only the recipient can find.</p></details>
     <details><summary>Do I need to trust anyone?</summary><p>Bitcoin, the proof system, and the indexer you use — run your own and it is just Bitcoin and the proofs. No one holds the pool: a note moves only with its owner’s proof.</p></details>
-    <details><summary>Does proving cost anything?</summary><p>No. Your device proves each shield, payment and withdrawal in seconds, after a one-time download of the prover. You pay the Bitcoin fee, or, on mainnet, the relay’s fee when it posts a payment for you.</p></details>
-    <details><summary>Mainnet or signet?</summary><p>Mainnet; signet testing is switched off. Sends, silent payments and the shielded pool all run on mainnet, where the pool carries TAC and cBTC. A relay posts private payments for a fee in the token paid, so your Bitcoin address does not show as the sender; shielding and withdrawing are posted from your own Bitcoin address and pay its Bitcoin fee. The signet demo, with a test cBTC from a faucet, has been switched off.</p></details>
+    <details><summary>Does proving cost anything?</summary><p>No. Your device proves each shield, payment and withdrawal in seconds, after a one-time download of the prover. You pay the Bitcoin fee, or the relay’s fee when it posts a payment for you.</p></details>
+    <details><summary>Who posts my payment?</summary><p>A relay posts private payments for a fee in the token paid, so your Bitcoin address does not show as the sender. Shielding and withdrawing are posted from your own Bitcoin address and pay its Bitcoin fee.</p></details>
   </section>
 
 </main>
@@ -876,9 +842,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <a href="https://github.com/src-company/tacit/blob/main/contracts/sp1/confidential/DESIGN-btc-shielded-pool-security.md" target="_blank" rel="noopener noreferrer">Pool security</a>
     <a href="https://github.com/src-company/tacit/blob/main/contracts/sp1/confidential/DESIGN-btc-pool-native-peg.md" target="_blank" rel="noopener noreferrer">Native peg</a>
   </nav>
-  <!-- chrome:foot:begin label="tacit sats · signet" id="foot-net" -->
+  <!-- chrome:foot:begin label="tacit sats · mainnet" id="foot-net" -->
   <footer class="sf">
-    <span id="foot-net">tacit sats · signet</span>
+    <span id="foot-net">tacit sats · mainnet</span>
     <nav aria-label="Elsewhere">
       <a class="fw" href="/tacit-v1.pdf" title="Whitepaper" aria-label="Whitepaper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span>Whitepaper</span></a>
       <a class="fw" href="/build/" title="Build" aria-label="Build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/></svg><span>Build</span></a>
@@ -895,9 +861,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </footer>
   <nav class="bn" aria-label="Sections">
     <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-    <a href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
     <a href="/#/menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
@@ -907,13 +873,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   <form id="pass-form" role="dialog" aria-modal="true" aria-labelledby="pass-title">
     <h3 id="pass-title">Set a passphrase</h3>
     <p class="muted" id="pass-reason"></p>
-    <div class="field"><label id="pass-label-1" for="pass-input-1">passphrase</label><input type="password" id="pass-input-1"><div class="pass-hint" id="pass-hint-1" aria-live="polite"></div></div>
-    <div class="field" id="pass-field-2"><label for="pass-input-2">repeat</label><input type="password" id="pass-input-2"><div class="pass-hint" id="pass-hint-2" aria-live="polite"></div></div>
+    <div class="field"><label id="pass-label-1" for="pass-input-1">passphrase</label><input type="password" id="pass-input-1" autocomplete="new-password"><div class="pass-hint" id="pass-hint-1" aria-live="polite"></div></div>
+    <div class="field" id="pass-field-2"><label for="pass-input-2">repeat</label><input type="password" id="pass-input-2" autocomplete="new-password"><div class="pass-hint" id="pass-hint-2" aria-live="polite"></div></div>
     <p class="note" id="pass-warn">There is no reset. Forget it and only your key backup gets you back in.</p>
     <div class="row"><button class="btn" id="pass-submit" type="submit">Continue</button><button class="btn quiet" id="pass-cancel" type="button">Cancel</button></div>
   </form>
 </div>
 <div id="toast-container" aria-live="polite"></div>
-<script type="module" src="/sats/app.js?cb=1bdb6549"></script>
+<script type="module" src="/sats/app.js?cb=fe751535"></script>
 </body>
 </html>

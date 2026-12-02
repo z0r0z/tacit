@@ -6,6 +6,7 @@
 // only for now — this serves a leaderboard/lookup API; it does not mint or gate anything on-chain.
 
 import { createServer } from 'node:http';
+import { rateLimiter } from './lib/rate-limit.js';
 import { readFileSync } from 'node:fs';
 import { createWalletClient, http, decodeEventLog, keccak256, toBytes, formatEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -31,6 +32,7 @@ import { createLp } from './lib/points-lp-service.js';
 import { createTokPool } from './lib/points-tokpool-service.js';
 import { parseTokPools } from './lib/points-tokpool.js';
 import { createMine } from './lib/points-mine-service.js';
+import { createBtcHold, btcHoldReaders, backPayCfg } from './lib/points-btchold-service.js';
 import { makeLoopWatchdog } from './lib/loop-watchdog.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
@@ -41,7 +43,7 @@ import { mayPublishRoot } from './lib/points-publish-gate.js';
 import { makeCirculating, uncirculatedWallets, parseExcluded, plainValue } from './lib/tac-circulating.js';
 import { makeClient as holdingClient } from './lib/evm-pool-snapshot-chain.js';
 import { decideBondHolds, accrueBondHolds } from './lib/points-bond-hold.js';
-import { parseCategoryWeights, parseAddressDayCaps, parseCategoryShareCaps, parseNetOfPayouts, parseEngagementSchedule } from './lib/points-engagement.js';
+import { parseCategoryWeights, parseAddressDayCaps, parseCategoryShareCaps, parseNetOfPayouts, parseExcludedAddresses, parseSwapFeeWeight, swapFeeRefForDay, parseEngagementSchedule } from './lib/points-engagement.js';
 import { dayPot, dayBoard, dayHistory, dayShares, splitDayBudget } from './lib/points-day-board.js';
 import { makeTtlMemo } from './lib/ttl-memo.js';
 import { parseBudgets, budgetsForDay, nextBudgets, allocateDay, groupResult, settledBudgets, checkSettledBudgets } from './lib/points-budgets.js';
@@ -50,7 +52,7 @@ import { openStore } from './lib/points-store.js';
 import { parseBoostTiers, openTacBoost, scanTacTransfers } from './lib/tac-holder-boost.js';
 import { build as buildMerkleTree, formatTac, rewardEntries } from './lib/points-merkle.js';
 import { factoryListsPool } from './lib/pool-registry.js';
-import { wethPaidIntoPool } from './lib/pool-swap-input.js';
+import { wethPaidIntoPool, readPoolFeePpm, feeWeightOfLegs } from './lib/pool-swap-input.js';
 import { makeTtlCache } from './lib/ttl-cache.js';
 import { withReadCache } from './lib/read-cache-front.js';
 import { parseUrl, badRequest } from './lib/safe-url.js';
@@ -201,10 +203,12 @@ const engagementSchedule = parseEngagementSchedule(CFG.pointsEngagement, log);
 const addressDayCaps = parseAddressDayCaps(CFG.pointsAddressDayCaps, log);
 const shareCaps = parseCategoryShareCaps(CFG.pointsCategoryShareCaps, log);
 const netOfPayouts = parseNetOfPayouts(CFG.pointsNetOfPayouts, log);
+const excludedAddresses = parseExcludedAddresses(CFG.pointsExcludeAddresses, log);
+const swapFeeWeight = parseSwapFeeWeight(CFG.pointsSwapFeeWeight, log);
 const budgetSchedule = parseBudgets(CFG.pointsBudgets, log);
 const groupsFor = (day) => budgetsForDay(budgetSchedule, day);
 // The rows each UTC day is split by: settlement and every read of a day go through this one.
-const countedFor = (store, onTime = false) => makeCounted({ store, weightSchedule: categoryWeights, engagementSchedule, addressDayCaps, shareCapSchedule: shareCaps, netOfPayoutsSchedule: netOfPayouts, budgetSchedule, potFor: (d) => ({ budgetWei: dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)), maxWeiPerPoint: rateCapForDay(rateCapSchedule, d) }), bondHoldFromDay: CFG.pointsBondHoldFromDay, onTime });
+const countedFor = (store, onTime = false) => makeCounted({ store, weightSchedule: categoryWeights, engagementSchedule, addressDayCaps, shareCapSchedule: shareCaps, netOfPayoutsSchedule: netOfPayouts, excludedSchedule: excludedAddresses, budgetSchedule, potFor: (d) => ({ budgetWei: dayBudgetWei(d - Math.floor(CFG.pointsProgramStartSec / 86400)), maxWeiPerPoint: rateCapForDay(rateCapSchedule, d) }), bondHoldFromDay: CFG.pointsBondHoldFromDay, onTime });
 
 const WRAP_EVENT = {
   type: 'event',
@@ -631,14 +635,14 @@ function pointsForWeiname(amountWei, priorCount) {
   return (Number(amountWei) / 1e18) * CFG.pointsBasePerWeiname * earlyAdopterBonus(priorCount);
 }
 
-// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow). Mainnet
-// only. zRouter pays its whole ETH balance into NameNFT.reveal{value}, then transfers the new tokenId to the
-// real registrant — so the signal is NameNFT's own NameRegistered(tokenId, label, owner, expiresAt) with
-// owner == zRouter (the router registers, then hands it off), paired by tokenId with a same-tx ERC-721
-// Transfer(from=zRouter, to=recipient, id=tokenId) for who actually receives it (falls back to the
-// transaction's own signer if no such Transfer is found). Same Blockscout-pagination approach as PM/
-// CollateralEngine/Privacy Pools, for the same reason: this address's own eth_getLogs range could hit the
-// same RPC cap on a cold-start backfill.
+// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow), or for several
+// years at once through WeiTerms (wei.domains' helper). Mainnet only. Either contract pays NameNFT, registers the
+// name as itself and then transfers the new tokenId to the real registrant — so the signal is NameNFT's own
+// NameRegistered(tokenId, label, owner, expiresAt) with owner == one of them, paired by tokenId with a same-tx
+// ERC-721 Transfer(from=that contract, to=recipient, id=tokenId) for who actually receives it (falls back to the
+// transaction's own signer if no such Transfer is found). A later renewal registers nothing and is not counted.
+// Same Blockscout-pagination approach as PM/CollateralEngine/Privacy Pools, for the same reason: this address's own
+// eth_getLogs range could hit the same RPC cap on a cold-start backfill.
 //
 // Unlike wrap/sweep, this ETH is spent for good — NameNFT keeps it outright, there's no round trip a farmer
 // could loop — so this scores immediately with no gaming mitigation needed, and a free .id.wei name (0 ETH
@@ -649,7 +653,8 @@ async function scanWeinameCycle(store) {
   let newestSeen = null;
   let params = '';
   const registeredCandidates = [];
-  const transfersByTx = new Map(); // tx_hash -> Map(tokenId -> recipient)
+  const transfersByTx = new Map(); // tx_hash -> Map(`from:tokenId` -> recipient)
+  const registrars = new Set([ADDR.zRouter, ADDR.weiTerms].map((a) => a.toLowerCase()));
 
   for (;;) {
     const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.nameNft}/logs${params}`);
@@ -670,11 +675,11 @@ async function scanWeinameCycle(store) {
       const method = item.decoded.method_call;
       const p = Object.fromEntries(item.decoded.parameters.map((x) => [x.name, x.value]));
       const blockTime = Math.floor(new Date(item.block_timestamp).getTime() / 1000);
-      if (method.startsWith('NameRegistered(') && String(p.owner).toLowerCase() === ADDR.zRouter.toLowerCase()) {
-        registeredCandidates.push({ item, tokenId: String(p.tokenId), blockNumber, blockTime });
-      } else if (method.startsWith('Transfer(') && String(p.from).toLowerCase() === ADDR.zRouter.toLowerCase()) {
+      if (method.startsWith('NameRegistered(') && registrars.has(String(p.owner).toLowerCase())) {
+        registeredCandidates.push({ item, tokenId: String(p.tokenId), registrar: String(p.owner).toLowerCase(), blockNumber, blockTime });
+      } else if (method.startsWith('Transfer(') && registrars.has(String(p.from).toLowerCase())) {
         const byToken = transfersByTx.get(item.transaction_hash) ?? new Map();
-        byToken.set(String(p.id), String(p.to).toLowerCase());
+        byToken.set(`${String(p.from).toLowerCase()}:${String(p.id)}`, String(p.to).toLowerCase());
         transfersByTx.set(item.transaction_hash, byToken);
       }
     }
@@ -695,9 +700,9 @@ async function scanWeinameCycle(store) {
   if (capToBoostCoverage(newestCandidate) < newestCandidate) return;
 
   let priorCount = store.countByActivity('weiname');
-  for (const { item, tokenId, blockNumber, blockTime } of registeredCandidates) {
+  for (const { item, tokenId, registrar, blockNumber, blockTime } of registeredCandidates) {
     const txHash = item.transaction_hash;
-    const recipient = transfersByTx.get(txHash)?.get(tokenId);
+    const recipient = transfersByTx.get(txHash)?.get(`${registrar}:${tokenId}`);
     let depositor;
     if (recipient) {
       depositor = recipient;
@@ -712,14 +717,16 @@ async function scanWeinameCycle(store) {
     // separate internal transfer before zRouter sweeps that refund out to the buyer — so a plain zRouter→NameNFT
     // sum counts the gross amount forwarded, not the net amount actually kept, whenever a reveal executes for
     // less than the router's balance at call time (premium decay between quote and mining, or dust left over
-    // from an earlier leg of the same multicall). Same grace window and fail-closed direction as the V4
+    // from an earlier leg of the same multicall). WeiTerms the same way: it sends the whole payment to the reveal,
+    // gets the excess back, then pays each further year's renewal, so what NameNFT keeps from it is every year's
+    // fee. Same grace window and fail-closed direction as the V4
     // settlement check: a fresh lookup that's genuinely still unindexed retries the whole cycle, but past 30
     // minutes from this registration's own block, treat it as unresolved and skip crediting for it rather than
     // guessing (a registration itself is never in doubt — NameRegistered came from NameNFT's own canonical
     // address — only how much ETH it cost is uncertain here).
     let amountWei;
     try {
-      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, ADDR.zRouter, ADDR.nameNft);
+      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, registrar, ADDR.nameNft);
       if (!indexed) throw new Error(`internal-transactions not yet indexed for ${txHash}`);
       amountWei = net;
     } catch (err) {
@@ -826,7 +833,7 @@ const V4_SWAP_EVENT = {
 // WETH), a V4 native-ETH swap on Base/Robinhood still isn't discovered at all yet, verification aside. Closing
 // that needs its own getLogs-based discovery signal (a PoolManager Swap with sender == zRouter, cheap on any
 // chain since it needs no block bodies) — a real follow-up, not something this change closes for L2s.
-async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRouter, blockTime) {
+async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRouter, blockTime, feeOut = null) {
   const [receipt, tx] = await Promise.all([
     client.getTransactionReceipt({ hash: txHash }),
     client.getTransaction({ hash: txHash }),
@@ -888,7 +895,7 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
     if (await isPrecisionPool(entry.address)) {
       let decoded;
       try { decoded = decodeEventLog({ abi: [PRECISION_SWAP_EVENT], data: entry.data, topics: entry.topics }); } catch { continue; }
-      if (decoded.args.tokenIn === '0x0000000000000000000000000000000000000000') total += decoded.args.amountIn;
+      if (decoded.args.tokenIn === '0x0000000000000000000000000000000000000000') { total += decoded.args.amountIn; feeOut?.legs.push({ amountWei: decoded.args.amountIn, feePpm: null }); }
       continue;
     }
     if (entry.address.toLowerCase() === V4_POOL_MANAGER[chainId]) {
@@ -916,7 +923,7 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
       try {
         const { sum: settled, indexed } = await internalEthTransferSum(apiBase, txHash, zRouter, V4_POOL_MANAGER[chainId]);
         if (!indexed) throw new Error(`internal-transactions not yet indexed for ${txHash}`);
-        if (settled >= paidIn) total += paidIn;
+        if (settled >= paidIn) { total += paidIn; feeOut?.legs.push({ amountWei: paidIn, feePpm: null }); }
       } catch (err) {
         if (Date.now() / 1000 - blockTime < 1800) throw err;
         log(`zRouter V4 settlement check still unresolved 30+ min after block time for ${txHash}, crediting nothing for that leg:`, err?.message || err);
@@ -935,6 +942,8 @@ async function zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, zRou
       log(`zRouter sent ${pool} ${sent} WETH wei in ${txHash} but its swaps took in ${paidIn}: counted ${counted}`);
     }
     total += counted;
+    // Where a fee weight applies, each leg carries the fee its pool charges (a pool with none known counts in full).
+    if (feeOut && counted > 0n) feeOut.legs.push({ amountWei: counted, feePpm: await readPoolFeePpm(client, pool, poolReadUnanswered) });
   }
   return total;
 }
@@ -1056,7 +1065,8 @@ async function zRouterRefundTo(txHash, sender) {
   return sum;
 }
 // The getLogs span each L2's zRouter scan last managed, kept across cycles.
-const ZROUTER_SPANS = new Map();
+const ZROUTER_SPANS = new Map(), ZROUTER_WINS = new Map();
+const ZROUTER_REGROW_AFTER = 20;   // calls that must work at a narrowed span before it is widened again
 async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = true }) {
   const cursorBlock = store.loadZrouterCursor(chainId);
   const latest = await client.getBlockNumber();
@@ -1140,8 +1150,21 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
     if (why === 'rate') { log(`zRouter getLogs on chain ${chainId} was rate limited at block ${from}; resuming next cycle`); return; }
     if (wide <= 50) throw err;
     ZROUTER_SPANS.set(chainId, Math.max(50, Math.floor(wide / 2)));
+    ZROUTER_WINS.delete(chainId);
     log(`zRouter getLogs failed on chain ${chainId} over ${wide} blocks (${err?.shortMessage || err?.message || err}); trying ${ZROUTER_SPANS.get(chainId)} per call`);
     return;
+  }
+  // A span narrowed for a cap that has since been lifted is widened again, so one refusal does not leave a chain crawling for ever. A call that read
+  // fewer blocks than the span (the scan is at the head) says nothing about the cap.
+  if (!signal1 && ZROUTER_SPANS.has(chainId) && confirmedTip - from + 1n >= BigInt(ZROUTER_SPANS.get(chainId))) {
+    const wins = (ZROUTER_WINS.get(chainId) ?? 0) + 1;
+    if (wins < ZROUTER_REGROW_AFTER) ZROUTER_WINS.set(chainId, wins);
+    else {
+      ZROUTER_WINS.delete(chainId);
+      const wider = ZROUTER_SPANS.get(chainId) * 2;
+      if (wider >= logChunk) ZROUTER_SPANS.delete(chainId); else ZROUTER_SPANS.set(chainId, wider);
+      log(`zRouter getLogs on chain ${chainId} is answering again; trying ${ZROUTER_SPANS.get(chainId) ?? logChunk} per call`);
+    }
   }
   for (const evt of logs) {
     if (byTxHash.has(evt.transactionHash)) continue;
@@ -1186,8 +1209,11 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   // below, not just an optimization.
   const verifiedCandidates = [];
   for (const [txHash, candidate] of byTxHash.entries()) {
-    const verified = await zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, ADDR.zRouter, candidate.blockTime);
+    const feeRef = swapFeeRefForDay(swapFeeWeight, Math.floor(candidate.blockTime / 86400)), feeOut = feeRef ? { legs: [] } : null;
+    const verified = await zRouterVerifiedSwapAmount(client, chainId, wethAddr, txHash, ADDR.zRouter, candidate.blockTime, feeOut);
     if (verified <= 0n) continue;
+    const feeW = feeOut ? feeWeightOfLegs(feeOut.legs, feeRef) : 1;
+    if (feeW < 1) log(`zRouter swap ${txHash}: its pool's fee counts ${feeW} of it`);
     let amountWei = verified < candidate.amountWei ? verified : candidate.amountWei;
     // Net a swapV2/swapV3 refund only now that a real swap is confirmed — mainnet Signal 1 only, the one
     // signal that ever credits raw tx.value. Netting this unconditionally during discovery (this session's
@@ -1209,7 +1235,7 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
       }
     }
     if (amountWei <= 0n) continue;
-    verifiedCandidates.push([txHash, { ...candidate, amountWei }]);
+    verifiedCandidates.push([txHash, { ...candidate, amountWei, feeWeight: feeW }]);
   }
   const candidates = verifiedCandidates.sort((a, b) => (a[1].blockNumber < b[1].blockNumber ? -1 : a[1].blockNumber > b[1].blockNumber ? 1 : 0));
 
@@ -1236,14 +1262,14 @@ async function scanZRouterCycle(store, { chainId, client, wethAddr, signal1 = tr
   }
 
   let priorCount = store.countByActivity('zswapeth');
-  for (const [txHash, { blockNumber, blockTime, amountWei, depositor }] of candidates) {
+  for (const [txHash, { blockNumber, blockTime, amountWei, depositor, feeWeight }] of candidates) {
     const evalBlock = chainId === 1 ? blockNumber : await boostEvalBlockFor(blockTime);
     const tacB = tacMultiplier(depositor, evalBlock);
     const zShareB = zShareMultiplier(depositor, evalBlock);
     const wrote = store.recordDeposit({
       txHash, blockNumber: Number(blockNumber), blockTime,
       depositor, amountWei: amountWei.toString(), priorDepositCount: priorCount,
-      points: pointsForZswapEth(amountWei, priorCount) * tacB * zShareB, activity: 'zswapeth', tacBoost: tacB, zShareBoost: zShareB,
+      points: pointsForZswapEth(amountWei, priorCount) * tacB * zShareB * feeWeight, activity: 'zswapeth', tacBoost: tacB, zShareBoost: zShareB, feeWeight,
       chainId,
     });
     if (wrote) priorCount += 1;
@@ -1719,6 +1745,7 @@ async function setupHolding(store) {
   return h;
 }
 function startHttp(store, evmState) {
+  const readOk = rateLimiter(Number(process.env.POINTS_RATE_GET) || 240);
   const counted = countedFor(store);
   // A day's rows are read from the database for each of these routes; every reader only reads them, so they are kept for a few seconds and shared.
   const memo = makeTtlMemo({ ttlMs: CFG.pointsReadCacheMs, max: 40 });
@@ -1759,6 +1786,9 @@ function startHttp(store, evmState) {
       res.setHeader('Access-Control-Allow-Headers', 'content-type');
       res.statusCode = 204; res.end(); return;
     }
+    if (req.method === 'GET' && url.pathname !== '/health' && !readOk(clientKey(req))) {
+      res.statusCode = 429; res.setHeader('Retry-After', '30'); res.end(JSON.stringify({ error: 'rate limited' })); return;
+    }
     try {
       if (url.pathname === '/holding') {
         res.end(JSON.stringify(holding ? holding.status() : { enabled: false }));
@@ -1797,6 +1827,10 @@ function startHttp(store, evmState) {
           ok: true,
           lastScannedBlock: cursor ? cursor.lastScannedBlock.toString() : null,
           ethDepositCount: cursor ? cursor.ethDepositCount : 0,
+          // The three cursors below (and weiname's) name the newest log their address has emitted, not how far the scan has looked: a quiet
+          // contract reads far behind the head while its scan is current. `pagedScanOkAt` is when each such scan last finished a cycle (epoch
+          // seconds, null until its first), which is what shows one that has stopped.
+          pagedScanOkAt: Object.fromEntries(PAGED_SCANNERS().map((n) => [n, scanOkAt[n] ?? null])),
           // Privacy Pools scan is a separate backfill (see scanPrivacyPoolCycle) — surfaced here so a stalled
           // or still-catching-up scan is visible without a dedicated endpoint.
           ppLastScannedBlock: ppCursor != null ? ppCursor.toString() : null,
@@ -1862,6 +1896,44 @@ function startHttp(store, evmState) {
           return;
         }
         const day = Number(url.pathname.split('/').pop()), kept = tokpool?.dayRecord(day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'no record for that day' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day, ...kept }));
+        return;
+      }
+      // tETH held on Bitcoin (lib/points-btchold-service.js): its terms, pocket and totals, with ?address= that account's part; a POST to /tethbtc/register
+      // registers notes; /tethbtc/day/<n> is a paid day's record.
+      if (url.pathname === '/tethbtc/register') {
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST a registration' })); return; }
+        if (!btchold) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not enabled' })); return; }
+        const r = await btchold.register(await readJson(req), { client: clientKey(req) });
+        res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '60'); res.end(JSON.stringify(r.body));
+        return;
+      }
+      // /tethbtc/back: the back payment's record, once it is made
+      if (url.pathname === '/tethbtc/back') {
+        const kept = btcholdBack?.dayRecord(btcholdBack.day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not paid yet' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day: btcholdBack.day, ...kept }));
+        return;
+      }
+      const tbRoute = url.pathname.match(/^\/tethbtc(?:\/day\/(\d{1,6}))?$/);
+      if (tbRoute) {
+        if (!tbRoute[1]) {
+          res.setHeader('Cache-Control', 'public, max-age=30');
+          const address = /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null;
+          if (!btchold || !btcholdPay) { res.end(JSON.stringify({ enabled: false })); return; }
+          const pay = btcholdPay.view({ address }), held = btchold.view({ address });
+          const back = btcholdBack?.view({ address });
+          const { units, ...totals } = held;
+          res.end(JSON.stringify({ enabled: pay.enabled, endSec: pay.endSec, pocket: pay.pocket, terms: pay.terms, next: pay.next, lastPaidDay: pay.lastPaidDay, ...totals,
+            ...(back ? { back: { day: btcholdBack.day, first: btcholdBack.first, pocket: back.pocket, capWeiPerPoint: String(btcholdBack.capWeiPerPoint), paid: btcholdBack.paid() } } : {}),
+            // what an address has been credited is the campaign's days and its back pay together
+            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0 } } : {}) }));
+          return;
+        }
+        const day = Number(tbRoute[1]), kept = btcholdPay?.dayRecord(day);
         if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'no record for that day' })); return; }
         res.setHeader('Cache-Control', 'public, max-age=300');
         res.end(JSON.stringify({ day, ...kept }));
@@ -2040,10 +2112,12 @@ function startHttp(store, evmState) {
     } catch (err) {
       res.statusCode = err?.status === 400 || err?.status === 413 ? err.status : 500;      // a request body that is too large or not JSON
       if (res.statusCode === 413) res.setHeader('Connection', 'close');
-      res.end(JSON.stringify({ error: String(err?.message || err) }));
+      if (res.statusCode === 500) log('http handler failed:', err?.message || err);
+      res.end(JSON.stringify({ error: res.statusCode === 500 ? 'internal error' : String(err?.message || err) }));
     }
   };
   const server = createServer(withReadCache(handleRequest, { parse: (req) => parseUrl(req, 'http://localhost'), ttlMs: CFG.pointsReadCacheMs }));
+  server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000; server.maxConnections = 1000;
   server.listen(CFG.pointsHttpPort, () => log(`http listening on :${CFG.pointsHttpPort}`));
 }
 
@@ -2079,9 +2153,9 @@ function setupTasks(store) {
 }
 
 // The liquidity campaign (lib/points-lp-service.js): off unless POINTS_LP_SCHEDULE, POINTS_LP_POOLS, POINTS_LP_POCKET_WEI and POINTS_LP_END_SEC are set.
-let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null;
-// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign and proof mining.
-const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony].filter(Boolean);
+let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null;
+// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining and tETH held on Bitcoin.
+const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack].filter(Boolean);
 // What the campaigns have yet to credit (a pocket less what it has paid, while the campaign runs): the distributor holds it for them, so the
 // headroom that is the regular pot's is what is left after it.
 function lpFundingFields(funding) {
@@ -2185,6 +2259,36 @@ function setupMine(store, kind = 'mine') {
   return m;
 }
 
+// The tETH-on-Bitcoin campaign (lib/points-btchold-service.js): holders register their notes, and a feed campaign pays them from a pocket of its own. Off unless
+// POINTS_TETHBTC_SCHEDULE, _POCKET_WEI and _END_SEC are set. POINTS_TETHBTC_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per 0.001 tETH a day>;<day>:off".
+function setupBtcHold(store) {
+  const schedule = parseLpSchedule(CFG.pointsTethbtcSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_SCHEDULE')));
+  const set = parseLpSettings({ pocket: CFG.pointsTethbtcPocket, endSec: CFG.pointsTethbtcEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_TETHBTC_')));
+  if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
+  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi }), endSec: set.endSec, log });
+  const campaign = createMine({
+    ...lpDeps(store), fetchJson: async (url) => service.tally(Number(new URL(url).searchParams.get('day'))),
+    cfg: { schedule, feedUrl: 'btchold://tally', pocketWei: set.pocketWei, endSec: set.endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
+  });
+  log(`tETH on Bitcoin campaign on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  let back = null;
+  try { back = setupBtcHoldBack(store, service, schedule[0].fromDay + 1); } catch (err) { log('tETH on Bitcoin back pay not started:', err?.message || err); }
+  return { service, campaign, back };
+}
+
+// Back pay for tETH held there before the campaign's first earning day (`first`): the same engine run for one day, its tally the days held before then. Off unless
+// POINTS_TETHBTC_BACK is "<day>:daily=<TAC budget>,cap=<TAC per 0.001 tETH a day>": that day's end is the last to join by, and it is paid once the day is over,
+// pro rata if the budget would not cover everyone at the cap.
+function setupBtcHoldBack(store, service, first) {
+  const [terms] = parseLpSchedule(CFG.pointsTethbtcBack, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_BACK')));
+  if (!terms || terms.off || terms.fromDay < first) return null;
+  const pay = createMine({ ...lpDeps(store), fetchJson: async (url) => service.backTally(Number(new URL(url).searchParams.get('day')), first), cfg: backPayCfg(terms) });
+  const paid = () => (pay.view().lastPaidDay ?? 0) >= terms.fromDay;
+  log(`tETH on Bitcoin back pay on: ${formatTac(terms.dailyWei)} TAC, join by ${new Date((terms.fromDay + 1) * 86400000 - 1000).toISOString()}`);
+  // once paid, nothing is left to hold for it: the funding report stops counting what the budget did not use
+  return { ...pay, day: terms.fromDay, first, capWeiPerPoint: terms.capWeiPerUsdDay, paid, get pocketWei() { return paid() ? pay.credited() : pay.pocketWei; } };
+}
+
 // POINTS_VOID_TXS: scored rows credited in error are taken back at start, once; a
 // row already gone is skipped, so the list can stay in place. A settled day's rows are left, and said so.
 function voidListedRows(store) {
@@ -2239,6 +2343,7 @@ async function main() {
   try { tokpool = setupTokPool(store); } catch (err) { log("token pools' campaign not started:", err?.message || err); tokpool = null; }
   try { mine = setupMine(store); } catch (err) { log('proof mining not started:', err?.message || err); mine = null; }
   try { ceremony = setupMine(store, 'ceremony'); } catch (err) { log('ceremony points not started:', err?.message || err); ceremony = null; }
+  try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
   startHttp(store, evmState);
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back
@@ -2349,7 +2454,7 @@ async function main() {
     }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
-    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
+    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
     wd.stage('holding');
     if (holding) { try { await stage('holding', () => holding.cycle()); } catch (err) { log('holding cycle failed:', err?.message || err); } }
     wd.stage('sleep');

@@ -38,6 +38,7 @@ import { ipBucket } from './ip-bucket.js';
 import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { TAC as PRECISION_TAC, FARM, POOL } from '../../dapp/trade/farm-read.js';
 import { readPrecisionTacStake } from '../../dapp/discord/holdings.js';
+import { buildGovChain } from './gov-chain.js';
 
 const enc = (s) => new TextEncoder().encode(s);
 
@@ -70,24 +71,48 @@ export function govDeriveProposalId(c) {
   return { contentHash, idHex: bytesToHex(sha256(concatBytes(GOV_PROPOSAL_ID_DOMAIN, contentHash))) };
 }
 
+// What an Ethereum holder signs to open a proposal: names the whole content (through its hash), so the signature
+// cannot be reused for different text. MUST match the page's copy in dapp/govern/message.js.
+export function govEthProposeMessage(c) {
+  const h = bytesToHex(sha256(enc(JSON.stringify([
+    'tacit-governance-eth-proposal-v1', c.network, c.title, c.body, c.choices, c.category,
+    c.voting_ends_at | 0, c.quorum || '0', c.exec_target || '', c.exec_note || '',
+  ]))));
+  return `Tacit governance proposal\nNetwork: ${c.network}\nTitle: ${c.title}\nVoting ends: ${c.voting_ends_at | 0}\nContent: ${h}\nThis opens a signalling proposal for TAC holders. No funds move.`;
+}
+
+// What an Ethereum wallet signs to hand its TAC voting power to another address, or to take it back (an empty delegate). Mirrored in
+// dapp/govern/message.js. `rights` is 'vote' or 'all' (vote and open proposals).
+export const GOV_DELEGATE_RIGHTS = ['vote', 'all'];
+export function govDelegateMessage(c) {
+  const to = c.delegate ? String(c.delegate).toLowerCase() : '';
+  if (!to) return `Tacit governance delegation\nNetwork: ${c.network}\nDelegate: none\nIssued: ${c.issued | 0}\nThis takes your delegation back. No funds move.`;
+  const all = c.rights === 'all';
+  return `Tacit governance delegation\nNetwork: ${c.network}\nDelegate: ${to}\nRights: ${all ? 'vote and propose' : 'vote'}\nIssued: ${c.issued | 0}\nThis lets the delegate vote${all ? ' and open proposals' : ''} with your TAC. You can vote yourself on any proposal, or take it back, at any time. No funds move.`;
+}
+
 export function buildGovernance(deps) {
   const {
     jsonResponse, safeInt,
     secp, PEDERSEN_H, PEDERSEN_ZERO,
     verifySchnorr, decodeCeremonyEligibilityEnvelope, bpRangeAggVerify,
     commitmentForUtxo, verifyTacAncestry, apiJson, chainOutspendProbe, fetchTipHeight, hash160,
+    ancestryOutOfTime = () => false,     // whether a walk's verdict is "stopped at its deadline" (tac-ancestry.js)
     ethCall, ethGetStorageAt, keccak256,
     ethCallAt, ethBlockNumber,          // snapshot reads (optional; public/cTAC snapshot voting needs them)
     ethRpc,                             // generic Ethereum JSON-RPC read, for checking an execution tx
     pinFileToIpfs, filebaseConfigured,
     CANONICAL_TAC_ASSET_ID_HEX,
     evmPool, confidentialPoolAddrFor,   // EVM-lane (cTAC) resolver — optional
+    chainLane,                          // TAC held on the Tacit chain (worker/src/gov-chain.js) — optional
   } = deps;
 
   // ---- domains / scopes (distinct from ceremony so no cross-surface replay) ----
   const GOV_PRED_GE = 0x00;            // matches CER_ELIGIBILITY_PRED_GE
   const TAC = GOV_TAC_BASE;            // 1 TAC @ 8 decimals (base units)
   const GOV_PROPOSE_MIN_DEFAULT = 100n * TAC;   // anti-spam floor to open a proposal
+  // How long one request spends on the histories of the notes a weight proof cites, and when the holder's page should ask again.
+  const ANCESTRY_BUDGET_MS = 20_000, ANCESTRY_RETRY_S = 2;
   const GOV_EVM_DOMAIN = enc('tacit-governance-evm-weight-v1');
   const GOV_MAX_EVM_NOTES = 8;
   // Contract selectors (computed, not hardcoded, to avoid typos).
@@ -99,6 +124,8 @@ export function buildGovernance(deps) {
   const _NULLIFIER_SPENT_SLOT = '00'.repeat(31) + '46'; // uint256(70)
   const _nullifierSpentSlot = (nul) =>
     keccak256 ? '0x' + bytesToHex(keccak256(hexToBytes(nul + _NULLIFIER_SPENT_SLOT))) : null;
+  // The Tacit-chain lane: absent unless index.js wires a chain and a Halo2 verifier (the API runs on plain Node, where the wasm loads).
+  const chain = chainLane ? buildGovChain({ tiers: GOV_TIERS, keccak256, ...chainLane }) : null;
   const GOV_CATEGORIES = ['collateral-engine', 'spec-amendment', 'parameter', 'treasury', 'general'];
   const GOV_MIN_CHOICES = 2;
   const GOV_MAX_CHOICES = 8;
@@ -107,13 +134,23 @@ export function buildGovernance(deps) {
   const GOV_MAX_DURATION_S = 60 * 24 * 3600;    // 60 days
   const GOV_MIN_DURATION_S = 60 * 60;           // 1 hour (test/quorum-fast)
   const GOV_MAX_VOTES_SNAPSHOT = 10000;         // bound the finalize snapshot
-  // A proposal's Bitcoin snapshot must be the tip it was created at, give or take a few blocks of propagation.
-  const GOV_SNAPSHOT_MAX_AGE = 12;
+  // A proposal's Bitcoin snapshot must be the tip it was created at, give or take one block (the dapp reads
+  // the tip, then builds a proof before submitting). A looser bound lets a proposer pick a snapshot hours
+  // old, which opens a window to count the same TAC on Bitcoin and again on Ethereum after bridging it.
+  const GOV_SNAPSHOT_MAX_AGE = 1;
   const GOV_ERC20_TO_BASE = 10n ** 10n;          // TAC ERC-20 wei (18 dp) per base unit (8 dp)
   // The multisig that carries out passed proposals; an execution link must be a transaction to it.
   const GOV_EXEC_MULTISIG_DEFAULT = '0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2';
   // Ethereum snapshot block: this many blocks behind head at creation, so it is settled before anyone votes.
   const GOV_ETH_SNAPSHOT_LAG = 12;
+  // Delegation. One hop (a delegate's own delegation is not followed), fixed at the moment a proposal opened, and a delegator who votes
+  // takes their TAC back from the delegate on that proposal.
+  const GOV_DELEG_MAX_HISTORY = 64;             // changes kept per delegator
+  const GOV_DELEG_MIN_GAP_S = 300;              // between one delegator's changes
+  const GOV_DELEG_SKEW_S = 600;                 // how far a signed issue time may be from now
+  const GOV_DELEG_MIN_BASE = TAC;               // TAC held now to point at someone (1 TAC)
+  const GOV_DELEG_SCAN = 250;                   // delegators looked at for one delegate on one proposal
+  const GOV_MAX_DELEGATORS = 100;               // the largest of those that one vote counts
   const _SEL_NEXT_LEAF_INDEX = keccak256 ? bytesToHex(keccak256(enc('nextLeafIndex()'))).slice(0, 8) : null;
 
   // ---- KV key helpers (network-scoped) ----
@@ -121,6 +158,11 @@ export function buildGovernance(deps) {
   const pPrefix = (net) => `gov:p:${net}:`;
   const vKey = (net, id, voterKey) => `gov:v:${net}:${id}:${voterKey}`;
   const vPrefix = (net, id) => `gov:v:${net}:${id}:`;
+  // delegation: the delegator's own record (its whole history, newest last), an index from a delegate to everyone who ever pointed at
+  // it, and a proposal's cache of what each delegator held at its snapshot block (that never changes once read)
+  const dKey = (net, a) => `gov:d:${net}:${a}`;
+  const drPrefix = (net, to) => `gov:dr:${net}:${to}:`;
+  const dbKey = (net, id, a) => `gov:db:${net}:${id}:${a}`;
 
   function nowS() { return Math.floor(Date.now() / 1000); }
 
@@ -136,6 +178,15 @@ export function buildGovernance(deps) {
       cursor = page.list_complete ? null : page.cursor;
     } while (cursor && out.length < cap);
     return out.slice(0, cap);
+  }
+
+  // The values under these keys, in key order, read eight at a time; a key whose value is gone is left out.
+  async function getAll(kvNs, keys) {
+    const out = [];
+    for (let i = 0; i < keys.length; i += 8) {
+      for (const v of await Promise.all(keys.slice(i, i + 8).map((k) => kvNs.get(k.name, 'json')))) if (v) out.push(v);
+    }
+    return out;
   }
 
   function u32le(n) { const b = new Uint8Array(4); let v = (n >>> 0); for (let i = 0; i < 4; i++) { b[i] = v & 0xff; v >>>= 8; } return b; }
@@ -180,24 +231,22 @@ export function buildGovernance(deps) {
     if (tip === null) return { ok: false, status: 502, reason: 'weight_proof: chain tip unavailable, retry shortly' };
     if (dec.expiryHeight < tip) return { ok: false, status: 403, reason: `weight_proof: expired (expiry=${dec.expiryHeight}, tip=${tip})` };
 
-    // (5) resolve outpoints: TAC, owned by holder, unspent; sum commitments.
-    let sumC = PEDERSEN_ZERO;
+    // (5) the attestation's own header: a recognised tier ≥ minTier. It needs nothing from the chain, so it is read before
+    //     anything is asked of it: a proof that is refused for its tier is refused at once, not after its notes' histories.
+    if (dec.attestation.length < 11) return { ok: false, status: 400, reason: 'weight_proof: attestation truncated' };
+    if (dec.attestation[0] !== GOV_PRED_GE) return { ok: false, status: 403, reason: 'weight_proof: predicate is not PRED_GE' };
+    let X = 0n;
+    for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
+    if (!GOV_TIERS.some((t) => t === X)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
+    if (X < minTier) return { ok: false, status: 403, reason: `weight_proof: tier ${X} below minimum ${minTier}` };
+    const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
+    if (dec.attestation.length !== 11 + proofLen) return { ok: false, status: 400, reason: 'weight_proof: proof_len mismatch' };
+    const proof = dec.attestation.slice(11, 11 + proofLen);
+
+    // (6) each cited note is the holder's, confirmed by the snapshot and unspent at it: two reads a note. Before the histories
+    //     for the same reason: a note that cannot count is refused now, not after minutes of "still reading".
     const holderHash160Hex = bytesToHex(hash160(dec.holderPubkey));
-    // Shared across every outpoint in this attestation — cited UTXOs routinely share ancestry (e.g. one
-    // note split into several), so this turns what would be redundant re-walks of the same shared hops
-    // into memo hits.
-    const ancestryMemo = new Map();
     for (const op of dec.outpoints) {
-      // Full chain-of-custody proof (kernel signature + rangeproof at every hop back to a CETCH root), not
-      // just a decode of this one envelope — commitmentForUtxo alone would trust a self-declared asset_id
-      // and commitment with nothing backing them (see worker/src/tac-ancestry.js for why).
-      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo });
-      if (!resolved.ok) {
-        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
-      }
-      if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
-        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} is not TAC` };
-      }
       let tx;
       try { tx = await apiJson(env, `/tx/${op.txid}`, {}, network); }
       catch (e) { return { ok: false, status: 502, reason: `weight_proof: failed to fetch ${op.txid}: ${e.message || 'unknown'}` }; }
@@ -224,21 +273,37 @@ export function buildGovernance(deps) {
           return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} was spent by the snapshot` };
         }
       }
+    }
+
+    // (7) each note's history: TAC, with the commitment the chain gives it; sum the commitments.
+    let sumC = PEDERSEN_ZERO;
+    // Shared across every outpoint in this attestation — cited UTXOs routinely share ancestry (e.g. one
+    // note split into several), so this turns what would be redundant re-walks of the same shared hops
+    // into memo hits.
+    const ancestryMemo = new Map();
+    // One time budget for the histories of all the cited notes together. A history that does not fit is not refused: the walk
+    // keeps what it verified and where it stopped, so the holder's next ask goes on from there, and the answer says to ask again
+    // (as the Tacit chain vote does while the chain is being read).
+    const walkUntil = Date.now() + ANCESTRY_BUDGET_MS;
+    for (const op of dec.outpoints) {
+      // Full chain-of-custody proof (kernel signature + rangeproof at every hop back to a CETCH root), not
+      // just a decode of this one envelope — commitmentForUtxo alone would trust a self-declared asset_id
+      // and commitment with nothing backing them (see worker/src/tac-ancestry.js for why).
+      const resolved = await verifyTacAncestry(env, op.txid, op.vout, network, { memo: ancestryMemo, deadline: walkUntil });
+      if (!resolved.ok) {
+        if (ancestryOutOfTime(resolved)) {
+          return { ok: false, status: 503, reason: 'weight_proof: still reading the history of your notes, try again shortly', preparing: true, retry_after: ANCESTRY_RETRY_S };
+        }
+        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} ${resolved.reason}` };
+      }
+      if (resolved.assetIdHex !== CANONICAL_TAC_ASSET_ID_HEX) {
+        return { ok: false, status: 403, reason: `weight_proof: ${op.txid}:${op.vout} is not TAC` };
+      }
       try { sumC = sumC.add(secp.ProjectivePoint.fromHex(bytesToHex(resolved.commitment))); }
       catch (e) { return { ok: false, status: 500, reason: `weight_proof: commitment decode failed: ${e.message || 'unknown'}` }; }
     }
 
-    // (6) PRED_GE attestation: read X, verify it's a recognised tier ≥ minTier,
-    //     then check bpRangeAggVerify against (C_sum − X·H) ⇒ sum ≥ X.
-    if (dec.attestation.length < 11) return { ok: false, status: 400, reason: 'weight_proof: attestation truncated' };
-    if (dec.attestation[0] !== GOV_PRED_GE) return { ok: false, status: 403, reason: 'weight_proof: predicate is not PRED_GE' };
-    let X = 0n;
-    for (let i = 0; i < 8; i++) X |= BigInt(dec.attestation[1 + i]) << (8n * BigInt(i));
-    if (!GOV_TIERS.some((t) => t === X)) return { ok: false, status: 403, reason: `weight_proof: threshold ${X} is not a recognised tier` };
-    if (X < minTier) return { ok: false, status: 403, reason: `weight_proof: tier ${X} below minimum ${minTier}` };
-    const proofLen = dec.attestation[9] | (dec.attestation[10] << 8);
-    if (dec.attestation.length !== 11 + proofLen) return { ok: false, status: 400, reason: 'weight_proof: proof_len mismatch' };
-    const proof = dec.attestation.slice(11, 11 + proofLen);
+    // (8) PRED_GE: bpRangeAggVerify against (C_sum − X·H) ⇒ sum ≥ X.
     const shifted = X === 0n ? sumC : sumC.add(PEDERSEN_H.multiply(X).negate());
     let verified;
     try { verified = bpRangeAggVerify([shifted], proof); }
@@ -300,7 +365,11 @@ export function buildGovernance(deps) {
 
   // snapshotLeafCount: when set, only notes that existed at the snapshot (leafIndex below the pool's
   // nextLeafIndex then) count. A note moved to a new owner afterwards is a new, later leaf.
-  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null) {
+  // snapshotBlock: with a leaf count, a note spent AFTER that block still counts for the holder who owned it
+  // then (as on Bitcoin); one spent by it does not. A spend after the snapshot cannot double-count: the TAC
+  // it became is a later note, or a later ERC-20 balance, or a later Bitcoin output. Without a block
+  // (a proposal that recorded none) a note must be unspent now.
+  async function verifyGovEvmAttestation(env, envelopeBytes, expectedScope32, minTier, network, snapshotLeafCount = null, snapshotBlock = null) {
     if (!evmPool || !confidentialPoolAddrFor) return { ok: false, status: 501, reason: 'evm shielded voting not wired' };
     const poolAddr = confidentialPoolAddrFor(network);
     if (!poolAddr) return { ok: false, status: 501, reason: 'evm shielded voting not enabled (no confidential pool on this network)' };
@@ -346,7 +415,16 @@ export function buildGovernance(deps) {
       const spentRes = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul));
       if (spentRes === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read failed for note ${n.leafIndex}` };
       let spent = false; try { spent = BigInt(spentRes) === 1n; } catch {}
-      if (spent) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+      if (spent) {
+        if (snapshotLeafCount === null || !Number.isInteger(snapshotBlock)) {
+          return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} is spent` };
+        }
+        // Spent now: was it already spent at the snapshot block? Unspent-now notes never need this archive read.
+        const atSnap = await ethGetStorageAt(network, poolAddr, _nullifierSpentSlot(nul), '0x' + snapshotBlock.toString(16), env);
+        if (atSnap === null) return { ok: false, status: 502, reason: `evm_weight: nullifierSpent read at the snapshot block failed for note ${n.leafIndex} (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)` };
+        let spentAtSnap = true; try { spentAtSnap = BigInt(atSnap) === 1n; } catch {}
+        if (spentAtSnap) return { ok: false, status: 403, reason: `evm_weight: note ${n.leafIndex} was spent by the snapshot` };
+      }
       try { sumC = sumC.add(secp.ProjectivePoint.fromHex('04' + bytesToHex(n.cx) + bytesToHex(n.cy))); }
       catch (e) { return { ok: false, status: 400, reason: `evm_weight: bad commitment point at note ${n.leafIndex}` }; }
     }
@@ -436,11 +514,80 @@ export function buildGovernance(deps) {
     return { ok: false, status: 403, reason: `${addr} holds less than the TAC required in its wallet or eligible farm` };
   }
 
+  // ---- delegation ------------------------------------------------------------
+  const big = (x) => { try { return BigInt(x || '0'); } catch { return 0n; } };
+  const ZERO_ADDR = '0x' + '0'.repeat(40);
+  // the delegation a holder had in force at `t` (seconds): the last change made by then, none when it was a take-back
+  function delegationAt(rec, t) {
+    let eff = null;
+    for (const h of (rec && rec.history) || []) { if (h.at <= t) eff = h; else break; }
+    return eff && eff.to ? eff : null;
+  }
+  // Who had pointed their TAC at `delegate` at time `t`, and what each held at the proposal's Ethereum snapshot block. `rights` 'all' counts
+  // only those who also handed over the right to open proposals. With a proposal id each balance is read once and kept; `stopAt` ends the
+  // look early when that much is already found (the floor to open a proposal). A balance that cannot be read fails the whole read: counting
+  // some of a delegate's holders and not others would be a wrong answer.
+  async function delegatorsOf(env, network, snap, delegate, t, rights, { id = null, stopAt = null } = {}) {
+    const token = govTacErc20(env, network);
+    const none = { ok: true, list: [], total: 0n, truncated: false };
+    if (!token || !Number.isInteger(snap.eth_snapshot_block)) return none;
+    const pre = drPrefix(network, delegate);
+    const keys = await listAllKeys(env.REGISTRY_KV, pre, GOV_DELEG_SCAN + 1);
+    const cands = keys.slice(0, GOV_DELEG_SCAN).map((k) => k.name.slice(pre.length));
+    let found = [], sum = 0n;
+    for (let i = 0; i < cands.length; i += 8) {
+      const got = await Promise.all(cands.slice(i, i + 8).map(async (a) => {
+        const eff = delegationAt(await env.REGISTRY_KV.get(dKey(network, a), 'json'), t);
+        if (!eff || eff.to !== delegate || (rights === 'all' && eff.rights !== 'all')) return null;
+        let w = null;
+        if (id) { const c = await env.REGISTRY_KV.get(dbKey(network, id, a)); if (c !== null) { try { w = BigInt(c); } catch { w = null; } } }
+        if (w === null) {
+          const bal = await readErc20Balance(env, network, token, a, snap.eth_snapshot_block);
+          if (bal === null) return { fail: true };
+          w = bal / GOV_ERC20_TO_BASE;
+          if (id) await env.REGISTRY_KV.put(dbKey(network, id, a), w.toString());
+        }
+        return w > 0n ? { a, w } : null;
+      }));
+      if (got.some((g) => g && g.fail)) return { ok: false, status: 502, reason: "a delegator's TAC balance at the snapshot could not be read, try again" };
+      for (const g of got) if (g) { found.push(g); sum += g.w; }
+      if (stopAt !== null && sum >= stopAt) break;
+    }
+    found.sort((x, y) => (y.w > x.w ? 1 : y.w < x.w ? -1 : 0));
+    const list = found.slice(0, GOV_MAX_DELEGATORS);
+    return { ok: true, list, total: list.reduce((a, d) => a + d.w, 0n), truncated: keys.length > GOV_DELEG_SCAN || found.length > list.length };
+  }
+  // A vote record holds the holder's own weight and the delegators its delegate was counting; a delegator who has voted on the proposal
+  // since is left out, so the same TAC is never counted twice. The weight of the result is own plus the delegators still counted.
+  function dedupeChain(records) {
+    const mine = records.filter((r) => r.kind === 'private-chain').sort((a, b) => (b.issued || 0) - (a.issued || 0) || (b.voted_at || 0) - (a.voted_at || 0));
+    if (mine.length < 2) return records;
+    const taken = new Set(), drop = new Set();
+    for (const r of mine) {
+      const nfs = r.nfs || [];
+      if (nfs.some((x) => taken.has(x))) { drop.add(r); continue; }
+      for (const x of nfs) taken.add(x);
+    }
+    return drop.size ? records.filter((r) => !drop.has(r)) : records;
+  }
+  function effectiveVotes(records) {
+    records = dedupeChain(records);
+    const voted = new Set(records.filter((r) => r.kind === 'public').map((r) => String(r.voter || '').toLowerCase()));
+    return records.map((r) => {
+      if (!r.delegators || !r.delegators.length) return r;
+      const ds = r.delegators.map((d) => ({ a: d.a, w: d.w, counted: !voted.has(d.a) }));
+      const dw = ds.reduce((a, d) => (d.counted ? a + big(d.w) : a), 0n);
+      return { ...r, own_weight: r.weight, delegated_weight: dw.toString(), delegators: ds, weight: (big(r.weight) + dw).toString() };
+    });
+  }
+
   // ---- tally / proposal lifecycle helpers -----------------------------------
-  function emptyTally(n) { return { totals: new Array(n).fill('0'), voters: 0, total_weight: '0', public_voters: 0, private_voters: 0 }; }
+  function emptyTally(n) { return { totals: new Array(n).fill('0'), voters: 0, total_weight: '0', public_voters: 0, private_voters: 0, chain_voters: 0, delegated_weight: '0' }; }
   function statusOf(p) { return p.finalized ? 'closed' : (nowS() >= p.voting_ends_at ? 'ended' : 'active'); }
 
-  function proposalPublicView(p, includeVotes, votes) {
+  // a chain vote's proofs stay in the stored record (and the pinned result); the live list shows how many
+  const slimVote = (v) => { if (v.kind !== 'private-chain' || !v.proofs) return v; const { proofs, ...rest } = v; return { ...rest, proofs_n: proofs.length }; };
+  function proposalPublicView(p, includeVotes, votes, env = null) {
     const v = {
       id: p.id, network: p.network, schema: p.schema,
       title: p.title, body: p.body, choices: p.choices, category: p.category,
@@ -453,35 +600,92 @@ export function buildGovernance(deps) {
       tally: p.tally, status: statusOf(p),
       finalized: !!p.finalized, result: p.result || null, result_cid: p.result_cid || null,
       execution: p.execution || null,
+      chain_vote: !!(chain && env && chain.enabled(env, p.network)),
     };
-    if (includeVotes) v.votes = votes || [];
+    if (includeVotes) v.votes = (votes || []).map(slimVote);
     return v;
   }
 
-  async function ethSnapshot(network) {
-    const out = { eth_snapshot_block: null, snapshot_leaf_count: null };
+  // ---- the Ethereum snapshot, aligned to the Bitcoin one ---------------------
+  // TAC can be bridged between the chains, so the two snapshots should be one moment: the Ethereum block is
+  // the latest settled block (head minus the lag) whose timestamp is not after the Bitcoin snapshot block's.
+  // Any step that cannot be read falls back to head minus the lag, the plain rule.
+  const GOV_ETH_ALIGN_MAX_BLOCKS = 600;         // look back at most ~2 h of 12 s blocks
+  const GOV_ETH_BLOCK_S = 12;
+
+  async function btcBlockTime(env, network, height) {
     try {
-      const head = ethBlockNumber ? await ethBlockNumber(network) : null;
-      if (Number.isInteger(head) && head > GOV_ETH_SNAPSHOT_LAG) out.eth_snapshot_block = head - GOV_ETH_SNAPSHOT_LAG;
+      const a = await apiJson(env, `/blocks/${height}`, {}, network);   // Esplora: up to 10 blocks from `height` down
+      const b = Array.isArray(a) ? a[0] : null;
+      if (b && b.height === height && Number.isInteger(b.timestamp)) return b.timestamp;
     } catch {}
+    return null;
+  }
+  async function ethBlockTime(network, n) {
+    if (!ethRpc) return null;
+    try {
+      const b = await ethRpc(network, 'eth_getBlockByNumber', ['0x' + n.toString(16), false]);
+      const t = b && /^0x[0-9a-fA-F]+$/.test(b.timestamp || '') ? Number(BigInt(b.timestamp)) : null;
+      return Number.isSafeInteger(t) ? t : null;
+    } catch { return null; }
+  }
+  // Largest block n <= ceiling with timestamp(n) <= ts, or null when it cannot be found within bounds.
+  async function ethBlockAtOrBefore(network, ts, ceiling) {
+    const floor = ceiling - GOV_ETH_ALIGN_MAX_BLOCKS;
+    const tc = await ethBlockTime(network, ceiling);
+    if (tc === null) return null;
+    if (tc <= ts) return ceiling;                          // the settled head is not newer than the Bitcoin block
+    let hi = ceiling, tHi = tc, lo = null;                 // hi: after ts; lo: at or before ts
+    for (let i = 0; i < 16; i++) {
+      let probe;
+      if (lo === null) probe = Math.max(floor, hi - Math.max(1, Math.ceil((tHi - ts) / GOV_ETH_BLOCK_S)));
+      else probe = (lo + hi) >> 1;
+      const t = await ethBlockTime(network, probe);
+      if (t === null) return null;
+      if (t <= ts) lo = probe; else { hi = probe; tHi = t; }
+      if (lo !== null && hi - lo === 1) return lo;
+      if (lo === null && probe === floor) return null;     // even the oldest block we allow is after ts
+    }
+    return null;
+  }
+
+  // nextLeafIndex() of the confidential pool as it stood at an Ethereum block; null when unreadable.
+  async function leafCountAt(env, network, block) {
     try {
       const poolAddr = confidentialPoolAddrFor ? confidentialPoolAddrFor(network) : null;
-      if (poolAddr && _SEL_NEXT_LEAF_INDEX) {
-        const r = await ethCall(network, poolAddr, '0x' + _SEL_NEXT_LEAF_INDEX);
-        if (r && /^0x[0-9a-fA-F]+$/.test(r)) out.snapshot_leaf_count = Number(BigInt(r));
+      if (!poolAddr || !_SEL_NEXT_LEAF_INDEX || !ethCallAt || !Number.isInteger(block)) return null;
+      const r = await ethCallAt(env, network, poolAddr, '0x' + _SEL_NEXT_LEAF_INDEX, '0x' + block.toString(16));
+      return r && /^0x[0-9a-fA-F]+$/.test(r) ? Number(BigInt(r)) : null;
+    } catch { return null; }
+  }
+
+  // btcTs: the timestamp of the Bitcoin snapshot block, when known (see above).
+  async function ethSnapshot(env, network, btcTs = null) {
+    const out = { eth_snapshot_block: null, snapshot_leaf_count: null, snapshot_leaf_block: null };
+    try {
+      const head = ethBlockNumber ? await ethBlockNumber(network) : null;
+      if (Number.isInteger(head) && head > GOV_ETH_SNAPSHOT_LAG) {
+        const settled = head - GOV_ETH_SNAPSHOT_LAG;
+        let block = settled;
+        if (Number.isInteger(btcTs)) {
+          const aligned = await ethBlockAtOrBefore(network, btcTs, settled);
+          if (Number.isInteger(aligned) && aligned > 0) block = aligned;
+        }
+        out.eth_snapshot_block = block;
       }
     } catch {}
+    // The note count is read at the SAME block as the ERC-20 balances. Read at head instead, TAC shielded
+    // in the lag window would count twice: as an ERC-20 balance at the snapshot and as a note below the count.
+    // When that block is unreadable (no archive answer) the count stays null and shielded voting is refused.
+    const count = await leafCountAt(env, network, out.eth_snapshot_block);
+    if (count !== null) { out.snapshot_leaf_count = count; out.snapshot_leaf_block = out.eth_snapshot_block; }
     return out;
   }
 
   // ====================== route handlers ======================================
   async function listProposals(env, network, url, cors) {
     const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
-    const out = [];
-    for (const k of list.keys) {
-      const p = await env.REGISTRY_KV.get(k.name, 'json');
-      if (p) out.push(proposalPublicView(p, false));
-    }
+    const out = (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env));
     out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     const status = url.searchParams.get('status');
     const filtered = status ? out.filter((p) => p.status === status) : out;
@@ -494,12 +698,11 @@ export function buildGovernance(deps) {
     if (!p) return jsonResponse({ error: 'proposal not found' }, 404, cors);
     let votes = null;
     if (url.searchParams.get('votes') === '1') {
-      votes = [];
       const vl = await env.REGISTRY_KV.list({ prefix: vPrefix(network, idHex), limit: 1000 });
-      for (const k of vl.keys) { const rec = await env.REGISTRY_KV.get(k.name, 'json'); if (rec) votes.push(rec); }
+      votes = effectiveVotes(await getAll(env.REGISTRY_KV, vl.keys));
       votes.sort((a, b) => (b.voted_at || 0) - (a.voted_at || 0));
     }
-    return jsonResponse({ proposal: proposalPublicView(p, votes !== null, votes) }, 200, cors);
+    return jsonResponse({ proposal: proposalPublicView(p, votes !== null, votes, env) }, 200, cors);
   }
 
   async function createProposal(req, env, network, cors) {
@@ -526,6 +729,7 @@ export function buildGovernance(deps) {
     const execTarget = String(body.exec_target || '').slice(0, 80);
     const execNote = String(body.exec_note || '').slice(0, 400);
     const envelopeHex = String(body.propose_envelope || '').toLowerCase();
+    const ethProposal = body.kind === 'public';
 
     if (!title || title.length > GOV_MAX_TITLE) return jsonResponse({ error: `title required (1..${GOV_MAX_TITLE} chars)` }, 400, cors);
     if (text.length > GOV_MAX_BODY) return jsonResponse({ error: `body exceeds ${GOV_MAX_BODY} chars` }, 400, cors);
@@ -535,36 +739,68 @@ export function buildGovernance(deps) {
     if (choices.some((c) => !c || c.length > 80)) return jsonResponse({ error: 'each choice 1..80 chars' }, 400, cors);
     if (new Set(choices).size !== choices.length) return jsonResponse({ error: 'choices must be distinct' }, 400, cors);
     if (!GOV_CATEGORIES.includes(category)) return jsonResponse({ error: `category must be one of ${GOV_CATEGORIES.join(', ')}` }, 400, cors);
-    if (!/^[0-9a-f]{66}$/.test(proposerPub) || !/^0[23]/.test(proposerPub)) return jsonResponse({ error: 'proposer_pubkey must be 33-byte compressed hex' }, 400, cors);
+    if (!ethProposal && (!/^[0-9a-f]{66}$/.test(proposerPub) || !/^0[23]/.test(proposerPub))) return jsonResponse({ error: 'proposer_pubkey must be 33-byte compressed hex' }, 400, cors);
     const dur = endsAt - nowS();
     if (dur < GOV_MIN_DURATION_S || dur > GOV_MAX_DURATION_S) {
       return jsonResponse({ error: `voting window must be ${GOV_MIN_DURATION_S / 3600}h..${GOV_MAX_DURATION_S / 86400}d from now` }, 400, cors);
     }
-    if (!/^[0-9a-f]+$/.test(envelopeHex)) return jsonResponse({ error: 'propose_envelope (hex) required' }, 400, cors);
+    if (!ethProposal && !/^[0-9a-f]+$/.test(envelopeHex)) return jsonResponse({ error: 'propose_envelope (hex) required' }, 400, cors);
+
+    // An Ethereum holder opens a proposal with a wallet signature: the signer must have held the floor of
+    // public TAC at the Ethereum snapshot. The Bitcoin snapshot is the server's own current tip.
+    let ethSnapEarly = null, ethProposer = null, tipEarly = null;
+    if (ethProposal) {
+      const token = govTacErc20(env, network);
+      if (!token) return jsonResponse({ error: 'public ETH proposals not enabled (TAC ERC20 not live on this network yet)' }, 501, cors);
+      const ethSig = String(body.eth_sig || '');
+      if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'eth_sig (65-byte hex) required' }, 400, cors);
+      try { ethProposer = recoverEthAddr(govEthProposeMessage({ network, title, body: text, choices, category, voting_ends_at: endsAt, quorum, exec_target: execTarget, exec_note: execNote }), ethSig); }
+      catch (e) { return jsonResponse({ error: 'eth sig recover failed: ' + (e.message || 'unknown') }, 400, cors); }
+      // The Bitcoin snapshot is this tip, so the Ethereum one is aligned to its block time.
+      for (let i = 0; i < 2 && tipEarly === null; i++) { try { tipEarly = await fetchTipHeight(env, network); } catch { tipEarly = null; } }
+      ethSnapEarly = await ethSnapshot(env, network, tipEarly === null ? null : await btcBlockTime(env, network, tipEarly));
+      if (!Number.isInteger(ethSnapEarly.eth_snapshot_block)) return jsonResponse({ error: 'Ethereum snapshot unavailable, retry shortly' }, 502, cors);
+      const bal = await readErc20Balance(env, network, token, ethProposer, ethSnapEarly.eth_snapshot_block);
+      if (bal === null) return jsonResponse({ error: 'balance read at the snapshot block failed (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)' }, 502, cors);
+      const floorBase = (() => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } })();
+      // TAC that holders have handed over together with the right to open proposals counts toward the floor
+      let held = bal / GOV_ERC20_TO_BASE;
+      if (held < floorBase) {
+        const dres = await delegatorsOf(env, network, ethSnapEarly, ethProposer, nowS(), 'all', { stopAt: floorBase - held });
+        if (!dres.ok) return jsonResponse({ error: dres.reason }, dres.status, cors);
+        held += dres.total;
+      }
+      if (held < floorBase) return jsonResponse({ error: `opening a proposal needs ${floorBase / TAC} TAC held at the snapshot, or handed to you with the right to open proposals` }, 403, cors);
+    }
 
     // Weight is judged at the snapshot, so it must be now: a proposal cannot pick a past height where some
     // holder had more, or a future one nobody can prove against yet.
-    let tip = null;
+    let tip = tipEarly;
     for (let i = 0; i < 2 && tip === null; i++) { try { tip = await fetchTipHeight(env, network); } catch { tip = null; } }
     if (tip === null) return jsonResponse({ error: 'chain tip unavailable, retry shortly' }, 502, cors);
-    if (!(snapshotHeight <= tip && snapshotHeight >= tip - GOV_SNAPSHOT_MAX_AGE)) {
+    const snapshotHeightUsed = ethProposal ? tip : snapshotHeight;
+    if (!(snapshotHeightUsed <= tip && snapshotHeightUsed >= tip - GOV_SNAPSHOT_MAX_AGE)) {
       return jsonResponse({ error: `snapshot_height must be the current Bitcoin tip (${tip}, within ${GOV_SNAPSHOT_MAX_AGE} blocks)` }, 400, cors);
     }
 
     const content = {
       network, title, body: text, choices, category,
-      snapshot_height: snapshotHeight, voting_ends_at: endsAt, quorum,
-      proposer_pubkey: proposerPub, exec_target: execTarget, exec_note: execNote,
+      snapshot_height: snapshotHeightUsed, voting_ends_at: endsAt, quorum,
+      proposer_pubkey: ethProposal ? ethProposer : proposerPub, exec_target: execTarget, exec_note: execNote,
     };
     const { contentHash, idHex } = deriveProposalId(content);
 
     // proposer must clear the propose floor AND authorise this exact content
-    const minPropose = (() => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } })();
-    let envBytes;
-    try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
-    const v = await verifyThresholdAttestation(env, envBytes, GOV_PROPOSE_DOMAIN, proposeScopeId(contentHash), minPropose, network);
-    if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
-    if (v.holderPubkeyHex !== proposerPub) return jsonResponse({ error: 'envelope holder != proposer_pubkey' }, 403, cors);
+    let proposerTier = null;
+    if (!ethProposal) {
+      const minPropose = (() => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } })();
+      let envBytes;
+      try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
+      const v = await verifyThresholdAttestation(env, envBytes, GOV_PROPOSE_DOMAIN, proposeScopeId(contentHash), minPropose, network);
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
+      if (v.holderPubkeyHex !== proposerPub) return jsonResponse({ error: 'envelope holder != proposer_pubkey' }, 403, cors);
+      proposerTier = v.tier;
+    }
 
     const existing = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
     if (existing) return jsonResponse({ error: 'identical proposal already exists', id: idHex }, 409, cors);
@@ -572,22 +808,22 @@ export function buildGovernance(deps) {
     // Ethereum-side snapshot, fixed at creation: the block public TAC balances are read at, and how many
     // pool notes existed (cTAC votes count only those). Best-effort: when unreadable, those vote kinds are
     // refused for this proposal rather than weighed without a snapshot.
-    const ethSnap = await ethSnapshot(network);
+    const ethSnap = ethSnapEarly || await ethSnapshot(env, network, await btcBlockTime(env, network, snapshotHeightUsed));
 
     // pin the canonical proposal blob to IPFS
-    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, created_at: nowS(), proposer_tier: v.tier.toString() };
+    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null };
     let pinned;
     try { pinned = await pinFileToIpfs(env, enc(JSON.stringify(blob)), 'application/json', 'tacit-gov-proposal'); }
     catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
 
     const record = {
       schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap,
-      created_at: nowS(), cid: pinned.cid, proposer_tier: v.tier.toString(),
+      created_at: nowS(), cid: pinned.cid, proposer_tier: proposerTier !== null ? proposerTier.toString() : null,
       tally: emptyTally(choices.length), finalized: false,
     };
     await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(record));
     await env.UPLOAD_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
-    return jsonResponse({ ok: true, id: idHex, cid: pinned.cid, proposal: proposalPublicView(record, false) }, 200, cors);
+    return jsonResponse({ ok: true, id: idHex, cid: pinned.cid, proposal: proposalPublicView(record, false, null, env) }, 200, cors);
   }
 
   async function castVote(req, env, network, idHex, cors) {
@@ -601,11 +837,20 @@ export function buildGovernance(deps) {
     try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
     const choice = body.choice | 0;
     if (choice < 0 || choice >= p.choices.length) return jsonResponse({ error: 'choice out of range' }, 400, cors);
-    const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : 'private');
+    const kind = body.kind === 'public' ? 'public' : (body.kind === 'private-eth' ? 'private-eth' : (body.kind === 'private-chain' ? 'private-chain' : 'private'));
 
-    let voterKey, voterId, weight, tier = null, outpoints = null;
+    let leafFix = null;
+    let voterKey, voterId, weight, tier = null, outpoints = null, delegators = null, ballot = null;
 
-    if (kind === 'private-eth') {
+    if (kind === 'private-chain') {
+      if (!chain) return jsonResponse({ error: 'chain voting is not enabled here' }, 501, cors);
+      const v = await chain.verifyBallot(env, network, p, idHex, { ...body, choice });
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
+      ballot = v;
+      voterId = chain.voterLabel(v.nfs);
+      voterKey = 'chain-' + bytesToHex(sha256(enc(v.nfs[0]))).slice(0, 32);
+      weight = v.weight; tier = v.tier;
+    } else if (kind === 'private-eth') {
       const envelopeHex = String(body.weight_envelope || '').toLowerCase();
       if (!/^[0-9a-f]+$/.test(envelopeHex)) return jsonResponse({ error: 'weight_envelope (hex) required' }, 400, cors);
       let envBytes;
@@ -614,8 +859,19 @@ export function buildGovernance(deps) {
       if (p.snapshot_height > 0 && !Number.isInteger(p.snapshot_leaf_count)) {
         return jsonResponse({ error: 'shielded-TAC voting is unavailable for this proposal (no note snapshot was recorded)' }, 409, cors);
       }
+      // A proposal opened before the count was read at the Ethereum snapshot block has one read at head
+      // (no `snapshot_leaf_block`): TAC shielded in that gap would count twice. Re-read it at the block once,
+      // keep the lower figure, and store it with the vote.
+      if (Number.isInteger(p.snapshot_leaf_count) && Number.isInteger(p.eth_snapshot_block) && p.snapshot_leaf_block !== p.eth_snapshot_block) {
+        const fixed = await leafCountAt(env, network, p.eth_snapshot_block);
+        if (fixed === null) return jsonResponse({ error: 'the note count at the snapshot block could not be read (needs an archive RPC: GOV_ETH_ARCHIVE_RPC); retry shortly' }, 502, cors);
+        p.snapshot_leaf_count = Math.min(p.snapshot_leaf_count, fixed);
+        p.snapshot_leaf_block = p.eth_snapshot_block;
+        leafFix = { count: p.snapshot_leaf_count, block: p.snapshot_leaf_block };
+      }
       const v = await verifyGovEvmAttestation(env, envBytes, voteScopeId(idHex, choice), GOV_TIERS[0], network,
-        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null);
+        Number.isInteger(p.snapshot_leaf_count) ? p.snapshot_leaf_count : null,
+        Number.isInteger(p.eth_snapshot_block) ? p.eth_snapshot_block : null);
       if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'ceth-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
@@ -627,7 +883,7 @@ export function buildGovernance(deps) {
       try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
       const v = await verifyThresholdAttestation(env, envBytes, GOV_VOTE_DOMAIN, voteScopeId(idHex, choice), GOV_TIERS[0], network,
         p.snapshot_height > 0 ? p.snapshot_height : null);
-      if (!v.ok) return jsonResponse({ error: v.reason }, v.status || 403, cors);
+      if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
       voterId = v.holderPubkeyHex;
       voterKey = 'btc-' + bytesToHex(sha256(enc(voterId))).slice(0, 32);
       weight = v.tier; tier = v.tier; outpoints = v.outpoints;
@@ -646,48 +902,89 @@ export function buildGovernance(deps) {
       if (bal === null) return jsonResponse({ error: 'balance read at the snapshot block failed (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)' }, 502, cors);
       // The ERC-20 has 18 decimals; weights are in TAC base units (8 decimals), the same as the private tiers.
       const w = bal / GOV_ERC20_TO_BASE;
-      if (w <= 0n) return jsonResponse({ error: 'address held no TAC at the snapshot' }, 403, cors);
+      // TAC that holders pointed at this address when the proposal opened votes with it
+      const dres = await delegatorsOf(env, network, p, addr, p.created_at || 0, 'vote', { id: idHex });
+      if (!dres.ok) return jsonResponse({ error: dres.reason }, dres.status, cors);
+      if (w <= 0n && dres.list.length === 0) return jsonResponse({ error: 'address held no TAC at the snapshot' }, 403, cors);
+      delegators = dres.list.map((d) => ({ a: d.a, w: d.w.toString() }));
       voterId = addr;
       voterKey = 'eth-' + addr.replace(/^0x/, '');
       weight = w;
     }
 
-    const existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
+    // The weight checks above can run past the deadline; a vote is stored only while the window is open.
+    if (nowS() >= p.voting_ends_at) return jsonResponse({ error: 'voting window has ended' }, 409, cors);
+    let existing = await env.REGISTRY_KV.get(vKey(network, idHex, voterKey), 'json');
+    const replaced = [];
+    if (ballot) {
+      // a ballot replaces the earlier ones it shares a note with, and only when its signed time is newer: an old one posted again cannot undo it
+      const keys = await listAllKeys(env.REGISTRY_KV, vKey(network, idHex, 'chain-'), 500);
+      const mine = new Set(ballot.nfs);
+      for (const rec of await Promise.all(keys.map(async (k) => ({ k: k.name, r: await env.REGISTRY_KV.get(k.name, 'json') })))) {
+        if (!rec.r || !(rec.r.nfs || []).some((x) => mine.has(x))) continue;
+        const same = rec.r.choice === choice && rec.r.issued === body.issued && JSON.stringify(rec.r.nfs) === JSON.stringify(ballot.nfs);
+        if (same) return jsonResponse({ ok: true, unchanged: true, weight: String(rec.r.weight), tier: rec.r.tier, revote: false, tally: p.tally, chain: { proofs: (rec.r.proofs || []).length, notes: rec.r.nfs.length } }, 200, cors);
+        if ((rec.r.issued || 0) >= body.issued) return jsonResponse({ error: 'a newer vote from these notes is recorded' }, 409, cors);
+        replaced.push(rec.k);
+        existing = existing || rec.r;
+      }
+    }
     const record = {
       proposal_id: idHex, network, kind, choice, weight: weight.toString(),
       tier: tier !== null ? tier.toString() : null, voter: voterId, outpoints,
       voted_at: nowS(), revote: !!existing,
     };
+    if (delegators && delegators.length) record.delegators = delegators;
+    if (ballot) {
+      Object.assign(record, { nfs: ballot.nfs, issued: body.issued, proofs: ballot.proofs });
+      for (const k of replaced) if (k !== vKey(network, idHex, voterKey)) await env.REGISTRY_KV.delete(k);
+    }
     await env.REGISTRY_KV.put(vKey(network, idHex, voterKey), JSON.stringify(record));
 
     // running tally — recompute from the live vote set (authoritative, immune
     // to lost read-modify-write races; bounded by GOV_MAX_VOTES_SNAPSHOT).
-    const tally = await recomputeTally(env, network, idHex, p.choices.length);
-    p.tally = tally;
-    await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(p));
+    const { tally, votes } = await tallyOf(env, network, idHex, p.choices.length);
+    // The record is read again so a close or an execution link written while this vote was checked is not written over.
+    const cur = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
+    if (cur && !cur.finalized) {
+      cur.tally = tally;
+      // the note count re-read at the snapshot block is kept on the record, so later votes do not read it again
+      if (leafFix && cur.snapshot_leaf_block !== leafFix.block) {
+        cur.snapshot_leaf_count = Number.isInteger(cur.snapshot_leaf_count) ? Math.min(cur.snapshot_leaf_count, leafFix.count) : leafFix.count;
+        cur.snapshot_leaf_block = leafFix.block;
+      }
+      await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(cur));
+    }
 
-    return jsonResponse({ ok: true, weight: weight.toString(), tier: tier !== null ? tier.toString() : null, revote: !!existing, tally }, 200, cors);
+    // what this vote counts for now: its own TAC and the delegators it carries who have not voted themselves
+    const mine = votes.find((v) => v.voter === voterId && v.kind === record.kind);
+    const counted = mine ? big(mine.weight) : weight;
+    const extra = mine && mine.delegators ? { own_weight: weight.toString(), delegated_weight: mine.delegated_weight, delegators: mine.delegators.length } : {};
+    if (ballot) extra.chain = { proofs: ballot.proofs.length, notes: ballot.nfs.length };
+    return jsonResponse({ ok: true, weight: counted.toString(), tier: tier !== null ? tier.toString() : null, revote: !!existing, tally, ...extra }, 200, cors);
   }
 
-  async function recomputeTally(env, network, idHex, nChoices) {
+  // The tally and the votes it came from (a delegate's carrying the TAC pointed at it that has not voted on its own).
+  async function tallyOf(env, network, idHex, nChoices) {
     const t = emptyTally(nChoices);
     const totals = new Array(nChoices).fill(0n);
-    let total = 0n, pub = 0, priv = 0, voters = 0;
+    let total = 0n, pub = 0, priv = 0, chn = 0, voters = 0, deleg = 0n;
     const keys = await listAllKeys(env.REGISTRY_KV, vPrefix(network, idHex), GOV_MAX_VOTES_SNAPSHOT);
-    for (const k of keys) {
-      const rec = await env.REGISTRY_KV.get(k.name, 'json');
-      if (!rec) continue;
-      let w = 0n; try { w = BigInt(rec.weight); } catch {}
+    const votes = effectiveVotes(await getAll(env.REGISTRY_KV, keys));
+    for (const rec of votes) {
+      const w = big(rec.weight);
       const ci = rec.choice | 0;
       if (ci < 0 || ci >= nChoices) continue;
       totals[ci] += w; total += w; voters += 1;
-      if (rec.kind === 'public') pub += 1; else priv += 1;
+      if (rec.delegated_weight) deleg += big(rec.delegated_weight);
+      if (rec.kind === 'public') pub += 1; else if (rec.kind === 'private-chain') chn += 1; else priv += 1;
     }
     t.totals = totals.map((x) => x.toString());
     t.total_weight = total.toString();
-    t.voters = voters; t.public_voters = pub; t.private_voters = priv;
-    return t;
+    t.voters = voters; t.public_voters = pub; t.private_voters = priv; t.chain_voters = chn; t.delegated_weight = deleg.toString();
+    return { tally: t, votes };
   }
+  const recomputeTally = async (env, network, idHex, nChoices) => (await tallyOf(env, network, idHex, nChoices)).tally;
 
   async function finalize(env, network, idHex, cors) {
     if (!/^[0-9a-f]{64}$/.test(idHex)) return jsonResponse({ error: 'bad proposal id' }, 400, cors);
@@ -696,11 +993,8 @@ export function buildGovernance(deps) {
     if (nowS() < p.voting_ends_at) return jsonResponse({ error: 'voting window still open' }, 409, cors);
     if (p.finalized) return jsonResponse({ ok: true, already: true, result: p.result, result_cid: p.result_cid }, 200, cors);
 
-    const tally = await recomputeTally(env, network, idHex, p.choices.length);
-    // collect votes for the permanent snapshot
-    const votes = [];
-    const fkeys = await listAllKeys(env.REGISTRY_KV, vPrefix(network, idHex), GOV_MAX_VOTES_SNAPSHOT);
-    for (const k of fkeys) { const rec = await env.REGISTRY_KV.get(k.name, 'json'); if (rec) votes.push(rec); }
+    // the votes for the permanent snapshot are the ones the tally counted, a delegate's with the holders it carried
+    const { tally, votes } = await tallyOf(env, network, idHex, p.choices.length);
 
     const totals = tally.totals.map((x) => BigInt(x));
     let winner = -1, winnerW = -1n;
@@ -773,15 +1067,112 @@ export function buildGovernance(deps) {
     return jsonResponse({ ok: true, execution: p.execution }, 200, cors);
   }
 
+  // GET /governance/proposal/:id/chain: the Tacit chain as it stood at the proposal's Ethereum snapshot (what a holder proves against)
+  async function getChain(env, network, idHex, cors) {
+    if (!chain) return jsonResponse({ error: 'chain voting is not enabled here' }, 501, cors);
+    const p = await env.REGISTRY_KV.get(pKey(network, idHex), 'json');
+    if (!p) return jsonResponse({ error: 'proposal not found' }, 404, cors);
+    const r = await chain.snapshotFor(env, network, p);
+    if (!r.ok) return jsonResponse({ error: r.reason, ...(r.preparing ? { preparing: true, retry_after: r.retry_after } : {}) }, r.status || 502, cors);
+    return jsonResponse({ ok: true, snapshot: r.snapshot, tiers: GOV_TIERS.map(String) }, 200, cors);
+  }
+  // the cron tick: keep the chain index current and the open proposals' snapshots built, so a first vote does not wait for either
+  async function chainWarm(env, network = 'mainnet') {
+    if (!chain || !chain.enabled(env, network)) return;
+    await chain.advance(env, network, { budgetMs: 90_000 });
+    const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
+    for (const p of await getAll(env.REGISTRY_KV, list.keys)) if (!p.finalized && nowS() < p.voting_ends_at && Number.isInteger(p.eth_snapshot_block)) await chain.snapshotFor(env, network, p);
+  }
+
+  // ---- delegation routes -------------------------------------------------------
+  // POST /governance/delegate  { delegate: '0x…' | '', rights: 'vote' | 'all', issued, eth_sig }
+  // The signer hands the TAC in its wallet to `delegate`, or takes it back (an empty delegate). It counts on proposals that open after it.
+  async function setDelegation(req, env, network, cors) {
+    if (!govTacErc20(env, network)) return jsonResponse({ error: 'delegation is not enabled (TAC ERC20 not live on this network yet)' }, 501, cors);
+    let body;
+    try { body = await req.json(); } catch { return jsonResponse({ error: 'expected JSON body' }, 400, cors); }
+    const delegate = String(body.delegate || '').toLowerCase();
+    const revoke = delegate === '';
+    if (!revoke && (!/^0x[0-9a-f]{40}$/.test(delegate) || delegate === ZERO_ADDR)) return jsonResponse({ error: 'delegate must be an Ethereum address' }, 400, cors);
+    const rights = revoke ? 'vote' : body.rights;
+    if (!GOV_DELEGATE_RIGHTS.includes(rights)) return jsonResponse({ error: `rights must be one of ${GOV_DELEGATE_RIGHTS.join(', ')}` }, 400, cors);
+    const issued = body.issued | 0, now = nowS();
+    if (Math.abs(now - issued) > GOV_DELEG_SKEW_S) return jsonResponse({ error: 'the signed time is too far from now, check your clock and sign again' }, 400, cors);
+    const ethSig = String(body.eth_sig || '');
+    if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'eth_sig (65-byte hex) required' }, 400, cors);
+    let addr;
+    try { addr = recoverEthAddr(govDelegateMessage({ network, delegate, rights, issued }), ethSig); }
+    catch (e) { return jsonResponse({ error: 'eth sig recover failed: ' + (e.message || 'unknown') }, 400, cors); }
+    if (addr === delegate) return jsonResponse({ error: 'you cannot delegate to your own address' }, 400, cors);
+
+    const rec = (await env.REGISTRY_KV.get(dKey(network, addr), 'json')) || { history: [] };
+    const last = rec.history[rec.history.length - 1] || null;
+    // a signature is good once: an older one cannot undo a newer choice
+    if (last && issued <= last.issued) return jsonResponse({ error: 'a newer delegation from this address is already recorded' }, 409, cors);
+    if (revoke && !(last && last.to)) return jsonResponse({ ok: true, delegation: null, unchanged: true }, 200, cors);
+    if (!revoke && last && last.to === delegate && last.rights === rights) return jsonResponse({ ok: true, delegation: { to: last.to, rights: last.rights, at: last.at }, unchanged: true }, 200, cors);
+    if (last && now - last.at < GOV_DELEG_MIN_GAP_S) {
+      return jsonResponse({ error: `wait ${Math.ceil((GOV_DELEG_MIN_GAP_S - (now - last.at)) / 60)} more minute(s) before changing your delegation again` }, 429, cors);
+    }
+    if (!revoke) {
+      // pointing at someone takes TAC held now, so an address with none cannot fill a delegate's list
+      const bal = await readErc20Balance(env, network, govTacErc20(env, network), addr);
+      if (bal === null) return jsonResponse({ error: 'the TAC balance could not be read, try again' }, 502, cors);
+      if (bal / GOV_ERC20_TO_BASE < GOV_DELEG_MIN_BASE) return jsonResponse({ error: `${addr} holds less than 1 TAC, so there is nothing to delegate` }, 403, cors);
+    }
+    rec.history.push({ to: revoke ? null : delegate, rights, at: now, issued });
+    if (rec.history.length > GOV_DELEG_MAX_HISTORY) rec.history.splice(0, rec.history.length - GOV_DELEG_MAX_HISTORY);
+    if (!revoke) await env.REGISTRY_KV.put(drPrefix(network, delegate) + addr, '1');
+    await env.REGISTRY_KV.put(dKey(network, addr), JSON.stringify(rec));
+    return jsonResponse({ ok: true, delegation: revoke ? null : { to: delegate, rights, at: now } }, 200, cors);
+  }
+
+  // GET /governance/delegation?address=0x…  who this address points at now, and who points at it (with what they hold now)
+  async function getDelegation(env, network, url, cors) {
+    const address = String(url.searchParams.get('address') || '').toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(address)) return jsonResponse({ error: 'address must be an Ethereum address' }, 400, cors);
+    const mine = await env.REGISTRY_KV.get(dKey(network, address), 'json');
+    const last = mine && mine.history[mine.history.length - 1];
+    const out = { address, delegate: last && last.to ? { to: last.to, rights: last.rights, at: last.at } : null, delegated_to_you: { count: 0, weight: '0', delegators: [], truncated: false } };
+    const token = govTacErc20(env, network);
+    if (token) {
+      const pre = drPrefix(network, address);
+      const keys = await listAllKeys(env.REGISTRY_KV, pre, GOV_DELEG_SCAN + 1);
+      const cands = keys.slice(0, GOV_DELEG_SCAN).map((k) => k.name.slice(pre.length));
+      const found = [];
+      for (let i = 0; i < cands.length; i += 8) {
+        const got = await Promise.all(cands.slice(i, i + 8).map(async (a) => {
+          const rec = await env.REGISTRY_KV.get(dKey(network, a), 'json');
+          const cur = rec && rec.history[rec.history.length - 1];
+          if (!cur || cur.to !== address) return null;
+          const bal = await readErc20Balance(env, network, token, a);
+          const w = bal === null ? 0n : bal / GOV_ERC20_TO_BASE;
+          return w > 0n ? { address: a, rights: cur.rights, weight: w } : null;
+        }));
+        for (const g of got) if (g) found.push(g);
+      }
+      found.sort((x, y) => (y.weight > x.weight ? 1 : y.weight < x.weight ? -1 : 0));
+      out.delegated_to_you = {
+        count: found.length, weight: found.reduce((a, d) => a + d.weight, 0n).toString(), truncated: keys.length > GOV_DELEG_SCAN,
+        delegators: found.slice(0, 25).map((d) => ({ address: d.address, rights: d.rights, weight: d.weight.toString() })),
+      };
+    }
+    return jsonResponse(out, 200, cors);
+  }
+
   // ---- public router ---------------------------------------------------------
   async function handle(req, env, url, network, cors, ctx) {
     const path = url.pathname;
     if (path === '/governance/proposals' && req.method === 'GET') return listProposals(env, network, url, cors);
     if (path === '/governance/proposals' && req.method === 'POST') return createProposal(req, env, network, cors);
+    if (path === '/governance/delegate' && req.method === 'POST') return setDelegation(req, env, network, cors);
+    if (path === '/governance/delegation' && req.method === 'GET') return getDelegation(env, network, url, cors);
     let m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})$/);
     if (m && req.method === 'GET') return getProposal(env, network, m[1], url, cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/vote$/);
     if (m && req.method === 'POST') return castVote(req, env, network, m[1], cors);
+    m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/chain$/);
+    if (m && req.method === 'GET') return getChain(env, network, m[1], cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/finalize$/);
     if (m && req.method === 'POST') return finalize(env, network, m[1], cors);
     m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})\/execution$/);
@@ -789,5 +1180,11 @@ export function buildGovernance(deps) {
     return null;   // not a governance route — let index.js fall through
   }
 
-  return { handle, publicTacHolder, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
+  // every proposal of a network as the public list shows it, newest first (the same view GET /governance/proposals gives): for the Discord feed (govern-feed.js)
+  async function listPublic(env, network) {
+    const list = await env.REGISTRY_KV.list({ prefix: pPrefix(network), limit: 1000 });
+    return (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env)).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  }
+
+  return { handle, listPublic, publicTacHolder, chainWarm, GOV_TIERS, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT };
 }

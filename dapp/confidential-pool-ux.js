@@ -336,9 +336,13 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   // key's swaps reads the ~380 lock transactions and a window of settles: one request each took 12 to 14 s from the public nodes, batches of 25 take about 2 s
   // (measured from a browser's network, 2026-11-25).
   const TX_BATCH_AT_ONCE = 3, TX_BATCH_MS = 12e3, TX_SINGLE_AT_ONCE = 6;
+  // A transaction found does not change, so a later look at the same hashes (a swap list is read again on every sign-in, quote and reload of its page) is answered from here, not from the nodes.
+  const _txSeen = new Map();
   async function readTxs(hashes) {
-    const want = [...new Set((hashes || []).map((h) => String(h).toLowerCase()).filter((h) => /^0x[0-9a-f]{64}$/.test(h)))];
+    const all = [...new Set((hashes || []).map((h) => String(h).toLowerCase()).filter((h) => /^0x[0-9a-f]{64}$/.test(h)))];
     const out = new Map();
+    for (const h of all) if (_txSeen.has(h)) out.set(h, _txSeen.get(h));
+    const want = all.filter((h) => !out.has(h));
     const batchOf = (u) => Number(ethNodes.batchSize?.(u)) || 0;
     const nodes = want.length > 1 && _fetch ? (cfg.rpcs || []).filter((u) => typeof u === 'string' && batchOf(u) > 1) : [];
     if (nodes.length) {
@@ -378,6 +382,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
         try { const t = await rpc('eth_getTransactionByHash', [h]); out.set(h, t && typeof t.input === 'string' ? { hash: h, input: t.input, to: t.to == null ? null : String(t.to).toLowerCase() } : null); } catch { /* left out: the caller reads it again */ }
       }
     }));
+    for (const [h, t] of out) if (t) _txSeen.set(h, t);
     return out;
   }
 
@@ -399,7 +404,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       for (let pass = 0; pass < 2 && !got; pass++) {
         if (pass > 0) await new Promise((res) => setTimeout(res, 400));
         const narrow = (e) => e.span < 5000;
-        const wide = _eps.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (narrow(a) - narrow(b)) || (isShared(a.url) - isShared(b.url)) || (a.span < b.span) - (a.span > b.span) || i - j).map(([e]) => e);
+        const last = (e) => !!ethNodes.lastResort?.(e.url), wide = _eps.map((e, i) => [e, i]).sort(([a, i], [b, j]) => (last(a) - last(b)) || (narrow(a) - narrow(b)) || (isShared(a.url) - isShared(b.url)) || (a.span < b.span) - (a.span > b.span) || i - j).map(([e]) => e);
         const byUrl = new Map(wide.map((e) => [e.url, e]));
         const ordered = _logHealth.order(wide.map((e) => e.url)).map((u) => byUrl.get(u));
         const refused = (ep) => refuses(ep.url, 'eth_getLogs', [{ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + Math.min(ep.span, to - start + 1) - 1).toString(16) }], to);
@@ -462,14 +467,27 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _snapFits = (params) => Number(cfg.chainId) === 1 && snapshotCovers(params, { addresses: _snapAddrs(), topics: _allTopics() }) &&
     [].concat(params.address).some((a) => String(a).toLowerCase() === String(cfg.pool).toLowerCase()) &&
     [evmLog.TOPIC0.LeavesInserted, evmLog.TOPIC0.LockLeavesInserted, evmLog.TOPIC0.CdpPositionInserted].every((t) => [].concat(params.topics[0]).map((x) => String(x).toLowerCase()).includes(String(t).toLowerCase()));
+  // A snapshot that could not be had because something failed at once (a pointer read that errored, a gateway that answered with an error) is asked for again, twice at most, before the
+  // page gives up on it: with none, the page's first read of the pool walks the whole history block range by block range, which took minutes. No record at all is an answer, not a failure,
+  // and is not asked again; an attempt that already spent 8 s or more (a gateway that hangs) is not repeated, so a slow failure never costs more than it did.
   let _snapRun = null;
   function _snapshot() {
     return _snapRun ||= (async () => {
-      let ptr = readPointer(await rpc('eth_call', [pointerCall(keccak256), 'latest']).catch(() => null));
-      if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      if (!ptr || !ptr.cid) return null;
-      return await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } });
-    })().catch(() => null);
+      for (let i = 0; ; i++) {
+        const t0 = Date.now(), r = await _snapOnce();
+        if (r.got || !r.retry || i === 2 || Date.now() - t0 >= 8000) return r.got;
+        await new Promise((res) => setTimeout(res, snapshotOpts.retryMs ?? 1500 * (i + 1)));
+      }
+    })();
+  }
+  async function _snapOnce() {
+    let erred = false;
+    let ptr = readPointer(await rpc('eth_call', [pointerCall(keccak256), 'latest']).catch(() => { erred = true; return null; }));
+    if (!ptr && cfg.relayBase) ptr = await _fetch(`${cfg.relayBase}/pool/snapshot`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => { erred = true; return null; });
+    if (!ptr || !ptr.cid) return { got: null, retry: erred };
+    try {
+      return { got: await loadSnapshot(ptr.cid, { fetchImpl: _fetch, sha256, gateways: snapshotOpts.gateways, expect: { chainId: cfg.chainId, pool: cfg.pool, addresses: _snapAddrs(), topics: _allTopics() } }), retry: false };
+    } catch { return { got: null, retry: true }; }
   }
   async function _treesHold(logs, to) {
     try {
@@ -524,7 +542,16 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const _logsBusy = new Map();
   async function getLogsChunked(params, from, to) {
     const key = _qkey(params, from);
-    for (let r; (r = _logsBusy.get(key)); ) await r.catch(() => {});
+    let queued = false;
+    for (let r; (r = _logsBusy.get(key)); ) { queued = true; await r.catch(() => {}); }
+    // A caller that waited behind a read of this very query takes its answer when that read reached the head the caller asked for: a block after it is read again, as ever. Every such caller
+    // used to read the last 64 blocks from a node again whatever the head, one after another (a page asks the same question eight times in its first twenty seconds, 3-5 s each on the
+    // gateway, so the last one waited half a minute or more). The answer is exactly what that re-read would have returned, since the head is the same; a read that finished more than 8 s ago, or
+    // a caller that did not wait, always looks at the chain.
+    if (queued) {
+      const c = _logsCache.get(key);
+      if (c && c.at && Date.now() - c.at < 8000 && c.toBlock >= to) return c.logs.filter((l) => _blockOf(l) <= to);
+    }
     const run = _getLogsChunked(params, from, to, key);
     _logsBusy.set(key, run);
     try { return await run; } finally { if (_logsBusy.get(key) === run) _logsBusy.delete(key); }
@@ -560,7 +587,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       snapTo = null;
       if (_kept) _kept.del(key).catch(() => {});
     }
-    _logsCache.set(key, { toBlock: to, logs, snapTo });
+    _logsCache.set(key, { toBlock: to, logs, snapTo, at: Date.now() });
     if (_kept && sound && Date.now() - (_keptAt.get(key) || 0) > 60000) {
       _keptAt.set(key, Date.now());
       _kept.put(key, { v: 1, finalTo: to - FINAL, logs: logs.filter((l) => _blockOf(l) <= to - FINAL), ...(snapTo ? { snap: snapTo } : {}) }).catch(() => {});
@@ -1095,8 +1122,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       byAsset[id].notes.push(n);
     }
     const ctac = assetByTicker.cTAC;
-    // (a scan that left out the bridge-mint walk may not hold all of the key's cTAC: the holder tier is set only from a whole one)
-    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false) {
+    // (a scan that left out the bridge-mint walk, or read only the newest leaves, may not hold all of the key's cTAC: the holder tier is set only from a whole one)
+    if (ctac && ctac.assetId && o.fromBlock == null && o.toBlock == null && o.bridge !== false && !(st.diag && st.diag.quick)) {
       const held = byAsset[String(ctac.assetId).toLowerCase()];
       _privateTacWei = held ? held.value * BigInt(ctac.unitScale || '1') : 0n;
       if (ctac.underlying) {
@@ -1312,6 +1339,11 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       try {
         const head = await headBlock();
         if (!Number.isFinite(head)) throw new Error('no head block');
+        // The wallet's own pass of the pool holds every Wrap log (see _knownWraps), and on a first visit that pass starts from the snapshot. A read of an asset's deposits that started while the
+        // pass was still under way found nothing known and walked the asset's whole history block range by block range, beside the pass and for as long as it took (2026-12-01: 140 reads and
+        // 4 minutes, for a shield pressed while the snapshot was still downloading). It waits for a pass that is under way. It never starts one: a caller that asks for one asset's deposits
+        // alone (an integrator's wrap) reads only that asset's, as before.
+        for (let r; !_knownWraps(asset) && (r = _logsBusy.get(_qkey(_allParams(), Number(cfg.deployBlock || 0)))); ) await r.catch(() => {});
         const known = _knownWraps(asset);
         const logs = await getLogsChunked({ address: cfg.pool, topics: [evmLog.TOPIC0.Wrap, null, asset] }, known ? Math.max(deploy, known.through + 1) : deploy, head);
         return known ? [...known.logs, ...logs] : logs;
@@ -1544,15 +1576,18 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     if (send) {
       try { txHash = await rpc('eth_sendRawTransaction', [signed.raw]); }
       catch (e) {
-        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.hash;
+        if (/already known|known transaction|already imported|nonce too low/i.test(String(e?.message || e))) txHash = signed.txHash;
         else { if (e?.kind === 'transport') e.maybeSent = true; throw e; }
       }
     }
     return { txHash, nonce: n, signedRaw: signed.raw };
   }
   async function _waitReceipt(txHash, tries = 60) {
-    for (let i = 0; i < tries; i++) {
-      const r = await rpc('eth_getTransactionReceipt', [txHash]);
+    // a read that fails (nodes busy for a moment) says nothing of a sent transaction: it is read again, within a minute of the time the polls take
+    const end = Date.now() + tries * 3000 + 60000;
+    for (let i = 0; i < tries && Date.now() < end; i++) {
+      let r = null;
+      try { r = await rpc('eth_getTransactionReceipt', [txHash]); } catch { }
       if (r && r.blockNumber) {
         if (r.status === '0x0') {
           const err = new Error(`transaction ${txHash} reverted on chain, so it changed nothing`);
@@ -2858,6 +2893,32 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   const LOCK_COUNT_SLOT = '0x54';
   const LOCK_ROOT_SLOT = '0x55';
   const _txInputs = new Map();
+  // The lock transactions' inputs are kept across visits: a transaction does not change, and a returning page read all of them again from the nodes (about 420 requests on every
+  // load, 2026-11-26). They are held only as what the nodes said, with a digest that tells a copy cut short or damaged in storage from a whole one (which is then read from the
+  // nodes again and replaced), and the lock scan below still checks the set it builds against the lock tree's count and root on chain.
+  const _inputsKey = () => `lockinputs|${cfg.chainId}|${String(cfg.pool).toLowerCase()}`;
+  const _digestOf = (items) => _hex(sha256(new TextEncoder().encode(items.map(([h, i]) => `${h}:${i}`).join(','))));
+  let _inputsLoaded = null, _inputsSavedAt = 0, _inputsSavedN = 0;
+  function _loadTxInputs() {
+    return _inputsLoaded ||= (async () => {
+      if (!_kept) return;
+      try {
+        const rec = await _kept.get(_inputsKey());
+        if (rec && rec.v === 1 && Array.isArray(rec.items) && rec.d === _digestOf(rec.items)) {
+          for (const it of rec.items) {
+            const h = Array.isArray(it) ? it[0] : null, i = Array.isArray(it) ? it[1] : null;
+            if (typeof h === 'string' && /^0x[0-9a-f]{64}$/.test(h) && typeof i === 'string' && /^0x[0-9a-f]*$/i.test(i) && !_txInputs.has(h)) _txInputs.set(h, i);
+          }
+        }
+      } catch { /* read from the nodes, as before */ }
+      _inputsSavedN = _txInputs.size;
+    })();
+  }
+  function _keepTxInputs() {
+    if (!_kept || _txInputs.size <= _inputsSavedN || Date.now() - _inputsSavedAt < 20000) return;
+    _inputsSavedAt = Date.now(); _inputsSavedN = _txInputs.size;
+    Promise.resolve().then(() => { const items = [..._txInputs]; return _kept.put(_inputsKey(), { v: 1, d: _digestOf(items), items }); }).catch(() => {});
+  }
   let _lockSetAt = null;
   async function scanLockSet(opts = {}) {
     const requested = opts && opts.toBlock;
@@ -2871,6 +2932,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return p;
   }
   async function _readLockSet(opts, head) {
+    await _loadTxInputs();
     const events = (opts && opts.events) || await fetchEvents({ ...opts, toBlock: head });
     // the lock transactions not held yet (from the snapshot, or an earlier scan) are read together first, so the scan below finds them all here
     const need = [...new Set(events.filter((e) => e && e.type === 'LockLeavesInserted' && e.txHash).map((e) => String(e.txHash).toLowerCase()))].filter((h) => !_txInputs.has(h));
@@ -2890,7 +2952,9 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
       ]);
       return { count, root };
     };
-    return _lockScan.scanLockLeaves({ events, getTxInput, getLockState, strict: true });
+    const set = await _lockScan.scanLockLeaves({ events, getTxInput, getLockState, strict: true });
+    _keepTxInputs();
+    return set;
   }
 
   async function scanStealthLocks({ walletPriv, opts } = {}) {
@@ -3467,7 +3531,7 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     for (const [min, bps] of HOLDER_FEE_TIERS) if (whole >= min) return bps;
     return RELAY_FEE_BPS;
   }
-  const CTAC_FEE_FLOOR_UNDERLYING = 2000000000000000000n;
+  const CTAC_FEE_FLOOR_UNDERLYING = 750000000000000000n;
   const RELAY_FEE_ASSETS = {
     cETH:  { usd: 'eth',    minUnderlying: 100000000000000n },
     cUSDC: { usd: 'stable', minUnderlying: 300000n },

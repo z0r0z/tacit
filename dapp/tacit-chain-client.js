@@ -1,6 +1,6 @@
 import { sha256, keccak_256, hmac, concatBytes, secp } from './vendor/tacit-deps.min.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-poseidon.min.js';
-import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL } from './tacit-chain-wallet.js';
+import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, needShares } from './tacit-chain-wallet.js';
 import { makeChainMemoWorkers } from './confidential-chain-memo-workers.js';
 import { chainSeed, rootSeed, keptRoot, keepRoot } from './tacit-chain-lane.js';
 
@@ -26,10 +26,79 @@ export const keyMessageDated = (key, address, at) => sha256(concatBytes(te.encod
 
 export { chainSeed };
 
+/// The balance tiers a governance vote proves (worker GOV_TIERS), in TAC units (1e-8).
+export const GOV_TIERS = [1n, 10n, 100n, 1000n, 10000n, 100000n].map((t) => t * 10n ** 8n);
+export const GOV_MAX_PROOFS = 4, GOV_PROOF_NOTES = 2;
+export const GOV_BALLOT_MS = 8 * 60e3;
+const tierAt = (shares, rate, cap) => {
+  const w = worthOf(shares, rate);
+  let t = null;
+  for (const x of GOV_TIERS) if (x <= w && (cap == null || x <= cap)) t = x;
+  return t;
+};
+/// How a ballot spends a holder's notes: `values` are the notes' shares, rate the snapshot's { pool, shares }. Each proof takes the largest note left, and
+/// the next one only if that raises its tier; a further proof is made only if it adds at least `minGainPct` percent of what the ballot has so far (a
+/// proof takes tens of seconds). With `maxTier` there is one proof, the best pair, at most at that tier. → { proofs: [{ tier, shares, idx: [index into
+/// `values`] }], weight } (weight: the sum of the tiers, what the ballot counts for).
+export function planBallot(values, rate, { maxTier = null, maxProofs = GOV_MAX_PROOFS, minGainPct = 10n } = {}) {
+  const vs = values.map(BigInt);
+  const order = vs.map((_, i) => i).sort((a, b) => (vs[b] > vs[a] ? 1 : vs[b] < vs[a] ? -1 : a - b));
+  const proofs = [];
+  let weight = 0n, at = 0;
+  while (at < order.length && proofs.length < maxProofs) {
+    const a = order[at], b = order[at + 1];
+    const one = tierAt(vs[a], rate, maxTier);
+    const two = b === undefined ? null : tierAt(vs[a] + vs[b], rate, maxTier);
+    const take = two != null && (one == null || two > one) ? { tier: two, idx: [a, b] } : one != null ? { tier: one, idx: [a] } : null;
+    if (!take) break;
+    if (proofs.length && take.tier * 100n < weight * BigInt(minGainPct)) break;
+    proofs.push({ ...take, shares: needShares(take.tier, rate) });
+    weight += take.tier;
+    at += take.idx.length;
+    if (maxTier != null) break;
+  }
+  return { proofs, weight };
+}
+
 export function sharesWorth(units, rate) {
   let n = sharesFor(units, rate, 0n);
   while (worthOf(n, rate) < BigInt(units)) n += 1n;
   return n;
+}
+
+/// The most one spend of `kind` ('pay', or an exit: 'withdraw', 'hop') can carry out of notes worth `top` shares, after the leader's fee (`feeSh`
+/// shares) and, for a payment, the pool's share.
+export function reachOf(kind, top, rate, feeSh) {
+  const avail = BigInt(top) - BigInt(feeSh) - (kind === 'pay' ? poolShare(rate) : 0n);
+  if (avail <= 0n) return 0n;
+  if (kind === 'pay') return worthOf(avail, rate);
+  let lo = 0n, hi = worthOf(avail, rate);
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (sharesToPay(mid, rate) <= avail) lo = mid; else hi = mid - 1n; }
+  return lo;
+}
+
+/// A spend proves two notes at most, so more than the two largest hold is sent by first merging notes: the two largest into one, again, each merge a
+/// payment to oneself that costs the leader's fee and the pool's share. A merge helps only while the next note is worth more than that cost. How many
+/// merges one send of `units` takes (`values`: the notes' shares): 0 when the two largest already carry it, null when no number of merges does.
+export function mergeSteps(kind, values, units, rate, feeSh) {
+  const cost = BigInt(feeSh) + poolShare(rate), u = BigInt(units);
+  let vs = values.map(BigInt).sort((a, b) => (b > a ? 1 : -1)), steps = 0;
+  for (;;) {
+    const top = (vs[0] ?? 0n) + (vs[1] ?? 0n);
+    if (reachOf(kind, top, rate, feeSh) >= u) return steps;
+    if (vs.length < 3 || vs[2] <= cost) return null;
+    vs = [top - cost, ...vs.slice(2)].sort((a, b) => (b > a ? 1 : -1));
+    steps++;
+  }
+}
+
+/// The most one send of `kind` can carry out of notes worth `values` once they are merged as far as that pays: the largest notes whose worth is more
+/// than a merge costs, less those merges' fees, and the send's own.
+export function mostOf(kind, values, rate, feeSh) {
+  const vs = values.map(BigInt).sort((a, b) => (b > a ? 1 : -1)), cost = BigInt(feeSh) + poolShare(rate);
+  let top = (vs[0] ?? 0n) + (vs[1] ?? 0n);
+  for (let i = 2; i < vs.length && vs[i] > cost; i++) top += vs[i] - cost;
+  return reachOf(kind, top, rate, feeSh);
 }
 
 /// Whether a deposit's `amount` no longer buys its `shares` at `rate` (the contract's `_stale`): every later block prices at that rate or a higher one,
@@ -51,8 +120,7 @@ export function forcedBytes(submission, hints) {
 
 export function leaderTerms(f) {
   const n = (v) => (/^\d+$/.test(String(v ?? '')) ? BigInt(v) : 0n);
-  const cap = n(f?.shieldCap);
-  return { fee: n(f?.fee), shieldCap: cap > 0n ? cap : null, sweepFee: n(f?.sweepFee) };
+  return { fee: n(f?.fee), shieldCap: null, sweepFee: n(f?.sweepFee) };      // no cap on a shield: the contract has none, and the page sets none
 }
 
 export const FEE_CEILING = 2n * 10n ** 8n;
@@ -127,7 +195,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   if (!cfg) throw new Error('tacit chain: not deployed');
   const call = async (sig, args = '') => strip(await rpcCall('eth_call', [{ to: cfg.blocks, data: '0x' + sel(sig) + args }, 'latest']));
   const api = async (method, path, body, base = cfg.leader) => {
-    const r = await fetchImpl(base + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const r = await fetchImpl(base + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(method === 'GET' ? 30e3 : 90e3) });
     const j = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, ...j };
   };
@@ -174,27 +242,30 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     if (lanes?.chain?.hash) return w.resolve(lanes.chain.hash, leader);
     throw new Error('tacit chain: this Tacit address has not opened the Tacit chain yet');
   }
-  let w = null, prover = null, assetHex = null, rootNow = root;
+  let w = null, prover = null, assetHex = null, chainHex = null, rootNow = root;
   // me: the keys new notes go to. old: the keys from before the PQ ID (made from the Tacit key), still read and spent; null with no PQ ID.
   // Each is { k, lane, st: { next, notes } }. elsewhere: the key's record names a PQ ID this device does not hold.
   let me = null, old = null, elsewhere = false;
   const sets = () => (old ? [me, old] : [me]);
   const allNotes = () => sets().flatMap((K) => K.st.notes);
-  const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [] } });
+  const keyset = (k) => ({ k, lane: hx(w.chainAddressHash(w.address(k))).slice(2, 18), st: { next: 0, notes: [], spent: [], hist: false } });
   // (the keys from before a PQ ID name the spends and hops kept here, so those stay where they were)
   const lane = () => (old || me).lane;
   const notesKey = (K) => `tacit-chain-notes-v1:${cfg.blocks.toLowerCase()}:${K.lane}`;
   const leavesKey = () => `tacit-chain-leaves-v1:${cfg.blocks.toLowerCase()}`;
   const nullifiersKey = () => `tacit-chain-nullifiers-v1:${cfg.blocks.toLowerCase()}`;
   const save = () => {
-    for (const K of sets()) { try { storage?.setItem(notesKey(K), JSON.stringify({ next: K.st.next, notes: K.st.notes.map((n) => ({ ...n, value: String(n.value), leaf: String(n.leaf) })) })); } catch {} }
+    // (spent notes are kept too, for the notes a governance vote counts as they stood at a proposal's snapshot; `hist`: the notes were read from the
+    // first one on, so none that was spent has been missed)
+    const rec = (n) => ({ ...n, value: String(n.value), leaf: String(n.leaf) });
+    for (const K of sets()) { try { storage?.setItem(notesKey(K), JSON.stringify({ next: K.st.next, hist: !!K.st.hist, notes: K.st.notes.map(rec), spent: (K.st.spent || []).map(rec) })); } catch {} }
     try { storage?.setItem(leavesKey(), w.leavesKept()); } catch {}
     try { storage?.setItem(nullifiersKey(), w.nullifiersKept()); } catch {}
   };
   const loadSet = (K) => {
     try {
       const j = JSON.parse(storage?.getItem(notesKey(K)) || 'null');
-      if (j) { K.st.notes = j.notes.map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.next = j.next; }
+      if (j) { K.st.notes = j.notes.map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.next = j.next; K.st.spent = (j.spent || []).map((n) => ({ ...n, value: BigInt(n.value), leaf: BigInt(n.leaf) })); K.st.hist = !!j.hist; }
     } catch {}
   };
   const load = () => {
@@ -207,6 +278,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function ready() {
     if (w) return;
     const [chain, asset] = await Promise.all([call('CHAIN()'), call('TAC_ASSET()')]);
+    chainHex = '0x' + chain;
     w = makeChainWallet({ poseidon, prover: { prove: async (i, o) => (await proverP()).prove(i, o) }, chain: '0x' + chain, asset: BigInt('0x' + asset), openMany: memoWorkers });
     const before = keyset(w.keys(chainSeed(priv)));
     if (rootNow === undefined) rootNow = keptRoot(priv, storage)?.root ?? null;
@@ -219,8 +291,14 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     await ready();
     for (const K of sets()) {
       const r = await w.scan(K.k, leader, { from: K.st.next, known: K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) })) });
+      const from = K.st.next, stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
       K.st.next = Math.max(K.st.next, r.next);
-      K.st.notes = r.notes.map((n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier }));
+      K.st.notes = r.notes.map(stored);
+      // a note found spent moves to the spent list (by its leaf); a scan from the first note has seen them all
+      const gone = new Map((K.st.spent || []).map((n) => [leafKey(n.leaf), n]));
+      for (const n of r.spent) gone.set(leafKey(n.leaf), stored(n));
+      K.st.spent = [...gone.values()];
+      if (from === 0) K.st.hist = true;
     }
     save();
     return balance();
@@ -244,13 +322,27 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     const [pool, shares] = await Promise.all([call('pool()'), call('shares()')]);
     return { pool: big(pool), shares: big(shares) };
   }
+  // The leader asked for incoming payments, kept for a minute (or to the end of its slot) so the poll does not ask for its fee each time.
+  let lastBase = null;
+  async function incomingBase() {
+    const now = Date.now();
+    if (lastBase && now - lastBase.at < 60e3 && now < lastBase.until) return lastBase.base;
+    const p = await pick().catch(() => null);
+    lastBase = p ? { base: p.base, until: p.until ?? Infinity, at: now } : null;
+    return p?.base ?? null;
+  }
+  // (the last list asked for stays at hand: a page that has just asked for the total reads the notes behind it from here, without asking the leader again)
+  let incomingList = [];
+  const listIncoming = async () => (incomingList = await incomingNotes());
+  const INCOMING_MAX = 1000;
   async function incomingNotes() {
     await ready();
-    const bases = [...new Set([cfg.leader, (await pick().catch(() => null))?.base].filter(Boolean))];
+    const bases = [...new Set([cfg.leader, await incomingBase()].filter(Boolean))];
     const rs = (await Promise.all(bases.map((b) => api('GET', '/pending-notes', undefined, b).catch(() => null))))
       .filter((x) => x?.ok && Array.isArray(x.leaves) && x.leaves.length && x.memos?.length === x.leaves.length);
+    // Every leaf is trial-opened on every poll, and the endpoints are a leader's: one of them (the slot's names its own) can list as many as it likes. No more than INCOMING_MAX are opened.
     const seen = new Set(), r = { ok: true, leaves: [], memos: [] };
-    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k)) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
+    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k) && r.leaves.length < INCOMING_MAX) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
     if (!r.leaves.length) return [];
     const skip = new Set([...held().flatMap((e) => e.own || []).map((x) => leafKey(x.leaf)), ...allNotes().map((x) => leafKey(x.leaf))]);
     const page = { leaves: r.leaves, memos: r.memos, next: r.leaves.length, total: r.leaves.length };
@@ -307,9 +399,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       return ride ? [...ins, ride] : ins;
     }
     if (settling() > 0n && balance() >= need) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
-    throw new Error(balance() >= need ? 'that amount spans more than two of your chain notes: move part of it first' : 'more than you hold on the tacit chain, with its fees');
+    throw new Error(balance() >= need ? 'that amount is more than your notes carry once they are merged, with the fees of merging: send a little less' : 'more than you hold on the tacit chain, with its fees');
   }
-  const topTwo = () => owned().map((n) => BigInt(n.value)).sort((a, b) => (b > a ? 1 : -1)).slice(0, 2).reduce((a, b) => a + b, 0n);
 
   const pkey = () => `tacit-chain-pending-v1:${cfg.blocks.toLowerCase()}:${lane()}`;
   const kept = () => { try { return JSON.parse(storage?.getItem(pkey()) || '[]'); } catch { return []; } };
@@ -330,10 +421,13 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   const forget = (id) => { const e = kept().find((x) => x.id === id); if (e) noteMade(e); keepAll(kept().filter((x) => x.id !== id)); };
   const mark = (id, meta) => keepAll(kept().map((e) => (e.id === id ? { ...e, ...meta } : e)));
+  // Every leaf and nullifier is asked at once; a landed leaf counts first, and a probe that fails counts as not yet.
   async function settled(e) {
-    for (const l of e.leaves || []) if ((await api('GET', `/leaf/${l}`)).ok) return 'landed';
-    for (const nf of e.nullifiers || []) if (await leader.spent(nf)) return 'spent';
-    return null;
+    const [ls, ns] = await Promise.all([
+      Promise.all((e.leaves || []).map((l) => api('GET', `/leaf/${l}`).then((r) => !!r.ok, () => false))),
+      Promise.all((e.nullifiers || []).map((nf) => leader.spent(nf).then((x) => !!x, () => false))),
+    ]);
+    return ls.includes(true) ? 'landed' : ns.includes(true) ? 'spent' : null;
   }
   const madeKeys = new Set();
   const noteMade = (e) => { for (const l of e.leaves || []) madeKeys.add(leafKey(l)); };
@@ -395,6 +489,30 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     return made;
   }
   const AHEAD_MS = 8 * 60e3;
+  // Before a send the two largest notes cannot carry: merges them (the two largest into one, a payment to oneself that lands before the next
+  // starts) until they can, so a balance spends whole whatever notes it is in. `o.onCombine({ step, steps })` before each merge, then
+  // `o.onCombine({ done })`. Returns the merges made; a send that no merging would fit goes on to say so itself.
+  async function combine(kind, units, o = {}) {
+    await ready();
+    const u = BigInt(units || 0n);
+    let done = 0;
+    for (;;) {
+      const [r, f] = await Promise.all([rate(), feeNow()]);
+      const feeSh = f.units > 0n ? sharesWorth(f.units, r) : 0n, need = mergeSteps(kind, owned().map((n) => BigInt(n.value)), u, r, feeSh);
+      if (!need) { if (done) o.onCombine?.({ done }); return done; }
+      if (settling() > 0n || held().length) throw Object.assign(new Error('your last payment is settling: this one can go once it lands, in about a minute'), { settling: true });
+      if (done >= 64) throw new Error('your notes are too many to merge in one go: send a little less');
+      o.onCombine?.({ step: done + 1, steps: done + need });
+      const ns = owned().sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1)).slice(0, 2), pool = poolShare(r), out = feeOut(f, r);
+      const change = ns.reduce((t, n) => t + BigInt(n.value), 0n) - pool - feeSh;
+      const spent = await spend({ inputs: ns, outputs: out, exit: { v: pool, amount: 0n, op: poolOp() }, onProgress: o.onProgress });
+      await submit(spent, {}, { kind: 'pay', units: worthOf(change, r), base: f.base, meta: { merge: true } });
+      // the merged note is read before the next step counts the notes
+      const mine = (spent.created || []).filter((c) => c.self && BigInt(c.value) > 0n).map((c) => leafKey('0x' + BigInt(c.leaf).toString(16).padStart(64, '0')));
+      for (let i = 0; i < 10 && mine.some((k) => !allNotes().some((n) => leafKey(n.leaf) === k)); i++) { await new Promise((ok) => setTimeout(ok, 1500)); await scan().catch(() => {}); }
+      done++;
+    }
+  }
   async function preparePay(to, amount, o = {}) {
     await ready();
     const [r, f] = await Promise.all([rate(), feeNow()]);
@@ -427,8 +545,102 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
   const depWords = (d) => word(d.shares) + word(d.amount) + strip(d.cx) + strip(d.cy) + strip(d.body);
 
+  // ── governance: a vote counts the notes as they stood at a proposal's snapshot ──
+  // The snapshot is the API's (GET /governance/proposal/:id/chain): { eth_block, height, note_root, leaves, nullifiers, pool, shares, chain, asset }. It is
+  // checked here against what this client reads from the chain itself (the chain's binding and asset), and the tree built for a proof must hash to its
+  // note_root, which the API read from Ethereum.
+  const hex64 = (h) => /^0x[0-9a-fA-F]{64}$/.test(String(h || ''));
+  function checkSnapshot(snap) {
+    const bad = (m) => Object.assign(new Error(`tacit chain: the snapshot ${m}`), { code: 'gov-snapshot' });
+    if (!snap || !hex64(snap.note_root)) throw bad('has no note root');
+    if (!Number.isSafeInteger(snap.leaves) || snap.leaves < 0 || !Number.isSafeInteger(snap.nullifiers) || snap.nullifiers < 0) throw bad('has no counts');
+    let pool, shares;
+    try { pool = BigInt(snap.pool); shares = BigInt(snap.shares); } catch { throw bad('has no share price'); }
+    if (pool < 0n || shares < 0n) throw bad('has no share price');
+    if (snap.chain != null && strip(snap.chain) !== strip(chainHex)) throw bad('is for another chain');
+    if (snap.asset != null && BigInt(snap.asset) !== BigInt('0x' + assetHex)) throw bad('is for another asset');
+    return { rate: { pool, shares }, leaves: snap.leaves };
+  }
+  // Every note the keys ever held, spent ones too: older notes are read once from the first, as a scan of a device that had only the unspent ones.
+  async function history() {
+    await ready();
+    let fresh = false;
+    for (const K of sets()) {
+      if (K.st.hist) continue;
+      const r = await w.scan(K.k, leader, { from: 0, known: [] });
+      const stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
+      K.st.next = Math.max(K.st.next, r.next);
+      K.st.notes = r.notes.map(stored);
+      K.st.spent = r.spent.map(stored);
+      K.st.hist = true; fresh = true;
+    }
+    if (fresh) save();
+  }
+  // The notes that count at the snapshot (made by then, not spent by then; one spent since still counts) and how a ballot would use them. `sync`: read
+  // the leader's nullifiers again first; `rescan`: read the older history if this device lacks it (a pass over the whole chain's notes).
+  async function govNotes(snap, { maxTier = null, sync = true, rescan = true } = {}) {
+    await ready();
+    const { rate: at, leaves } = checkSnapshot(snap);
+    const needsRescan = sets().some((K) => !K.st.hist);
+    if (needsRescan && rescan) await history();
+    if (sync) await w.syncNullifiers(leader).catch(() => null);
+    const before = w.nullifierPrefix(snap.nullifiers);
+    if (!before) throw Object.assign(new Error('the Tacit chain’s leader has not read the chain up to this proposal’s snapshot yet'), { code: 'gov-leader-behind' });
+    const seen = new Set(), notes = [];
+    for (const K of sets()) {
+      for (const n of [...K.st.notes, ...(K.st.spent || [])]) {
+        const key = leafKey(n.leaf);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (!(n.index < leaves) || BigInt(n.value) === 0n || before.has('0x' + strip(n.nullifier))) continue;
+        notes.push({ index: n.index, value: BigInt(n.value), leaf: n.leaf, nullifier: strip(n.nullifier), s: hexBytes(n.s), ...(K === old ? { k: old.k } : {}) });
+      }
+    }
+    notes.sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : a.index - b.index));
+    const plan = planBallot(notes.map((n) => n.value), at, { maxTier });
+    const used = new Set(plan.proofs.flatMap((p) => p.idx));
+    const worth = (n) => worthOf(n.value, at);
+    return { notes, at, plan, used, worth, needsRescan: needsRescan && !rescan };
+  }
+  // What a ballot would count for, without proving: { eligible, worthUnits, proofs: [{ tier, notes }], weight, usedNotes, leftUnits (what notes left out hold),
+  // nullifiers (of every eligible note, for finding this holder's vote), needsRescan }. Holds no secret.
+  async function govPlan({ snapshot, maxTier = null, sync = true, rescan = true } = {}) {
+    const g = await govNotes(snapshot, { maxTier, sync, rescan });
+    const worthUnits = g.notes.reduce((t, n) => t + g.worth(n), 0n);
+    const left = g.notes.filter((_, i) => !g.used.has(i)).reduce((t, n) => t + g.worth(n), 0n);
+    return {
+      eligible: g.notes.length, worthUnits,
+      proofs: g.plan.proofs.map((p) => ({ tier: p.tier, notes: p.idx.length })), weight: g.plan.weight,
+      usedNotes: g.used.size, leftUnits: maxTier == null ? left : 0n,
+      nullifiers: g.notes.map((n) => '0x' + n.nullifier), needsRescan: g.needsRescan,
+    };
+  }
+  // The ballot's proofs, made one after the other: [{ tier, proof, publics, exit: { v, r } }], what the API's `proofs` carries. `onProgress({ proof, of, phase })`.
+  // `issued` is signed into every proof, and the API takes a ballot only within ten minutes of it, so it is fixed once, before the first proof, and a
+  // ballot whose proofs took longer than GOV_BALLOT_MS since is not sent: the holder votes again with a fresh time.
+  async function voteProofs({ proposalId, choice, issued, snapshot, maxTier = null, onProgress } = {}) {
+    await ready();
+    if (!/^[0-9a-f]{64}$/i.test(String(proposalId || ''))) throw new Error('tacit chain: a proposal id');
+    const stale = () => Date.now() - Number(issued) * 1000 > GOV_BALLOT_MS && Object.assign(new Error('That took longer than a vote can wait. Vote again to start it fresh.'), { code: 'gov-stale' });
+    if (!Number.isSafeInteger(Number(issued)) || Number(issued) <= 0) throw new Error('tacit chain: a ballot time');
+    if (stale()) throw stale();
+    const g = await govNotes(snapshot, { maxTier, sync: true, rescan: true });
+    if (!g.plan.proofs.length) throw Object.assign(new Error('no Tacit chain TAC counts at this proposal’s snapshot'), { code: 'gov-none' });
+    const tree = await w.snapshotTree(leader, snapshot.leaves, snapshot.note_root);
+    const out = [];
+    for (let i = 0; i < g.plan.proofs.length; i++) {
+      const p = g.plan.proofs[i];
+      onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase: 'start' });
+      const body = voteBodyBytes({ chain: chainHex, id: proposalId, choice, issued, exitShares: p.shares });
+      const made = await w.voteSpend(me.k, { inputs: p.idx.map((j) => g.notes[j]), tree, root: snapshot.note_root, exitShares: p.shares, body, onProgress: (phase) => onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase }) });
+      out.push({ tier: String(p.tier), proof: made.proof, publics: made.publics, exit: made.exit });
+      if (stale()) throw stale();
+    }
+    return out;
+  }
+
   return {
-    ready, scan, balance, rate, fee: feeAt,
+    ready, scan, balance, rate, fee: feeAt, govPlan, voteProofs,
     paidOutTx: (to, landingTx) => paidOutTxOf({ cfg, rpcCall }, to, landingTx),
     shieldCap: async () => (await feeNow()).shieldCap,
     leaderNow: async () => { const f = await pick(); return { base: f.base, routed: f.base !== cfg.leader }; },
@@ -479,9 +691,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     worth: async () => worthOf(balance(), await rate()),
     settling: () => settling() > 0n || held().length > 0,
     async incoming() {
-      return (await incomingNotes()).reduce((t, x) => t + x.units, 0n);
+      return (await listIncoming()).reduce((t, x) => t + x.units, 0n);
     },
-    incomingNotes,
+    incomingNotes: listIncoming,
+    incomingLast: () => incomingList,
+    // the chain's height as the leader reads it, or null: a page dates what it first saw by it
+    height: async () => { const s = await leader.state().catch(() => null); return Number.isSafeInteger(s?.height) ? s.height : null; },
     async noteList() {
       await ready();
       const r = await rate();
@@ -491,11 +706,17 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     ownLeaf: (key) => madeKeys.has(key) || kept().some((e) => (e.leaves || []).some((l) => leafKey(l) === key)),
     async pending() {
       await ready();
-      const gone = new Set();
-      for (const e of kept()) {
-        if (!e.deposit && Date.now() - e.at > KEEP_MS) { gone.add(e.id); noteMade(e); continue; }
-        if (await settled(e).catch(() => null)) { gone.add(e.id); noteMade(e); hopNote(e); }
-      }
+      const gone = new Set(), list = kept();
+      let i = 0;
+      // up to four kept spends are checked at a time
+      const work = async () => {
+        while (i < list.length) {
+          const e = list[i++];
+          if (!e.deposit && Date.now() - e.at > KEEP_MS) { gone.add(e.id); noteMade(e); continue; }
+          if (await settled(e).catch(() => null)) { gone.add(e.id); noteMade(e); hopNote(e); }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, list.length) }, work));
       const left = kept().filter((e) => !gone.has(e.id));
       if (gone.size) keepAll(left);
       return left;
@@ -527,11 +748,11 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
         const arrives = sh > feeSh ? worthOf(sh - feeSh, r) : 0n;
         return { fee: f.units, holders: u > arrives + f.units ? u - arrives - f.units : 0n, arrives, most: null, cap: f.shieldCap, sweepFee: f.sweepFee };
       }
-      const avail = topTwo() - feeSh - (kind === 'pay' ? poolShare(r) : 0n), first = worthOf(owned().reduce((m, n) => (BigInt(n.value) > m ? BigInt(n.value) : m), 0n), r);
-      if (kind === 'pay') return { fee: f.units, holders: worthOf(poolShare(r), r), most: avail > 0n ? worthOf(avail, r) : 0n, first };
-      let lo = 0n, hi = avail > 0n ? worthOf(avail, r) : 0n;
-      while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (sharesToPay(mid, r) <= avail) lo = mid; else hi = mid - 1n; }
-      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most: lo, first };
+      const values = owned().map((n) => BigInt(n.value)), first = worthOf(values.reduce((m, v) => (v > m ? v : m), 0n), r);
+      const most = mostOf(kind, values, r, feeSh), steps = u > 0n && u <= most ? mergeSteps(kind, values, u, r, feeSh) : 0;
+      const merge = steps ? { steps, fee: worthOf(BigInt(steps) * (feeSh + poolShare(r)), r) } : null;
+      if (kind === 'pay') return { fee: f.units, holders: worthOf(poolShare(r), r), most, first, merge };
+      return { fee: f.units, holders: u > 0n ? worthOf(sharesToPay(u, r), r) - u : 0n, most, first, merge };
     },
     async shield(amount, { onProgress } = {}) {
       await ready();
@@ -573,12 +794,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     sweepCalldata: (d, back) => '0x' + sel('sweep(uint256,uint256,bytes32,bytes32,bytes32,bytes32)') + depWords(d) + strip(back),
     sweepWithPermitCalldata: (d, p) => '0x' + sel('sweepWithPermit(uint256,uint256,bytes32,bytes32,bytes32,bytes32,address,uint256,uint256,uint8,bytes32,bytes32)') + depWords(d)
       + strip(p.back).padStart(64, '0') + strip(p.owner).padStart(64, '0') + word(p.fee) + word(p.deadline) + word(p.v) + strip(p.r).padStart(64, '0') + strip(p.s).padStart(64, '0'),
-    pay: async (to, amount, o = {}) => send(await preparePay(to, amount, o), o),
-    withdraw: async (to, amount, o = {}) => send(await prepareWithdraw(to, amount, o), o),
-    preparePay, prepareWithdraw, fresh, send,
+    pay: async (to, amount, o = {}) => { await combine('pay', amount, o); return send(await preparePay(to, amount, o), o); },
+    withdraw: async (to, amount, o = {}) => { await combine('withdraw', amount, o); return send(await prepareWithdraw(to, amount, o), o); },
+    preparePay, prepareWithdraw, fresh, send, combine,
     warm: async () => { await ready(); const s = await Promise.resolve(system()); await s.ready?.(); },
     async hop(commit, amount, o = {}) {
-      await ready();
+      await combine('hop', amount, o);
       const [r, f] = await Promise.all([rate(), feeNow()]);
       const shares = sharesToPay(amount, r), out = feeOut(f, r);
       const done = await submit(await spend({ inputs: inputs(shares + (out[0]?.value ?? 0n)), outputs: out, exit: { v: shares, amount: BigInt(amount), op: hopOp(commit) }, onProgress: o.onProgress }), {}, { ...o, kind: 'hop', units: amount, base: f.base, meta: { commit } });

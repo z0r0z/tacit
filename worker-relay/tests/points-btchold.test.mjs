@@ -1,0 +1,291 @@
+// Points for tETH held on Bitcoin (src/lib/points-btchold.js, points-btchold-service.js): a holder registers notes, signed by their key, with their openings; a
+// note counts only while the reflection holds it live as tETH with that opening and only for whole days it stays unspent; a day's tally is paid by the feed
+// campaign (points-mine-service.js) from the campaign's own pocket, pro rata under the cap.
+//   node --test tests/points-btchold.test.mjs      (Node 20: better-sqlite3)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openStore } from '../src/lib/points-store.js';
+import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
+import { createMine } from '../src/lib/points-mine-service.js';
+import { createBtcHold, btcHoldReaders, backPayCfg } from '../src/lib/points-btchold-service.js';
+import { TETH_ASSET, UNIT, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf, commitPoint, verifyBip340, btcHoldText as serverText, BTCHOLD_MAX_NOTES as serverMax } from '../src/lib/points-btchold.js';
+import { btcHoldText, BTCHOLD_MAX_NOTES } from '../../dapp/btchold-claim.js';
+import { signSchnorr, verifySchnorr, pedersenCommit } from '../../dapp/bulletproofs.js';
+import { secp, sha256, ripemd160, bytesToHex, hexToBytes, keccak_256 } from '../../dapp/vendor/tacit-deps.min.js';
+import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
+import { getConfidentialDeployment } from '../../dapp/confidential-deployments.js';
+
+const DAY = 86400, D0 = 20800, T = (day, hour = 0) => day * DAY + hour * 3600;
+const tac = (n) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
+const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222';
+const KEY = (n) => new Uint8Array(32).fill(n);
+const pubOf = (k) => bytesToHex(secp.getPublicKey(k, true));
+const p2wpkh = (pub) => '0014' + bytesToHex(ripemd160(sha256(hexToBytes(pub))));
+const p2tr = (pub) => '5120' + pub.slice(2);
+const txid = (n) => n.toString(16).padStart(2, '0').repeat(32);
+
+// a note: outpoint, amount (8 decimals), blinding; and its live triple as the reflection holds it
+const note = (n, amount, blindingN = n + 1) => ({ txid: txid(n), vout: 0, amount: BigInt(amount), blinding: blindingN.toString(16).padStart(64, '0') });
+const triple = (nt, asset = TETH_ASSET, authKey = '0x' + '00'.repeat(32), bound = 0) => [outpointKey(nt.txid, nt.vout), commitmentHash(nt.amount, nt.blinding), asset, authKey, bound];
+
+function signed(key, address, notes) {
+  const sig = signSchnorr(sha256(new TextEncoder().encode(btcHoldText({ address, notes }))), key);
+  return { address, pubkey: pubOf(key), sig: bytesToHex(sig), notes: notes.map((x) => ({ txid: x.txid, vout: x.vout, amount: String(x.amount), blinding: x.blinding })) };
+}
+
+// the service on a temp store, with a chain it reads: the reflection's live set, transactions (output scripts) and spends
+function world({ endSec = T(D0 + 60), limits } = {}) {
+  const clock = { t: T(D0, 1) }, dir = mkdtempSync(join(tmpdir(), 'btchold-'));
+  const chain = { live: new Map(), txs: new Map(), spends: new Map(), down: false };
+  const hold = (nt, script, asset) => { chain.live.set(outpointKey(nt.txid, nt.vout), triple(nt, asset)); chain.txs.set(nt.txid, { vout: [{ scriptpubkey: script }] }); };
+  const spend = (nt, atSec, confirmed = true) => chain.spends.set(`${nt.txid}:${nt.vout}`, { spent: true, status: confirmed ? { confirmed: true, block_time: atSec } : { confirmed: false } });
+  const readers = {
+    liveSet: async () => { if (chain.down) throw new Error('down'); return chain.live; },
+    getTx: async (id) => { const t = chain.txs.get(id); if (!t) throw new Error('404'); return t; },
+    outspend: async (id, v) => { if (chain.down) throw new Error('down'); return chain.spends.get(`${id}:${v}`) || { spent: false }; },
+  };
+  const store = openStore(join(dir, 'points.db'));
+  const service = createBtcHold({ store, readers, endSec, nowSec: () => clock.t, limits });
+  const said = [];
+  const campaign = createMine({
+    store, fetchJson: async (u) => service.tally(Number(new URL(u).searchParams.get('day'))), budgetFor: () => 1111n * WAD, graceSecs: 1800, nowSec: () => clock.t, log: (...x) => said.push(x.join(' ')),
+    fundingInputs: async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 + 1 }),
+    cfg: { schedule: parseLpSchedule(`${D0}:daily=10,cap=0.005`), feedUrl: 'btchold://tally', pocketWei: 3000n * WAD, endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
+  });
+  const credits = () => store.listAdjustments().filter((a) => a.id.startsWith('tb:')).map((a) => ({ id: a.id, address: a.address, wei: BigInt(a.wei) }));
+  // back pay for the days before the campaign's first earning day (D0+1), joined by `day`, as points-indexer.js sets it up
+  const backPay = (schedule) => createMine({
+    store, fetchJson: async (u) => service.backTally(Number(new URL(u).searchParams.get('day')), D0 + 1), budgetFor: () => 1111n * WAD, graceSecs: 1800, nowSec: () => clock.t,
+    log: (...x) => said.push(x.join(' ')), fundingInputs: async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 + 1 }), cfg: backPayCfg(parseLpSchedule(schedule)[0]),
+  });
+  const born = (nt, atSec) => { chain.txs.get(nt.txid).status = { confirmed: true, block_time: atSec }; };
+  const backCredits = () => store.listAdjustments().filter((a) => a.id.startsWith('tbr:')).map((a) => ({ id: a.id, address: a.address, wei: BigInt(a.wei) }));
+  return { clock, chain, hold, spend, born, service, campaign, backPay, backCredits, credits, said, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('the reflection\'s names for a note are the pool\'s own, and the asset is the pool\'s tETH', () => {
+  const cp = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const id = 'ab'.repeat(31) + 'cd', rev = id.match(/../g).reverse().join('');
+  assert.equal(outpointKey(id, 3), cp.outpointKey('0x' + rev, 3));
+  const C = pedersenCommit(12345n, 77n).toAffine(), w = (v) => '0x' + v.toString(16).padStart(64, '0');
+  assert.equal(commitmentHash(12345n, (77).toString(16).padStart(64, '0')), cp.commitmentHash(w(C.x), w(C.y)));
+  const teth = getConfidentialDeployment('mainnet').assets.find((a) => a.ticker === 'cETH');
+  assert.equal(TETH_ASSET, teth.bitcoinLink.toLowerCase());
+  assert.equal(UNIT, 100_000n, '0.001 tETH at 8 decimals');
+});
+
+test('the service\'s own copy of the signed text, the commitment and the signature check agree with the dapp\'s', () => {
+  const claim = { address: '0xAbCdef0123456789abcdef0123456789ABCDEF01', notes: [{ txid: 'AB'.repeat(32), vout: 1, amount: '280000', blinding: '0x' + '0f'.repeat(32) }, { txid: 'cd'.repeat(32), vout: 0, amount: 5n, blinding: '01'.repeat(32) }] };
+  assert.equal(serverText(claim), btcHoldText(claim));
+  assert.equal(serverMax, BTCHOLD_MAX_NOTES);
+  for (const [a, r] of [[1n, 0n], [0n, 5n], [280_000n, 0x1234567890abcdefn], [(1n << 64n) - 1n, 7n]]) {
+    assert.equal(commitPoint(a, r).toHex(true), pedersenCommit(a, r).toHex(true), `commit(${a}, ${r})`);
+  }
+  for (let i = 1; i <= 8; i++) {
+    const k = KEY(20 + i), msg = sha256(new TextEncoder().encode('m' + i)), sig = signSchnorr(msg, k), x = secp.getPublicKey(k, true).slice(1);
+    assert.ok(verifyBip340(sig, msg, x) && verifySchnorr(sig, msg, x), `signature ${i}`);
+    const bad = sig.slice(); bad[40] ^= 1;
+    assert.equal(verifyBip340(bad, msg, x), false);
+    assert.equal(verifyBip340(sig, sha256(new TextEncoder().encode('other')), x), false);
+  }
+});
+
+test('a registration is well formed and signed by the key it names, over the address and every opening', () => {
+  const n = note(1, 250_000), good = signed(KEY(7), A, [n]);
+  const reg = parseRegistration(good);
+  assert.equal(reg.notes[0].outpoint, `${n.txid}:0`);
+  assert.ok(signatureHolds(reg));
+  assert.ok(!signatureHolds({ ...reg, address: B }), 'the address is signed');
+  assert.ok(!signatureHolds({ ...reg, notes: [{ ...reg.notes[0], amount: 999_999n }] }), 'the amount is signed');
+  assert.ok(!signatureHolds({ ...reg, pubkey: pubOf(KEY(8)) }), 'by that key');
+  for (const [bad, why] of [[{ ...good, address: 'me' }, /address/], [{ ...good, pubkey: '04ab' }, /pubkey/], [{ ...good, sig: 'ab' }, /sig/],
+    [{ ...good, notes: [] }, /1 to/], [{ ...good, notes: Array.from({ length: 21 }, (_, i) => ({ ...good.notes[0], vout: i })) }, /1 to/],
+    [{ ...good, notes: [good.notes[0], good.notes[0]] }, /twice/], [{ ...good, notes: [{ ...good.notes[0], amount: '-1' }] }, /amount/],
+    [{ ...good, notes: [{ ...good.notes[0], blinding: 'zz' }] }, /blinding/], [null, /registration/]]) assert.throws(() => parseRegistration(bad), why);
+});
+
+test('a note counts only if the proof holds it live as tETH with that opening, and only for the key that locks it', () => {
+  const n = note(2, 500_000), live = new Map([[outpointKey(n.txid, 0), triple(n)]]);
+  assert.equal(noteRefusal(n, live), null);
+  assert.equal(noteRefusal({ ...n, amount: 600_000n }, live), 'wrong-opening', 'an inflated amount does not open the commitment');
+  assert.equal(noteRefusal({ ...n, vout: 1 }, live), 'not-proven');
+  assert.equal(noteRefusal(n, new Map([[outpointKey(n.txid, 0), triple(n, '0x' + 'f0'.repeat(32))]])), 'not-teth');
+  const at = (t) => new Map([[outpointKey(n.txid, 0), t]]), key = '0x' + 'ab'.repeat(32), zero = '0x' + '00'.repeat(32);
+  assert.equal(noteRefusal(n, at(triple(n, TETH_ASSET, key, 1))), 'can-leave', 'bound with an owner key: the pool can take it with no Bitcoin spend');
+  assert.equal(noteRefusal(n, at(triple(n, TETH_ASSET, zero, 1))), null, 'bound with no key (what a transfer makes): only a Bitcoin spend moves it');
+  assert.equal(noteRefusal(n, at(triple(n, TETH_ASSET, key, 0))), null, 'unbound (what a bridge mints): not spendable in the pool');
+  const pub = pubOf(KEY(9));
+  assert.ok(lockedByKey(p2wpkh(pub), pub), 'the P2WPKH address');
+  assert.ok(lockedByKey(p2tr(pub), pub), 'the untweaked Taproot output a bridged mint pays');
+  assert.ok(!lockedByKey(p2wpkh(pubOf(KEY(10))), pub), 'another key\'s');
+});
+
+test('a note is held through a day unless it was spent before the day ended; an unconfirmed spend counts as spent', () => {
+  const end = (D0 + 1) * DAY;
+  assert.ok(heldThroughDay({ spent: false }, D0));
+  assert.ok(heldThroughDay({ spent: true, status: { confirmed: true, block_time: end } }, D0));
+  assert.ok(!heldThroughDay({ spent: true, status: { confirmed: true, block_time: end - 1 } }, D0));
+  assert.ok(!heldThroughDay({ spent: true, status: { confirmed: false } }, D0));
+  assert.throws(() => heldThroughDay(null, D0));
+  assert.equal(unitsOf(280_000n), 2);
+  assert.equal(unitsOf(99_999n), 0);
+});
+
+test('register: the proven, owned notes are kept from the next day; the same note again keeps its day; a new address starts over', async () => {
+  const w = world();
+  try {
+    const k = KEY(11), pub = pubOf(k);
+    const addr = note(3, 150_000), tr = note(4, 200_000), theirs = note(5, 300_000), unproven = note(6, 100_000);
+    w.hold(addr, p2wpkh(pub)); w.hold(tr, p2tr(pub)); w.hold(theirs, p2wpkh(pubOf(KEY(12))));
+    const r = await w.service.register(signed(k, A, [addr, tr, theirs, unproven]));
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.accepted, [{ outpoint: `${addr.txid}:0`, fromDay: D0 + 1 }, { outpoint: `${tr.txid}:0`, fromDay: D0 + 1 }]);
+    assert.deepEqual(r.body.rejected, [{ outpoint: `${theirs.txid}:0`, why: 'not-yours' }, { outpoint: `${unproven.txid}:0`, why: 'not-proven' }]);
+    w.clock.t = T(D0 + 3, 5);
+    assert.deepEqual((await w.service.register(signed(k, A, [addr]))).body.accepted, [{ outpoint: `${addr.txid}:0`, fromDay: D0 + 1 }], 'a page registers on every visit: the day stays');
+    assert.deepEqual((await w.service.register(signed(k, B, [addr]))).body.accepted, [{ outpoint: `${addr.txid}:0`, fromDay: D0 + 4 }], 'a new address earns from the next day');
+    assert.equal((await w.service.register({ ...signed(k, A, [addr]), sig: '00'.repeat(64) })).status, 403);
+    assert.equal((await w.service.register({ nonsense: 1 })).status, 400);
+    assert.deepEqual(w.service.view({ address: B }), { unit: '100000', notes: 2, holders: 2, totalUnits: 3, units: 1 });
+  } finally { w.done(); }
+});
+
+test('a day is paid pro rata under the cap, to those who held through it, from the campaign\'s own pocket', async () => {
+  const w = world();
+  try {
+    const ka = KEY(13), kb = KEY(14);
+    const a1 = note(7, 150_000), a2 = note(8, 150_000), b1 = note(9, 400_000), late = note(10, 900_000);
+    w.hold(a1, p2wpkh(pubOf(ka))); w.hold(a2, p2tr(pubOf(ka))); w.hold(b1, p2wpkh(pubOf(kb))); w.hold(late, p2wpkh(pubOf(kb)));
+    await w.service.register(signed(ka, A, [a1, a2]));
+    await w.service.register(signed(kb, B, [b1]));
+    await w.campaign.cycle();                                   // switched on: day D0 has no one registered before it began
+    w.clock.t = T(D0 + 1, 2);
+    await w.service.register(signed(kb, B, [late]));            // registered during D0+1: earns from D0+2
+    w.clock.t = T(D0 + 2) + 1800;
+    await w.campaign.cycle();
+    // D0+1: A holds 0.003 tETH (3 points), B 0.004 (4 points); the cap 0.005 TAC a point binds (10 TAC a day covers 2,000)
+    assert.deepEqual(w.credits().filter((c) => c.id.includes(`:day:${D0 + 1}:`)), [
+      { id: `tb:day:${D0 + 1}:${A}`, address: A, wei: tac(0.015) }, { id: `tb:day:${D0 + 1}:${B}`, address: B, wei: tac(0.02) }]);
+    // A moves a1 during D0+2: it counts for no one that day; B's late note now counts
+    w.spend(a1, T(D0 + 2, 10));
+    w.clock.t = T(D0 + 3) + 1800;
+    await w.campaign.cycle();
+    assert.deepEqual(w.credits().filter((c) => c.id.includes(`:day:${D0 + 2}:`)).map((c) => [c.address, c.wei]), [[A, tac(0.005)], [B, tac(0.065)]]);
+    // a read that fails holds the day; it is paid once the chain can be read
+    w.chain.down = true;
+    w.clock.t = T(D0 + 4) + 1800;
+    await w.campaign.cycle();
+    assert.equal(w.credits().filter((c) => c.id.includes(`:day:${D0 + 3}:`)).length, 0);
+    assert.ok(w.said.some((x) => x.startsWith('tETH on Bitcoin credits wait')), w.said.join(' | '));
+    w.chain.down = false;
+    await w.campaign.cycle();
+    assert.equal(w.credits().filter((c) => c.id.includes(`:day:${D0 + 3}:`)).length, 2);
+    // spent after the day ended still counted for it
+    w.spend(b1, T(D0 + 5, 1));
+    w.clock.t = T(D0 + 5) + 7200;
+    await w.campaign.cycle();
+    assert.equal(w.credits().find((c) => c.id === `tb:day:${D0 + 4}:${B}`).wei, tac(0.065), 'b1 was spent an hour after the day ended: held through it');
+    const kept = w.campaign.dayRecord(D0 + 1);
+    assert.deepEqual(kept.record.tally.map((x) => [x.miner, x.points, x.proofs]), [[A, 3, 2], [B, 4, 1]]);
+  } finally { w.done(); }
+});
+
+test('a note the pool retired while its output stays unspent earns nothing; one spent after the day still counts, retired or not', async () => {
+  const w = world();
+  try {
+    const k = KEY(16), gone = note(12, 200_000), late = note(13, 300_000);
+    w.hold(gone, p2wpkh(pubOf(k))); w.hold(late, p2wpkh(pubOf(k)));
+    await w.service.register(signed(k, A, [gone, late]));
+    w.chain.live.delete(outpointKey(gone.txid, 0));
+    w.chain.live.delete(outpointKey(late.txid, 0)); w.spend(late, T(D0 + 2, 1));
+    w.clock.t = T(D0 + 2) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [{ miner: A, proofs: 1, points: 3 }]);
+  } finally { w.done(); }
+});
+
+test('back pay: the whole days a note was held before the campaign began, for those who joined by the day and still hold, paid once', async () => {
+  const w = world();
+  try {
+    const ka = KEY(17), kb = KEY(18), kc = KEY(19), C = '0x3333333333333333333333333333333333333333';
+    // A: one note held since 10 days before the first earning day, one that arrived on the last day before it (no whole day)
+    const old = note(20, 150_000), fresh = note(21, 900_000);
+    // B: one note held since D0-2 but moved on D0+3, one since D0-1 and kept
+    const moved = note(22, 400_000), kept = note(23, 300_000);
+    const lateJoin = note(24, 500_000);                           // C: held for ages, joins after the join-by day
+    for (const [n, k, at] of [[old, ka, T(D0 - 10, 9)], [fresh, ka, T(D0, 9)], [moved, kb, T(D0 - 2, 9)], [kept, kb, T(D0 - 1, 9)], [lateJoin, kc, T(D0 - 99, 9)]]) { w.hold(n, p2tr(pubOf(k))); w.born(n, at); }
+    const pay = w.backPay(`${D0 + 5}:daily=500,cap=0.005`);
+    await w.service.register(signed(ka, A, [old, fresh]));
+    await w.service.register(signed(kb, B, [moved]));
+    await pay.cycle();
+    w.spend(moved, T(D0 + 3, 12));
+    w.clock.t = T(D0 + 5, 23);
+    await w.service.register(signed(kb, B, [kept]));              // on the join-by day itself
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 0, 'nothing before the day is over');
+    w.clock.t = T(D0 + 6, 1);
+    await w.service.register(signed(kc, C, [lateJoin]));
+    w.clock.t = T(D0 + 6) + 1800;
+    await pay.cycle();
+    // A: 0.0015 tETH for 10 days = 15 points; B: 0.003 for 1 day = 3 points; the cap pays 0.005 TAC a point
+    assert.deepEqual(w.backCredits(), [{ id: `tbr:day:${D0 + 5}:${A}`, address: A, wei: tac(0.075) }, { id: `tbr:day:${D0 + 5}:${B}`, address: B, wei: tac(0.015) }]);
+    assert.deepEqual(pay.dayRecord(D0 + 5).record.tally.map((x) => [x.miner, x.points]), [[A, 15], [B, 3]]);
+    assert.equal(pay.view({ address: A }).account.creditedWei, String(tac(0.075)));
+    assert.equal(w.credits().length, 0, 'the daily credits are a separate set');
+    w.clock.t = T(D0 + 9);
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 2, 'once');
+  } finally { w.done(); }
+});
+
+test('back pay: a budget too small for everyone at the cap is shared pro rata, and a note whose age cannot be read holds it rather than paying a guess', async () => {
+  const w = world();
+  try {
+    const ka = KEY(25), kb = KEY(26), a = note(30, 1_000_000), b = note(31, 3_000_000);
+    w.hold(a, p2tr(pubOf(ka))); w.hold(b, p2wpkh(pubOf(kb))); w.born(a, T(D0 - 4, 5));
+    const pay = w.backPay(`${D0 + 2}:daily=0.4,cap=0.005`);
+    await w.service.register(signed(ka, A, [a]));
+    await w.service.register(signed(kb, B, [b]));
+    await pay.cycle();
+    w.clock.t = T(D0 + 3) + 1800;
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 0, 'b has no confirmation time yet');
+    assert.ok(w.said.some((x) => x.startsWith('tETH on Bitcoin back pay credits wait')), w.said.join(' | '));
+    w.born(b, T(D0 - 4, 5));
+    w.clock.t = T(D0 + 20);                                       // weeks later it is still tried
+    await pay.cycle();
+    // a: 10 points x 4 days = 40; b: 30 x 4 = 120. At the cap that is 0.8 TAC: 0.4 is shared 1 to 3
+    assert.deepEqual(w.backCredits().map((c) => c.wei), [tac(0.1), tac(0.3)]);
+  } finally { w.done(); }
+});
+
+test('a client past its rate is told to wait, and a campaign that has ended takes nothing', async () => {
+  const w = world({ limits: { perClient: 2, windowSecs: 600 } });
+  try {
+    const k = KEY(15), n = note(11, 100_000);
+    w.hold(n, p2wpkh(pubOf(k)));
+    for (let i = 0; i < 2; i++) assert.equal((await w.service.register(signed(k, A, [n]), { client: 'x' })).status, 200);
+    assert.equal((await w.service.register(signed(k, A, [n]), { client: 'x' })).status, 429);
+    assert.equal((await w.service.register(signed(k, A, [n]), { client: 'y' })).status, 200);
+    w.clock.t = T(D0 + 60);
+    assert.equal((await w.service.register(signed(k, A, [n]), { client: 'z' })).status, 409);
+  } finally { w.done(); }
+});
+
+test('the reads: the live set from tacit-api (kept a minute), transactions and spends from its proxy, then the mirror', async () => {
+  const asked = [];
+  const fetchImpl = async (url) => {
+    asked.push(url);
+    if (url.startsWith('https://api.example/reflection/live')) return new Response(JSON.stringify({ liveTriples: [['0xAB', '0x1', TETH_ASSET, '0x0', 0]] }));
+    if (url.startsWith('https://api.example/chain/')) return new Response('no', { status: 503 });
+    return new Response(JSON.stringify({ spent: false }));
+  };
+  const r = btcHoldReaders({ api: 'https://api.example/', fetchImpl, mirrors: ['https://mirror.example/api'] });
+  assert.ok((await r.liveSet()).has('0xab'));
+  await r.liveSet();
+  assert.equal(asked.filter((u) => u.includes('/reflection/live')).length, 1);
+  assert.deepEqual(await r.outspend('cd'.repeat(32), 1), { spent: false });
+  assert.deepEqual(asked.slice(-2), [`https://api.example/chain/tx/${'cd'.repeat(32)}/outspend/1?network=mainnet`, `https://mirror.example/api/tx/${'cd'.repeat(32)}/outspend/1`]);
+});

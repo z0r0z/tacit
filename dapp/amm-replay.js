@@ -87,10 +87,10 @@ export function replayAmmPoolState(ops, deps) {
       const da = BigInt(op.deltaA), db = BigInt(op.deltaB);
       if (da <= 0n || db <= 0n) throw new Error(`replay[${i}]: lp_add non-positive deltas`);
       const shares = BigInt(lpAddShares(da, db, reserveA, reserveB, totalShares));
-      if (shares <= 0n) throw new Error(`replay[${i}]: lp_add yields zero shares (dust add)`);
-      if (op.shareAmount != null && BigInt(op.shareAmount) !== shares) {
-        throw new Error(`replay[${i}]: lp_add share mismatch (declared ${op.shareAmount}, formula ${shares})`);
-      }
+      // As reflection (fold_lp_add): an expired add, or one the pool has moved below the share floor it signed, is refunded and the pool is
+      // unchanged; otherwise it mints what the pool computes, which is never less than declared.
+      const expired = op.expiryHeight != null && op.height != null && (Number(op.expiryHeight) === 0 || Number(op.expiryHeight) < Number(op.height));
+      if (expired || shares <= 0n || (op.shareAmount != null && shares < BigInt(op.shareAmount))) continue;
       reserveA += da; reserveB += db; totalShares += shares;
       kLast = reserveA * reserveB;
       continue;
@@ -144,8 +144,8 @@ export function replayAmmPoolState(ops, deps) {
       }
       const { deltaA: outA, deltaB: outB } = removeOutputs(burned, reserveA, reserveB, totalShares);
       const oA = BigInt(outA), oB = BigInt(outB);
-      if (op.outA != null && BigInt(op.outA) !== oA) throw new Error(`replay[${i}]: lp_remove outA mismatch (declared ${op.outA}, formula ${oA})`);
-      if (op.outB != null && BigInt(op.outB) !== oB) throw new Error(`replay[${i}]: lp_remove outB mismatch (declared ${op.outB}, formula ${oB})`);
+      // Paid from the pool as it stands (fold_lp_remove): the declared pair is only what the LP signed. A leg of nothing re-mints the shares.
+      if (oA === 0n || oB === 0n) continue;
       reserveA -= oA; reserveB -= oB; totalShares -= burned;
       kLast = reserveA * reserveB;
       continue;
@@ -177,7 +177,7 @@ export function replayOpFromDecoded(opcode, dec, opcodes, poolIdHex) {
     if (dec.variant === 1) {
       return { kind: 'pool_init', deltaA, deltaB, shareAmount: dec.shareAmount, feeBps: dec.feeBps || 0 };
     }
-    return { kind: 'lp_add', deltaA, deltaB, shareAmount: dec.shareAmount };
+    return { kind: 'lp_add', deltaA, deltaB, shareAmount: dec.shareAmount, ...(dec.expiryHeight != null ? { expiryHeight: dec.expiryHeight } : {}) };
   }
   if (opcode === T_SWAP_VAR) {
     return { kind: 'swap_var', direction: dec.direction, deltaIn: dec.deltaIn, minOut: dec.minOut };
@@ -268,7 +268,7 @@ export async function deriveAmmPoolState(poolIdHex, env) {
     if (!opPools.includes(poolIdHex)) throw new Error(`deriveAmmPoolState: op ${txid} is for pool(s) ${opPools.join(',')}, not ${poolIdHex}`);
     const replayOp = replayOpFromDecoded(decodedEnv.opcode, dec, opcodes, poolIdHex);
     if (!replayOp) throw new Error(`deriveAmmPoolState: op ${txid} is not a pool op (opcode ${decodedEnv.opcode})`);
-    ops.push(replayOp);
+    ops.push({ ...replayOp, height: Number(tx.status?.block_height) });
   }
   return replayAmmPoolState(ops, deps);
 }

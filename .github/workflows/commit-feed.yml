@@ -1,0 +1,30 @@
+name: Commit feed
+permissions:
+  contents: read
+
+# One short message per push to main in the community's #rizhi channel, through a channel webhook: the DISCORD_COMMITS_WEBHOOK repo secret. Without the secret a run does nothing and
+# passes. What a message is, what is neutralised, and the one-time setup are in tools/commit-feed.mjs; the checks are in tests/commit-feed.test.mjs.
+#
+# Nothing from the push is ever put where a shell could read it: the script reads the event file itself (GITHUB_EVENT_PATH) and the only value handed to it is the secret. The test
+# fails if a github.event expression is ever added to this file. No two runs wait for each other: a feed that dropped a push to keep order would be worse than two lines swapped.
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  post:
+    if: github.repository == 'z0r0z/tacit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check out the feed script only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: tools/commit-feed.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Post the push
+        env:
+          DISCORD_COMMITS_WEBHOOK: ${{ secrets.DISCORD_COMMITS_WEBHOOK }}
+        run: node tools/commit-feed.mjs

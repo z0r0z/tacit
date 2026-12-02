@@ -12,23 +12,27 @@
 //   waiting()   -> { count, total, items }: the bridges waiting on the boards for a provider (fast/want.js), shown to anyone who could provide
 //   notify(t)   a notice for a new waiting bridge this key could take (the page shows it while the tab is hidden); ask() asks leave for it
 //   linkOf(id)  the address of the page that pairs a bridger with this key's provider
+//   market()    -> the providers online ({ id, terms }, as fast/discover.js lists them): the panel says what they keep, beside the fee it asks for
 //   signIn()    opens the key (the page's wallet sheet): given, the panel is shown before a key too, so anyone who comes by finds that they can provide
 //   -> { busy() }   whether closing the page now would leave a swap untended
 
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId } from './fmt.js';
-import { meetsPrice } from '../fastbridge-price.js';
+import { meetsPrice, feeOf } from '../fastbridge-price.js';
 
 const bpsText = (bps) => `${(bps / 100).toFixed(2)}%`;
 const MIN_AMOUNT = 10n * ONE;
 const FEE_LIMIT_BPS = 500n;
+const LINEAGE_MAX_BPS = 5000;      // the most a price for a history the bridge's proof cannot follow may be: 50% of the amount (a typo guard; the bridger's page flags a fee over 5%)
 const DEFAULT_MOST = 1000n * ONE;
+// a price for TAC that came out of the shielded pool: blank is none (null), else a percentage of 0.01 to 50 with two places at most; anything else is `false`
+const lineagePercent = (text) => { const t = String(text).trim().replace('%', ''); if (t === '') return null; if (!/^\d+(\.\d{0,2})?$/.test(t)) return false; const bps = Math.round(Number(t) * 100); return bps >= 1 && bps <= LINEAGE_MAX_BPS ? bps : false; };
 const percent = (text) => { const t = String(text).trim().replace('%', ''); if (!/^\d+(\.\d{0,2})?$/.test(t)) return null; const bps = Math.round(Number(t) * 100); return bps >= 0 && bps <= 500 ? bps : null; };
 const every = 5000;
 const SCAN = 'https://mempool.space/tx/';
 
-export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_000n }, root, keyS, open, hasOpen = () => false, settings = { get: () => null, set: () => {} }, waiting = null, notify = () => {}, ask = async () => {}, signIn = null, linkOf = (id) => `https://tacit.finance/fast/#with=${id}`, waitMs = 60000, retryMs = 15000, refreshMs = every }) {
+export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_000n }, root, keyS, open, hasOpen = () => false, settings = { get: () => null, set: () => {} }, waiting = null, market = null, notify = () => {}, ask = async () => {}, signIn = null, linkOf = (id) => `https://tacit.finance/fast/#with=${id}`, waitMs = 60000, retryMs = 15000, refreshMs = every }) {
   const doc = root.ownerDocument;
-  const S = { sess: null, pub: null, inv: null, st: null, loading: false, busy: false, invAt: 0, note: '', bad: false, timer: 0, opened: false, wait: null, seen: null };
+  const S = { sess: null, pub: null, inv: null, st: null, loading: false, busy: false, invAt: 0, note: '', bad: false, timer: 0, opened: false, wait: null, seen: null, market: null };
 
   root.hidden = true;
   root.innerHTML = `
@@ -41,7 +45,10 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
         <label class="pv-f"><span>Fee, %</span><input id="pv-fee" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Fee in percent"></label>
         <label class="pv-f"><span>Most per bridge, TAC</span><input id="pv-most" inputmode="decimal" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Most TAC per bridge"></label>
         <label class="pv-chk"><input id="pv-any" type="checkbox" checked><span>Take TAC that came out of the shielded pool<small>It cannot be bridged home afterwards, only traded on Bitcoin.</small></span></label>
+        <label class="pv-f" id="pv-lin-f" hidden><span>Extra fee for them, %</span><input id="pv-lin" inputmode="decimal" placeholder="none" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Extra fee in percent for TAC that came out of the shielded pool, or blank to refuse it"></label>
+        <p class="note" id="pv-lin-note" hidden>Switched off, you refuse such TAC. Name a fee and bridgers whose TAC came out of the shielded pool are quoted it on top of yours, so you are paid for taking what cannot be bridged home. Leave it blank to keep refusing.</p>
       </div>
+      <p class="note" id="pv-market" hidden></p>
       <div class="rows" id="pv-run" hidden></div>
       <button class="btn" id="pv-go" type="button" hidden>Start providing</button>
       <p class="status" id="pv-st" role="status" aria-live="polite"></p>
@@ -79,6 +86,19 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
     const kept = S.pub ? settings.get(S.pub) : null, most = kept && kept.maxAmount != null ? BigInt(kept.maxAmount) : free;
     return w.items.filter((i) => i.amount >= base.minAmount && i.amount <= free && i.amount <= most && (!priced || meetsPrice(terms, i)));
   };
+  // What the others keep, next to the fee this key asks: a bridge goes to the provider that keeps the least of its amount, so a new provider has to know the price
+  // it competes at. Said at one round size (100 TAC, or the least a bridge takes when that is more), as a share of the amount, with the flat part in it.
+  function marketHint() {
+    if (!market || !S.market) return '';
+    const others = S.market.filter((p) => p.id !== S.pub && p.terms);
+    if (!others.length) return 'No other provider is online right now, so a bridge that fits your size goes to you.';
+    const size = base.minAmount > 100n * ONE ? base.minAmount : 100n * ONE;
+    const fees = others.map((p) => feeOf(p.terms, size)), lo = fees.reduce((a, b) => (b < a ? b : a)), hi = fees.reduce((a, b) => (b > a ? b : a));
+    const pc = (f) => `${(Number((f * 10000n) / size) / 100).toFixed(2)}%`;
+    const mine = feeOf({ feeBps: feeNow(), flatFee: base.flatFee }, size);
+    const them = `${others.length === 1 ? 'the other provider keeps' : `the ${others.length} other providers keep`} ${pc(lo)}${hi > lo ? ` to ${pc(hi)}` : ''}`;
+    return `At ${fmtTac(size)} TAC, ${them}; you would keep ${pc(mine)} (${mine < lo ? 'less than any of them' : mine === lo ? 'the same as the least' : 'more than the least'}). A bridge goes to the provider that keeps the least of its amount.`;
+  }
   // too little private TAC for the smallest bridge, and not providing (a provider that is on can always stop)
   const short = () => !!(S.inv && S.inv.pool < MIN_AMOUNT && !accepting());
   // providing with less free than the smallest bridge: the bridges that come go past it until more is private
@@ -105,6 +125,9 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       <p class="empty">You have under ${esc(fmtTac(MIN_AMOUNT))} private TAC free, so new bridges go to other providers. <a href="/#card=shield:wtac:defi">Add TAC ↗</a></p>` : ''}${inv.claimPub ? `
       <div class="kv"><span>Your link</span><b><button class="linkbtn" type="button" id="pv-link" data-link="${esc(linkOf(pairId(inv.claimPub)))}">copy</button></b></div>` : ''}` : '';
     $('pv-set').hidden = !inv || accepting();
+    { const off = !$('pv-any').checked; $('pv-lin-f').hidden = !off; $('pv-lin-note').hidden = !off; }
+    const mk = $('pv-market'), hint = inv && !accepting() ? marketHint() : '';
+    mk.hidden = !hint; if (mk.textContent !== hint) mk.textContent = hint;
     const run = $('pv-run');
     run.hidden = !st || !(st.running || st.lastTake);
     if (st) {
@@ -118,7 +141,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
     }
     const go = $('pv-go');
     go.hidden = !inv && !locked;
-    go.textContent = locked ? 'Open wallet' : S.busy ? 'Working…' : accepting() ? 'Stop providing' : 'Start providing';
+    go.textContent = locked ? 'Sign in' : S.busy ? 'Working…' : accepting() ? 'Stop providing' : 'Start providing';
     go.disabled = !locked && (short() || S.busy);
     if (st && st.lastError && !S.note) $('pv-st').textContent = st.lastError;
     keepAwake();
@@ -153,7 +176,9 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       const top = Number(((least * FEE_LIMIT_BPS - base.flatFee * 10000n) / least)) / 100;
       return { why: `At ${fmtTac(least)} TAC that fee is ${fmtTac(atLeast)} TAC, over the 5% the front page's Bridge tab prefers (the fast page quotes more, with a warning). Use at most ${top.toFixed(2)}%.` };
     }
-    return { feeBps, maxAmount: most };
+    const lin = $('pv-any').checked ? null : lineagePercent($('pv-lin').value);
+    if (lin === false) return { why: `The extra fee is a percentage from 0.01 to ${LINEAGE_MAX_BPS / 100}, or leave it blank to refuse that TAC.` };
+    return { feeBps, maxAmount: most, ...(lin != null ? { lineageBps: lin } : {}) };
   }
 
   async function load() {
@@ -165,9 +190,11 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       if (!keyS.unlocked || keyS.key.pubHex !== pub) return;
       S.sess = sess; S.pub = pub;
       S.inv = await sess.inventory(); S.invAt = Date.now();
+      if (market) { try { S.market = await market(); } catch { /* the hint is left out */ } }
       const kept = settings.get(pub) || {};
       $('pv-fee').value = ((kept.feeBps ?? 30) / 100).toFixed(2);
       $('pv-any').checked = kept.anyTac !== false;
+      $('pv-lin').value = kept.anyTac === false && Number.isInteger(kept.lineageBps) && kept.lineageBps > 0 ? (kept.lineageBps / 100).toFixed(2) : '';
       // the default is what is held, down to four places, so it reads whole in the field and is never more than is held
       // a kept most that is more than is held now (bridges paid out since) is brought down to what is held
       const held = S.inv.pool - (S.inv.pool % 10_000n), was = kept.maxAmount != null ? BigInt(kept.maxAmount) : null;
@@ -194,7 +221,7 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
     S.timer = setInterval(async () => {
       try {
         const was = S.st; S.st = await S.sess.status();
-        if (!was || S.st.open !== was.open || S.st.done !== was.done || Date.now() - S.invAt > invEvery) { S.inv = await S.sess.inventory().catch(() => S.inv); S.invAt = Date.now(); }
+        if (!was || S.st.open !== was.open || S.st.done !== was.done || Date.now() - S.invAt > invEvery) { S.inv = await S.sess.inventory().catch(() => S.inv); S.invAt = Date.now(); if (market) S.market = await market().catch(() => S.market); }
         paint();
       } catch { /* the next look */ }
     }, refreshMs);
@@ -217,15 +244,17 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       if (r.why) { note(r.why, true); return; }
       if (S.inv.pool < MIN_AMOUNT) { note('Make some TAC private on the front page first.', true); return; }
       const anyTac = $('pv-any').checked;
-      settings.set(S.pub, { feeBps: r.feeBps, maxAmount: r.maxAmount.toString(), anyTac });
+      settings.set(S.pub, { feeBps: r.feeBps, maxAmount: r.maxAmount.toString(), anyTac, ...(r.lineageBps ? { lineageBps: r.lineageBps } : {}) });
       try {
         if (running()) S.sess.stop();
-        await S.sess.start({ settings: { feeBps: r.feeBps, maxAmount: r.maxAmount, anyTac }, accept: true });
+        await S.sess.start({ settings: { feeBps: r.feeBps, maxAmount: r.maxAmount, anyTac, ...(r.lineageBps ? { lineageBps: r.lineageBps } : {}) }, accept: true });
         S.st = await S.sess.status();
         note('Providing. Keep this page open and in front: a tab in the background takes no new bridges after 30 seconds.');
       } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); }
     } finally { S.busy = false; paint(); }
   }
+  $('pv-fee').addEventListener('input', () => paint());
+  $('pv-any').addEventListener('change', () => paint());
   $('pv-go').addEventListener('click', async () => {
     // before a key, the button opens one; the panel reads it once it is open (keyS.onChange below)
     if (!keyS.unlocked) { if (signIn) { try { await signIn(); } catch (e) { if (!e?.unlockCancelled) note(String((e && e.message) || e).slice(0, 160), true); } } return; }

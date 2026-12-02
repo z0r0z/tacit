@@ -22,34 +22,35 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /vault/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/vault/app.js?cb=49421a69">
+<link rel="modulepreload" href="/vault/app.js?cb=5371fe4b">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
-<link rel="modulepreload" href="/vault/math.js?cb=ac1ed53e">
-<link rel="modulepreload" href="/vault/chain.js?cb=3c1d1b84">
+<link rel="modulepreload" href="/vault/math.js?cb=57814eee">
+<link rel="modulepreload" href="/vault/chain.js?cb=d6944a3e">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
 <link rel="modulepreload" href="/zrouter-guard.js">
 <link rel="modulepreload" href="/rpc-body.js">
 <link rel="modulepreload" href="/vault/feed.js?cb=bd584ab8">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/vault/pools.js?cb=32f5128e">
+<link rel="modulepreload" href="/vault/pools.js?cb=d338f044">
 <link rel="modulepreload" href="/vault/batch.js?cb=4beda57b">
 <link rel="modulepreload" href="/vault/reopen.js?cb=40aab9d5">
-<link rel="modulepreload" href="/vault/engine.js?cb=9a968a9d">
+<link rel="modulepreload" href="/vault/close.js?cb=616e20d7">
+<link rel="modulepreload" href="/vault/engine.js?cb=dc4b0b43">
 <link rel="modulepreload" href="/vault/router.js?cb=21df6509">
-<link rel="modulepreload" href="/trade/connect.js?cb=41394526">
-<link rel="modulepreload" href="/walletconnect.js?cb=843803d6">
-<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
+<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
+<link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
+<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/trade/sheet.js?cb=d857446c">
+<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
+<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
-<link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/rpc-pace.js">
 <link rel="modulepreload" href="/community-nodes.js">
 <link rel="modulepreload" href="/nodes-pin.js">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
-<link rel="modulepreload" href="/tab-key.js?cb=e90d6a31">
+<link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -86,8 +87,8 @@
 html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
 body {
-  font: 14px/1.6 var(--mono); letter-spacing: -.01em; overflow-x: hidden;
-  background-image: radial-gradient(var(--hair) 1px, transparent 1px); background-size: 24px 24px;
+  font: 14px/1.55 var(--sans, var(--mono)); letter-spacing: 0; overflow-x: hidden;
+  background-image: radial-gradient(color-mix(in srgb, var(--hair) 55%, transparent) .75px, transparent .75px); background-size: 24px 24px;
   padding: 0 max(16px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px, env(safe-area-inset-left));
 }
 a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
@@ -95,7 +96,7 @@ a:hover { text-decoration-thickness: 2px; }
 button, select, input { font: inherit; color: inherit; letter-spacing: inherit; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 [hidden] { display: none !important; }
-.num { font-variant-numeric: tabular-nums; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .mute { color: var(--mute); }
 .err { color: var(--err); }
 .ok { color: var(--ok); }
@@ -171,18 +172,20 @@ h1 .s-tac { display: contents; }
 
 /* the page */
 .pick { max-width: none; }
-.grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px 16px; align-items: start; }
-.col { display: grid; gap: 14px; min-width: 0; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 18px 20px; align-items: start; }
+.col { display: grid; gap: 18px; min-width: 0; }
 /* The right column reads in the order of use: the vault, the ticket, then what is in the vault; a vault in an auction or under its liquidation line comes first. */
 #pick-w { order: 1; } #ticket { order: 2; } #pos { order: 3; } .btc-l { order: 4; }
 @media (min-width: 901px) { #pos.first { order: 0; } }
 @media (max-width: 900px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
-  /* On a phone the page reads in the order of use: the vault, what is in it, the ticket, then the figures behind them and the markets. */
+  /* On a phone, choosing a vault leads straight into the action. The position follows unless it is at risk,
+     in which case .first keeps the warning and recovery controls ahead of the ticket. */
   .col { display: contents; }
-  #pick-w { order: 1; } #pos { order: 2; } #ticket { order: 3; } #board { order: 4; } #feed { order: 5; } #pools { order: 6; } .btc-l { order: 7; }
+  #pick-w { order: 1; } #ticket { order: 2; } #pos { order: 3; } #board { order: 4; } #feed { order: 5; } #pools { order: 6; } .btc-l { order: 7; }
+  #pos.first { order: 2; } #pos.first + #ticket { order: 3; }
   #btc-pos { order: 1; } #btc-ticket { order: 2; } #btc-board { order: 3; } #btc-how { order: 4; } .tac-l { order: 5; }}
-.panel { background: var(--card); border: 1px solid var(--hair); border-radius: 18px; padding: 22px; min-width: 0; }
+.panel { background: color-mix(in srgb, var(--card) 96%, var(--paper)); border: 1px solid var(--hair); border-radius: 22px; padding: 22px; min-width: 0; box-shadow: 0 16px 40px -36px color-mix(in srgb, var(--ink) 45%, transparent); }
 @media (max-width: 480px) { .panel { padding: 18px 14px; } }
 .eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); margin: 0 0 12px; }
 .eyebrow .who { letter-spacing: 0; text-transform: none; font-size: 11.5px; }
@@ -212,19 +215,20 @@ h1 .s-tac { display: contents; }
 .sk { display: grid; gap: 14px; margin: 26px 0 0; } .sk i { display: block; height: 18px; border-radius: 6px; background: var(--field); animation: sk 1.6s ease-in-out infinite; } .sk i:nth-child(3n + 1) { width: 72%; } .sk i:nth-child(3n) { width: 48%; }
 @keyframes sk { 50% { opacity: .45; } }
 main { min-height: calc(100svh - 100px); }                          /* the footer starts below the first screen, so what arrives above it moves nothing in view */
-.verdict { display: flex; align-items: center; gap: 12px; margin: 0; font: 400 clamp(26px, 4vw, 36px)/1.1 var(--serif); letter-spacing: -.02em; }
+.verdict { display: flex; align-items: center; gap: 10px; margin: 0; font: 400 clamp(25px, 3.2vw, 32px)/1.1 var(--serif); letter-spacing: -.02em; }
 .sd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
 .verdict.on .sd, .st.s-open .sd { background: var(--green); }
 .verdict.wait .sd, .st.s-wait .sd { background: var(--mute); animation: sk 1.6s ease-in-out infinite; }
 .verdict.wait { color: var(--mute); }
 .needs.wait li { border-left-color: var(--hair); }
 .verdict .sd { width: 12px; height: 12px; }
-.needs { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12.5px; color: var(--mute); }
-.needs li { padding: 9px 12px; background: var(--field); border-left: 2px solid var(--amber); border-radius: 0 10px 10px 0; }
+.needs { margin: 16px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--mute); }
+.needs li { padding: 12px 13px; background: color-mix(in srgb, var(--field) 78%, transparent); border: 1px solid var(--hair); border-radius: 12px; }
+.needs li:only-child { grid-column: 1 / -1; }
 .needs b { font-weight: 500; color: var(--ink); } .needs a { color: var(--ink); }
-.bt-wrap { margin: 16px 0 0; }
+.bt-wrap { margin: 16px 0 0; padding: 4px 14px; background: color-mix(in srgb, var(--field) 62%, transparent); border: 1px solid var(--hair); border-radius: 14px; }
 .bt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
-.bt th, .bt td { padding: 7px 0 7px 10px; text-align: right; vertical-align: top; border-top: 1px solid var(--hair); font-weight: 400; overflow-wrap: anywhere; }
+.bt th, .bt td { padding: 9px 0 9px 12px; text-align: right; vertical-align: top; border-top: 1px solid var(--hair); font-weight: 400; overflow-wrap: anywhere; }
 .bt thead th, .bt thead td { border-top: 0; padding-top: 0; font-weight: 500; color: var(--ink); }
 .bt tbody th { width: 36%; padding-left: 0; text-align: left; color: var(--mute); }
 .bt td b { font-weight: 500; }
@@ -237,7 +241,8 @@ main { min-height: calc(100svh - 100px); }                          /* the foote
 .st { display: inline-flex; align-items: center; gap: 7px; }
 .verdict.off { color: var(--ink); }
 .pick-l { margin: 0 0 8px; font-size: 12px; color: var(--mute); }
-.more { display: block; margin: 12px 0 0; }
+.more { display: inline-flex; align-items: center; min-height: 34px; margin: 12px 0 0; padding: 4px 11px; border: 1px solid var(--hair-2); border-radius: 10px; text-decoration: none; color: var(--ink); }
+.more::after { content: ' ↓'; margin-left: 5px; } .more[aria-expanded="true"]::after { content: ' ↑'; }
 .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 12.5px; color: var(--mute); padding: 5px 0; }
 .kv b { font-weight: 400; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .kv b small { display: block; font-size: 11.5px; color: var(--mute); }
@@ -312,6 +317,9 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .chips { display: flex; gap: 6px; margin: 8px 0 0; }
 .chips button { flex: 1; min-height: 30px; padding: 0 6px; font-size: 12px; color: var(--mute); background: none; border: 1px solid var(--hair-2); border-radius: 10px; cursor: pointer; transition: border-color .15s, color .15s; }
 @media (hover: hover) { .chips button:not(:disabled):hover { color: var(--ink); border-color: var(--ink); } }
+.rmbox { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid var(--hair); }
+.rmbox .chips { margin-top: 6px; }
+.chips button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .chips button:disabled { color: color-mix(in srgb, var(--mute) 75%, var(--card)); border-color: var(--hair); cursor: not-allowed; }
 @media (pointer: coarse) { .chips button { min-height: 38px; } }
 .linkbtn { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; font-size: 12px; }
@@ -319,6 +327,9 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .hint { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); }
 .hint.err { color: var(--err); } .hint:empty { display: none; }
 .hint .linkbtn { color: var(--ink); font-size: inherit; }
+.p-ticket.unavailable .amt, .p-ticket.unavailable .chips { opacity: .48; }
+.p-ticket.unavailable .amt { background: color-mix(in srgb, var(--field) 55%, transparent); }
+.p-ticket.unavailable .hint { padding: 10px 12px; color: var(--mute); background: color-mix(in srgb, var(--field) 72%, transparent); border: 1px solid var(--hair); border-radius: 12px; }
 .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 16px; padding: 10px 16px; font-weight: 500; text-decoration: none;
   color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
 @media (hover: hover) { .btn:hover:not(:disabled) { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 22%, transparent); } }
@@ -335,6 +346,28 @@ input::placeholder { color: var(--mute); opacity: .7; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (pointer: coarse) { .sel select { font-size: 16px; } }
+@media (max-width: 640px) {
+  .needs { grid-template-columns: minmax(0, 1fr); }
+  .needs li:only-child { grid-column: auto; }
+  .bt-wrap { padding-inline: 10px; }
+}
+@media (max-width: 539px) {
+  /* Keep the fixed helper from covering the amount, explanation or primary action. It returns as soon as the
+     ticket leaves the viewport, and an already-open help panel is never hidden. */
+  html.vault-ticket-in-view #hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s, visibility 0s .15s; }
+}
+@media (max-width: 520px) {
+  /* On the vault route the transaction ticket is the primary task. Compress repeated orientation so the
+     selector and most of the ticket arrive in the first screen, above the fixed bottom navigation. */
+  html[data-sec^="borrow"] .sh { margin: 10px auto 12px; }
+  html[data-sec^="borrow"] .sh h1 { font-size: 38px; }
+  html[data-sec^="borrow"] .sh > p:first-of-type { margin-top: 5px; font-size: 13px; }
+  html[data-sec^="borrow"] .sh-t { margin-top: 12px; }
+  html[data-sec^="borrow"] .sh p.sh-n { display: none; }
+  html[data-sec^="borrow"] .hero { padding: 0 0 12px; }
+  html[data-sec^="borrow"] .promo { margin-top: 0; }
+  html[data-sec^="borrow"] .how { margin-top: 10px; }
+}
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -349,7 +382,7 @@ header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
 header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
 .sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
@@ -372,6 +405,8 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
 .sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
@@ -438,6 +473,8 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -457,16 +494,34 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
 .sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 .sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
 /* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
 .sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
 .sh-t a { position: relative; }
 .sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
 .sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .sh-t .sh-i { transition: none; } }
 .sh p.sh-n { margin-top: 14px; max-width: 52em; font-size: 12.5px; color: var(--faint, var(--mute)); min-height: 1.5em; }
+.sh p.sh-n:empty { display: none; }      /* a view that has no line of its own (DeFi's Swap: the card says it) */
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
+@media (max-width: 640px) {
+  .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
+  .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
+}
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
 .sh-more a { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 14px 2px; color: var(--ink); font: 400 14px/1.3 var(--mono); text-decoration: none; }
@@ -490,8 +545,14 @@ html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-si
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-html[data-sec="chains/fast"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="chains/fast"] .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -510,6 +571,8 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p a[aria-current="page"] { background: var(--hair); }
 .sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
+.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
 @media (hover: hover) { .sm-p a:hover { background: var(--hair); } }
@@ -587,7 +650,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=5e0caf9e" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -612,28 +675,33 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
           <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-          <a href="/#/payments" title="Payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
           <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-          <a href="/#/chains" title="Chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
             <summary aria-label="More pages" title="More"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
             <hr class="pr">
-            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg>Assets</a>
-            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>TAC</a>
-            <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>Trade</a>
+            <p class="smg">Yours</p>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
-            <a href="/bridge/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18"/><path d="M5 17v-3a7 7 0 0 1 14 0v3"/><path d="M9 17v-4.5M15 17v-4.5M12 17v-6"/></svg>Bridges</a>
-            <a href="/btc/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.6" cy="8" r="4.4"/><circle cx="16.4" cy="8" r="4.4"/><path d="M6.4 6h1.9a1 1 0 0 1 0 2H6.4m0 0h2.1a1 1 0 0 1 0 2H6.4M6.4 5.2V10.8"/><path d="M16.4 5.4l-1.5 2.5 1.5 2.7 1.5-2.7zM14.9 7.9h3"/><path d="M5 17.5h14m-2.2-2l2.2 2-2.2 2"/><path d="M19 21.5H5m2.2-2l-2.2 2 2.2 2"/></svg>BTC ⇄ ETH</a>
+            <p class="smg">Make</p>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
             <a href="/shop/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4h11L21 9l-9 11L3 9z"/><path d="M3 9h18"/><path d="M9.5 4L8 9l4 11 4-11-1.5-5"/></svg>Shop</a>
+            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <p class="smg">Help build</p>
             <a href="/prove/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Prove</a>
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
-            <a href="/face/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20V10a6 6 0 0 1 12 0v10l-2-2-2 2-2-2-2 2-2-2z"/><path d="M9.5 11.5h1M13.5 11.5h1"/></svg>FACE</a>
+            <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
+            <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -644,7 +712,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <!-- chrome:sec:begin -->
-    <div class="sh" id="sec-head" data-of="borrow"><h1 tabindex="-1">Borrow</h1><p>Borrow dollars against your BTC or your TAC.</p><nav class="sh-t" aria-label="Borrow"><i class="sh-i" aria-hidden="true"></i><a href="/vault/#btc" data-v="btc" data-side="btc" aria-current="page">Against BTC</a><a href="/vault/" data-v="tac" data-side="tac">Against TAC</a></nav><p class="sh-n">Lock BTC (you keep the key), mint cBTC, borrow cUSD.</p></div>
+    <div class="sh" id="sec-head" data-of="borrow"><h1 tabindex="-1">Borrow</h1><p>Borrow without selling your BTC or TAC.</p><nav class="sh-t" aria-label="Borrow"><i class="sh-i" aria-hidden="true"></i><a href="/vault/#btc" data-v="btc" data-side="btc" aria-current="page">Against BTC</a><a href="/vault/" data-v="tac" data-side="tac">Against TAC</a></nav><p class="sh-n">Lock BTC (you keep the key), mint cBTC, borrow cUSD.</p></div>
     <!-- chrome:sec:end -->
 
   <section class="hero" aria-labelledby="h">
@@ -655,12 +723,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <p class="sub s-btc">Lock BTC at your own address, mint cBTC, borrow cUSD against it.</p>
     <details class="how s-tac" id="how" hidden><summary>How borrowing works</summary><div id="how-body"><p>Reading the vault’s terms…</p></div></details>
     <noscript><p class="note">This page needs JavaScript.</p></noscript>
-  </section>
-
-  <section class="panel s-tac" id="lock" aria-labelledby="lock-h">
-    <p class="eyebrow" id="lock-h">Opens in</p>
-    <p id="lock-t" role="timer" aria-live="off">--:--:--</p>
-    <p class="empty" id="lock-n">A new price source goes live for TACD and TACE after 02:33 UTC on Thursday, 26 November. Borrowing opens once it is in place.</p>
   </section>
 
   <section class="panel s-tac" id="soon" hidden aria-labelledby="soon-h">
@@ -677,13 +739,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <section class="panel" id="pools" aria-labelledby="pl-h" hidden></section>
       </div>
       <div class="col">
-        <div id="pick-w"><p class="pick-l">Vault</p><div class="seg big pick" id="pick" role="group" aria-label="Which vault"></div></div>
+        <div id="pick-w"><p class="pick-l">Choose a vault</p><div class="seg big pick" id="pick" role="group" aria-label="Choose a vault"></div></div>
         <section class="panel" id="pos" aria-labelledby="pos-h"></section>
         <section class="panel p-ticket" id="ticket" aria-labelledby="tk-h">
           <p class="eyebrow" id="tk-h">Move TAC and borrow</p>
           <div class="seg big tabs" id="acts" role="group" aria-label="What to do"></div>
-          <div class="lbl"><span id="amt-lbl">TAC to deposit</span><button class="linkbtn" id="bal" type="button" hidden></button></div>
-          <div class="amt"><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u" id="unit">TAC</span></div>
+          <div class="lbl" id="amt-row"><span id="amt-lbl">TAC to deposit</span><button class="linkbtn" id="bal" type="button" hidden></button></div>
+          <div class="amt" id="amt-box"><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Amount"><span class="u" id="unit">TAC</span></div>
           <div class="chips" id="chips" role="group" aria-label="Quick amounts"></div>
           <div class="rows" id="info"></div>
           <div id="after"></div>
@@ -757,14 +819,13 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </footer>
   <nav class="bn" aria-label="Sections">
     <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Payments</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-    <a href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Chains</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
     <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/vault/unlock.js"></script>
-<script type="module" src="/vault/app.js?cb=49421a69"></script>
+<script type="module" src="/vault/app.js?cb=5371fe4b"></script>
 </body>
 </html>
