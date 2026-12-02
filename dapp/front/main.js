@@ -10539,6 +10539,17 @@ const HX_MORE = [['bridge', 'Bridge'], ['borrow', 'Borrow']];
 // The SPX page (/spx/) lists $SPX and ETH wherever the tile lists coins, calls its More tab Bridge (only to and from Bitcoin), and keeps its Swap tab and its
 // tETH / SPX pool off until a pool in the Confidential AMM trades them.
 const SPXP = document.documentElement.dataset.page === 'spx', SPX_A = '0xe0f63a424a4439cbe457d80e4f4b51ad25b2c56c';
+// The note about the Bitcoin tETH/TAC pool, on the front page alone (not /tac/ or /spx/), until it is dismissed.
+const POOL_NEWS = 'tacit-news-btc-pool-v1';
+{
+  const box = $('#pool-news'), link = $('#pool-news-a');
+  const show = (on) => { box.hidden = link.hidden = !on; };
+  if (box && link && !SPXP && !TACP.on) {
+    let gone = false; try { gone = localStorage.getItem(POOL_NEWS) === '1'; } catch { }
+    show(!gone);
+    $('#pool-news-x').onclick = () => { show(false); try { localStorage.setItem(POOL_NEWS, '1'); } catch { } };
+  }
+}
 const spxKey = (k) => String(k).includes(SPX_A);
 const spxPooled = () => xtOf(`xp${SPX_A}`)?.pooled === true;
 const hxViaKey = () => (hxBrTo(HX.br) === 'private' ? 'shield' : HX_SH[HX.br]?.priv ? 'withdraw' : null);
