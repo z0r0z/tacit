@@ -64,6 +64,40 @@ test('a first step is never said to be sent when it is only a first step, and le
   assert.match(page, /addEventListener\('beforeunload', \(e\) => \{ if \(ZAP_LIVE \|\| midway\(\)\)/);
 });
 
+// the page's own runJob and handoff, with stand-ins for the page around them, walked through a two-step bridge: the combine's job, then the burn's
+function walk() {
+  const src = cut(page, 'function runJob(run, jobId, step, self = null) {', '\nfunction runFail(');
+  const items = new Map(), RUNS = new Set(), listeners = {}, said = [], locks = [];
+  const line = { textContent: '' }, head = { textContent: '', classList: { add: (c) => { head.cls = c; } } };
+  const document = { visibilityState: 'visible', addEventListener: (t, f) => { listeners[t] = f; }, querySelector: () => ({ parentElement: { querySelector: () => head }, get textContent() { return line.textContent; }, set textContent(v) { line.textContent = v; } }) };
+  const navigator = { wakeLock: { request: async () => { const w = { released: false, release: async () => { w.released = true; }, addEventListener() {} }; locks.push(w); return w; } } };
+  const html = (t, ...v) => t.reduce((a, x, i) => a + x + (i < v.length ? v[i] ?? '' : ''), '');
+  const names = { reattempt: () => {}, RUN_OF: new Map(), runSeq: 0, JOBS: new Map(), OWN_JOB: /^own:/, DEV_JOB: /^dev:/, actGet: (id) => items.get(id), actPut: (id, x) => { items.set(id, { id, ...x }); return items.get(id); },
+    actSave: () => {}, paintAct: () => {}, runNotes: () => undefined, deferred: new Set(), running: () => false, html, say: (el, v) => said.push(String(v)), RUNS, document, navigator, $: () => null };
+  const f = new Function(...Object.keys(names), `${src}\nreturn { runJob, midway, letSleep };`)(...Object.values(names));
+  const run = { n: 1, sheet: 'eth', pub: 'p', live: true, away: false, jobs: [], txs: [], op: null, release: () => {},
+    to: { one: true, label: 'Bridge 0.003 tETH to Bitcoin', steps: 2, doing: 'Burning it on Ethereum for Bitcoin', again: { word: 'Finish bridging' }, status: () => ({}), clear: () => {} } };
+  RUNS.add(run);
+  return { run, items, said, line, head, locks, ...f };
+}
+
+test('walked through: the combine reads as step 1 of 2 and keeps the screen on; the burn then reads as sent', async () => {
+  const w = walk();
+  w.runJob(w.run, 'combine', { step: 'Combine notes', doing: 'Combining 3 notes to 0.003 tETH first' });
+  assert.match(w.said[0], /Step 1 of 2 is with the relay[\s\S]*Combining 3 notes to 0\.003 tETH first\. Not finished yet: keep this page open, and the rest is sent by itself\./);
+  assert.doesNotMatch(w.said[0], /Sent to the relay/);
+  assert.equal(w.midway(), true, 'leaving now asks');
+  assert.equal(w.items.get(w.run.op).again.word, 'Finish bridging');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(w.locks.length, 1, 'the screen is kept on');
+  w.runJob(w.run, 'burn', null);
+  assert.equal(w.head.textContent, '✓ Sent to the relay');
+  assert.equal(w.line.textContent, 'Step 2 of 2: Burning it on Ethereum for Bitcoin. Keep this page open until it is sent.');
+  assert.equal(w.midway(), false);
+  assert.equal(w.locks[0].released, true, 'and the screen may sleep again');
+  assert.deepEqual(w.items.get(w.run.op).steps.map((s) => s.main), [false, true]);
+});
+
 test('a step the page lost sight of is watched for by the note it makes, and the action carries on', () => {
   const fn = cut(page, 'async function noteFor(', 'const inUse =');
   assert.match(fn, /if \(!\(waitRanOut\(e\) && run\.away\)\) throw e;\s+for \(let i = 0; i < 90; i\+\+\) \{ await sleep\(10e3\); await scanIfNew\(\)\.catch\(\(\) => \{\}\); if \(\(n = take\(\)\)\) return n; \}\s+throw e;/);
