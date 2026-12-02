@@ -22304,6 +22304,7 @@ async function buildAndBroadcastSwapVarSelfFulfill({
   receiveAssetIdHex,
   recipientPubHex = null,
   onProgress = null,
+  feeTier = null,
 }) {
   await ensurePrivkey();
   const _progress = (stage, info) => { try { onProgress && onProgress(stage, info); } catch {} };
@@ -22335,7 +22336,7 @@ async function buildAndBroadcastSwapVarSelfFulfill({
     throw new Error('swap_var: builder returned no refund script');
   }
 
-  const feeRate = await getFeeRate();
+  const feeRate = await getFeeRate(feeTier);
   const { revealFee, commitValue } = swapVarRevealPlan(envelopeScript.length, feeRate);
 
   const holdings = await scanHoldings();
@@ -39206,7 +39207,7 @@ export async function bitcoinSwapQuote({ fromAid, toAid, amountIn, slipBps = 100
 }
 // The sats a swap needs at the trading address for its Bitcoin fees (one transaction pair to cut the exact amount, one to swap), with room.
 export async function bitcoinSwapFundsNeeded() {
-  const rate = await getFeeRate();
+  const rate = await getFeeRate(POOL_FEE_TIER);
   return Math.ceil((Math.ceil(rate * 1400) + 2500) / 500) * 500;
 }
 // The swap: cuts the exact amount out of the key's notes (one transaction pair, none when a note is that amount), checks the pool against a replay of
@@ -39226,7 +39227,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
   say('prepare');
   let carved = null;
   try {
-    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, onProgress: say });
+    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, feeTier: POOL_FEE_TIER, onProgress: say });
     if (!carved?.utxo) throw new Error('there is not enough of this token to swap');
     const live = await bitcoinSwapQuote({ fromAid, toAid, amountIn: din, fresh: true });
     if (!live || live.kind !== 'direct' || live.deltaOut < floor) throw new Error('the pool moved past your floor: quote it again (the amount you cut stays in your wallet)');
@@ -39238,7 +39239,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
       direction: live.direction, deltaIn: din, minOut: floor,
       expiryHeight: tip > 0 ? tip + 36 : 0xffffffff,
       receiveAssetIdHex: toAid,
-      onProgress: (stage) => say(stage),
+      onProgress: (stage) => say(stage), feeTier: POOL_FEE_TIER,
     });
     _bitcoinPoolHeads.delete(live.poolId);
     return { revealTxid: r.revealTxid, quoted: r.deltaOut, floor, prepTxid: carved.splitTxid || null };
@@ -39268,6 +39269,8 @@ export async function bitcoinSwapOutcome(revealTxid) {
 // proof and stays there, so only the position is read here.
 // The sats an add needs at the trading address: it cuts one exact note for each side (a transaction pair each, none when a note is that amount), then
 // sends the add (a commit and a reveal), with room.
+// A swap, a pool add and a pool remove are built at the next-block rate (a swap that waits can find the pool moved and come back; mainnet 2026-12-02,
+// a swap at 0.26 sat/vB sat behind a 2 sat/vB block).
 // A pool add or remove is built at the next-block rate: an add that waits is returned if a swap settles first, and a remove has no way to be sped up
 // from the page once it is sent. Every transaction of the press takes it, the cuts that prepare an add included.
 const POOL_FEE_TIER = 'priority';

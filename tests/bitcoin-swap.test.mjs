@@ -156,6 +156,12 @@ console.log('\nA swap that goes out:');
   ok('a note of exactly that amount needs no cutting: no prep transaction', r.prepTxid === null);
   ok('a commit and then a reveal are broadcast', broadcasts.length === 2, `${broadcasts.length} broadcasts`);
   ok('it returns the reveal\'s id and the floor it sent', typeof r.revealTxid === 'string' && r.revealTxid.length === 64 && r.floor === 16398524n, `${r.revealTxid} ${r.floor}`);
+  // the fee follows the next-block rate (10 sat/vB in this market, where the within-an-hour rate is 2)
+  {
+    const commit = esploraOf(broadcasts[0], '0'.repeat(64)), reveal = esploraOf(broadcasts[1], r.revealTxid);
+    const paid = commit.vout[0].value + 546 - reveal.vout.reduce((t, o) => t + o.value, 0), need = await dapp.bitcoinSwapFundsNeeded();
+    ok('a swap is built at the next-block rate, and asks for sats at it', paid >= 3000 && need >= 16000, `reveal fee ${paid}, asks ${need}`);
+  }
   // the API often has not seen the transaction yet when the notice arrives: it is told again until it takes it
   await new Promise((res) => setTimeout(res, 3000));
   ok('a pending-swap notice the API cannot take yet (404) is sent again, and stops once taken', hints.length === 2 && hints.every((h) => h === r.revealTxid), `${hints.length} sends`);
