@@ -13,7 +13,7 @@ const ADDS_KEY = 'tacit-btc-pool-adds-v1', ADDS_KEEP = 5;
 // The add form is on for everyone (z, 12-02). ADD_ON = false turns it off again for all; a key can still switch it on for itself with this set to '1'
 // in this browser's storage.
 export const ADD_FLAG = 'tacit-btc-pool-add-v1';
-export const ADD_ON = true;
+export const ADD_ON = false;
 export const addEnabled = () => { if (ADD_ON) return true; try { return localStorage.getItem(ADD_FLAG) === '1'; } catch { return false; } };
 // Taking a share out is on for everyone. The indexer pays a remove from the pool as it stands when it settles (as reflection does), so a swap or an add
 // that gets in first changes the amounts and never strands the share. REMOVE_ON = false turns it off again for all (a key can still switch it on).
@@ -107,7 +107,7 @@ export function makePoolView({ host, ctx }) {
       </div>
       <div class="snt" id="pl-sent" hidden></div>
       <p class="note warn" id="pl-paused" hidden></p>
-      <p class="note" id="pl-off" hidden>Adding liquidity from here opens soon. Until then, a swap on the Swap view trades against this pool.</p>
+      <p class="note" id="pl-off" hidden>Adding liquidity is paused for maintenance.</p>
       <div class="pl-go"><button class="link" type="button" data-view="swap">Swap in this pool →</button></div>
     </div>`);
 

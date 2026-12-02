@@ -10548,7 +10548,7 @@ const POOL_NEWS = 'tacit-news-btc-pool-v1';
 {
   const box = $('#pool-news'), link = $('#pool-news-a');
   const show = (on) => { box.hidden = link.hidden = !on; };
-  if (box && link && !SPXP && !TACP.on) {
+  if (box && link && !SPXP && !TACP.on && false) {
     let gone = false; try { gone = localStorage.getItem(POOL_NEWS) === '1'; } catch { }
     show(!gone);
     $('#pool-news-x').onclick = () => { show(false); try { localStorage.setItem(POOL_NEWS, '1'); } catch { } };
@@ -14901,7 +14901,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=7233618e').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=58591b25').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -15063,7 +15063,7 @@ function paintHx() {
   let body;
   if (m === 'swap') {
     // the tETH and TAC pool on Bitcoin, one press from the Swap tab (its Bitcoin lane is otherwise behind the coin picker)
-    body = html`<div class="hx-swap" id="hx-swap"></div>${SPXP ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}`;
+    body = html`<div class="hx-swap" id="hx-swap"></div>${SPXP || true ? '' : html`<p class="hx-btcl"><a href="/swap/#pool" data-btcpool><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>tETH and TAC on Bitcoin: swap or add liquidity <span aria-hidden="true">→</span></a></p>`}`;
   } else if (m === 'bridge') {
     // reached from Shield or Withdraw (HX.via), the coin lists stay on that side: Shield's From is Bitcoin's coins and, to shield from the wallet instead, the
     // wallet's; Withdraw's From is what is held privately, and its To is Bitcoin or, instead, the wallet
