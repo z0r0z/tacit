@@ -21578,10 +21578,10 @@ async function buildAndBroadcastLpAddVariant0({
   const lpAssetIdBytes = ammAssetMod.deriveLpAssetId(poolIdBytes);
 
   _progress('carve:assetA');
-  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true, feeTier, onProgress: (s) => _progress(`${s}:assetA`) });
+  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true, feeTier, trackedOnly: true, onProgress: (s) => _progress(`${s}:assetA`) });
   if (!utxoA?.utxo) throw new Error('failed to carve asset-A input');
   _progress('carve:assetB');
-  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true, feeTier, onProgress: (s) => _progress(`${s}:assetB`) });
+  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true, feeTier, trackedOnly: true, onProgress: (s) => _progress(`${s}:assetB`) });
   if (!utxoB?.utxo) throw new Error('failed to carve asset-B input');
 
   _progress('shares:derive-blindings');
@@ -24209,6 +24209,7 @@ let _tacTrackedCache = null;
 // the set). A transfer that joins the two kinds leaves no note the set follows, so the one that was in it is lost to it. `notes` are holdings entries
 // ({ utxo: { txid, vout }, amount }) in the order a picker would take them; returns the ones to spend for `need`, or throws. `tracked` is for tests.
 const _NOTE_MIX_MSG = (sym) => `These ${sym} notes can't be combined right now. Send from one note at a time.`;
+const _POOL_NOTES_MSG = "These notes can't be used in the pool right now.";
 async function _pickUnmixed(assetIdHex, notes, need, { tracked = undefined } = {}) {
   need = BigInt(need);
   const greedy = (list) => { const out = []; let sum = 0n; for (const x of list) { out.push(x); sum += BigInt(x.amount); if (sum >= need) return out; } return null; };
@@ -24698,7 +24699,7 @@ async function _buildAndBroadcastCXfer({ assetIdHex, recipientPubHex, stealthAdd
   };
 }
 
-async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, walletKeyOnly = false, onProgress = null, feeTier = null }) {
+async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, walletKeyOnly = false, onProgress = null, feeTier = null, trackedOnly = false }) {
   await ensurePrivkey();
   amount = BigInt(amount);
   if (amount <= 0n) throw new Error('amount must be > 0');
@@ -24718,8 +24719,14 @@ async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, wa
   const isListed = u => listedTags.has(`${u.utxo.txid}:${u.utxo.vout | 0}`);
   // A note that a transaction sent a moment ago spends may still be listed (the indexer is behind); spending it again is a replacement that is refused.
   const settling = u => _isRecentlySpent(u.utxo.txid, u.utxo.vout);
+  // trackedOnly (pool ops): only notes the reflection already tracks are used, so what the pool returns can be tracked too
+  const trackedSet = trackedOnly ? ((await _trackedNotesReady(8000)) || _trackedNow()) : null;
+  if (trackedOnly && !trackedSet) throw Object.assign(new Error(_POOL_NOTES_MSG), { poolNotes: true });
+  const usable = u => !trackedOnly || !!trackedSet.get(u.utxo.txid, Number(u.utxo.vout));
   const free = h.utxos.filter(u => !isListed(u));
+  if (trackedOnly && free.length && !free.some(usable)) throw Object.assign(new Error(_POOL_NOTES_MSG), { poolNotes: true });
   const available = free
+    .filter(usable)
     .filter(u => !settling(u))
     .sort((a, b) => a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0);
   const stillSettling = available.length < free.length;
@@ -39266,7 +39273,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
   say('prepare');
   let carved = null;
   try {
-    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, feeTier: POOL_FEE_TIER, onProgress: say });
+    carved = await carveExactAmount({ assetIdHex: fromAid, amount: din, walletKeyOnly: true, feeTier: POOL_FEE_TIER, trackedOnly: true, onProgress: say });
     if (!carved?.utxo) throw new Error('there is not enough of this token to swap');
     const live = await bitcoinSwapQuote({ fromAid, toAid, amountIn: din, fresh: true });
     if (!live || live.kind !== 'direct' || live.deltaOut < floor) throw new Error('the pool moved past your floor: quote it again (the amount you cut stays in your wallet)');
@@ -39745,7 +39752,7 @@ function _wirePoolSwapForm() {
     const best = previewSwapRoute({ fromAid, toAid, amountIn: deltaIn, pools: _poolListCache || [] });
     if (!best) { _setPoolOut(out, '✗ no pool or multi-hop route for this pair', 'error'); return; }
     let carved;
-    try { carved = await carveExactAmount({ assetIdHex: fromAid, amount: deltaIn, walletKeyOnly: true }); }
+    try { carved = await carveExactAmount({ assetIdHex: fromAid, amount: deltaIn, walletKeyOnly: true, trackedOnly: true }); }
     catch (e) { _setPoolOut(out, `✗ carve failed: ${e.message}${await _bridgedSwapHint(fromAid, tFrom)}`, 'error'); return; }
     if (!carved?.utxo) { _setPoolOut(out, `✗ insufficient balance to carve input${await _bridgedSwapHint(fromAid, tFrom)}`, 'error'); return; }
 

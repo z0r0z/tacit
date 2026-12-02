@@ -687,7 +687,7 @@ console.log('adding liquidity: what stops it');
   await page.waitForFunction(() => /of the pool/.test(document.querySelector('#pl-pos')?.textContent || ''), null, { timeout: 8000 });
   const ps = await text(page, '#pl-pos');
   ok(/1%.*of the pool/.test(ps) || /\d+(\.\d+)?% of the pool/.test(ps), `a key with liquidity sees its share (${ps})`);
-  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && !!(await page.$('#pl-pos [data-prgo]')), 'with what it is worth, and the way to take it out, with no remove button');
+  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && (!!(await page.$('#pl-pos [data-prgo]')) || /paused for maintenance/.test(ps)), 'with what it is worth, and the way to take it out (or a plain note while that is paused)');
   await page.close();
 }
 {

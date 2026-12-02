@@ -3,9 +3,9 @@
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=3122545c';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=a6591dd9';
 
-const BTC_MODULE = '/trade/btc.js?cb=498b6019';
+const BTC_MODULE = '/trade/btc.js?cb=db2839ae';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -300,7 +300,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
         ['Price impact', `${(imp * 100).toFixed(imp < 0.1 ? 1 : 0)}%`, imp > IMPACT_ACK ? 'err' : imp > IMPACT_WARN ? 'warn' : ''],
         ...(q.pending ? [['In flight', `${q.pending} swap${q.pending > 1 ? 's' : ''} counted`, '']] : []),
       ].map(([k, v, c]) => `<div><dt>${esc(k)}</dt><dd${c ? ` class="${c}"` : ''}>${esc(v)}</dd></div>`).join('')
-        + `<div class="sub"><dt>Pool fee</dt><dd>${(q.feeBps / 100).toFixed(2)}% · settles in a Bitcoin block · <button type="button" class="link" data-lview="pool">the pool</button></dd></div>`;
+        + `<div class="sub"><dt>Pool fee</dt><dd>${(q.feeBps / 100).toFixed(2)}% · final a few hours after Bitcoin confirms it · <button type="button" class="link" data-lview="pool">the pool</button></dd></div>`;
       $('b-ack').hidden = !a.kind;
       $('b-ackl').hidden = a.kind !== 'box'; $('b-typel').hidden = a.kind !== 'type';
       if (a.kind === 'box') { $('b-acktext').textContent = a.text; $('b-ackbox').checked = L.ack; }
@@ -365,7 +365,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       const head = s.state === 'filled' ? 'Filled' : s.state === 'refunded' ? 'Returned' : gone ? 'Not showing on mempool.space' : s.block ? `In block ${s.block}` : 'Waiting for a Bitcoin block';
       const what = s.state === 'refunded' ? `${s.refund == null ? 'about ' : ''}${tidy(fmt(s.refund ?? s.din, s.from))} ${sym(s.from)} back`
         : `${tidy(fmt(s.din, s.from))} ${sym(s.from)} → ${waiting || (s.state === 'filled' && s.got == null) ? 'about ' : ''}${tidy(fmt(s.state === 'filled' ? s.got ?? s.quoted : s.quoted, s.to))} ${sym(s.to)}`;
-      const note = gone ? 'If it was dropped, nothing was spent. Quote it again to retry.' : waiting ? `${s.block ? 'The pool settles it.' : `Sent ${ageText(s.at)}.`} At least ${tidy(fmt(s.floor, s.to))} ${sym(s.to)}, or your ${sym(s.from)} comes back.` : s.state === 'refunded' ? `${refundWhy(s.reason)} Quote it again to retry.` : '';
+      const note = gone ? 'If it was dropped, nothing was spent. Quote it again to retry.' : waiting ? `${s.block ? 'Confirmed. The pool settles it within a few hours.' : `Sent ${ageText(s.at)}.`} At least ${tidy(fmt(s.floor, s.to))} ${sym(s.to)}, or your ${sym(s.from)} comes back.` : s.state === 'refunded' ? `${refundWhy(s.reason)} Quote it again to retry.` : '';
       return `<div class="${gone ? 'warn' : waiting ? 'wait' : s.state === 'filled' ? 'ok' : 'warn'}"><span><i class="dot" aria-hidden="true"></i><b>${esc(head)}</b></span><span>${link}${waiting && !gone ? '' : ` <button class="link" type="button" data-dismiss="${i}" aria-label="Dismiss">×</button>`}</span><span class="what">${esc(what)}</span>${note ? `<small>${esc(note)}</small>` : ''}${payoutRow(s)}</div>`;
     }).join('');
   }

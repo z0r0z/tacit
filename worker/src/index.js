@@ -129,6 +129,7 @@ import { makeBurnDepositTracer } from '../../dapp/burn-deposit-tracer.js';
 import { buildOversight } from './governance-oversight.js';
 import { validateConsumedSource, deriveConsumedSource } from './consumed-source.js';
 import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
+import { ammFollowMatch, ammFollowOpKey, ammFollowRun, ammFollowCheck } from './amm-follow.js';
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
 import { opExpiry } from '../../dapp/confidential-relay.js';
 import { sanitizeLedger, sanitizeBooks, readChain, readTips, buildEconomics } from './relay-economics.js';
@@ -6834,7 +6835,71 @@ async function ammRepairDoubledAdd(env, network) {
 
 // Pools the scan leaves as they are: no op is applied to them while they are held.
 const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
-const ammScanPoolGet = (env, network, id) => (AMM_HELD_POOLS.has(String(id || '').toLowerCase()) ? Promise.resolve(null) : ammPoolGet(env, network, id));
+// The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
+const _ammFollowedCache = new Map(); // network -> { at, set }
+async function ammFollowedSet(env, network) {
+  const c = _ammFollowedCache.get(network);
+  if (c && Date.now() - c.at < 30_000) return c.set;
+  const set = new Set(AMM_HELD_POOLS);
+  try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
+  _ammFollowedCache.set(network, { at: Date.now(), set });
+  return set;
+}
+const ammHeld = async (env, network, id) => (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
+const ammScanPoolGet = async (env, network, id) => ((await ammHeld(env, network, id)) ? null : ammPoolGet(env, network, id));
+// The scan notes an op on a followed pool for amm-follow to settle once the attested state covers its block.
+const _ammFollowPairs = new Map(); // network -> { at, pools: [{ id, a, b }] }
+async function ammFollowNote(env, network, decoded, tx, h, txIndex) {
+  let c = _ammFollowPairs.get(network);
+  if (!c || Date.now() - c.at > 60_000) {
+    const pools = [];
+    for (const id of await ammFollowedSet(env, network)) {
+      const p = await ammPoolGet(env, network, id).catch(() => null);
+      if (p && p.asset_a && p.asset_b) pools.push({ id, a: String(p.asset_a).toLowerCase(), b: String(p.asset_b).toLowerCase() });
+    }
+    c = { at: Date.now(), pools }; _ammFollowPairs.set(network, c);
+  }
+  const pid = ammFollowMatch(decoded.opcode, decoded.payload, c.pools);
+  if (!pid) return;
+  try { await env.REGISTRY_KV.put(ammFollowOpKey(network, pid, h, txIndex, tx.txid), JSON.stringify({ txid: tx.txid, h, opcode: decoded.opcode, payload: bytesToHex(decoded.payload) })); } catch { }
+}
+// One service settles followed pools: tacit-reflection-api (Render names it), or wherever AMM_FOLLOW_WRITER=1. Both read the same attested state.
+const ammFollowWriter = (env) => env.AMM_FOLLOW_WRITER === '1' || (env.AMM_FOLLOW_WRITER !== '0' && globalThis.process?.env?.RENDER_SERVICE_NAME === 'tacit-reflection-api');
+async function ammFollowTick(env, network) {
+  const kit = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const followed = await ammFollowedSet(env, network);
+  const deps = {
+    kv: env.REGISTRY_KV, kit, log: (m) => console.log(m),
+    scanRaw: () => env.REGISTRY_KV.get(`reflection:scan:${network}`),
+    decode: { swapVar: (b) => decodeTSwapVarPayload(b), lpAdd: (b) => decodeTLpAddPayload(b) },
+    fetchTx: async (txid) => { try { const r = await esploraFailoverFetch(proxyBases(env, network), `/tx/${txid}`, () => _buildUpstreamInit({ timeoutMs: 10_000 })); return r.ok ? await r.json() : null; } catch { return null; } },
+    poolGet: (id) => ammPoolGet(env, network, id), poolPut: (id, v) => ammPoolPut(env, network, id, v),
+    swapAcceptedPut: (t, v) => ammSwapAcceptedPut(env, network, t, v), opAcceptedPut: (t, v) => ammOpAcceptedPut(env, network, t, v),
+    markApplied: (pool, t, h) => (ammAppliedEntry(pool, t) ? {} : ammMarkApplied(pool, t, h)),
+  };
+  const res = await ammFollowRun(network, [...followed], deps);
+  // the check: every other pool against reflection; a pool that does not agree joins the followed set
+  try {
+    const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+    const snap = raw ? JSON.parse(raw).snapshot : null;
+    if (snap) {
+      const pools = [];
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix: network === 'signet' ? 'ammpool:' : `ammpool:${network}:`, cursor });
+        for (const k of page.keys) { const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+      const bad = ammFollowCheck(pools, snap, followed);
+      if (bad.length) {
+        for (const b of bad) console.log(`[amm-follow] MISMATCH ${b.id.slice(0, 12)}: ${b.why}; the pool now follows reflection`);
+        const cur = (await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [];
+        await env.REGISTRY_KV.put(`ammfollow:pools:${network}`, JSON.stringify([...new Set([...cur, ...bad.map((b) => b.id)])]));
+        _ammFollowedCache.delete(network); _ammFollowPairs.delete(network);
+      }
+    }
+  } catch (e) { console.log(`[amm-follow] check failed: ${String(e?.message || e).slice(0, 160)}`); }
+  return res;
+}
 
 // The tETH/TAC pool's record, set once to the state reflection holds for it (founded by 84552c02), with the records of the ops in it to match.
 const AMM_REALIGN_1 = {
@@ -25977,6 +26042,7 @@ async function scanForEtches(env, network) {
       }
       if (!decoded) continue;
       archiveTacitTx(env, network, tx, h, blockHash);
+      await ammFollowNote(env, network, decoded, tx, h, txIndex);
       if (decoded.opcode === T_CETCH) {
         const ce = decodeCEtchPayload(decoded.payload);
         if (!ce) continue;
@@ -28106,7 +28172,7 @@ async function scanForEtches(env, network) {
         // block settles at post-earlier-fill reserves or passes through.
         // Settled once: an answered swap stays answered (a refund is not re-quoted against a later price).
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
-        if (AMM_HELD_POOLS.has(String(sv.pool_id || '').toLowerCase())) continue;
+        if (await ammHeld(env, network, sv.pool_id)) continue;
         const pool = await ammPoolGet(env, network, sv.pool_id);
         const priorSv = ammAppliedEntry(pool, tx.txid);
         if (priorSv?.rec) await ammSwapAcceptedPut(env, network, tx.txid, priorSv.rec);   // the pool took it; its record did not land
@@ -28198,7 +28264,7 @@ async function scanForEtches(env, network) {
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
-        if ((sr.hops || []).some((hp) => AMM_HELD_POOLS.has(String(hp.pool_id || '').toLowerCase()))) continue;
+        { const fs = await ammFollowedSet(env, network); if ((sr.hops || []).some((hp) => fs.has(String(hp.pool_id || '').toLowerCase()))) continue; }
         // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
         let routePlan = null;
         for (const hop of sr.hops || []) {
@@ -29367,7 +29433,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
@@ -30302,9 +30368,11 @@ async function _routeFetch(req, env, ctx) {
           const nowS = Math.floor(Date.now() / 1000);
           const line = await ammSwapPendingGet(env, network, poolIdHex);
           const kept = [];
+          // a followed pool settles a swap only when the attested state covers its block (hours): its line is kept that long
+          const maxAge = (await ammHeld(env, network, poolIdHex)) ? Math.max(AMM_SWAP_PENDING_MAX_AGE_S, 12 * 3600) : AMM_SWAP_PENDING_MAX_AGE_S;
           for (const e of line) {
             if (!e || typeof e.txid !== 'string') continue;
-            if (nowS - (e.seen_at || 0) > AMM_SWAP_PENDING_MAX_AGE_S) continue;
+            if (nowS - (e.seen_at || 0) > maxAge) continue;
             const acc = await ammSwapAcceptedGet(env, network, e.txid);
             if (acc) continue;            // confirmed + resolved — reflected in pool state
             kept.push(e);
@@ -30340,6 +30408,7 @@ async function _routeFetch(req, env, ctx) {
             pending,
             fee_bps: pool.fee_bps,
             validation: pool.validation,
+            ...(pool.follow_height ? { final_height: pool.follow_height } : {}),
           }, 200, cors);
         } catch (e) {
           return jsonResponse({ error: 'amm pool head failed', detail: String(e?.message || e) }, 500, cors);
@@ -33500,6 +33569,11 @@ export default {
           await scanForEtches(env, net).catch(e => _logCronError(env, 'scanForEtches', net, e));
         }
       });
+      if (ammFollowWriter(env)) {
+        await _stage('ammFollow', async () => {
+          for (const net of _cronNets) await ammFollowTick(env, net).catch((e) => _logCronError(env, 'ammFollow', net, e));
+        });
+      }
       // Reflection attestation (full-scan model): the cron advances the confirmed TIP (the latest
       // finality-buried Bitcoin height) so the relayer's job (/reflection/job → prove → submit →
       // /reflection/ack) assembles the newly-buried blocks. The cron does NOT prove (the relayer does),

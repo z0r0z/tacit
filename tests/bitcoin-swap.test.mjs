@@ -141,6 +141,10 @@ console.log('\nThe fees:');
   ok('it asks for sats in whole 500s, with room beyond the fees', need % 500 === 0 && need >= 3900, String(need));
 }
 
+// Pool swaps and adds use only notes reflection tracks: every note in this file is tracked unless a case says otherwise.
+const ALL_TRACKED = { get: () => ({ tracked: true }), size: 1 };
+dapp._testSetTrackedNotes(ALL_TRACKED);
+
 console.log('\nThe swap refuses before it sends anything:');
 {
   broadcasts = [];
@@ -150,6 +154,15 @@ console.log('\nThe swap refuses before it sends anything:');
   ok('a pair with no pool', await refuses(() => dapp.bitcoinSwap({ ...ARGS, toAid: 'dd'.repeat(32) }), /no pool/));
   ok('more than the key holds', await refuses(() => dapp.bitcoinSwap({ ...ARGS, amountIn: 5000n }), /exceeds free balance/));
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
+}
+
+console.log('\nA pool swap whose notes reflection does not track:');
+{
+  newCoins();
+  dapp._testSetTrackedNotes({ get: () => null, size: 0 });
+  ok('is refused before anything is sent, in plain words', await refuses(() => dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }), /can't be used in the pool right now/));
+  ok('and nothing was broadcast', broadcasts.length === 0, `${broadcasts.length}`);
+  dapp._testSetTrackedNotes(ALL_TRACKED);
 }
 
 console.log('\nThe replay check reads the chain height:');

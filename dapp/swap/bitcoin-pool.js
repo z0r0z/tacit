@@ -18,7 +18,7 @@ export const addEnabled = () => { if (ADD_ON) return true; try { return localSto
 // Taking a share out is on for everyone. The indexer pays a remove from the pool as it stands when it settles (as reflection does), so a swap or an add
 // that gets in first changes the amounts and never strands the share. REMOVE_ON = false turns it off again for all (a key can still switch it on).
 export const REMOVE_FLAG = 'tacit-btc-pool-remove-v1';
-export const REMOVE_ON = true;
+export const REMOVE_ON = false;
 export const removeEnabled = () => { if (REMOVE_ON) return true; try { return localStorage.getItem(REMOVE_FLAG) === '1'; } catch { return false; } };
 const PAUSED = 'Adding is paused while the pool’s records are checked. Nothing was sent.';
 const elapsed = (t) => { const x = Math.floor((Date.now() - t) / 1000); return x < 60 ? `${x} s` : `${Math.floor(x / 60)} min ${x % 60} s`; };
@@ -297,7 +297,7 @@ export function makePoolView({ host, ctx }) {
           ['You put in', `${fmt(pl.da, TETH)} tETH + ${fmt(pl.db, TAC)} TAC`],
           ['Your share', pctText(pl.bps)],
           ...(openNow(P.pts) && pl.da >= 100000n && tacPerTethDay(P.pts) != null ? [['Earns', `about ${tacSays(tacPerTethDay(P.pts, Number(pl.da / 100000n)) * Number(pl.da) / 1e8)} TAC a day while it stays in`]] : []),
-          ...(removeEnabled() ? [] : [['Taking it out', 'not available in this app yet']]),
+          ...(removeEnabled() ? [] : [['Taking it out', 'paused for maintenance']]),
         ]) + more('add', 'Fees and steps', kv([
           ['You get', `${pl.shares.toLocaleString('en-US')} of the pool’s ${pl.total.toLocaleString('en-US')} shares`],
           ['Sends', 'up to 3 pairs of Bitcoin transactions: cut the tETH, cut the TAC, add'],
@@ -327,7 +327,7 @@ export function makePoolView({ host, ctx }) {
     if (pos && pos.shares > 0n) {
       const a = pool.assetA === TETH, worth = pos.worth ? `about ${fmt(pos.worth[a ? 'deltaA' : 'deltaB'], TETH)} tETH and ${fmt(pos.worth[a ? 'deltaB' : 'deltaA'], TAC)} TAC` : '';
       html = `<div class="lbl sep"><span>Your liquidity</span></div><p class="pl-mine"><b class="num">${pctText(inPool(pos.shares, pos.total))}</b> of the pool<small>${esc(pos.shares.toLocaleString('en-US'))} shares${worth && !paused() ? `, ${esc(worth)}` : ''}</small></p>`
-        + (removeEnabled() ? removeForm(pool) : '<p class="note">Removing is not available in this app yet.</p>');
+        + (removeEnabled() ? removeForm(pool) : '<p class="note">Taking liquidity out is paused for maintenance.</p>');
     } else if (!ctx.unlocked()) html = '<p class="note"><span><button class="link" type="button" data-punlock>Open your Tacit wallet</button> to see your share of the pool.</span></p>';
     else if (waitingAdd()) html = '<p class="note">Your share shows here once the pool takes your add.</p>';
     box.hidden = !html;
@@ -385,7 +385,7 @@ export function makePoolView({ host, ctx }) {
       const tail = done ? (out ? 'Your tokens show at your Bitcoin address once read again.' : 'Your share shows above.')
         : back ? 'The price moved before it settled, so the pool returned both tokens to your Taproot address. Move them back with the buttons above, or from your Bitcoin wallet’s Notes.'
         : passed ? 'Keep this link and ask in support before doing anything else.'
-        : `Sent ${ageText(s.at)}. The pool takes it once its transactions confirm, which can take several blocks.`;
+        : `Sent ${ageText(s.at)}. The pool settles it a few hours after Bitcoin confirms it.`;
       return `<div class="${done ? 'ok' : 'wait'}"><span><i class="dot" aria-hidden="true"></i><b>${head}</b></span><span>${link}${done || passed ? ` <button class="link" type="button" data-pdismiss="${i}" aria-label="Dismiss">×</button>` : ''}</span><span class="what">${out ? 'Remove: ' : ''}${esc(fmt(BigInt(s.da), TETH))} tETH + ${esc(fmt(BigInt(s.db), TAC))} TAC${done || passed ? '' : ' (about)'}</span><small>${tail}</small></div>`;
     }).join('');
   }
