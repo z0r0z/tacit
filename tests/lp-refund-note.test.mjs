@@ -75,6 +75,16 @@ const teth = await dapp.bridgedNotes(TETH);
 ok(teth.notes.length === 1 && teth.notes[0].vout === 1 && teth.notes[0].amount === env.deltaA, 'the tETH it returned is listed at the Taproot address', JSON.stringify(teth.notes.map((n) => [n.vout, String(n.amount)])));
 const tac = await dapp.bridgedNotes(TAC);
 ok(tac.notes.length === 1 && tac.notes[0].vout === 2 && tac.notes[0].amount === env.deltaB, 'and the TAC', JSON.stringify(tac.notes.map((n) => [n.vout, String(n.amount)])));
+// On mainnet a pool output is credited only once the reflection's checked set holds it (the pool follows the bridge since c38100416): first the set
+// that has reached the add's block without this note must refuse the move with nothing sent, then the set holding it lets it go.
+const { keccak_256 } = await import('@noble/hashes/sha3');
+const leafOf = (o) => { const a = secp.ProjectivePoint.fromHex(o.commitment).toAffine(); const be = (n) => n.toString(16).padStart(64, '0'); return { commitmentHash: bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))), asset: o.asset_id, authKey: '00'.repeat(32), bound: false }; };
+dapp._testSetTrackedNotes({ height: 978500, size: 0, get: () => null });
+let refused = null;
+await dapp.moveBridgedNote({ txid: TXID, assetIdHex: TAC }).catch((e) => { refused = e; });
+ok(!!refused && broadcasts.length === 0, 'a returned note the bridge does not hold is not moved, and nothing is sent', refused ? String(refused.message) : `${broadcasts.length} sent`);
+const held = new Map(outputs.map((o) => [`${TXID}:${o.vout}`, leafOf(o)]));
+dapp._testSetTrackedNotes({ height: 978500, size: held.size, get: (t, v) => held.get(`${t}:${v}`) || null });
 // the page's Notes tab names the note by its transaction alone
 let err = null;
 await dapp.moveBridgedNote({ txid: TXID, assetIdHex: TAC }).catch((e) => { err = e; });
