@@ -30,6 +30,7 @@ import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { TETH_ASSET, tethBtcTx, sortNotes, liveReader } from '/fastbridge-teth.js?cb=f20e803c';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
+import { judgeSpend } from '/fast/hop-budget.js';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=6873210f';
 
@@ -197,9 +198,47 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // `only` ([{ txid, vout }]) names the notes a bridge may spend, for a form that picks a note; otherwise the key's notes, the ones the
   // bridge does not track first. A provider that screens a lock (it says nothing of it in its terms) is given only notes the bridge's proof
   // follows: the notes the lock would spend are looked at first (`followed`) and one it would refuse is left out. A provider that takes any
-  // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
+  // TAC (`terms.anyTac`) is given a pool exit and a history already past the cap. Neither is given a note the lock and the claim would make
+  // unburnable, or a mix of a note the proof follows with one it does not (`guardHop`). So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
   const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
+  // The notes a lock would spend, after the lineage screen, checked against the two hops the lock and the
+  // claim add (fast/hop-budget.js). A note the regular bridge can still burn is not locked when those two
+  // hops would put it past that bridge, notes whose histories may not fit in one lock are not spent together,
+  // and a note the proof follows is not spent in the same lock as one it does not. A provider that takes any
+  // TAC still receives a pool exit or a history already past the cap. The check reads the notes the lock
+  // would spend, including for that provider, and it runs before anything is locked.
+  const hopError = (code) => {
+    const why = {
+      direct: 'fastbridge: hop budget: a note this lock would spend can still go home on the regular bridge, and the lock plus the provider\'s claim would put it past the hops that bridge burns. Nothing was locked.',
+      poison: 'fastbridge: hop budget: spending a note the bridge can follow in the same lock as one it cannot makes all of it unable to go home. Nothing was locked.',
+    };
+    const hop = code === 'direct' || code === 'poison' ? code : 'split';
+    return Object.assign(new Error(why[hop] || 'fastbridge: hop budget: these notes can each go home, and one lock can join their histories past the hops the bridge burns. Bridge them one at a time. Nothing was locked.'), { code: 'hop_budget', hop });
+  };
+  const guardHop = async (set, amount, client, { allowExit, onProgress }) => {
+    const table = new Map();
+    let room = set.slice();
+    const dropped = [];
+    for (let i = 0; i < set.length + 1; i++) {
+      const picked = (await client.pickNotes(await client.freeNotes(room), amount))?.notes;
+      if (!picked || !picked.length) { if (!dropped.length) return room; throw hopError(dropped.some((d) => d.code === 'direct') ? 'direct' : dropped.some((d) => d.code === 'poison') ? 'poison' : 'split'); }
+      const missing = picked.filter((n) => !table.has(noteId(n)));
+      if (missing.length) {
+        const got = await vet(missing, { onProgress });
+        for (const n of missing) table.set(noteId(n), got.get(noteId(n)) || null);
+      }
+      const decision = judgeSpend(picked, (n) => table.get(noteId(n)) || null, { allowExit, allowOver: true });
+      if (decision.ok) return room;
+      if (decision.code === 'unread') throw Object.assign(new Error('fastbridge: lineage unread: the history of this TAC could not be read from Bitcoin just now'), { code: 'lineage_unread', unread: decision.unread });
+      const ids = new Set(decision.drop);
+      const next = room.filter((n) => !ids.has(noteId(n)));
+      if (next.length === room.length) throw hopError(decision.code);
+      room = next;
+      dropped.push(decision);
+    }
+    throw hopError('split');
+  };
   const pool = async (quotes, only, any = false, onProgress = null) => {
     const all = await notes();
     let tiers;
@@ -213,7 +252,9 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     if (!quotes.length || (!vet && !any)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
-    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    const raw = await followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    if (!vet) return raw;
+    return guardHop(raw, amount, client, { allowExit: any, onProgress });
   };
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
@@ -282,14 +323,23 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
       return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress) });
     },
     start: async ({ quotes, only, onProgress }) => begin(quotes, only, onProgress),
-    // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, so any
-    // provider takes it), 'any' (it must spend some the proof does not follow, so only a provider that takes any TAC does), or 'none' (the
-    // notes do not cover it). A history that could not be read throws (code 'lineage_unread').
+    // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, and the
+    // note the provider would hold could still be burned, so any provider takes it), 'any' (it must spend some the proof does not follow, so
+    // only a provider that takes any TAC does), or 'none' (the notes do not cover it, or covering it would make a still-burnable note
+    // unburnable). A history that could not be read throws (code 'lineage_unread').
     reach: async (units) => {
       const client = market.clientFor(null), all = await notes();
       const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), units); return p && p.notes; };
       if (!vet || !(await pick(all))) return vet ? 'none' : 'all';
-      try { await followed([all], pick, (ns) => vet(ns)); return 'all'; } catch (e) { if (e && e.code === 'lineage') return 'any'; throw e; }
+      try {
+        const set = await followed([all], pick, (ns) => vet(ns));
+        await guardHop(set, units, client, { allowExit: false });
+        return 'all';
+      } catch (e) {
+        if (e && e.code === 'lineage') return 'any';
+        if (e && e.code === 'hop_budget') return 'none';
+        throw e;
+      }
     },
     records: market.records, run, recover: market.recover,
   };
