@@ -16415,10 +16415,12 @@ async function swapReceiptNotes() {
       const tx = await getTx(u.txid), env = tx && _txOutputEnvelope(tx);
       if (!env || env.opcode !== T_SWAP_VAR) continue;
       const dec = decodeTSwapVarPayload(env.payload), rec = dec && await _fetchSwapAccepted(u.txid);
-      if (!rec || !rec.accepted || rec.outcome !== 'execute' || rec.deltaOutActual == null || !rec.receipt) continue;
+      // a filled swap pays what it got, a refunded one what it put in: the same output, told apart by the pool's record and checked against its commitment
+      const amount = !rec || !rec.accepted || !rec.receipt ? null : rec.outcome === 'execute' ? rec.deltaOutActual : rec.outcome === 'passthrough' ? rec.refundAmount : null;
+      if (amount == null) continue;
       const r = bytes32ToBigint(dec.rReceipt) % SECP_N;
-      if (!(rec.deltaOutActual > 0n) || !pedersenCommit(rec.deltaOutActual, r).equals(bytesToPoint(hexToBytes(rec.receipt.commitment)))) continue;
-      out.push({ txid: u.txid, vout: 1, sats: Number(u.value), amount: rec.deltaOutActual, blinding: r, assetIdHex: String(rec.receipt.asset_id).toLowerCase(), confirmed: !!u.status?.confirmed, source: 'swap' });
+      if (!(amount > 0n) || !pedersenCommit(amount, r).equals(bytesToPoint(hexToBytes(rec.receipt.commitment)))) continue;
+      out.push({ txid: u.txid, vout: 1, sats: Number(u.value), amount, blinding: r, assetIdHex: String(rec.receipt.asset_id).toLowerCase(), confirmed: !!u.status?.confirmed, source: 'swap' });
     } catch { /* a note that cannot be read is not listed */ }
   }
   return out;

@@ -213,6 +213,18 @@ console.log('\nWhat a swap paid to the Taproot address:');
   swapAccepted = { accepted: true, outcome: 'pass_through', delta_out_actual: null, receipt: null, pass_reason: 'floor miss', refund_amount: '2000' };
   dapp.clearValidatorCaches();
   ok('a swap that was refunded has no receipt to list', (await dapp.swapReceiptNotes()).length === 0);
+  {
+    // a refund as the pool records it: what was paid in, back in the same output, committed under the swap's own blinding
+    const rw = await import('../dapp/bulletproofs.js'), dec = (await import('../worker/src/index.js')).decodeTSwapVarPayload(new Uint8Array(env));
+    const back = Buffer.from(rw.pedersenCommit(2000n, BigInt('0x' + dec.r_receipt)).toRawBytes(true)).toString('hex');
+    swapAccepted = { accepted: true, outcome: 'passthrough', delta_out_actual: null, refund_amount: '2000', pass_reason: 'slippage', receipt: { asset_id: TETH, commitment: back } };
+    dapp.clearValidatorCaches();
+    const got = await dapp.swapReceiptNotes();
+    ok('a refunded swap\'s tokens are listed where they landed, with the token paid in', got.length === 1 && got[0].vout === 1 && got[0].amount === 2000n && got[0].assetIdHex === TETH, got.map((n) => `${n.amount} ${n.assetIdHex.slice(0, 6)}`).join());
+    swapAccepted = { ...swapAccepted, refund_amount: '2001' };
+    dapp.clearValidatorCaches();
+    ok('and not at an amount the output does not commit to', (await dapp.swapReceiptNotes()).length === 0);
+  }
   receiptUtxos = [{ txid: 'ab'.repeat(32), vout: 1, value: 546, status: { confirmed: true } }];
   ok('an output of some other transaction is not a swap\'s receipt', (await dapp.swapReceiptNotes()).length === 0);
   receiptUtxos = [];
