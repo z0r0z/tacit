@@ -12571,7 +12571,7 @@ async function tbpSend(pub) {
       const held = j.accepted.filter((x) => x.pending).map((x) => x.outpoint);
       made += j.accepted.length; waiting += held.length;
       // registered, or never going to count: not sent again. A waiting one, or one that could not be taken yet, is sent again on a later visit
-      const done = [...j.accepted.filter((x) => !x.pending).map((x) => x.outpoint), ...j.rejected.filter((x) => ['not-yours', 'not-teth', 'can-leave'].includes(x.why)).map((x) => x.outpoint)];
+      const done = [...j.accepted.filter((x) => !x.pending).map((x) => x.outpoint), ...j.rejected.filter((x) => ['not-yours', 'not-teth', 'can-leave', 'empty'].includes(x.why)).map((x) => x.outpoint)];
       const cur = tbpOf(pub);
       tbpPut(pub, { ...cur, sent: [...new Set([...cur.sent, ...done])].slice(-400), pending: [...new Set([...(cur.pending || []).filter((o) => !done.includes(o)), ...held])].slice(-400) });
     }
@@ -12603,8 +12603,8 @@ const XR_KEPT = 'tacit-teth-ready-v1';   // what a key holds ready, for the port
 // 0.001 to 0.5 tETH a time: a fast-lane move made while a proof of Bitcoin is out has to be proven again, so they are kept small
 const READY_MIN = 100_000n, READY_MAX = 50_000_000n;
 const xrOf = (pub) => (XR.pub === pub ? XR.list : []).filter((n) => !T?.noteJustSpent?.(n.txid, n.vout));
-// notes this page has just spent (a bind, a return) are left out at once, before the next read of the chain
-const xbUnspent = (notes) => notes.filter((n) => !T?.noteJustSpent?.(n.txid, n.vout));
+// notes this page has just spent (a bind, a return) are left out at once, before the next read of the chain; so are a transfer's padding outputs, which hold nothing
+const xbUnspent = (notes) => notes.filter((n) => !T?.noteJustSpent?.(n.txid, n.vout) && !(n.amount != null && BigInt(n.amount) === 0n));
 // offered where the fast page's "Ready for Ethereum" has been opened (unlisted while it is new, as for TAC); a key that holds some always sees it
 const readyShown = (pub) => fastReadyOn() || !!store.get(XR_KEPT)?.[pub];
 const readyHeld = (pub) => (XR.pub === pub && XR.at ? xrOf(pub).reduce((s, n) => s + n.amount, 0n) : BigInt(store.get(XR_KEPT)?.[pub]?.v || 0));

@@ -432,6 +432,17 @@ test('the pool is asked at storage slot 70 for a spent nullifier', async () => {
   await assert.rejects(btcHoldReaders({ api: 'https://api.example' }).laneSpent('0x' + '11'.repeat(32)));
 });
 
+test('a padding output that holds nothing is refused on its own: the rest of the list registers', async () => {
+  const w = world();
+  try {
+    const k = KEY(75), held = note(75, 200_000), empty = note(76, 0);
+    w.hold(held, p2wpkh(pubOf(k))); w.hold(empty, p2wpkh(pubOf(k)));
+    const r = await w.service.register(signed(k, A, [empty, held]));
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.accepted.map((a) => a.outpoint), r.body.rejected], [[`${held.txid}:0`], [{ outpoint: `${empty.txid}:0`, why: 'empty' }]]);
+  } finally { w.done(); }
+});
+
 test('a table from before notes could wait keeps its rows counting', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'btchold-old-'));
   try {

@@ -95,6 +95,7 @@ export function createBtcHold({ store, readers, binding = null, endSec = 0, nowS
     try { live = await readers.liveSet(); } catch (err) { log('btchold: the proven notes could not be read:', err?.message || err); return { status: 503, body: { error: 'the proven notes could not be read: try again in a minute' } }; }
     const today = Math.floor(nowSec() / DAY), accepted = [], rejected = [];
     for (const n of reg.notes) {
+      if (n.amount === 0n) { rejected.push({ outpoint: n.outpoint, why: 'empty' }); continue; }      // a transfer's padding output holds nothing
       const kept = getNote.get(n.outpoint), mine = kept?.address === reg.address;
       let why = noteRefusal(n, live), hash = null, tx = null, pending = false, laneNu = null;
       try { hash = commitmentHash(n.amount, n.blinding); } catch { why = 'wrong-opening'; }

@@ -70,7 +70,7 @@ export function parseRegistration(body) {
     let amount = -1n;
     try { amount = BigInt(n?.amount); } catch { /* refused below */ }
     if (!HEX64.test(txid) || !Number.isInteger(vout) || vout < 0 || vout > 0xffff) throw new RegError('a note needs its txid and output');
-    if (amount <= 0n || amount >= 1n << 64n) throw new RegError('a note needs its amount');
+    if (amount < 0n || amount >= 1n << 64n) throw new RegError('a note needs its amount');      // zero is a real padding output: refused on its own, not the whole list
     if (!HEX64.test(blinding)) throw new RegError('a note needs its blinding');
     const outpoint = `${txid}:${vout}`;
     if (seen.has(outpoint)) throw new RegError('a note is listed twice');
