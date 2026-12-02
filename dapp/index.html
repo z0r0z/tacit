@@ -16,8 +16,8 @@
 <script src="/front-route.js?cb=3342b42f"></script>
 <script type="module" src="/px-strip.js?cb=e591019d" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=6be4f890" as="style">
-<link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
+<link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/instrument-serif-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/ibm-plex-mono-500-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=d41e9916">
+<link rel="modulepreload" href="/front/main.js?cb=8140bae5">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2301,6 +2301,97 @@ html:not([data-page="spx"]) {
   & #ws-in .opt:has(> canvas.gx-way) { background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), var(--field); }
   @media (prefers-reduced-motion: reduce) { & #sheet-wallet canvas.gx-stamp { transition: none; } }
 }
+/* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
+   and what a section holds set on cards of one make. The SPX page keeps its own look: the heads' links are not shown there. */
+html[data-page="spx"] .sec-a { display: none; }
+html:not([data-page="spx"]) {
+  --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
+  & .hero h1 { font-size: clamp(50px, 13vw, 84px); line-height: .98; }
+  /* the count, set as the crowd's is: a big figure with its words in italic beside it */
+  & .proof-row { margin-top: 52px; gap: 14px; }
+  & .proof [data-nums] { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 12px; font: italic 400 clamp(24px, 3.4vw, 32px)/1 var(--serif); color: var(--ink); }
+  & .proof b { font: normal 400 clamp(64px, 10vw, 104px)/.95 var(--serif); letter-spacing: -.025em; font-variant-numeric: lining-nums tabular-nums; }
+  /* one rhythm between sections */
+  & .sx { padding-top: 72px; }
+  & .ig { padding-top: 0; }
+  & .cw { padding: 56px 0 4px; }
+  /* one head */
+  & :is(.sech, .cw-h) { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding-bottom: 10px; border-bottom: 1px solid var(--hair-2); }
+  & :is(.sech h2, .cw-h h2, #how .sx-h h2) { margin: 0; font: 400 clamp(30px, 4vw, 40px)/1.1 var(--serif); letter-spacing: -.02em; text-align: left; }
+  & :is(.sec-a, .cw-h > a, .kept-h a, .tc-links .tl) { flex: none; padding: 7px 14px; font: 400 12px/1.4 var(--mono); color: var(--ink); text-decoration: none; white-space: nowrap; border: 1px solid var(--hair-2); border-radius: 999px; transition: background-color .15s, color .15s, border-color .15s; }
+  @media (hover: hover) { & :is(.sec-a, .cw-h > a, .kept-h a, .tc-links .tl):hover { color: var(--card); background: var(--ink); border-color: var(--ink); } }
+  @media (pointer: coarse) { & :is(.sec-a, .cw-h > a, .tc-links .tl) { padding: 10px 14px; } }
+  /* what is under the card ends on a ruled band, the live tape */
+  & .says { margin-top: 24px; }
+  & .tape { margin-top: 28px; padding: 12px 0; border-block: 1px solid var(--hair); }
+  /* One ID: the same head, its line under the rule */
+  & #how .sx-h { grid-template-columns: minmax(0, 1fr) auto; justify-items: start; align-items: center; gap: 10px 12px; margin-bottom: 16px; text-align: left; }
+  & #how .sx-h::after { content: ''; grid-area: 2 / 1 / 3 / -1; justify-self: stretch; border-top: 1px solid var(--hair-2); }
+  & #how .sx-h p { grid-area: 3 / 1 / 4 / -1; font-size: 14px; }
+  & .wd-ch { font-size: clamp(28px, 3.2vw, 36px); }
+  & .wd-end b { font-size: 27px; }
+  & .kept-h { align-items: center; font-size: 21px; }
+  /* the assets: the switch across the head of one card, the coin beside what is said of the chosen one */
+  & .tc { align-items: stretch; text-align: left; }
+  & .tc-card { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-areas: 'as as' 'stage sets'; align-items: center; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; overflow: hidden; }
+  & .tc-as { grid-area: as; justify-content: flex-start; align-self: stretch; margin: 0; padding: 14px 24px 0; border-bottom: 1px solid var(--hair); }
+  & .tc-as button { padding-bottom: 12px; margin-bottom: -1px; }
+  & .tc-stage { grid-area: stage; height: 220px; margin: 0; }
+  & .tc-tilt { scale: .72; }
+  & .tc-shadow { bottom: 14px; width: 148px; }
+  & .tc-sets { grid-area: sets; padding: 28px 28px 22px 0; }
+  & .tc-set { align-items: stretch; }
+  & .tc .tc-set .sx-h { justify-items: start; gap: 10px; margin: 0 0 20px; text-align: left; }
+  & .tc-set .sx-h h2 { margin: 0; font: 400 clamp(28px, 3.2vw, 36px)/1.1 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+  & .tc-set .sx-h h2 em { font-style: italic; }
+  & .tc-set .sx-h p { max-width: none; font-size: 14px; text-wrap: pretty; }
+  & .tc-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  & .tc-facts div { min-width: 0; padding: 14px 14px 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 14px; }
+  & .tc-facts dd { font: 400 32px/1.05 var(--serif); letter-spacing: -.01em; font-variant-numeric: lining-nums tabular-nums; }
+  & .tc-facts dt { font-size: 11.5px; line-height: 1.4; }
+  & :is(.tc-links, .tc-more) { justify-content: flex-start; }
+  & .tc-links { gap: 10px; margin-top: 22px; }
+  & .tc-links .btn { margin-right: 6px; }
+  & .tc-more { margin-top: 16px; }
+  /* integrations and community: cards that lift, as the crowd's do */
+  & .ig-l { gap: 14px; border: 0; }
+  & .pi .ig-l { gap: 14px; }
+  @media (min-width: 700px) { & .pi .ig-l { grid-template-columns: repeat(3, minmax(0, 1fr)); } & .pi .ig-l li:last-child:nth-child(odd) { grid-column: auto; } }
+  & .ig-l li { display: flex; border: 0; }
+  & .ig-l a { flex: 1; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 14px; padding: 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
+  & .ig-lg { width: 52px; height: 52px; border-radius: 13px; }
+  & .ig-go { align-self: start; }
+  & .ig-p { margin-top: 14px; }
+  & .cw-l a { background: var(--card); border-radius: 18px; transition: border-color .15s, transform .2s, box-shadow .2s; }
+  & .cw-art img { box-shadow: 0 0 0 2px var(--card); }
+  & .cw-l b { font-size: 40px; }
+  @media (hover: hover) { & :is(.ig-l, .cw-l) a:hover { border-color: var(--hair-2); transform: translateY(-3px); box-shadow: 0 10px 24px -14px rgba(0,0,0,.35); } & .ig-l a:hover .ig-lg { transform: none; } }
+  @media (max-width: 1100px) { & .tc-links .btn { flex: 1 0 100%; margin: 0 0 2px; } & .tc-links .tl { flex: 1 1 auto; text-align: center; } }
+  @media (min-width: 761px) and (max-width: 900px) { & .tc-facts dd { font-size: 27px; } }
+  @media (max-width: 760px) {
+    & .tc-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'as' 'stage' 'sets'; }
+    & .tc-as { max-width: none; padding: 12px 8px 0; }
+    & .tc-stage { height: 136px; margin-top: 12px; }
+    & .tc-tilt { scale: .5; }
+    & .tc-shadow { bottom: 8px; width: 104px; }
+    & .tc-sets { padding: 14px 14px 18px; }
+  }
+  @media (max-width: 640px) {
+    & .sx { padding-top: 56px; }
+    & .cw { padding-top: 40px; }
+    & .proof-row { margin-top: 40px; }
+    & .wd-ch { font-size: 24px; }
+    & .wd-end b { font-size: 22px; }
+    & .tc-links { gap: 8px; }
+    & .tape { margin-top: 22px; }
+    & .tc-facts { gap: 8px; }
+    & .tc-facts div { padding: 10px 8px; }
+    & .tc-facts dd { font-size: clamp(19px, 5.6vw, 24px); }
+    & .tc-facts dt { font-size: 10.5px; }
+    & .cw-l b { font-size: 32px; }
+  }
+  @media (max-width: 360px) { & .cw-h h2 { font-size: 26px; } & .cw-h { gap: 6px; } & .cw-h > a { padding: 6px 9px; font-size: 11px; } & .tc-facts { gap: 6px; } & .tc-facts div { padding: 9px 6px; } & .tc-facts dd { font-size: 17px; } }
+}
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
 <link rel="stylesheet" href="/swap/card.css?cb=6be4f890" media="print">
@@ -2817,7 +2908,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 
   <section class="sx" id="how" aria-labelledby="wd-h">
-    <div class="sx-h"><h2 id="wd-h">One ID, <em>both chains</em>.</h2><p><span>Sealed on Bitcoin.</span> <span>Proven across.</span> <span>Private on Ethereum.</span></p></div>
+    <div class="sx-h"><h2 id="wd-h">One ID, <em>both chains</em>.</h2><a class="sec-a" href="/bridge/">Bridge <span aria-hidden="true">→</span></a><p><span>Sealed on Bitcoin.</span> <span>Proven across.</span> <span>Private on Ethereum.</span></p></div>
     <div class="wd" role="group" aria-labelledby="wd-h">
       <div class="wd-top">
         <span class="wd-ch"><svg class="tk" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin</span>
@@ -2851,6 +2942,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </section>
 
   <section class="sx tc" id="tac" aria-labelledby="tc-h">
+    <div class="sech"><h2 id="as-h">Assets</h2><a class="sec-a" href="/etch/">Etch your own <span aria-hidden="true">→</span></a></div>
+    <div class="tc-card">
+    <div class="tc-as" role="tablist" aria-label="Tacit’s assets">
+      <button type="button" role="tab" id="tc-t-tac" aria-controls="tc-tac" aria-selected="true" data-tc="tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button>
+      <button type="button" role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" tabindex="-1" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</button>
+      <button type="button" role="tab" id="tc-t-cbtc" aria-controls="tc-cbtc" aria-selected="false" tabindex="-1" data-tc="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</button>
+      <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
+    </div>
     <div class="tc-stage" aria-hidden="true">
       <div class="tc-hand"><div class="tc-tilt"><div class="tc-coin">
         <div class="tc-edge"><i style="transform:translateZ(-7.00px);background:hsl(38 8% 14%)"></i><i style="transform:translateZ(-6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(-5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(-5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(-4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(-3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(-3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(-2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(-1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(-1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(-0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(0.33px);background:hsl(38 8% 34%)"></i><i style="transform:translateZ(1.00px);background:hsl(38 8% 31%)"></i><i style="transform:translateZ(1.67px);background:hsl(38 8% 29%)"></i><i style="transform:translateZ(2.33px);background:hsl(38 8% 26%)"></i><i style="transform:translateZ(3.00px);background:hsl(38 8% 24%)"></i><i style="transform:translateZ(3.67px);background:hsl(38 8% 21%)"></i><i style="transform:translateZ(4.33px);background:hsl(38 8% 19%)"></i><i style="transform:translateZ(5.00px);background:hsl(38 8% 17%)"></i><i style="transform:translateZ(5.67px);background:hsl(38 8% 16%)"></i><i style="transform:translateZ(6.33px);background:hsl(38 8% 15%)"></i><i style="transform:translateZ(7.00px);background:hsl(38 8% 14%)"></i></div>
@@ -2858,13 +2957,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="tc-face tc-back"><svg class="tc-btc"><use href="#c-btc"/></svg><svg class="tc-eth"><use href="#c-eth"/></svg></div>
       </div></div></div>
       <div class="tc-shadow"></div>
-    </div>
-    <p class="tc-idea">Anyone can <a href="/etch/">etch their own</a>.</p>
-    <div class="tc-as" role="tablist" aria-label="Tacit’s assets">
-      <button type="button" role="tab" id="tc-t-tac" aria-controls="tc-tac" aria-selected="true" data-tc="tac"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>TAC</button>
-      <button type="button" role="tab" id="tc-t-teth" aria-controls="tc-teth" aria-selected="false" tabindex="-1" data-tc="teth"><svg class="tk" aria-hidden="true"><use href="#tk-teth"/></svg>tETH</button>
-      <button type="button" role="tab" id="tc-t-cbtc" aria-controls="tc-cbtc" aria-selected="false" tabindex="-1" data-tc="cbtc"><svg class="tk" aria-hidden="true"><use href="#tk-cbtc"/></svg>cBTC</button>
-      <button type="button" role="tab" id="tc-t-cusd" aria-controls="tc-cusd" aria-selected="false" tabindex="-1" data-tc="cusd"><svg class="tk" aria-hidden="true"><use href="#tk-cusd"/></svg>cUSD</button>
     </div>
     <div class="tc-sets">
     <div class="tc-set on" id="tc-tac" role="tabpanel" aria-labelledby="tc-t-tac">
@@ -2908,11 +3000,12 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="tc-more"><button type="button" data-asset="cusd">About cUSD</button></p>
     </div>
     </div>
+    </div>
   </section>
 
   <div class="sx pi">
   <section class="ig" aria-labelledby="ig-h">
-    <h2 class="ig-k" id="ig-h">Integrations</h2>
+    <div class="sech"><h2 class="ig-k" id="ig-h">Integrations</h2><a class="sec-a" href="/build/">Build <span aria-hidden="true">→</span></a></div>
     <ul class="ig-l">
       <li><a href="https://zswap.wei.limo" rel="noopener">
         <svg class="ig-lg" aria-hidden="true"><use href="#lg-zfi"/></svg>
@@ -3114,6 +3207,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=d41e9916"></script>
+<script type="module" src="/front/main.js?cb=8140bae5"></script>
 </body>
 </html>

@@ -14864,8 +14864,7 @@ function hxPromoStart() {
   SWC.promo = 'shown'; SWC.promoWas = { tab: HX.tab, flow: HX.flow };
   HX.tab = 'swap'; HX.flow = null; SWC.ask = new URLSearchParams(HX_PROMO);
   // the card holds the height the lane ends at (styles: data-hx-first) until the visitor's first press here, so nothing under it moves by itself: not while the lane loads
-  // and fills in, not if it is drawn again shorter, and not when, with no provider online, the card goes back to what it would have been. A gap under the card is better
-  // than the page jumping a few seconds in. (hxPromoOff lets it go as well: it follows a press.)
+  // and fills in, and not if it is drawn again shorter. (hxPromoOff lets it go as well: it follows a press. With no provider online, hxPromoShrink does.)
   const root = document.documentElement, free = () => { delete root.dataset.hxFirst; };
   root.dataset.hxFirst = 'lane'; SWC.promoFree = free;
   for (const ev of ['pointerdown', 'keydown']) $('#hx')?.addEventListener(ev, free, { once: true, capture: true });
@@ -14878,6 +14877,21 @@ function hxPromoBack() {
   if (HX.tab !== 'swap' || HX.flow) return;      // a link or a press has since taken the card elsewhere: it stays where it was taken
   HX.tab = was.tab; HX.flow = was.flow; HX.q = null; SWC.ask = HX.flow ? null : new URLSearchParams(HX.swq);
   paintHx();
+  setTimeout(hxPromoShrink, 500);
+}
+// The usual card is shorter than the lane whose height was held: once it is drawn the hold is let go and the card eases down to its own height, so no empty
+// space is left under its button. A visitor who has scrolled right past the card keeps the hold until it is seen again, so nothing moves under what they read.
+function hxPromoShrink() {
+  const root = document.documentElement, hx = $('#hx');
+  if (!hx || !root.dataset.hxFirst) return;
+  const go = () => {
+    if (!root.dataset.hxFirst) return;
+    const held = hx.offsetHeight; delete root.dataset.hxFirst;
+    const own = hx.offsetHeight;
+    if (held > own && !matchMedia('(prefers-reduced-motion: reduce)').matches) hx.animate([{ minHeight: `${held}px` }, { minHeight: `${own}px` }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+  };
+  if (hx.getBoundingClientRect().bottom > 0 || !('IntersectionObserver' in window)) return go();
+  new IntersectionObserver((es, io) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); } }).observe(hx);
 }
 // the visitor chose something else (pressed another tab, or took the card off the lane): the promo is over in this browser, and from here the card remembers as it always has
 function hxPromoOff() { if (SWC.promo !== 'shown') return; SWC.promo = 'off'; SWC.promoFree?.(); store.set(HX_PROMO_OFF, 1); }
