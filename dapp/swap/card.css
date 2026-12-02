@@ -416,6 +416,8 @@
 .swc .rcpt { padding: 0; border: 0; }
 .swc .acts { border: 0; }
 .swc .ack input[type="checkbox"] { accent-color: var(--ink); }
+.swc #btc .ack label[hidden] { display: none; }
+.swc #btc .ack input[inputmode="numeric"] { width: 64px; height: 28px; padding: 0 8px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; }
 .swc .mid .flip { display: grid; margin: -18px 0 0 -18px; }
 .swc .btn:hover:not(:disabled), .swc .btn:active:not(:disabled) { transform: none; box-shadow: none; }
 .swc .tk.sm { width: 18px; height: 18px; }
