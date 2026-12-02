@@ -1728,18 +1728,21 @@ function proveBar(status, secs) {
   return () => { if (el.__bar === bar) el.__bar = null; bar.remove(); };
 }
 let homeActivity = null, homeActivityPub = null;
+function paintHomeActivity(items) {
+  if (!homeActivity || !S.key) return;
+  const pub = S.key.pubHex;
+  const history = activityHistory(items.filter((item) => item.pub === pub));
+  const active = history.find((item) => !actDone(item));
+  const item = active || history[0];
+  homeActivity.update(item && HMH.balanceHidden ? { ...item, label: 'Transaction' } : item, { inProgress: !!active });
+  homeActivityPub = pub;
+}
 function hxLivePaint(items) {
   const hx = $('#hx');
   if (!hx) return;
   let el = hx.querySelector(':scope > .hx-live');
   const on = items.filter((x) => !actDone(x));
-  if (homeActivity && S.key) {
-    const pub = S.key.pubHex;
-    const history = activityHistory(items.filter((item) => item.pub === pub));
-    const active = history.find((item) => on.includes(item));
-    homeActivity.update(active || history[0], { inProgress: !!active });
-    homeActivityPub = pub;
-  }
+  paintHomeActivity(items);
   if (!on.length) { el?.remove(); return; }
   if (!el) { el = Object.assign(document.createElement('button'), { type: 'button', className: 'hx-live' }); el.onclick = () => openAct(); hx.prepend(el); }
   const it = on[0], more = on.length - 1, eta = it.kind === 'job' ? boardEta() : null;
@@ -1834,6 +1837,8 @@ function tpgPayLink(...a) { if (TAC_CODE) return TAC_CODE.tpgPayLink(...a); with
 function tpgTab(...a) { if (TAC_CODE) return TAC_CODE.tpgTab(...a); withTac(() => { tpgTab(...a); }); }
 function tacPoolOpen(...a) { if (TAC_CODE) return TAC_CODE.tacPoolOpen(...a); withTac(() => { tacPoolOpen(...a); }); }
 function tacPool(...a) { if (TAC_CODE) return TAC_CODE.tacPool(...a); return tacReady().then(() => TAC_CODE.tacPool(...a)); }
+function tcard() { if (TAC_CODE) return TAC_CODE.tcard(); }
+function openHomeStake() { return TAC_CODE.openHomeStake(); }
 function tcardQuote(...a) { if (TAC_CODE) return TAC_CODE.tcardQuote(...a); }
 function tacNotesOpen(...a) { if (TAC_CODE) return TAC_CODE.tacNotesOpen(...a); withTac(() => { tacNotesOpen(...a); }); }
 const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], a[href^="/chain/"]')) tacReady().catch(() => {}); };
@@ -3149,7 +3154,7 @@ function openSheet(name) {
 function rerender(name) {
   if (name === 'tac' && homeStakeActive()) {
     if (running(name)) { deferred.add(name); return; }
-    if ($('#tpg-card', transactionDialog) && TAC_CODE) keep($('#tpg-card'), TAC_CODE.tcard);
+    if ($('#tpg-card', transactionDialog) && TAC_CODE) keep($('#tpg-card'), tcard);
     return;
   }
   const d = $(`#sheet-${name}`);
@@ -10346,7 +10351,7 @@ function paintDash0() {
     const n = window.tacitBridges?.().under || 0;
     if (n) due.push([n === 1 ? 'A bridge is under way in this browser. Open your Tacit wallet to follow it and send its next step.' : `${n} bridges are under way in this browser. Open your Tacit wallet to follow them and send their next steps.`, 'key', 'Open your Tacit wallet']);
   }
-  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span>${t}</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
+  const dueHtml = html`${due.map(([t, go, label, href]) => html`<div class="callout${Array.isArray(go) ? ' claim' : ''}"><span class="dash-due-detail">${t}</span><span class="dash-due-masked">Wallet action needs attention.</span>${Array.isArray(go) ? html`<span class="cl-do">${go.map(([g, l]) => html`<button class="btn ghost" type="button" data-dash-do="${g}">${l}</button>`)}</span>`
     : href ? html`<a class="btn ghost" href="${href}" target="_blank" rel="noopener">${label}</a>`
     : String(go).startsWith('hop:') ? html`<button class="btn ghost" type="button" data-chainhop="${go.slice(4)}">${label}</button>`
     : label ? html`<button class="btn ghost" type="button" data-dash-do="${go}">${label}</button>` : html``}</div>`)}`.s;
@@ -14708,7 +14713,7 @@ async function homeStakeLoad() {
     if (session !== homeStakeSession || !homeStakeActive()) return;
     if (!chainOn()) throw new Error('Tacit chain unavailable');
     transactionDialog.append($('#tpg-card'));
-    TAC_CODE.openHomeStake();
+    openHomeStake();
     homeStakeStatus.hidden = true;
   } catch {
     if (session !== homeStakeSession || !homeStakeActive()) return;
@@ -14853,15 +14858,15 @@ function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mob
     const share = usd > 0 ? usd / total * 100 : 0;
     return share > 0 && share < 0.1 ? '<0.1%' : `${Number(share.toFixed(1))}%`;
   };
-  const lead = held.find((group) => group.id === 'private') || held[0];
-  const caption = lead ? `${lead.name} ${HMH.balanceHidden ? 'share' : shareText(lead.usd)}` : 'Balance breakdown';
+  const lead = HMH.balanceHidden ? null : held.find((group) => group.id === 'private') || held[0];
+  const caption = lead ? `${lead.name} ${shareText(lead.usd)}` : 'Balance breakdown';
   const badgeLabel = $('.mh-portfolio-caption', badge);
   if (badgeLabel.textContent !== caption) badgeLabel.textContent = caption;
   badge.setAttribute('aria-label', lead ? `Portfolio balance breakdown, ${caption}` : 'Portfolio balance breakdown');
 
   // The ring’s segments account for the priced holdings in the headline.
   let end = 0;
-  const stops = held.map((group, i) => {
+  const stops = HMH.balanceHidden ? [] : held.map((group, i) => {
     const start = end;
     end = i === held.length - 1 ? 100 : end + (group.usd / total) * 100;
     return `${PF_HUE[group.id]} ${start}% ${end}%`;
@@ -14991,7 +14996,7 @@ function hxHomePaint() {
   paintHomeHoldings();
   const deposits = ['eth', 'tac', 'borrow', 'usdt'].flatMap(pendingFor).filter((p) => p.ticker);
   const first = deposits[0], link = first && DASH_DO[first.sheet][0];
-  const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
+  const view = first ? html`<div class="mh-breakdown"><a class="mh-detail" href="#${link}" data-link="${link}"><span>${deposits.length === 1 ? 'Deposit to finish' : 'Deposits to finish'}</span><span>${HMH.balanceHidden ? '' : deposits.length === 1 ? `${fmt(first.value, first.dec, 6)} ${first.shown}` : deposits.length}<span class="mh-arrow" aria-hidden="true">→</span></span></a></div>` : html``;
   if (depositRow.__view !== view.s) {
     const focused = depositRow.contains(document.activeElement);
     depositRow.__view = view.s;
@@ -15037,10 +15042,8 @@ function hxHomeInit() {
   $('#mh-portfolio-value').onclick = () => {
     HMH.balanceHidden = !HMH.balanceHidden;
     setWalletMasked(HMH.balancePub, HMH.balanceHidden);
-    const summary = mobilePortfolioSummary();
-    paintHeaderTotal(summary);
-    hxHomePortfolioPaint(summary);
-    paintHomeHoldings();
+    hxHomePaint();
+    paintHomeActivity(listed());
   };
   const portfolioBadge = $('#mh-portfolio-badge');
   portfolioBadge.onclick = (event) => {
