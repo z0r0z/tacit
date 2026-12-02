@@ -224,6 +224,8 @@ function keptLine(it) {
 }
 function againLine(it) {
   if (it.status !== 'failed' || (it.kind !== 'job' && it.kind !== 'op') || otherKey(it)) return '';
+  // an action whose last step was never sent (a bridge whose burn was not): one press fills its form again
+  if (it.kind === 'op' && it.again && !(it.steps || []).some((x) => x.main)) return html`<div class="brr-a"><button class="btn ghost" type="button" data-act-resume="${it.id}">${it.again.word}</button></div>`;
   const s = String(it.err || '');
   // A wrap whose deposit is in the pool and only waits for its settle: Finish is the way on, never a second deposit.
   if (/press Finish to make it private/i.test(s)) return html`<div class="brr-a"><button class="btn ghost" type="button" data-act-finish="${it.sheet || ''}">Finish</button></div>`;

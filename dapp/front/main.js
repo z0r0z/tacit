@@ -776,9 +776,14 @@ function runJob(run, jobId, step, self = null) {
   if (to?.one && !run.op) { run.op = `op:${Date.now().toString(36)}${(++runSeq).toString(36)}`; RUN_OF.set(run.op, run); }
   JOBS.set(jobId, { run, in: run.nest || (to?.one ? run.op : null), label: main ? to?.label || run.label : step.step || step, self });
   if (to && !run.away && !OWN_JOB.test(jobId)) { try { handoff(run, main, step); } catch (e) { console.error('hand-off', e); } }
-  else if (to?.doing && main && run.away) { const d = document.querySelector(`[data-op="${run.op}"] .hx-step`); if (d) d.textContent = `${stepWord(to.steps, to.steps)}${to.doing}. ${KEEP_OPEN}`; }
+  else if (main && run.away) {
+    run.midway = false; letSleep();
+    const d = document.querySelector(`[data-op="${run.op}"] .hx-step`), h = d?.parentElement.querySelector('.hx-head');
+    if (h) { h.textContent = '✓ Sent to the relay'; h.classList.add('ok'); }
+    if (d) d.textContent = to?.doing ? `${stepWord(to.steps, to.steps)}${to.doing}. ${KEEP_OPEN}` : KEEP_OPEN;
+  }
   if (!to?.one) return;
-  const op = actGet(run.op) || actPut(run.op, { kind: 'op', label: to.label, steps: [], status: 'pending', pub: run.pub, notes: runNotes(run), dest: to.dest || null, closing: to.done || undefined, mid: to.mid || undefined, share: to.share || undefined, sheet: run.sheet || undefined, own: OWN_JOB.test(jobId) ? (DEV_JOB.test(jobId) ? 'device' : true) : undefined });
+  const op = actGet(run.op) || actPut(run.op, { kind: 'op', label: to.label, steps: [], status: 'pending', pub: run.pub, notes: runNotes(run), dest: to.dest || null, closing: to.done || undefined, mid: to.mid || undefined, share: to.share || undefined, again: to.again || undefined, sheet: run.sheet || undefined, own: OWN_JOB.test(jobId) ? (DEV_JOB.test(jobId) ? 'device' : true) : undefined });
   { const nk = runNotes(run); if (nk) op.notes = nk; }
   for (const t of run.txs.splice(0)) { const x = actGet(t.id); if (x) { x.in = run.op; op.steps.push({ id: t.id, main: false, step: t.step, doing: t.doing }); } }
   op.steps.push({ id, main, step: main ? null : step.step, doing: main ? null : step.doing });
@@ -786,9 +791,20 @@ function runJob(run, jobId, step, self = null) {
   actSave(); paintAct();
 }
 const KEEP_OPEN = 'Keep this page open until it is sent.';
+// A run with steps still to send waits on this page, and a phone that locks its screen suspends the page: the screen is kept on until the last step is with the
+// relay, and leaving the page asks first (see the beforeunload below).
+let WAKE = null;
+const midway = () => [...RUNS].some((r) => r.live && r.midway);
+function keepAwake() {
+  if (!midway() || WAKE || document.visibilityState !== 'visible') return;
+  navigator.wakeLock?.request('screen').then((w) => { WAKE = w; w.addEventListener('release', () => { if (WAKE === w) WAKE = null; }); letSleep(); }, () => {});
+}
+function letSleep() { if (WAKE && !midway()) { WAKE.release().catch(() => {}); WAKE = null; } }
+document.addEventListener('visibilitychange', keepAwake);
 const stepWord = (n, of) => (of ? `Step ${n} of ${of}: ` : '');
 function handoff(run, main = true, step = null) {
   run.away = true;
+  if (!main) { run.midway = true; keepAwake(); }
   try { run.to.clear?.(); } catch {}
   deferred.add(run.sheet);
   run.release(true);
@@ -797,8 +813,8 @@ function handoff(run, main = true, step = null) {
   if (!el) return;
   const act = html`<button class="btn ghost" type="button" data-act-open>Follow it in Activity</button>`;
   const where = run.to.dest ? html` → ${run.to.dest}` : '';
-  say(el, !main ? html`<div data-op="${run.op}"><b class="ok">✓ Sent to the relay</b>
-      ${step?.doing && !run.to.dest ? html`<div class="hx-step">${stepWord(1, run.to.steps)}${step.doing}. ${KEEP_OPEN}</div>` : html`<div class="hx-step">${run.to.label}${where}: its first step is with the relay and more follow. Keep this page open until the last is sent; Activity shows each.</div>`}${act}</div>`
+  say(el, !main ? html`<div data-op="${run.op}"><b class="hx-head">${run.to.steps > 1 ? `Step 1 of ${run.to.steps} is with the relay` : 'Step 1 is with the relay'}</b>
+      ${step?.doing && !run.to.dest ? html`<div class="hx-step">${step.doing}. Not finished yet: keep this page open, and the rest is sent by itself.</div>` : html`<div class="hx-step">${run.to.label}${where}: its first step is with the relay and more follow. Keep this page open until the last is sent; Activity shows each.</div>`}${act}</div>`
     : run.to.one ? html`<div data-op="${run.op}"><b class="ok">✓ Sent to the relay</b>
       <div>${run.to.label}${where}. ${run.to.mine ? `It is proved in about a minute, then sent from your account. ${KEEP_OPEN}` : 'It is proved in about a minute and then goes through on its own: you can close this or start something else.'}</div>${act}</div>`
     : html`<div data-batch="${run.n}"><b class="ok">✓ Sent to the relay</b>
@@ -815,7 +831,7 @@ function runFail(run, el, e) {
   else toast(html`${run.to?.label || 'It'} stopped: ${errText(e)}`, true, 9000);
 }
 function endRun(run) {
-  run.live = false;
+  run.live = false; run.midway = false; letSleep();
   HXW.clear(); L2BAL.at = 0;
   if (run.op) opSync(run.op);
   batchLine(run);
@@ -852,7 +868,7 @@ function opSync(id) {
     const unlanded = /deposit .*not on chain/i.test(why);
     patch = { status: bad.it?.status || 'unknown', err: unlanded && kept ? 'Your deposit confirmed, but the relay had not seen it yet. Wait a minute, then press Finish to make it private. Do not send it again.' : unlanded ? 'Your deposit has not reached the chain, so nothing was taken. Check the deposit transaction in your wallet, and start this again only if it did not confirm.' : kept ? `Your deposit is safe in the pool: press Finish to make it private. ${noRetry(why)}`.trim() : bad.main ? why : `${bad.step} did not go through: ${why}` };
   }
-  else if (!live && !main && last?.it && ended(last.it)) patch = { status: 'failed', err: `The first part went through${last.step ? ` (${String(last.step).toLowerCase()})` : ''}, but the rest did not start. What it made is in your balance: start it again.` };
+  else if (!live && !main && last?.it && ended(last.it)) patch = { status: 'failed', err: `The first part went through${last.step ? ` (${String(last.step).toLowerCase()})` : ''}, but ${op.again?.unsent || 'the rest did not start. What it made is in your balance: start it again.'}` };
   else patch = { status: steps.length > 1 || (last?.it && last.it.status !== 'pending') ? 'proving' : 'pending' };
   actPut(id, patch);
 }
@@ -993,7 +1009,7 @@ function actSaid(it, prev) {
   const link = it.hash ? html`<a href="${txUrl(it)}" target="_blank" rel="noopener">${txMark(it)}${txSite(it)} ↗</a>${tsLink(it)}` : '';
   const good = it.status === 'settled' || it.status === 'confirmed', bad = it.status === 'failed' || it.status === 'unknown';
   const line = it.kind === 'op' && (good || bad) ? document.querySelector(`[data-op="${it.id}"]`)?.closest(STATUS_AT) : null;
-  if (line) say(line, good ? html`<span class="ok">✓ ${it.label}: ${it.mid || 'done.'}</span>${it.dest ? html` Now at ${it.dest}.` : ''}${it.closing ? html` ${it.closing}` : ''}${it.share ? html` <button class="link" type="button" data-share="${it.share}">Copy a note for them</button>` : ''} ${link}` : html`<span class="err">${it.label} did not go through: ${linked(failText(it))}</span>`);
+  if (line) say(line, good ? html`<span class="ok">✓ ${it.label}: ${it.mid || 'done.'}</span>${it.dest ? html` Now at ${it.dest}.` : ''}${it.closing ? html` ${it.closing}` : ''}${it.share ? html` <button class="link" type="button" data-share="${it.share}">Copy a note for them</button>` : ''} ${link}` : html`<span class="err">${it.label} did not go through: ${linked(failText(it))}</span>${resumable(it) ? html` <button class="link" type="button" data-act-resume="${it.id}">${it.again.word}</button>` : ''}`);
   const shown = !!line && inView;
   const spn = ownJob(it.id) || it.own;
   if ((it.kind === 'job' || it.kind === 'op') && prev == null && !ended(it)) {
@@ -1786,6 +1802,20 @@ document.addEventListener('click', (e) => {
   const ps = (P.scan?.pending || []).filter((x) => x.ticker), p = ps.find((x) => x.sheet === b.dataset.actFinish) || ps[0];
   dashDo(p ? p.sheet : b.dataset.actFinish || 'tac');
 });
+// An action whose last step was never sent (a bridge whose burn was not): its form again, filled with the same amount.
+function resumable(it) { return !!it?.again && !(it.steps || []).some((s) => s.main); }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest?.('[data-act-resume]');
+  if (!b) return;
+  e.preventDefault();
+  const again = actGet(b.dataset.actResume)?.again;
+  $('#sheet-act')?.close();
+  if (!again) return;
+  if (!S.key) { openSheet('wallet'); getUx().catch(() => {}); return; }
+  if (again.seg) XSEG[again.seg] = 'out';
+  hxDraft({ mode: again.mode, amt: again.amt });
+  openLink(again.link);
+});
 document.addEventListener('click', (e) => {
   const b = e.target.closest?.('[data-act-again]');
   if (!b) return;
@@ -1858,7 +1888,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=8fca91c1').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=1e0002a7').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
@@ -2729,12 +2759,12 @@ function pfPageView() {
     const open = PFP.open === a.id, acts = PF_ACTS[a.id] || (a.id.startsWith('usd:') ? PF_ACTS.usd : null);
     return html`<li><button class="ppg-row" type="button" data-pf-open="${a.id}" aria-expanded="${open ? 'true' : 'false'}"><span class="ppg-ic">${pfMark(a)}</span><span><b>${a.name}</b>${PF_FULL[a.id] ? html` <span class="ppg-full">${PF_FULL[a.id]}</span>` : ''}<span class="ppg-tags">${a.rows.map((r) => html`<span class="ppg-tag">${dot(r.place)}${amount(r)} ${r.placeName}</span>`)}</span></span><span class="ppg-r num"><b>${a.v != null ? fmt(a.v, a.dec, a.max) : '—'}</b>${a.usd != null && a.usd >= 0.005 ? html`<small>${usdFmt(a.usd)}</small>` : ''}</span></button><ul class="wbal ppg-more"${open ? '' : ' hidden'}>${a.rows.map((r) => row({ ...r, note: pfWhere(r), errAt: r.placeName }))}</ul>${open && acts ? html`<div class="ppg-acts">${acts.map(([t, href]) => html`<a class="ppg-go" href="${href}">${t}</a>`)}</div>` : ''}</li>`;
   };
-  // what waits on the holder: the page already knows each of these, and each opens what its own row opens
+  // what waits on the holder: the page already knows each of these, and each opens what its own row opens. A token held on Bitcoin that could come back is not one:
+  // holding it there is the point of bridging it, and its row opens the way back.
   const go = (r, word) => (r.href ? html`<a class="ppg-go" href="${r.href}">${word}</a>` : r.open ? html`<button class="ppg-go" type="button" data-dash-open="${r.open}">${word}</button>` : '');
   const needs = [];
   for (const g of groups) for (const r of g.rows) {
-    if (r.ready > 0) needs.push(html`<div class="ppg-need hot"><span><b>${r.ready} ${r.label} note${r.ready === 1 ? '' : 's'} ready to bring back</b> · on Bitcoin</span>${go(r, 'Bring back')}</div>`);
-    else if (r.live && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r, 'Claim')}</div>`);
+    if (r.live && typeof r.meta === 'string' && /to claim|^claim by/.test(r.meta)) needs.push(html`<div class="ppg-need hot"><span><b>${r.label}</b> · ${r.meta}</span>${go(r, 'Claim')}</div>`);
   }
   const moving = listed().filter((x) => !actDone(x)).length;
   if (moving) needs.push(html`<div class="ppg-need"><span>${moving} thing${moving === 1 ? '' : 's'} in motion</span><button class="ppg-go" type="button" data-pf-act>Follow</button></div>`);
@@ -3779,7 +3809,7 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
     return w;
   };
   const line = () => (status.id && document.getElementById(status.id)) || status;
-  await proveOr({ run, types: ['transfer'], held: true, label: doing, sheet: run.sheet, then: 'Your note is ready. Press the button again to send it.', carry: 'press the button again to carry on from there', status: line,
+  try { await proveOr({ run, types: ['transfer'], held: true, label: doing, sheet: run.sheet, then: 'Your note is ready. Press the button again to send it.', carry: 'press the button again to carry on from there', status: line,
     wait: stepWait, go: (x) => cut(0n, { selfSettle: x.selfSettle, waitOpts: x.waitOpts }),
     ...(ANYONE_K.has(k) ? { anyoneK: k, anyone: (y) => {
       const p = sum >= amount + BigInt(y.fee) ? picked : cutPick(k, amount + BigInt(y.fee), y.run).picked;
@@ -3798,7 +3828,13 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
         const fee2 = t.ladderFee(fee * 2n);
         if (/fee below the current floor/i.test(e0?.message || '') && sum >= amount + fee2) await cut(fee2, { waitOpts: stepWait() }); else throw e0;
       }
-    } });
+    } }); }
+  catch (e) {
+    // the page lost sight of the step (a dropped connection, a very long wait) while it may well still go through: watch for the note it makes, and carry on
+    if (!(waitRanOut(e) && run.away)) throw e;
+    for (let i = 0; i < 90; i++) { await sleep(10e3); await scanIfNew().catch(() => {}); if ((n = take())) return n; }
+    throw e;
+  }
   for (let i = 0; i < 6; i++) {
     await scanIfNew();
     if ((n = take())) return n;
@@ -4468,7 +4504,13 @@ function wireHeld(el, status, a = XA.teth) {
 }
 async function xoBurnNow({ run, a, x, ready, pub, status, line, where, sheet = a.sheet, clear, after }) {
   const amtText = `${fmt(x.units, xdec(a), a.dp)} ${a.ticker}`;
-  run.go({ label: `Bridge ${amtText} to Bitcoin`, status: line, clear });
+  // A burn takes a note of exactly this size: without one, a split or a combine is sent first, and this page sends the burn once that note shows.
+  // `again` fills this form once more if the burn is never sent (a page closed or stopped in between), where one press finishes it with that note.
+  if (!P.scan) await scanPrivate().catch(() => {});
+  const cut = !!P.scan?.[a.k]?.notes && !freeNotes(P.scan[a.k].notes).some((n) => BigInt(n.value) === x.units);
+  run.go({ label: `Bridge ${amtText} to Bitcoin`, status: line, clear, ...(cut ? { steps: 2, doing: 'Burning it on Ethereum for Bitcoin' } : {}),
+    ...(a.runtime || a.redeem ? {} : { again: { link: xoLink(a), mode: a.pre, amt: plain(x.units, xdec(a)), seg: a.seg ? a.key : null, word: 'Finish bridging',
+      unsent: 'the bridge itself was never sent: nothing was burned, and your notes are ready for it.' } }) });
   try {
     const [t, ux] = await Promise.all([getUx(), xoUx()]), priv = walletPriv();
     run.say(status, 'Checking Bitcoin and the proof once more…');
@@ -8600,7 +8642,7 @@ const zapDone = (id) => { try { localStorage.setItem(ZAPS_KEY, JSON.stringify(za
 const zapUnit = 10n ** 10n, ZAP_FROM = 26269000;
 const ZAP_SPLIT_GAS = 140000n, ZAP_SLIP = 50n;
 let ZAP_LIVE = 0;
-addEventListener('beforeunload', (e) => { if (ZAP_LIVE) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', (e) => { if (ZAP_LIVE || midway()) { e.preventDefault(); e.returnValue = ''; } });
 const zapVenues = () => (zapVenues.v ||= makeEvmTradeVenues({ keccak256: keccak_256,
   ethCall: (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: o.value } : {}), ...(o.gas ? { gas: o.gas } : {}) }, block]) }));
 // The pool read a zap is sized on: at the newest block any node reports. The nodes answer from one to two blocks apart, and the pool trades about every
