@@ -11,7 +11,7 @@ import { openStore } from '../src/lib/points-store.js';
 import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
 import { createMine } from '../src/lib/points-mine-service.js';
 import { createBtcHold, btcHoldReaders, backPayCfg } from '../src/lib/points-btchold-service.js';
-import { TETH_ASSET, UNIT, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf, commitPoint, verifyBip340, btcHoldText as serverText, BTCHOLD_MAX_NOTES as serverMax } from '../src/lib/points-btchold.js';
+import { TETH_ASSET, UNIT, boundNullifier, boundTarget, chainBinding, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf, commitPoint, verifyBip340, btcHoldText as serverText, BTCHOLD_MAX_NOTES as serverMax } from '../src/lib/points-btchold.js';
 import { btcHoldText, BTCHOLD_MAX_NOTES } from '../../dapp/btchold-claim.js';
 import { signSchnorr, verifySchnorr, pedersenCommit } from '../../dapp/bulletproofs.js';
 import { secp, sha256, ripemd160, bytesToHex, hexToBytes, keccak_256 } from '../../dapp/vendor/tacit-deps.min.js';
@@ -36,22 +36,30 @@ function signed(key, address, notes) {
   return { address, pubkey: pubOf(key), sig: bytesToHex(sig), notes: notes.map((x) => ({ txid: x.txid, vout: x.vout, amount: String(x.amount), blinding: x.blinding })) };
 }
 
+const BINDING = '0x' + '5a'.repeat(32), OTHER = '0x' + '6b'.repeat(32);
+// the envelope of a bound transfer to `binding`, as the first input's witness carries it (tests/fastbridge-bound-wire.test.mjs reads a real one with the same reader)
+const boundWitness = (binding) => {
+  const payload = Uint8Array.of(0x39, ...hexToBytes(binding.slice(2)), ...new Uint8Array(40));
+  return ['00'.repeat(64), bytesToHex(Uint8Array.of(32, ...new Uint8Array(32), 0xac, 0x00, 0x63, 5, ...new TextEncoder().encode('TACIT'), 1, 1, payload.length, ...payload, 0x68)), 'c0'];
+};
+
 // the service on a temp store, with a chain it reads: the reflection's live set, transactions (output scripts) and spends
-function world({ endSec = T(D0 + 60), limits } = {}) {
+function world({ endSec = T(D0 + 60), limits, binding = BINDING } = {}) {
   const clock = { t: T(D0, 1) }, dir = mkdtempSync(join(tmpdir(), 'btchold-'));
-  const chain = { live: Object.assign(new Map(), { height: 900 }), txs: new Map(), spends: new Map(), down: false, reads: 0 };
+  const chain = { live: Object.assign(new Map(), { height: 900 }), txs: new Map(), spends: new Map(), down: false, reads: 0, taken: new Set() };
   const hold = (nt, script, asset) => { chain.live.set(outpointKey(nt.txid, nt.vout), triple(nt, asset)); chain.txs.set(nt.txid, { vout: [{ scriptpubkey: script }] }); };
   const spend = (nt, atSec, confirmed = true) => chain.spends.set(`${nt.txid}:${nt.vout}`, { spent: true, status: confirmed ? { confirmed: true, block_time: atSec } : { confirmed: false } });
   const readers = {
     liveSet: async () => { if (chain.down) throw new Error('down'); return chain.live; },
     getTx: async (id) => { chain.reads++; const hook = chain.during; if (hook) { chain.during = null; await hook(); } const t = chain.txs.get(id); if (!t) throw new Error('404'); return t; },
     outspend: async (id, v) => { if (chain.down) throw new Error('down'); return chain.spends.get(`${id}:${v}`) || { spent: false }; },
+    laneSpent: async (nu) => { if (chain.down) throw new Error('down'); return chain.taken.has(nu); },
   };
   // a note's transaction, mined in `block` (the proof is through block 900) or still unconfirmed; and the proof reaching it
   const mined = (nt, script, block, at = T(D0, 1)) => chain.txs.set(nt.txid, { vout: [{ scriptpubkey: script }], status: block ? { confirmed: true, block_height: block, block_time: at } : { confirmed: false } });
   const prove = (nt, { amount = nt.amount, authKey, bound = 0, asset } = {}) => chain.live.set(outpointKey(nt.txid, nt.vout), triple({ ...nt, amount }, asset, authKey, bound));
   const store = openStore(join(dir, 'points.db'));
-  const service = createBtcHold({ store, readers, endSec, nowSec: () => clock.t, limits });
+  const service = createBtcHold({ store, readers, binding, endSec, nowSec: () => clock.t, limits });
   const said = [];
   const campaign = createMine({
     store, fetchJson: async (u) => service.tally(Number(new URL(u).searchParams.get('day'))), budgetFor: () => 1111n * WAD, graceSecs: 1800, nowSec: () => clock.t, log: (...x) => said.push(x.join(' ')),
@@ -365,6 +373,63 @@ test('a note claimed anew while it is being checked is not counted on the check 
     assert.equal(w.service.view({ address: A }).units, 0);
     assert.deepEqual(await w.service.verifyPending(), { verified: 0, dropped: 1 }, 'its own check: the proof holds another amount');
   } finally { w.done(); }
+});
+
+test('the pool\'s own names for a bound note: the nullifier its fast lane records, and its binding', () => {
+  const cp = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const pool = '0x000000000Ed1eabD231Be41d93b719056F7febFC', authKey = '0x' + 'ab'.repeat(32);
+  const cb = chainBinding(1, pool);
+  assert.equal(cb, '0x' + bytesToHex(keccak_256(hexToBytes((1n).toString(16).padStart(64, '0') + pool.slice(2).toLowerCase()))), 'chainBindingHex');
+  const amount = 123_456n, blinding = '0f'.repeat(32);
+  const { cx, cy } = cp.commitXY(amount, '0x' + blinding);
+  assert.equal(boundNullifier({ amount, blinding, authKey, binding: cb }), cp.nullifier(cp.btcNoteLeafBound(TETH_ASSET, cx, cy, authKey, cb)));
+  assert.equal(boundTarget({ vin: [{ witness: boundWitness(cb) }] }), cb);
+  assert.equal(boundTarget({ vin: [{ witness: ['aa'] }] }), null);
+  assert.equal(boundTarget({}), null);
+});
+
+test('a bound note made ready to come back fast counts while the pool has not taken it, and never once it has', async () => {
+  const w = world();
+  try {
+    const k = KEY(71), pub = pubOf(k), x = '0x' + pub.slice(2), key = (n) => triple(n, TETH_ASSET, x, 1);
+    const ready = note(70, 300_000), elsewhere = note(71, 200_000), gone = note(72, 500_000), waiting = note(73, 100_000);
+    for (const n of [ready, gone, waiting]) { w.mined(n, p2tr(pub), 950); w.chain.txs.get(n.txid).vin = [{ witness: boundWitness(BINDING) }]; }
+    w.mined(elsewhere, p2tr(pub), 950); w.chain.txs.get(elsewhere.txid).vin = [{ witness: boundWitness(OTHER) }];
+    for (const n of [ready, elsewhere, gone]) w.chain.live.set(outpointKey(n.txid, 0), key(n));
+    const nu = (n) => boundNullifier({ amount: n.amount, blinding: n.blinding, authKey: x, binding: BINDING });
+    w.chain.taken.add(nu(gone));
+    const r = await w.service.register(signed(k, A, [ready, elsewhere, gone, waiting]));
+    assert.deepEqual(r.body.accepted.map((a) => [a.outpoint.slice(0, 4), !!a.pending]), [[ready.txid.slice(0, 4), false], [waiting.txid.slice(0, 4), true]]);
+    assert.deepEqual(r.body.rejected, [{ outpoint: `${elsewhere.txid}:0`, why: 'can-leave' }, { outpoint: `${gone.txid}:0`, why: 'can-leave' }]);
+    w.chain.live.set(outpointKey(waiting.txid, 0), key(waiting));
+    assert.deepEqual(await w.service.verifyPending(), { verified: 1, dropped: 0 });
+    w.clock.t = T(D0 + 2) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [{ miner: A, proofs: 2, points: 4 }]);
+    w.chain.taken.add(nu(ready));                                  // moved to Ethereum by the fast lane: its Bitcoin output stays unspent
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [{ miner: A, proofs: 1, points: 1 }]);
+    w.chain.down = true;
+    await assert.rejects(w.service.tally(D0 + 1), 'what the pool records cannot be read: the day waits');
+  } finally { w.done(); }
+});
+
+test('with no binding known no bound note counts, and one whose record cannot be read is asked again', async () => {
+  const w = world({ binding: null });
+  try {
+    const k = KEY(72), pub = pubOf(k), n = note(74, 100_000);
+    w.mined(n, p2tr(pub), 800); w.chain.txs.get(n.txid).vin = [{ witness: boundWitness(BINDING) }];
+    w.chain.live.set(outpointKey(n.txid, 0), triple(n, TETH_ASSET, '0x' + pub.slice(2), 1));
+    assert.deepEqual((await w.service.register(signed(k, A, [n]))).body.rejected, [{ outpoint: `${n.txid}:0`, why: 'can-leave' }]);
+    const v = createBtcHold({ store: w.store, readers: { liveSet: async () => w.chain.live, getTx: async () => w.chain.txs.get(n.txid), outspend: async () => ({ spent: false }), laneSpent: async () => { throw new Error('rpc'); } }, binding: BINDING, nowSec: () => w.clock.t });
+    assert.deepEqual((await v.register(signed(k, A, [n]))).body.rejected, [{ outpoint: `${n.txid}:0`, why: 'unread' }]);
+  } finally { w.done(); }
+});
+
+test('the pool is asked at storage slot 70 for a spent nullifier', async () => {
+  const asked = [];
+  const r = btcHoldReaders({ api: 'https://api.example', client: { getStorageAt: async (q) => { asked.push(q); return '0x' + '00'.repeat(31) + '01'; } }, pool: '0xpool' });
+  assert.equal(await r.laneSpent('0x' + '11'.repeat(32)), true);
+  assert.equal(asked[0].slot, '0x' + bytesToHex(keccak_256(hexToBytes('11'.repeat(32) + (70n).toString(16).padStart(64, '0')))));
+  await assert.rejects(btcHoldReaders({ api: 'https://api.example' }).laneSpent('0x' + '11'.repeat(32)));
 });
 
 test('a table from before notes could wait keeps its rows counting', async () => {
