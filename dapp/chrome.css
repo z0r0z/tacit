@@ -238,6 +238,10 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   footer.sf nav a.fw + a:not(.fw) { margin-left: 8px; }
 }
 @media (hover: hover) { footer.sf nav a:hover { color: var(--ink); background: var(--hair); } }
+@media (max-width: 539px) {
+  footer.sf nav a:not([data-foot-mobile]) { display: none; }
+  footer.sf nav a { flex: 0 0 44px; min-height: 44px; }
+}
 @media (max-width: 480px) { footer.sf nav { margin: 0 0 0 -11px; } }
 
 /* what only one page has to point at (papers, the pool on each chain): a quiet line above the footer */

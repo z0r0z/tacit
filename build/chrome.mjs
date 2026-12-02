@@ -126,8 +126,9 @@ export function barHtml(key) {
   <a href="/#/menu"${rest ? ' aria-current="page"' : ''}>${svg('more')}<span>More</span></a>
 </nav>`;
 }
+const PHONE_FOOT_LINKS = new Set(['github', 'x', 'discord', 'llama']);
 export function footHtml(label = 'tacit.finance · mainnet', id = '') {
-  const links = OUT.map(([k, name, href, word]) => `<a${word ? ' class="fw"' : ''} href="${href}" title="${name}" aria-label="${name}"${href.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${svg(k)}${word ? `<span>${word}</span>` : ''}</a>`).join('\n    ');
+  const links = OUT.map(([k, name, href, word]) => `<a${word ? ' class="fw"' : ''}${PHONE_FOOT_LINKS.has(k) ? ' data-foot-mobile' : ''} href="${href}" title="${name}" aria-label="${name}"${href.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${svg(k)}${word ? `<span>${word}</span>` : ''}</a>`).join('\n    ');
   return `<footer class="sf">
   <span${id ? ` id="${id}"` : ''}>${label}</span>
   <nav aria-label="Elsewhere">
