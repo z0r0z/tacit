@@ -77,7 +77,7 @@ const turn = makeSerial();
 const selfSettle = (x) => turn(async () => {
   if (!x || !x.publicValues || !x.proof) throw new Error('there is no proof to send');
   await ux.rpc('eth_call', [{ from: acct.address, to: ux.cfg.pool, data: ux.settleCalldata(x) }, 'latest']);
-  return ux.settleFromAccount({ settlerPriv: key, publicValues: x.publicValues, proof: x.proof, memos: x.memos || [] });
+  return ux.settleFromAccount({ settlerPriv: key, publicValues: x.publicValues, proof: x.proof, memos: x.memos || [], ...(typeof x.onSent === 'function' ? { onSent: x.onSent } : {}) });
 });
 const alert = makeAlert({ log, webhook: process.env.FB_LP_ALERT_WEBHOOK || null, name: C.name || undefined });
 // the nodes asked for a transaction's trace, to read a claim settled through a contract other than the pool or its relayer (README `traceRpcs`). The pool keeps no

@@ -8,6 +8,7 @@ import * as TP from './take-presig.js';
 
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
+const txHashOf = (h) => (/^(0x)?[0-9a-f]{64}$/i.test(String(h || '')) ? '0x' + String(h).replace(/^0x/i, '').toLowerCase() : null);
 const DUST_P2TR = 330;
 
 export function lockDeadline({ blockTime, windowSecs, roundSecs = 600 }) {
@@ -40,7 +41,7 @@ export function recordFromLockMemo({ memo, seed, refundXonly, claimerPub, btcAss
   const evmOffer = X.makeEvmOffer({ asset: strip(evmAsset), amount, rEvmLock, T, deadline: memo.deadline, recipient: memo.evm.recipient, locker, rOut: BigInt('0x' + strip(memo.evm.rOut)) });
   if (strip(evmOffer.lockLeaf) !== strip(memo.lockLeaf)) return null;
   const L = pedersenCommit(amount, rEvmLock).toRawBytes(false), Tu = T.toRawBytes(false), w = (b) => '0x' + hx(b);
-  const lockLeaf = '0x' + strip(memo.lockLeaf);
+  const lockLeaf = '0x' + strip(memo.lockLeaf), lockTx = txHashOf(memo.txHash);
   return {
     v: 1, role: 'el', id, phase: 'offered', created: Math.max(0, memo.deadline - 8 * 3600), updated: now, quoteId: null, recovered: true,
     offer: {
@@ -50,7 +51,7 @@ export function recordFromLockMemo({ memo, seed, refundXonly, claimerPub, btcAss
     },
     lockTxid: memo.btc.txid, lockVout: memo.btc.vout, lockValue: lockValue ?? Number(memo.btc.value), csvBlocks: memo.btc.csvBlocks, deadline: memo.deadline,
     // (the lock's terms as its refund reads them)
-    lock: { lockLeaf, lockNu: lockNullifier(lockLeaf), op: { amount: String(amount), lCx: w(L.slice(1, 33)), lCy: w(L.slice(33, 65)), tx: w(Tu.slice(1, 33)), ty: w(Tu.slice(33, 65)), deadline: memo.deadline, recipient: '0x' + strip(memo.evm.recipient), refundPub: '0x' + locker } },
+    lock: { lockLeaf, lockNu: lockNullifier(lockLeaf), ...(lockTx ? { txHash: lockTx } : {}), op: { amount: String(amount), lCx: w(L.slice(1, 33)), lCy: w(L.slice(33, 65)), tx: w(Tu.slice(1, 33)), ty: w(Tu.slice(33, 65)), deadline: memo.deadline, recipient: '0x' + strip(memo.evm.recipient), refundPub: '0x' + locker } },
     evmOffer,
   };
 }
@@ -191,20 +192,25 @@ export function makeEthereumLocker(ctx) {
     const tOf = (z) => { const t = adaptor.evmKernelExtract(sTilde, BigInt(z)); return t !== 0n && adaptor.adaptorPoint(t).equals(T) ? t : null; };
     // `check`: a kernel read from anything but the pool's own record of the settle is taken only if it opens this swap
     // (the spend is read once it is a few blocks deep; a kernel that gives t stands on its own, anything else on what the nodes agree on)
-    const zs = await evm.findClaim(rec.lock.lockNu, { sinceSecs: rec.created, final: policy.claimDepth ?? 12, ...(sTilde != null ? { check: (z) => tOf(z) != null, proves: true } : {}) });
+    let spendTx = null;
+    const zs = await evm.findClaim(rec.lock.lockNu, {
+      sinceSecs: rec.created, final: policy.claimDepth ?? 12,
+      ...(sTilde != null ? { check: (z) => tOf(z) != null, proves: true } : {}),
+      onTx: (h) => { spendTx = txHashOf(h) || spendTx; },
+    });
     if (!zs) return null;
-    if (!zs.length) return { refunded: true };
-    if (sTilde == null) return { lost: true };
+    if (!zs.length) return { refunded: true, txHash: spendTx };
+    if (sTilde == null) return { lost: true, txHash: spendTx };
     for (const z of zs) {
       const t = tOf(z);
-      if (t != null) return { t: '0x' + t.toString(16).padStart(64, '0') };
+      if (t != null) return { t: '0x' + t.toString(16).padStart(64, '0'), txHash: spendTx };
     }
-    return { lost: true };
+    return { lost: true, txHash: spendTx };
   }
   const afterRead = async (rec, r) => {
-    if (r.t) return save(rec, { phase: 'taking', t: r.t, unread: null, lookAt: null });
+    if (r.t) return save(rec, { phase: 'taking', t: r.t, ...(r.txHash ? { claim: { ...(rec.claim || {}), txHash: r.txHash } } : {}), unread: null, lookAt: null });
     // (a lock is refunded only by its locker: a record found again from the key, which kept no refund of its own, was refunded by this key)
-    if (r.refunded) return save(rec, { phase: rec.refund || rec.recovered ? 'refunded' : 'done', why: 'the lock was spent by a refund' });
+    if (r.refunded) return save(rec, { phase: rec.refund || rec.recovered ? 'refunded' : 'done', ...(r.txHash ? { refund: { ...(rec.refund || {}), txHash: r.txHash } } : {}), why: 'the lock was spent by a refund' });
     // A claim read so far without t is read again (each look reads more of the window's traces), less often each time but at least every two minutes (the BTC waits on it), for as long as the Bitcoin lock can still be
     // taken: only once its refund is a few blocks away is the swap given up.
     const height = rec.lockHeight ?? ((await btc.status(rec.lockTxid).catch(() => null)) || {}).height;
@@ -213,7 +219,7 @@ export function makeEthereumLocker(ctx) {
       const n = (rec.unread || 0) + 1;
       return save(rec, { unread: n, lookAt: ctx.now() + Math.min(policy.unreadMaxWaitSecs ?? 120, 30 * 2 ** Math.min(n - 1, 10)), why: 'the lock was spent: its claim is read again for t' });
     }
-    return save(rec, { phase: 'lost', why: 'the lock was claimed with a kernel that does not reveal t' });
+    return save(rec, { phase: 'lost', ...(r.txHash ? { claim: { ...(rec.claim || {}), txHash: r.txHash } } : {}), why: 'the lock was claimed with a kernel that does not reveal t' });
   };
   const waiting = (rec) => rec.lookAt != null && ctx.now() < rec.lookAt;
 
@@ -377,7 +383,11 @@ export function makeEthereumLocker(ctx) {
             recipient: rec.offer.evm.recipient, locker: hx(refund.xonly),
           }));
           const lockNu = evm.lockNullifier(expected);
-          if (await evm.lockPosition(expected)) return save(rec, { lock: { lockLeaf: expected, lockNu }, phase: 'locked' });
+          const pos = await evm.lockPosition(expected);
+          if (pos) {
+            const txHash = txHashOf(pos.txHash);
+            return save(rec, { lock: { lockLeaf: expected, lockNu, ...(txHash ? { txHash } : {}) }, phase: 'locked' });
+          }
           if (!checked(rec)) return unchecked(rec);
           if (rec.buildRetryAt && ctx.now() < rec.buildRetryAt) return rec;
           const nowSecs = await evm.now();
@@ -394,7 +404,11 @@ export function makeEthereumLocker(ctx) {
           if (strip(built.lockLeaf) !== strip(expected)) return save(rec, { phase: 'aborted', why: 'the lock built is not the lock this swap names' });
           return save(rec, { lock: { lockLeaf: expected, lockNu, op: built.op }, lockNote: built.noteLeaf || rec.lockNote || null, why: null, buildRetryAt: null, buildFailures: 0 });
         }
-        if (await evm.lockPosition(rec.lock.lockLeaf)) return save(rec, { phase: 'locked' });
+        const pos = await evm.lockPosition(rec.lock.lockLeaf);
+        if (pos) {
+          const txHash = txHashOf(pos.txHash);
+          return save(rec, { lock: { ...rec.lock, ...(txHash ? { txHash } : {}) }, phase: 'locked' });
+        }
         if (!rec.lock.jobId) {
           if (!checked(rec)) return unchecked(rec);
           const nowSecs = await evm.now();
@@ -407,8 +421,12 @@ export function makeEthereumLocker(ctx) {
             if (st && st.status === 'proven' && st.publicValues && st.proof) {
               try {
                 const posted = await evm.postProven('adaptorlock', st, rec.lock.op);
-                if (posted && posted.jobId) return save(rec, { lock: { ...rec.lock, jobId: posted.jobId, posted: true, proveJob: null } });
-              } catch (e) { await save(rec, { lock: { ...rec.lock, proveJob: null }, preWhy: 'the proof made ahead was not taken: ' + String((e && e.message) || e).slice(0, 160) }); }
+                const txHash = txHashOf(posted && posted.txHash);
+                if (posted && posted.jobId) return save(rec, { lock: { ...rec.lock, jobId: posted.jobId, posted: true, proveJob: null, ...(txHash ? { txHash } : {}) } });
+              } catch (e) {
+                const sent = txHashOf(e && e.txHash);
+                await save(rec, { lock: { ...rec.lock, proveJob: null, ...(sent ? { sentTxHash: sent } : {}) }, preWhy: 'the proof made ahead was not taken: ' + String((e && e.message) || e).slice(0, 160) });
+              }
             } else if ((!st || st.status === 'pending' || st.status === 'proving' || st.status === 'claimed') && ctx.now() - (rec.lock.proveAt || 0) < (policy.preProveWaitSecs ?? PRE_DEFAULTS.preProveWaitSecs)) {
               return rec;
             } else await save(rec, { lock: { ...rec.lock, proveJob: null } });
@@ -416,12 +434,19 @@ export function makeEthereumLocker(ctx) {
           const { jobId } = await evm.submit('adaptorlock', rec.lock.op);
           return save(rec, { lock: { ...rec.lock, jobId } });
         }
-        const st = await evm.jobStatus(rec.lock.jobId, { type: 'adaptorlock', bundle: rec.lock.op });
+        let txHash = null, sentTxHash = null;
+        const st = await evm.jobStatus(rec.lock.jobId, {
+          type: 'adaptorlock', bundle: rec.lock.op,
+          onTx: (x) => { if (x && x.txHash) txHash = txHashOf(x.txHash) || txHash; if (x && x.sentTxHash) sentTxHash = txHashOf(x.sentTxHash) || sentTxHash; },
+        });
         if (st === 'failed') {
           // a job the relay calls failed can still land: the last one is watched to the deadline (no offer is made for it) and refunded if it did
-          if ((rec.lockFailures || 0) + 1 >= (policy.maxLockFailures ?? 3)) return save(rec, { phase: 'offered', noOffer: true, why: 'the lock failed repeatedly' });
+          if ((rec.lockFailures || 0) + 1 >= (policy.maxLockFailures ?? 3)) return save(rec, { ...(sentTxHash ? { lock: { ...rec.lock, sentTxHash } } : {}), phase: 'offered', noOffer: true, why: 'the lock failed repeatedly' });
           return save(rec, { lock: null, lockFailures: (rec.lockFailures || 0) + 1 });
         }
+        // until lockPosition sees the lock in the pool, a hash from the job is only what was sent
+        const seenSent = txHash || sentTxHash;
+        if (seenSent && rec.lock.sentTxHash !== seenSent) return save(rec, { lock: { ...rec.lock, sentTxHash: seenSent } });
         return rec;
       }
       case 'locked': {
@@ -604,7 +629,7 @@ export function makeEthereumLocker(ctx) {
         let r = null, held = null;
         try { r = await readLock(rec); } catch (e) { if (!(e && e.quorum)) throw e; held = e; }
         if (r && (r.t || r.lost)) return afterRead(rec, r);
-        if (r && r.refunded) return save(rec, { phase: 'refunded' });
+        if (r && r.refunded) return save(rec, { phase: 'refunded', ...(r.txHash ? { refund: { ...(rec.refund || {}), txHash: r.txHash } } : {}) });
         const out = await refundStep(rec);
         if (held && out.phase === 'refunding') throw held;
         return out;
@@ -622,16 +647,28 @@ export function makeEthereumLocker(ctx) {
         if ((await evm.now()) > rec.deadline + margin + 3600 && (!evm.lockAbsent || (await evm.lockAbsent(rec.lock.lockLeaf)))) return save(rec, { phase: 'aborted', why: 'the lock never reached the pool' });
         return rec;
       }
-      return save(rec, { refund: { op: await evm.refundOp({ rec, position }) } });
+      const posTx = txHashOf(position.txHash);
+      return save(rec, { ...(posTx && !rec.lock.txHash ? { lock: { ...rec.lock, txHash: posTx } } : {}), refund: { op: await evm.refundOp({ rec, position }) } });
     }
     if (!rec.refund.jobId) {
       const { jobId } = await evm.submit('adaptorrefund', rec.refund.op);
       return save(rec, { refund: { ...rec.refund, jobId } });
     }
-    const st = await evm.jobStatus(rec.refund.jobId, { type: 'adaptorrefund', bundle: rec.refund.op });
+    let txHash = null, sentTxHash = null;
+    const st = await evm.jobStatus(rec.refund.jobId, {
+      type: 'adaptorrefund', bundle: rec.refund.op,
+      onTx: (x) => { if (x && x.txHash) txHash = txHashOf(x.txHash) || txHash; if (x && x.sentTxHash) sentTxHash = txHashOf(x.sentTxHash) || sentTxHash; },
+    });
+    const refundNext = () => ({ ...rec.refund, ...(sentTxHash ? { sentTxHash } : {}), ...(txHash ? { txHash } : {}) });
     // the relay's word, and the pool's: the lock spent, as the nodes agree a few blocks down
-    if (st === 'settled') return !evm.spentAgreed || (await evm.spentAgreed(rec.lock.lockNu, { final: policy.claimDepth ?? 12 })) ? save(rec, { phase: 'refunded' }) : rec;
-    if (st === 'failed') return save(rec, { refund: { ...rec.refund, jobId: null } });
+    if (st === 'settled') {
+      if (!evm.spentAgreed || (await evm.spentAgreed(rec.lock.lockNu, { final: policy.claimDepth ?? 12 }))) return save(rec, { phase: 'refunded', refund: refundNext() });
+      const seenSent = txHash || sentTxHash;
+      if (seenSent && rec.refund.sentTxHash !== seenSent) return save(rec, { refund: { ...rec.refund, sentTxHash: seenSent } });
+      return rec;
+    }
+    if (st === 'failed') return save(rec, { refund: { ...rec.refund, jobId: null, ...(sentTxHash ? { sentTxHash } : {}) } });
+    if (sentTxHash && rec.refund.sentTxHash !== sentTxHash) return save(rec, { refund: { ...rec.refund, sentTxHash } });
     return rec;
   }
 

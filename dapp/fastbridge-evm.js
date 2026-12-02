@@ -10,6 +10,7 @@ const AGREED_TIME_MS = 15000;
 const POSITION_TTL_MS = 5 * 60 * 1000;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const lc = (h) => '0x' + strip(h);
+const txHashOf = (h) => (/^(0x)?[0-9a-f]{64}$/i.test(String(h || '')) ? '0x' + String(h).replace(/^0x/i, '').toLowerCase() : null);
 
 const MAINNET_RELAYER = '0x000000009C28617AC88B52Eae5EFaAcdD4aC34c3';
 const SETTLE_SELECTOR = '717fd7f2';
@@ -262,7 +263,7 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   // handed back last, as what the pool shows.
   // With a `quorum`, what is handed back is what the nodes agree on (above): the spend at one block and the transaction that made it. `proves`: the check opens the
   // swap (the kernel gives its secret), so a kernel that passes it stands on its own, read from any node; nothing else is handed back before the nodes agree.
-  async function findClaim(lockNu, { sinceSecs = 0, check = null, final = null, proves = false } = {}) {
+  async function findClaim(lockNu, { sinceSecs = 0, check = null, final = null, proves = false, onTx = null } = {}) {
     if (!(await mappingFlag(LOCK_SPENT_SLOT, lockNu))) return null;
     if (final) {
       const at = parseInt(await rpc('eth_blockNumber', []), 16) - final;
@@ -270,16 +271,18 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     }
     const key = lc(lockNu);
     const ok = (s) => { try { return !!check(s); } catch { return false; } };
+    const report = (src) => { const h = txHashOf(src && src.tx); if (h && typeof onTx === 'function') { try { onTx(h); } catch {} } };
     let held = null, deep = null;
     if (quorum) {
       try { const a = await agreedSpent(lockNu, final); deep = a.at; if (!a.spent) held = quorumError('the nodes do not show the lock spent yet'); } catch (e) { held = e; }
     }
     const out = async (r, src) => {
-      if (!quorum) return r;
-      if (proves && check) { const good = r.filter(ok); if (good.length) return good; }
+      if (!quorum) { report(src); return r; }
+      if (proves && check) { const good = r.filter(ok); if (good.length) { report(src); return good; } }
       if (held) throw held;
       if (!src) throw quorumError('the transaction that spent the lock is read from one node only so far');
       await confirmSource(src, key, deep);
+      report(src);
       return r;
     };
     // what a call that ran says, judged: undefined while it does not settle the question (a kernel that does not pass the check)
@@ -324,7 +327,7 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
         if (tx.to === poolTo || (await allRan(e.txHash, decoded.calls.length))) { if (!landed) { landed = r; landedSrc = { tx: e.txHash, how: tx.to === poolTo ? 'pool' : 'relayer', input: tx.input, to: tx.to, n: decoded.calls.length }; } continue; }
       }
       others.push(e.txHash);
-      if (decoded) loose.push(...naming(decoded.calls, key).s);
+      if (decoded) for (const s of naming(decoded.calls, key).s) loose.push({ s, tx: e.txHash });
     }
     if (landed) {
       keep(landed, landedSrc);
@@ -333,8 +336,8 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     }
     // (a kernel read from an input is what someone wrote: with a quorum it is taken only when it gives the swap's secret)
     if (check && (!quorum || proves)) {
-      const hit = loose.find(ok);
-      if (hit) return [hit];
+      const hit = loose.find((x) => ok(x.s));
+      if (hit) { report({ tx: hit.tx }); return [hit.s]; }
     }
     if (trace) {
       // the newest first, a few new traces a look (a trace read once is kept), so a long window is read over several looks
@@ -390,9 +393,17 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   }
   // how long a refusal asks to be waited out ("retry in ~26s")
   const hintMs = (e) => { const m = /retry in ~(\d+)s/i.exec(String((e && e.message) || e)), a = Number(e && (e.retryAfter ?? e.retryAfterSecs)); return m ? Number(m[1]) * 1000 : a > 0 ? a * 1000 : 0; };
+  const emitTx = (again, info) => {
+    const fn = again && again.onTx;
+    if (typeof fn !== 'function' || !info) return;
+    const txHash = txHashOf(info.txHash), sentTxHash = txHashOf(info.sentTxHash);
+    if (!txHash && !sentTxHash) return;
+    try { fn({ ...(txHash ? { txHash } : {}), ...(sentTxHash ? { sentTxHash } : {}) }); } catch {}
+  };
+  const withOnSent = (payload, onSent) => Object.defineProperty(payload, 'onSent', { value: onSent, enumerable: false });
   function sendOwn(id, proven, immediate = false) {
     let o = own.get(id);
-    if (!o) own.set(id, (o = { seen: immediate ? -Infinity : clock(), retryAt: 0, fails: 0, proof: null, sending: null, done: false }));
+    if (!o) own.set(id, (o = { seen: immediate ? -Infinity : clock(), retryAt: 0, fails: 0, proof: null, sending: null, done: false, txHash: null, sentTxHash: null }));
     if (o.done) return 'settled';
     if (o.sending || clock() - o.seen < openGraceMs || clock() < o.retryAt || ownBusy >= OWN_AT_ONCE) return 'pending';
     ownBusy++;
@@ -402,11 +413,18 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
       if (!o.proof && !(await ownEthOk())) { later(null); log({ level: 'warn', msg: 'the settle waits: this account has too little ETH to send it, so no proof is asked for', jobId: id }); return; }
       log({ level: 'info', msg: 'the relay holds a settle: sending it from your wallet', jobId: id });
       const x = o.proof || (o.proof = await proven());   // a proof that was made is kept until the settle is sent
-      const r = await selfSettle({ jobId: x.jobId || id, publicValues: x.publicValues, proof: x.proof, memos: Array.isArray(x.memos) ? x.memos : [] });
+      const r = await selfSettle(withOnSent(
+        { jobId: x.jobId || id, publicValues: x.publicValues, proof: x.proof, memos: Array.isArray(x.memos) ? x.memos : [] },
+        (h) => { const tx = txHashOf(h); if (tx) o.sentTxHash = tx; },
+      ));
+      const tx = txHashOf(r && r.txHash);
+      if (tx) { o.txHash = tx; o.sentTxHash = tx; }
       o.done = true; o.proof = null;
       if (r && r.txHash && ux.relay.landed) for (const j of new Set([id, x.jobId || id])) Promise.resolve(ux.relay.landed(j, r.txHash)).catch(() => {});
     })().catch((e) => {
       const m = String((e && e.message) || e);
+      const sent = txHashOf(e && e.txHash);
+      if (sent) o.sentTxHash = sent;
       if (/revert|would fail|stale/i.test(m)) o.proof = null;   // the pool would not take it as it is: it is asked for again
       later(e);
       log({ level: 'warn', msg: 'the settle was not sent from your wallet', error: m.slice(0, 160) });
@@ -416,29 +434,52 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
   const relayHeld = async () => { try { const r = ux.relay.state ? await ux.relay.state() : null; return !!(r && r.state === 'held'); } catch { return false; } };
   // A relay calls a claim failed when its own try found nothing left to do: the lock was spent already, by a claim whose answer the relay never
   // heard or one another settler sent. The pool decides: a lock spent by a claim settle is a claim that landed.
-  async function claimLanded(again) {
+  async function claimLanded(again, onTx = null) {
     const nu = again && again.type === 'adaptorclaim' && again.bundle && again.bundle.op && again.bundle.op.lockNullifier;
     if (!nu) return false;
     // the claim that landed is this one: its own kernel (the one the claim was built with), not any kernel the pool shows for the lock
     const ownS = again.bundle.op.kernelS, mine = ownS ? (z) => BigInt(z) === BigInt(ownS) : null;
     // (nodes that do not agree leave the claim as it is: neither landed nor to be sent again; the timelock's refund still comes in its time)
-    try { const found = await findClaim(nu, { sinceSecs: again.sinceSecs || 0, ...(mine ? { check: mine } : {}) }); return !!(found && found.length && (!mine || found.some(mine))); } catch (e) { if (e && e.quorum) throw e; return false; }
+    try { const found = await findClaim(nu, { sinceSecs: again.sinceSecs || 0, ...(mine ? { check: mine } : {}), onTx }); return !!(found && found.length && (!mine || found.some(mine))); } catch (e) { if (e && e.quorum) throw e; return false; }
   }
   async function jobStatus(id, again = null) {
+    const o = own.get(id);
     if (isOwnJob(id)) {
-      if (own.get(id) && own.get(id).done) return 'settled';
+      if (o && o.done) { emitTx(again, { txHash: o.txHash, sentTxHash: o.sentTxHash && o.sentTxHash !== o.txHash ? o.sentTxHash : null }); return 'settled'; }
+      if (o && o.sentTxHash) emitTx(again, { sentTxHash: o.sentTxHash });
       // the pool first: a claim this account sent before a restart is known by its lock spent with its kernel, not sent again (and refused) for ever
-      if (again && again.type === 'adaptorclaim' && (await claimLanded(again))) {
-        own.set(id, { ...(own.get(id) || { seen: 0, retryAt: 0, fails: 0, proof: null, sending: null }), done: true });
-        return 'settled';
+      if (again && again.type === 'adaptorclaim') {
+        let landedTx = null;
+        if (await claimLanded(again, (h) => { landedTx = h; })) {
+          const txHash = landedTx || (o && o.txHash) || null;
+          own.set(id, { ...(o || { seen: 0, retryAt: 0, fails: 0, proof: null, sending: null, sentTxHash: null }), done: true, txHash });
+          emitTx(again, { txHash, sentTxHash: o && o.sentTxHash && o.sentTxHash !== txHash ? o.sentTxHash : null });
+          return 'settled';
+        }
       }
       if (!selfSettle || !again || !again.bundle) return 'pending';
       return sendOwn(id, () => ux.relay.prove(specOf(again.type, again.bundle)), true);
     }
     const st = await ux.relay.status(id);
     const s = st && st.status;
-    if (s === 'settled' || (own.get(id) && own.get(id).done)) return 'settled';
-    if (s === 'failed' || s === 'unknown') return (await claimLanded(again)) ? 'settled' : 'failed';
+    const bcast = Array.isArray(st && st.broadcastHashes) ? st.broadcastHashes.map(txHashOf).filter(Boolean) : [];
+    const relaySent = bcast.length ? bcast[bcast.length - 1] : (s !== 'settled' ? txHashOf(st && st.txHash) : null);
+    const prevSent = (o && o.sentTxHash) || relaySent || null;
+    if (s === 'settled' || (o && o.done)) {
+      const txHash = txHashOf(st && st.txHash) || (o && o.txHash) || null;
+      emitTx(again, { txHash, sentTxHash: prevSent && prevSent !== txHash ? prevSent : null });
+      return 'settled';
+    }
+    if (s === 'failed' || s === 'unknown') {
+      let landedTx = null;
+      if (await claimLanded(again, (h) => { landedTx = h; })) {
+        emitTx(again, { txHash: landedTx, sentTxHash: prevSent && prevSent !== landedTx ? prevSent : null });
+        return 'settled';
+      }
+      emitTx(again, { sentTxHash: prevSent });
+      return 'failed';
+    }
+    emitTx(again, { sentTxHash: prevSent });
     // (a proof this side posted waits for the relay to send it for a few minutes before it is sent from this side's own account)
     if (posted.has(id) && clock() - posted.get(id) < Math.max(openGraceMs, 5 * 60 * 1000)) return 'pending';
     if (!selfSettle) return 'pending';
@@ -601,9 +642,17 @@ export function makeFastBridgeEvm({ ux, secp, keccak256, hmacSha256, walletPriv,
     if (st.memos && (st.memos.length !== memos.length || st.memos.some((m, i) => String(m).toLowerCase() !== String(memos[i]).toLowerCase()))) throw new Error('the proof carries other memos');
     if (ownAccount && selfSettle && (await ownEthOk())) {
       const id = `own-${type}-${clock().toString(36)}-${++ownSeq}`;
-      await selfSettle({ jobId: id, publicValues: st.publicValues, proof: st.proof, memos });
-      own.set(id, { seen: clock(), retryAt: 0, fails: 0, proof: null, sending: null, done: true });
-      return { jobId: id };
+      let sentTxHash = null, r;
+      try {
+        r = await selfSettle(withOnSent({ jobId: id, publicValues: st.publicValues, proof: st.proof, memos }, (h) => { sentTxHash = txHashOf(h) || sentTxHash; }));
+      } catch (e) {
+        const h = txHashOf(e && e.txHash) || sentTxHash;
+        if (h && e && typeof e === 'object' && !e.txHash) e.txHash = h;
+        throw e;
+      }
+      const txHash = txHashOf(r && r.txHash) || sentTxHash;
+      own.set(id, { seen: clock(), retryAt: 0, fails: 0, proof: null, sending: null, done: true, txHash, sentTxHash: null });
+      return { jobId: id, ...(txHash ? { txHash } : {}) };
     }
     if (typeof ux.relay.postProof !== 'function') throw new Error('this relay takes no posted proofs');
     const r = await ux.relay.postProof({ type, publicValues: st.publicValues, proof: st.proof, memos });
@@ -855,9 +904,10 @@ export function makeOwnLockFinder({ ux, hmacSha256, walletPriv }) {
     const out = [];
     set.lockLeaves.forEach((leaf, i) => {
       const c = set.lockMemoCandidates && set.lockMemoCandidates[i];
+      const txHash = set.lockTxHashes ? txHashOf(set.lockTxHashes[i]) : null;
       for (const m of c && c.length ? c : [set.lockMemos[i]]) {
         const f = m ? openLockMemo({ hmacSha256, key, memo: m }) : null;
-        if (f) { out.push({ ...f, lockLeaf: lc(leaf) }); break; }
+        if (f) { out.push({ ...f, lockLeaf: lc(leaf), ...(txHash ? { txHash } : {}) }); break; }
       }
     });
     return out;
