@@ -198,6 +198,21 @@ test('an add off the pool\'s ratio counts only what its share can take out, not 
   w.done();
 });
 
+test('a day waits while the pool\'s record is being checked, and is paid once it reads whole again', async () => {
+  const w = world();
+  const id = w.add(1, KEY(1));
+  await w.service.register(signed(KEY(1), A, [id]));
+  await w.campaign.cycle();
+  w.chain.pool = { ...w.chain.pool, follow_agrees: false };
+  w.clock.t = T(D0 + 2, 2);
+  await w.campaign.cycle();
+  assert.deepEqual(w.credits(), []);
+  w.chain.pool = { ...w.chain.pool, follow_agrees: true };
+  await w.campaign.cycle();
+  assert.equal(w.credits().length, 1);
+  w.done();
+});
+
 test('a day waits while the pool cannot be read, and a share spent after the day still counts', async () => {
   const w = world();
   const id = w.add(1, KEY(1));

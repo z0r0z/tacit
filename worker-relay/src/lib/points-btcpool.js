@@ -186,6 +186,8 @@ export function createBtcPool({ store, readers, poolId, endSec = 0, nowSec = () 
     const rows = db.prepare('SELECT * FROM btcpool_adds WHERE verified = 1 AND from_day <= ? AND (spent_time IS NULL OR spent_time >= ?)').all(day, end);
     const sums = new Map(), counts = new Map();
     const pool = rows.length ? await readers.pool() : null;
+    // a pool whose record is being re-checked pays for no day until it reads whole again: the day waits, as for a pool that cannot be read
+    if (pool?.follow_agrees === false) throw new Error('the pool\u2019s record is being checked');
     for (let i = 0; i < rows.length; i += 4) {
       await Promise.all(rows.slice(i, i + 4).map(async (r) => {
         if (r.spent_time == null) {
