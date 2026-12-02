@@ -38686,9 +38686,10 @@ const AMM_MIN_LIQUIDITY_DAPP = 1000n;
 
 async function _ammCurrentTip() {
   try {
-    const v = await api('/blocks/tip/height');
-    const n = typeof v === 'number' ? v : parseInt(String(v).trim(), 10);
-    return Number.isInteger(n) ? n : null;
+    // `api` answers with the Response: the height is its text. Read as the value itself it was never a number, so the pool replay gave up before it
+    // started and every swap, add and remove went ahead unverified (found 2026-12-02).
+    const n = parseInt((await apiText('/blocks/tip/height')).trim(), 10);
+    return Number.isInteger(n) && n > 0 ? n : null;
   } catch { return null; }
 }
 

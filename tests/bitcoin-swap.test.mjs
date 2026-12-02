@@ -152,6 +152,12 @@ console.log('\nThe swap refuses before it sends anything:');
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
 }
 
+console.log('\nThe replay check reads the chain height:');
+{
+  const c = await dapp.bitcoinPoolCheck(POOL_ID);
+  ok('the pool replay gets a block height and goes on (it gave up here, silently, until 2026-12-02)', !/tip height/i.test(String(c.reason || '')), JSON.stringify(c, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 200));
+}
+
 console.log('\nA swap that goes out:');
 {
   newCoins(); const stages = []; hints = []; hintRefusals = 1;
