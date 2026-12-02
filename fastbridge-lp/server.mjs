@@ -161,6 +161,23 @@ const config = {
     minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),
   },
 };
+// Stuck-TAC policy (lib/stuck-wire.mjs, README "TAC out of the Bitcoin shielded pool"): off unless the config's
+// `stuck.enabled` or FB_LP_STUCK=on. When on, the daemon screens each lock by its notes' class and remaining hop margin
+// (a `traced` note near the 255-hop limit strands once the provider's lock+take+move are added), and stops advertising
+// `anyTac` so the page routes notes the proof cannot follow to a provider that still takes them. Default off = unchanged.
+{
+  const { buildStuckScreen, makeBurndepTrace } = await import('./lib/stuck-wire.mjs');
+  const { makeReflectionTracking } = await import('../dapp/btcswap-notes.js');
+  const base = C.apiBase || 'https://api.tacit.finance';
+  const trace = makeBurndepTrace({ base, assetId: C.btcAsset });
+  const track = makeReflectionTracking({ base, pool: ux.pool, network });   // a tracked note bridges home in one step: no trace, no refusal
+  const stuck = buildStuckScreen({ C, env: process.env, trace, track, alert });
+  if (stuck.screen) {
+    config.policy.screen = stuck.screen;
+    config.anyTac = false;
+    log({ level: 'info', msg: 'stuck-TAC policy is on: screening locks by class and hop margin; anyTac dropped', swapHops: stuck.cfg.swapHops, cap: stuck.cfg.cap, refuse: [...stuck.cfg.refuse], nearLimit: stuck.cfg.nearLimitAction });
+  }
+}
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
 if (PAIR) {
