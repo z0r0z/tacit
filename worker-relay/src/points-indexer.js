@@ -2266,7 +2266,7 @@ function setupBtcHold(store) {
   const schedule = parseLpSchedule(CFG.pointsTethbtcSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_SCHEDULE')));
   const set = parseLpSettings({ pocket: CFG.pointsTethbtcPocket, endSec: CFG.pointsTethbtcEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_TETHBTC_')));
   if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
-  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi, client: publicClient, pool: CFG.pool }), binding: chainBinding(1, CFG.pool), endSec: set.endSec, log });
+  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi, client: publicClient, pool: ADDR.pool }), binding: chainBinding(1, ADDR.pool), endSec: set.endSec, log });
   const campaign = createMine({
     ...lpDeps(store), fetchJson: async (url) => service.tally(Number(new URL(url).searchParams.get('day'))),
     cfg: { schedule, feedUrl: 'btchold://tally', pocketWei: set.pocketWei, endSec: set.endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
