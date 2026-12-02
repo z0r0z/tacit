@@ -5312,6 +5312,10 @@ const spxFarmOf = (r) => (FARM.program?.pools || []).find((x) => x.standalone &&
 const FARMING = 'Putting it in the farm…';
 const farmNote = (run, text) => { if (run.op && actGet(run.op)) { actPut(run.op, { note: text }); paintAct(); } };
 const farmSay = (run, st, view) => { if (!run.away) run.say(st, view); else if (st?.isConnected && /putting it in the farm/i.test(st.textContent || '')) say(st, view); };
+function zapStopped(run, st, e) {
+  if (!run.away || !st?.isConnected || waitRanOut(e) || relayCode(e) === 'open' || /^settle held: proved/i.test(e?.message || '')) return;
+  say(st, html`<span class="err">${errText(e)}</span> <button class="link" type="button" data-act-open>Activity</button>`);
+}
 async function xtBondShare(run, farm, built, st) {
   const leaf = String(built.leaf).toLowerCase(), tell = (m) => run.say(st, m);
   let note = null;
@@ -8390,7 +8394,7 @@ async function zapsFinish(run, p, status) {
     let landing = 0;
     for (const z of zs) if ((await zapFinish(run, p, z, null, (m) => say(status, m), status, { bond: z.bond !== false })) === 'landing') landing++;
     if (landing) throw Object.assign(new Error('Your zap has not landed yet. Press Finish it again in a minute.'), { said: true });
-  } catch (err) { run.fail(status, err); } finally { ZAP_LIVE--; }
+  } catch (err) { run.fail(status, err); zapStopped(run, status, err); } finally { ZAP_LIVE--; }
 }
 async function zapQuote(p, wei, { splitting = null } = {}) {
   const t = await getUx(), tkB = zapTkB(p), [res, gp, have] = await Promise.all([t.poolReserves(p.poolId), rpc('eth_gasPrice', []).then(BigInt).catch(() => 0n), ethBalance()]);
@@ -8575,6 +8579,7 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
     if (landed && !e?.offered && !e?.said) e = Object.assign(new Error(rec?.settled ? `Your share is a private note: ${errText(e)} Farm it from ${farmedAt(status)}.` : `Your zap landed and its share is safe: ${errText(e)} Press Finish it to make it private and farm it.`), { said: true });
     if (e?.pending && pendingSent(status, e)) { run.release(true); return; }
     run.fail(status, e);
+    zapStopped(run, status, e);
     await Promise.allSettled([scanPrivate(true)]); rerender('farm');
     if (retry) setTimeout(() => { again().catch(() => {}); }, 2500);
   } finally { if (guarded) ZAP_LIVE--; }
@@ -12001,7 +12006,7 @@ async function hxQuote() {
           ...(ex?.rc || [])],
         alt: wp ? { label: `Finish your zap into ${pairName(wp.pair)}`, go: () => hxFinishZap(wp) } : js?.alt || (!two || lpOnly ? null : [zap ? { label: 'Earn points too: shield ETH first', go: way('wrap') } : { label: 'Zap in one transaction instead', go: way(null) }, ...zapGets]),
         gate: ex ? ex.gate : ackFor(HX.zq?.impact, HX.zq?.off) ? HX.zq.impact : 0, gateOff: ex ? ex.gateOff : HX.zq?.off || null,
-        warn: !!pick.dry || !!wp || !!ex?.warn || !!zline, line: wp ? 'A zap of yours is waiting to be farmed.' : ex?.line || zline || (pick.dry ? 'Between reward periods: nothing streams until the next one starts.' : '') });
+        warn: !!pick.dry || !!wp || !!ex?.warn || !!zline, line: (zline && (!zq?.plan || HX.zq?.over) ? zline : ex?.warn && ex.line) || (wp ? 'A zap of yours is waiting to be farmed.' : ex?.line || zline || (pick.dry ? 'Between reward periods: nothing streams until the next one starts.' : '')) });
     }
     if (m === 'btc' && HX.from === 'tac') {
       const t = await getUx(), a = XA.tac;
@@ -12877,6 +12882,11 @@ function hxGo() {
 async function hxZapAgain(p, z) {
   for (let i = 0; i < 120 && $('#hx-go')?.getAttribute('aria-busy') === 'true'; i++) await sleep(1000);
   if ($('#hx-go')?.getAttribute('aria-busy') === 'true') return;
+  if (HX.tab !== 'earn' || !$('#hx-go')) {
+    const m = 'The zap was not sent again. Open Earn and press Zap to send it on the pool as it is now.';
+    say(HX.zs, html`<span class="err">${m}</span>`); toast(m, true, 12000);
+    return;
+  }
   return hxZap(p, z);
 }
 async function hxEarnRun(job) {
@@ -12885,6 +12895,7 @@ async function hxEarnRun(job) {
   HX.zs.setAttribute('aria-live', 'polite');
   $('#hx-zs-at')?.replaceWith(HX.zs);
   HX.zapping = true;
+  HX.pressed = HX.amt;
   let ran = null;
   try {
     await busy($('#hx-go'), (run) => { ran = run; return job(run); });
@@ -12907,7 +12918,8 @@ function hxPressErr(e) {
   const q = $('#hx-q'); if (q) { q.textContent = errText(e); q.classList.add('warn'); }
 }
 const hxStatusIdle = () => { if (!HX.zapping && HX.zs?.textContent) say(HX.zs, ''); if (!HX.sending && HX.ss?.textContent) say(HX.ss, ''); };
-const hxEarnClear = () => { HX.amt = ''; HX.pair = false; HX.zq = HX.jq = HX.pq = null; delete acked['hx-ackv']; const a = $('#hx-amt'); if (a) a.value = ''; hxTyped(true); };
+const hxTypedSince = () => HX.tab !== 'earn' && HX.amt !== HX.pressed;
+const hxEarnClear = () => { HX.pair = false; HX.zq = HX.jq = HX.pq = null; delete acked['hx-ackv']; if (hxTypedSince()) return; HX.amt = ''; const a = $('#hx-amt'); if (a) a.value = ''; hxTyped(true); };
 const hxEarnAfter = () => { HX.q = null; hxQuote(); hxPosPaint(); hxBalPaint(); };
 async function hxZap(p, z) {
   if (SP.then?.resume) SP.then = null;
@@ -12933,7 +12945,7 @@ function hxZapGo(p, units) {
 }
 async function hxJoinGo(p, units) {
   if (!S.key) return openSheet('wallet');
-  if (!P.scan) { const at = hxPressKey(); scanPrivate().then(() => { if (P.scan && hxPressKey() === at) hxGo(); }, hxPressErr); return; }
+  if (!P.scan) { const at = hxPressKey(), l = $('#hx-q'); if (l) { l.textContent = 'Reading your private balance…'; l.classList.remove('warn'); } scanPrivate().then(() => { if (P.scan && hxPressKey() === at) hxGo(); }, hxPressErr); return; }
   if (!units) return hxJoinFill(p);
   const jq = HX.jq, mode = hxJoinModeOf(p), mine = !!jq?.sd && jq.pid === p.pid && jq.units === units && jq.mode === mode;
   if (!mine) return hxQuoteThen(HX.jqFor === `${p.pid}:${units}:${mode}`, !!jq?.err);
@@ -12941,7 +12953,7 @@ async function hxJoinGo(p, units) {
   if (!hxGateOk()) return hxGateSay();
   const btn = HX.q?.go || 'Farm';
   await hxEarnRun((run) => joinNow({ run, p, z: jq.q, sd: jq.sd, btn, sheet: '', line: () => HX.zs, moved: () => { HX.q = null; hxQuote(); },
-    swapped: () => { Object.assign(HX, { pair: true, ern: 'eth', amt: '', q: null, jq: null }); paintHx(); }, clear: hxEarnClear, after: hxEarnAfter }));
+    swapped: () => { Object.assign(HX, { pair: true, ern: 'eth', jq: null }, hxTypedSince() ? null : { amt: '', q: null }); paintHx(); }, clear: hxEarnClear, after: hxEarnAfter }));
 }
 async function hxJoinFill(p) {
   try {
@@ -14822,7 +14834,7 @@ function hxPosRows() {
   const out = [], s = P.scan, x = FARM.precision && FARM.precision.who === S.address ? FARM.precision : null;
   if (x?.staked > 0n) out.push({ pub: x, icons: ['tk-tac', 'tk-eth'] });
   if (S.key && s) for (const r of XT.by.values()) {
-    if (!r.pool?.lp) continue;
+    if (!r.pool?.lp || spxFarmOf(r)) continue;
     const loose = freeNotes(s.notes).filter((n) => String(n.asset).toLowerCase() === r.pool.lp).reduce((a, n) => a + BigInt(n.value), 0n);
     if (loose > 0n) out.push({ p: xtPoolRec(r), loose, icons: ['tk-teth', xtIco(r)], xt: r });
   }
@@ -14845,8 +14857,8 @@ function hxPosPaint() {
   const rows = hxPosRows();
   const waits = S.key ? zapsKept().filter((z) => z.pub === S.key.pubHex && FARM.program?.pools?.some((x) => x.pid === z.pid)) : [];
   const rw = P.scan ? spendable('rtac') * (big(FARM.program?.unitScale) || E10) + wtacHere() : 0n;
-  el.hidden = !rows.length && !(rw > 0n) && !waits.length;
   const said = $('#hx-pos-s'); if (said && FLASH['hx-pos-s'] && !said.textContent.trim()) mount(said, FLASH['hx-pos-s']);
+  el.hidden = !rows.length && !(rw > 0n) && !waits.length && !said?.textContent.trim();
   const pair = (r) => html`<span class="pair${r.pos || r.pub ? ' farm' : ''}">${r.icons.map((i) => icoHtml(i))}</span>`;
   const row = (r, i) => {
     if (r.pub) {
@@ -14866,7 +14878,7 @@ function hxPosPaint() {
       <button class="link" type="button" data-pexit="${i}"${locked ? html` disabled title="Bonded until ${dayFmt(Number(r.pos.unlockAt))}"` : off}>Exit</button></span></div>`;
   };
   const turnRow = rw > 0n ? html`<div class="hx-pr"><span class="rt"><b>Farm rewards</b><small>${tacShort(rw)} wTAC ready, one for one with TAC</small></span><span class="hx-pa"><button class="link" type="button" data-pturn${HX.posBusy ? ' disabled' : ''}>Turn into TAC</button></span></div>` : '';
-  const waitRow = (z) => html`<div class="hx-pr"><span class="rt"><b>${pairName(FARM.program.pools.find((x) => x.pid === z.pid).pair)}</b><small>zap landed · its share is not private yet</small></span><span class="hx-pa"><button class="link" type="button" data-pfin="${z.pid}"${HX.posBusy || HX.zapping ? ' disabled' : ''}>Finish</button></span></div>`;
+  const waitRow = (z) => html`<div class="hx-pr"><span class="rt"><b>${pairName(FARM.program.pools.find((x) => x.pid === z.pid).pair)}</b><small>zap sent · its share is not private yet</small></span><span class="hx-pa"><button class="link" type="button" data-pfin="${z.pid}"${HX.posBusy || HX.zapping ? ' disabled' : ''}>Finish</button></span></div>`;
   const view = html`${rows.map(row)}${waits.map(waitRow)}${turnRow}`;
   if (list.__h !== view.s) { list.__h = view.s; mount(list, view); }
   el.onclick = (e) => {
@@ -14877,9 +14889,12 @@ function hxPosPaint() {
     const r = claim ? rows.find((x) => x.pub) : rows[Number(b.dataset.pharv ?? b.dataset.padd ?? b.dataset.pexit ?? b.dataset.pwd ?? b.dataset.pbond ?? b.dataset.ptake)];
     if (!r && !turn) return;
     if (b.dataset.padd != null) {
-      if (r.pub) HX.ern = HX.ern === 'wtac' ? 'wtac' : 'ether'; else if (HX.ern === 'wtac' || (HX.ern === 'tac' && !String(r.p.pair).split('/').includes('TAC'))) HX.ern = 'ether';
-      if (r.xt) HX.ern = 'ether';
-      HX.pool = HX.earnPick = r.pub ? 'precision' : r.xt ? `xa:${r.xt.addr}` : String(r.p.pid); HX.q = null; paintHx(); $('#hx-amt')?.focus(); return;
+      hxKeepAmt(() => {
+        if (r.pub) HX.ern = HX.ern === 'wtac' ? 'wtac' : 'ether'; else if (HX.ern === 'wtac' || (HX.ern === 'tac' && !String(r.p.pair).split('/').includes('TAC'))) HX.ern = 'ether';
+        if (r.xt) HX.ern = 'ether';
+        HX.pool = HX.earnPick = r.pub ? 'precision' : r.xt ? `xa:${r.xt.addr}` : String(r.p.pid); HX.q = null;
+      });
+      paintHx(); $('#hx-amt')?.focus(); return;
     }
     if (b.dataset.pwd != null) {
       if (!(Date.now() - (HX.pwdSure || 0) < 6e3)) { HX.pwdSure = Date.now(); say(at(), 'Press again to withdraw it all: the whole stake as ETH and TAC, and the TAC it earned.'); return; }
@@ -15347,6 +15362,8 @@ const route = () => {
     })();
     return;
   }
+  const solo = h.match(/^card=earn(?::[a-z]+)?:p(\d{4,6})(?:[:&].*)?$/);
+  if (solo) { history.replaceState(null, '', location.pathname + location.search); openLink(`farm/private-${solo[1]}`); return; }
   const card = h.match(/^card=(shield:0x[0-9a-fA-F]{40}|shield:ether:0x[0-9a-fA-F]{40}|earn:(?:ether|eth):0x[0-9a-fA-F]{40}|[a-z]+:[a-z]+:[a-z]+\d{0,3}|borrow:[a-z]+|bridge:x[wb]0x[0-9a-fA-F]{40}|bridge(?::[a-z]+)?|swap|earn|borrow|shield|withdraw|more)(?::(public|private))?(?:&amt=([^&]*))?(?:&lp=(1))?(?:&back=([^&]*))?$/);
   if (card) {
     history.replaceState(null, '', location.pathname + location.search);
