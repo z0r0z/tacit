@@ -63,8 +63,8 @@ export function normalHash(s) {
 }
 
 // The post that shares a contribution: its number in the chain and its hash, an invitation to add one, the tags, and the page.
-export function shareUrl(hash, index) {
-  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\nAdd yours and earn TAC:\n\n#TAC #Praxis`;
+export function shareUrl(hash, index, closed = false) {
+  const text = `I contributed to the Tacit Praxis ceremony${Number.isInteger(index) ? `, #${index} in the chain` : ''}.\n\nMy contribution:\n${hash}\n\n${closed ? '' : 'Add yours and earn TAC:\n\n'}#TAC #Praxis`;
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }
 

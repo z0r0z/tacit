@@ -6572,6 +6572,7 @@ async function praxisBar() {
   if (!box) return;
   const get = (u) => fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const [t, v] = await Promise.all([get('https://tacit-praxis-ceremony.onrender.com/api/transcript'), get('https://tacit-points.onrender.com/ceremony')]);
+  if (t?.closed === true) { const bar = $('#pxb'); if (bar) bar.hidden = true; return; }      // closed: nothing left to join
   const made = Number(t?.head_index) - Number(t?.base_index);
   let total = 0n, left = -1n;
   try { total = BigInt(v?.pocket?.totalWei ?? 0); left = BigInt(v?.pocket?.remainingWei ?? -1); } catch {}
