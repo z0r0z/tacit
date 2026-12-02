@@ -19630,11 +19630,24 @@ async function poolExitRecord(env, network, txidHex, vout) {
 // openings without trusting the submitter.
 async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
   const tx = await apiJson(env, `/tx/${txidHex}`, {}, network);
-  if (!tx?.vin?.[0]?.witness || tx.vin[0].witness.length < 3) {
-    throw new Error('parent tx has no taproot script-path witness');
+  const w0 = tx?.vin?.[0]?.witness;
+  const hasW0 = Array.isArray(w0) && w0.length >= 3;
+  let decoded = null;
+  if (hasW0) {
+    try { decoded = decodeEnvelopeScript(hexToBytes(w0[1])); } catch { decoded = null; }
   }
-  const decoded = decodeEnvelopeScript(hexToBytes(tx.vin[0].witness[1]));
-  if (!decoded) throw new Error('parent tx is not a tacit envelope');
+  if (!decoded) {
+    for (let i = 1; i < (tx?.vin?.length || 0); i++) {
+      const wi = tx.vin[i]?.witness;
+      if (!Array.isArray(wi) || wi.length < 3) continue;
+      let e = null;
+      try { e = decodeEnvelopeScript(hexToBytes(wi[1])); } catch { e = null; }
+      if (e && e.opcode === T_BTC_SPEND) { decoded = e; break; }
+    }
+  }
+  if (!decoded) {
+    throw new Error(hasW0 ? 'parent tx is not a tacit envelope' : 'parent tx has no taproot script-path witness');
+  }
   if (decoded.opcode === T_CETCH) {
     if (vout !== 0) throw new Error('CETCH supply lives at vout 0 only');
     const ce = decodeCEtchPayload(decoded.payload);

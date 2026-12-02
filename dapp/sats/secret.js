@@ -121,12 +121,43 @@ export async function claim(tacit, { status, sale, onProgress } = {}) {
 }
 
 const T_CXFER_BOUND = 0x39;
+const hexLower = (h) => String(h || '').replace(/^0x/i, '').toLowerCase();
+function carrierSpends(tacit, tx, vout = null) {
+  if (typeof tacit.carrierSpendEnvelopes === 'function') return tacit.carrierSpendEnvelopes(tx);
+  const env = tacit.txOutputEnvelope?.(tx, vout);
+  return env && env.opcode === 0x6d ? [env] : [];
+}
+function parseSpendAny(payload) {
+  try { return pool.parseSpend(payload); } catch { try { return pool.parseSpend(payload, { full: true }); } catch { return null; } }
+}
+function matchExitSpend(tx, u, assetHex, env, fallbackSpk = null) {
+  const sp = parseSpendAny(env.payload);
+  if (!sp) return { parsed: false, ok: false };
+  if (!sp.exit || sp.exit.exitVout !== u.vout) return { parsed: true, ok: false };
+  if (sp.asset != null && hexLower(sp.asset) !== assetHex) return { parsed: true, ok: false };
+  const rawSpk = tx?.vout?.[u.vout]?.scriptpubkey ?? fallbackSpk;
+  if (typeof rawSpk === 'string' && /^([0-9a-fA-F]{2})+$/.test(rawSpk)) {
+    if (hexLower(sp.exit.destSpkHash) !== bytesToHex(sha256(hexToBytes(rawSpk)))) return { parsed: true, ok: false };
+  }
+  return { parsed: true, ok: true };
+}
+function compressedCommitHex(cx, cy) {
+  const x = hexLower(cx), y = hexLower(cy);
+  if (!/^[0-9a-f]{64}$/.test(x) || !/^[0-9a-f]{64}$/.test(y)) return null;
+  return ((parseInt(y.slice(-2), 16) & 1) ? '03' : '02') + x;
+}
+async function acceptedExitCommitHex(tacit, tx, first, u, assetHex) {
+  if (typeof tacit.getParentEnvelopeData !== 'function') return null;
+  const pd = await tacit.getParentEnvelopeData(first, u.vout, u.txid, null, tx).catch(() => null);
+  if (!pd || hexLower(pd.assetIdHex) !== assetHex || !(pd.commitment instanceof Uint8Array)) return null;
+  return bytesToHex(pd.commitment);
+}
 async function onChainNote(tacit, assetId, txid, vout, amount, blinding) {
   const tx = await esplora(tacit, `/tx/${txid}`);
   if (!tx) throw new Error(`${txid} not visible`);
-  const env = tacit.txOutputEnvelope(tx);
+  const env = tacit.txOutputEnvelope(tx, vout);
   if (env && env.opcode === T_CXFER_BOUND) throw new Error(`${txid}:${vout} is bound to a pool deployment, so the Bitcoin pool cannot take it`);
-  const pd = env ? await tacit.getParentEnvelopeData(env, vout, txid) : null;
+  const pd = env ? await tacit.getParentEnvelopeData(env, vout, txid, null, tx) : null;
   if (!pd || String(pd.assetIdHex).toLowerCase() !== assetId) throw new Error(`${txid}:${vout} is not a note of ${assetId}`);
   const xy = pool.commitXY(amount, blinding);
   const C = secp.ProjectivePoint.fromHex(bytesToHex(pd.commitment)).toAffine();
@@ -592,17 +623,27 @@ export async function exitToWallet(tacit, { poolWallet, amount, asset, anchor = 
 }
 
 export async function recoverExitOpenings(tacit, { poolWallet, asset, utxos, notes }) {
-  const assetHex = String(asset).replace(/^0x/, '').toLowerCase();
+  const assetHex = hexLower(asset);
   let n = 0;
   for (const u of utxos || []) {
     const tx = await tacit.getTx(u.txid).catch(() => null);
-    const env = tx ? tacit.txOutputEnvelope(tx) : null;
-    if (!env || env.opcode !== 0x6d) continue;
-    let o;
-    try { o = pool.recoverExit(poolWallet, env.payload, notes); } catch { continue; }
-    if (o.exitVout !== u.vout) continue;
-    tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(o.value), BigInt(o.blinding));
-    n++;
+    const first = tx ? tacit.txOutputEnvelope(tx, u.vout) : null;
+    if (!first || first.opcode !== 0x6d) continue;
+    const envs = carrierSpends(tacit, tx, u.vout);
+    const cands = envs.filter((e) => {
+      const m = matchExitSpend(tx, u, assetHex, e);
+      return m.parsed ? m.ok : envs.length === 1;
+    });
+    const wantC = cands.length > 1 ? await acceptedExitCommitHex(tacit, tx, first, u, assetHex) : null;
+    for (const env of cands) {
+      let o;
+      try { o = pool.recoverExit(poolWallet, env.payload, notes); } catch { continue; }
+      if (o.exitVout !== u.vout) continue;
+      if (wantC && compressedCommitHex(o.cx, o.cy) !== wantC) continue;
+      tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(o.value), BigInt(o.blinding));
+      n++;
+      break;
+    }
   }
   return n;
 }
@@ -762,17 +803,24 @@ export function knownExitCount(network, pubHex) {
 export async function isPlainSats(tacit, tx, vout) {
   const out = tx.vout[vout];
   if (!out) return false;
-  const env = tacit.txOutputEnvelope(tx);
+  const env = tacit.txOutputEnvelope(tx, vout);
   if (env) {
     if (env.opcode === 0x6d) {
-      let sp;
-      try { sp = pool.parseSpend(env.payload, { full: true }); } catch { return false; }
-      if (sp.exit && sp.exit.exitVout === vout) return false;
-      if (sp.want && sp.want.vout === vout) {
-        return String(sp.want.spkHash).replace(/^0x/, '') === pool.exitDestHash('0x' + out.scriptpubkey).replace(/^0x/, '');
+      const spkHex = typeof out.scriptpubkey === 'string' && /^([0-9a-fA-F]{2})+$/.test(out.scriptpubkey) ? out.scriptpubkey : null;
+      const outSpkHash = spkHex ? pool.exitDestHash('0x' + spkHex).replace(/^0x/, '') : null;
+      let wantMatched = false;
+      for (const se of carrierSpends(tacit, tx, vout)) {
+        let sp;
+        try { sp = pool.parseSpend(se.payload, { full: true }); } catch { return false; }
+        if (sp.exit && sp.exit.exitVout === vout) return false;
+        if (sp.want && sp.want.vout === vout) {
+          if (!outSpkHash) return false;
+          if (String(sp.want.spkHash).replace(/^0x/, '') === outSpkHash) wantMatched = true;
+        }
       }
+      if (wantMatched) return true;
     } else {
-      const pd = await tacit.getParentEnvelopeData(env, vout, tx.txid).catch(() => 'unknown');
+      const pd = await tacit.getParentEnvelopeData(env, vout, tx.txid, null, tx).catch(() => 'unknown');
       if (pd) return false;
     }
   }
@@ -898,13 +946,29 @@ async function readSaleKey(tacit, poolWallet, notes, assetHex, addresses, k, unr
   for (const u of (await esplora(tacit, `/address/${k.address}/utxo`)) || []) {
     const tx = await tacit.getTx(u.txid).catch(() => null);
     if (!tx) { unread.push({ txid: u.txid, vout: u.vout }); continue; }
-    const env = tacit.txOutputEnvelope(tx);
-    if (!env || env.opcode !== 0x6d) continue;
-    let o;
-    try { o = pool.recoverExit(poolWallet, env.payload, notes, { addresses }); } catch { unread.push({ txid: u.txid, vout: u.vout }); continue; }
-    if (o.exitVout !== u.vout) continue;
-    tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(o.value), BigInt(o.blinding));
-    found.push({ txid: u.txid, vout: u.vout, value: BigInt(o.value), blinding: BigInt(o.blinding), confirmed: !!u.status?.confirmed });
+    const first = tacit.txOutputEnvelope(tx, u.vout);
+    if (!first || first.opcode !== 0x6d) continue;
+    const envs = carrierSpends(tacit, tx, u.vout);
+    const cands = envs.filter((e) => {
+      const m = matchExitSpend(tx, u, assetHex, e, k.scriptPubKey);
+      return m.parsed ? m.ok : envs.length === 1;
+    });
+    const wantC = cands.length > 1 ? await acceptedExitCommitHex(tacit, tx, first, u, assetHex) : null;
+    let hit = null, failed = false;
+    for (const env of cands) {
+      let o;
+      try { o = pool.recoverExit(poolWallet, env.payload, notes, { addresses }); } catch { failed = true; continue; }
+      if (o.exitVout !== u.vout) continue;
+      if (wantC && compressedCommitHex(o.cx, o.cy) !== wantC) continue;
+      hit = o;
+      break;
+    }
+    if (hit) {
+      tacit.recordOpening(u.txid, u.vout, assetHex, BigInt(hit.value), BigInt(hit.blinding));
+      found.push({ txid: u.txid, vout: u.vout, value: BigInt(hit.value), blinding: BigInt(hit.blinding), confirmed: !!u.status?.confirmed });
+    } else if (failed) {
+      unread.push({ txid: u.txid, vout: u.vout });
+    }
   }
   return { ...k, notes: found };
 }
@@ -930,7 +994,7 @@ export async function saleKeys(tacit, poolWallet, notes, asset, { addresses = []
     await read(k);
   }
   // a take-out past that run of unused keys is found from the wallet's own spends instead
-  for (const far of await spentToSaleKeys(tacit, poolWallet, notes)) if (far >= c) await read(saleKey(poolWallet, far));
+  for (const far of await spentToSaleKeys(tacit, poolWallet, notes, assetHex)) if (far >= c) await read(saleKey(poolWallet, far));
   return { keys, free, unread };
 }
 
@@ -938,7 +1002,7 @@ export async function saleKeys(tacit, poolWallet, notes, asset, { addresses = []
 // wallet's notes shows it for the cost of those spends' transactions, with no walk over the keys.
 export async function saleKeysFromSpends(tacit, poolWallet, notes, asset, { addresses = [] } = {}) {
   const assetHex = strip0x(asset), keys = [], unread = [];
-  for (const c of await spentToSaleKeys(tacit, poolWallet, notes)) keys.push(await readSaleKey(tacit, poolWallet, notes, assetHex, addresses, saleKey(poolWallet, c), unread));
+  for (const c of await spentToSaleKeys(tacit, poolWallet, notes, assetHex)) keys.push(await readSaleKey(tacit, poolWallet, notes, assetHex, addresses, saleKey(poolWallet, c), unread));
   return { keys, unread };
 }
 
@@ -950,18 +1014,33 @@ const saleScripts = new Map();           // pool address → its sale keys' scri
 // sale key is a take-out. The walk over the keys ends at six unused ones in a row, but a try the relay may still post, or
 // one whose page closed mid-proof, keeps its key aside for a day, so unused keys can come before one that was used: found
 // this way, a used key is read however far on it is.
-async function spentToSaleKeys(tacit, poolWallet, notes) {
+async function spentToSaleKeys(tacit, poolWallet, notes, assetHex = null) {
   const own = tacit.wallet?.pub ? bytesToHex(tacit.p2wpkhScript(tacit.wallet.pub)) : null;
+  const byTxLeaves = new Map(), spentNfs = new Set();
+  for (const n of notes || []) {
+    if (n?.nf && n.spent !== false) spentNfs.add(strip0x(n.nf));
+    if (!n?.internal || !n?.txid) continue;
+    const t = strip0x(n.txid);
+    if (!byTxLeaves.has(t)) byTxLeaves.set(t, new Set());
+    if (n.leaf) byTxLeaves.get(t).add(strip0x(n.leaf));
+  }
   const want = new Set();
-  for (const txid of new Set(notes.filter((n) => n?.internal && n.txid).map((n) => strip0x(n.txid)))) {
+  for (const [txid, internalLeaves] of byTxLeaves) {
     const tx = await tacit.getTx(txid).catch(() => null);
     if (!tx) throw new Error(`Could not read the pool spend ${txid.slice(0, 8)}…`);   // a failed read, never "nothing there"
-    const env = tacit.txOutputEnvelope(tx);
-    if (!env || env.opcode !== 0x6d) continue;
-    let sp;
-    try { sp = pool.parseSpend(env.payload); } catch { try { sp = pool.parseSpend(env.payload, { full: true }); } catch { continue; } }
-    const spk = String(tx.vout?.[sp.exit?.exitVout]?.scriptpubkey || '').toLowerCase();
-    if (/^0014[0-9a-f]{40}$/.test(spk) && spk !== own) want.add(spk);
+    const first = tacit.txOutputEnvelope(tx);
+    if (!first || first.opcode !== 0x6d) continue;
+    const spends = carrierSpends(tacit, tx).map((e) => parseSpendAny(e.payload)).filter(Boolean);
+    const mine = spends.length > 1
+      ? spends.filter((sp) => (internalLeaves.size
+          ? (sp.outputs || []).some((o) => o?.leaf && internalLeaves.has(strip0x(o.leaf)))
+          : (sp.nullifiers || []).some((nf) => spentNfs.has(strip0x(nf)))))
+      : spends;
+    for (const sp of mine) {
+      if (assetHex && sp.asset != null && strip0x(sp.asset) !== assetHex) continue;
+      const spk = String(tx.vout?.[sp.exit?.exitVout]?.scriptpubkey || '').toLowerCase();
+      if (/^0014[0-9a-f]{40}$/.test(spk) && spk !== own) want.add(spk);
+    }
   }
   return [...(await saleCounters(poolWallet, want)).values()];
 }
@@ -988,7 +1067,7 @@ async function saleCounters(poolWallet, want) {
 export async function poolHistory(tacit, poolWallet, notes, { relayFund = null } = {}) {
   const byTx = new Map(), byNf = new Map();
   for (const n of notes || []) {
-    if (n?.nf) byNf.set(strip0x(n.nf), n);
+    if (n?.nf && n.spent !== false) byNf.set(strip0x(n.nf), n);
     if (!n?.txid) continue;
     const t = strip0x(n.txid);
     if (!byTx.has(t)) byTx.set(t, []);
@@ -1002,18 +1081,43 @@ export async function poolHistory(tacit, poolWallet, notes, { relayFund = null }
     const env = tx ? tacit.txOutputEnvelope(tx) : null;
     const row = { txid, height: ns[0].height ?? tx?.status?.block_height ?? null, time: tx?.status?.block_time ?? null };
     if (!ns.some((n) => n.internal)) { rows.push({ ...row, kind: env?.opcode === 0x6c ? 'shielded' : 'received', delta: sum(ns) }); continue; }
-    let sp = null;
-    if (env?.opcode === 0x6d) { try { sp = pool.parseSpend(env.payload); } catch { try { sp = pool.parseSpend(env.payload, { full: true }); } catch {} } }
-    if (!sp) { rows.push({ ...row, kind: 'unread', delta: null }); continue; }
-    const delta = sum(ns) - sum(sp.nullifiers.map((nf) => byNf.get(strip0x(nf))).filter(Boolean));
-    if (sp.exit) {
-      const o = tx.vout?.[sp.exit.exitVout] || {}, spk = String(o.scriptpubkey || '').toLowerCase();
-      const sale = /^0014[0-9a-f]{40}$/.test(spk) && spk !== own && (await saleCounters(poolWallet, [spk])).size > 0;
-      rows.push({ ...row, kind: own && spk === own ? 'withdrawn-home' : sale ? 'for-sale' : 'withdrawn', delta, to: o.scriptpubkey_address || null });
-      continue;
-    }
+    const vin0Foreign = !!env && env.opcode !== 0x6d;
+    const parsed = tx ? carrierSpends(tacit, tx).map((e) => parseSpendAny(e.payload)).filter((sp) => sp && !(vin0Foreign && sp.exit)) : [];
+    const internalLeaves = new Set(ns.filter((n) => n.internal && n.leaf).map((n) => strip0x(n.leaf)));
+    const mine = parsed.filter((sp) => (parsed.length > 1 && internalLeaves.size
+      ? (sp.outputs || []).some((o) => o?.leaf && internalLeaves.has(strip0x(o.leaf)))
+      : (sp.nullifiers || []).some((nf) => byNf.has(strip0x(nf)))
+        || (sp.outputs || []).some((o) => o?.leaf && internalLeaves.has(strip0x(o.leaf)))));
+    const ownSpends = mine.length ? mine : (parsed.length === 1 ? parsed : []);
+    if (!ownSpends.length) { rows.push({ ...row, kind: 'unread', delta: null }); continue; }
     const relayed = !!relayFund && (tx.vin || []).some((i) => i.prevout?.scriptpubkey_address === relayFund);
-    rows.push({ ...row, kind: sp.outputs.length - ns.length - (relayed ? 1 : 0) > 0 ? 'sent' : 'combined', delta });
+    const matched = new Set(), usedNfs = new Set();
+    for (const sp of ownSpends) {
+      let spNotes = ns;
+      if (parsed.length > 1) {
+        const outLeaves = new Set((sp.outputs || []).map((o) => (o?.leaf ? strip0x(o.leaf) : '')).filter(Boolean));
+        if (outLeaves.size && ns.some((n) => n?.leaf)) {
+          spNotes = ns.filter((n) => n?.leaf && outLeaves.has(strip0x(n.leaf)));
+          for (const n of spNotes) matched.add(n);
+        } else {
+          spNotes = ownSpends.length === 1 ? ns : [];
+        }
+      }
+      const spentHere = (sp.nullifiers || []).map((nf) => strip0x(nf)).filter((nf) => !usedNfs.has(nf) && byNf.has(nf));
+      for (const nf of spentHere) usedNfs.add(nf);
+      const delta = sum(spNotes) - sum(spentHere.map((nf) => byNf.get(nf)));
+      if (sp.exit) {
+        const o = tx.vout?.[sp.exit.exitVout] || {}, spk = String(o.scriptpubkey || '').toLowerCase();
+        const sale = /^0014[0-9a-f]{40}$/.test(spk) && spk !== own && (await saleCounters(poolWallet, [spk])).size > 0;
+        rows.push({ ...row, kind: own && spk === own ? 'withdrawn-home' : sale ? 'for-sale' : 'withdrawn', delta, to: o.scriptpubkey_address || null });
+        continue;
+      }
+      rows.push({ ...row, kind: sp.outputs.length - spNotes.length - (relayed ? 1 : 0) > 0 ? 'sent' : 'combined', delta });
+    }
+    if (parsed.length > 1 && matched.size) {
+      const extra = ns.filter((n) => !n.internal && !matched.has(n));
+      if (extra.length) rows.push({ ...row, kind: 'received', delta: sum(extra) });
+    }
   }
   return rows.sort((a, b) => (b.height ?? Infinity) - (a.height ?? Infinity));
 }

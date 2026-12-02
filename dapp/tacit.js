@@ -11802,12 +11802,9 @@ async function verifyMixerDepositKernelOnChain(depositTxidHex, expectedAssetIdHe
   if (bytesToHex(dec.leafCommitment) !== bytesToHex(leafCommitmentBytes)) return false;
   const parent = await fetchTx(inp.txid);
   if (!parent) return null;
-  const pwit = parent?.vin?.[0]?.witness;
-  if (!Array.isArray(pwit) || pwit.length < 3) return false;
-  let parentEnv;
-  try { parentEnv = decodeEnvelopeScript(hexToBytes(pwit[1])); } catch { return false; }
+  const parentEnv = _txOutputEnvelope(parent, inp.vout);
   if (!parentEnv) return false;
-  const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid);
+  const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, null, parent);
   if (!pd || pd.assetIdHex !== expectedAssetIdHex.toLowerCase()) return false;
   let CinPoint;
   try { CinPoint = bytesToPoint(pd.commitment); } catch { return false; }
@@ -13705,9 +13702,9 @@ async function _dropFundingFailure(dropTx, drop, validatedSet, fetchTx, metadata
     }
     const parent = await fetchTx(inp.txid);
     if (!parent) return _REASON_FETCH_FAILED;
-    const parentEnv = _txOutputEnvelope(parent);
+    const parentEnv = _txOutputEnvelope(parent, inp.vout);
     const why = {};
-    const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why) : null;
+    const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent) : null;
     if (!pd && why.unavailable) return _REASON_FETCH_FAILED;
     if (!pd || pd.assetIdHex !== assetHex) return _REASON_INVALID;
     try { excess = excess.add(bytesToPoint(pd.commitment)); } catch { return _REASON_INVALID; }
@@ -13818,12 +13815,12 @@ const _trackedNow = () => (_tracked.net === currentNetworkName() ? _tracked.set 
 async function _trackedCredit(tracked, txid, vout, tx, validatedSet) {
   const t = tracked.get(txid, vout);
   if (!t) return false;
-  const outEnv = _txOutputEnvelope(tx);
+  const outEnv = _txOutputEnvelope(tx, vout);
   if (!outEnv) return false;
   const heldBound = t.bound && outEnv.opcode === T_CXFER_BOUND && /^0{64}$/.test(t.authKey || '') && !_leafKitOf().p2trXonly(tx.vout?.[vout]?.scriptpubkey || '');
   if ((t.bound || outEnv.opcode === T_CXFER_BOUND) && !heldBound) return false;
   let pd = null;
-  try { pd = await getParentEnvelopeData(outEnv, vout, txid); } catch { pd = null; }
+  try { pd = await getParentEnvelopeData(outEnv, vout, txid, null, tx); } catch { pd = null; }
   if (!pd || String(pd.assetIdHex).toLowerCase() !== t.asset) return false;
   // A walk learns an asset's name from its etch; one that is skipped knows TAC's, and walks any other asset it has no name for.
   if (!getAssetMeta(pd.assetIdHex)) {
@@ -13855,8 +13852,8 @@ async function _swapInputFailure(tx, cInSecp, assetInHex, validatedSet, validate
     return validatedReasons?.get(parentKey) === _REASON_FETCH_FAILED ? _REASON_FETCH_FAILED : _REASON_INVALID;
   }
   const parent = await fetchTx(inp.txid);
-  const parentEnv = parent ? _txOutputEnvelope(parent) : null;
-  const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid) : null;
+  const parentEnv = parent ? _txOutputEnvelope(parent, inp.vout) : null;
+  const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, null, parent) : null;
   if (!pd) { _strictUnavailable(`${label}: input ${parentKey} not resolved`); return _REASON_FETCH_FAILED; }
   if (!bytesEqual(pd.commitment, cInSecp)) return _REASON_INVALID;
   if (!assetInHex) { _strictUnavailable(`${label}: input asset not resolved`); return null; }
@@ -13920,7 +13917,7 @@ function _btcSpendExit(payload) {
   };
 }
 function _btcPoolExitMatches(rec, vout, envs, voutSpkHex) {
-  if (!rec || typeof voutSpkHex !== 'string') return false;
+  if (!rec || typeof voutSpkHex !== 'string' || !/^([0-9a-fA-F]{2})+$/.test(voutSpkHex)) return false;
   try {
     secp.ProjectivePoint.fromAffine({ x: BigInt('0x' + rec.cx), y: BigInt('0x' + rec.cy) }).assertValidity();
   } catch { return false; }
@@ -13963,14 +13960,28 @@ function _witnessEnvelope(w) {
   if (!Array.isArray(w) || w.length < 3) return null;
   try { return decodeEnvelopeScript(hexToBytes(w[1])); } catch { return null; }
 }
-function _txOutputEnvelope(tx) {
-  const env = _witnessEnvelope(tx?.vin?.[0]?.witness);
-  if (env) return env;
-  for (let i = 1; i < (tx?.vin?.length || 0); i++) {
-    const e = _witnessEnvelope(tx.vin[i]?.witness);
-    if (e && e.opcode === T_BTC_SPEND) return e;
+function _txOutputEnvelope(tx, vout = null) {
+  const vin = tx?.vin || [];
+  const env = _witnessEnvelope(vin[0]?.witness);
+  if (env && env.opcode !== T_BTC_SPEND) return env;
+  const spends = [];
+  if (env) spends.push(env);
+  for (let i = 1; i < vin.length; i++) {
+    const e = _witnessEnvelope(vin[i]?.witness);
+    if (e && e.opcode === T_BTC_SPEND) spends.push(e);
   }
-  return null;
+  if (!spends.length) return env;
+  if (vout !== null && vout !== undefined) {
+    const v = Number(vout);
+    if (Number.isInteger(v) && v >= 0) {
+      const spk = tx?.vout?.[v]?.scriptpubkey;
+      const spkHash = typeof spk === 'string' && /^([0-9a-fA-F]{2})+$/.test(spk) ? bytesToHex(sha256(hexToBytes(spk))) : null;
+      const hit = (spkHash && spends.find((e) => { const x = _btcSpendExit(e.payload); return !!x && x.exitVout === v && x.destSpkHash === spkHash; }))
+        || spends.find((e) => { const x = _btcSpendExit(e.payload); return !!x && x.exitVout === v; });
+      if (hit) return hit;
+    }
+  }
+  return spends[0];
 }
 
 const T_CROSSOUT_MINT = 0x65;
@@ -14352,10 +14363,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       const inp = tx.vin[i];
       const parent = await fetchTx(inp.txid);
       if (!parent) { markAll(Math.max(N, 1), false, _REASON_FETCH_FAILED); return false; }
-      const parentEnv = _txOutputEnvelope(parent);
+      const parentEnv = _txOutputEnvelope(parent, inp.vout);
       if (!parentEnv) { markAll(Math.max(N, 1), false); return false; }
       const why = {};
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
       if (!pd) { markAll(Math.max(N, 1), false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(Math.max(N, 1), false); return false; }
       inputCommitments.push(pd.commitment);
@@ -14415,10 +14426,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       const inp = tx.vin[i];
       const parent = await fetchTx(inp.txid);
       if (!parent) { markAll(Math.max(N, 1), false, _REASON_FETCH_FAILED); return false; }
-      const parentEnv = _txOutputEnvelope(parent);
+      const parentEnv = _txOutputEnvelope(parent, inp.vout);
       if (!parentEnv) { markAll(Math.max(N, 1), false); return false; }
       const why = {};
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
       if (!pd) { markAll(Math.max(N, 1), false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(Math.max(N, 1), false); return false; }
       inputCommitments.push(pd.commitment);
@@ -14477,10 +14488,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       const inp = tx.vin[i];
       const parent = await fetchTx(inp.txid);
       if (!parent) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
-      const parentEnv = _txOutputEnvelope(parent);
+      const parentEnv = _txOutputEnvelope(parent, inp.vout);
       if (!parentEnv) { markAll(N, false); return false; }
       const why = {};
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
       if (!pd) { markAll(N, false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markAll(N, false); return false; }
       inputCommitments.push(pd.commitment);
@@ -14538,10 +14549,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     const ourAssetIdHex = bytesToHex(dec.assetId);
     const parent = await fetchTx(inp.txid);
     if (!parent) { markBothTacitVouts(false, _REASON_FETCH_FAILED); return false; }
-    const parentEnv = _txOutputEnvelope(parent);
+    const parentEnv = _txOutputEnvelope(parent, inp.vout);
     if (!parentEnv) { markBothTacitVouts(false); return false; }
     const why = {};
-    const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+    const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
     if (!pd) { markBothTacitVouts(false, why.unavailable ? _REASON_FETCH_FAILED : null); return false; }
     if (pd.assetIdHex !== ourAssetIdHex) { markBothTacitVouts(false); return false; }
     let EPrime;
@@ -15167,10 +15178,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       const inp = tx.vin[i];
       const parent = await fetchTx(inp.txid);
       if (!parent) { markTacitVouts(false, _REASON_FETCH_FAILED); return false; }
-      const parentEnv = _txOutputEnvelope(parent);
+      const parentEnv = _txOutputEnvelope(parent, inp.vout);
       if (!parentEnv) { markTacitVouts(false); return false; }
       const why = {};
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
       if (!pd) { markTacitVouts(false, why.unavailable ? _REASON_FETCH_FAILED : _REASON_INVALID); return false; }
       if (pd.assetIdHex !== ourAssetIdHex) { markTacitVouts(false); return false; }
       inputCommitments.push(pd.commitment);
@@ -15219,10 +15230,10 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
       const inp = tx.vin[i];
       const parent = await fetchTx(inp.txid);
       if (!parent) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
-      const parentEnv = _txOutputEnvelope(parent);
+      const parentEnv = _txOutputEnvelope(parent, inp.vout);
       if (!parentEnv) { markAll(N, false); return false; }
       const why = {};
-      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why);
+      const pd = await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, why, parent);
       if (!pd && why.unavailable) { markAll(N, false, _REASON_FETCH_FAILED); return false; }
       if (!pd || pd.assetIdHex !== ourAssetIdHex) { markAll(N, false); return false; }
       inputCommitments.push(pd.commitment);
@@ -15265,9 +15276,9 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
 
 async function definingCommitmentForOutpoint(txidHex, vout) {
   const parent = await apiJson(`/tx/${txidHex}`);
-  const penv = _txOutputEnvelope(parent);
+  const penv = _txOutputEnvelope(parent, vout);
   if (!penv) throw new Error(`outpoint ${shorten(txidHex, 8)}:${vout} parent is not a tacit envelope`);
-  const pd = await getParentEnvelopeData(penv, vout, txidHex);
+  const pd = await getParentEnvelopeData(penv, vout, txidHex, null, parent);
   if (!pd) throw new Error(`outpoint ${shorten(txidHex, 8)}:${vout} is not a tacit-asset output`);
   return pd;
 }
@@ -15433,10 +15444,10 @@ async function _requireValidatedLot(txidHex, vout, label, onRead = null) {
 
 // `why` (optional) is told `{ unavailable: true }` when the answer is null because a read could not be made (the pool service, the worker's receipt or
 // mint records): a null with that told is a note to ask about again, and without it a note that is not one.
-async function getParentEnvelopeData(parentEnv, vout, parentTxid, why = null) {
+async function getParentEnvelopeData(parentEnv, vout, parentTxid, why = null, parentTx = null) {
   if (parentEnv.opcode === T_BTC_SPEND) {
     if (!parentTxid) return null;
-    const { note, available } = await _btcPoolExitNote(parentTxid, vout, { env: parentEnv });
+    const { note, available } = await _btcPoolExitNote(parentTxid, vout, parentTx ? { tx: parentTx } : { env: parentEnv });
     if (!note && available === false && why) why.unavailable = true;
     return note ? { assetIdHex: note.assetIdHex, commitment: note.commitment } : null;
   }
@@ -16795,7 +16806,7 @@ async function _scanHoldingsImpl() {
   for (const u of utxos) {
     const tx = await fetchTx(u.txid);
     if (!tx || !tx.vin || !tx.vin[0]) { holdings.unclassified.add(`${u.txid}:${u.vout}`); continue; }
-    const env = _txOutputEnvelope(tx);
+    const env = _txOutputEnvelope(tx, u.vout);
     if (!env) continue;
 
     let assetIdHex = null, ticker = '???', decimals = 0, onChainCommitment = null, senderUnread = false;
@@ -16977,10 +16988,11 @@ async function _scanHoldingsImpl() {
     } else if (env.opcode === T_BTC_SPEND) {
       const x = _btcSpendExit(env.payload);
       if (!x || x.exitVout !== u.vout) continue;
-      assetIdHex = x.assetIdHex;
+      const { note } = await _btcPoolExitNote(u.txid, u.vout, { tx });
+      assetIdHex = note ? note.assetIdHex : x.assetIdHex;
       const meta = getAssetMeta(assetIdHex);
       if (meta) { ticker = meta.ticker; decimals = meta.decimals; }
-      onChainCommitment = hexToBytes(x.commitmentHex);
+      onChainCommitment = note ? note.commitment : hexToBytes(x.commitmentHex);
     } else continue;
     if (!/^[0-9a-f]{64}$/.test(String(assetIdHex || ''))) { holdings.unclassified.add(`${u.txid}:${u.vout}`); continue; }
 
@@ -29083,8 +29095,8 @@ async function _boundSwapNote(txid, vout, assetIdHex) {
   if (t.bound && !/^0{64}$/.test(t.authKey || '')) throw new Error('a bound note can be pulled to Ethereum by the fast lane while a swap waits, so it is not swapped this way');
   if (t.asset !== aid) throw new Error('this note is another asset');
   const tx = await getTx(txid);
-  const env = tx && _txOutputEnvelope(tx);
-  const pd = env ? await getParentEnvelopeData(env, vout, txid) : null;
+  const env = tx && _txOutputEnvelope(tx, vout);
+  const pd = env ? await getParentEnvelopeData(env, vout, txid, null, tx) : null;
   if (!pd || String(pd.assetIdHex).toLowerCase() !== aid) throw new Error('this note\'s commitment could not be read from its transaction');
   const a = bytesToPoint(pd.commitment).toAffine(), be = (n) => n.toString(16).padStart(64, '0');
   if (bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))) !== t.commitmentHash) throw new Error('this note\'s commitment is not the one the reflection holds');
@@ -30881,11 +30893,11 @@ async function verifyDisclosure(disclosure, fetchTx) {
       }
 
       const parentWitness = tx?.vin?.[0]?.witness;
-      if (!parentWitness || parentWitness.length < 3) return { ok: false, reason: `utxo ${txidHex}:${vout}: parent has no envelope witness` };
-      let parentEnv;
-      try { parentEnv = decodeEnvelopeScript(hexToBytes(parentWitness[1])); } catch { parentEnv = null; }
-      if (!parentEnv) return { ok: false, reason: `utxo ${txidHex}:${vout}: parent envelope decode failed` };
-      const pd = await getParentEnvelopeData(parentEnv, vout, txidHex);
+      const parentEnv = _txOutputEnvelope(tx, vout);
+      if (!parentEnv) {
+        return { ok: false, reason: `utxo ${txidHex}:${vout}: ${!parentWitness || parentWitness.length < 3 ? 'parent has no envelope witness' : 'parent envelope decode failed'}` };
+      }
+      const pd = await getParentEnvelopeData(parentEnv, vout, txidHex, null, tx);
       if (!pd) return { ok: false, reason: `utxo ${txidHex}:${vout}: parent envelope yields no commitment for vout` };
       if (pd.assetIdHex !== assetIdHex) return { ok: false, reason: `utxo ${txidHex}:${vout}: asset_id mismatch (parent=${pd.assetIdHex})` };
 
@@ -54068,8 +54080,8 @@ async function _discoverBurnValid(btxid, btx, bd, fetchTx) {
       const inp = btx.vin[i];
       if (!(await validateOutpoint(inp.txid, inp.vout, validatedSet, fetchTx))) return false;
       const parent = await fetchTx(inp.txid);
-      const parentEnv = parent ? _txOutputEnvelope(parent) : null;
-      const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid) : null;
+      const parentEnv = parent ? _txOutputEnvelope(parent, inp.vout) : null;
+      const pd = parentEnv ? await getParentEnvelopeData(parentEnv, inp.vout, inp.txid, null, parent) : null;
       if (!pd || pd.assetIdHex !== bytesToHex(bd.assetId)) return false;
       EPrime = EPrime.add(bytesToPoint(pd.commitment).negate());
     }
@@ -63159,7 +63171,7 @@ export {
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
   bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, signBtcPoolClaim, keyAccountAddress, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
-  getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
+  getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope, _carrierSpendEnvelopes as carrierSpendEnvelopes,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,
   estCXferRevealVb, estCommitVb, feeFor,

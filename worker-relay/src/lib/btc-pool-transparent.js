@@ -162,8 +162,9 @@ export function makeShieldInputResolver({ esplora, network, exits, cacheSize = 1
       try {
         if ((await tacit.validateOutpoint(txid, vout, new Map(), fetchTx, 0, null, null, null, new Map())) === true) {
           // The commitment the validator itself binds when this outpoint is spent (getParentEnvelopeData).
-          const env = tacit.txOutputEnvelope(await fetchTx(txid));
-          const pd = env ? await tacit.getParentEnvelopeData(env, vout, txid) : null;
+          const tx = await fetchTx(txid);
+          const env = tx ? tacit.txOutputEnvelope(tx, vout) : null;
+          const pd = env ? await tacit.getParentEnvelopeData(env, vout, txid, null, tx) : null;
           const C = pd && pd.commitment instanceof Uint8Array ? pointFromCompressed(pd.commitment) : null;
           if (C) note = { asset: String(pd.assetIdHex).toLowerCase(), ...pointXY(C), bound: env.opcode === T_CXFER_BOUND };
         }

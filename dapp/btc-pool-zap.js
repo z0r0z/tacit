@@ -30,9 +30,9 @@ export function makeNoteResolver({ validateOutpoint, txOutputEnvelope, getParent
   return async (txid, vout) => {
     if ((await validateOutpoint(txid, vout, new Map(), fetchTx)) !== true) return null;
     const tx = await fetchTx(txid);
-    const env = tx ? txOutputEnvelope(tx) : null;
+    const env = tx ? txOutputEnvelope(tx, vout) : null;
     if (env && env.opcode === T_CXFER_BOUND) return null; // homed to a pool deployment: the pool takes it as no shield input
-    const pd = env ? await getParentEnvelopeData(env, vout, txid) : null;
+    const pd = env ? await getParentEnvelopeData(env, vout, txid, null, tx) : null;
     return pd ? { assetIdHex: pd.assetIdHex, commitment: pd.commitment } : null;
   };
 }
