@@ -300,7 +300,9 @@ export function makeConfidentialLockScan({ pool }) {
       for (const c of list) for (const leaf of c.lockLeaves) tree.insert(leaf);
       return {
         tree, lockLeaves: list.flatMap((c) => c.lockLeaves), lockMemos: list.flatMap((c) => c.lockMemos),
-        lockMemoCandidates: list.flatMap((c) => c.lockMemoCandidates), lockSetRoot: tree.root(),
+        lockMemoCandidates: list.flatMap((c) => c.lockMemoCandidates),
+        lockTxHashes: list.flatMap((c) => c.lockLeaves.map(() => c.txHash || null)),
+        lockSetRoot: tree.root(),
       };
     };
     const all = build(found);

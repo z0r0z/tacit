@@ -3074,11 +3074,12 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
   // the lock set read last is let go, so the next look reads it afresh (a swap that waits longer than it should on a lock: dapp/fastbridge-evm.js forget)
   function forgetLockSet() { _lockSetAt = null; }
   async function stealthLockPosition({ lockLeaf, opts } = {}) {
-    const { tree, lockLeaves, lockSetRoot } = await scanLockSet(opts);
+    const { tree, lockLeaves, lockTxHashes, lockSetRoot } = await scanLockSet(opts);
     const lIndex = lockLeaves.findIndex((l) => String(l).toLowerCase() === String(lockLeaf).toLowerCase());
     if (lIndex < 0) return null;
     const { path } = tree.rootAndPath(lIndex);
-    return { lIndex, lPath: path, lockSetRoot };
+    const txHash = lockTxHashes && lockTxHashes[lIndex] ? String(lockTxHashes[lIndex]).toLowerCase() : null;
+    return { lIndex, lPath: path, lockSetRoot, ...(txHash ? { txHash } : {}) };
   }
 
   async function crossOut({ walletPriv, notes, amount, destOwner, destBlinding, destChain = 1, fee = 0n, selfRelay = false, selfSettle = null, waitOpts } = {}) {
@@ -3446,13 +3447,19 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, net
     return { from: acct.address, txHash, signedRaw: signed.raw };
   }
 
-  async function settleFromAccount({ settlerPriv, publicValues, proof, memos = [], pair = null } = {}) {
+  async function settleFromAccount({ settlerPriv, publicValues, proof, memos = [], pair = null, onSent = null } = {}) {
     const acct = account(settlerPriv);
     const data = settleCalldata({ publicValues, proof, memos, pair });
     let gasLimit = 1200000n;
     try { gasLimit = (BigInt(await rpc('eth_estimateGas', [{ from: acct.address, to: cfg.pool, data }])) * 13n) / 10n; } catch { }
     const sent = await _sendEvmTx({ acct, to: cfg.pool, data, gasLimit });
-    await _waitReceipt(sent.txHash);
+    if (sent.txHash && typeof onSent === 'function') { try { onSent(sent.txHash); } catch { } }
+    try {
+      await _waitReceipt(sent.txHash);
+    } catch (e) {
+      if (sent.txHash && e && typeof e === 'object' && !e.txHash) e.txHash = sent.txHash;
+      throw e;
+    }
     return { from: acct.address, txHash: sent.txHash };
   }
 

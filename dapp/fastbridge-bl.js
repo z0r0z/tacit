@@ -47,6 +47,7 @@ import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
 
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
+const txHashOf = (h) => (/^(0x)?[0-9a-f]{64}$/i.test(String(h || '')) ? '0x' + String(h).replace(/^0x/i, '').toLowerCase() : null);
 
 // The most all the bumps of a lock may pay: 1% of the amount, or more for a small amount (up to `lockBumpMaxSats` and `lockBumpShareBps` of it), never past what its change holds
 export function lockBumpCap(amount, changeValue, policy = {}) {
@@ -266,13 +267,19 @@ export function makeBitcoinLocker(ctx) {
   async function claimVerdict(rec) {
     const nu = evm.lockNullifier(rec.evmOffer.lockLeaf);
     const ownS = rec.claim && rec.claim.op && rec.claim.op.op && rec.claim.op.op.kernelS, mine = ownS ? (z) => BigInt(z) === BigInt(ownS) : null;
-    let zs;
-    try { zs = await evm.findClaim(nu, { sinceSecs: rec.claimStartedAt || 0, final: policy.finalDepth ?? 64, ...(mine ? { check: mine } : {}) }); } catch (e) { if (/not deep enough/.test(String((e && e.message) || e)) && !(e && e.quorum)) return 'unread'; throw e; }
-    if (zs && zs.length) return 'landed';               // (only this side's key opens the lock's claim: a claim the pool shows is this side's)
-    if (zs) return 'missed';                            // refunded
-    if ((await evm.now()) <= rec.evmOffer.deadline + margin) return 'unread';
-    if (!evm.spentAgreed) return 'missed';
-    return (await evm.spentAgreed(nu, { final: policy.unspentDepth ?? 12 })) ? 'unread' : 'missed';
+    let zs, spendTx = null;
+    try {
+      zs = await evm.findClaim(nu, {
+        sinceSecs: rec.claimStartedAt || 0, final: policy.finalDepth ?? 64,
+        ...(mine ? { check: mine } : {}),
+        onTx: (h) => { spendTx = txHashOf(h) || spendTx; },
+      });
+    } catch (e) { if (/not deep enough/.test(String((e && e.message) || e)) && !(e && e.quorum)) return { status: 'unread', txHash: null }; throw e; }
+    if (zs && zs.length) return { status: 'landed', txHash: spendTx };               // (only this side's key opens the lock's claim: a claim the pool shows is this side's)
+    if (zs) return { status: 'missed', txHash: spendTx };                            // refunded
+    if ((await evm.now()) <= rec.evmOffer.deadline + margin) return { status: 'unread', txHash: null };
+    if (!evm.spentAgreed) return { status: 'missed', txHash: null };
+    return { status: (await evm.spentAgreed(nu, { final: policy.unspentDepth ?? 12 })) ? 'unread' : 'missed', txHash: null };
   }
 
   // Whether the lock is spent already, or unspent with its timelock run, for the phases that wait on the counterparty.
@@ -377,7 +384,9 @@ export function makeBitcoinLocker(ctx) {
         });
         if (!v.ok) return save(rec, { phase: 'refund-wait', why: 'offer: ' + v.reasons.join('; ') });
         if (evmOffer.deadline - nowSecs > policy.maxEvmWindowSecs) return save(rec, { phase: 'refund-wait', why: 'offer: the deadline is further out than this side accepts' });
-        return save(rec, { phase: 'claiming', evmOffer, position, claimStartedAt: chainNow, evmAmount: String(wantEvm) });
+        const lockTxHash = txHashOf(position.txHash);
+        const { lockTxHash: _ignored, ...cleanOffer } = evmOffer;
+        return save(rec, { phase: 'claiming', evmOffer: lockTxHash ? { ...cleanOffer, lockTxHash } : cleanOffer, position, claimStartedAt: chainNow, evmAmount: String(wantEvm) });
       }
       case 'claiming': {
         // Held back near the deadline, a claim keeps t to this side. Once the lock is spent t is out already, so the claim is sent while any time is left.
@@ -385,8 +394,12 @@ export function makeBitcoinLocker(ctx) {
         if (!rec.claim) {
           if (await tooLate()) return save(rec, { phase: 'refund-wait', why: 'too little time left to claim safely' });
           const position = (await evm.lockPosition(rec.evmOffer.lockLeaf)) || rec.position;
+          const lockTxHash = txHashOf(position && position.txHash);
           // the claim is built and stored before it is sent, and is sent from the stored bytes
-          return save(rec, { claim: { op: await evm.claimOp({ rec, evmOffer: rec.evmOffer, sec: secrets(rec), position }) } });
+          return save(rec, {
+            ...(lockTxHash && !rec.evmOffer.lockTxHash ? { evmOffer: { ...rec.evmOffer, lockTxHash } } : {}),
+            claim: { op: await evm.claimOp({ rec, evmOffer: rec.evmOffer, sec: secrets(rec), position }) },
+          });
         }
         if (!rec.claim.jobId) {
           // a claim stored earlier is never sent with less than the minimum time left: it would publish t and miss the deadline
@@ -396,14 +409,22 @@ export function makeBitcoinLocker(ctx) {
           const { jobId } = await evm.submit('adaptorclaim', rec.claim.op);
           return save(rec, { claim: { ...rec.claim, jobId, at: await evm.now() } });
         }
-        const st = await evm.claimStatus(rec.claim.jobId, { type: 'adaptorclaim', bundle: rec.claim.op, sinceSecs: rec.claimStartedAt });
-        if (st === 'settled') return save(rec, { phase: 'claimed', claimedAt: ctx.now() });
-        if (st === 'failed') return save(rec, { claim: { op: rec.claim.op }, claimFailures: (rec.claimFailures || 0) + 1 });
+        let txHash = null, sentTxHash = null;
+        const st = await evm.claimStatus(rec.claim.jobId, {
+          type: 'adaptorclaim', bundle: rec.claim.op, sinceSecs: rec.claimStartedAt,
+          onTx: (x) => { if (x && x.txHash) txHash = txHashOf(x.txHash) || txHash; if (x && x.sentTxHash) sentTxHash = txHashOf(x.sentTxHash) || sentTxHash; },
+        });
+        if (st === 'settled') return save(rec, { phase: 'claimed', claimedAt: ctx.now(), claim: { ...rec.claim, ...(sentTxHash ? { sentTxHash } : {}), ...(txHash ? { txHash } : {}) } });
+        if (st === 'failed') {
+          const kept = sentTxHash || rec.claim.sentTxHash;
+          return save(rec, { claim: { op: rec.claim.op, ...(kept ? { sentTxHash: kept } : {}) }, claimFailures: (rec.claimFailures || 0) + 1 });
+        }
+        if (sentTxHash && rec.claim.sentTxHash !== sentTxHash) await save(rec, { claim: { ...rec.claim, sentTxHash } });
         // A claim still unanswered after the deadline can no longer land; whether one did is the pool's to say, read until the nodes agree on it
         if ((await evm.now()) > rec.evmOffer.deadline + margin) {
           const v = await claimVerdict(rec);
-          if (v === 'landed') return save(rec, { phase: 'claimed', claimedAt: ctx.now() });
-          if (v === 'missed') return save(rec, { phase: 'refund-wait', claimMissed: true, why: 'the claim did not land before the deadline' });
+          if (v.status === 'landed') return save(rec, { phase: 'claimed', claimedAt: ctx.now(), ...(v.txHash ? { claim: { ...rec.claim, txHash: v.txHash } } : {}) });
+          if (v.status === 'missed') return save(rec, { phase: 'refund-wait', claimMissed: true, why: 'the claim did not land before the deadline' });
         }
         return rec;
       }
@@ -414,16 +435,20 @@ export function makeBitcoinLocker(ctx) {
         const spent = await btc.outspend(rec.lock.txid, rec.lock.vout);
         if (spent) return save(rec, { phase: 'done', takenBy: spent });
         const v = await claimVerdict(rec);
-        if (v === 'landed') return save(rec, { phase: 'done', why: 'paid on Ethereum; the Bitcoin lock is the counterparty\'s to take' });
-        if (v === 'missed') return save(rec, { phase: 'refund-wait', claimMissed: true, why: 'the pool shows no claim of this side\'s' });
+        if (v.status === 'landed') return save(rec, { phase: 'done', ...(v.txHash && rec.claim ? { claim: { ...rec.claim, txHash: v.txHash } } : {}), why: 'paid on Ethereum; the Bitcoin lock is the counterparty\'s to take' });
+        if (v.status === 'missed') {
+          let claimPatch = {};
+          if (rec.claim && rec.claim.txHash) { const { txHash: gone, ...rest } = rec.claim; claimPatch = { claim: { ...rest, sentTxHash: rest.sentTxHash || gone } }; }
+          return save(rec, { phase: 'refund-wait', claimMissed: true, ...claimPatch, why: 'the pool shows no claim of this side\'s' });
+        }
         return rec;
       }
       case 'refund-wait': {
         // once a claim was sent, the lock goes back only when the pool shows the claim did not land; a claim it shows ends the swap as claimed
         if (claimSent(rec) && !rec.claimMissed && !(await btc.outspend(rec.lock.txid, rec.lock.vout))) {
           const v = await claimVerdict(rec);
-          if (v === 'landed') return save(rec, { phase: 'claimed', claimedAt: ctx.now(), why: null });
-          if (v !== 'missed') return rec;
+          if (v.status === 'landed') return save(rec, { phase: 'claimed', claimedAt: ctx.now(), ...(v.txHash && rec.claim ? { claim: { ...rec.claim, txHash: v.txHash } } : {}), why: null });
+          if (v.status !== 'missed') return rec;
           await save(rec, { claimMissed: true });
         }
         const taken = await maybeRefund(rec);
