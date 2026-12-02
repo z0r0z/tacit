@@ -80,16 +80,16 @@ await test('Max keeps the reserve the wallet showed: it stops where the message 
 
 // ── 2. the tETH bridge quote names the split before the press ──
 const quoteSrc = between("    if (m === 'btc') {\n      const two = hxTwo(units)", "  } catch { done({ out: '—', go: HX.q?.go || 'Continue'");
-const splitSrc = between('const SPLIT_ROW = ', 'const feeRoom = ');
-async function quote({ units, notes, held, fee = 22000n, cutFee = 26000n, from = 'eth' }) {
+const splitSrc = between('const CUT_ROOM = ', 'const feeRoom = ');
+async function quote({ units, notes, held, fee = 22000n, cutFee = 26000n, from = 'eth', reading = false }) {
   let out = null;
   const scope = {
-    m: 'btc', units, HX: { from, tab: 'bridge' }, S: { key: {} }, P: { scan: { reading: false, eth: { notes: notes.map((v) => ({ value: v })) } } }, spendable: () => held,
+    m: 'btc', units, HX: { from, tab: 'bridge' }, S: { key: {} }, P: { scan: { reading, eth: { notes: notes.map((v) => ({ value: v })) } } }, spendable: () => held,
     getUx: async () => ({ quoteOpFee: async (_p, kind) => (kind === 'bridgeburn' ? fee : cutFee) }), xoLim: () => ({ minRaw: 100000n, capRaw: 10n ** 12n }), XA: { teth: {} },
     freeNotes: (ns) => ns, fmt: new Function(`${fmtFn}\nreturn fmt;`)(), hxTwo: () => false, brxRows: () => [], hxBrGo: () => 'Bridge tETH to Bitcoin', hxBrSources: () => [],
     done: (q) => { out = q; return q; },
   };
-  const { SPLIT_ROW } = run(splitSrc, scope, 'SPLIT_ROW'); scope.SPLIT_ROW = SPLIT_ROW;
+  Object.assign(scope, run(splitSrc, scope, 'SPLIT_ROW, CUT_ROOM, heldSoFar'));
   await new AsyncFunction('scope', `with (scope) { ${quoteSrc} }`)(scoped(scope));
   return out;
 }
@@ -106,11 +106,50 @@ await test('an exact note has no split row', async () => {
 await test('when the split would not leave room, the quote says the most that can be bridged and shows no arrive figure to be moved later', async () => {
   const q = await quote({ units: 196600n, notes: [200000n], held: 200000n });
   ok(q.warn && q.out === '—' && !q.rc.some((r) => r && r[0] === 'Arrives'), JSON.stringify(q));
-  ok(/^Splits a note first\. The most you can bridge is 0\.00174 tETH: the relay fee to cut a note of this size comes out of it\.$/.test(q.line), q.line);
+  ok(/^Splits a note first\. The most you can bridge is 0\.001688 tETH: the relay fee to cut a note of this size comes out of it\.$/.test(q.line), q.line);
 });
-await test('the press’s own check (xoReview) refuses at the same figure the quote named', async () => {
-  const held = 200000n, cutFee = 26000n, say = ((held - cutFee) / 100n) * 100n;
-  ok(say === 174000n && 196600n + cutFee > held && say + cutFee <= held, 'the named most fits, one note more does not');
+// mainnet, the canary, 2026-12-03: a 0.00897 note beside seven small ones; the quote took 0.0088, then 0.00868, then 0.0085, and each press was turned away
+// ("the most you can use is 0.00868 / 0.00863 / 0.00849") because the quote never saw the cut (it skipped it while older notes were still being read) and the
+// cut's fee then rose between quote and press.
+const CANARY = { notes: [897000n, 14000n, 14000n, 14000n, 14000n, 14000n, 14000n, 14000n], held: 995000n };
+await test('the canary’s falling-max sequence: the quote now names a most that the press, a fifth dearer, still takes', async () => {
+  const quoted = await quote({ ...CANARY, units: 880000n, cutFee: 130000n });
+  ok(quoted.warn && quoted.out === '—' && /The most you can bridge is 0\.00839 tETH/.test(quoted.line), quoted.line);
+  const most = 839000n, q2 = await quote({ ...CANARY, units: most, cutFee: 130000n });
+  ok(!q2.warn && q2.out === '0.00817', JSON.stringify([q2.out, q2.line]));
+  for (const pressFee of [130000n, 141000n, 146000n, 156000n]) ok(most + pressFee <= CANARY.held, `the press at a fee of ${pressFee} would turn it away`);
+});
+await test('while older notes are still being read, an amount that may not fit is not quoted as fine', async () => {
+  const q = await quote({ notes: [897000n], held: 897000n, units: 880000n, cutFee: 130000n, reading: true });
+  ok(q.warn && q.out === '—' && /^Still reading your older notes/.test(q.line), JSON.stringify([q.out, q.line]));
+  const small = await quote({ notes: [897000n], held: 897000n, units: 500000n, cutFee: 130000n, reading: true });
+  ok(!small.warn && small.out === '0.00478', 'an amount the notes read so far cover is quoted');
+});
+await test('an exact note is quoted with no cut even while reading', async () => {
+  const q = await quote({ notes: [897000n], held: 897000n, units: 897000n, reading: true });
+  ok(!q.warn && !q.rc.some((r) => r && r[0] === 'Splits a note first') && q.out === '0.00875', JSON.stringify([q.out, q.line]));
+});
+// the press's own review: when the fee has moved past the spare, it names the amount that fits now and offers it
+const reviewSrc = between('async function xoReview(', 'async function hxBridgeOutGo(');
+async function review({ units, held, cutFee, fee = 22000n }) {
+  const scope = {
+    spendable: () => held, getUx: async () => ({ quoteOpFee: async () => cutFee }), xoUx: async () => ({ assetOf: () => ({ minRaw: 100000n, capRaw: 10n ** 12n }) }),
+    xoFee: async () => fee, P: { scan: { eth: { notes: [{ value: 897000n }] } } }, freeNotes: (ns) => ns, XO: {}, xoPreflight: async () => ({ ok: true, problems: [], warnings: [] }),
+    limitText: () => '', fmt: new Function(`${fmtFn}\nreturn fmt;`)(), xdec: () => 8, overBalance: () => 'over', xoProblemText: () => 'problem',
+  };
+  Object.assign(scope, run(between('const feeRoom = ', 'const overBalance = '), scope, 'feeRoom'));
+  const { xoReview } = run(reviewSrc, scope, 'xoReview');
+  return xoReview({ k: 'eth', id: 'x', ticker: 'tETH', pool: 'cETH', dp: 6 }, units, '02');
+}
+await test('at the press, a fee past the spare turns the amount away with the amount that fits now', async () => {
+  const r = await review({ units: 839000n, held: 995000n, cutFee: 170000n });
+  ok(r.stop && r.most === 825000n, JSON.stringify({ stop: r.stop, most: String(r.most) }));
+  const fine = await review({ units: 839000n, held: 995000n, cutFee: 150000n });
+  ok(!fine.stop, 'a fee within the spare goes through');
+});
+await test('the refusal offers that amount in one press', async () => {
+  const src = between('async function hxBridgeOutGo(', 'const hxBackA');
+  ok(/R\.most \? html`<span class="err">\$\{R\.stop\}<\/span> <button type="button" class="link" data-hx="bridge:\$\{HX\.sf\}" data-amt=/.test(src) && /instead<\/button>/.test(src), 'no offer in the refusal');
 });
 
 // ── 3. the first press says it is checking, then asks for a Confirm ──
