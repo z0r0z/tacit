@@ -184,13 +184,12 @@ async function praxis() {
   let t = await getJson(PRAXIS).catch(() => null);
   if (!t?.receipts?.length) t = JSON.parse(readFileSync(join(ROOT, 'dapp', 'praxis', 'transcript.json'), 'utf8'));
   const who = new Map();
-  let unnamed = 0;
   for (const r of t.receipts) {
     const handle = String(r.handle ?? '').trim(), addr = isAddress(handle) ? handle : isAddress(r.name) ? r.name : null;
     const name = r.name === 'tacit-prover' || isAddress(r.name) ? '' : cleanName(r.name);
     const x = /^@[A-Za-z0-9_]{1,15}$/.test(handle) ? handle.slice(1) : null;
     const key = (addr || x || name).toLowerCase();
-    if (!key) { unnamed++; continue; }
+    if (!key) continue;
     const e = who.get(key) || { addr, x, name: '', n: 0 };
     e.n++;
     if (name) e.name = name;
@@ -201,7 +200,7 @@ async function praxis() {
     const text = `${esc(e.name || (e.addr ? short(e.addr) : `@${e.x}`))}${e.n > 1 ? ` <i>×${e.n}</i>` : ''}`;
     return `<li>${e.addr ? scan(e.addr, text) : e.x ? `<a href="https://x.com/${e.x}" target="_blank" rel="noopener noreferrer">${text}</a>` : `<span>${text}</span>`}</li>`;
   });
-  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')} as of ${day}, in the order they first came.${unnamed ? ` ${num(unnamed)} gave no name or address.` : ''} <a href="/praxis/">Contribute →</a></p>
+  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')} as of ${day}, in the order they first came. <a href="/praxis/">Contribute →</a></p>
 <ul class="chips">
 ${chips.map((c) => `  ${c}`).join('\n')}
 </ul>`);
@@ -281,7 +280,7 @@ async function closed() {
   const keys = byKey([...chains.amm, ...chains.evm]).length;
   put('closed', `<div class="closed" data-n="${total}" data-ids="${keys + mixerNames.length}">
 ${[
-    row('EVM pool ceremony', `${count(sum('evm'), 'contribution')}. Names were optional.`, 'evm-pool', evm, `All ${num(evm.length)}`),
+    row('EVM pool ceremony', `${count(sum('evm'), 'contribution')}.`, 'evm-pool', evm, `All ${num(evm.length)}`),
     row('AMM ceremony', `${count(sum('amm'), 'contribution')} over three circuits, from ${count(amm.length, 'key')}.`, 'amm', amm, `All ${num(amm.length)}`),
     row('Mixer ceremony', `${count(mixerChain.length, 'contribution')}, under ${count(mixerNames.length, 'name')}.`, 'mixer', mixerNames, `All ${num(mixerNames.length)}`),
   ].join('\n').replace(/^/gm, '  ')}
@@ -425,7 +424,7 @@ put('totals', `<p class="tally"><b>${num(crowd)}</b><span>in the crowd</span></p
   ${tile('nfts', attr('nfts'), 'NFT wearers')}
   ${tile('build', attr('masters'), 'task masters')}
 </div>
-<p class="fine">Distinct addresses, keys, names and accounts across this page, as of <time datetime="${day}">${day}</time>. One person can be more than one.</p>`);
+<p class="fine">As of <time datetime="${day}">${day}</time>.</p>`);
 console.log(`crowd: ${crowd} (${addresses.size} addresses, ${others.size} other, ${attr('closed', 'ids')} ceremony keys and names)`);
 writeFileSync(PAGE, page);
 console.log('→ dapp/crowd/');
