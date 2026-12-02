@@ -6854,7 +6854,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=ae905463'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=b433ab01'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '', open: new Set() };
 const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
 function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '' }); TF.open.clear(); }
@@ -14882,7 +14882,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=8eab0279').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=af4a261b').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
