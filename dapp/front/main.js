@@ -14540,6 +14540,7 @@ function hxPromoBack() {
   if (SWC.promo !== 'shown') return;
   const was = SWC.promoWas; SWC.promo = null;
   if (!was || SWC.touched || SWC.card?.busy) return;
+  if (HX.tab !== 'swap' || HX.flow) return;      // a link or a press has since taken the card elsewhere: it stays where it was taken
   HX.tab = was.tab; HX.flow = was.flow; HX.q = null; SWC.ask = HX.flow ? null : new URLSearchParams(HX.swq);
   paintHx();
 }
