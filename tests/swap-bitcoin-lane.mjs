@@ -80,6 +80,7 @@ async function fresh(path = '/swap/', viewport = { width: 1100, height: 1000 }, 
   const page = await b.newPage({ viewport });
   // the market the lane compares the pool with (the card reads it on Ethereum, which these tests block): here the stub pool's own price
   await page.addInitScript(() => { window.__tacitBtcMarket = { perEth: 9135.2, ethUsd: 2000 }; });
+  if (!process.env.LANE_HELD) await page.addInitScript(() => { window.__tacitLaneOpen = true; });
   if (seed) await page.addInitScript((kv) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); } }, seed);
   const errs = [], csp = [];
   page.on('pageerror', (e) => errs.push(e.message));
@@ -519,7 +520,7 @@ const poolReady = (page) => page.waitForFunction(() => /Holds/.test(document.que
   ok(/1 tETH\s*9135\.\d+ TAC/.test(st) && /market 9135\.\d+ · in line/.test(st), `and the price against the market (${st.slice(0, 200)})`);
   ok(/0\.30% of each swap/.test(await text(page, '#pl-line')) && /Last swap in block 978,339/.test(await text(page, '#pl-line')), 'its fee and the block of its last swap');
   ok(/tETH \/ TAC/.test(await text(page, '#b-pool .pl-t')) && (await page.$$('#b-pool .pl-t svg')).length === 2, 'the pair is named, with both marks');
-  ok(await visible(page, '#pl-addbox') && !(await visible(page, '#pl-off')), 'adding is on for everyone: the form is shown with no flag set');
+  ok(!(await visible(page, '#pl-addbox')) && /paused for maintenance/.test(await text(page, '#pl-off')), 'adding is paused: no form without the flag, and the page says so');
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pool-on.png`, fullPage: true });
   await page.click('#b-pool [data-view=swap]');
   ok(await visible(page, '#b-swapv') && !(await visible(page, '#b-pool')), '"Swap in this pool" returns to the swap form');

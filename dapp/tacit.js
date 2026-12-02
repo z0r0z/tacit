@@ -24205,6 +24205,31 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
 }
 
 let _tacTrackedCache = null;
+// Notes of one asset are spent together only when they are all in the reflection's checked set or all outside it (outside includes a note newer than
+// the set). A transfer that joins the two kinds leaves no note the set follows, so the one that was in it is lost to it. `notes` are holdings entries
+// ({ utxo: { txid, vout }, amount }) in the order a picker would take them; returns the ones to spend for `need`, or throws. `tracked` is for tests.
+const _NOTE_MIX_MSG = (sym) => `These ${sym} notes can't be combined right now. Send from one note at a time.`;
+async function _pickUnmixed(assetIdHex, notes, need, { tracked = undefined } = {}) {
+  need = BigInt(need);
+  const greedy = (list) => { const out = []; let sum = 0n; for (const x of list) { out.push(x); sum += BigInt(x.amount); if (sum >= need) return out; } return null; };
+  const first = greedy(notes);
+  if (!first || first.length < 2) return first;
+  const set = tracked !== undefined ? tracked : ((await _trackedNotesReady(8000)) || _trackedNow());
+  const sym = (getAssetMeta(assetIdHex)?.ticker) || 'token';
+  if (!set) throw Object.assign(new Error(`${_NOTE_MIX_MSG(sym)} (the list of notes could not be read just now; try again in a minute)`), { noteMix: true });
+  const isIn = (x) => !!(x && x.utxo && set.get(x.utxo.txid, Number(x.utxo.vout)));
+  if (first.every(isIn) || !first.some(isIn)) return first;
+  const ins = notes.filter(isIn), outs = notes.filter((x) => !isIn(x));
+  const pick = greedy(ins) || greedy(outs);
+  if (pick) return pick;
+  const total = (l) => l.reduce((t, x) => t + BigInt(x.amount), 0n);
+  throw Object.assign(new Error(_NOTE_MIX_MSG(sym)), { noteMix: true, inAmount: total(ins), outAmount: total(outs) });
+}
+function _assertUnmixedForced(assetIdHex, notes, set) {
+  if (!Array.isArray(notes) || notes.length < 2 || !set) return;
+  const isIn = (x) => !!(x && x.utxo && set.get(x.utxo.txid, Number(x.utxo.vout)));
+  if (notes.some(isIn) && !notes.every(isIn)) throw Object.assign(new Error(_NOTE_MIX_MSG((getAssetMeta(assetIdHex)?.ticker) || 'token')), { noteMix: true });
+}
 async function tacPickCandidates(assetIdHex, sorted, amount) {
   if (String(assetIdHex || '').toLowerCase().replace(/^0x/, '') !== CANONICAL_TAC_ASSET_ID_HEX || !WORKER_BASE) return sorted;
   if (!sorted.length || sorted[0].amount >= amount) return sorted;
@@ -24305,6 +24330,7 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
     }
     if (inAmt < totalSendAmt) throw new Error(`forced utxos provide ${inAmt}, need ${totalSendAmt}`);
     if (pickedAssetUtxos.some((x) => x.utxo && _assetNoteJustSpent(x.utxo.txid, x.utxo.vout))) throw new Error(_XFER_SETTLING_MSG);
+    if (pickedAssetUtxos.length > 1) _assertUnmixedForced(assetIdHex, pickedAssetUtxos, (await _trackedNotesReady(8000)) || _trackedNow());
   } else {
     const holdings = await scanHoldings();
     const h = holdings.get(assetIdHex);
@@ -24313,11 +24339,8 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
     const unspent = h.utxos.filter((x) => !(x.utxo && _assetNoteJustSpent(x.utxo.txid, x.utxo.vout)));
     if (unspent.length !== h.utxos.length && unspent.reduce((s, x) => s + x.amount, 0n) < totalSendAmt) throw new Error(_XFER_SETTLING_MSG);
     const sortedUtxos = await tacPickCandidates(assetIdHex, [...unspent].sort((a, b) => a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0), totalSendAmt);
-    pickedAssetUtxos = [];
-    for (const x of sortedUtxos) {
-      pickedAssetUtxos.push(x); inAmt += x.amount; inBlindingSum = modN(inBlindingSum + BigInt(x.blinding));
-      if (inAmt >= totalSendAmt) break;
-    }
+    pickedAssetUtxos = (await _pickUnmixed(assetIdHex, sortedUtxos, totalSendAmt)) || [];
+    for (const x of pickedAssetUtxos) { inAmt += x.amount; inBlindingSum = modN(inBlindingSum + BigInt(x.blinding)); }
   }
   const changeAmt = inAmt - totalSendAmt;
   if (changeAmt < 0n) throw new Error('internal: change negative');
@@ -24714,13 +24737,7 @@ async function carveExactAmount({ assetIdHex, amount, recipientPubHex = null, wa
     if (!single) throw new Error('no UTXO large enough (should not happen — guarded above)');
     coverUtxos = [single];
   } else {
-    coverUtxos = [];
-    let sum = 0n;
-    for (const u of await tacPickCandidates(assetIdHex, available, amount)) {
-      coverUtxos.push(u);
-      sum += u.amount;
-      if (sum >= amount) break;
-    }
+    coverUtxos = (await _pickUnmixed(assetIdHex, await tacPickCandidates(assetIdHex, available, amount), amount)) || [];
   }
   if (!await ensureBurnerBackedUp('Prepare exact amount (one extra Bitcoin tx from your active wallet)')) {
     throw new Error('cancelled');
@@ -63275,7 +63292,7 @@ export {
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
   _govPostWeightProof as _testGovPostWeightProof,
-  _testInjectHoldingsCache, setHoldingsAwaitMixer, _testSetScanHoldingsOverride, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput, firstInputSenderKey, firstInputNeedsPrevScript,
+  _testInjectHoldingsCache, setHoldingsAwaitMixer, _testSetScanHoldingsOverride, _pickUnmixed, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput, firstInputSenderKey, firstInputNeedsPrevScript,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,
   _preauthSaleCancelMsg as preauthSaleCancelMsg,
