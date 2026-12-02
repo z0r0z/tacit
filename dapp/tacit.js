@@ -11482,7 +11482,7 @@ async function verifyAmmProof({ circuitKey, vkCid, publicInputs, proof }) {
   }
 }
 
-const TACIT_AMM_LP_REMOVE_WASM_PATH = './vendor/amm_lp_remove.wasm';
+const TACIT_AMM_LP_REMOVE_WASM_PATH = new URL('./vendor/amm_lp_remove.wasm', import.meta.url).href;
 const _ammZkeyCache = new Map();
 async function _fetchAmmZkey(circuitKey) {
   if (!CANONICAL_AMM_VK_CID) return null;
@@ -11518,14 +11518,16 @@ const CANONICAL_AMM_FINAL_ZKEY_CIDS = Object.freeze({
   amm_lp_add:     'bafybeifrj5wkuxpoa22o7rh7cu5mhnfvjoo77jhhdtouqbkut6rmms3e5q',
   amm_lp_remove:  'bafybeid6j7prcptds2yidi2ksyceldo2zkq4lscp77swfkgsixh7igbdpy',
 });
-async function _ammProveLpRemove({ poolIdBytes, shareAmount, deltaA, deltaB, recvACBJJBytes, recvBCBJJBytes, rRecvABJJ, rRecvBBJJ }) {
+async function _ammProveLpRemove({ poolIdBytes, shareAmount, deltaA, deltaB, recvACBJJBytes, recvBCBJJBytes, rRecvABJJ, rRecvBBJJ, onProgress = null }) {
   if (!_isAmmCeremonyFinalized()) return new Uint8Array(256);
   const snarkjs = await _loadSnarkjs();
   const wasmResp = await fetch(TACIT_AMM_LP_REMOVE_WASM_PATH);
   if (!wasmResp.ok) throw new Error(`amm lp_remove wasm fetch: HTTP ${wasmResp.status}`);
   const wasmBytes = new Uint8Array(await wasmResp.arrayBuffer());
+  try { onProgress && onProgress('proof:key'); } catch { }
   const zkeyBytes = await _fetchAmmZkey('lp_remove');
   if (!zkeyBytes) throw new Error('amm lp_remove zkey not available');
+  try { onProgress && onProgress('proof:prove'); } catch { }
   const coordsA = _ammBjjCoords(recvACBJJBytes);
   const coordsB = _ammBjjCoords(recvBCBJJBytes);
   if (!coordsA || !coordsB) throw new Error('amm lp_remove: receipt BJJ commits not on curve');
@@ -15841,6 +15843,7 @@ function _testInjectHoldingsCache(c) { _holdingsCache = c && c.pubHex === undefi
 
 let _scanHoldingsOverride = null;
 function _testSetScanHoldingsOverride(fn) { _scanHoldingsOverride = fn; }
+function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; }        // as a page that has not read the pool list yet
 function _testClearRecentSpends() { _recentlySpentUtxos.clear(); }
 function _testSetTrackedNotes(set) { Object.assign(_tracked, { set, at: Date.now(), net: currentNetworkName(), p: null }); }
 const _persistedValidatedTrue = new Map();
@@ -16703,7 +16706,9 @@ async function _scanHoldingsImpl() {
       if (u.vout !== 0) continue;
       const dec = ammEnvelopeMod.decodeLpAdd(env.payload);
       if (!dec) continue;
-      const poolIdBytes = _scanLpAddPoolId(dec);
+      // an add names its pair, not its pool: the pool list says which pool, so it is read here when this scan is the first thing to need it
+      let poolIdBytes = _scanLpAddPoolId(dec);
+      if (!poolIdBytes && await _ensureAmmPoolLookup(POOL_LIST_CACHE_MS)) poolIdBytes = _scanLpAddPoolId(dec);
       if (!poolIdBytes) continue;
       const lpAssetIdBytes = ammAssetMod.deriveLpAssetId(poolIdBytes);
       assetIdHex = bytesToHex(lpAssetIdBytes);
@@ -21372,10 +21377,10 @@ async function buildAndBroadcastLpAddVariant0({
   const lpAssetIdBytes = ammAssetMod.deriveLpAssetId(poolIdBytes);
 
   _progress('carve:assetA');
-  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true });
+  const utxoA = await carveExactAmount({ assetIdHex: canonAHex, amount: dA, walletKeyOnly: true, onProgress: (s) => _progress(`${s}:assetA`) });
   if (!utxoA?.utxo) throw new Error('failed to carve asset-A input');
   _progress('carve:assetB');
-  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true });
+  const utxoB = await carveExactAmount({ assetIdHex: bytesToHex(canonB), amount: dB, walletKeyOnly: true, onProgress: (s) => _progress(`${s}:assetB`) });
   if (!utxoB?.utxo) throw new Error('failed to carve asset-B input');
 
   _progress('shares:derive-blindings');
@@ -21633,6 +21638,7 @@ async function buildAndBroadcastLpRemove({
     recvACBJJBytes, recvBCBJJBytes,
     rRecvABJJ: blindA.r_BJJ,
     rRecvBBJJ: blindB.r_BJJ,
+    onProgress: _progress,
   });
   const payload = ammEnvelopeMod.encodeLpRemove({
     assetA: canonA, assetB: canonB,
@@ -39105,21 +39111,31 @@ export async function bitcoinPoolRead({ assetA, assetB, fresh = false }) {
     pending: Number(head?.pending_count) || 0, lastSwapHeight: Number(pool.last_swap_height) || null, lastSwapTxid: pool.last_swap_txid || null,
   };
 }
-// Whether the pool has taken an add (its reveal's id): { state: 'waiting' | 'added' }.
+// Whether the pool has taken an add or a remove (its reveal's id): { state: 'waiting' | 'added' | 'removed' | 'passed' }.
 export async function bitcoinPoolOpState(revealTxid) {
   try {
     const r = await fetch(`${WORKER_BASE}/amm/op-accepted?network=${NET.name}&txid=${revealTxid}`);
     const j = r.ok ? await r.json() : null;
-    if (j && j.accepted && j.op === 'lp_add') { try { invalidateHoldingsCache(); } catch { } return { state: 'added', height: j.height ?? null }; }
+    if (j && j.accepted && (j.op === 'lp_add' || j.op === 'lp_remove')) { try { invalidateHoldingsCache(); } catch { } return { state: j.op === 'lp_add' ? 'added' : 'removed', height: j.height ?? null }; }
+    // confirmed, the pool's scan is past its block and kept no record of it: the pool did not take it
+    if (j && !j.accepted && Number.isInteger(j.scanned_height) && Number.isInteger(j.since_height)) {
+      const st = await apiJson(`/tx/${revealTxid}/status`);
+      if (st?.confirmed && st.block_height >= j.since_height && st.block_height < j.scanned_height) return { state: 'passed', height: st.block_height };
+    }
   } catch { }
   return { state: 'waiting' };
 }
+// Whether the pool's recorded reserves match a replay of its Bitcoin transactions: a page asks before it offers to put anything in. { ok, verified }.
+export async function bitcoinPoolCheck(poolId) { return _ammVerifyPoolBeforeAction(String(poolId).toLowerCase()); }
 // The key's liquidity in each pool it can add to: the notes that carry the pool's share asset at its trading address, with what they are worth now.
 export async function bitcoinPoolPositions() {
   await ensurePrivkey();
-  const holdings = await scanHoldings();
+  const pools = await bitcoinSwapPools();                 // before the scan: it is what names the pool a share note belongs to
+  let holdings = await scanHoldings();
+  // a holdings read made before the pool list was in cannot have named a share: read again if this key sent an add and none shows
+  if (!pools.some((p) => holdings.get(String(p.lp_asset_id || '').toLowerCase()))) holdings = await scanHoldings(true);
   const out = [];
-  for (const pool of await bitcoinSwapPools()) {
+  for (const pool of pools) {
     const h = holdings.get(String(pool.lp_asset_id || '').toLowerCase());
     const notes = (h?.utxos || []).filter((x) => x?.utxo && !_assetNoteJustSpent(x.utxo.txid, x.utxo.vout))
       .map((x) => ({ txid: x.utxo.txid, vout: Number(x.utxo.vout), amount: BigInt(x.amount), confirmed: !!x.utxo.status?.confirmed }));
@@ -39146,7 +39162,7 @@ export async function bitcoinPoolAdd({ poolId, deltaA, deltaB, onProgress = null
   try { shares = _lpAddSharesProportional(dA, dB, pool.reserve_a, pool.reserve_b, S); } catch (e) { throw new Error(`the pool cannot take this: ${e?.message || e}`); }
   if (shares <= 0n) throw new Error('this is too small to mint a share of the pool');
   const v = await _ammVerifyPoolBeforeAction(String(pool.pool_id).toLowerCase());
-  if (!v.ok) throw new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`);
+  if (!v.ok) throw Object.assign(new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
   let r;
   try {
     r = await buildAndBroadcastLpAddVariant0({
@@ -39165,6 +39181,50 @@ export async function bitcoinPoolAdd({ poolId, deltaA, deltaB, onProgress = null
   _poolListCacheUntil = 0;
   try { invalidateHoldingsCache(); } catch { }
   return { commitTxid: r.commitTxid, revealTxid: r.revealTxid, shares, deltaA: dA, deltaB: dB };
+}
+
+// Taking liquidity out for the same page. An add's share note is burned whole (a part cannot be split off first: a plain transfer of a share note is not
+// followed by the reflection), so the page offers the notes it has. The pool takes a remove only while the reserves are the ones it was built on.
+export async function bitcoinPoolRemoveFundsNeeded() {
+  const rate = await getFeeRate();
+  return Math.ceil((Math.ceil(rate * 1100) + 3000) / 500) * 500;
+}
+export function bitcoinPoolRemoveOutputs({ shares, reserveA, reserveB, supply }) { return _lpRemoveOutputsProportional(shares, reserveA, reserveB, supply); }
+// `notes`: the share notes to burn, as bitcoinPoolPositions lists them ({ txid, vout }).
+export async function bitcoinPoolRemove({ poolId, notes, onProgress = null }) {
+  await ensurePrivkey();
+  const say = (stage) => { try { onProgress && onProgress(stage); } catch { } };
+  say('check');
+  const { pool, pending, shares: S } = await _bitcoinPoolNow(poolId);
+  if (pending > 0) throw new Error(`${pending === 1 ? 'A swap is' : `${pending} swaps are`} still settling in the pool, which moves its price. Take liquidity out once ${pending === 1 ? 'it has' : 'they have'}, in a minute or so.`);
+  const held = (await scanHoldings(true)).get(String(pool.lp_asset_id).toLowerCase());
+  const want = new Set((notes || []).map((n) => `${n.txid}:${Number(n.vout)}`));
+  const picked = (held?.utxos || []).filter((x) => x?.utxo && want.has(`${x.utxo.txid}:${Number(x.utxo.vout)}`) && !_assetNoteJustSpent(x.utxo.txid, x.utxo.vout));
+  if (!want.size || picked.length !== want.size) throw new Error('that share is not in this wallet any more. Read the pool again.');
+  if (picked.some((x) => !x.utxo.status?.confirmed)) throw new Error('that share is waiting for its Bitcoin confirmation. Take it out once it has one.');
+  const shareAmount = picked.reduce((a, x) => a + BigInt(x.amount), 0n);
+  let out;
+  try { out = _lpRemoveOutputsProportional(shareAmount, pool.reserve_a, pool.reserve_b, S); } catch (e) { throw new Error(`the pool cannot pay this out: ${e?.message || e}`); }
+  if (out.deltaA <= 0n || out.deltaB <= 0n) throw new Error('this share is too small to pay out both tokens');
+  const v = await _ammVerifyPoolBeforeAction(String(pool.pool_id).toLowerCase());
+  if (!v.ok) throw Object.assign(new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
+  let r;
+  try {
+    r = await buildAndBroadcastLpRemove({
+      poolIdHex: String(pool.pool_id).toLowerCase(), assetAIdHex: String(pool.asset_a).toLowerCase(), assetBIdHex: String(pool.asset_b).toLowerCase(),
+      shareAmount, expectedDeltaA: out.deltaA, expectedDeltaB: out.deltaB, lpShareUtxos: picked,
+      feeBps: pool.fee_bps, poolCapabilityFlags: Number(pool.capability_flags || 0), protocolFeeAddress: pool.protocol_fee_address || null, protocolFeeBps: Number(pool.protocol_fee_bps || 0),
+      onProgress: say,
+    });
+  } catch (e) {
+    if (/rejecting replacement|txn-mempool-conflict/i.test(String(e?.message || e))) throw new Error('An earlier transaction from this wallet that spends the same coins has not confirmed yet, so this was not sent. Try again in a minute.');
+    throw e;
+  }
+  _markAssetNotesSpent(picked);
+  _bitcoinPoolHeads.delete(String(pool.pool_id).toLowerCase());
+  _poolListCacheUntil = 0;
+  try { invalidateHoldingsCache(); } catch { }
+  return { commitTxid: r.commitTxid, revealTxid: r.revealTxid, shares: shareAmount, deltaA: out.deltaA, deltaB: out.deltaB };
 }
 
 // Etching for a page that draws its own form (the etch page). The classic app's form takes the same steps inside its click handler; these take and give plain values.
@@ -62949,7 +63009,7 @@ export {
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
   _govPostWeightProof as _testGovPostWeightProof,
-  _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
+  _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,
   _preauthSaleCancelMsg as preauthSaleCancelMsg,

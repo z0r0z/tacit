@@ -52,9 +52,13 @@ const T = {
   bridgedNotes: async (aid) => ({ notes: W.bridged && aid === TETH ? [{ txid: 'bb'.repeat(32), vout: 0, sats: 546, amount: 10000000n, confirmed: !W.unconfirmed, openErr: null }] : [], unread: 0 }),
   swapReceiptNotes: async () => W.receipts || [],
   bitcoinPoolRead: async () => ({ poolId: pool.pool_id, assetA: TETH, assetB: TAC, lpAssetId: '1f'.repeat(32), reserveA: 20000n, reserveB: 182704255n, supply: 1911566n, feeBps: 30, pending: W.pending || 0, lastSwapHeight: 978339, lastSwapTxid: 'cd'.repeat(32) }),
-  bitcoinPoolPositions: async () => (W.position ? [{ poolId: pool.pool_id, assetA: TETH, assetB: TAC, shares: 19115n, total: 1911566n, notes: [], worth: { deltaA: 200n, deltaB: 1827042n } }] : []),
+  bitcoinPoolPositions: async () => (W.position ? [{ poolId: pool.pool_id, assetA: TETH, assetB: TAC, shares: 19115n, total: 1911566n, notes: W.noteList || [{ txid: 'ab'.repeat(32), vout: 0, amount: 19115n, confirmed: true }], worth: { deltaA: 200n, deltaB: 1827042n } }] : []),
+  bitcoinPoolCheck: async () => ({ ok: !W.diverged, verified: true }),
+  bitcoinPoolRemoveFundsNeeded: async () => 4000,
+  bitcoinPoolRemoveOutputs: ({ shares, reserveA, reserveB, supply }) => ({ deltaA: (reserveA * shares) / supply, deltaB: (reserveB * shares) / supply }),
+  bitcoinPoolRemove: async (o) => { rec('remove', { poolId: o.poolId, notes: o.notes }); for (const s of ['check', 'proof:groth16', 'proof:key', 'proof:prove', 'tx:reveal:broadcast']) { o.onProgress?.(s); await new Promise((r) => setTimeout(r, 30)); } if (W.fail.remove) throw new Error(W.fail.remove); return { commitTxid: 'c2'.repeat(32), revealTxid: 'd2'.repeat(32), shares: 19115n, deltaA: 199n, deltaB: 1827042n }; },
   bitcoinPoolFundsNeeded: async () => W.poolNeed || W.need,
-  bitcoinPoolAdd: async (o) => { rec('add', { poolId: o.poolId, deltaA: String(o.deltaA), deltaB: String(o.deltaB) }); for (const s of ['check', 'carve:assetA', 'carve:assetB', 'tx:reveal:broadcast']) { o.onProgress?.(s); await new Promise((r) => setTimeout(r, 30)); } if (W.fail.add) throw new Error(W.fail.add); return { commitTxid: 'c1'.repeat(32), revealTxid: 'd1'.repeat(32), shares: (o.deltaA * 1911566n) / 20000n, deltaA: o.deltaA, deltaB: o.deltaB }; },
+  bitcoinPoolAdd: async (o) => { rec('add', { poolId: o.poolId, deltaA: String(o.deltaA), deltaB: String(o.deltaB) }); for (const s of ['check', 'carve:assetA', 'carve:assetB', 'tx:reveal:broadcast']) { o.onProgress?.(s); await new Promise((r) => setTimeout(r, 30)); } if (W.fail.add) throw new Error(W.fail.add); W.afterAdd?.(); return { commitTxid: 'c1'.repeat(32), revealTxid: 'd1'.repeat(32), shares: (o.deltaA * 1911566n) / 20000n, deltaA: o.deltaA, deltaB: o.deltaB }; },
   bitcoinPoolOpState: async () => ({ state: W.poolOp || 'waiting' }),
   getFeeRate: async () => { if (W.feeDelay) await new Promise((r) => setTimeout(r, W.feeDelay)); return W.feeRate; },
   moveBridgedNote: async (o) => { rec('move', { txid: o.txid, assetIdHex: o.assetIdHex, vout: o.vout, swap: o.swap }); W.receipts = []; o.onProgress?.('commit-start'); o.onProgress?.('reveal-start'); if (W.fail.move) throw new Error(W.fail.move); W.bridged = false; return { reveal_txid: 'dd'.repeat(32) }; },
@@ -535,7 +539,7 @@ console.log('adding liquidity');
   await page.waitForFunction(() => document.querySelectorAll('#pl-sent > div').length === 1, null, { timeout: 8000 });
   const add = (await calls(page, 'add'))[0];
   ok(add && add.deltaA === '2000' && add.deltaB === '18270426' && add.poolId === 'aa'.repeat(32), `it sends the add for exactly those amounts (${JSON.stringify(add)})`);
-  ok(/Waiting for a Bitcoin block/.test(await text(page, '#pl-sent')) && /0\.00002 tETH \+ 0\.18270426 TAC/.test(await text(page, '#pl-sent')) && await page.inputValue('#pl-amt-a') === '', 'the sent add is listed as waiting, and the form is cleared');
+  ok(/Waiting for Bitcoin/.test(await text(page, '#pl-sent')) && /0\.00002 tETH \+ 0\.18270426 TAC/.test(await text(page, '#pl-sent')) && await page.inputValue('#pl-amt-a') === '', 'the sent add is listed as waiting, and the form is cleared');
   await page.evaluate(() => { window.__stub.poolOp = 'added'; });
   await page.waitForFunction(() => /In the pool/.test(document.querySelector('#pl-sent').textContent), null, { timeout: 25000 });
   ok(true, 'once the pool has taken it, it says In the pool');
@@ -611,7 +615,7 @@ console.log('adding liquidity: what stops it');
   await page.waitForFunction(() => /of the pool/.test(document.querySelector('#pl-pos')?.textContent || ''), null, { timeout: 8000 });
   const ps = await text(page, '#pl-pos');
   ok(/1%.*of the pool/.test(ps) || /\d+(\.\d+)?% of the pool/.test(ps), `a key with liquidity sees its share (${ps})`);
-  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && (await page.getAttribute('#pl-pos a', 'href')) === '/classic.html#tab=pool', 'with what it is worth, and where taking it out is made');
+  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && /Removing is not available in this app yet/.test(ps) && !(await page.$('#pl-pos [data-prgo]')), 'with what it is worth, and says plainly that removing is not offered, with no remove button');
   await page.close();
 }
 {
@@ -631,6 +635,63 @@ console.log('adding liquidity: what stops it');
   ok(m.all && m.n > 100, `an add's share is always the pool's own floor(min(a·S/Ra, b·S/Rb)), and its two sides are at the pool's price within a unit (${m.n} amounts)`);
   ok(m.mx && m.mx[0] === '5000' && m.mb === true && m.none === null, `Max stops at the side that runs out first (${JSON.stringify(m.mx)})`);
   ok(m.pct.join() === '0%,<0.01%,9.1%,25.0%', `shares read as percentages (${m.pct.join(' ')})`);
+  await page.close();
+}
+
+console.log('what the form says around an add');
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 });
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; }, { TAC });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-go');
+  await page.waitForFunction(() => window.__stub.unlocked && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
+  await page.fill('#pl-amt-a', '0.00002');
+  const rc = await text(page, '#pl-rcpt');
+  ok(/up to 3 pairs of Bitcoin transactions/.test(rc) && /keep about 4,000 sats/.test(rc) && /one Bitcoin block or several/.test(rc) && /Taking it out\s*not available in this app yet/.test(rc), `before the press it says what is sent, the fees, how long, and that it cannot be taken out here (${rc.slice(0, 300)})`);
+  await page.evaluate((u) => { window.__stub.afterAdd = () => { window.__stub.bal[u.TAC] = 0n; }; }, { TAC });
+  await page.click('#pl-go');
+  await page.waitForFunction(() => /Waiting for Bitcoin/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 8000 });
+  ok(await page.inputValue('#pl-amt-a') === '' && (await calls(page, 'add')).length === 1, 'one press sends one add and clears the fields');
+  await page.waitForFunction(() => /Balance 0 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 25000 });
+  await page.fill('#pl-amt-a', '0.00002');
+  await page.waitForFunction(() => /Waiting for your change/.test(document.querySelector('#pl-go').textContent), null, { timeout: 25000 });
+  const q = await text(page, '#pl-q');
+  ok(/change from your last add is on its way/.test(q) && !/swap part of it/.test(q), `while the change is unconfirmed it says so, and does not advise a swap (${q})`);
+  await page.evaluate(() => { window.__stub.poolOp = 'passed'; });
+  await page.waitForFunction(() => /The pool did not take it/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 25000 });
+  ok(/does not show the refund yet/.test(await text(page, '#pl-sent')), 'an add the pool passed on is said to be, with what to do');
+  await page.close();
+}
+{
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 });
+  await laneReady(page);
+  await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; window.__stub.diverged = true; }, { TAC });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.waitForFunction(() => /Adding is paused/.test(document.querySelector('#pl-go').textContent), null, { timeout: 8000 });
+  ok(await page.$eval('#pl-go', (e) => e.disabled) && /paused while the pool’s records are checked/.test(await text(page, '#pl-paused')), 'where the pool\u2019s records differ from the replay, adding is paused and says so plainly');
+  await page.close();
+}
+console.log('taking liquidity out (switched on for this key)');
+{
+  const { page, errs } = await fresh('/swap/#bitcoin', { width: 1100, height: 1600 }, { 'tacit-btc-pool-remove-v1': '1' });
+  await laneReady(page);
+  await page.evaluate(() => { window.__stub.position = true; window.__stub.bridged = false; });
+  await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.click('#pl-pos [data-punlock]');
+  await page.waitForSelector('#pl-pos [data-prgo]', { timeout: 8000 });
+  const t = await text(page, '#pl-pos');
+  ok(/Burns\s*19,115 shares/.test(t) && /You get back\s*0\.00000199 tETH \+ 0\.018\d+ TAC/.test(t) && /your Bitcoin address, bc1qtestad/.test(t) && /6\.4 MB/.test(t) && /passes on it/.test(t), `it shows what burns, what comes back, where, the download and the risk (${t.slice(0, 400)})`);
+  await page.click('#pl-pos [data-prgo]');
+  await page.waitForFunction(() => /Confirm: remove liquidity/.test(document.querySelector('#pl-pos [data-prgo]')?.textContent || ''), null, { timeout: 5000 });
+  ok((await calls(page, 'remove')).length === 0, 'the first press only asks to confirm');
+  await page.click('#pl-pos [data-prgo]');
+  await page.waitForFunction(() => /Remove:/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 8000 });
+  const c = await calls(page, 'remove');
+  ok(c.length === 1 && c[0].notes.length === 1 && c[0].notes[0].vout === 0, 'the second sends one remove of that share note');
+  await page.evaluate(() => { window.__stub.poolOp = 'removed'; });
+  await page.waitForFunction(() => /Taken out/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 25000 });
+  ok(errs.length === 0, `no page errors (${errs.join(' | ')})`);
   await page.close();
 }
 
