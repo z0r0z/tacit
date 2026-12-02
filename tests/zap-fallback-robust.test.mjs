@@ -116,7 +116,7 @@ const clicks = cut('  el.onclick = (e) => {', "    if (b.dataset.padd != null) {
 test('the Yours list lists the zaps of this key still to finish, found from the chain whatever route the card is on', () => {
   assert.match(paint, /if \(S\.key\) zapsRead\(\);/, 'the chain is read for them when the list is drawn');
   assert.match(paint, /const waits = S\.key \? zapsKept\(\)\.filter\(\(z\) => z\.pub === S\.key\.pubHex && FARM\.program\?\.pools\?\.some\(\(x\) => x\.pid === z\.pid\)\) : \[\];/, 'only this key’s, and only for a pool the farm knows');
-  assert.match(paint, /el\.hidden = !rows\.length && !\(rw > 0n\) && !waits\.length;/, 'a list with only a waiting zap is shown');
+  assert.match(paint, /el\.hidden = !rows\.length && !\(rw > 0n\) && !waits\.length && !said\?\.textContent\.trim\(\);/, 'a list with only a waiting zap, or only the last press’s outcome, is shown');
   const view = cut('  const waitRow = (z) =>', '\n  if (list.__h !== view.s)');
   assert.match(view, /data-pfin="\$\{z\.pid\}"/);
   assert.match(view, /const view = html`\$\{rows\.map\(row\)\}\$\{waits\.map\(waitRow\)\}\$\{turnRow\}`;/, 'after the positions, before the rewards row');
