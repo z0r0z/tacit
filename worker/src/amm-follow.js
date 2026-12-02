@@ -65,18 +65,60 @@ export function ammFollowReplay({ prior, ops, leaves, attested, kit, decode, lpA
         records.push({ txid: op.txid, kind: 'swap', rec: { h: op.h, pool_id: op.poolId, outcome: 'skipped' } });
       }
     } else if (op.opcode === 0x2d) {
+      // As the guest's fold_lp_add (variant 0): the pool mints what it computes at its current reserves; an expired add, or one the pool has
+      // moved below the share floor it signed, comes back whole at the refund outputs (vout 1/2); an add whose inputs reflection does not
+      // track folds nothing. Each case is told apart by the note the attested tree holds.
       const la = decode.lpAdd(op.payload);
       if (!la || Number(la.variant) !== 0) { unresolved.push(op.txid); continue; }
-      const share = kit.decompressCommitment('0x' + strip(la.share_c_secp));
-      const shareLeaf = kit.btcNoteLeaf('0x' + strip(lpAsset), share.cx, share.cy, '0x' + p2trXonly(op.vout[0]));
-      if (has(shareLeaf)) {
-        const swapped = strip(la.asset_a) !== A;
-        const dA = BigInt(swapped ? la.delta_b : la.delta_a), dB = BigInt(swapped ? la.delta_a : la.delta_b);
-        ra += dA; rb += dB; shares += BigInt(la.share_amount);
-        records.push({ txid: op.txid, kind: 'op', rec: { h: op.h, op: 'lp_add', pool_id: op.poolId } });
+      const swapped = strip(la.asset_a) !== A;
+      const dA = BigInt(swapped ? la.delta_b : la.delta_a), dB = BigInt(swapped ? la.delta_a : la.delta_b);
+      let minted = 0n;
+      try { minted = kit.lpAddShares(shares, dA, dB, ra, rb); } catch { minted = 0n; }
+      const rShare = BigInt('0x' + strip(la.share_r));
+      const sc = minted > 0n ? kit.commitXY(minted, rShare) : null;
+      const shareLeaf = sc ? kit.btcNoteLeaf('0x' + strip(lpAsset), sc.cx, sc.cy, '0x' + p2trXonly(op.vout[0])) : null;
+      const refund = (vout, asset, amount, blind) => {
+        if (!blind) return null;
+        const c = kit.commitXY(BigInt(amount), BigInt('0x' + strip(blind)));
+        return { vout, asset, amount: String(amount), leaf: kit.btcNoteLeaf('0x' + strip(asset), c.cx, c.cy, '0x' + p2trXonly(op.vout[vout])), commitment: strip(kit.compressXY(c.cx, c.cy)) };
+      };
+      const rfA = refund(1, la.asset_a, la.delta_a, la.refund_a_blinding), rfB = refund(2, la.asset_b, la.delta_b, la.refund_b_blinding);
+      if (shareLeaf && has(shareLeaf)) {
+        ra += dA; rb += dB; shares += minted;
+        records.push({ txid: op.txid, kind: 'op', rec: { h: op.h, op: 'lp_add', pool_id: op.poolId,
+          outputs: [{ vout: 0, asset_id: strip(lpAsset), amount: minted.toString(), commitment: strip(kit.compressXY(sc.cx, sc.cy)) }] } });
+      } else if (rfA && rfB && has(rfA.leaf) && has(rfB.leaf)) {
+        records.push({ txid: op.txid, kind: 'refund', rec: { h: op.h, op: 'lp_add_refund', pool_id: op.poolId,
+          outputs: [rfA, rfB].map(({ vout, asset, amount, commitment }) => ({ vout, asset_id: strip(asset), amount, commitment })) } });
       } else {
-        // not taken in as an add: either returned to its refund outputs or skipped; the registry below decides the reserves either way
         records.push({ txid: op.txid, kind: 'none' });
+      }
+    } else if (op.opcode === 0x2e && decode.lpRemove) {
+      // As the guest's fold_lp_remove: paid from the pool as it stands, floor(R·s/S) of each side, under the envelope's own blindings; a leg
+      // that rounds to nothing re-mints the burned shares at vout 2 instead; a remove reflection did not take folds nothing.
+      const rm = decode.lpRemove(op.payload);
+      if (!rm) { unresolved.push(op.txid); continue; }
+      const sa = BigInt(rm.share_amount);
+      const swapped = strip(rm.asset_a) !== A;
+      const [rA, rB] = swapped ? [rm.r_recv_b, rm.r_recv_a] : [rm.r_recv_a, rm.r_recv_b];
+      const payA = shares > 0n ? (ra * sa) / shares : 0n, payB = shares > 0n ? (rb * sa) / shares : 0n;
+      const note = (vout, asset, amount, blind) => {
+        const c = kit.commitXY(amount, BigInt('0x' + strip(blind)));
+        return { vout, asset_id: strip(asset), amount: amount.toString(), commitment: strip(kit.compressXY(c.cx, c.cy)), leaf: kit.btcNoteLeaf('0x' + strip(asset), c.cx, c.cy, '0x' + p2trXonly(op.vout[vout])) };
+      };
+      const strip1 = ({ leaf, ...x }) => x;
+      if (payA > 0n && payB > 0n) {
+        // the two withdrawn notes, at vout 0/1 in the pool's order (or the wire order, whichever the tree holds)
+        const pairs = [[note(0, A, payA, rA), note(1, B, payB, rB)], [note(0, B, payB, rB), note(1, A, payA, rA)]];
+        const hit = pairs.find(([x, y]) => has(x.leaf) && has(y.leaf));
+        if (hit) {
+          ra -= payA; rb -= payB; shares -= sa;
+          records.push({ txid: op.txid, kind: 'op', rec: { h: op.h, op: 'lp_remove', pool_id: op.poolId, outputs: hit.map(strip1) } });
+        } else records.push({ txid: op.txid, kind: 'none' });
+      } else {
+        const back = note(2, lpAsset, sa, rA);
+        if (has(back.leaf)) records.push({ txid: op.txid, kind: 'op', rec: { h: op.h, op: 'lp_remove', pool_id: op.poolId, outputs: [strip1(back)] } });
+        else records.push({ txid: op.txid, kind: 'none' });
       }
     } else {
       unresolved.push(op.txid);
@@ -143,6 +185,7 @@ export async function ammFollowRun(network, followed, deps) {
     for (const x of r.records) {
       if (x.kind === 'swap') await deps.swapAcceptedPut(x.txid, x.rec);
       else if (x.kind === 'op') await deps.opAcceptedPut(x.txid, x.rec);
+      else if (x.kind === 'refund' && deps.lpRefundPut) await deps.lpRefundPut(x.txid, x.rec);
       pool = { ...pool, ...deps.markApplied(pool, x.txid, x.rec ? x.rec.h : height) };
     }
     await deps.poolPut(poolId, {

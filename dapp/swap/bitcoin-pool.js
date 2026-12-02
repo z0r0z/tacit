@@ -14,12 +14,12 @@ const ADDS_KEY = 'tacit-btc-pool-adds-v1', ADDS_KEEP = 5;
 // in this browser's storage.
 export const ADD_FLAG = 'tacit-btc-pool-add-v1';
 export const ADD_ON = false;
-export const addEnabled = () => { if (ADD_ON) return true; try { return localStorage.getItem(ADD_FLAG) === '1'; } catch { return false; } };
+export const addEnabled = () => { if (ADD_ON) return true; try { return localStorage.getItem(ADD_FLAG) === '1' || localStorage.getItem('tacit-btc-pool-test-v1') === '1'; } catch { return false; } };
 // Taking a share out is on for everyone. The indexer pays a remove from the pool as it stands when it settles (as reflection does), so a swap or an add
 // that gets in first changes the amounts and never strands the share. REMOVE_ON = false turns it off again for all (a key can still switch it on).
 export const REMOVE_FLAG = 'tacit-btc-pool-remove-v1';
 export const REMOVE_ON = false;
-export const removeEnabled = () => { if (REMOVE_ON) return true; try { return localStorage.getItem(REMOVE_FLAG) === '1'; } catch { return false; } };
+export const removeEnabled = () => { if (REMOVE_ON) return true; try { return localStorage.getItem(REMOVE_FLAG) === '1' || localStorage.getItem('tacit-btc-pool-test-v1') === '1'; } catch { return false; } };
 const PAUSED = 'Adding is paused while the pool’s records are checked. Nothing was sent.';
 const elapsed = (t) => { const x = Math.floor((Date.now() - t) / 1000); return x < 60 ? `${x} s` : `${Math.floor(x / 60)} min ${x % 60} s`; };
 

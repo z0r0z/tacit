@@ -712,7 +712,8 @@ console.log('adding liquidity: what stops it');
 
 console.log('what the form says around an add');
 {
-  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 });
+  // the one test key opens the pool's forms in this browser alone (the public switches stay off)
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, { 'tacit-btc-pool-test-v1': '1' });
   await laneReady(page);
   await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; }, { TAC });
   await page.click('[data-lview=pool]'); await poolReady(page);
@@ -740,7 +741,7 @@ console.log('what the form says around an add');
   await page.close();
 }
 {
-  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 });
+  const { page } = await fresh('/swap/#bitcoin', { width: 1100, height: 1400 }, { 'tacit-btc-pool-test-v1': '1' });
   await laneReady(page);
   await page.evaluate((u) => { window.__stub.bal[u.TAC] = 1000000000n; window.__stub.bridged = false; window.__stub.diverged = true; }, { TAC });
   await page.click('[data-lview=pool]'); await poolReady(page);
