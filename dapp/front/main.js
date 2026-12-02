@@ -10184,6 +10184,8 @@ function dashItems() {
     }
     const xb = xbOf(XA.teth), xbH = xbHeld(k, XA.teth);
     if (!(xb.pub === k && xb.notes) && !xb.loading && !xb.err && (xb.asked === k || xoJournaled(k) || xbJournaled(k) || xbCacheGet(k, XA.teth))) loadBridged(false, XA.teth).then(dashSoon, () => {});
+    // tETH made ready is read apart from those notes: without this a browser that has not opened the tETH card would leave it out of the portfolio
+    if (S.key?.pubHex === k && XR.pub !== k && (xb.notes || xoJournaled(k) || xbJournaled(k) || xbCacheGet(k, XA.teth))) loadReady().then(dashSoon, () => {});
     if (xbH) {
       out.push({ key: 'tethbtc', icon: 'tk-teth', label: 'tETH', dec: 8, max: 6, v: xbH.v, href: '#private/bitcoin/back', show: xbH.v > 0n, ready: xbH.ready,
         meta: `on Bitcoin · ${xbH.n} note${xbH.n === 1 ? '' : 's'}${xbH.ready < xbH.n ? ` · ${xbH.ready} ready to bring back` : ''}` }); }
@@ -12688,7 +12690,7 @@ async function tbpJoin() {
   paintHxQ();
 }
 // ── tETH made ready to come back fast ──
-// One Bitcoin transaction binds tETH to the pool at this key's Taproot address (fast/wire.js openBound); once Bitcoin's proof holds it, about 4 hours, the fast
+// One Bitcoin transaction binds tETH to the pool at this key's Taproot address (fast/wire.js openBound); once Bitcoin's proof holds it, about 5 hours, the fast
 // lane moves it back to private tETH on Ethereum in minutes. Kept apart from the notes XB lists, which the send and bring-back paths act on.
 const XR = { pub: null, api: null, list: [], at: 0, p: null, moving: null };
 const XR_KEPT = 'tacit-teth-ready-v1';   // what a key holds ready, for the portfolio before the next read
@@ -12697,8 +12699,6 @@ const READY_MIN = 100_000n, READY_MAX = 50_000_000n;
 const xrOf = (pub) => (XR.pub === pub ? XR.list : []).filter((n) => !T?.noteJustSpent?.(n.txid, n.vout));
 // notes this page has just spent (a bind, a return) are left out at once, before the next read of the chain; so are a transfer's padding outputs, which hold nothing
 const xbUnspent = (notes) => notes.filter((n) => !T?.noteJustSpent?.(n.txid, n.vout) && !(n.amount != null && BigInt(n.amount) === 0n));
-// offered where the fast page's "Ready for Ethereum" has been opened (unlisted while it is new, as for TAC); a key that holds some always sees it
-const readyShown = (pub) => fastReadyOn() || !!store.get(XR_KEPT)?.[pub];
 const readyHeld = (pub) => (XR.pub === pub && XR.at ? xrOf(pub).reduce((s, n) => s + n.amount, 0n) : BigInt(store.get(XR_KEPT)?.[pub]?.v || 0));
 function readyApi(pub) {
   if (XR.pub !== pub) Object.assign(XR, { pub, api: null, list: [], at: 0, p: null, moving: null });
@@ -12734,7 +12734,7 @@ function readyView(pub, notes) {
   return html`${bound.map((n, i) => {
     const key = xbId(n), moving = XR.moving === key;
     return html`<span class="hx-hv">${fmt(n.amount, 8, 6)} tETH ${moving ? 'is moving back to Ethereum: a few minutes.' : n.state === 'ready' ? 'is ready to come back to Ethereum in minutes, with no fee.' : `is getting ready: about ${waitSays(n.etaMins)}.`}</span>${n.state === 'ready' && !moving ? html`<span class="hx-do"><button class="link" type="button" data-ready-back="${i}">Bring back now</button> <button class="link" type="button" data-ready-use="${i}">Use on Bitcoin again</button></span>` : ''}`;
-  })}${fastReadyOn() && want >= READY_MIN ? html`<span class="hx-hv">Come back faster: one small Bitcoin transaction makes ${fmt(want, 8, 6)} tETH ready. About 4 hours later it can return to Ethereum in minutes, whenever you like.${tbpOf(pub) ? ' It keeps earning points.' : ''}</span><span class="hx-do"><button class="link" type="button" data-ready-make>Make ready</button></span>` : ''}`;
+  })}${want >= READY_MIN ? html`<span class="hx-hv">Come back faster: one small Bitcoin transaction makes ${fmt(want, 8, 6)} tETH ready. About 5 hours later it can return to Ethereum in minutes, with no fee, whenever you like.${tbpOf(pub) ? ' It keeps earning points.' : ''}</span><span class="hx-do"><button class="link" type="button" data-ready-make>Make ready</button></span>` : ''}`;
 }
 const readySays = (e) => {
   const m = String(e?.message || e), sats = m.match(/need (\d+), have (\d+)/);
@@ -12745,7 +12745,7 @@ async function readyMake(pub) {
   try {
     const a = await readyApi(pub);
     await a.bind({ amount: want });
-    toast('Sent. In about 4 hours that tETH can come back to Ethereum in minutes.');
+    toast('Sent. In about 5 hours that tETH can come back to Ethereum in minutes, with no fee.');
     await new Promise((r) => setTimeout(r, 3000));
     await Promise.allSettled([loadBridged(true, XA.teth), loadReady(true)]);
   } catch (e) { toast(readySays(e), true); }
@@ -12770,7 +12770,7 @@ async function readyUse(pub, i) {
   try {
     const a = await readyApi(pub);
     await a.unbind(n);
-    toast('Sent. It is an ordinary tETH note again once Bitcoin’s proof reaches it, about 4 hours.');
+    toast('Sent. It is an ordinary tETH note again once Bitcoin’s proof reaches it, about 5 hours.');
     await new Promise((r) => setTimeout(r, 3000));
     await Promise.allSettled([loadBridged(true, XA.teth), loadReady(true)]);
   } catch (e) { toast(readySays(e), true); }
@@ -12797,7 +12797,7 @@ function hxHaveTb(el, pub, a = XA.teth) {
   if (looked && !b?.notes && !XB.loading && !b?.err) loadBridged(false, a).then(() => paintHxQ(), () => paintHxQ());
   const notes = xbUnspent(b?.notes || []).filter((n) => n.amount != null), ready = notes.filter(xbReady), sum = (xs) => xs.reduce((a, n) => a + BigInt(n.amount), 0n);
   const bound = a === XA.teth ? xrOf(pub) : [], all = [...notes, ...bound];
-  if (a === XA.teth && looked && b?.notes && S.key?.pubHex === pub && readyShown(pub)) loadReady().catch(() => {});
+  if (a === XA.teth && looked && b?.notes && S.key?.pubHex === pub) loadReady().catch(() => {});
   const icon = html`<svg class="tk" aria-hidden="true"><use href="#${a.icon}"/></svg>`;
   el.hidden = false;
   const view = (!looked ? html`<span class="hx-pl">${icon}<span>${a.ticker} you bridge to Bitcoin is read from your key.</span><button class="link" type="button" id="hx-tb-look">Look for it</button></span>`
@@ -12807,7 +12807,7 @@ function hxHaveTb(el, pub, a = XA.teth) {
         <span class="hx-hv" ${notes.length ? '' : 'hidden'}>${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
         ${notes.length ? html`<span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>` : ''}${a === XA.teth ? readyView(pub, notes) : ''}${a === XA.teth ? tbpLine(pub, all) : ''}`
     // tETH made ready is read apart from the other notes, a little later: while it is being read the card does not say there is none
-    : a === XA.teth && readyShown(pub) && (XR.pub !== pub || !XR.at) ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
+    : a === XA.teth && (XR.pub !== pub || !XR.at) ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
     : html`<span class="hx-pl">${icon}<span>No bridged ${a.ticker} on this key’s Bitcoin address.</span></span>`);
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   const look = $('#hx-tb-look');
