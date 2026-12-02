@@ -143,7 +143,7 @@ async function code() {
     writeFileSync(join(DIR, 'avatars', file), bytes);
     kept.add(file);
     const name = (user.name || '').trim(), bio = (user.bio || '').replace(/\S+@\S+\.\S+/g, '').replace(/\s+/g, ' ').trim();      // a profile's own line, without any mail address in it
-    cards.push(`<li${i === 0 ? ' class="lead"' : ''}><a href="https://github.com/${c.login}" target="_blank" rel="noopener noreferrer">
+    cards.push(`<li><a href="https://github.com/${c.login}" target="_blank" rel="noopener noreferrer">
   <img src="/crowd/avatars/${file}?v=${sha8(bytes)}" alt="" width="72" height="72"${i > 3 ? ' loading="lazy"' : ''} decoding="async">
   <span class="who"><b>@${c.login}</b>${name && name.toLowerCase() !== c.login.toLowerCase() ? `<span class="name">${esc(name)}</span>` : ''}</span>${bio ? `\n  <span class="bio">${esc(bio)}</span>` : ''}
   <span class="did"><span>${count(c.contributions, 'commit')}</span>${merged[c.login] ? `<span>${count(merged[c.login], 'merged PR')}</span>` : ''}</span>
@@ -201,7 +201,7 @@ async function praxis() {
     const text = `${esc(e.name || (e.addr ? short(e.addr) : `@${e.x}`))}${e.n > 1 ? ` <i>×${e.n}</i>` : ''}`;
     return `<li>${e.addr ? scan(e.addr, text) : e.x ? `<a href="https://x.com/${e.x}" target="_blank" rel="noopener noreferrer">${text}</a>` : `<span>${text}</span>`}</li>`;
   });
-  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')}. <a href="/praxis/">Contribute →</a></p>
+  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')}.</p>
 <ul class="chips">
 ${chips.map((c) => `  ${c}`).join('\n')}
 </ul>`);
@@ -334,8 +334,7 @@ async function holders() {
   <div class="chain"><img src="${icon}" alt="" width="52" height="52" loading="lazy" decoding="async">
     <p><b>${num(btc)}</b><span>TAC wallets on Bitcoin</span></p>
     <p class="links">${out(`https://tacitscan.io/assets/${asset}`, 'tacitscan')}${out(`https://uniscan.cc/tacit/${asset}`, 'Uniscan')}</p></div>
-</div>
-<a class="go" href="/govern/">Govern →</a>`);
+</div>`);
   console.log(`TAC: ${eth} Ethereum holders, ${btc} Bitcoin wallets ever`);
 }
 
@@ -471,6 +470,33 @@ header{display:flex;align-items:center;justify-content:space-between}
   } finally { await browser.close(); }
 }
 await card(crowd);
+
+// ── the faces: under the number here, and the preview on the front page ──
+const asset = (url) => `${url}?v=${sha8(readFileSync(join(ROOT, 'dapp', ...url.slice(1).split('/'))))}`;
+const avatars = readdirSync(join(DIR, 'avatars')).filter((f) => /\.(png|jpg)$/.test(f)).sort().map((f) => ({ src: asset(`/crowd/avatars/${f}`), round: true }));
+const zorgs = [42, 7, 1337, 2500, 100].map((id) => ({ src: asset(`/crowd/art/zorg-${id}.svg`) }));
+const zombis = ['era-1', 'era-500', 'era-2500', 'era-7777', 'zorg-14'].map((n) => ({ src: asset(`/zombi/assets/nft/${n}.png`) }));
+const pics = (list, size) => list.map((f) => `<img src="${f.src}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async"${f.round ? ' class="round"' : ''}>`).join('');
+put('faces', `<div class="faces" aria-hidden="true">${pics([...avatars, ...zorgs, ...zombis], 52)}</div>`);
+
+const FRONT = join(ROOT, 'dapp', 'index.html');
+const cwTile = (key, art, n, words) => `    <li><a href="/crowd/#${key}"><span class="cw-art" aria-hidden="true">${art}</span><b>${n}</b><span class="cw-w">${words}</span></a></li>`;
+const logos = ['src-co.svg', 'dnzn-labs.png'].map((f) => ({ src: asset(`/crowd/logos/${f}`) }));
+const front = `<section class="cw" aria-labelledby="cw-h">
+  <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
+  <ul class="cw-l">
+${[
+    cwTile('code', pics(avatars.slice(0, 5), 36), num(attr('people')), 'GitHub contributors'),
+    cwTile('nodes', pics(logos, 36), num(logos.length), 'nodes: SRC CO and DNZN LABS'),
+    cwTile('swarm', pics(zorgs, 36), num(attr('swarm')), 'in the prover swarm'),
+    cwTile('nfts', pics(zombis, 36), num(attr('nfts')), 'NFT wearers'),
+  ].join('\n')}
+  </ul>
+</section>`;
+const home = readFileSync(FRONT, 'utf8');
+const mark = blockRe('crowd-preview');
+if (!mark.test(home)) throw new Error('the front page has no crowd-preview markers');
+writeFileSync(FRONT, home.replace(mark, (m, ind, begin) => `${ind}${begin}\n${front.replace(/^/gm, ind)}\n${ind}<!-- crowd-preview:end -->`));
 
 writeFileSync(PAGE, page);
 console.log('→ dapp/crowd/');
