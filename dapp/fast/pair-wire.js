@@ -26,7 +26,7 @@ import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
 import { discoverProviders } from '/fast/discover.js?cb=2d816f92';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=ea13d5dd';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=43a4c53e';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();
