@@ -12519,7 +12519,7 @@ function hxHaveAddr(el, addr) {
 // A holder joins once in this browser; the page then registers each of their tETH notes, which shows the points service those amounts. A note earns from the day after
 // it is registered, for each whole day it stays unspent; one the proof has not reached yet waits at the service and starts once it has (it is sent again on later
 // visits until then, in case the service let it go).
-const TBP = { v: null, at: 0, p: null, sending: null };
+const TBP = { v: null, at: 0, p: null, sending: null, joining: false };
 const TBP_STORE = 'tacit-btchold-v1';
 const tbpOf = (pub) => (store.get(TBP_STORE) || {})[pub] || null;
 const tbpPut = (pub, v) => { const all = store.get(TBP_STORE) || {}; all[pub] = v; store.set(TBP_STORE, all); };
@@ -12578,12 +12578,16 @@ async function tbpJoin() {
   const pub = S.key?.pubHex, address = S.acct?.address || S.wallet;
   if (!pub || !address) { connect({ key: true }).catch(() => {}); return; }
   tbpPut(pub, { address: String(address).toLowerCase(), sent: tbpOf(pub)?.sent || [], pending: tbpOf(pub)?.pending || [] });
+  TBP.joining = true; paintHxQ();
   try {
     await tbpRead(true);
-    await loadBridged(false, XA.teth);
+    // the notes on screen are what is registered: no second read of them first
+    const XB = xbOf(XA.teth);
+    if (!(XB.pub === pub && XB.notes?.length)) await loadBridged(false, XA.teth);
     const r = await tbpRegister(pub);
     toast(r.waiting ? 'Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours.' : r.made ? 'Joined. Your tETH on Bitcoin earns from tomorrow (UTC).' : 'Joined. Your tETH registers once it arrives: open this view again then.');
   } catch (e) { toast(errText(e), true); }
+  finally { TBP.joining = false; }
   paintHxQ();
 }
 // back pay for tETH already held there before the program began (`first`): joined by the end of `by`, still held through it, paid after
@@ -12595,10 +12599,11 @@ function tbpLine(pub, notes) {
   if (!TBP.at || Date.now() - TBP.at > 5 * 60e3) tbpRead().then(() => paintHxQ(), () => {});
   if (!tbpOpen()) return '';
   const me = tbpOf(pub), units = Number(TBP.v.account?.units || 0), mine = Math.floor(Number(notes.reduce((s, n) => s + BigInt(n.amount), 0n)) / 1e5), back = tbpBack();
+  if (me && TBP.joining) return html`<span class="hx-hv">Registering your tETH on Bitcoin…</span>`;
   if (!me) return html`<span class="hx-hv">tETH held on Bitcoin earns TAC${tbpUntil()}: ${tbpSays(tbpRate(TBP.v, mine))}.${back?.open ? ` What you held there before ${back.first} earns for those days too, if you join by ${back.by}.` : ''} Joining shows Tacit’s points service the amounts of this wallet’s tETH notes on Bitcoin, and points are public.</span><span class="hx-do"><button class="link" type="button" data-btchold>Earn on my tETH</button></span>`;
   const credited = TBP.v.account?.creditedWei ? Number(BigInt(TBP.v.account.creditedWei) / 10n ** 14n) / 1e4 : 0, pend = me.pending || [];
   const proving = Number(TBP.v.account?.pending || 0) > 0 || notes.some((n) => pend.includes(xbId(n)) && !me.sent.includes(xbId(n)));
-  const unsent = notes.some((n) => n.live !== false && !me.sent.includes(xbId(n)) && !pend.includes(xbId(n)));
+  const unsent = !TBP.sending && notes.some((n) => n.live !== false && !me.sent.includes(xbId(n)) && !pend.includes(xbId(n)));
   return html`<span class="hx-hv">${units ? `Earning TAC${tbpUntil()} on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.${proving ? ' More starts once Bitcoin’s proof reaches it.' : ''}` : proving ? `Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.` : `Joined. Your tETH starts earning the day after it registers${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.`}${back ? ` Days you held tETH there before ${back.first} are paid after ${back.by}.` : ''}${credited ? ` ${credited} TAC credited so far.` : ''}${unsent ? ' Newer notes register the next time you open this.' : ''}</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
 }
 function hxHaveTb(el, pub, a = XA.teth) {
