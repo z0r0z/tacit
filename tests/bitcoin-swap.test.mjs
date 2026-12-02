@@ -69,6 +69,7 @@ const envelopeOf = (tx) => {
   return Buffer.concat(pushes.slice(3));
 };
 let chainTxs = new Map(), receiptUtxos = [];
+let hints = [], hintRefusals = 0;
 
 let head = { projected: { reserve_a: String(RA), reserve_b: String(RB) }, pending_count: 0 }, broadcasts = [], pools = [{ pool_id: POOL_ID, asset_a: TETH, asset_b: TAC, reserve_a: String(RA), reserve_b: String(RB), fee_bps: 30, validation: 'xcurve-verified' }];
 newCoins();
@@ -94,6 +95,7 @@ globalThis.fetch = async (url, opts = {}) => {
   if (method === 'GET' && /\/tx\/[0-9a-f]{64}$/.test(u)) return broadcasts.length ? json({ txid: u.slice(-64), status: { confirmed: false }, vout: [], vin: [] }) : json({ error: 'Not found' }, 404);
   if (u.includes('/blocks/tip/height')) return new Response('800000', { status: 200 });
   if (u.includes('/amm/swap-accepted')) return json(swapAccepted);
+  if (u.includes('/amm/swap-hint')) { hints.push(JSON.parse(opts.body).txid); return hintRefusals-- > 0 ? json({ error: 'tx not found on mainnet' }, 404) : json({ ok: true }); }
   return json({ error: 'mock: no handler for ' + u }, 404);
 };
 let swapAccepted = { accepted: false };
@@ -135,12 +137,15 @@ console.log('\nThe swap refuses before it sends anything:');
 
 console.log('\nA swap that goes out:');
 {
-  newCoins(); const stages = [];
+  newCoins(); const stages = []; hints = []; hintRefusals = 1;
   const r = await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n, onProgress: (s) => stages.push(s) });
   ok('it reports the check, the preparation and the send', ['check', 'prepare', 'send'].every((s) => stages.includes(s)), stages.join());
   ok('a note of exactly that amount needs no cutting: no prep transaction', r.prepTxid === null);
   ok('a commit and then a reveal are broadcast', broadcasts.length === 2, `${broadcasts.length} broadcasts`);
   ok('it returns the reveal\'s id and the floor it sent', typeof r.revealTxid === 'string' && r.revealTxid.length === 64 && r.floor === 16398524n, `${r.revealTxid} ${r.floor}`);
+  // the API often has not seen the transaction yet when the notice arrives: it is told again until it takes it
+  await new Promise((res) => setTimeout(res, 3000));
+  ok('a pending-swap notice the API cannot take yet (404) is sent again, and stops once taken', hints.length === 2 && hints.every((h) => h === r.revealTxid), `${hints.length} sends`);
 }
 
 console.log('\nA swap from a bigger note:');

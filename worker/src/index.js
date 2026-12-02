@@ -6808,6 +6808,9 @@ const AMM_REPAIR_1 = {
       asset: '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', commitment: '03739d6b1e701ce1f25facea92b94b8e7606608815d253fddb6adfb9ef41b36076' },
     { txid: '7b6d787710d7ba7ad94a5a11205f8cc57e82554dc12fe691fa2ca3059d1a5587', h: 978339, out: '2860668934',
       asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '025253ae462fea83baf1101f45d19603a3bac51ca370ffc1168f6cf32775eeecda' },
+    // flipped the same way later on 12-02, by a second scanner that did not yet have the guard (the pool's own applied entry is this record)
+    { txid: '01ced38af3dd7877743586f3c1feda624e9ff96284efd68925c000ffdcc21735', h: 978462, out: '228618',
+      asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '0273ce26487a549a40c9ff178d4812db1543729da780b05ba43bd9cd73331f9fcd' },
   ],
 };
 async function ammRepairDoubledAdd(env, network) {

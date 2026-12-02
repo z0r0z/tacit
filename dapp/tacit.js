@@ -3154,6 +3154,22 @@ function _rawTxInputs(hex) {
   }
   return out;
 }
+// Tells the API a swap is on its way, so the pool's pending line (and every other quote and add) counts it before it confirms. The API looks the
+// transaction up to check it, and right after the broadcast it often has not seen it yet (404): one try lost the notice for good (mainnet,
+// 2026-12-02). So it is sent again, a few times over a couple of minutes, until it is taken. Never awaited by the swap, never an error of it.
+const SWAP_HINT_WAITS_MS = [2000, 5000, 15000, 40000, 90000];
+async function _sendSwapHint(txidHex, waits = SWAP_HINT_WAITS_MS) {
+  const net = NET.name;
+  for (let i = 0; i <= waits.length; i++) {
+    try {
+      const r = await fetch(`${WORKER_BASE}/amm/swap-hint?network=${net}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ txid: txidHex }) });
+      if (r.ok) return true;
+      if (r.status !== 404 && r.status !== 429 && r.status < 500) return false;     // refused for what it is: asking again changes nothing
+    } catch { /* the network: try again */ }
+    if (i < waits.length) await new Promise((res) => { const t = setTimeout(res, waits[i]); t.unref?.(); });
+  }
+  return false;
+}
 // Every transaction goes out here. What it spends is not offered again for a while: the chain API can still list those coins a moment later, and a
 // swap built from that list right after the cut that spent them was a replacement of the cut's transactions, refused for paying less than they did.
 const broadcast = async (hex) => {
@@ -22318,13 +22334,7 @@ async function buildAndBroadcastSwapVarSelfFulfill({
     revealTx, revealPrevouts, revealHex, revealTxid: revealTxidHex, revealFee, onProgress: _progress,
   });
 
-  try {
-    fetch(`${WORKER_BASE}/amm/swap-hint?network=${NET.name}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ txid: revealTxidHex }),
-    }).catch(() => {});
-  } catch {}
+  _sendSwapHint(revealTxidHex);
 
   try {
     recordActivity({
