@@ -6835,12 +6835,14 @@ async function ammRepairDoubledAdd(env, network) {
 
 // Pools the scan leaves as they are: no op is applied to them while they are held.
 const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
+// Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
+const AMM_MAINNET_NEW_POOLS = new Set([]);
 // The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
 const _ammFollowedCache = new Map(); // network -> { at, set }
 async function ammFollowedSet(env, network) {
   const c = _ammFollowedCache.get(network);
   if (c && Date.now() - c.at < 30_000) return c.set;
-  const set = new Set(AMM_HELD_POOLS);
+  const set = new Set([...AMM_HELD_POOLS, ...(network === 'mainnet' ? AMM_MAINNET_NEW_POOLS : [])]);
   try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
   _ammFollowedCache.set(network, { at: Date.now(), set });
   return set;
@@ -27189,6 +27191,7 @@ async function scanForEtches(env, network) {
             );
           } catch { continue; }
           const poolIdHex = bytesToHex(poolIdBytes);
+          if (network === 'mainnet' && !AMM_MAINNET_NEW_POOLS.has(poolIdHex)) continue;
           const existing = await ammPoolGet(env, network, poolIdHex);
           if (existing) continue;  // first-confirmed-wins
 
@@ -27300,7 +27303,8 @@ async function scanForEtches(env, network) {
           const lpAssetId = bytesToHex(ammDeriveLpAssetId(poolIdBytes));
 
           await recordAmmOp(env, network, poolIdHex, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
+          // a mainnet pool's founding note is the one reflection tracks: no record of its own here
+          if (network !== 'mainnet') await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
           await ammPoolPut(env, network, poolIdHex, {
             pool_id: poolIdHex,
             asset_a: bytesToHex(aBytes),
@@ -27339,6 +27343,7 @@ async function scanForEtches(env, network) {
           // and T_LP_REMOVE can enumerate candidate pools at fee tiers /
           // capability_flags they don't carry in their wire format.
           await ammPairAppend(env, network, bytesToHex(aBytes), bytesToHex(bBytes), poolIdHex);
+          if (network === 'mainnet') _ammFollowPairs.delete(network);   // ops on it are noted from now on
           found++;
         } else {
           // Variant 0 standard LP add — append liquidity to existing pool.
@@ -28500,6 +28505,7 @@ async function scanForEtches(env, network) {
         // over a registered AMM pool by consuming a reward-asset UTXO via
         // kernel-sig closure into virtual `treasury_remaining`. No on-chain
         // treasury UTXO — mirrors AMM virtual-pool custody.
+        if (network === 'mainnet') continue;   // no new farms on mainnet for now
         const fi = decodeTFarmInitPayload(decoded.payload);
         if (!fi) continue;
 
@@ -29433,7 +29439,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, ammFollowTick, ammFollowWriter, ammFollowedSet,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
