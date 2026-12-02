@@ -1002,6 +1002,13 @@ export const CFG = {
   pointsCeremonySchedule: opt('POINTS_CEREMONY_SCHEDULE', ''),
   pointsCeremonyPocket: opt('POINTS_CEREMONY_POCKET_WEI', ''),
   pointsCeremonyEndSec: opt('POINTS_CEREMONY_END_SEC', ''),
+  // tETH held on Bitcoin (lib/points-btchold-service.js): the same shape as proof mining with its own pocket and credit ids (tb:), off unless the schedule, the
+  // pocket and the end time are set. POINTS_TETHBTC_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", a point being 0.001 tETH held for a day.
+  // POINTS_TETHBTC_API is tacit-api: the reflection's live set and the Bitcoin reads that check registered notes.
+  pointsTethbtcSchedule: opt('POINTS_TETHBTC_SCHEDULE', ''),
+  pointsTethbtcPocket: opt('POINTS_TETHBTC_POCKET_WEI', ''),
+  pointsTethbtcEndSec: opt('POINTS_TETHBTC_END_SEC', ''),
+  pointsTethbtcApi: opt('POINTS_TETHBTC_API', 'https://api.tacit.finance'),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

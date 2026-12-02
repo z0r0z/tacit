@@ -69,6 +69,7 @@ import { CONFIDENTIAL_DEPLOYMENTS as CROSSLANE_DEPLOYMENTS, setActiveNetwork as 
 import { notifyPendingWrapsOnce } from './confidential-scan-health.js';
 import { makeCrossLaneGuard } from './confidential-crosslane-guard.js';
 import { makeNoteOpener } from './note-opening.js';
+import { btcHoldText } from './btchold-claim.js';
 import { makeCrossChainAssets } from './cross-chain-asset-resolver.js';
 import { makeTacitAddress } from './tacit-address.js';
 import {
@@ -16284,6 +16285,14 @@ async function bridgedNotes(assetIdHex = CANONICAL_TAC_ASSET_ID_HEX) {
   return { notes, unread: found.unread || 0 };
 }
 const bridgedTacNotes = () => bridgedNotes(CANONICAL_TAC_ASSET_ID_HEX);
+// Registers notes of tETH held on Bitcoin for the points campaign: signs the address that earns and each note's opening (btchold-claim.js says what is signed; the
+// points service holds each note to the reflection's live set). Every note listed is this key's, at its address or its Taproot output.
+async function signBtcHoldClaim({ address, notes }) {
+  await ensurePrivkey();
+  const list = notes.map((n) => ({ txid: String(n.txid).toLowerCase(), vout: Number(n.vout), amount: String(BigInt(n.amount)), blinding: bytesToHex(bigintToBytes32(BigInt(n.blinding))) }));
+  const sig = signSchnorr(sha256(new TextEncoder().encode(btcHoldText({ address, notes: list }))), wallet.priv);
+  return { address: String(address).toLowerCase(), pubkey: bytesToHex(wallet.pub), notes: list, sig: bytesToHex(sig) };
+}
 // A bridged token's notes (other than TAC) at the key's own P2WPKH address: sent or moved there by the bound transfer, or change from one. The Bridge tab
 // lists them beside the notes the bridge minted and burns them home the same way (a bound note's burn names its bound leaf), and a seller offers them.
 // anyBridged: read any non-TAC asset's notes, registered on this page or not (a bound offer names its asset by the bid, and a page such as
@@ -62999,7 +63008,7 @@ export {
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
-  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
+  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,

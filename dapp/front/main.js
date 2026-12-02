@@ -2192,7 +2192,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=6537f7cf';
+const TACIT_URL = '/tacit.js?cb=4159308e';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -4252,7 +4252,8 @@ function loadBridged(force = false, a = XA.teth) {
     shown.unread = found.unread;
     return shown;
   })().then((notes) => { if (S.key?.pubHex === pub) { Object.assign(XB, { pub, notes, at: notes.unread ? 0 : Date.now(), err: null, unread: notes.unread || 0 }); if (!notes.unread) xbCacheSet(pub, a, notes); } },
-    (e) => { if (S.key?.pubHex === pub) Object.assign(XB, { pub, notes: null, err: e }); }).finally(() => { XB.loading = null; }));
+    (e) => { if (S.key?.pubHex === pub) Object.assign(XB, { pub, notes: null, err: e }); }).finally(() => { XB.loading = null; }))
+    .then(() => { if (a === XA.teth && S.key?.pubHex === pub && tbpOf(pub)) tbpRead().then(() => tbpRegister(pub)).catch(() => {}); });
 }
 const xbWhy = (n) => n.amount == null ? (n.openErr ? 'Its amount could not be read. Refresh in a minute.' : 'Its amount could not be worked out from this key and the chain.')
   : !n.confirmed ? 'Waiting for its Bitcoin confirmation.'
@@ -12390,8 +12391,10 @@ async function hxQuote() {
       // an amount that is not one of the notes is cut to size first, and that relay fee comes out of what is left: said here, as the press will do it, so the figures do not move after it
       const cut = held != null && !over && units && inRange && !freeNotes(P.scan.eth.notes).some((n) => BigInt(n.value) === units) ? BigInt(await t.quoteOpFee('cETH', 'transfer')) : 0n;
       const tight = cut > 0n && units + cut > held;
+      await Promise.race([tbpRead(), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
+      const earns = tbpOpen() && units > fee && !over && !tight ? ['Earns', `${tbpSays(tbpRate(TBP.v, Number((units - fee) / 100_000n)))} while held there`, '', 'Join on the tETH on Bitcoin side once it arrives'] : null;
       return done({ out: units ? (inRange && !over && !tight ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
-        rc: units && !inRange ? [] : [units && !over && !tight ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], cut ? SPLIT_ROW(fmt(cut, 8, 6), 'tETH') : null, ...brxRows('out'), two ? ['Steps', 'make the ETH private, then bridge it'] : null],
+        rc: units && !inRange ? [] : [units && !over && !tight ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], cut ? SPLIT_ROW(fmt(cut, 8, 6), 'tETH') : null, ...brxRows('out'), earns, two ? ['Steps', 'make the ETH private, then bridge it'] : null],
         alt: over && hxBrSources().includes('ether') ? { label: 'Bridge ETH from your wallet instead', go: () => { hxKeepAmt(() => { HX.br = 'ether'; HX.placePick = true; HX.placeAuto = null; HX.q = null; }); paintHx(); } } : null,
         warn: !!units && (!inRange || over || tight), line: over ? `You hold ${fmt(held, 8, 6)} tETH privately.` : units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 6)} tETH.` : `Bridge at least ${range}: below that the fees take too much of it.`)
           : tight ? `Splits a note first. The most you can bridge is ${fmt(((held - cut) / 100n) * 100n, 8, 6)} tETH: the relay fee to cut a note of this size comes out of it.` : '' });
@@ -12501,6 +12504,76 @@ function hxHaveAddr(el, addr) {
     btcQr($('#hx-bw-qr', el), addr, 148);
   }
 }
+// ── tETH held on Bitcoin earns TAC (the points service's /tethbtc; dapp/btchold-claim.js says what is signed) ──
+// A holder joins once in this browser; the page then registers each of their tETH notes the proof holds, which shows the points service those amounts. A note earns from
+// the day after it is registered, for each whole day it stays unspent.
+const TBP = { v: null, at: 0, p: null, sending: false };
+const TBP_STORE = 'tacit-btchold-v1';
+const tbpOf = (pub) => (store.get(TBP_STORE) || {})[pub] || null;
+const tbpPut = (pub, v) => { const all = store.get(TBP_STORE) || {}; all[pub] = v; store.set(TBP_STORE, all); };
+const tbpAddress = () => (S.key && tbpOf(S.key.pubHex)?.address) || S.acct?.address || S.wallet || null;
+function tbpRead(force = false) {
+  if (TBP.p) return TBP.p;
+  if (!force && TBP.at && Date.now() - TBP.at < 5 * 60e3) return Promise.resolve(TBP.v);
+  const me = tbpAddress();
+  return (TBP.p = fetch(`${POINTS_DIRECT}/tethbtc${me ? `?address=${me}` : ''}`, { signal: within(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    .then((v) => { if (v) TBP.v = v; TBP.at = Date.now(); return TBP.v; }).finally(() => { TBP.p = null; }));
+}
+const tbpOpen = (v = TBP.v) => !!(v?.enabled && (v.terms || v.next) && !(v.endSec && Date.now() / 1000 >= v.endSec));
+// TAC a day for one tETH held, now: the cap, or the day's amount shared by what is registered (and `more` units about to be), whichever is less
+function tbpRate(v = TBP.v, more = 0) {
+  const t = v?.terms || v?.next;
+  if (!t || t.off) return null;
+  const tac = (wei) => Number(BigInt(wei) / 10n ** 12n) / 1e6, units = Number(v.totalUnits || 0) + more, cap = tac(t.capWeiPerPoint);
+  return Math.min(cap, units > 0 ? tac(t.dailyWei) / units : cap) * 1000;
+}
+function tbpSays(r) {
+  const px = dashPx(), apr = px?.tac && px.eth ? Math.round((r * 365 * px.tac * 100) / px.eth) : null;
+  return `about ${r >= 10 ? Math.round(r) : +r.toFixed(2)} TAC a day per tETH${apr ? ` (≈ ${apr}% a year at today’s prices)` : ''}`;
+}
+async function tbpRegister(pub) {
+  const me = tbpOf(pub), XB = xbOf(XA.teth);
+  if (!me || TBP.sending || !tbpOpen()) return 0;
+  const ready = (XB.pub === pub && XB.notes ? XB.notes : []).filter((n) => n.live === true && n.amount != null && n.blinding != null && !me.sent.includes(xbId(n)));
+  if (!ready.length) return 0;
+  TBP.sending = true;
+  let made = 0;
+  try {
+    for (let i = 0; i < ready.length; i += 20) {
+      const claim = await withKey((t) => t.signBtcHoldClaim({ address: me.address, notes: ready.slice(i, i + 20) }), pub);
+      const r = await fetch(`${POINTS_DIRECT}/tethbtc/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim), signal: within(30e3) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) throw new Error(j?.error || `The points service answered ${r.status}.`);
+      made += j.accepted.length;
+      // registered, or never going to count: not sent again. What the proof does not hold yet, or could not be read, is tried on a later visit
+      const done = [...j.accepted.map((x) => x.outpoint), ...j.rejected.filter((x) => ['not-yours', 'not-teth', 'can-leave'].includes(x.why)).map((x) => x.outpoint)];
+      tbpPut(pub, { ...tbpOf(pub), sent: [...new Set([...tbpOf(pub).sent, ...done])].slice(-400) });
+    }
+    await tbpRead(true);
+  } finally { TBP.sending = false; paintHxQ(); }
+  return made;
+}
+async function tbpJoin() {
+  const pub = S.key?.pubHex, address = S.acct?.address || S.wallet;
+  if (!pub || !address) { connect({ key: true }).catch(() => {}); return; }
+  tbpPut(pub, { address: String(address).toLowerCase(), sent: tbpOf(pub)?.sent || [] });
+  try {
+    await tbpRead(true);
+    await loadBridged(false, XA.teth);
+    const n = await tbpRegister(pub);
+    toast(n ? 'Joined. Your tETH on Bitcoin earns from tomorrow (UTC).' : 'Joined. Your tETH registers once Bitcoin’s proof reaches it, and earns from the day after.');
+  } catch (e) { toast(errText(e), true); }
+  paintHxQ();
+}
+// the lines under the tETH on Bitcoin view: what holding it earns and the way to join, or what this holder is earning
+function tbpLine(pub, notes) {
+  if (!TBP.at || Date.now() - TBP.at > 5 * 60e3) tbpRead().then(() => paintHxQ(), () => {});
+  if (!tbpOpen()) return '';
+  const me = tbpOf(pub), units = Number(TBP.v.account?.units || 0), mine = Math.floor(Number(notes.reduce((s, n) => s + BigInt(n.amount), 0n)) / 1e5);
+  if (!me) return html`<span class="hx-hv">tETH held on Bitcoin earns TAC: ${tbpSays(tbpRate(TBP.v, mine))}. Joining shows Tacit’s points service the amounts of this wallet’s tETH notes on Bitcoin, and points are public.</span><span class="hx-do"><button class="link" type="button" data-btchold>Earn on my tETH</button></span>`;
+  const credited = TBP.v.account?.creditedWei ? Number(BigInt(TBP.v.account.creditedWei) / 10n ** 14n) / 1e4 : 0, waiting = notes.some((n) => !me.sent.includes(xbId(n)));
+  return html`<span class="hx-hv">${units ? `Earning TAC on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.` : 'Joined. Your tETH starts earning the day after it registers.'}${credited ? ` ${credited} TAC credited so far.` : ''}${waiting ? ' Newer notes register once Bitcoin’s proof reaches them.' : ''}</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
+}
 function hxHaveTb(el, pub, a = XA.teth) {
   const XB = xbOf(a), b = XB.pub === pub ? XB : null, looked = XB.asked === pub || !!b?.notes || xoJournaled(pub, a) || xbJournaled(pub, a);
   if (looked && !b?.notes && !XB.loading && !b?.err) loadBridged(false, a).then(() => paintHxQ(), () => paintHxQ());
@@ -12512,11 +12585,13 @@ function hxHaveTb(el, pub, a = XA.teth) {
     : !b?.notes ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
     : notes.length ? html`<span class="hx-pl">${icon}<span><b>${fmt(sum(notes), xdec(a), a.dp)} ${a.ticker}</b> on Bitcoin, in ${notes.length} note${notes.length === 1 ? '' : 's'}</span></span>
         <span class="hx-hv">${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
-        <span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>`
+        <span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>${a === XA.teth ? tbpLine(pub, notes) : ''}`
     : html`<span class="hx-pl">${icon}<span>No bridged ${a.ticker} on this key’s Bitcoin address.</span></span>`);
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   const look = $('#hx-tb-look');
   if (look) look.onclick = () => { XB.asked = pub; XB.err = null; loadBridged(true, a).then(() => paintHxQ(), () => paintHxQ()); paintHxQ(); hxStay(el); };
+  const join = $('[data-btchold]', el);
+  if (join) join.onclick = () => busy(join, () => tbpJoin());
 }
 function hxWantPoints() {
   const a = String(S.address || '').toLowerCase();
@@ -14659,7 +14734,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=11086089').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=18493fc9').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -15306,7 +15381,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=50df3f51')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=d05642e7')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }
