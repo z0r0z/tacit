@@ -8257,7 +8257,8 @@ async function loadPrecision() {
   // straight after a transaction of ours the first node to answer can be a block or two behind it: asked again, from nodes that keep up and at its block, when that happens (see `readFrom`)
   const { r } = await readFrom(seenFloor(), async (block, fresh) => { const r = await multicall(calls, block, fresh ? notLight() : RPCS); return { r, at: r[blkAt] ? Number(wordAt(r[blkAt], 0)) : null }; });
   const w = (i) => r[i] ? wordAt(r[i], 0) : 0n;
-  const x = { who, r0: w(0), r1: w(1), supply: w(2), sp: w(3), totalStaked: w(4), rate: w(5), finish: Number(w(6)), t: Number(w(7)) || now(), staked: w(8), earned: w(9), tac: w(10), allowance: w(11), lp: w(12), lpAllow: w(13), at: Date.now() };
+  const mine = (i) => (who ? w(i) : 0n);      // (with nobody signed in these six are not asked for: their places hold other answers, such as the block number)
+  const x = { who, r0: w(0), r1: w(1), supply: w(2), sp: w(3), totalStaked: w(4), rate: w(5), finish: Number(w(6)), t: Number(w(7)) || now(), staked: mine(8), earned: mine(9), tac: mine(10), allowance: mine(11), lp: mine(12), lpAllow: mine(13), at: Date.now() };
   x.live = x.t < x.finish;
   CLOCK.skew = x.t - now();
   x.perDay = x.live ? x.rate * 86400n : 0n;
@@ -12973,6 +12974,18 @@ function hxPick(sel, opener) {
   const kindBtn = (p) => html`<button type="button" role="radio" data-kind="${p}" aria-checked="${String(p === kind)}" tabindex="${p === kind ? 0 : -1}" title="${HX_KIND[p].tip}">${p === 'wallet' ? HX_WALLET_MARK : p === 'bitcoin' ? html`<svg class="tk" aria-hidden="true"><use href="#c-btc"/></svg>` : html`<span class="lock" aria-hidden="true"></span>`}${HX_PLACE[p]}</button>`;
   box.innerHTML = html`<div class="pk-s" role="dialog" aria-modal="true" aria-label="${title}"><div class="pk-h"><b>${title}</b><button type="button" class="pk-x" aria-label="Close">×</button></div>${tabbed ? html`<div class="pk-kind" role="radiogroup" aria-label="Where it is held">${kinds.map(kindBtn)}</div>` : ''}<div class="pk-l">${rows}</div></div>`.s;
   panel.append(box);
+  // The sheet rises from the card's foot. On a card taller than the screen (Earn, with what is yours listed under it) the foot is out of sight, so there it opens by the pill that was pressed
+  // instead, no taller than the screen, and inside the card.
+  {
+    const sheet = box.firstElementChild, around = box.getBoundingClientRect();
+    if (around.bottom > innerHeight || around.top < 0) {
+      const most = `${Math.round(Math.min(innerHeight * .8, around.height * .92))}px`;
+      sheet.style.maxHeight = most; if (sheet.querySelector('.pk-kind')) sheet.style.height = most;
+      const tall = sheet.offsetHeight, wanted = Math.min(opener.getBoundingClientRect().top - 8, innerHeight - tall - 8);
+      box.style.justifyContent = 'flex-start';
+      sheet.style.marginTop = `${Math.round(Math.max(0, Math.min(around.height - tall, Math.max(wanted, 8) - around.top)))}px`;
+    }
+  }
   const id = sel.id, back = () => $(`[data-pk="${id}"]`)?.focus();
   const applyKind = (p) => {
     kind = p;
