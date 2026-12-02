@@ -18,6 +18,7 @@
 
 import { DEC, ONE, esc, fmtTac, parseTac, slowNet, pairId } from './fmt.js';
 import { meetsPrice, feeOf } from '../fastbridge-price.js';
+import { modelFloorBps } from '../fastbridge-stuck.js';
 
 const bpsText = (bps) => `${(bps / 100).toFixed(2)}%`;
 const MIN_AMOUNT = 10n * ONE;
@@ -47,6 +48,9 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
         <label class="pv-chk"><input id="pv-any" type="checkbox" checked><span>Take TAC that came out of the shielded pool<small>It cannot be bridged home afterwards, only traded on Bitcoin.</small></span></label>
         <label class="pv-f" id="pv-lin-f" hidden><span>Extra fee for them, %</span><input id="pv-lin" inputmode="decimal" placeholder="none" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Extra fee in percent for TAC that came out of the shielded pool, or blank to refuse it"></label>
         <p class="note" id="pv-lin-note" hidden>Switched off, you refuse such TAC. Name a fee and bridgers whose TAC came out of the shielded pool are quoted it on top of yours, so you are paid for taking what cannot be bridged home. Leave it blank to keep refusing.</p>
+        <label class="pv-f" id="pv-long-f" hidden><span>Extra fee for long histories, %</span><input id="pv-long" inputmode="decimal" placeholder="7.50" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Extra fee in percent for TAC with more than 255 transfers behind it"></label>
+        <label class="pv-f" id="pv-cap-f" hidden><span>Max stuck TAC, % of your inventory</span><input id="pv-cap" inputmode="decimal" placeholder="10" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Most of your inventory you will hold in TAC you cannot bridge home"></label>
+        <p class="note" id="pv-cap-note" hidden>Fees below the expected haircut are refused: at least ${bpsText(modelFloorBps('long'))} for a long history and ${bpsText(modelFloorBps('exit'))} for a pool exit, with the defaults used here. No new bridge is taken once the TAC you cannot bridge home would pass the cap above.</p>
       </div>
       <p class="note" id="pv-market" hidden></p>
       <div class="rows" id="pv-run" hidden></div>
@@ -125,7 +129,10 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       <p class="empty">You have under ${esc(fmtTac(MIN_AMOUNT))} private TAC free, so new bridges go to other providers. <a href="/#card=shield:wtac:defi">Add TAC ↗</a></p>` : ''}${inv.claimPub ? `
       <div class="kv"><span>Your link</span><b><button class="linkbtn" type="button" id="pv-link" data-link="${esc(linkOf(pairId(inv.claimPub)))}">copy</button></b></div>` : ''}` : '';
     $('pv-set').hidden = !inv || accepting();
-    { const off = !$('pv-any').checked; $('pv-lin-f').hidden = !off; $('pv-lin-note').hidden = !off; }
+    {
+      const off = !$('pv-any').checked;
+      for (const id of ['pv-lin-f', 'pv-lin-note', 'pv-long-f', 'pv-cap-f', 'pv-cap-note']) $(id).hidden = !off;
+    }
     const mk = $('pv-market'), hint = inv && !accepting() ? marketHint() : '';
     mk.hidden = !hint; if (mk.textContent !== hint) mk.textContent = hint;
     const run = $('pv-run');
@@ -176,9 +183,19 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       const top = Number(((least * FEE_LIMIT_BPS - base.flatFee * 10000n) / least)) / 100;
       return { why: `At ${fmtTac(least)} TAC that fee is ${fmtTac(atLeast)} TAC, over the 5% the front page's Bridge tab prefers (the fast page quotes more, with a warning). Use at most ${top.toFixed(2)}%.` };
     }
-    const lin = $('pv-any').checked ? null : lineagePercent($('pv-lin').value);
+    const off = !$('pv-any').checked;
+    const lin = off ? lineagePercent($('pv-lin').value) : null;
     if (lin === false) return { why: `The extra fee is a percentage from 0.01 to ${LINEAGE_MAX_BPS / 100}, or leave it blank to refuse that TAC.` };
-    return { feeBps, maxAmount: most, ...(lin != null ? { lineageBps: lin } : {}) };
+    const long = off && $('pv-long').value.trim() !== '' ? lineagePercent($('pv-long').value) : null;
+    if (long === false) return { why: `The extra fee for long histories is a percentage from 0.01 to ${LINEAGE_MAX_BPS / 100}, or leave it blank to use the haircut floor.` };
+    const capText = off ? $('pv-cap').value.trim().replace('%', '') : '';
+    const cap = capText === '' ? null : (Number.isFinite(Number(capText)) && /^\d+(\.\d{0,2})?$/.test(capText) ? Math.round(Number(capText) * 100) : false);
+    if (cap === false || (cap != null && (cap < 1 || cap > 9000))) return { why: 'The cap for TAC you cannot bridge home is from 0.01% to 90% of your inventory, or blank for 10%.' };
+    return {
+      feeBps, maxAmount: most,
+      ...(lin != null ? { lineageBps: lin, ...(long != null ? { longBps: long } : {}) } : {}),
+      ...(cap != null ? { stuckCapBps: cap } : {}),
+    };
   }
 
   async function load() {
@@ -195,6 +212,8 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       $('pv-fee').value = ((kept.feeBps ?? 30) / 100).toFixed(2);
       $('pv-any').checked = kept.anyTac !== false;
       $('pv-lin').value = kept.anyTac === false && Number.isInteger(kept.lineageBps) && kept.lineageBps > 0 ? (kept.lineageBps / 100).toFixed(2) : '';
+      $('pv-long').value = kept.anyTac === false && Number.isInteger(kept.longBps) && kept.longBps > 0 ? (kept.longBps / 100).toFixed(2) : '';
+      $('pv-cap').value = kept.anyTac === false && Number.isInteger(kept.stuckCapBps) && kept.stuckCapBps > 0 ? (kept.stuckCapBps / 100).toFixed(2) : '';
       // the default is what is held, down to four places, so it reads whole in the field and is never more than is held
       // a kept most that is more than is held now (bridges paid out since) is brought down to what is held
       const held = S.inv.pool - (S.inv.pool % 10_000n), was = kept.maxAmount != null ? BigInt(kept.maxAmount) : null;
@@ -244,10 +263,11 @@ export function mountProvide({ base = { minAmount: MIN_AMOUNT, flatFee: 10_000_0
       if (r.why) { note(r.why, true); return; }
       if (S.inv.pool < MIN_AMOUNT) { note('Make some TAC private on the front page first.', true); return; }
       const anyTac = $('pv-any').checked;
-      settings.set(S.pub, { feeBps: r.feeBps, maxAmount: r.maxAmount.toString(), anyTac, ...(r.lineageBps ? { lineageBps: r.lineageBps } : {}) });
+      const more = { ...(r.lineageBps ? { lineageBps: r.lineageBps } : {}), ...(r.longBps ? { longBps: r.longBps } : {}), ...(r.stuckCapBps ? { stuckCapBps: r.stuckCapBps } : {}) };
+      settings.set(S.pub, { feeBps: r.feeBps, maxAmount: r.maxAmount.toString(), anyTac, ...more });
       try {
         if (running()) S.sess.stop();
-        await S.sess.start({ settings: { feeBps: r.feeBps, maxAmount: r.maxAmount, anyTac, ...(r.lineageBps ? { lineageBps: r.lineageBps } : {}) }, accept: true });
+        await S.sess.start({ settings: { feeBps: r.feeBps, maxAmount: r.maxAmount, anyTac, ...more }, accept: true });
         S.st = await S.sess.status();
         note('Providing. Keep this page open and in front: a tab in the background takes no new bridges after 30 seconds.');
       } catch (e) { note(String((e && e.message) || e).slice(0, 160), true); }

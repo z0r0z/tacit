@@ -28,6 +28,7 @@ import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bi
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
+import { classify, withinCap } from '/fastbridge-stuck.js';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
 export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
 
@@ -67,7 +68,7 @@ export function untrackedFirst(notes, tracks, covers) {
 // be followed is left out and the pick made again; when what is left covers nothing, the error says what was left out (code 'lineage'), and
 // one the service could not tell about stops the lock too (code 'lineage_unread'), since a lock built on a guess costs the same.
 export const noteId = (n) => `${n.txid}:${n.vout}`;
-export async function followed(tiers, pick, vet) {
+export async function followed(tiers, pick, vet, { lineage = false, stuckClass = null } = {}) {
   const refused = new Map();
   for (const tier of tiers) {
     let set = tier.filter((n) => !refused.has(noteId(n)));
@@ -75,7 +76,11 @@ export async function followed(tiers, pick, vet) {
       const p = await pick(set);
       if (!p) break;
       const verdicts = await vet(p);
-      const bad = p.filter((n) => verdicts.get(noteId(n))?.state === 'unprovable');
+      // a long history is stuck too: splitting does not reset the count, so it needs its own price unless the quote was priced for an exit (which covers it)
+      const bad = p.filter((n) => {
+        const st = verdicts.get(noteId(n))?.state;
+        return (st === 'unprovable' && !(lineage && stuckClass !== 'long')) || (st === 'long' && !lineage);
+      });
       if (bad.length) {
         for (const n of bad) refused.set(noteId(n), { txid: n.txid, vout: n.vout, amount: n.amount, ...verdicts.get(noteId(n)) });
         set = set.filter((n) => !refused.has(noteId(n)));
@@ -96,13 +101,24 @@ export async function followed(tiers, pick, vet) {
 // A provider that does not take TAC the bridge's proof cannot follow (a pool or farm trade, an exit from the shielded pool, TAC that came over
 // from Ethereum) refuses a lock that spends such a note, as the bridge's own check does; one that takes any says so in its terms.
 // `vet(notes)` is as for `followed`; the screen is the provider machine's `policy.screen`: { why, retry } to refuse a lock, null to go on.
-export function lineageScreen(vet) {
-  // `lineage`: the quote the lock is for was priced for such a history (the provider's `lineageBps`), so a note the proof cannot follow is let through; one that could not be read is not
-  return async (inputs, { lineage = false } = {}) => {
+export function lineageScreen(vet, { capBps = null, held = async () => 0n, available = async () => null } = {}) {
+  // A priced lock names the class it paid for. An exit is the dearest class and covers a long history; a long-history price
+  // does not cover a pool exit. A note nobody could read is never let through, whatever the price.
+  return async (inputs, { lineage = false, stuckClass = null, amount = null } = {}) => {
     const verdicts = await vet(inputs);
-    const at = (n) => verdicts.get(noteId(n));
-    if (!lineage && inputs.some((n) => at(n)?.state === 'unprovable')) return { why: 'a note this lock spends has a history the bridge\'s proof does not follow, which this provider does not take' };
-    if (inputs.some((n) => !at(n) || at(n).state === 'unread')) return { why: 'the history of a note could not be read just now', retry: true };
+    const cls = classify(verdicts, inputs);
+    if (cls === 'unread') return { why: 'the history of a note could not be read just now', retry: true };
+    if (cls === 'clean') return null;
+    if (!lineage) return { why: `this lock spends ${cls === 'exit' ? 'a history the bridge\'s proof does not follow' : 'a history longer than the bridge\'s proof follows'}, which this provider takes only for the extra fee` };
+    const paid = stuckClass || 'exit';        // a version-02 quote was priced at the provider's exit rate
+    if (paid === 'long' && cls === 'exit') return { why: 'this lock pays for a long history but spends a pool exit' };
+    if (capBps != null) {
+      if (amount == null) return { why: 'the lock\'s amount was not read, so the provider\'s exposure limit could not be checked', retry: true };
+      const already = await held().catch(() => null);
+      if (already == null) return { why: 'the provider could not read the TAC it already holds just now', retry: true };
+      const room = withinCap({ held: already, amount, available: await available().catch(() => null), capBps });
+      if (!room.ok) return room;
+    }
     return null;
   };
 }
@@ -209,7 +225,9 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     if (!quotes.length || (!vet && !any)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
-    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
+    const priced = quotes[0] && quotes[0].quote && quotes[0].quote;
+    const feet = { lineage: !!(priced && priced.lineage), stuckClass: (priced && priced.stuckClass) || null };
+    return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }), feet);
   };
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
@@ -542,13 +560,33 @@ export async function openProvider({ T, withKey, ux, priv, pubHex, boards = [], 
   async function inventory() {
     return { pool: await evm.available(), address: btc.address, claimPub };
   }
-  const screen = lineageScreen(vet);
+  // What this provider already holds that it cannot bridge home, read from the quotes of its open swaps. The cap is its own config,
+  // never something a holder can ask to raise: with no readable inventory the screen refuses with `retry`, it does not guess.
+  const heldStuck = async () => {
+    let sum = 0n;
+    for (const r of await swaps.list()) {
+      if (TERMINAL.includes(r.phase)) continue;
+      const q = r.quoteId ? await quoteStore.get(r.quoteId) : null;
+      if (q && q.stuckClass) { try { sum += BigInt(q.btcValue); } catch { } }
+    }
+    return sum;
+  };
+  const screenOf = (s) => lineageScreen(vet, {
+    capBps: s.stuckCapBps ?? 1000,
+    held: heldStuck,
+    available: async () => evm.available(),
+  });
   const configOf = (s) => ({
     claimPub, csvBlocks: 144, alertSecs: 3600, anyTac: s.anyTac !== false,
-    quote: { btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600, ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}) },
+    quote: {
+      btcAsset: asset.btcAsset, evmAsset: asset.evmAsset, minAmount: s.minAmount, maxAmount: s.maxAmount, feeBps: s.feeBps, flatFee: s.flatFee, validSecs: 600,
+      ...(s.anyTac === false && Number.isInteger(s.lineageBps) && s.lineageBps > 0 ? { lineageBps: s.lineageBps } : {}),
+      ...(s.anyTac === false && Number.isInteger(s.longBps) && s.longBps > 0 ? { longBps: s.longBps } : {}),
+      ...(s.stuck && typeof s.stuck === 'object' ? { stuck: s.stuck } : {}),
+    },
     policy: {
       minCsv: 72, evmWindowSecs: 4 * 3600, minClaimSecs: 3600, claimSlackSecs: 7200, roundSecs: 600, refundMarginSecs: 600, maxOfferAgeSecs: 3600,
-      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen } : {}),
+      minAmount: s.minAmount, maxAmount: s.maxAmount, minConfsFor: confs, ...(s.anyTac === false ? { screen: screenOf(s) } : {}),
     },
   });
   // Starts the swaps that are open on their way (the takes and the refunds are not to be left), and, when `accept` is set, answers
