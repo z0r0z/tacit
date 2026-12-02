@@ -12516,18 +12516,20 @@ function hxHaveAddr(el, addr) {
   }
 }
 // ── tETH held on Bitcoin earns TAC (the points service's /tethbtc; dapp/btchold-claim.js says what is signed) ──
-// A holder joins once in this browser; the page then registers each of their tETH notes the proof holds, which shows the points service those amounts. A note earns from
-// the day after it is registered, for each whole day it stays unspent.
-const TBP = { v: null, at: 0, p: null, sending: false };
+// A holder joins once in this browser; the page then registers each of their tETH notes, which shows the points service those amounts. A note earns from the day after
+// it is registered, for each whole day it stays unspent; one the proof has not reached yet waits at the service and starts once it has (it is sent again on later
+// visits until then, in case the service let it go).
+const TBP = { v: null, at: 0, p: null, sending: null };
 const TBP_STORE = 'tacit-btchold-v1';
 const tbpOf = (pub) => (store.get(TBP_STORE) || {})[pub] || null;
 const tbpPut = (pub, v) => { const all = store.get(TBP_STORE) || {}; all[pub] = v; store.set(TBP_STORE, all); };
 const tbpAddress = () => (S.key && tbpOf(S.key.pubHex)?.address) || S.acct?.address || S.wallet || null;
 function tbpRead(force = false) {
-  if (TBP.p) return TBP.p;
+  if (TBP.p) return force ? TBP.p.then(() => tbpRead(true)) : TBP.p;
   if (!force && TBP.at && Date.now() - TBP.at < 5 * 60e3) return Promise.resolve(TBP.v);
   const me = tbpAddress();
-  return (TBP.p = fetch(`${POINTS_DIRECT}/tethbtc${me ? `?address=${me}` : ''}`, { signal: within(15e3) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  // a forced read follows a registration, so it must not be answered from the browser's copy
+  return (TBP.p = fetch(`${POINTS_DIRECT}/tethbtc${me ? `?address=${me}` : ''}`, { signal: within(15e3), ...(force ? { cache: 'no-store' } : {}) }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     .then((v) => { if (v) TBP.v = v; TBP.at = Date.now(); return TBP.v; }).finally(() => { TBP.p = null; }));
 }
 const tbpOpen = (v = TBP.v) => !!(v?.enabled && (v.terms || v.next) && !(v.endSec && Date.now() / 1000 >= v.endSec));
@@ -12542,37 +12544,45 @@ function tbpSays(r) {
   const px = dashPx(), apr = px?.tac && px.eth ? Math.round((r * 365 * px.tac * 100) / px.eth) : null;
   return `about ${r >= 10 ? Math.round(r) : +r.toFixed(2)} TAC a day per tETH${apr ? ` (≈ ${apr}% a year at today’s prices)` : ''}`;
 }
-async function tbpRegister(pub) {
+// one run at a time: a second caller (a read that just finished, while Join is being pressed) gets the same answer
+function tbpRegister(pub) {
+  if (!TBP.sending) TBP.sending = tbpSend(pub).finally(() => { TBP.sending = null; });
+  return TBP.sending;
+}
+// registers what this key holds that is not registered yet: { made, waiting } notes accepted, and of those, waiting for the proof
+async function tbpSend(pub) {
   const me = tbpOf(pub), XB = xbOf(XA.teth);
-  if (!me || TBP.sending || !tbpOpen()) return 0;
-  const ready = (XB.pub === pub && XB.notes ? XB.notes : []).filter((n) => n.live === true && n.amount != null && n.blinding != null && !me.sent.includes(xbId(n)));
-  if (!ready.length) return 0;
-  TBP.sending = true;
-  let made = 0;
+  let made = 0, waiting = 0;
+  if (!me || !tbpOpen()) return { made, waiting };
+  // every note whose amount is known, proven or not; one the proof has passed without holding is left out
+  const ready = (XB.pub === pub && XB.notes ? XB.notes : []).filter((n) => n.live !== false && n.amount != null && n.blinding != null && !me.sent.includes(xbId(n)));
+  if (!ready.length) return { made, waiting };
   try {
     for (let i = 0; i < ready.length; i += 20) {
       const claim = await withKey((t) => t.signBtcHoldClaim({ address: me.address, notes: ready.slice(i, i + 20) }), pub);
       const r = await fetch(`${POINTS_DIRECT}/tethbtc/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claim), signal: within(30e3) });
       const j = await r.json().catch(() => null);
       if (!r.ok || !j?.ok) throw new Error(j?.error || `The points service answered ${r.status}.`);
-      made += j.accepted.length;
-      // registered, or never going to count: not sent again. What the proof does not hold yet, or could not be read, is tried on a later visit
-      const done = [...j.accepted.map((x) => x.outpoint), ...j.rejected.filter((x) => ['not-yours', 'not-teth', 'can-leave'].includes(x.why)).map((x) => x.outpoint)];
-      tbpPut(pub, { ...tbpOf(pub), sent: [...new Set([...tbpOf(pub).sent, ...done])].slice(-400) });
+      const held = j.accepted.filter((x) => x.pending).map((x) => x.outpoint);
+      made += j.accepted.length; waiting += held.length;
+      // registered, or never going to count: not sent again. A waiting one, or one that could not be taken yet, is sent again on a later visit
+      const done = [...j.accepted.filter((x) => !x.pending).map((x) => x.outpoint), ...j.rejected.filter((x) => ['not-yours', 'not-teth', 'can-leave'].includes(x.why)).map((x) => x.outpoint)];
+      const cur = tbpOf(pub);
+      tbpPut(pub, { ...cur, sent: [...new Set([...cur.sent, ...done])].slice(-400), pending: [...new Set([...(cur.pending || []).filter((o) => !done.includes(o)), ...held])].slice(-400) });
     }
     await tbpRead(true);
-  } finally { TBP.sending = false; paintHxQ(); }
-  return made;
+  } finally { paintHxQ(); }
+  return { made, waiting };
 }
 async function tbpJoin() {
   const pub = S.key?.pubHex, address = S.acct?.address || S.wallet;
   if (!pub || !address) { connect({ key: true }).catch(() => {}); return; }
-  tbpPut(pub, { address: String(address).toLowerCase(), sent: tbpOf(pub)?.sent || [] });
+  tbpPut(pub, { address: String(address).toLowerCase(), sent: tbpOf(pub)?.sent || [], pending: tbpOf(pub)?.pending || [] });
   try {
     await tbpRead(true);
     await loadBridged(false, XA.teth);
-    const n = await tbpRegister(pub);
-    toast(n ? 'Joined. Your tETH on Bitcoin earns from tomorrow (UTC).' : 'Joined. Your tETH registers once Bitcoin’s proof reaches it, and earns from the day after.');
+    const r = await tbpRegister(pub);
+    toast(r.waiting ? 'Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours.' : r.made ? 'Joined. Your tETH on Bitcoin earns from tomorrow (UTC).' : 'Joined. Your tETH registers once it arrives: open this view again then.');
   } catch (e) { toast(errText(e), true); }
   paintHxQ();
 }
@@ -12586,8 +12596,10 @@ function tbpLine(pub, notes) {
   if (!tbpOpen()) return '';
   const me = tbpOf(pub), units = Number(TBP.v.account?.units || 0), mine = Math.floor(Number(notes.reduce((s, n) => s + BigInt(n.amount), 0n)) / 1e5), back = tbpBack();
   if (!me) return html`<span class="hx-hv">tETH held on Bitcoin earns TAC${tbpUntil()}: ${tbpSays(tbpRate(TBP.v, mine))}.${back?.open ? ` What you held there before ${back.first} earns for those days too, if you join by ${back.by}.` : ''} Joining shows Tacit’s points service the amounts of this wallet’s tETH notes on Bitcoin, and points are public.</span><span class="hx-do"><button class="link" type="button" data-btchold>Earn on my tETH</button></span>`;
-  const credited = TBP.v.account?.creditedWei ? Number(BigInt(TBP.v.account.creditedWei) / 10n ** 14n) / 1e4 : 0, waiting = notes.some((n) => !me.sent.includes(xbId(n)));
-  return html`<span class="hx-hv">${units ? `Earning TAC${tbpUntil()} on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.` : `Joined. Your tETH starts earning the day after it registers${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.`}${back ? ` Days you held tETH there before ${back.first} are paid after ${back.by}.` : ''}${credited ? ` ${credited} TAC credited so far.` : ''}${waiting ? ' Newer notes register once Bitcoin’s proof reaches them.' : ''}</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
+  const credited = TBP.v.account?.creditedWei ? Number(BigInt(TBP.v.account.creditedWei) / 10n ** 14n) / 1e4 : 0, pend = me.pending || [];
+  const proving = Number(TBP.v.account?.pending || 0) > 0 || notes.some((n) => pend.includes(xbId(n)) && !me.sent.includes(xbId(n)));
+  const unsent = notes.some((n) => n.live !== false && !me.sent.includes(xbId(n)) && !pend.includes(xbId(n)));
+  return html`<span class="hx-hv">${units ? `Earning TAC${tbpUntil()} on ${fmt(BigInt(units) * 100_000n, 8, 3)} tETH held here (counted in steps of 0.001): ${tbpSays(tbpRate())}.${proving ? ' More starts once Bitcoin’s proof reaches it.' : ''}` : proving ? `Joined. Nothing more to do: your tETH starts earning once Bitcoin’s proof reaches it, usually within hours${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.` : `Joined. Your tETH starts earning the day after it registers${tbpUntil() ? `, and earns${tbpUntil()}` : ''}.`}${back ? ` Days you held tETH there before ${back.first} are paid after ${back.by}.` : ''}${credited ? ` ${credited} TAC credited so far.` : ''}${unsent ? ' Newer notes register the next time you open this.' : ''}</span>${credited ? html`<span class="hx-do"><a class="link" href="#points">Claim your TAC</a></span>` : ''}`;
 }
 function hxHaveTb(el, pub, a = XA.teth) {
   const XB = xbOf(a), b = XB.pub === pub ? XB : null, looked = XB.asked === pub || !!b?.notes || xoJournaled(pub, a) || xbJournaled(pub, a);
