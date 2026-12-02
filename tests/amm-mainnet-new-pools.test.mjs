@@ -174,6 +174,13 @@ console.log('a note a pool op paid out (mainnet)');
   track(a.tx.txid, 0, pool.lp_asset_id, C);
   ok((await verdict(a.tx.txid, 0, false)) === true && (await verdict(a.tx.txid, 0, true)) === true, 'it is credited when the set holds it at that asset and commitment');
 }
+{
+  const P = bytesToHex(idFor(LISTED)), pool = await W.ammPoolGet(env, 'mainnet', P), h = 978000;
+  const a = addTx({ variant: 0, poolId: idFor(LISTED), dA: 1000n, dB: 1000000n, shares: 5n, h, expiry: h + 100 });
+  await W.ammOpAcceptedPut(env, 'mainnet', a.tx.txid, { h, op: 'lp_add', pool_id: P, outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: '5', commitment: bytesToHex(pointToBytes(pedersenCommit(5n, randomScalar()))) }] });
+  tip = h;
+  ok((await verdict(a.tx.txid, 0, false)) === true, 'an earlier op, from before the set was required, keeps the credit its record gave it');
+}
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

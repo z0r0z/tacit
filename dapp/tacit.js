@@ -13842,9 +13842,11 @@ async function _trackedCredit(tracked, txid, vout, tx, validatedSet, { anyAsset 
 // a reason when it is not, null where no reflection runs (the op's own checks decide, as before).
 const _POOL_OUTPUT_OPCODES = new Set([T_LP_ADD, T_LP_REMOVE, T_PROTOCOL_FEE_CLAIM, T_SWAP_VAR, T_SWAP_ROUTE]);
 const _isPoolOutputOp = (opcode) => _POOL_OUTPUT_OPCODES.has(opcode) || _FARM_KIND_BY_OPCODE.has(opcode);
-const _reflectionRuns = () => !!(CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool;
+// Mainnet ops confirmed up to this height were credited from the pool's records, some to notes the reflection does not track; they stay as they were.
+const POOL_OUTPUT_TRACKED_AFTER = 978512;
+const _needsTracked = (tx) => currentNetworkName() === 'mainnet' && !!(CROSSLANE_DEPLOYMENTS.mainnet || {}).pool && !(_confirmedHeight(tx) <= POOL_OUTPUT_TRACKED_AFTER);
 async function _poolOutputCredit(env, txidHex, vout, tx, validatedSet) {
-  if (!_isPoolOutputOp(env.opcode) || !_reflectionRuns()) return null;
+  if (!_isPoolOutputOp(env.opcode) || !_needsTracked(tx)) return null;
   const set = (await _trackedNotesReady(8000)) || _trackedNow();
   if (!set) { _strictUnavailable(`pool output ${txidHex}:${vout}: tracked notes unavailable`); return _REASON_FETCH_FAILED; }
   if (await _trackedCredit(set, txidHex, vout, tx, validatedSet, { anyAsset: true })) return true;
@@ -14122,7 +14124,7 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
       if (!tx || !env) continue;
       // A pool output is judged against the checked set (_poolOutputCredit), and so is every note between it and the root: a walk
       // that started without the set starts again with it, so it stops at a later note the set holds rather than at a spent output.
-      if (!tracked && _reflectionRuns() && _isPoolOutputOp(env.opcode) && await _trackedNotesReady(8000)) {
+      if (!tracked && _isPoolOutputOp(env.opcode) && _needsTracked(tx) && await _trackedNotesReady(8000)) {
         return validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _depthUnused, metadataOut, rpBatch, pmintStatusOut, validatedReasons);
       }
       // A note the reflection tracks is valid as attested on Ethereum: its history is not walked.
