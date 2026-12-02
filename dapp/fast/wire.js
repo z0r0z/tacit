@@ -385,7 +385,7 @@ const NULLIFIER_SPENT_SLOT = 70n;
 //   -> { notes(), balance(), bound(), bind({ amount }), move(note), unbind(note) }
 // notes() are what a bind spends: the key's notes of the asset at its trading address and those back from Ethereum at its Taproot address; bound() the bound notes there, each
 // { txid, vout, amount, state: 'waiting' | 'ready' | 'moved' | 'spent', etaMins }; move() spends one into the key's private balance,
-// the relay settling it for a fee taken from the note. unbind() puts a bound note back at the trading address as an ordinary note (for any asset but TAC, as a bound
+// the relay settling it for a fee taken from the note (`feeTicker` null: no fee, for tETH, out of which the pool takes none). unbind() puts a bound note back at the trading address as an ordinary note (for any asset but TAC, as a bound
 // transfer: only TAC folds an unbound one).
 // TAC that came back from Ethereum: cross-out mints at the Taproot address, opened from the key (tacit.js crossoutNotes), the ones
 // the worker says were minted. A bind spends them where they are, by key path, with no move to the trading address first.
@@ -481,13 +481,16 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     return { txid: pair.revealTxid, rest: sum > want ? sum - want : 0n };
   }
 
-  // MOVE: one ready bound note into the key's private balance, the relay settling it for a fee from the note
+  // MOVE: one ready bound note into the key's private balance, the relay settling it for a fee from the note. Out of an escrow-backed asset leaving Bitcoin this way
+  // (tETH) the pool takes no fee (it refuses the op, BtcHomedValueExitMustBridge): with `feeTicker` null the whole note arrives and the relay sends it on its free
+  // settles, unsealed so the API can see there is no fee (a fee-less move shows no amounts either way).
   async function move(n) {
     const lane = await fastLaneNote({ pool: ux.pool, roots, witnessFor, note: n, authKey, chainBinding: binding });
     if (!lane.ready) throw new Error(lane.why === 'reflecting' ? 'this note is not ready yet' : lane.why === 'spent' ? 'this note is already spent' : 'the relay and the pool differ for now: try again in a few minutes');
-    const fee = await ux.quoteTransferFee(BigInt(n.amount), feeTicker);
-    if (fee >= BigInt(n.amount)) throw new Error('this note is smaller than the fee of moving it');
-    return ux.fastlaneExit({ walletPriv: priv, notes: [lane.input], authPriv: '0x' + hex(prims.wallet.priv), spendRoot: lane.spendRoot, bitcoinSpentRoot: lane.bitcoinSpentRoot, fee, selfRelay: false });
+    const fee = feeTicker ? await ux.quoteTransferFee(BigInt(n.amount), feeTicker) : 0n;
+    if (feeTicker && fee >= BigInt(n.amount)) throw new Error('this note is smaller than the fee of moving it');
+    return ux.fastlaneExit({ walletPriv: priv, notes: [lane.input], authPriv: '0x' + hex(prims.wallet.priv), spendRoot: lane.spendRoot, bitcoinSpentRoot: lane.bitcoinSpentRoot, fee, selfRelay: false,
+      ...(feeTicker ? {} : { waitOpts: { viaRelay: true } }) });
   }
 
   // UNBIND: one bound note back to an ordinary note at the trading address (usable on Bitcoin once the reflection passes it)
