@@ -105,6 +105,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kv b .tk { display: inline-block; vertical-align: -3px; margin-right: 6px; }
 
 .shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; }
+/* the listings are read after the page is drawn: the footer stays under the window meanwhile, so it is not seen to be pushed down */
+.shell > main { min-height: 100vh; min-height: 100svh; }
 
 /* header */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
