@@ -44,7 +44,7 @@ import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from 
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=25b844de';
 import { makeOutFee, limitText, proofWarn, fundingText, onTheWay } from '/bridge-out.js?cb=9be561ae';
 import { bridgeDp, bridgeRoute, bridgeLimitEntry, markColor, runtimeSymbol, saveRuntime, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
-import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=3e7db86f';
+import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=ee849312';
 import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEEPERS, RELAYER as POOL_RELAYER } from '/evm-pool-tokens.js?cb=16e0e196';
 import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBridge, toSelf as noteToSelf, through as brThrough, transfers as brTransfers, longCount as brLongCount, longReason as brLongReason, needsSend as brNeedsSend, firstStep as brFirst, haltText as bridgeHaltText, halts as brHalts, mergeSend, startNote, tryAgain, bulkFee, prepsAfterPass, runMerge as bridgeRunMerge, runAll as bridgeRunAll, proofWait as brProofWait, whyText as brWhy, splitTag as brSplitTag, waitFor as brWaitFor, splitFee as brSplitFeeOf, PREP_KEY as BR_PREP } from '/bridge-in.js?cb=5414e5a9';
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
@@ -6668,7 +6668,8 @@ const brJournaled = (pub) => { try { return /"stage":"(?!minted"|reclaimed")/.te
 const brRecoverable = (rec) => brTk(rec) === 'TAC' && !rec.source?.p2tr && rec.path === 'reflected';
 const brMinerStuck = (rec) => (rec.stage === 'burn-signed' && !!rec.lastError && (rec.errorCount || 0) >= 3)
   || (rec.stage === 'burn-submitted' && Date.now() - Number(rec.submittedAt || rec.updatedAt || Date.now()) > BR_MINER_WAIT);
-const brMoveStuck = (rec) => rec.stage === 'reclaim-sent' && !!rec.lastError && (rec.errorCount || 0) >= 3;
+const brMoveGone = (rec) => rec.stage === 'reclaim-sent' && /move back can no longer go through/.test(rec.lastError?.message || '');
+const brMoveStuck = (rec) => rec.stage === 'reclaim-sent' && !!rec.lastError && !brMoveGone(rec) && (rec.errorCount || 0) >= 3;
 const brStalled = (rec) => (rec.stage === 'migrate-confirmed' || rec.stage === 'traced') && !!rec.lastError && (rec.errorCount || 0) >= 3;
 const brHeld = (rec) => (rec.stage === 'folded' || rec.stage === 'rfolded') && Number(rec.lastError?.until) > Date.now();
 // Whether a bridge from Bitcoin waits on its holder, and for which press: the rule /bridge/ and the header's count use (inDue in
@@ -6821,7 +6822,7 @@ function brNoteText(rec) {
     rfolded: brMinting(rec), folded: brMinting(rec),
     minted: brMintedText(rec),
     stopped: 'This bridge paused before its burn, and your TAC is untouched. Move it back to your wallet, then bridge it again: it goes in one step.',
-    'reclaim-sent': brMoveStuck(rec) ? 'Bitcoin has not taken the move back, and your TAC has not moved. Move it back again signs a fresh one at today’s fee; it is only offered while Bitcoin has neither of its transactions.' : 'Moving back to your Bitcoin address…',
+    'reclaim-sent': brMoveGone(rec) ? 'This move back has stopped.' : brMoveStuck(rec) ? 'Bitcoin has not taken the move back, and your TAC has not moved. Move it back again signs a fresh one at today’s fee; it is only offered while Bitcoin has neither of its transactions.' : 'Moving back to your Bitcoin address…',
     'not-recorded': brRecoverable(rec) ? 'This bridge did not complete. Recover returns your TAC to your Bitcoin address so you can try again.'
       : 'Bitcoin’s proof on Ethereum passed the burn without recording it, so it cannot be minted. Keep this row and its transaction ids, and ask for help with them.',
     recovering: rec.recover?.status === 'held' ? 'Your claim is being checked by hand before its TAC goes back to your Bitcoin address. Nothing else to do: this row follows it.'

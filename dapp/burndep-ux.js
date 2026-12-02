@@ -818,6 +818,14 @@ export function makeBurnDepositUx(deps) {
             return putRecord({ ...rest, stage: reclaimFrom || 'stopped', lastError: { message: 'Bitcoin did not take the move back, and its coin was spent elsewhere. Your TAC is where it was: Move back makes it again.', at: now() }, errorCount: 0 });
           }
         }
+        if (refused.length && COIN_GONE.test(refused[0])) {
+          // The second transaction also spends the TAC at the burn address: once another transaction took that, this pair can never be mined.
+          const o = await outspendOf(rec.burnHome.txid, 0).catch(() => null);
+          if (o && o.spent && o.confirmed && o.by && lc(stripHex(o.by)) !== lc(stripHex(rec.reclaim.txid))) {
+            throw new Error(`burndep-ux: this move back can no longer go through, because another Bitcoin transaction moved its TAC. Check your balance; if the TAC is not there, ask for help with this id: ${lc(stripHex(o.by))}`);
+          }
+          throw new Error('burndep-ux: Bitcoin cannot find a coin this move back uses just now. The page keeps checking on its own');
+        }
         if (refused.length) throw new Error(`burndep-ux: Bitcoin has not taken the move back: ${refused[0]}`);
         return rec;
       }

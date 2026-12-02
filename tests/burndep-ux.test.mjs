@@ -2529,6 +2529,32 @@ const startMoved = async (world, ux) => {
   const done = await ux.advance(moved.walletPub, moved.id);
   ok(done.stage === 'reclaimed', 'if an earlier pair is mined, the bridge is moved back');
 }
+// The move back's first transaction is on Bitcoin and the second is refused for a missing coin: the row says so in words.
+{
+  const world = makeWorld(), storage = makeMemStorage();
+  const outs = new Map();
+  const fetchImpl = async (url, opts) => {
+    const u = new URL(url), m = /^\/chain\/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/.exec(u.pathname);
+    if (m && outs.has(`${m[1]}:${m[2]}`)) return { ok: true, status: 200, json: async () => outs.get(`${m[1]}:${m[2]}`) };
+    return world.fetchImpl(url, opts);
+  };
+  const ux = makeUx({ ...world, fetchImpl }, storage);
+  const r = await startMoved(world, ux);
+  const moved = await ux.reclaim({ rec: r, walletPriv: WALLET_PRIV });
+  world.setMigrateConfirmed(false);
+  const pass = () => ux.advance(moved.walletPub, moved.id).then(() => null, (e) => e);
+  const row = () => ux.list(moved.walletPub).find((x) => x.id === moved.id);
+  // a coin Bitcoin cannot find, with the first transaction there: plain words, and the other transaction named once the TAC is known to be moved
+  world.setChainTx(moved.reclaim.commitTxid, { confirmed: true });
+  world.chain.broadcastWithRetry = async () => { throw new Error('API 400: sendrawtransaction RPC error: {"code":-25,"message":"bad-txns-inputs-missingorspent"}'); };
+  const e2 = await pass();
+  ok(/cannot find a coin this move back uses/.test(e2?.message || '') && !/RPC|missingorspent/.test(e2?.message || '') && row().stage === 'reclaim-sent', 'a missing coin is said in plain words');
+  const taker = '7c'.repeat(32);
+  outs.set(`${r.burnHome.txid}:0`, { spent: true, txid: taker, status: { confirmed: true } });
+  const e3 = await pass();
+  ok(/can no longer go through/.test(e3?.message || '') && e3.message.includes(taker), 'TAC moved by another transaction is said, with its id');
+
+}
 // Signing a move back again is refused over anything Bitcoin has, and when Bitcoin cannot be asked; its coin gone elsewhere takes another coin.
 {
   const make = async () => {
