@@ -22,6 +22,7 @@ export const CHROME_PAGES = {
   'splitter/index.html': '', 'sats/index.html': '', 'bridge/index.html': 'chains',
   'discord/index.html': '', 'govern/index.html': 'govern', 'recover/index.html': '', 'shop/index.html': 'shop', 'face/index.html': 'face', 'fast/index.html': 'chains', 'prove/index.html': 'prove', 'help/index.html': '', 'nodes/index.html': '', 'docs/chain/index.html': '', 'docs/btc/index.html': '',
   'farm/index.html': 'defi', 'btc/index.html': 'chains', 'praxis/index.html': 'praxis',
+  'crowd/index.html': 'crowd',
 };
 
 // 24×24 line drawings, the lander's tabs' hand; drawn by chrome.css (stroke, round caps) unless a glyph is .fill. The tac glyph is the TAC logo's t in its ring, at the logo's proportions (slanted stem, wide high bar, foot sweeping right); assets is a stack of coins. The llama is DefiLlama's mark in one colour
@@ -48,6 +49,7 @@ const G = {
   tasks: '<path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/>',
   trade: '<path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/>',
   build: '<path d="M8 7l-5 5 5 5"/><path d="M16 7l5 5-5 5"/><path d="M14 4l-4 16"/>',
+  crowd: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/>',
   nodes: '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M11 7l-5 10M13 7l5 10M7 19h10"/>',
   stats: '<path d="M5 20v-6"/><path d="M12 20V5"/><path d="M19 20v-10"/>',
   govern: '<path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/>',
@@ -79,7 +81,7 @@ const MAIN = [['portfolio', '/#portfolio', 'Portfolio'], ['tac', '/trade/tac/?sr
 const MORE = [
   ['Yours', [['assets', '/assets/', 'Assets'], ['chain', '/tac/', 'Tacit chain'], ['pay', '/pay/', 'Pay pool']]],
   ['Make', [['etch', '/etch/', 'Etch'], ['shop', '/shop/', 'Shop'], ['face', '/face/', 'FACE']]],
-  ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern']]],
+  ['Help build', [['prove', '/prove/', 'Prove'], ['tasks', '/tasks/', 'Tasks'], ['praxis', '/praxis/', 'Praxis'], ['govern', '/govern/', 'Govern'], ['crowd', '/crowd/', 'Crowd']]],
 ];
 const MORE_ALL = MORE.flatMap(([, l]) => l);
 const BAR = 4;   // how many of the sections the phone's bar holds before More; the rest are first in the menu there
