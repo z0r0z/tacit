@@ -24,7 +24,7 @@ import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 import { adLabel } from '/fastbridge-board.js';
 import { signSchnorr } from '/bulletproofs.js';
-import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bind.js?cb=b686d883';
+import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bind.js?cb=41030e63';
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
 import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
@@ -381,22 +381,24 @@ export const BIND_MIN = 10n * 10n ** 8n, BIND_MAX = 1000n * 10n ** 8n;
 const REFLECT_DEPTH = 24, REFLECT_LAG_MINS = 40;
 const NULLIFIER_SPENT_SLOT = 70n;
 
-//   const b = await openBound({ T, withKey, ux, priv, pubHex, witnessBase })
+//   const b = await openBound({ T, withKey, ux, priv, pubHex, witnessBase, asset, ticker, feeTicker, min, max })      (asset: TAC unless named)
 //   -> { notes(), balance(), bound(), bind({ amount }), move(note), unbind(note) }
-// notes() are what a bind spends: the key's TAC at its trading address and TAC back from Ethereum at its Taproot address; bound() the bound notes there, each
+// notes() are what a bind spends: the key's notes of the asset at its trading address and those back from Ethereum at its Taproot address; bound() the bound notes there, each
 // { txid, vout, amount, state: 'waiting' | 'ready' | 'moved' | 'spent', etaMins }; move() spends one into the key's private balance,
-// the relay settling it for a fee taken from the note.
+// the relay settling it for a fee taken from the note. unbind() puts a bound note back at the trading address as an ordinary note (for any asset but TAC, as a bound
+// transfer: only TAC folds an unbound one).
 // TAC that came back from Ethereum: cross-out mints at the Taproot address, opened from the key (tacit.js crossoutNotes), the ones
 // the worker says were minted. A bind spends them where they are, by key path, with no move to the trading address first.
-export async function returnedNotesOf(t) {
+export async function returnedNotesOf(t, asset = TAC_ASSET) {
   const known = {};
   try { for (const r of t.crossoutUx().list(hex(t.wallet.pub))) if (r.settle && r.settle.claimId) known[String(r.settle.claimId).toLowerCase()] = { amount: BigInt(r.source.amount ?? r.source.value), nullifier: r.id }; } catch { /* opened from the chain instead */ }
-  const found = await t.crossoutNotes().discover({ walletPriv: t.wallet.priv, assetIds: [TAC_ASSET], known });
+  const found = await t.crossoutNotes().discover({ walletPriv: t.wallet.priv, assetIds: [asset], known });
   return found.filter((n) => n.confirmed && n.credited === true && n.amount != null && n.blinding != null)
     .map((n) => ({ txid: n.txid, vout: n.vout, value: n.sats, amount: BigInt(n.amount), blinding: BigInt(n.blinding), taproot: true }));
 }
 
-export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'https://api.tacit.finance', fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc', returnedNotes = returnedNotesOf }) {
+export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'https://api.tacit.finance', fetchImpl = (...a) => fetch(...a), bases = EXPLORERS, hrp = 'bc', returnedNotes = returnedNotesOf,
+  asset = TAC_ASSET, ticker = 'TAC', feeTicker = 'cTAC', min = BIND_MIN, max = BIND_MAX }) {
   const { prims } = makeBtcWallet({ priv, hrp, fetchUtxos: async () => [], broadcastTx: async () => { throw new Error('not used'); }, fetchFeeRate: async () => 1 });
   if (prims.wallet.address() !== T.wallet.address()) throw new Error('The Bitcoin address of this key is not the one the wallet reads. Nothing was done.');
   const binding = ux.chainBindingHex();
@@ -423,7 +425,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
   };
 
   // what a bind can spend: the trading address's notes and the returned ones
-  const notes = async () => [...(await withKey((t) => notesOf(t, TAC_ASSET))), ...(await withKey(returnedNotes).catch(() => []))];
+  const notes = async () => [...(await withKey((t) => notesOf(t, asset))), ...(await withKey((t) => returnedNotes(t, asset)).catch(() => []))];
   const balance = async () => (await notes()).reduce((s, n) => s + n.amount, 0n);
 
   async function bound() {
@@ -432,7 +434,7 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     for (const u of utxos) {
       const tx = await btc.fetchTx(u.txid);
       const o = tx && openBoundNote({ tacit: T, priv: prims.wallet.priv, pub: prims.wallet.pub, tx, vout: u.vout });
-      if (!o || '0x' + o.target !== binding.toLowerCase() || o.asset !== TAC_ASSET) continue;
+      if (!o || '0x' + o.target !== binding.toLowerCase() || o.asset !== asset) continue;
       const note = { txid: u.txid, vout: u.vout, value: u.value, amount: o.amount, blinding: o.blinding, asset: '0x' + o.asset };
       const height = u.status && u.status.confirmed ? u.status.block_height : null;
       const lane = height ? await fastLaneNote({ pool: ux.pool, roots, witnessFor, note, authKey, chainBinding: binding }) : { ready: false, why: 'reflecting' };
@@ -460,19 +462,20 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
     return '0x' + hex(keccak_256(b));
   };
 
-  // BIND: `amount` of the key's tracked TAC, from its largest notes, into a bound note of that size (and the rest, bound too, when a note is larger)
+  // BIND: `amount` of the key's tracked notes, from its largest, into a bound note of that size (and the rest, bound too, when a note is larger)
+  const units = (v) => `${v / 10n ** 8n}${v % 10n ** 8n ? `.${String(v % 10n ** 8n).padStart(8, '0').replace(/0+$/, '')}` : ''}`;
   async function bind({ amount }) {
     const want = BigInt(amount);
-    if (want < BIND_MIN || want > BIND_MAX) throw new Error(`make ready between ${BIND_MIN / 10n ** 8n} and ${BIND_MAX / 10n ** 8n} TAC at a time`);
+    if (want < min || want > max) throw new Error(`make ready between ${units(min)} and ${units(max)} ${ticker} at a time`);
     const [mine, live] = await Promise.all([notes(), tracked()]);
     const all = mine.filter((n) => live.has(keyOf(n))).sort((a, b) => (a.amount > b.amount ? -1 : 1));
     const held = all.reduce((s, n) => s + n.amount, 0n);
-    if (held < want) throw new Error(held < mine.reduce((s, n) => s + n.amount, 0n) ? `only ${held / 10n ** 8n} TAC of yours can be made ready now: the rest is newer than the bridge's last check, or older than it tracks (bridge that from the front page)` : 'your TAC on Bitcoin does not cover that amount');
+    if (held < want) throw new Error(held < mine.reduce((s, n) => s + n.amount, 0n) ? `only ${units(held)} ${ticker} of yours can be made ready now: the rest is newer than the bridge's last check, or older than it tracks (bridge that from the front page)` : 'your TAC on Bitcoin does not cover that amount');
     const picked = [];
     let sum = 0n;
     for (const n of all) { if (sum >= want || picked.length >= 8) break; picked.push(n); sum += n.amount; }
-    if (sum < want) throw new Error('your TAC on Bitcoin does not cover that amount in one go');
-    const pair = binder.bindTransfer({ asset: hexToBytes(TAC_ASSET), notes: picked, sizes: sum > want ? [want, sum - want] : [want], satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
+    if (sum < want) throw new Error(`your ${ticker} on Bitcoin does not cover that amount in one go`);
+    const pair = binder.bindTransfer({ asset: hexToBytes(asset), notes: picked, sizes: sum > want ? [want, sum - want] : [want], satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
     return { txid: pair.revealTxid, rest: sum > want ? sum - want : 0n };
   }
@@ -481,14 +484,15 @@ export async function openBound({ T, withKey, ux, priv, pubHex, witnessBase = 'h
   async function move(n) {
     const lane = await fastLaneNote({ pool: ux.pool, roots, witnessFor, note: n, authKey, chainBinding: binding });
     if (!lane.ready) throw new Error(lane.why === 'reflecting' ? 'this note is not ready yet' : lane.why === 'spent' ? 'this note is already spent' : 'the relay and the pool differ for now: try again in a few minutes');
-    const fee = await ux.quoteTransferFee(BigInt(n.amount), 'cTAC');
+    const fee = await ux.quoteTransferFee(BigInt(n.amount), feeTicker);
     if (fee >= BigInt(n.amount)) throw new Error('this note is smaller than the fee of moving it');
     return ux.fastlaneExit({ walletPriv: priv, notes: [lane.input], authPriv: '0x' + hex(prims.wallet.priv), spendRoot: lane.spendRoot, bitcoinSpentRoot: lane.bitcoinSpentRoot, fee, selfRelay: false });
   }
 
-  // UNBIND: one bound note back to ordinary TAC at the trading address (usable on Bitcoin once the reflection passes it)
+  // UNBIND: one bound note back to an ordinary note at the trading address (usable on Bitcoin once the reflection passes it)
   async function unbind(n) {
-    const pair = binder.unbindTransfer({ asset: hexToBytes(TAC_ASSET), note: n, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
+    const back = asset === TAC_ASSET ? binder.unbindTransfer : binder.returnTransfer;
+    const pair = back({ asset: hexToBytes(asset), note: n, satsUtxos: await btc.satsUtxos(), feeRate: await btc.feeRate() });
     await btc.broadcast(pair);
     return { txid: pair.revealTxid };
   }

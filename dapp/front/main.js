@@ -4042,9 +4042,11 @@ const xbCacheSet = (pub, a, notes) => {
 };
 function xbHeld(pub, a) {
   const XB = xbOf(a), live = XB.pub === pub && XB.notes ? XB.notes.filter((n) => n.amount != null) : null;
-  if (live) return { v: live.reduce((t, n) => t + BigInt(n.amount), 0n), n: live.length, ready: live.filter(xbReady).length, fresh: true };
+  // tETH made ready to come back fast is on Bitcoin too (XR holds it)
+  const made = a === XA.teth ? readyHeld(pub) : 0n, extra = made ? Math.max(1, xrOf(pub).length) : 0;
+  if (live) return { v: live.reduce((t, n) => t + BigInt(n.amount), made), n: live.length + extra, ready: live.filter(xbReady).length + extra, fresh: true };
   const c = xbCacheGet(pub, a);
-  return c ? { v: BigInt(c.v), n: c.n, ready: c.ready, fresh: false, at: c.at } : null;
+  return c ? { v: BigInt(c.v) + made, n: c.n + extra, ready: c.ready + extra, fresh: false, at: c.at } : made ? { v: made, n: extra, ready: extra, fresh: false, at: 0 } : null;
 }
 const xoSegAuto = (pub, a, held, recs) => (held > 0n || recs.length ? 'out' : (xbHeld(pub, a)?.n || xbRows(pub, a).length || xbJournaled(pub, a) ? 'back' : 'out'));
 const xoUsd = ({ sats = 0, teth = 0n } = {}) => {
@@ -4253,7 +4255,8 @@ function loadBridged(force = false, a = XA.teth) {
     return shown;
   })().then((notes) => { if (S.key?.pubHex === pub) { Object.assign(XB, { pub, notes, at: notes.unread ? 0 : Date.now(), err: null, unread: notes.unread || 0 }); if (!notes.unread) xbCacheSet(pub, a, notes); } },
     (e) => { if (S.key?.pubHex === pub) Object.assign(XB, { pub, notes: null, err: e }); }).finally(() => { XB.loading = null; }))
-    .then(() => { if (a === XA.teth && S.key?.pubHex === pub && tbpOf(pub)) tbpRead().then(() => tbpRegister(pub)).catch(() => {}); });
+    .then(() => { if (a === XA.teth && S.key?.pubHex === pub && tbpOf(pub)) tbpRead().then(() => tbpRegister(pub)).catch(() => {}); })
+    .then(() => { if (a === XA.teth && S.key?.pubHex === pub && store.get(XR_KEPT)?.[pub]) loadReady().catch(() => {}); });
 }
 const xbWhy = (n) => n.amount == null ? (n.openErr ? 'Its amount could not be read. Refresh in a minute.' : 'Its amount could not be worked out from this key and the chain.')
   : !n.confirmed ? 'Waiting for its Bitcoin confirmation.'
@@ -6912,7 +6915,7 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=ea13d5dd'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=55022a1e'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
 function fastForget() { FASTR.stop?.(); Object.assign(FASTR, { pub: null, fr: null, frP: null, stop: null, recs: [], slow: null }); FASTR.offers.clear(); FASTR.open.clear(); }
 function fastRoute() {
   const pub = S.key?.pubHex;
@@ -12554,8 +12557,9 @@ async function tbpSend(pub) {
   const me = tbpOf(pub), XB = xbOf(XA.teth);
   let made = 0, waiting = 0;
   if (!me || !tbpOpen()) return { made, waiting };
-  // every note whose amount is known, proven or not; one the proof has passed without holding is left out
-  const ready = (XB.pub === pub && XB.notes ? XB.notes : []).filter((n) => n.live !== false && n.amount != null && n.blinding != null && !me.sent.includes(xbId(n)));
+  // every note whose amount is known, proven or not (those made ready too); one the proof has passed without holding is left out
+  const made_ready = xrOf(pub).map((n) => ({ txid: n.txid, vout: n.vout, amount: n.amount, blinding: n.blinding, live: n.state === 'ready' ? true : null }));
+  const ready = [...(XB.pub === pub && XB.notes ? XB.notes : []), ...made_ready].filter((n) => n.live !== false && n.amount != null && n.blinding != null && !me.sent.includes(xbId(n)));
   if (!ready.length) return { made, waiting };
   try {
     for (let i = 0; i < ready.length; i += 20) {
@@ -12590,6 +12594,99 @@ async function tbpJoin() {
   finally { TBP.joining = false; }
   paintHxQ();
 }
+// ── tETH made ready to come back fast ──
+// One Bitcoin transaction binds tETH to the pool at this key's Taproot address (fast/wire.js openBound); once Bitcoin's proof holds it, about 4 hours, the fast
+// lane moves it back to private tETH on Ethereum in minutes. Kept apart from the notes XB lists, which the send and bring-back paths act on.
+const XR = { pub: null, api: null, list: [], at: 0, p: null, armed: null, moving: null };
+const XR_KEPT = 'tacit-teth-ready-v1';   // what a key holds ready, for the portfolio before the next read
+// 0.001 to 0.5 tETH a time: a fast-lane move made while a proof of Bitcoin is out has to be proven again, so they are kept small
+const READY_MIN = 100_000n, READY_MAX = 50_000_000n;
+const xrOf = (pub) => (XR.pub === pub ? XR.list : []);
+// offered where the fast page's "Ready for Ethereum" has been opened (unlisted while it is new, as for TAC); a key that holds some always sees it
+const readyShown = (pub) => fastReadyOn() || !!store.get(XR_KEPT)?.[pub];
+const readyHeld = (pub) => (XR.pub === pub && XR.at ? XR.list.reduce((s, n) => s + n.amount, 0n) : BigInt(store.get(XR_KEPT)?.[pub]?.v || 0));
+function readyApi(pub) {
+  if (XR.pub !== pub) Object.assign(XR, { pub, api: null, list: [], at: 0, p: null, armed: null, moving: null });
+  return (XR.api ||= (async () => {
+    const [, wire] = await fastMods(), ux = await getUx();
+    return withKey((T) => wire.openBound({ T, withKey: (fn) => withKey(fn, pub), ux, priv: walletPriv(), pubHex: pub, asset: XA.teth.id.slice(2), ticker: 'tETH', feeTicker: XA.teth.pool, min: READY_MIN, max: READY_MAX }), pub);
+  })().catch((e) => { if (XR.pub === pub) XR.api = null; throw e; }));
+}
+function loadReady(force = false) {
+  const pub = S.key?.pubHex;
+  if (!pub) return Promise.resolve();
+  if (XR.pub === pub && XR.p) return XR.p;
+  if (!force && XR.pub === pub && XR.at && Date.now() - XR.at < 90e3) return Promise.resolve();
+  const api = readyApi(pub);
+  return (XR.p = api.then((a) => a.bound()).then((list) => {
+    if (XR.pub !== pub) return;
+    XR.list = list.filter((n) => n.state === 'ready' || n.state === 'waiting'); XR.at = Date.now();
+    const all = store.get(XR_KEPT) || {}, v = XR.list.reduce((t, n) => t + n.amount, 0n);
+    if (v) all[pub] = { v: String(v) }; else delete all[pub];
+    store.set(XR_KEPT, all);
+    if (XR.list.length && tbpOf(pub)) tbpRead().then(() => tbpRegister(pub)).catch(() => {});
+  }, () => { if (XR.pub === pub) XR.at = Date.now(); }).finally(() => { if (XR.pub === pub) XR.p = null; paintHxQ(); dashSoon(); }));
+}
+const waitSays = (mins) => (mins >= 90 ? `${Math.round(mins / 60)} hours` : `${Math.max(10, Math.round(mins / 10) * 10)} minutes`);
+// what could be made ready now: the largest tETH notes the proof holds, at most 8 and at most READY_MAX
+function readyable(notes) {
+  const free = notes.filter((n) => n.live === true && n.confirmed && n.amount != null).map((n) => BigInt(n.amount)).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)).slice(0, 8);
+  const sum = free.reduce((t, v) => t + v, 0n);
+  return sum > READY_MAX ? READY_MAX : sum;
+}
+function readyView(pub, notes) {
+  const bound = xrOf(pub), want = readyable(notes);
+  return html`${bound.map((n, i) => {
+    const key = xbId(n), moving = XR.moving === key, armed = XR.armed?.key === key && Date.now() - XR.armed.at < 180e3;
+    return html`<span class="hx-hv">${fmt(n.amount, 8, 6)} tETH ${moving ? 'is moving back to Ethereum: a few minutes.' : n.state === 'ready' ? 'is ready to come back to Ethereum in minutes.' : `is getting ready: about ${waitSays(n.etaMins)}.`}</span>${n.state === 'ready' && !moving ? html`<span class="hx-do"><button class="link" type="button" data-ready-back="${i}">${armed ? `Confirm: bring back (fee ${fmt(XR.armed.fee, 8, 6)} tETH)` : 'Bring back now'}</button> <button class="link" type="button" data-ready-use="${i}">Use on Bitcoin again</button></span>` : ''}`;
+  })}${fastReadyOn() && want >= READY_MIN ? html`<span class="hx-hv">Come back faster: one small Bitcoin transaction makes ${fmt(want, 8, 6)} tETH ready. About 4 hours later it can return to Ethereum in minutes, whenever you like.${tbpOf(pub) ? ' It keeps earning points.' : ''}</span><span class="hx-do"><button class="link" type="button" data-ready-make>Make ready</button></span>` : ''}`;
+}
+const readySays = (e) => {
+  const m = String(e?.message || e), sats = m.match(/need (\d+), have (\d+)/);
+  return sats ? `This needs about ${Number(sats[1]).toLocaleString('en-US')} sats of BTC at your Bitcoin address for its fee; it holds ${Number(sats[2]).toLocaleString('en-US')}.` : errText(e);
+};
+async function readyMake(pub) {
+  const want = readyable(xbOf(XA.teth).pub === pub ? xbOf(XA.teth).notes || [] : []);
+  try {
+    const a = await readyApi(pub);
+    await a.bind({ amount: want });
+    toast('Sent. In about 4 hours that tETH can come back to Ethereum in minutes.');
+    await new Promise((r) => setTimeout(r, 3000));
+    await Promise.allSettled([loadBridged(true, XA.teth), loadReady(true)]);
+  } catch (e) { toast(readySays(e), true); }
+  paintHxQ();
+}
+async function readyBack(pub, i) {
+  const n = xrOf(pub)[i];
+  if (!n) return;
+  const key = xbId(n);
+  try {
+    if (!(XR.armed?.key === key && Date.now() - XR.armed.at < 180e3)) {
+      const fee = await (await getUx()).quoteTransferFee(n.amount, XA.teth.pool);
+      XR.armed = { key, fee, at: Date.now() };
+      paintHxQ();
+      return;
+    }
+    XR.armed = null; XR.moving = key; paintHxQ();
+    const a = await readyApi(pub);
+    await a.move(n);
+    toast('Back on Ethereum: it is in your private balance.');
+    await loadReady(true);
+  } catch (e) { toast(readySays(e), true); }
+  finally { XR.moving = null; paintHxQ(); }
+}
+async function readyUse(pub, i) {
+  const n = xrOf(pub)[i];
+  if (!n) return;
+  try {
+    const a = await readyApi(pub);
+    await a.unbind(n);
+    toast('Sent. It is an ordinary tETH note again once Bitcoin’s proof reaches it, about 4 hours.');
+    await new Promise((r) => setTimeout(r, 3000));
+    await Promise.allSettled([loadBridged(true, XA.teth), loadReady(true)]);
+  } catch (e) { toast(readySays(e), true); }
+  paintHxQ();
+}
 // back pay for tETH already held there before the program began (`first`): joined by the end of `by`, still held through it, paid after
 const tbpBack = () => { const b = TBP.v?.back; return b && !b.paid ? { first: dayShort(b.first), by: dayShort(b.day), open: utcDay(now()) <= b.day } : null; };
 // " until 27 Dec": the program's last day, as the service says it
@@ -12610,20 +12707,26 @@ function hxHaveTb(el, pub, a = XA.teth) {
   const XB = xbOf(a), b = XB.pub === pub ? XB : null, looked = XB.asked === pub || !!b?.notes || xoJournaled(pub, a) || xbJournaled(pub, a);
   if (looked && !b?.notes && !XB.loading && !b?.err) loadBridged(false, a).then(() => paintHxQ(), () => paintHxQ());
   const notes = (b?.notes || []).filter((n) => n.amount != null), ready = notes.filter(xbReady), sum = (xs) => xs.reduce((a, n) => a + BigInt(n.amount), 0n);
+  const bound = a === XA.teth ? xrOf(pub) : [], all = [...notes, ...bound];
+  if (a === XA.teth && looked && b?.notes && S.key?.pubHex === pub && readyShown(pub)) loadReady().catch(() => {});
   const icon = html`<svg class="tk" aria-hidden="true"><use href="#${a.icon}"/></svg>`;
   el.hidden = false;
   const view = (!looked ? html`<span class="hx-pl">${icon}<span>${a.ticker} you bridge to Bitcoin is read from your key.</span><button class="link" type="button" id="hx-tb-look">Look for it</button></span>`
     : b?.err ? html`<span class="hx-pl">${icon}<span>Your ${a.ticker} on Bitcoin could not be read.</span><button class="link" type="button" id="hx-tb-look">Try again</button></span>`
     : !b?.notes ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
-    : notes.length ? html`<span class="hx-pl">${icon}<span><b>${fmt(sum(notes), xdec(a), a.dp)} ${a.ticker}</b> on Bitcoin, in ${notes.length} note${notes.length === 1 ? '' : 's'}</span></span>
-        <span class="hx-hv">${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
-        <span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>${a === XA.teth ? tbpLine(pub, notes) : ''}`
+    : all.length ? html`<span class="hx-pl">${icon}<span><b>${fmt(sum(all), xdec(a), a.dp)} ${a.ticker}</b> on Bitcoin, in ${all.length} note${all.length === 1 ? '' : 's'}</span></span>
+        <span class="hx-hv" ${notes.length ? '' : 'hidden'}>${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
+        ${notes.length ? html`<span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>` : ''}${a === XA.teth ? readyView(pub, notes) : ''}${a === XA.teth ? tbpLine(pub, all) : ''}`
     : html`<span class="hx-pl">${icon}<span>No bridged ${a.ticker} on this key’s Bitcoin address.</span></span>`);
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   const look = $('#hx-tb-look');
   if (look) look.onclick = () => { XB.asked = pub; XB.err = null; loadBridged(true, a).then(() => paintHxQ(), () => paintHxQ()); paintHxQ(); hxStay(el); };
   const join = $('[data-btchold]', el);
   if (join) join.onclick = () => busy(join, () => tbpJoin());
+  const make = $('[data-ready-make]', el);
+  if (make) make.onclick = () => busy(make, () => readyMake(pub));
+  for (const btn of $$('[data-ready-back]', el)) btn.onclick = () => busy(btn, () => readyBack(pub, Number(btn.dataset.readyBack)));
+  for (const btn of $$('[data-ready-use]', el)) btn.onclick = () => busy(btn, () => readyUse(pub, Number(btn.dataset.readyUse)));
 }
 function hxWantPoints() {
   const a = String(S.address || '').toLowerCase();
@@ -14766,7 +14869,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=cb812224').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=97038845').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
