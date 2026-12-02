@@ -23,6 +23,7 @@
 // A swap under way is stepped while the lane is open, the tab hidden or not (a hidden tab's timers run about once a minute, and a claim or a take that waits for the tab
 // to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
+import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
 const BTC_MODULE = '/trade/btc.js?cb=00f69a61';
 const PAIR_WIRE = '/fast/pair-wire.js?cb=8dc59620';
@@ -166,8 +167,12 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
     T = await bitcoin.session.load();
     return T;
   })().catch((e) => { loading = null; throw e; }));
+  // The wallet's modules (tacit.js and all it brings, about a megabyte) are read only when there is a key to open: one this tab already holds, one another
+  // part of the page opens, or the visitor's own press. A visitor who only looks does not fetch them.
+  onTabKey(() => { if (!bitcoin) load().then(() => onChange?.()).catch(() => {}); });
   return {
     load,
+    get kept() { return !!bitcoin || !!tabKeyRead(); },
     get unlocked() { return !!bitcoin?.session.unlocked; },
     // which key is open: the pair client is one key's, and is dropped when another opens
     get pubHex() { return bitcoin?.session.unlocked ? bitcoin.session.key?.pubHex || null : null; },
@@ -817,6 +822,9 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     ptSay.textContent = `${fee && fee.fee != null ? `Fee ≈ ${fmt(fee.fee)} ETH. About ${fmt(fee.net)} ETH arrives at ${ptShort(L.payTo.address)}.` : 'Reading the fee…'} `
       + 'It is public from that address on. Sending it all right after the swap makes the two easy to match; kept private, they are not.';
   }
+  // (touching the lane reads them ahead, so they are there by the time a press asks for them)
+  const early = () => { D.load?.()?.catch?.(() => {}); };
+  for (const ev of ['pointerdown', 'focusin']) host.addEventListener(ev, early, { once: true, passive: true });
   host.addEventListener('change', (e) => {
     if (e.target.name !== 'a-pt') return;
     const k = D.key ? D.key() : null, mode = e.target.value;
@@ -1303,7 +1311,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     async show() {
       L.open = true; mounted = true; paint();
       if (!pair) readMk();
-      try { await D.load(); } catch (e) { say(`Could not load this lane: ${esc(plainError(e))}`, 'err'); return; }
+      if (D.kept !== false) { try { await D.load(); } catch (e) { say(`Could not load this lane: ${esc(plainError(e))}`, 'err'); return; } }
       L.loaded = true; L.unlocked = D.unlocked; paint();
       if (D.unlocked) await begin();
     },

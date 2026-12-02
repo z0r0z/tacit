@@ -302,16 +302,22 @@ async function fresh({ path = '/btc/', ads = [ad()], viewport = { width: 1200, h
   await page.route(/\/teth\/read\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: READ_STUB }));
   await page.route(/\/trade\/wallet\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: WALLET_STUB }));
   await page.route(/\/trade\/poolux\.js/, (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: UX_STUB }));
+  let walletAsked = false; page.on('request', (r) => { if (/\/trade\/btc\.js/.test(r.url())) walletAsked = true; });
   await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#a-go') && document.querySelector('#a-go').textContent !== 'Loading…', null, { timeout: 30000 });
-  return { page, errs, csp };
+  // the wallet's modules are read once there is a key or the lane is touched: touched here, so the steps below find the stand-in wallet
+  const untouched = !walletAsked;
+  await page.dispatchEvent('#atomic', 'pointerdown');
+  await page.waitForFunction(() => window.__btc, null, { timeout: 15000 });
+  return { page, errs, csp, untouched };
 }
 const listed = (page) => page.waitForFunction(() => document.querySelectorAll('#pv-list li').length > 0 && /1 BTC =/.test(document.querySelector('#live').textContent), null, { timeout: 20000 });
 const atom = (page, expr) => page.evaluate((e) => new Function('A', `return (${e})`)(window.__atom), expr);
 
 console.log('the page: the marks, the line, the lane');
 {
-  const { page, errs, csp } = await fresh();
+  const { page, errs, csp, untouched } = await fresh();
+  ok(untouched, 'a visitor who only looks does not fetch the wallet\'s modules');
   ok((await page.title()) === 'tacit btc', `the title is "tacit btc" (${await page.title()})`);
   const marks = await page.$$eval('.hero .mk use', (us) => us.map((u) => u.getAttribute('href')));
   const size = await page.$eval('.hero .mk .tk', (e) => e.getBoundingClientRect().width);
