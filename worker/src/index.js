@@ -6896,6 +6896,21 @@ async function ammOpAcceptedGet(env, network, txidHex) {
 async function ammOpAcceptedPut(env, network, txidHex, value) {
   await env.REGISTRY_KV.put(ammOpAcceptedKey(network, txidHex), JSON.stringify(value));
 }
+// A variant-0 LP_ADD the pool refunded (expired, or the pool had moved below the share floor it signed). Reflection mints the two refund notes at
+// vout 1 / 2 (fold_lp_add), so they are spendable notes: this record is what says so. Kept apart from the accepted marker: the add was not taken.
+function ammLpRefundKey(network, txidHex) {
+  return network === 'signet' ? `ammlprefund:${txidHex}` : `ammlprefund:${network}:${txidHex}`;
+}
+async function ammLpRefundGet(env, network, txidHex) {
+  return env.REGISTRY_KV.get(ammLpRefundKey(network, txidHex), 'json');
+}
+async function ammLpRefundPut(env, network, txidHex, value) {
+  await env.REGISTRY_KV.put(ammLpRefundKey(network, txidHex), JSON.stringify(value));
+}
+// One note an LP op minted: the amount the pool actually paid, committed under the blinding the envelope publishes (as reflection forms it).
+function ammMintedNote(vout, assetIdHex, amount, blindingHex) {
+  return { vout, asset_id: assetIdHex, amount: String(amount), commitment: bytesToHex(pedersenCommit(BigInt(amount), BigInt('0x' + blindingHex) % secp.CURVE.n).toRawBytes(true)) };
+}
 async function ammOpAcceptedSince(env, network) {
   try {
     const n = parseInt(await env.REGISTRY_KV.get(ammOpAcceptedSinceKey(network)), 10);
@@ -19708,6 +19723,32 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
     const commitment = bytesToHex(concatBytes(new Uint8Array([prefix]), hexToBytes(cm.cx.slice(2))));
     return { commitment, asset_id: cm.assetId.slice(2) };
   }
+  // Notes the pool minted are what its records say: an envelope's own bytes say what was asked, not what was paid.
+  if (decoded.opcode === T_LP_ADD || decoded.opcode === T_LP_REMOVE) {
+    const rec = await ammOpAcceptedGet(env, network, txidHex);
+    const refund = decoded.opcode === T_LP_ADD ? await ammLpRefundGet(env, network, txidHex) : null;
+    const out = (rec?.outputs || refund?.outputs || []).find((o) => o.vout === vout);
+    if (out) return { commitment: out.commitment, asset_id: out.asset_id };
+    // records from before outputs were kept: the pool then took an op only when it paid exactly what was declared
+    if (rec && !rec.outputs) {
+      if (decoded.opcode === T_LP_ADD && vout === 0) {
+        const lp = decodeTLpAddPayload(decoded.payload);
+        const pool = await ammPoolGet(env, network, rec.pool_id);
+        if (lp && pool) return { commitment: lp.share_c_secp, asset_id: pool.lp_asset_id };
+      }
+      if (decoded.opcode === T_LP_REMOVE && (vout === 0 || vout === 1)) {
+        const rm = decodeTLpRemovePayload(decoded.payload);
+        if (rm) return vout === 0 ? { commitment: rm.recv_a_c_secp, asset_id: rm.asset_a } : { commitment: rm.recv_b_c_secp, asset_id: rm.asset_b };
+      }
+    }
+    throw new Error('not a note the pool minted');
+  }
+  if (decoded.opcode === T_SWAP_VAR) {
+    const rec = await ammSwapAcceptedGet(env, network, txidHex);
+    const out = vout === 1 ? rec?.receipt : vout === 2 ? rec?.change : null;
+    if (out?.commitment && out?.asset_id) return { commitment: out.commitment, asset_id: out.asset_id };
+    throw new Error('not a note the pool minted');
+  }
   if (decoded.opcode === T_BTC_SPEND) {
     // An output of a pool spend is a note only if it is an exit the pool's replay accepted: the envelope alone cannot
     // say (its proof and nullifiers are checked there), so the commitment and the asset come from the replay's record
@@ -27291,8 +27332,6 @@ async function scanForEtches(env, network) {
               dA0, dB0, xPool0.reserve_a, xPool0.reserve_b, xPool0.lp_total_shares,
             );
           } catch { continue; }
-          if (expectedShares === 0n) continue;  // zero-share guard
-          if (expectedShares !== BigInt(lp.share_amount)) continue;
 
           // XCurve sigma binding on share commit (same gate as POOL_INIT).
           const v0ShareCSecpBytes = hexToBytes(lp.share_c_secp);
@@ -27312,12 +27351,27 @@ async function scanForEtches(env, network) {
           });
           if (!v0KernelOkB) continue;
 
+          // As fold_lp_add: both refund outputs must be P2TR; an expired add, or one the pool has moved below the share floor it signed, is
+          // refunded (pool unchanged) rather than dropped; otherwise the add is taken and mints what the pool computes, never less than declared.
+          if (v0RefundXonlyA.every((b) => b === 0) || v0RefundXonlyB.every((b) => b === 0)) continue;
+          if (await ammLpRefundGet(env, network, tx.txid)) continue;   // decided once: a re-read must not reconsider it against a later pool
+          if (v0ExpiryHeight === 0 || v0ExpiryHeight < h || expectedShares <= 0n || expectedShares < BigInt(lp.share_amount)) {
+            await ammLpRefundPut(env, network, tx.txid, {
+              h, op: 'lp_add_refund', pool_id: poolIdHex0,
+              outputs: [
+                ammMintedNote(1, lp.asset_a, BigInt(lp.delta_a), lp.refund_a_blinding),
+                ammMintedNote(2, lp.asset_b, BigInt(lp.delta_b), lp.refund_b_blinding),
+              ],
+            });
+            found++;
+            continue;
+          }
           // Update pool state atomically.
           const newReserveA = BigInt(xPool0.reserve_a) + dA0;
           const newReserveB = BigInt(xPool0.reserve_b) + dB0;
           if (newReserveA >= 1n << 64n || newReserveB >= 1n << 64n) continue;
           await recordAmmOp(env, network, poolIdHex0, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0 });
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0, outputs: [ammMintedNote(0, xPool0.lp_asset_id, expectedShares, lp.share_r)] });
           await ammPoolPut(env, network, poolIdHex0, {
             ...xPool0,
             reserve_a: newReserveA.toString(),
@@ -27384,16 +27438,14 @@ async function scanForEtches(env, network) {
           // Crystallize before computing expected (matches reference validator).
           const xCPool = ammCrystallizeProtocolFee(cPool);
           const totalShares = BigInt(xCPool.lp_total_shares);
-          if (shareAmount === 0n || shareAmount > totalShares) continue;
+          if (shareAmount === 0n || shareAmount > totalShares || totalShares - shareAmount < 1000n) continue;   // the locked first shares stay
           let cExpected;
           try { cExpected = ammLpRemoveOutputs(shareAmount, xCPool.reserve_a, xCPool.reserve_b, totalShares); }
           catch { continue; }
-          if (cExpected.deltaA !== dARecv || cExpected.deltaB !== dBRecv) continue;
-          if (cExpected.deltaA === 0n || cExpected.deltaB === 0n) continue;
           // Provisional kernel-sig check to disambiguate; full re-check below.
           const trialOk = ammLpRemoveKernelVerify({
             poolId: cPoolIdBytes, shareAmount,
-            deltaA: cExpected.deltaA, deltaB: cExpected.deltaB,
+            deltaA: dARecv, deltaB: dBRecv,   // what the LP signed; what is paid is computed above
             recvACSecpBytes, recvBCSecpBytes,
             lpInputs: cLpSide.inputs,
             lpInputCommitments: cLpSide.commitments,
@@ -27422,11 +27474,22 @@ async function scanForEtches(env, network) {
         const recvBSigmaBytes = hexToBytes(rm.recv_b_xcurve_sigma);
         if (!verifyXCurve(recvBSigmaBytes, recvBCSecpBytes, recvBCBJJBytes)) continue;
 
+        if (rmRefundXonly.every((b) => b === 0)) continue;   // as fold_lp_remove: vout 2 must be able to hold a share refund
+        const rmRa = swappedR ? rm.r_recv_b : rm.r_recv_a, rmRb = swappedR ? rm.r_recv_a : rm.r_recv_b;
+        // A leg that rounds to nothing re-mints the burned shares at vout 2 and leaves the pool.
+        if (expected.deltaA === 0n || expected.deltaB === 0n) {
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR, outputs: [ammMintedNote(2, poolR.lp_asset_id, shareAmount, rmRa)] });
+          found++;
+          continue;
+        }
         const newReserveA = BigInt(poolR.reserve_a) - expected.deltaA;
         const newReserveB = BigInt(poolR.reserve_b) - expected.deltaB;
         if (newReserveA <= 0n || newReserveB <= 0n) continue;  // defensive
         await recordAmmOp(env, network, poolIdHexR, h, txIndex, tx.txid);
-        await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR });
+        await ammOpAcceptedPut(env, network, tx.txid, {
+          h, op: 'lp_remove', pool_id: poolIdHexR,
+          outputs: [ammMintedNote(0, bytesToHex(aR), expected.deltaA, rmRa), ammMintedNote(1, bytesToHex(bR), expected.deltaB, rmRb)],
+        });
         await ammPoolPut(env, network, poolIdHexR, {
           ...poolR,
           reserve_a: newReserveA.toString(),
@@ -29258,7 +29321,7 @@ export {
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
   ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX,
-  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey,
+  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
   decodeTSwapRoutePayload, ammSwapRouteEnvelopeHash,
@@ -30418,12 +30481,15 @@ async function _routeFetch(req, env, ctx) {
         const scanned_height = await readScannedHeight(env, network);
         const since_height = await ammOpAcceptedSince(env, network);
         const rec = await ammOpAcceptedGet(env, network, txid);
+        const refund = rec ? null : await ammLpRefundGet(env, network, txid);
         return jsonResponse({
           txid, network,
           accepted: !!rec,
-          height: rec?.h ?? null,
-          op: rec?.op ?? null,
-          pool_id: rec?.pool_id ?? null,
+          height: rec?.h ?? refund?.h ?? null,
+          op: rec?.op ?? refund?.op ?? null,
+          pool_id: rec?.pool_id ?? refund?.pool_id ?? null,
+          outputs: rec?.outputs ?? null,
+          refund: refund ? { outputs: refund.outputs } : null,
           since_height,
           scanned_height,
         }, 200, cors);
