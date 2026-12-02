@@ -183,17 +183,17 @@ test('every provider screens the note out but one names a price for it: the offe
     s.calls.lineageAsks = [];
     s.quoteAll = async (ps, units, o = {}) => {
       const r = await plain(ps, units);
-      if (o.lineage) { s.calls.lineageAsks.push(ps.map((p) => p.name)); for (const x of r.quotes) { const extra = (units * 200n) / 10000n; x.quote = { ...x.quote, lineage: true, fee: x.quote.fee + extra, evmAmount: x.quote.evmAmount - extra, ...over }; } }
+      if (o.lineage) { s.calls.lineageAsks.push(ps.map((p) => p.name)); for (const x of r.quotes) { const extra = (units * 2500n) / 10000n; x.quote = { ...x.quote, lineage: true, stuckClass: 'exit', stuckBps: 2500, fee: x.quote.fee + extra, evmAmount: x.quote.evmAmount - extra, ...over }; } }
       return r;
     };
     s.cost = async (o) => { s.calls.costs.push(o); if (!o.quote.lineage) throw lineage; return { short: false, fee: 3100, take: 8046, total: 11146 }; };
     return s;
   };
-  const ps = [provider('Plain', { feeBps: 20 }), provider('Priced', { feeBps: 70, lineageBps: 200 })];
+  const ps = [provider('Plain', { feeBps: 20 }), provider('Priced', { feeBps: 70, lineageBps: 2500 })];
   const s = mk(), fr = routeOf(ps, s), o = await fr.offer(100n * TAC), f = await fr.fit(o, note);
   assert.equal(f.ok, true); assert.equal(f.lineage, true); assert.equal(f.provider.name, 'Priced');
   assert.deepEqual(s.calls.lineageAsks, [['Priced']], 'only a provider that names a price is asked for it');
-  assert.equal(f.quote.lineage, true); assert.equal(f.quote.fee, (100n * TAC * 70n) / 10000n + TAC + 2n * TAC, 'its fee and the price on top');
+  assert.equal(f.quote.lineage, true); assert.equal(f.quote.fee, (100n * TAC * 70n) / 10000n + TAC + 25n * TAC, 'its fee and the haircut price on top');
   assert.deepEqual(shown(f).rc.find((r) => r[0] === 'Why more').slice(0, 2), ['Why more', 'this TAC came out of the shielded pool: the provider takes it for a higher fee']);
   assert.equal(shown(o).rc.some((r) => r[0] === 'Why more'), false, 'a plain quote says nothing of it');
   await fr.start(f, note);

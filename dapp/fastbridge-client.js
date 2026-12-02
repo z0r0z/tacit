@@ -3,6 +3,7 @@ import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
 import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
+import { requiredBps } from './fastbridge-stuck.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -236,14 +237,16 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
   // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
-    if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, stuckClass = null } = {}) {
+    if (stuckClass && stuckClass !== 'long' && stuckClass !== 'exit') throw new Error('unknown class of stuck TAC');
+    if (stuckClass) providers = providers.filter((p) => requiredBps(stuckClass, p.terms) != null);
+    else if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const q = await withTimeout(clientFor(provider.ref).quote(amount, stuckClass ? { lineage: true, stuckClass } : (lineage ? { lineage: true } : {})), timeoutMs);
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
-        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
+        try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true, stuckClass: q.stuckClass || null }); } catch { }
         const aboveWant = Number.isInteger(maxFeeBps) && maxFeeBps >= 0 && q.fee * 10000n > q.btcValue * BigInt(maxFeeBps);
         return { provider, quote: { ...q, aboveTerms, aboveWant } };
       } catch (error) { return { provider, error }; }

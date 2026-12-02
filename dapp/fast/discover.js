@@ -4,7 +4,7 @@
 //   const list = await discoverProviders({ providers, boards })                         who there is to bridge with
 
 import { makeHttpCounter } from '/fastbridge-http.js';
-import { termsOf } from '/fastbridge-client.js?cb=50dcff07';
+import { termsOf } from '/fastbridge-client.js?cb=21a64f58';
 import { readProviders } from '/fastbridge-mailbox.js?cb=ac593593';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
 

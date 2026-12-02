@@ -20,8 +20,14 @@
 //   fr.run(onChange)        -> stop(): the steps taken while the page is open
 
 import { fmtTac, highFee, highTake, lineageText, timelockText } from './fmt.js';
-import { noWorse, offersLineage } from '../fastbridge-price.js';
+import { noWorse } from '../fastbridge-price.js';
+import { requiredBps } from '../fastbridge-stuck.js';
 import { sweepRoom } from './sweep.js';
+
+// The tab's 5% warning is about the fee it takes for lending, not the haircut price for TAC that cannot be bridged home.
+// A quote carrying the class price is judged on the rest of its fee; an explicit highFee flag still stands.
+const tabFeeHigh = (q) => (q.highFee != null || !q.stuckBps ? highFee(q)
+  : highFee({ ...q, fee: BigInt(q.fee) - (BigInt(q.btcValue) * BigInt(q.stuckBps)) / 10000n }));
 
 // What a provider takes now: its most, or less when it says so.
 export const capOf = (t) => (t.available != null && t.available < t.maxAmount ? t.available : t.maxAmount);
@@ -77,19 +83,27 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     const s = await open();
     if (typeof s.cost !== 'function') return o;
     const only = [{ txid: note.txid, vout: note.vout }];
+    let cls = null;
     for (let i = 0; i < o.quotes.length; i++) {
       const x = o.quotes[i], led = { ...o, quotes: o.quotes.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
       try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
-      catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
+      catch (e) {
+        if (!e || e.code !== 'lineage') return { ...led, cost: null };
+        // the verdicts that were turned away say which class needs a price: a pool exit outranks a long history
+        const states = (e.refused || []).map((v) => v && v.state);
+        if (states.includes('unprovable')) cls = 'exit';
+        else if (states.includes('long')) cls ||= 'long';
+      }
     }
-    // every provider asked turned the history away: those that name a price for it (`lineageBps`) are asked for that, and the note goes to one of them
-    const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
+    // every provider asked turned the history away: those whose price covers that class are asked for it
+    const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => takes(p.terms, u) && requiredBps(cls || 'exit', p.terms) != null);
     if (priced.length) {
       let r = null;
-      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
-      const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
+      try { r = await s.quoteAll(priced, u, { lineage: true, stuckClass: cls || 'exit' }); } catch { /* the refusal stands */ }
+      // the class price is judged on the fee without it; it is still shown as "Why more" and pressed for explicitly
+      const fair = r ? r.quotes.filter((x) => !tabFeeHigh(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
       for (let i = 0; i < fair.length; i++) {
-        const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
+        const x = fair[i], led = { ...o, lineage: true, stuckClass: x.quote.stuckClass || cls || 'exit', quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };
         try { return { ...led, cost: await s.cost({ quote: x.quote, provider: x.provider, only }) }; }
         catch (e) { if (!e || e.code !== 'lineage') return { ...led, cost: null }; }
       }

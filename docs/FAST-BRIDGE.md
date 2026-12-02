@@ -255,6 +255,28 @@ A provider that screens refuses a note whose history the bridge's proof cannot f
 rebalances by bridging home and could not bridge that note back. It may still take such a note for a price: `lineageBps` in its terms, a rate on the amount
 kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and says nothing of it.
 
+There are two classes of stuck TAC, and the price is by class (`dapp/fastbridge-stuck.js`):
+
+| class | the note | extra fee |
+|---|---|---|
+| clean | tracked, or traced within 255 transfers | none |
+| long | more than 255 transfers behind it, splits included | 7.50% with the default model |
+| exit | out of the shielded pool (`0x6d`), or a history the tracer could not follow home | 25.00% with the default model |
+
+A lock is priced by its worst note. The default rates are the expected haircut plus a 25% margin: a long history is sold rather than bridged half the
+time at 12% off, and an exit 80% of the time at 25% off. A provider may ask for more, in its own config (`longBps`, or a `stuck.model` of its own). It may
+not ask for less: a price under the floor is no price, and the class is refused. The `lineageBps` in the signed ad is read as the exit rate, so no new ad
+member is needed; the long rate is the floor unless the provider raises it. The extra fee is rounded up.
+
+A quote names the class it pays for in a sealed version byte: `03` for long, `04` for exit, `02` for the older generic price. The byte is under the MAC,
+so a long price cannot be passed off as an exit price, or the reverse. An exit price covers a long history; a long price does not cover a pool exit.
+A note whose history could not be read is still refused at any price.
+
+A provider that screens also keeps its own exposure limit: `stuckCapBps`, 10% of its lendable inventory by default, configurable from 0.01% to 90%.
+The amount it already holds in class-priced open swaps is read from its own store before each new take. A lock that would cross the cap is declined;
+a cap with no readable inventory is declined with `retry`. The front page judges a class-priced quote on the fee without the haircut part, so the price
+shows as "Why more" instead of being hidden behind the tab's 5% warning.
+
 - **Terms and ad.** `lineageBps` (an integer, 1 to 10000) is in the signed ad and `/info` of a provider that screens and names a price; `termsOf` reads it
   as `terms.lineageBps` (null otherwise). It is an ad member (`AD_MEMBERS`), so a page that does not know it does not list that provider: see Rollout.
 - **Quote.** `POST /quote { amount, lineage: true }` answers a quote priced with the rate on top, sealed as version `02` (the version byte is under the MAC,
@@ -266,9 +288,8 @@ kept on top of its fee. A provider that takes any TAC (`anyTac`) needs none, and
 - **Rollout.** Ads with an unknown member are hidden from a page that does not know it, so the order is: ship the page and the board's `AD_MEMBERS` first, let
   the cached pages age out (the service worker updates within a visit or two), and only then let providers advertise `lineageBps`. Nothing advertises it yet.
 - **Provider setting.** In the `/fast/` provider panel, with "Take TAC that came out of the shielded pool" switched off, an "Extra fee for them, %" field appears (0.01 to 50, two places; blank keeps refusing). It is kept for the key and sent with the start, and the ad and `/info` then carry `lineageBps`. The LP daemon takes any TAC and has no such switch, so it needs none.
-- **Not done.** The Bridge tab's use of a lineage quote
-  (`dapp/fast/route.js` still says "the providers online do not take this note's history"), and what a provider does with the notes it then holds (they can
-  only be traded on Bitcoin: the notes buyer, or its own book).
+- **Not done.** What a provider does with the notes it then holds (they can only be traded on Bitcoin: the notes buyer, or its own book), and the daemon's
+  own rebalance of them. A provider that takes them still has to sell them somewhere; this rule prices and limits the take, it does not create a buyer.
 
 ## Known limits
 

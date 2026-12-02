@@ -5,7 +5,12 @@
 
 // What a provider keeps of an amount at its terms ({ feeBps, flatFee }): a rate on the amount, rounded down, and a flat part. The provider's own sum
 // (fastbridge-provider.js `price`), so a want's price is judged as the provider's quote will be.
-export const feeOf = (terms, amount, { lineage = false } = {}) => (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (lineage ? lineageFeeOf(terms, amount) : 0n);
+import { stuckFeeOf } from './fastbridge-stuck.js';
+
+export const feeOf = (terms, amount, { lineage = false, stuckClass = null, stuckModel = null } = {}) => {
+  const extra = stuckClass ? stuckFeeOf(amount, stuckClass, terms, stuckModel ?? undefined) : (lineage ? lineageFeeOf(terms, amount) : 0n);
+  return (BigInt(amount) * BigInt(terms.feeBps ?? 0)) / 10000n + BigInt(terms.flatFee ?? 0) + (extra ?? 0n);
+};
 
 // A provider that screens TAC by its history can still take a note the bridge's proof cannot follow, for a price: `lineageBps` in its terms is what it keeps on top,
 // as a rate on the amount. A provider with none (null, or 0) offers no such price, and a bridger is never quoted one.
