@@ -234,15 +234,13 @@ async function checkPointsFunding() {
   }
 }
 
-// Contract states the periphery relies on: ProofMarket's claim bond, TacFarmFunder's balance, and the PointsDistributor's root against the ones the points service
+// Contract states the periphery relies on: TacFarmFunder's balance, and the PointsDistributor's root against the ones the points service
 // reports sending (GET /rewards). Each read that fails is skipped, not alerted: it says nothing about the contract.
-const PROOF_MARKET = process.env.PROOF_MARKET_ADDR || '0x0000000033Dd45B1686Ba37e5F6e4ABDdaC17609';
 const FARM_FUNDER = process.env.TAC_FARM_FUNDER_ADDR || '0x7fc40b13c7a99a1d2c41f8b5382978363d18525a';
-const PERIPHERY_ABI = parseAbi(['function claimBond() view returns (uint256)', 'function WTAC() view returns (address)', 'function root() view returns (bytes32)']);
+const PERIPHERY_ABI = parseAbi(['function WTAC() view returns (address)', 'function root() view returns (bytes32)']);
 async function checkPeripheryGuards() {
   const rd = (address, functionName) => publicClient.readContract({ address, abi: PERIPHERY_ABI, functionName }).catch(() => null);
   const bal = (token, who) => publicClient.readContract({ address: token, abi: ERC20_ABI, functionName: 'balanceOf', args: [who] }).catch(() => null);
-  const claimBond = await rd(PROOF_MARKET, 'claimBond');
   const wtac = await rd(FARM_FUNDER, 'WTAC');
   const [tac, w] = wtac ? await Promise.all([bal(CFG.tacToken, FARM_FUNDER), bal(wtac, FARM_FUNDER)]) : [null, null];
   let points = null;
@@ -253,7 +251,7 @@ async function checkPeripheryGuards() {
     const onchainRoot = dist ? await rd(dist, 'root') : null;
     if (j && onchainRoot) points = { onchainRoot, publishedRoot: j.publishedRoot ?? null, rootsSent: j.rootsSent || [] };
   } catch { points = null; }
-  const v = peripheryVerdict({ claimBond, funder: tac != null && w != null ? { tac, wtac: w } : null, points });
+  const v = peripheryVerdict({ funder: tac != null && w != null ? { tac, wtac: w } : null, points });
   log(`periphery = ${v.level}: ${v.why.join('; ')}`);
   if (v.level !== 'ok') await alert(v.level, v.why.join('; '));
 }
