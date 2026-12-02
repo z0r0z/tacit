@@ -42,7 +42,7 @@ import { netPicker } from '/net-pick.js?cb=9229f173';
 import { UNBOND_DUST, HARVEST_WORTH, worthHarvesting, unharvested, exitSaid, bFor, aFor, farmManager, farmControllerOf, ladder as xoLadder, feeShort as xoFeeShort } from '/farm-ops.js?cb=c5192cc4';
 import { relayCode, proveCapped, proved, relayRefused, jobSaid, calmText } from '/relay-outcome.js?cb=ad7c898d';
 import { makeLoans, riskNote, bondGap, lockPad as lockPadOf, lockRate as lockRateOf, NEAR_FALL, fallToLiq, fallText, approaching, loanId, loanTag } from '/btc-borrow.js?cb=25b844de';
-import { makeOutFee, limitText, proofWarn, fundingText, onTheWay } from '/bridge-out.js?cb=9be561ae';
+import { makeOutFee, limitText, proofWarn, fundingText, onTheWay, feeCap, feeRose } from '/bridge-out.js?cb=274456df';
 import { bridgeDp, bridgeRoute, bridgeLimitEntry, markColor, runtimeSymbol, saveRuntime, NO_LIMITS } from '/bridge/runtime.js?cb=643fbc26';
 import { ROUTES as BR_WAYS, LIMITS as BR_LIMITS, addBridgeAsset as brAddAsset, satsOut, satsBack, readBridges, nextOf as brNext, fmtAmount as brRowAmt, IN_PREFIX as BR_KEPT, OUT_PREFIX as XO_KEPT, PLAN_KEY as BR_PLAN, IN_SIGNED as BR_SIGNED, MINER_WAIT as BR_MINER_WAIT, OUT_AT as XO_AT, outCanRetry as xoCanRetry, inDue } from '/bridge/track.js?cb=ee849312';
 import { SERVED as SERVED_POOLS, keeperIdOf, makeTokenPools, KEEPERS as POOL_KEEPERS, RELAYER as POOL_RELAYER } from '/evm-pool-tokens.js?cb=16e0e196';
@@ -3768,7 +3768,7 @@ function cutAhead(k, amount, fee) {
 // "Step 1 of 2 · " ahead of a line of a send that must first cut a note of the exact size (a split, then the lock: two things the sender waits for, each a proof and a settle); a send with the
 // note already in hand is one step and says none. The recipient's claim comes after, in their own wallet.
 const sendStep = (split, i) => (split ? `Step ${i} of 2 · ` : '');
-async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote = '') {
+async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote = '', maxCut = null) {
   if (!P.scan) await scanPrivate();
   if (!P.scan) throw new Error('Your private balance is still loading. Try again in a moment.');
   await scanIfNew().catch(() => {});
@@ -3779,6 +3779,7 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
   const tk = POOL_TK[k] || tickerOf(t, P.scan[k].id) || 'cETH', unit = P.scan[k]?.id ? unitOf(t, P.scan[k].id) : shownAs(tk), dec = xtDec(k);
   const own = ownOn() && await ownCan(['transfer']).catch(() => false);
   const fee = own ? 0n : BigInt(await t.quoteOpFee(tk, 'transfer')), need = amount + fee;
+  if (maxCut != null && fee > maxCut) throw Object.assign(new Error(`The fee to split a note is now ${fmt(fee, dec, 6)} ${unit}, more than you confirmed. Nothing was sent: press Bridge again to see it.`), { said: true });
   const up = freeNotes(P.scan[k].notes).sort(byValue), { picked, sum } = cutPick(k, need);
   if (sum < need) {
     if (picked.length < up.length) throw new Error(`At most ${fmt(sum - fee, dec, 6)} ${unit} moves in one go. Try that first.`);
@@ -3821,12 +3822,12 @@ async function noteFor(run, t, priv, amount, fits, status, k = 'eth', stepNote =
       if (CA.k === `${k}:${amount}` && CA.notes === picked.map(kNote).join()) {
         const a = CA.a || await Promise.race([CA.p, sleep(60e3).then(() => null)]);
         CA.k = null;
-        if (a && a.fee >= fee) { try { await t.transferAheadSend(a, { waitOpts: stepWait() }); return; } catch (e) { if (!e?.notPosted) throw e; } }
+        if (a && a.fee >= fee && (maxCut == null || a.fee <= maxCut)) { try { await t.transferAheadSend(a, { waitOpts: stepWait() }); return; } catch (e) { if (!e?.notPosted) throw e; } }
       }
       try { await cut(fee, { waitOpts: stepWait() }); }
       catch (e0) {
         const fee2 = t.ladderFee(fee * 2n);
-        if (/fee below the current floor/i.test(e0?.message || '') && sum >= amount + fee2) await cut(fee2, { waitOpts: stepWait() }); else throw e0;
+        if (/fee below the current floor/i.test(e0?.message || '') && sum >= amount + fee2 && (maxCut == null || fee2 <= maxCut)) await cut(fee2, { waitOpts: stepWait() }); else throw e0;
       }
     } }); }
   catch (e) {
@@ -4545,7 +4546,7 @@ async function xoBurnNow({ run, a, x, ready, pub, status, line, where, sheet = a
     run.say(status, 'Checking Bitcoin and the proof once more…');
     const pf = await xoPreflight(ux, pub);
     if (!pf.ok) throw Object.assign(new Error('Bitcoin or its proof could not be read, so nothing was burned. Try again in a minute.'), { said: true });
-    const note = await noteFor(run, t, priv, x.units, (n) => BigInt(n.value) === x.units, status, a.k);
+    const note = await noteFor(run, t, priv, x.units, (n) => BigInt(n.value) === x.units, status, a.k, '', x.maxCut ?? null);
     if (String(note.asset).toLowerCase() !== a.id) throw Object.assign(new Error(`The note picked for this is not ${a.ticker}, so nothing was burned.`), { said: true });
     run.say(status, 'The relay is proving the burn…');
     const startWith = (o) => ux.start({ note, walletPriv: priv, fee: o.fee, selfSettle: o.selfSettle, waitOpts: o.waitOpts, ready });
@@ -4555,7 +4556,11 @@ async function xoBurnNow({ run, a, x, ready, pub, status, line, where, sheet = a
       catch (e) { if (e?.offered) return; throw e; }
     } else try {
       try { rec = await startWith({ fee: x.fee, waitOpts: run.wait(null, 15 * 60e3) }); }
-      catch (e0) { const up = xoLadder(x.fee * 2n); if (xoFeeShort(e0) && !waitRanOut(e0) && up * 2n < x.units && a.floor && !a.redeem) rec = await startWith({ fee: up, waitOpts: run.wait(null, 15 * 60e3) }); else throw e0; }
+      catch (e0) {
+        const up = xoLadder(x.fee * 2n), floorMoved = xoFeeShort(e0) && !waitRanOut(e0) && up * 2n < x.units && a.floor && !a.redeem;
+        if (floorMoved && x.maxFee != null && up > x.maxFee) XO.asked = { k: a.key, fee: up, at: Date.now() };
+        if (floorMoved && (x.maxFee == null || up <= x.maxFee)) rec = await startWith({ fee: up, waitOpts: run.wait(null, 15 * 60e3) }); else throw e0;
+      }
     } catch (e) {
       if (proved(e)) { offerSelf({ run, label: `Bridge ${amtText} to Bitcoin`, sheet, status: line, then: 'Burned. The Bitcoin step goes on by itself from here.', after: () => xoTick(true) }, e); return; }
       if (!(relayRefused(e) || xoFeeShort(e)) || waitRanOut(e)) throw e;
@@ -4678,7 +4683,7 @@ function xoOut(el, status, a, side) {
         : html`<p class="note">The Bitcoin step is paid from that address when it is sent, hours from now. Keep about ${pf.needSats.toLocaleString('en-US')} sats on it until then.</p>`.s);
       const rk = $(`#${p('recheck')}`, rc);
       if (rk) rk.onclick = () => { XO.pf = null; check(); };
-      q = { ok, units, fee, size, pf, key: `${a.key}|${pub}|${units}|${fee}` };
+      q = { ok, units, fee, size, pf, maxFee: a.floor && xoLadder(fee * 2n) * 2n < units ? xoLadder(fee * 2n) : feeCap(fee), maxCut: feeCap(size), key: `${a.key}|${pub}|${units}|${fee}` };
       if (XO.acked !== q.key) ack.checked = false;
       ackRow.hidden = !ok; gateOk();
     } catch (x) { if (my === seq && rc.isConnected) quoteErr(rc, xoFail(x)); }
@@ -12466,7 +12471,7 @@ async function hxQuote() {
       const floor = heldSoFar(a.k), reading = !!P.scan?.reading;
       const cut = units && floor != null && !needPrivate && !(reading && units > floor) && !freeNotes(P.scan[a.k].notes).some((n) => BigInt(n.value) === units) ? BigInt(await t.quoteOpFee(a.pool, 'transfer')) : 0n;
       const over = cut > 0n && units + CUT_ROOM(cut) > floor, range = `${fmt(min, 8, 4)} TAC`, fine = !!units && inRange && (!over || reading) && !needPrivate;      // what arrives is the amount less the relay fee, split or not: only a size that cannot be bridged hides it
-      return done({ out: units ? (inRange && (!over || reading) ? fmt(units - fee, 8, 4) : '—') : null, go: hxBrGo('tac'), needPrivate, bad: !!units && !inRange,
+      return done({ fees: { units: String(units), fee: String(fee), cut: String(cut) }, out: units ? (inRange && (!over || reading) ? fmt(units - fee, 8, 4) : '—') : null, go: hxBrGo('tac'), needPrivate, bad: !!units && !inRange,
         rc: units && !inRange ? [] : [fine ? ['Arrives', `${fmt(units - fee, 8, 4)} TAC on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 4)} TAC`, '', `${fmt(xoLadder(fee * 2n), 8, 4)} TAC if its floor has moved`],
           cut ? SPLIT_ROW(fmt(cut, 8, 4), 'TAC') : null, ...brxRows('out'), needPrivate ? ['Steps', 'make the TAC private, then bridge it'] : null],
         warn: needPrivate || (!!units && !inRange) || over,
@@ -12484,7 +12489,7 @@ async function hxQuote() {
       const floor = wallet ? held : heldSoFar(a.k), reading = !wallet && !!P.scan?.reading;
       const cut = !needPrivate && units && floor != null && !over && !freeNotes(P.scan[a.k].notes).some((n) => BigInt(n.value) === units) ? BigInt(await t.quoteOpFee(a.pool, 'transfer')) : 0n;
       const tight = cut > 0n && units + CUT_ROOM(cut) > floor;
-      return done({ out: units ? (inRange && !over && (!tight || reading) ? fmt(units - fee, dec, a.dp) : '—') : null, go: hxBrGo(), needPrivate, bad: !!units && (!inRange || over),
+      return done({ fees: { units: String(units), fee: String(fee), cut: String(cut) }, out: units ? (inRange && !over && (!tight || reading) ? fmt(units - fee, dec, a.dp) : '—') : null, go: hxBrGo(), needPrivate, bad: !!units && (!inRange || over),
         rc: units && (!inRange || over) ? [] : [units && (!tight || reading) ? ['Arrives', `${fmt(units - fee, dec, a.dp)} ${a.ticker} on Bitcoin`] : null, ['Relay fee', `${fmt(fee, dec, Math.max(a.dp, 4))} ${a.ticker}`],
           cut ? SPLIT_ROW(fmt(cut, dec, Math.max(a.dp, 4)), a.ticker) : null, ...brxRows('out'), needPrivate ? ['Steps', `make the ${wsym} private, then bridge it`] : null,
           ...(a.key === 'cusdt' && units && inRange && !over ? await usdtBackRows(t, units - fee) : [])],
@@ -12503,7 +12508,7 @@ async function hxQuote() {
       const tight = cut > 0n && units + CUT_ROOM(cut) > floor, most = tight && floor > CUT_ROOM(cut) ? ((floor - CUT_ROOM(cut)) / 100n) * 100n : 0n;
       await Promise.race([tbpRead(), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
       const earns = tbpOpen() && units > fee && !over && !tight ? ['Earns', `${tbpSays(tbpRate(TBP.v, Number((units - fee) / 100_000n)))} while held there${tbpUntil()}`, '', 'Join on the tETH on Bitcoin side once it arrives'] : null;
-      return done({ out: units ? (inRange && !over && !tight ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
+      return done({ fees: { units: String(units), fee: String(fee), cut: String(cut) }, out: units ? (inRange && !over && !tight ? fmt(units - fee, 8, 6) : '—') : null, go: hxBrGo(two ? 'ether' : 'eth'), pk: two ? 'wrap' : null, bad: !!units && !inRange,
         rc: units && !inRange ? [] : [units && !over && !tight ? ['Arrives', `${fmt(units - fee, 8, 6)} tETH on Bitcoin`] : null, ['Relay fee', `${fmt(fee, 8, 6)} tETH`], cut ? SPLIT_ROW(fmt(cut, 8, 6), 'tETH') : null, ...brxRows('out'), earns, two ? ['Steps', 'make the ETH private, then bridge it'] : null],
         alt: over && hxBrSources().includes('ether') ? { label: 'Bridge ETH from your wallet instead', go: () => { hxKeepAmt(() => { HX.br = 'ether'; HX.placePick = true; HX.placeAuto = null; HX.q = null; }); paintHx(); } } : null,
         warn: !!units && (!inRange || over || tight), line: over ? `You hold ${fmt(held, 8, 6)} tETH privately.` : units && !inRange ? (units <= fee ? `Send more than the relay fee, ${fmt(fee, 8, 6)} tETH.` : `Bridge at least ${range}: below that the fees take too much of it.`)
@@ -14484,7 +14489,8 @@ const hxSendTokGo = (t, amt, raw, out) => hxSendRun((run) => tokOutNow({ run, t,
 async function xoReview(a, units, pub) {
   const held = spendable(a.k), [t, ux] = await Promise.all([getUx(), xoUx()]), lim = ux.assetOf(a.id);
   if (!lim) throw new Error(`${a.ticker} cannot be bridged to Bitcoin from this deployment.`);
-  const min = lim.minRaw > 0n ? lim.minRaw : (a.min || 0n), fee = await xoFee(t, a);
+  const min = lim.minRaw > 0n ? lim.minRaw : (a.min || 0n), read = await xoFee(t, a);
+  const asked = XO.asked && XO.asked.k === a.key && Date.now() - XO.asked.at < 600e3 ? XO.asked.fee : 0n, fee = asked > read ? asked : read;
   const exact = freeNotes(P.scan?.[a.k].notes).some((n) => BigInt(n.value) === units), size = exact ? 0n : BigInt(await t.quoteOpFee(a.pool, 'transfer'));
   const kept = XO.pf && XO.pf.pub === pub && Date.now() - XO.pf.at < 120e3 ? XO.pf.v : null, pf = kept || await xoPreflight(ux, pub);
   if (!kept && pf.ok) XO.pf = { pub, at: Date.now(), v: pf };
@@ -14508,6 +14514,7 @@ async function hxBridgeOutGo(a, units, lead = '') {
     let confirm = false;
     try {
       if (!P.scan) await scanPrivate().catch(() => {});
+      let fees = '';
       const R = await xoReview(a, units, pub);
       if (R.stop) {
         HX.xoSure = null;
@@ -14515,15 +14522,22 @@ async function hxBridgeOutGo(a, units, lead = '') {
         return;
       }
       const { pf } = R, sure = HX.xoSure?.key === key && Date.now() - HX.xoSure.at < 180e3;
-      if (!sure) {
-        HX.xoSure = { key, at: Date.now(), label: `Confirm: bridge ${amtText}`, units: String(units), mode: HX.mode };
+      // The fees are read again at each press. What was last shown (the confirm step, else the quote) is what was agreed: if they went up since, ask again.
+      const quoted = HX.q?.fees?.units === String(units) ? { fee: BigInt(HX.q.fees.fee), size: BigInt(HX.q.fees.cut) } : null;
+      const seen = sure ? HX.xoSure : quoted, rose = !!seen && (feeRose(R.fee, seen.fee) || feeRose(R.size, seen.size));
+      if (!sure || rose) {
+        const floorFee = a.floor && !a.redeem ? xoLadder(R.fee * 2n) : 0n, mayAsk = floorFee > R.fee && floorFee * 2n < units ? floorFee : 0n;
+        HX.xoSure = { key, at: Date.now(), label: `Confirm: bridge ${amtText}`, units: String(units), mode: HX.mode, fee: R.fee, size: R.size, maxFee: mayAsk || feeCap(R.fee), maxCut: feeCap(R.size) };
         confirm = true;
+        const say4 = (v) => `${fmt(v, xdec(a), Math.max(a.dp, 4))} ${a.ticker}`;
+        fees = html`${rose ? html`<b>The fee has gone up.</b> ` : ''}Relay fee ${say4(R.fee)}${R.size ? html`, and ${say4(R.size)} to split a note` : ''}${mayAsk ? html` (up to ${say4(mayAsk)} if its floor has moved)` : ''}. `;
         const warns = pf.warnings.filter((w) => w.name !== 'funding').map((w) => xoWarn(w, pf.reflection?.lagBlocks || 0)).filter(Boolean);
-        say(st, pf.relay?.ready ? html`${lead}${XO_RELAY_NOTE(pf)}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press Confirm to bridge ${amtText}.` : html`${lead}The Bitcoin step is sent hours from now and costs about ${pf.estSats.toLocaleString('en-US')} sats from ${viewAddr(pf.address, 6)}.${pf.warnings.some((w) => w.name === 'funding') ? html` ${xoFundingText(pf)} Send bitcoin to it from any wallet or exchange: ${addrLine(pf.address)}` : html` Keep about ${pf.needSats.toLocaleString('en-US')} sats on it until then.`}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press again to bridge ${amtText}.`);
+        say(st, pf.relay?.ready ? html`${lead}${fees}${XO_RELAY_NOTE(pf)}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press Confirm to bridge ${amtText}.` : html`${lead}${fees}The Bitcoin step is sent hours from now and costs about ${pf.estSats.toLocaleString('en-US')} sats from ${viewAddr(pf.address, 6)}.${pf.warnings.some((w) => w.name === 'funding') ? html` ${xoFundingText(pf)} Send bitcoin to it from any wallet or exchange: ${addrLine(pf.address)}` : html` Keep about ${pf.needSats.toLocaleString('en-US')} sats on it until then.`}${warns.map((w) => html` ${w}`)} A bridge can’t be undone once it is burned on Ethereum. Press again to bridge ${amtText}.`);
         return;
       }
+      const { maxFee, maxCut } = HX.xoSure;
       HX.xoSure = null;
-      await xoBurnNow({ run, a, x: { units, fee: R.fee }, ready: a.key === 'tac' && fastReadyOn() && fastReadyLast(), pub, status: st, line: () => st, where: html`It is followed on <a href="/bridge/">the bridge page</a>`, sheet: '',
+      await xoBurnNow({ run, a, x: { units, fee: R.fee, maxFee, maxCut }, ready: a.key === 'tac' && fastReadyOn() && fastReadyLast(), pub, status: st, line: () => st, where: html`It is followed on <a href="/bridge/">the bridge page</a>`, sheet: '',
         clear: hxSendClear, after: hxSendAfter });
     } catch (e) { run.fail(st, e); } finally {
       PROVE_AT.el = null;
