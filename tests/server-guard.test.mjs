@@ -28,6 +28,21 @@ await test('shedding starts when the loop is late, answers with a Retry-After of
   assert.equal(g.state.shed >= 2, true);
 });
 
+await test('while overloaded, a page reading the board is not shed: its read is shared (up to 8 at once), only the fleet\'s POSTs and an unshared flood are', async () => {
+  const g = makeGuard({ env: {}, lag: () => 5000, random: () => 0.5 });
+  const key = (n) => `GET|/prover/board?x=${n}|https://tacit.finance`;
+  assert.equal(g.admit('GET', '/prover/board', key(0)).ok, true, 'a cold read is let through to be made and shared');
+  let release; const gate = new Promise((r) => { release = r; });
+  const reads = []; for (let n = 0; n < 8; n++) reads.push(g.micro(key(n), async () => { await gate; return { status: 200, headers: [], body: new Uint8Array(1) }; }));
+  assert.equal(g.admit('GET', '/prover/board', key(3)).ok, true, 'a read already in flight is joined');
+  assert.equal(g.admit('GET', '/prover/board', key(99)).ok, false, 'a ninth different read is shed: a flood of different addresses is not shared');
+  assert.equal(g.admit('GET', '/prover/board').ok, false, 'no key, no sharing');
+  assert.equal(g.admit('POST', '/prover/pool/lease', key(0)).ok, false, 'the fleet\'s POST is shed');
+  release(); await Promise.all(reads);
+  assert.equal(g.admit('GET', '/prover/board', key(5)).ok, true, 'a kept read is answered while overloaded');
+  assert.equal(g.admit('GET', '/prover/board', key(98)).ok, true, 'and with the flights done a new read is let through');
+});
+
 await test('a route that is not a poll is never shed, however late the loop is', () => {
   const g = makeGuard({ env: {}, lag: () => 5000 });
   for (const [m, u] of [['POST', '/prover/community/result'], ['POST', '/governance/vote'], ['GET', '/assets/x'], ['OPTIONS', '/prover/board'], ['POST', '/bridge/recover']]) assert.equal(g.admit(m, u).ok, true, `${m} ${u}`);
@@ -85,6 +100,25 @@ await test('through the real server: a crowd asking for the board is one read of
   assert.ok(!JSON.stringify(hz.client).includes('127.0.0.1'), 'nor the connection\'s own');
   const spoof = await (await fetch(`${base}/healthz`, { headers: { 'True-Client-IP': '198.51.100.9', 'X-Forwarded-For': '1.1.1.1, 2.2.2.2, 3.3.3.3' } })).json();
   assert.equal(spoof.client.trueClientIp, true); assert.equal(spoof.client.forwardedHops, 3); assert.equal(spoof.client.key, hz.client.key, 'with the proxy not trusted a client\'s header does not change who it is');
+  await new Promise((r) => server.close(r));
+});
+
+await test('an answer the harness writes itself (shed 503, 413, 500) carries CORS headers, so the browser sees the status and Retry-After, not a CORS failure', async () => {
+  const { buildEnv, createCtxFactory, createTacitServer } = await import('../server/harness.mjs');
+  const driver = createMemDriver(), env = buildEnv(driver);
+  let release; const gate = new Promise((r) => { release = r; });
+  const worker = { fetch: async (req) => { if (new URL(req.url).pathname === '/boom') throw new Error('boom'); await gate; return new Response('{}', { status: 200 }); } };
+  const server = createTacitServer({ workerModule: worker, env: { ...env, SHED_MAX_POLLS: '1' }, driver, ctxFactory: createCtxFactory() });
+  await new Promise((r) => server.listen(0, r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const h = { origin: 'https://tacit.finance' };
+  const held = fetch(`${base}/prover/pool/lease`, { method: 'POST', headers: h, body: '{}' }); // one poll in flight fills the cap
+  await new Promise((r) => setTimeout(r, 50));
+  const shed = await fetch(`${base}/prover/community/beat`, { method: 'POST', headers: h, body: '{}' });
+  assert.equal(shed.status, 503); assert.ok(Number(shed.headers.get('retry-after')) >= 10);
+  assert.equal(shed.headers.get('access-control-allow-origin'), '*'); assert.match(shed.headers.get('access-control-expose-headers'), /Retry-After/i);
+  const boom = await fetch(`${base}/boom`, { headers: h }); assert.equal(boom.status, 500); assert.equal(boom.headers.get('access-control-allow-origin'), '*');
+  release(); await held;
   await new Promise((r) => server.close(r));
 });
 

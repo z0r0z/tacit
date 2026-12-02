@@ -101,7 +101,7 @@ import { makeConfidentialIndex } from './confidential-index.js';
 import { makePoolAnonymity } from './pool-anonymity.js';
 import { makeChainAnonymity } from './chain-anonymity.js';
 import { buildFlow, appendSeries, flowPoint } from './flow-feed.js';
-import { ethStatsBody, pageStatsBody } from './stats-views.js';
+import { ethStatsBody, pageStatsBody, capSeries } from './stats-views.js';
 import { preauthSalesBookBody } from './book-views.js';
 import { buildCrossoutConsumer, crossoutMintLeaf } from './crossout-consumer.js';
 import { makeBoundOffers } from './bound-offers.js';
@@ -2174,7 +2174,7 @@ function refreshStats(env) {
     .then(async ({ reading, keep }) => {
       _stats.keep = keep;
       _stats.reading = mergeReadings(_stats.reading, reading);
-      _stats.body = statsJson(_stats.reading);
+      _stats.body = statsJson(capSeries(_stats.reading, { now: Date.now() / 1000 }));   // the served and stored body is capped; the reading in memory stays whole
       _stats.at = Date.now();
       await saveStats(env);
       flowRecord(env);   // the history point is taken beside the reading, never ahead of it: a slow status read must not hold /stats
@@ -6765,6 +6765,73 @@ async function ammPoolPut(env, network, poolIdHex, value) {
   await env.REGISTRY_KV.put(ammPoolKey(network, poolIdHex), JSON.stringify(value));
 }
 
+// One op moves a pool once. The scan reads a block again whenever a tick stops before the cursor moves past it (a failed
+// read or write, a held crossout mint), and an add, a remove or a swap passes its gates a second time. The pool record
+// therefore carries the txids it has taken in (`applied`), written by the same put as the state they changed. A pool
+// written before this field has `applied_floor`: every op below that height is already in its reserves.
+const AMM_APPLIED_MAX = 512;
+const AMM_APPLIED_LEGACY = ['last_swap', 'last_lp_add', 'last_lp_remove', 'last_swap_batch', 'last_protocol_fee_claim'];
+function ammAppliedFloor(pool) {
+  if (Number.isInteger(pool.applied_floor)) return pool.applied_floor;
+  if (Array.isArray(pool.applied)) return 0;
+  return Math.max(0, ...AMM_APPLIED_LEGACY.map((k) => Number(pool[`${k}_height`]) || 0));
+}
+function ammAppliedEntry(pool, txid) {
+  return (pool && Array.isArray(pool.applied) && pool.applied.find((e) => e.t === txid)) || null;
+}
+function ammSettled(pool, txid, h) {
+  if (!pool) return false;
+  if (ammAppliedEntry(pool, txid)) return true;
+  if (h < ammAppliedFloor(pool)) return true;
+  return AMM_APPLIED_LEGACY.some((k) => pool[`${k}_txid`] === txid);
+}
+// The fields to spread into the pool record that takes `txid` in. `extra` stays on the newest entry only: what a re-read
+// needs to finish writing when the tick stopped right after this put.
+function ammMarkApplied(pool, txid, h, extra = {}) {
+  const list = (Array.isArray(pool.applied) ? pool.applied : []).map((e) => ({ t: e.t, h: e.h }));
+  list.push({ t: txid, h, ...extra });
+  let floor = ammAppliedFloor(pool);
+  while (list.length > AMM_APPLIED_MAX) floor = Math.max(floor, list.shift().h + 1);
+  return { applied: list, applied_floor: floor };
+}
+
+// Before the guard above existed, the tETH/TAC pool took the add 79f7699d in twice, and a re-read of two swaps it had
+// filled rewrote their records as refunds. Take one add back out and put the two fills' records back, each only while the
+// record is exactly the wrong one; afterwards it no longer matches, so this runs once.
+const AMM_REPAIR_1 = {
+  pool: 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79',
+  txid: '79f7699df48ade487514a663d7199f74a462276a1a567a1a2f1d7ffbefff87b3', h: 978393,
+  from: { reserve_a: '278275', reserve_b: '32262138', lp_total_shares: '2983822' },
+  to: { reserve_a: '228275', reserve_b: '26465329', lp_total_shares: '2447694' },
+  swaps: [
+    { txid: '7b7b9a1872b69851ef33ed6e73216057f0b4a607399f7b6f0bc59b3c6cac1077', h: 977206, out: '43725',
+      asset: '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', commitment: '03739d6b1e701ce1f25facea92b94b8e7606608815d253fddb6adfb9ef41b36076' },
+    { txid: '7b6d787710d7ba7ad94a5a11205f8cc57e82554dc12fe691fa2ca3059d1a5587', h: 978339, out: '2860668934',
+      asset: 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b', commitment: '025253ae462fea83baf1101f45d19603a3bac51ca370ffc1168f6cf32775eeecda' },
+  ],
+};
+async function ammRepairDoubledAdd(env, network) {
+  if (network !== 'mainnet') return false;
+  const r = AMM_REPAIR_1;
+  for (const s of r.swaps) {
+    const rec = await ammSwapAcceptedGet(env, network, s.txid);
+    if (rec?.outcome !== 'passthrough' || rec.h !== s.h) continue;
+    await ammSwapAcceptedPut(env, network, s.txid, {
+      h: s.h, pool_id: r.pool, outcome: 'execute', delta_out_actual: s.out, quoted_delta_out: s.out,
+      receipt: { asset_id: s.asset, commitment: s.commitment }, change: rec.change ?? null,
+    });
+  }
+  const pool = await ammPoolGet(env, network, r.pool);
+  if (!pool || pool.last_lp_add_txid !== r.txid) return false;
+  if (Object.keys(r.from).some((k) => String(pool[k]) !== r.from[k])) return false;
+  await ammPoolPut(env, network, r.pool, {
+    ...pool, ...r.to,
+    k_last: (BigInt(r.to.reserve_a) * BigInt(r.to.reserve_b)).toString(),
+    ...(ammAppliedEntry(pool, r.txid) ? {} : ammMarkApplied(pool, r.txid, r.h)),
+  });
+  return true;
+}
+
 // Per-pool op index (DISCOVERY for trustless client-side replay — per the spec,
 // "anyone can reconstruct ... by replaying confirmed envelopes"). One key per
 // VALID op, canonically ordered by zero-padded (height, tx_index) so KV.list
@@ -6828,6 +6895,21 @@ async function ammOpAcceptedGet(env, network, txidHex) {
 }
 async function ammOpAcceptedPut(env, network, txidHex, value) {
   await env.REGISTRY_KV.put(ammOpAcceptedKey(network, txidHex), JSON.stringify(value));
+}
+// A variant-0 LP_ADD the pool refunded (expired, or the pool had moved below the share floor it signed). Reflection mints the two refund notes at
+// vout 1 / 2 (fold_lp_add), so they are spendable notes: this record is what says so. Kept apart from the accepted marker: the add was not taken.
+function ammLpRefundKey(network, txidHex) {
+  return network === 'signet' ? `ammlprefund:${txidHex}` : `ammlprefund:${network}:${txidHex}`;
+}
+async function ammLpRefundGet(env, network, txidHex) {
+  return env.REGISTRY_KV.get(ammLpRefundKey(network, txidHex), 'json');
+}
+async function ammLpRefundPut(env, network, txidHex, value) {
+  await env.REGISTRY_KV.put(ammLpRefundKey(network, txidHex), JSON.stringify(value));
+}
+// One note an LP op minted: the amount the pool actually paid, committed under the blinding the envelope publishes (as reflection forms it).
+function ammMintedNote(vout, assetIdHex, amount, blindingHex) {
+  return { vout, asset_id: assetIdHex, amount: String(amount), commitment: bytesToHex(pedersenCommit(BigInt(amount), BigInt('0x' + blindingHex) % secp.CURVE.n).toRawBytes(true)) };
 }
 async function ammOpAcceptedSince(env, network) {
   try {
@@ -19641,6 +19723,32 @@ async function commitmentForUtxo(env, txidHex, vout, network, opts = {}) {
     const commitment = bytesToHex(concatBytes(new Uint8Array([prefix]), hexToBytes(cm.cx.slice(2))));
     return { commitment, asset_id: cm.assetId.slice(2) };
   }
+  // Notes the pool minted are what its records say: an envelope's own bytes say what was asked, not what was paid.
+  if (decoded.opcode === T_LP_ADD || decoded.opcode === T_LP_REMOVE) {
+    const rec = await ammOpAcceptedGet(env, network, txidHex);
+    const refund = decoded.opcode === T_LP_ADD ? await ammLpRefundGet(env, network, txidHex) : null;
+    const out = (rec?.outputs || refund?.outputs || []).find((o) => o.vout === vout);
+    if (out) return { commitment: out.commitment, asset_id: out.asset_id };
+    // records from before outputs were kept: the pool then took an op only when it paid exactly what was declared
+    if (rec && !rec.outputs) {
+      if (decoded.opcode === T_LP_ADD && vout === 0) {
+        const lp = decodeTLpAddPayload(decoded.payload);
+        const pool = await ammPoolGet(env, network, rec.pool_id);
+        if (lp && pool) return { commitment: lp.share_c_secp, asset_id: pool.lp_asset_id };
+      }
+      if (decoded.opcode === T_LP_REMOVE && (vout === 0 || vout === 1)) {
+        const rm = decodeTLpRemovePayload(decoded.payload);
+        if (rm) return vout === 0 ? { commitment: rm.recv_a_c_secp, asset_id: rm.asset_a } : { commitment: rm.recv_b_c_secp, asset_id: rm.asset_b };
+      }
+    }
+    throw new Error('not a note the pool minted');
+  }
+  if (decoded.opcode === T_SWAP_VAR) {
+    const rec = await ammSwapAcceptedGet(env, network, txidHex);
+    const out = vout === 1 ? rec?.receipt : vout === 2 ? rec?.change : null;
+    if (out?.commitment && out?.asset_id) return { commitment: out.commitment, asset_id: out.asset_id };
+    throw new Error('not a note the pool minted');
+  }
   if (decoded.opcode === T_BTC_SPEND) {
     // An output of a pool spend is a note only if it is an exit the pool's replay accepted: the envelope alone cannot
     // say (its proof and nullifiers are checked there), so the commitment and the asset come from the replay's record
@@ -25679,6 +25787,7 @@ async function rewindLastScanned(env, from, network) {
 }
 
 async function scanForEtches(env, network) {
+  try { await ammRepairDoubledAdd(env, network); } catch { /* retried next tick */ }
   // Distinguish "never scanned" (key absent) from "scanned through 0" (value
   // '0'). Without this distinction, `/rescan?from=1` writes '0' into the key
   // and the next tick mistakes that for "never scanned" and triggers backfill.
@@ -27199,6 +27308,7 @@ async function scanForEtches(env, network) {
             break;
           }
           if (!pool0) continue;
+          if (ammSettled(pool0, tx.txid, h)) continue;
 
           // Initial-LP lock window: first AMM_INITIAL_LP_LOCK_BLOCKS after
           // POOL_INIT, only swaps are accepted. Arbitrageurs correct any
@@ -27222,8 +27332,6 @@ async function scanForEtches(env, network) {
               dA0, dB0, xPool0.reserve_a, xPool0.reserve_b, xPool0.lp_total_shares,
             );
           } catch { continue; }
-          if (expectedShares === 0n) continue;  // zero-share guard
-          if (expectedShares !== BigInt(lp.share_amount)) continue;
 
           // XCurve sigma binding on share commit (same gate as POOL_INIT).
           const v0ShareCSecpBytes = hexToBytes(lp.share_c_secp);
@@ -27243,12 +27351,27 @@ async function scanForEtches(env, network) {
           });
           if (!v0KernelOkB) continue;
 
+          // As fold_lp_add: both refund outputs must be P2TR; an expired add, or one the pool has moved below the share floor it signed, is
+          // refunded (pool unchanged) rather than dropped; otherwise the add is taken and mints what the pool computes, never less than declared.
+          if (v0RefundXonlyA.every((b) => b === 0) || v0RefundXonlyB.every((b) => b === 0)) continue;
+          if (await ammLpRefundGet(env, network, tx.txid)) continue;   // decided once: a re-read must not reconsider it against a later pool
+          if (v0ExpiryHeight === 0 || v0ExpiryHeight < h || expectedShares <= 0n || expectedShares < BigInt(lp.share_amount)) {
+            await ammLpRefundPut(env, network, tx.txid, {
+              h, op: 'lp_add_refund', pool_id: poolIdHex0,
+              outputs: [
+                ammMintedNote(1, lp.asset_a, BigInt(lp.delta_a), lp.refund_a_blinding),
+                ammMintedNote(2, lp.asset_b, BigInt(lp.delta_b), lp.refund_b_blinding),
+              ],
+            });
+            found++;
+            continue;
+          }
           // Update pool state atomically.
           const newReserveA = BigInt(xPool0.reserve_a) + dA0;
           const newReserveB = BigInt(xPool0.reserve_b) + dB0;
           if (newReserveA >= 1n << 64n || newReserveB >= 1n << 64n) continue;
           await recordAmmOp(env, network, poolIdHex0, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0 });
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_add', pool_id: poolIdHex0, outputs: [ammMintedNote(0, xPool0.lp_asset_id, expectedShares, lp.share_r)] });
           await ammPoolPut(env, network, poolIdHex0, {
             ...xPool0,
             reserve_a: newReserveA.toString(),
@@ -27257,6 +27380,7 @@ async function scanForEtches(env, network) {
             k_last: (newReserveA * newReserveB).toString(),
             last_lp_add_txid: tx.txid,
             last_lp_add_height: h,
+            ...ammMarkApplied(xPool0, tx.txid, h),
           });
           found++;
         }
@@ -27314,16 +27438,14 @@ async function scanForEtches(env, network) {
           // Crystallize before computing expected (matches reference validator).
           const xCPool = ammCrystallizeProtocolFee(cPool);
           const totalShares = BigInt(xCPool.lp_total_shares);
-          if (shareAmount === 0n || shareAmount > totalShares) continue;
+          if (shareAmount === 0n || shareAmount > totalShares || totalShares - shareAmount < 1000n) continue;   // the locked first shares stay
           let cExpected;
           try { cExpected = ammLpRemoveOutputs(shareAmount, xCPool.reserve_a, xCPool.reserve_b, totalShares); }
           catch { continue; }
-          if (cExpected.deltaA !== dARecv || cExpected.deltaB !== dBRecv) continue;
-          if (cExpected.deltaA === 0n || cExpected.deltaB === 0n) continue;
           // Provisional kernel-sig check to disambiguate; full re-check below.
           const trialOk = ammLpRemoveKernelVerify({
             poolId: cPoolIdBytes, shareAmount,
-            deltaA: cExpected.deltaA, deltaB: cExpected.deltaB,
+            deltaA: dARecv, deltaB: dBRecv,   // what the LP signed; what is paid is computed above
             recvACSecpBytes, recvBCSecpBytes,
             lpInputs: cLpSide.inputs,
             lpInputCommitments: cLpSide.commitments,
@@ -27339,6 +27461,7 @@ async function scanForEtches(env, network) {
           break;
         }
         if (!poolR) continue;
+        if (ammSettled(poolR, tx.txid, h)) continue;
 
         // XCurve sigma binding on BOTH recv A and recv B commits. Each
         // proves recv_X_C_secp opens to the same hidden ΔX as recv_X_C_BJJ,
@@ -27351,11 +27474,22 @@ async function scanForEtches(env, network) {
         const recvBSigmaBytes = hexToBytes(rm.recv_b_xcurve_sigma);
         if (!verifyXCurve(recvBSigmaBytes, recvBCSecpBytes, recvBCBJJBytes)) continue;
 
+        if (rmRefundXonly.every((b) => b === 0)) continue;   // as fold_lp_remove: vout 2 must be able to hold a share refund
+        const rmRa = swappedR ? rm.r_recv_b : rm.r_recv_a, rmRb = swappedR ? rm.r_recv_a : rm.r_recv_b;
+        // A leg that rounds to nothing re-mints the burned shares at vout 2 and leaves the pool.
+        if (expected.deltaA === 0n || expected.deltaB === 0n) {
+          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR, outputs: [ammMintedNote(2, poolR.lp_asset_id, shareAmount, rmRa)] });
+          found++;
+          continue;
+        }
         const newReserveA = BigInt(poolR.reserve_a) - expected.deltaA;
         const newReserveB = BigInt(poolR.reserve_b) - expected.deltaB;
         if (newReserveA <= 0n || newReserveB <= 0n) continue;  // defensive
         await recordAmmOp(env, network, poolIdHexR, h, txIndex, tx.txid);
-        await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'lp_remove', pool_id: poolIdHexR });
+        await ammOpAcceptedPut(env, network, tx.txid, {
+          h, op: 'lp_remove', pool_id: poolIdHexR,
+          outputs: [ammMintedNote(0, bytesToHex(aR), expected.deltaA, rmRa), ammMintedNote(1, bytesToHex(bR), expected.deltaB, rmRb)],
+        });
         await ammPoolPut(env, network, poolIdHexR, {
           ...poolR,
           reserve_a: newReserveA.toString(),
@@ -27364,6 +27498,7 @@ async function scanForEtches(env, network) {
           k_last: (newReserveA * newReserveB).toString(),
           last_lp_remove_txid: tx.txid,
           last_lp_remove_height: h,
+          ...ammMarkApplied(poolR, tx.txid, h),
         });
         found++;
       } else if (decoded.opcode === T_SWAP_BATCH) {
@@ -27440,6 +27575,7 @@ async function scanForEtches(env, network) {
           break;
         }
         if (!sbPool) continue;
+        if (ammSettled(sbPool, tx.txid, h)) continue;
         if (sbPool.validation !== 'xcurve-verified' && sbPool.validation !== 'verified') continue;
 
         // Now re-decode with the correct hasArbiter hint.
@@ -27681,6 +27817,7 @@ async function scanForEtches(env, network) {
           last_swap_batch_txid: tx.txid,
           last_swap_batch_height: h,
           last_swap_batch_at: tx.status?.block_time || Math.floor(Date.now() / 1000),
+          ...ammMarkApplied(sbPool, tx.txid, h),
           // Don't upgrade validation tag — Groth16 verify is deferred to
           // the browser-side consumer.
         };
@@ -27711,6 +27848,7 @@ async function scanForEtches(env, network) {
         if (!cl) continue;
         const poolCl = await ammPoolGet(env, network, cl.pool_id);
         if (!poolCl) continue;
+        if (ammSettled(poolCl, tx.txid, h)) continue;
         if (poolCl.validation !== 'xcurve-verified' && poolCl.validation !== 'verified') continue;
         if (!poolCl.protocol_fee_address || _ammIsZeroAddressHex(poolCl.protocol_fee_address)) continue;
         if (!poolCl.protocol_fee_bps || poolCl.protocol_fee_bps === 0) continue;
@@ -27749,6 +27887,7 @@ async function scanForEtches(env, network) {
           protocol_fee_accrued: '0',
           last_protocol_fee_claim_txid: tx.txid,
           last_protocol_fee_claim_height: h,
+          ...ammMarkApplied(poolCl, tx.txid, h),
         });
         found++;
       } else if (decoded.opcode === T_SWAP_VAR) {
@@ -27920,7 +28059,12 @@ async function scanForEtches(env, network) {
         // canonical position. In-block ordering affects only the PRICE a
         // fill receives — never validity: a same-pool swap later in the
         // block settles at post-earlier-fill reserves or passes through.
+        // Settled once: an answered swap stays answered (a refund is not re-quoted against a later price).
+        if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
         const pool = await ammPoolGet(env, network, sv.pool_id);
+        const priorSv = ammAppliedEntry(pool, tx.txid);
+        if (priorSv?.rec) await ammSwapAcceptedPut(env, network, tx.txid, priorSv.rec);   // the pool took it; its record did not land
+        if (ammSettled(pool, tx.txid, h)) continue;
         let passReason = null;
         let curve = null;
         if (!pool) passReason = 'pool not registered';
@@ -27982,16 +28126,17 @@ async function scanForEtches(env, network) {
             last_swap_at: tx.status?.block_time || Math.floor(Date.now() / 1000),
             validation: 'verified',
           };
-          await recordAmmOp(env, network, sv.pool_id, h, txIndex, tx.txid);
-          await ammPoolPut(env, network, sv.pool_id, newPool);
-          await ammSwapAcceptedPut(env, network, tx.txid, {
+          const accepted = {
             h, pool_id: sv.pool_id,
             outcome: 'execute',
             delta_out_actual: deltaOutActual.toString(),
             quoted_delta_out: String(sv.delta_out),
             receipt: { asset_id: receiptAssetId, commitment: receiptCommitment },
             change: changeRecord,
-          });
+          };
+          await recordAmmOp(env, network, sv.pool_id, h, txIndex, tx.txid);
+          await ammPoolPut(env, network, sv.pool_id, { ...newPool, ...ammMarkApplied(pool, tx.txid, h, { rec: accepted }) });
+          await ammSwapAcceptedPut(env, network, tx.txid, accepted);
           found++;
         }
       } else if (decoded.opcode === T_SWAP_ROUTE) {
@@ -28006,6 +28151,29 @@ async function scanForEtches(env, network) {
         const sr = decodeTSwapRoutePayload(decoded.payload);
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
+        if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
+        let routePlan = null;
+        for (const hop of sr.hops || []) {
+          const pid = typeof hop.pool_id === 'string' ? hop.pool_id : null;
+          const seen = pid && ammAppliedEntry(await ammPoolGet(env, network, pid), tx.txid);
+          if (seen?.plan) { routePlan = seen.plan; break; }
+        }
+        if (routePlan) {
+          for (const leg of routePlan) {
+            const p = await ammPoolGet(env, network, leg.pool_id);
+            if (!p || ammAppliedEntry(p, tx.txid)) continue;
+            await recordAmmOp(env, network, leg.pool_id, h, txIndex, tx.txid);
+            await ammPoolPut(env, network, leg.pool_id, {
+              ...p, reserve_a: leg.reserve_a, reserve_b: leg.reserve_b,
+              last_swap_txid: tx.txid, last_swap_height: h,
+              last_swap_at: tx.status?.block_time || Math.floor(Date.now() / 1000), validation: 'verified',
+              ...ammMarkApplied(p, tx.txid, h, { plan: routePlan }),
+            });
+          }
+          await ammSwapAcceptedPut(env, network, tx.txid, { h, route: true });
+          continue;
+        }
 
         // OP_RETURN binding.
         const vout0sr = tx.vout?.[0];
@@ -28192,6 +28360,8 @@ async function scanForEtches(env, network) {
         _DR('ALL GATES PASS — committing pool state');
 
         // All gates pass — commit per-pool state transitions atomically.
+        if ([...poolSnapshot].some(([, snap]) => ammSettled(snap._orig, tx.txid, h))) continue;
+        const plan = [...poolSnapshot].map(([pool_id, snap]) => ({ pool_id, reserve_a: snap.reserve_A.toString(), reserve_b: snap.reserve_B.toString() }));
         for (const [pid_hex, snap] of poolSnapshot) {
           const newPool = {
             ...snap._orig,
@@ -28208,7 +28378,7 @@ async function scanForEtches(env, network) {
           // Index the route under EVERY pool it touches so the trustless replay
           // can discover + re-apply this hop (a route changes reserves like a swap).
           await recordAmmOp(env, network, pid_hex, h, txIndex, tx.txid);
-          await ammPoolPut(env, network, pid_hex, newPool);
+          await ammPoolPut(env, network, pid_hex, { ...newPool, ...ammMarkApplied(snap._orig, tx.txid, h, { plan }) });
         }
         await ammSwapAcceptedPut(env, network, tx.txid, { h, route: true });
         found++;
@@ -28368,7 +28538,8 @@ async function scanForEtches(env, network) {
           confirmed_at:      tx.status?.block_time || Math.floor(Date.now() / 1000),
           network,
         };
-        await ammFarmPut(env, network, farmIdHex, farmRecord);
+        // A re-read of this block must not put a farm that has since moved back to its first state.
+        if (!existingFarm?.confirmed_txid) await ammFarmPut(env, network, farmIdHex, farmRecord);
         await ammFarmPoolAppend(env, network, fi.pool_id, farmIdHex);
         found++;
       } else if (decoded.opcode === T_LP_BOND) {
@@ -29149,7 +29320,8 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX,
+  ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
   decodeTSwapRoutePayload, ammSwapRouteEnvelopeHash,
@@ -29355,12 +29527,37 @@ async function completeDiscordGate(env, nonce, record, holder) {
     try { detail = (await res.json())?.message || ''; } catch {}
     return { ok: false, status: 502, reason: `discord_gate: Discord refused the role (${res.status}${detail ? `: ${detail}` : ''})` };
   }
+  // Keep the short-lived reply credential only while verification is pending.
+  const { interaction_reply: interactionReply, ...verifiedRecord } = record;
   await env.REGISTRY_KV.put(`dgate:${nonce}`, JSON.stringify({
-    ...record,
+    ...verifiedRecord,
     status: 'verified',
     holder,
     verified_at: Date.now(),
   }), { expirationTtl: 3600 });
+  if (interactionReply) {
+    // @original is this member's ephemeral link reply, not the shared panel.
+    // A notification failure must not undo a successful role grant.
+    try {
+      const updated = await fetch(
+        `https://discord.com/api/v10/webhooks/${interactionReply.application_id}/${encodeURIComponent(interactionReply.token)}/messages/@original`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            content: `**Verification succeeded!**\n\nYou now have the <@&${env.TAC_ROLE_ID}> role. You're all set.`,
+            components: [],
+            allowed_mentions: { parse: [] },
+          }),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (!updated.ok) console.warn(`[discord_gate] Private success reply refused (${updated.status})`);
+    } catch {
+      // Do not log the exception: it can contain the webhook URL and token.
+      console.warn('[discord_gate] Could not update the private success reply');
+    }
+  }
   return { ok: true };
 }
 
@@ -29490,6 +29687,11 @@ async function handleDiscordInteraction(req, env, cors) {
       username: discordNameOf(interaction.member?.user || interaction.user),
       status: 'pending',
       ts: Date.now(),
+      // Discord's interaction credential can edit the private reply for 15 minutes;
+      // our pending nonce expires after 10. Older/programmatic nonces omit it.
+      ...(/^\d{17,20}$/.test(interaction.application_id || '') && typeof interaction.token === 'string' && interaction.token ? {
+        interaction_reply: { application_id: interaction.application_id, token: interaction.token },
+      } : {}),
     }), { expirationTtl: DISCORD_GATE_NONCE_TTL });
 
     const link = `${env.DAPP_URL || 'https://tacit.finance'}/discord/#gate=${nonce}`;
@@ -30279,12 +30481,15 @@ async function _routeFetch(req, env, ctx) {
         const scanned_height = await readScannedHeight(env, network);
         const since_height = await ammOpAcceptedSince(env, network);
         const rec = await ammOpAcceptedGet(env, network, txid);
+        const refund = rec ? null : await ammLpRefundGet(env, network, txid);
         return jsonResponse({
           txid, network,
           accepted: !!rec,
-          height: rec?.h ?? null,
-          op: rec?.op ?? null,
-          pool_id: rec?.pool_id ?? null,
+          height: rec?.h ?? refund?.h ?? null,
+          op: rec?.op ?? refund?.op ?? null,
+          pool_id: rec?.pool_id ?? refund?.pool_id ?? null,
+          outputs: rec?.outputs ?? null,
+          refund: refund ? { outputs: refund.outputs } : null,
           since_height,
           scanned_height,
         }, 200, cors);

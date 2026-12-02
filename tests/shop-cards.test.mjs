@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { CARD_TOPICS, TRANSMUTED, ZOMBI, ZORGZ, HYBRID_OFFSET, UNIT, listingWords, listingTyped, postData, buyData, buyWithTacData, fillData, cancelData, listingIdData, boxOfData, cancelBelowData,
-  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
+  setApprovalForAllData, decodeListed, foldCards, sortCards, filterCards, kindOf, cardName, feeOn, sellerGets, swapSaving, MILADY, AEON, FACE, allowedData, collectionOf, KINDS, agoText, VANITY_MARKET, WIDE, vanitySvg, vanityArtUrl, leadingZeroBits, getTokenDataData, computeAddressData, staleListings, amountSafe, priceGuide, salesSummary, listingsFromApi, listingRows, DEFAULT_DAYS, LASTS, parsePrice, amountText, decodeString, parseTokenUri, scanIds, hybridIds, cardRefusal,
   untilText, expiryIn } from '../dapp/shop/cards.js';
 
 const G = Object.fromEntries(readFileSync(new URL('./fixtures/shop-cards-calldata.txt', import.meta.url), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' ')));
@@ -361,4 +361,13 @@ test('the NFTs tab does not pay for the Addresses tab or the swap code: they loa
   assert.ok(!/^readShelf\(\);$/m.test(app), 'the Addresses shelf is not read on load');
   assert.match(app, /addEventListener\('shop-tab'/); assert.match(cards, /dispatchEvent\(new CustomEvent\('shop-tab'/);
   assert.match(app, /setInterval\(\(\) => \{ if \(vanityOn && vanityTab === 'addresses'[^\n]*readShelf\(\)/, 'the 60 s refresh runs only while that tab is showing');
+});
+
+test('a tiny amount shows its digits and is never "0"', () => {
+  assert.equal(amountSafe(10n ** 13n, 4), '0.00001', '0.00001 ETH at four decimals would read 0');
+  assert.equal(amountSafe(12340000000000n, 4), '0.00001234');
+  assert.equal(amountSafe(5n * 10n ** 9n, 4), '<0.00000001', 'below the smallest unit it says so');
+  assert.equal(amountSafe(10n * E18, 4), '10'); assert.equal(amountSafe(8660000000000000000n, 2), '8.66');
+  assert.equal(amountSafe(0n, 4), '0', 'nothing is nothing');
+  assert.equal(amountSafe(10n ** 15n, 4), '0.001');
 });

@@ -3,10 +3,10 @@
 // liquidity once whether it is farming or not. Pure: no DOM and no network, so it runs in a test.
 export const PLACES = [['private', 'Private'], ['pay', 'Pay pool'], ['lp', 'Liquidity'], ['public', 'Public'], ['bitcoin', 'On Bitcoin'], ['earned', 'Rewards'], ['owed', 'Loans']];
 const EARNED = new Set(['pts', 'air', 'farm', 'rtac']);
-const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged)$/;
+const ON_BITCOIN = /^(btc|btc-.+|sats-.+|tethbtc|usdtbtc|tacbridged|xbtc-.+)$/;
 // The order of a group's rows: the asset a place is known for first, the rest as the page lists them.
 const FIRST = ['teth', 'tac', 'ctac', 'dev', 'devtac', 'tacpub', 'btc', 'pts', 'farm', 'rtac', 'air'];
-const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.length + (/^(tethbtc|usdtbtc|tacbridged)$/.test(r.key) ? 1 : 0) : i; };
+const rank = (r) => { const i = FIRST.indexOf(r.key); return i < 0 ? FIRST.length + (/^(tethbtc|usdtbtc|tacbridged|xbtc-.+)$/.test(r.key) ? 1 : 0) : i; };
 
 export function placeOf(it) {
   const k = it.key;

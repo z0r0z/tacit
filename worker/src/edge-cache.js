@@ -11,7 +11,14 @@ export async function edgeServe(cache, req, url, cors, produce) {
   const key = edgeKey(url);
   try {
     const hit = await cache.match(key);
-    if (hit) return new Response(hit.body, { status: hit.status, headers: { ...Object.fromEntries(hit.headers), ...cors, 'X-Edge-Cache': 'hit' } });
+    if (hit) {
+      // the stored copy already carries the CORS headers it was made with, in the platform's lower-case spelling: set (not spread) ours over them, or the answer goes out with
+      // `access-control-allow-origin: *, *`, which a browser refuses
+      const headers = new Headers(hit.headers);
+      for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+      headers.set('X-Edge-Cache', 'hit');
+      return new Response(hit.body, { status: hit.status, headers });
+    }
   } catch { /* no cache this time */ }
   const res = await produce();
   if (res.status === 200 && /\bpublic\b.*\bmax-age=([1-9]\d*)/.test(res.headers.get('Cache-Control') || '')) {

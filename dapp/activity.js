@@ -427,3 +427,11 @@ export function makeRunner({ api, base, pub = () => null, btcConfirmed = async (
   });
   return { journal, relay, follow, wait };
 }
+
+// Activity as a file to keep (it is only held in this browser): one line each, newest first. `urlOf(item)` gives an item's transaction link, or ''.
+const csvCell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+const csvTime = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : '');
+export function actCsv(items, urlOf = () => '') {
+  const rows = items.map((it) => [csvTime(it.at), csvTime(it.end), it.label, it.status, it.height ?? '', it.hash ? urlOf(it) : ''].map(csvCell).join(','));
+  return ['started_utc,ended_utc,what,status,tacit_block,link', ...rows].join('\n') + '\n';
+}

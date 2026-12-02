@@ -180,6 +180,46 @@ test('a slow gateway is not waited for: the next is asked after the pause, its a
   assert.equal(asked[0], winner);
 });
 
+// A response whose body arrives in `n` chunks, `gap` ms apart (the link is slow but alive), or never (it stalls until the request is cancelled).
+const trickle = (bytes, n, gap, signal, stall = false) => new Response(new ReadableStream({
+  async start(c) {
+    if (stall) { await new Promise((_, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))); return; }
+    const step = Math.ceil(bytes.length / n);
+    for (let i = 0; i < bytes.length; i += step) { await new Promise((r) => setTimeout(r, gap)); c.enqueue(bytes.slice(i, i + step)); }
+    c.close();
+  },
+}), { status: 200 });
+
+test('a slow body that keeps flowing is not hedged: that is the link, and a second download beside it only shares it', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const fetchImpl = async (url, o) => {
+    asked.push(new URL(url).host);
+    const r = await good(url, o);
+    return asked.length > 1 ? r : trickle(new Uint8Array(await r.arrayBuffer()), 10, 40, o.signal);   // headers at once, then a chunk every 40 ms for 400 ms: slow, never quiet for the 100 ms pause
+  };
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 100 });
+  assert.ok(got.length > 0);
+  assert.equal(asked.length, 1, `the slow, flowing body was waited for, not duplicated (${asked.length} gateways asked)`);
+});
+
+test('a body that stalls IS hedged: nothing arrives for the pause, so the next gateway is asked and the stalled request is cancelled', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = []; let cancelled = false;
+  const fetchImpl = async (url, o) => {
+    asked.push(new URL(url).host);
+    if (asked.length > 1) return good(url, o);
+    o.signal.addEventListener('abort', () => { cancelled = true; });
+    return trickle(new Uint8Array(0), 1, 0, o.signal, true);   // headers at once, no bytes ever
+  };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 100 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1500, `not held up by the stall (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+  assert.equal(cancelled, true);
+});
+
 test('a gateway that fails at once starts the next one at once, not after the pause', async () => {
   const { cid, good } = await raceWorld();
   const asked = [];

@@ -14,9 +14,9 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=08a166b8"></script>
+<script src="/front-route.js?cb=c999bf64"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
-<link rel="preload" href="/swap/card.css?cb=35b41df1" as="style">
+<link rel="preload" href="/swap/card.css?cb=4116969b" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/newsreader-400i-latin.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
 <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=0b74a930">
+<link rel="modulepreload" href="/front/main.js?cb=06a0738d">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -56,7 +56,7 @@
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/tacit-address.js">
 <link rel="modulepreload" href="/bip352.js">
-<link rel="modulepreload" href="/evm-wallet.js?cb=ed67f38d">
+<link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
 <link rel="modulepreload" href="/identity-message.js">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/evm-account.js">
@@ -71,10 +71,11 @@
 <link rel="modulepreload" href="/address-id.js?cb=01f14d36">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/wallet-balances.js?cb=1cd3e7a4">
-<link rel="modulepreload" href="/portfolio.js?cb=fe14216a">
+<link rel="modulepreload" href="/portfolio.js?cb=b9e944ce">
 <link rel="modulepreload" href="/px-strip.js?cb=a9d5dc44">
 <link rel="modulepreload" href="/lp-zap.js?cb=1cc6342a">
 <link rel="modulepreload" href="/lockmint-auto.js?cb=596b11e2">
+<link rel="modulepreload" href="/chain-received.js">
 <link rel="modulepreload" href="/auto-claim.js?cb=85ec772b">
 <link rel="modulepreload" href="/reward-pop.js?cb=88973dac">
 <link rel="modulepreload" href="/gas-relay.js?cb=0dc734de">
@@ -89,13 +90,13 @@
 <link rel="modulepreload" href="/bridge-in.js?cb=5414e5a9">
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
-<link rel="modulepreload" href="/activity.js?cb=85580978">
+<link rel="modulepreload" href="/activity.js?cb=ae939f76">
 <link rel="modulepreload" href="/activity-preview.js?cb=7aa373c2">
 <link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
 <link rel="modulepreload" href="/swap/slip.js?cb=b2233769">
-<link rel="modulepreload" href="/front/tac.js?cb=b2060e8b">
+<link rel="modulepreload" href="/front/tac.js?cb=a2f0eb82">
 <link rel="modulepreload" href="/chain/live.js?cb=a3a0ff7f">
 <!-- preload:end -->
 <style>
@@ -939,6 +940,25 @@ html.hx-pin .hw:not(:has(#hw-p:not([hidden]))) { opacity: 0; visibility: hidden;
 .ig-go { font-size: 16px; color: var(--mute); transition: transform .3s var(--spring), color .15s; }
 @media (hover: hover) { .ig-l a:hover .ig-go { transform: translate(2px, -2px); color: var(--ink); } .ig-l a:hover .ig-n small { color: var(--ink); } .ig-l a:hover .ig-lg { transform: translateY(-2px); } }
 .ig-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Community: a glimpse of /crowd/ under the integrations, four cards that each open their part of it */
+.cw { padding-top: 72px; }
+.cw-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 0 0 14px; }
+.cw-h h2 { margin: 0; }
+.cw-h > a { font-size: 13px; color: var(--ink); text-underline-offset: 3px; }
+.cw-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cw-l li { display: flex; min-width: 0; }
+.cw-l a { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 18px; color: inherit; text-decoration: none; border: 1px solid var(--hair); border-radius: 16px; transition: border-color .15s, transform .3s var(--spring); }
+.cw-art { display: flex; height: 36px; margin-bottom: 6px; }
+.cw-art img { width: 36px; height: 36px; flex: 0 1 36px; min-width: 0; object-fit: cover; border-radius: 9px; image-rendering: pixelated; box-shadow: 0 0 0 2px var(--paper); }
+.cw-art img + img { margin-left: -3px; }
+.cw-l li:nth-child(2) .cw-art img + img { margin-left: 8px; }
+.cw-art img.round { border-radius: 50%; image-rendering: auto; }
+.cw-l b { font: 400 34px/1 var(--serif); letter-spacing: -.01em; font-variant-numeric: lining-nums tabular-nums; }
+.cw-w { font-size: 13px; line-height: 1.4; color: var(--mute); }
+@media (hover: hover) { .cw-l a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
+.cw-l a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 900px) { .cw-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .cw { padding-top: 48px; } .cw-l { gap: 10px; } .cw-l a { padding: 14px; } .cw-l b { font-size: 28px; } }
 @media (max-width: 640px) {
   .ig { padding-top: 88px; }
   .ig-l { grid-template-columns: minmax(0, 1fr); }
@@ -2506,7 +2526,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 #mh-action-menu button[data-due]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); }
 </style>
 <!-- the hero tile is drawn with the swap card's parts (swap/card.js, which the Swap tab mounts): its styles, after the page's own -->
-<link rel="stylesheet" href="/swap/card.css?cb=35b41df1" media="print">
+<link rel="stylesheet" href="/swap/card.css?cb=4116969b" media="print">
 <!-- chrome:head:begin inline -->
 <style>
 /* The header's page links and the footer, as every page that wears them draws them. The markup is made by build/chrome.mjs and stamped
@@ -2797,7 +2817,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=1894f0cf" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -2877,6 +2897,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -3192,6 +3213,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </ul>
     <p class="ig-p">In the press: <a href="https://www.bankless.com/read/tacit-a-new-take-on-confidential-bitcoin-defi" rel="noopener noreferrer">Bankless, “Tacit: A New Take on Confidential Bitcoin DeFi” ↗</a></p>
   </section>
+  <!-- crowd-preview:begin -->
+  <section class="cw" aria-labelledby="cw-h">
+    <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">30,067 in the crowd →</a></div>
+    <ul class="cw-l">
+      <li><a href="/crowd/#code"><span class="cw-art" aria-hidden="true"><img src="/crowd/avatars/0xc0de4c0ffee.png?v=70cb77b0" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/nerderlyne.jpg?v=b8b39a4b" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"><img src="/crowd/avatars/pucedoteth.jpg?v=2423a428" alt="" width="36" height="36" loading="lazy" decoding="async" class="round"></span><b>8</b><span class="cw-w">GitHub contributors</span></a></li>
+      <li><a href="/crowd/#nodes"><span class="cw-art" aria-hidden="true"><img src="/crowd/logos/src-co.svg?v=e0602138" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/logos/dnzn-labs.png?v=86b031f6" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>2</b><span class="cw-w">nodes: SRC CO and DNZN LABS</span></a></li>
+      <li><a href="/crowd/#swarm"><span class="cw-art" aria-hidden="true"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>3,395</b><span class="cw-w">in the prover swarm</span></a></li>
+      <li><a href="/crowd/#nfts"><span class="cw-art" aria-hidden="true"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="" width="36" height="36" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="" width="36" height="36" loading="lazy" decoding="async"></span><b>4,351</b><span class="cw-w">NFT wearers</span></a></li>
+    </ul>
+  </section>
+  <!-- crowd-preview:end -->
   </div>
   </main>
 
@@ -3384,6 +3416,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=0b74a930"></script>
+<script type="module" src="/front/main.js?cb=06a0738d"></script>
 </body>
 </html>

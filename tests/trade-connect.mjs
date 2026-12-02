@@ -45,15 +45,21 @@ const BROWSER_WALLET = `(() => {
   window.addEventListener('eip6963:requestProvider', announce); announce();
 })();`;
 
+// Brave's own wallet beside another wallet: it is not announced, and is only at window.braveEthereum (the other wallet holds window.ethereum).
+const BRAVE_WALLET = `(() => {
+  window.braveEthereum = { isBraveWallet: true, async request({ method }) { if (method === 'eth_requestAccounts' || method === 'eth_accounts') return ['${ACCOUNT}']; if (method === 'eth_chainId') return '0x1'; throw new Error('stub: ' + method); }, on() {}, removeListener() {} };
+})();`;
+
 let n = 0, fails = 0;
 const ok = (c, s) => { if (c) { n++; console.log('  ok   ' + s); } else { fails++; console.log('FAIL   ' + s); } };
 const text = (page, sel) => page.evaluate((s) => document.querySelector(s)?.textContent || '', sel);
 const until = (page, fn, arg, timeout = 60000) => page.waitForFunction(fn, arg, { timeout });
 
-async function openPage(viewport, { browserWallet = false, phone = false } = {}) {
+async function openPage(viewport, { browserWallet = false, braveWallet = false, phone = false } = {}) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport, colorScheme: 'light', ...(phone ? { hasTouch: true, isMobile: true } : {}) });
   if (browserWallet) await ctx.addInitScript(BROWSER_WALLET);
+  if (braveWallet) await ctx.addInitScript(BRAVE_WALLET);
   const ok200 = (body) => ({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
   for (const h of RPC_HOSTS) await ctx.route(`https://${h}/**`, (r) => r.fulfill(ok200({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'not served in this test' } })));
   await ctx.route(/^https:\/\/api\.tacit\.finance\//, (r) => { const p = new URL(r.request().url()).pathname; return r.fulfill(ok200(/preauth-sales$/.test(p) ? sales : /bid-intents$/.test(p) ? bids : asset)); });
@@ -149,6 +155,18 @@ try {
   await p.click('#wallet-chip'); await p.click('.bsheet.top [data-leave]');
   await p.reload(); await p.waitForSelector('#wallet-chip'); await p.waitForTimeout(1200);
   ok((await chip(p)).label === 'Connect', 'after Disconnect a reload stays disconnected');
+  await r.browser.close();
+
+  // Brave's wallet beside another one: listed too, and it connects
+  r = await openPage({ width: 1280, height: 900 }, { browserWallet: true, braveWallet: true });
+  p = r.page;
+  await p.click('#wallet-chip');
+  await p.waitForSelector('.bsheet.top .picker');
+  const braveNames = await p.$$eval('.bsheet.top .picker .way', (b) => b.map((x) => x.textContent.trim()));
+  ok(braveNames.length === 3 && ['Test Wallet', 'Brave Wallet', 'WalletConnect'].every((x) => braveNames.includes(x)), `Brave Wallet is listed beside an announced wallet and WalletConnect (${braveNames.join(', ')})`);
+  await p.click('.bsheet.top .picker .way:has-text("Brave Wallet")');
+  await until(p, () => document.querySelector('#wallet-dot').classList.contains('on'), null, 10000);
+  ok((await chip(p)).label === '0x1234…5678', 'choosing it connects Brave Wallet');
   await r.browser.close();
 
   // a phone: nothing to tap in the first screen but the bar at the foot, which leads to the ticket

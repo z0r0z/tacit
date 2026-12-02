@@ -124,6 +124,16 @@ try {
     ok(!s.errors.length, `with no error in the page${s.errors.length ? ': ' + s.errors.slice(0, 2).join(' | ') : ''}`);
     await s.ctx.close();
   }
+  // 3b. a link followed before the boards answer is not undone when they do
+  for (const probe of ['no', 'never']) {
+    const s = await open(probe); await s.page.goto(BASE + '/', { waitUntil: 'load' });
+    await s.page.waitForSelector('#hx-body .hx-h');
+    await s.page.evaluate(() => { location.hash = 'card=bridge:btc'; });
+    await s.page.waitForTimeout(6000);
+    const go = await s.page.evaluate(() => document.querySelector('#hx-go')?.textContent.trim() || '');
+    ok(go === 'Sign in to bridge', `a link to the bridge followed at once stays on the bridge (boards: ${probe}; button "${go}")`);
+    await s.ctx.close();
+  }
   // 4. boards that never answer
   {
     const s = await open('never'); const t0 = Date.now(); await s.page.goto(BASE + '/', { waitUntil: 'load' });

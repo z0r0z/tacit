@@ -331,6 +331,9 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     lastBase = p ? { base: p.base, until: p.until ?? Infinity, at: now } : null;
     return p?.base ?? null;
   }
+  // (the last list asked for stays at hand: a page that has just asked for the total reads the notes behind it from here, without asking the leader again)
+  let incomingList = [];
+  const listIncoming = async () => (incomingList = await incomingNotes());
   const INCOMING_MAX = 1000;
   async function incomingNotes() {
     await ready();
@@ -688,9 +691,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     worth: async () => worthOf(balance(), await rate()),
     settling: () => settling() > 0n || held().length > 0,
     async incoming() {
-      return (await incomingNotes()).reduce((t, x) => t + x.units, 0n);
+      return (await listIncoming()).reduce((t, x) => t + x.units, 0n);
     },
-    incomingNotes,
+    incomingNotes: listIncoming,
+    incomingLast: () => incomingList,
+    // the chain's height as the leader reads it, or null: a page dates what it first saw by it
+    height: async () => { const s = await leader.state().catch(() => null); return Number.isSafeInteger(s?.height) ? s.height : null; },
     async noteList() {
       await ready();
       const r = await rate();

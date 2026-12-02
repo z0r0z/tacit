@@ -32,7 +32,7 @@
 <link rel="preconnect" href="https://tacit-points.onrender.com" crossorigin>
 <!-- preload-roots: /rewards/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/rewards/app.js?cb=b14eb89d">
+<link rel="modulepreload" href="/rewards/app.js?cb=b2f889af">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/confidential-names.js?cb=5a3ba07b">
 <link rel="modulepreload" href="/tacit-address.js">
@@ -40,9 +40,9 @@
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/tac-airdrop.js">
-<link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
+<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
-<link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
+<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
@@ -53,7 +53,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/trade/rewards-dot.js?cb=31450ff3">
-<link rel="modulepreload" href="/rewards/earn.js?cb=74689244">
+<link rel="modulepreload" href="/rewards/earn.js?cb=78cb3cf1">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/trade/lp-campaign.js?cb=8da1c942">
 <link rel="modulepreload" href="/vault/deployments.js?cb=02c84743">
@@ -653,7 +653,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=1894f0cf" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -707,6 +707,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -759,6 +760,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           </div>
         </details>
         <a class="ern" id="tk-row" href="/tasks/"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><span class="rt"><b>Tasks</b><small>Small jobs paid in TAC</small></span><span class="ra"><b id="tk-f"></b><small>TAC left</small></span><span class="go o">Open</span></a>
+        <a class="ern" id="tb-row" href="/#/chains/bridge" hidden><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h3.7a2 2 0 0 1 0 4H9.5h4.2a2 2 0 0 1 0 4H9.5M10 8v8M11.5 6.5V8m0 8v1.5"/></svg></span><span class="rt"><b>tETH on Bitcoin</b><small><span>Bridge tETH to Bitcoin and hold it there: TAC each day</span><span id="tb-back"></span></small></span><span class="ra"><b id="tb-f"></b><small>TAC a day per tETH</small></span><span class="go o">Bridge</span></a>
       </div>
       <nav class="uses" aria-label="What you can do with TAC"><span>With TAC</span><a href="/tac/" title="Stake TAC privately on the Tacit chain">Stake</a><a href="/tac/#pay" title="Pay TAC privately on the Tacit chain">Pay</a><a href="/trade/tac/" title="Buy or sell TAC">Trade</a><a href="/vault/" title="Borrow against your TAC">Borrow</a><a href="/#tac/pool/shield" title="Shield TAC on Bitcoin">Bitcoin</a></nav>
       <p class="tok" id="tok"><svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg><span>TAC token</span><code><span class="full">0xA1313eb9f3A445606D9583bcAc3ebeB56a858279</span><span class="short">0xA1313e…858279</span></code><button type="button" data-copy="0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" data-said="Token address copied">Copy</button><a href="https://etherscan.io/token/0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" target="_blank" rel="noopener noreferrer">Etherscan ↗</a></p>
@@ -792,6 +794,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/rewards/app.js?cb=b14eb89d"></script>
+<script type="module" src="/rewards/app.js?cb=b2f889af"></script>
 </body>
 </html>

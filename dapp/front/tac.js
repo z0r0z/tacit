@@ -1,7 +1,7 @@
 // TAC's page. index.html imports this when TAC's page opens (its address, /tac/, preloads it) or a link to it is pointed at, and calls
 // install() with what this code reads from its module: let and var bindings are read as ctx.X, so their changes there are seen here.
 export default function install(ctx) {
-const { $, $$, ADDR, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
+const { $, $$, ADDR, chainRecvRows, chainRecvCsv, BR, BRM, BR_SEEN, BR_TO_ON, BSW, BTC, BTC_TOKENS, CETH_POOL_ASSET_ID, CHAIN_HOP_WAIT, CHAIN_SWEEP, CSEND, E10, FLASH, HELD, HX, HXWB, MEMPOOL, NOTIFY_KEY, P, PERMIT_WAIT, S, TACB, TACSEND, TAC_BOOK, TAC_BTC_ID, TAC_POOL_ASSET_ID, TK, TPG_FLOOR, TPG_KNOWN, TPG_KNOWN_AT, TPX, XA, acctUsed, actBtc, addressId, ago, assetSendForm, brAct, brBridgeNow, brCheckText, brDiscover, brFail, brFirst, brId, brList, brLineWaiting, brHolds, brLongReason, brMarked, brPaid, brPrepSet, brPrepState, brPrepTick, brPreps, brRecords, brRow, brSplitDone, brSplitFee, brSplitLooking, brTagged, brTk, brTransfers, brTry, brUx, brWhy, bridgeRunAll, bridgeRunMerge, bswHas, bswMod, bswOpen, bswTick, bulkFee, busy, byValue, bytesToHex, calmMotion, chainAhead, chainCap, chainCapLine, chainClient, chainHeld, chainHopRun, chainInRun, chainMark, chainMods, chainNotTo, chainOn, chainOutRun, chainOverCap, chainPayRun, chainQuote, chainRecipient, chainSaid, chainScan, chainSentLine, chainSettle, chainShieldAhead, chainShieldRun, chainSweepFee, chainWarm, chainWayOf, chainWrapWarm, clearField, connect, copy, countAll, dashSoon, decodeTacitAddress, depositCallout, devBal, devOn, errText, ethCall, evm, fastRoute, fmt, freeNotes, gasNow, getDeviceMods, getUx, hexToBytes, html, hxChainEth, hxDevAny, hxLive, hxPreset, hxUsd, hxWalletBal, hxWalletBals, hxWays, keep, keyRow, load, loadBridge, loadBtc, loadHeld, loadTacHoldings, loadTacPrice, loadTacit, mergeSend, mount, multicall, nameAddrM, needKey, onEdit, openAddresses, openSheet, opsCompared, ownNow, parseUnits, payer, payingAccount, plain, planAll, planMerge, planPick, privateOf, qrModule, quoteErr, readPublicTac, render, rerender, resolveTo, resolveToM, satsFmt, say, sayErr, scanPrivate, segSub, setNotify, setPayer, heldParts, shLookingNote, short, shown, shownAs, sig, sleep, spendable, startNote, stepLi, store, strip, syncLink, tacPageOpen, tacPublicNow, tacWrapNow, tacitIsMine, tacitLanes, takeDraft, tcardQuoteSoon, toSelf, toast, tokOutNow, tokenSync, tokenWallet, tpgAct, tpgBusy, tpgPrice, viewAddr, vouchers, walletPriv, warn, wireFinish, wireSub, withKey, xoOn, xoOut, xoShown, your, txLink, chainShieldCost, chainCostPct, chainCostWorth, chainCostBlockLine } = ctx;
 const TCD_FILL = { at: 0 };   // (a Stake press made before the wallet's TAC was read: see tcardStakeFill)
 function idMark(a, size = 40) {
   const h = addressId(a).replace(/·/g, ''), hue = Math.round((parseInt(h.slice(0, 2), 16) / 256) * 360);
@@ -1422,6 +1422,27 @@ function tcdFlow(way) {
     wrap: (run) => { const fail = run.fail; run.fail = (el, e) => { if (ctx.TCARD.flow === f) { ctx.TCARD.flow = null; tcdFlowPaint(); } return fail(el, e); }; },
   };
 }
+// What this account has been paid on the Tacit chain, as this device saw it (chain-received.js): newest first, the last few, and the whole list as a CSV for a record.
+const RCV_SHOW = 8;
+const rcvWhen = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function tcardRecvPaint() {
+  const el = $('#tcd-rcv');
+  if (!el || !S.key) return;
+  const rows = chainRecvRows(), more = rows.length - RCV_SHOW;
+  const v = !rows.length
+    ? html`<p class="note">Payments sent to you on the Tacit chain are listed here as this device sees them, with the amount, the time and the block. Keep this page open while you wait for one, or open it afterwards.</p>`
+    : html`<p class="tcd-rcv-h">Paid to you <small>as this device saw them</small></p>
+      <ul class="tcd-rcv-l">${rows.slice(0, RCV_SHOW).map((r) => html`<li><b class="num">+${fmt(r.units, 8, 4)}</b> TAC <span>${rcvWhen(r.at)}${r.h != null ? html` · Tacit block <span class="num">${r.h}</span>` : ' · landing'}</span></li>`)}</ul>
+      ${more > 0 ? html`<p class="note">and ${more} earlier</p>` : ''}
+      <button class="link" type="button" id="tcd-rcv-csv">Download all ${rows.length} as a CSV</button>
+      <p class="note">The time is when this device first saw the payment; the block is the Tacit block it was seen in. A payment made while this page was closed is listed the next time it is open, with that later time.</p>`;
+  if (el.__h !== v.s) { el.__h = v.s; mount(el, v); const b = $('#tcd-rcv-csv', el); if (b) b.onclick = tcardRecvCsv; }
+}
+function tcardRecvCsv() {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([chainRecvCsv()], { type: 'text/csv' })), download: 'tacit-chain-received.csv' });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4e3);
+}
+document.addEventListener('tacit-chain-received', () => tcardRecvPaint());
 function tcardForm() {
   const tab = ctx.TCARD.tab, key = !!S.key, line = TCD_LINE[tab] ? html`<p class="tcd-line">${TCD_LINE[tab]}</p>` : '';
   if (tab === 'receive') {
@@ -1437,6 +1458,7 @@ function tcardForm() {
       ${navigator.share ? html`<button class="btn ghost tcd-go" type="button" id="tcd-share">Share your pay link</button>` : ''}
       ${keyRow('Your Tacit address', S.key.tacit || '', 'Tacit address', '', { fold: 44, qr: true })}
       <button class="btn ghost tcd-go" type="button" id="tcd-scan">Scan for payments</button><div class="status" role="status" id="tcd-st"></div>
+      <div class="tcd-rcv" id="tcd-rcv" aria-live="polite"></div>
       ${chainOn() ? html`<div class="tpq" id="tcd-pq"></div>` : ''}`;
   }
   const go = !key ? 'Sign in' : { shield: homeStakeCard() ? 'Stake TAC' : 'Shield TAC', send: 'Send privately', withdraw: { wallet: 'Withdraw to your wallet', pool: 'Move to the private pool', btc: 'Move toward Bitcoin' }[ctx.TCARD.dest] }[tab];
@@ -1469,6 +1491,7 @@ function tcardWire(el) {
   if (ln) { ln.value = TCL.name; let t = 0; ln.oninput = () => { clearTimeout(t); t = setTimeout(() => tcardLinkName(ln.value), 500); }; }
   if (share) share.onclick = () => navigator.share({ title: 'Pay me in TAC', url: tcardLinkUrl() }).catch(() => {});
   if ($('#tcd-linkrow', el)) { $('#tcd-linkrow', el).__h = null; tcardLinkPaint(); }
+  if ($('#tcd-rcv', el)) { $('#tcd-rcv', el).__h = null; tcardRecvPaint(); }
   const scan = $('#tcd-scan', el);
   if (scan) scan.onclick = () => busy(scan, async () => {
     const st = $('#tcd-st'), api = await tacPool();

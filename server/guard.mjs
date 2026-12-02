@@ -36,8 +36,13 @@ export function makeGuard({ env = {}, now = () => Date.now(), lag = null, random
   const state = { get shedding() { return shedding; }, get lagMs() { return Math.round(lateMs()); }, get polls() { return polls; }, get shed() { return shedCount; } };
 
   // null: go on; else { status, retryAfter } to answer with. `done()` must be called when a sheddable request ends.
-  function admit(method, url) {
+  // A page watching the board is not turned away for the fleet's polling: a read that is kept, or already in flight, costs nothing, and while overloaded one read per address is still let
+  // through (up to `leaders` of them at once) so the answer is made and then shared. Only a read that is not shared, or a poll that is not a read (the fleet's own POSTs), is shed.
+  const leaders = num('SHED_MICRO_LEADERS', 8);
+  const shared = (key) => { const hit = kept.get(key); return (hit && hit.until > now()) || flying.has(key) || flying.size < leaders; };
+  function admit(method, url, key = null) {
     if (off || !isShed(method, url)) return { ok: true, done() {} };
+    if (key && isMicro(method, url) && shared(key)) return { ok: true, done() {} };
     const l = lateMs();
     if (shedding ? l < lagOff : l > lagOn) shedding = !shedding;
     if (shedding || polls >= maxPolls) { shedCount++; return { ok: false, status: 503, retryAfter: 10 + Math.floor(random() * 30) }; }

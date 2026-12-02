@@ -1,5 +1,5 @@
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
-import { makeWallet, UserStopped } from '/trade/wallet.js?cb=01f7db31';
+import { makeWallet, UserStopped } from '/trade/wallet.js?cb=497e124b';
 import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=9c8b4133';
 

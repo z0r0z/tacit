@@ -23,12 +23,12 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=a154f677">
-<link rel="modulepreload" href="/trade/connect.js?cb=7c560a8f">
+<link rel="modulepreload" href="/shop/app.js?cb=6ecfeeb8">
+<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
+<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
@@ -40,12 +40,14 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=aeb994e1">
-<link rel="modulepreload" href="/shop/cards.js?cb=6303e437">
-<link rel="modulepreload" href="/shop/cards-private.js?cb=52a679ff">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=0deb95fc">
+<link rel="modulepreload" href="/shop/cards.js?cb=d89ad07e">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=ef216c9b">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
-<link rel="modulepreload" href="/shop/offers.js?cb=8fa48351">
+<link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
+<link rel="modulepreload" href="/shop/market.js?cb=0491ec57">
+<link rel="modulepreload" href="/shop/market-core.js?cb=1cb569b0">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
 <link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
@@ -217,6 +219,12 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 @media (hover: hover) { .tabs .tab:hover:not([aria-selected="true"]), .kcs .kc:hover:not([aria-pressed="true"]) { border-color: var(--ink); } }
 .kcs { display: flex; flex-wrap: wrap; gap: 6px; }
 .kcs .kc { display: inline-flex; align-items: center; gap: 6px; }
+/* collection and sort pills: quiet by default, a soft fill when chosen, no hard inversion */
+.kcs .kc { min-height: 32px; padding: 4px 11px; font-size: 12.5px; border-color: color-mix(in srgb, var(--ink) 14%, transparent); color: var(--mute); transition: background-color .15s, color .15s, border-color .15s; }
+.kcs .kc small { opacity: .6; font-size: 11px; }
+.kcs .kc[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 38%, transparent); }
+.kcs .kc[aria-pressed="true"] small { opacity: .8; }
+#cards .kcs { gap: 6px; } .kcs .kc.sellgo { margin-left: auto; color: var(--ink); border-color: color-mix(in srgb, var(--orange) 55%, transparent); } #cards .kcs + .kcs { margin-top: 8px; }
 .kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
 .kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
 .kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
@@ -314,7 +322,7 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .salestats b { font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .salestats em { font-style: normal; font-size: 11.5px; color: var(--mute); }
 @media (max-width: 520px) { .salestats { grid-template-columns: 1fr 1fr; } .salestats > div:last-child { grid-column: 1 / -1; } }
-.justsold { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 10px 0 0; font-size: 13px; color: var(--mute); }
+.justsold { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 10px 0 14px; font-size: 13px; color: var(--mute); }
 .justsold b { color: var(--ink); font-weight: 500; }
 .justsold .cprice { display: inline-flex; font-size: 13px; color: var(--ink); }
 .jsdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
@@ -400,6 +408,39 @@ html.cm-open { overflow: hidden; }
 .cm-offers { margin: 18px 0 0; }
 .cm-offers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
 .cm-offers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.offershelf { margin: 12px 0 0; display: grid; gap: 10px; max-width: 780px; }
+.ofcard { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--hair-2); border-radius: 14px; background: var(--card); }
+.ofcard.rising { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 5%, var(--card)); }
+.ofhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--mute); }
+.ofbadge { padding: 2px 9px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11.5px; letter-spacing: .02em; }
+.ofcard.rising .ofbadge { background: var(--orange); color: #1a1205; }
+.ofwhat { color: var(--ink); font-weight: 500; } .ofwho { margin-left: auto; } .ofwho a { color: var(--ink); }
+.ofbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 8px 22px; align-items: center; }
+.ofbody:not(:has(.ofsvg)) { grid-template-columns: 1fr; }
+.offerhint { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--orange) 60%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 6%, transparent); font-size: 13.5px; }
+.offerhint span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; } .offerhint .tk { margin-right: 2px; } .offerhint .usd { font-style: normal; color: var(--mute); margin-left: 4px; } .offerhint .linkbtn { margin-left: auto; font-weight: 500; }
+.ofexplain { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; line-height: 1.55; color: var(--mute); } .ofexplain b { color: var(--ink); font-weight: 500; }
+.ofnow { display: grid; gap: 2px; } .ofnow small { color: var(--mute); font-size: 12px; }
+.ofp { display: block; white-space: nowrap; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ofp .tk { width: 22px; height: 22px; vertical-align: -4px; } .ofp .usd { display: block; font-style: normal; font-size: 13px; font-weight: 400; color: var(--mute); }
+.ofsvg { width: 100%; max-width: 380px; height: auto; justify-self: end; overflow: visible; }
+.ofsvg .past { stroke: var(--orange); stroke-width: 4; stroke-linecap: round; }
+.ofsvg .base { stroke: var(--hair-2); stroke-width: 1; } .ofsvg .end { fill: none; stroke: var(--mute); stroke-width: 2; }
+.ofsvg .fut { stroke: var(--mute); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; opacity: .7; }
+.ofsvg .dot { fill: var(--orange); stroke: var(--card); stroke-width: 2; }
+.ofsvg .lab { fill: var(--mute); font-size: 11.5px; font-family: inherit; } .ofsvg .lab.now { fill: var(--ink); font-weight: 600; }
+.ofmeta { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ofhow { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--mute); }
+.ofcard > .btn { width: auto; justify-self: start; min-height: 42px; padding: 8px 18px; margin: 4px 0 0; }
+.ofmake .btn { width: auto; min-height: 40px; padding: 8px 16px; }
+.sellto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sellto h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--mute); }
+.selllist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.selllist li { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; }
+.selllist .btn { width: auto; min-height: 38px; padding: 6px 14px; font-size: 13px; }
+.sl-art .art { display: block; width: 44px; aspect-ratio: 1; border-radius: 8px; object-fit: cover; image-rendering: pixelated; background: var(--skel); }
+@media (max-width: 560px) { .ofbody { grid-template-columns: 1fr; } .ofsvg { justify-self: stretch; max-width: none; } .ofwho { margin-left: 0; } .ofcard > .btn, .ofmake .btn { width: 100%; justify-self: stretch; } }
+.cm-offers .ofcard { margin: 0 0 10px; }
 .cm-offers li { display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
 .of-p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .of-p .tk { width: 16px; height: 16px; } .of-p .usd { font-style: normal; font-weight: 400; font-size: 12px; color: var(--mute); }
@@ -408,6 +449,30 @@ html.cm-open { overflow: hidden; }
 .floorline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 10px; font-size: 13px; }
 .floorline b { font-weight: 500; } .floorline span { color: var(--mute); font-size: 12px; } .floorline .tk { width: 16px; height: 16px; vertical-align: -3px; }
 .floorline .usd { font-style: normal; color: var(--mute); font-size: 12px; }
+.cm-offers li { grid-template-columns: 1fr auto; align-items: center; }
+.cm-offers li .of-w { grid-column: 1; } .cm-offers li .btn, .cm-offers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; width: auto; min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.cm-offers li .linkbtn { padding: 0; min-height: 0; }
+.cm-offers > .btn { margin: 10px 0 0; }
+.offerform { margin: 12px 0 0; max-width: 560px; gap: 14px; }
+.offerform h3 { margin: 0 0 2px; }
+.offerform .sf-label { margin: 0 0 6px; }
+.offerform .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--hair-2); border-radius: 12px; }
+.offerform .seg .curopt { min-height: 38px; border: 0; border-radius: 9px; font-size: 13.5px; }
+.offerform .seg .curopt:has(input:checked) { background: var(--ink); color: var(--paper); box-shadow: none; }
+.offerform .seg .curopt .tk { width: 18px; height: 18px; }
+.offerform .pricein { min-height: 50px; } .offerform .pricein input { font-size: 19px; }
+.offerform .askline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0; font-size: 12.5px; color: var(--mute); } .offerform .askline b { color: var(--ink); font-weight: 500; }
+.offerform .askline .guidefill { margin: 0; display: flex; gap: 6px; flex-wrap: wrap; } .offerform .askline .kc { padding: 4px 10px; font-size: 12px; }
+.offerform .oclimb { justify-self: start; font-size: 13px; }
+.offerform .to { margin: 0; }
+.offerform .hint { margin: 0; font-size: 12.5px; color: var(--mute); min-height: 1.4em; }
+.ofactions { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; } .ofactions .btn { width: 100%; margin: 0; }
+.cnote.ok { color: var(--ok); }
+.yoffers { margin: 14px 0 0; } .yoffers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.yoffers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.yoffers li { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.yoffers li .of-w { grid-column: 1; } .yoffers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; }
+.floorline .linkbtn { font-size: 12.5px; margin-left: auto; }
 .cm-hist { margin: 20px 0 0; }
 .cm-hist h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
 .cm-hist ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 190px; overflow-y: auto; }
@@ -717,7 +782,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=1894f0cf" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -762,6 +827,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -817,7 +883,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=a154f677"></script>
+<script type="module" src="/shop/app.js?cb=6ecfeeb8"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">

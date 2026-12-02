@@ -50,6 +50,15 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
   r = mk({ chain: U(11.6), spend: { eth: U(0.01) } }); r.fn(); ok(r.env.HX.send === 'eth', 'private ETH in the pool still comes first');
   r = mk({ chain: 0n, wallet: T(26) }); r.fn(); ok(r.env.HX.send === 'wtac', 'with nothing on the chain it is wallet TAC, as before');
   r = mk({ chain: U(11.6) }); r.env.HX.sendPick = true; ok(r.fn() === false && r.env.HX.send === 'wtac', 'a source the person picked is not touched');
+  // chain TAC is the default over pool TAC (a pool payment is a claim for the receiver, with a relay fee)
+  r = mk({ chain: U(500), spend: { tac: U(10) }, send: 'eth' }); ok(r.fn() === true && r.env.HX.send === 'ctac', 'pool TAC and chain TAC both held: the chain is the default, whatever the sizes');
+  r = mk({ chain: U(500), spend: { tac: U(10) }, send: 'tac' }); ok(r.fn() === true && r.env.HX.send === 'ctac', 'and an unpicked pool TAC source moves to it');
+  r = mk({ chain: U(500), spend: { tac: U(10) }, send: 'tac' }); r.env.HX.sendPick = true; ok(r.fn() === false && r.env.HX.send === 'tac', 'a pool TAC source the person picked (or a link named) stays');
+  r = mk({ chain: 0n, spend: { tac: U(10) }, send: 'eth' }); r.fn(); ok(r.env.HX.send === 'tac', 'with nothing on the chain, pool TAC is still the default');
+  r = mk({ chain: U(500), spend: { eth: U(0.01), tac: U(10) }, send: 'tac' }); ok(r.fn() === true && r.env.HX.send === 'ctac', 'an unpicked pool TAC source moves to the chain even with private ETH held');
+  r = mk({ chain: U(500), spend: { eth: U(0.01), tac: U(10) }, send: 'eth' }); ok(r.fn() === false && r.env.HX.send === 'eth', 'but a current source with funds, ETH, is left alone');
+  r = mk({ chain: U(500), spend: { cusd: U(5) }, send: 'eth' }); r.fn(); ok(r.env.HX.send === 'cusd', 'cUSD still comes before chain TAC, as before');
+  r = mk({ chain: U(500), spend: { tac: U(10) }, send: 'tac' }); r.env.HX.amt = '150'; ok(r.fn() === false && r.env.HX.send === 'tac', 'once an amount is typed the source is not re-chosen');
 }
 
 // ---------- chainPayShieldSize ----------
@@ -71,7 +80,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
 {
   const route = cut('const hxChainWalletRoute = ', '\nconst hxSendHeld');
   const mk = (o = {}) => {
-    const env = { chainOn: () => true, S: { key: { tacit: 'tacit1mine' }, address: '0xa' }, HX: { send: o.send ?? 'wtac', rcpt: o.rcpt ?? 'tacit1theirs' }, hxSendMe: () => !!o.me, hxRcptKind: () => o.kind ?? '', chainLaneIn: () => (o.lane === false ? null : 'lane'), HXWB: { who: '0xa', at: o.read === false ? 0 : 1 }, hxChainEth: () => !!o.eth };
+    const env = { chainOn: () => true, S: { key: { tacit: 'tacit1mine' }, address: '0xa' }, HX: { send: o.send ?? 'wtac', rcpt: o.rcpt ?? 'tacit1theirs' }, hxSendMe: () => !!o.me, hxRcptKind: () => o.kind ?? '', hxRcptLane: () => (o.lane === false ? null : 'lane'), HXWB: { who: '0xa', at: o.read === false ? 0 : 1 }, hxChainEth: () => !!o.eth };
     const names = Object.keys(env);
     return new Function(...names, `${route}; return hxChainWalletRoute;`)(...names.map((n) => env[n]));
   };
