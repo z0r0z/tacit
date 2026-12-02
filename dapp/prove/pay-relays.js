@@ -14,7 +14,7 @@ const STATE_TEXT = { listed: 'listed', below: 'under the minimum: not shown to w
 const faces = new Map();
 const face = (a) => {
   if (!faces.has(a)) faces.set(a, `data:image/svg+xml;base64,${btoa(invaderSvg(a, 64))}`);
-  return `<img class="inv" src="${faces.get(a)}" width="22" height="22" alt="">`;
+  return `<img class="inv" src="${faces.get(a)}"${/^0x[0-9a-fA-F]{40}$/.test(a) ? ` data-pfp="${a}"` : ''} width="22" height="22" alt="">`;
 };
 const day = (s) => new Date(s * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 

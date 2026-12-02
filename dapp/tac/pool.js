@@ -45,7 +45,12 @@ const txLink = (txid) => {
   const a = document.createElement('a');
   a.href = `https://mempool.space/tx/${txid}`; a.target = '_blank'; a.rel = 'noopener noreferrer';
   a.textContent = `${txid.slice(0, 10)}…`;
-  return a;
+  const x = document.createElement('a');   // the same transaction on tacitscan, an independent reader of Tacit assets
+  x.href = `https://tacitscan.io/tx/${txid}`; x.target = '_blank'; x.rel = 'noopener noreferrer';
+  x.className = 'xs'; x.textContent = 'tacitscan ↗';
+  const f = document.createDocumentFragment();
+  f.append(a, x);
+  return f;
 };
 const lc = (s) => String(s || '').toLowerCase();
 const escMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -59,7 +64,7 @@ const fromHex = (h) => Uint8Array.from(String(h).match(/../g) || [], (x) => pars
 
 export function errText(e) {
   if (e?.said) return e.message;
-  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong');
+  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
   if (e?.code === 4001 || /user (rejected|denied)|rejected the request|denied transaction|no wallet selected/i.test(m)) return 'Cancelled in your wallet.';
   if (e?.unlockCancelled || e?.name === 'NotAllowedError') return 'Cancelled.';
   if (/insufficient sats|no plain-sats|not enough (?:signet )?sats/i.test(m)) return 'Not enough BTC at your Bitcoin address for this and its network fee.';
@@ -68,7 +73,7 @@ export function errText(e) {
   if (/\bHTTP 5\d\d\b/.test(m)) return 'The service is busy. Try again in a moment.';
   if (e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || /^the quota has been exceeded\.?$|^failed to execute 'setItem' on 'storage'/i.test(m)) return 'Could not save this in your browser. Its storage for this site is full. Free up space on this device or clear old site data, then try again.';
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
-  if (/rate.?limit|too many requests|\b429\b|exceeded.*(?:request|quota)|upgrade.*(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
+  if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy. Try again in a moment.';
   if (/timed? ?out|timeout/i.test(m)) return 'The network did not answer. Try again in a moment.';
   const t = m.replace(/^Error:\s*/, '').replace(/\brelayer/gi, 'relay');
   if (t.length <= 240) return t;
@@ -422,6 +427,10 @@ export function makeTacPool(ctx) {
     if (!t) return;
     t.value = a || ''; p.value = w ? w.addressString : '';
     t.placeholder = p.placeholder = w ? 'Reading…' : 'Open your Tacit wallet to see it';
+    let btc = null;
+    try { btc = w ? T.wallet.address() : null; } catch {}
+    const fm = q('tp-find-me');
+    if (fm) { fm.hidden = !btc; if (btc) q('tp-find-link').href = `https://tacitscan.io/address/${btc}`; }
   }
 
   async function doShield() {
@@ -800,6 +809,7 @@ export function makeTacPool(ctx) {
       <div class="amt text"><input id="tp-recv-tacit" readonly><button class="link" type="button" id="tp-copy-tacit">Copy</button></div>
       <div class="lbl"><label for="tp-recv-pool">Pool address, for an app that asks for bp1…</label></div>
       <div class="amt text"><input id="tp-recv-pool" readonly><button class="link" type="button" id="tp-copy-pool">Copy</button></div>
+      <p class="tp-find" id="tp-find-me" hidden>Find yourself: <a id="tp-find-link" target="_blank" rel="noopener noreferrer">your holdings on tacitscan</a></p>
       <button class="btn ghost" type="button" id="tp-scan">Scan for payments</button>
       <div class="status" id="tp-st-recv" role="status"></div>
     </div>`;

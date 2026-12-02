@@ -1,7 +1,7 @@
 import { declinedWords } from '../wallet-prompts.js';
 import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch } from '../tab-key.js';
 
-const TACIT_URL = '/tacit.js?cb=2cb0b33a';
+const TACIT_URL = '/tacit.js?cb=c90fe983';
 const SECRET_URL = '/sats/secret.js?cb=5633485c';
 const ETH_URL = '/sats/eth.js?cb=89d50d72';
 const POOL_STATUS = 'https://tacit-btc-pool-mainnet.onrender.com/btc-pool/status';
@@ -83,7 +83,7 @@ function isCancel(e) { return !!(e && (e.unlockCancelled || e.name === 'UnlockCa
 function errMsg(e) {
   if (isCancel(e) || e?.name === 'NotAllowedError') return 'Cancelled.';
   if (e?.user) return String(e.message);
-  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong');
+  const m = String(e?.shortMessage || e?.message || e || 'Something went wrong').slice(0, 2000);   // a relay, node or wallet text can be megabytes: every pattern below reads at most this much
   if (e?.code === 4001 || /user (rejected|denied|cancel)|rejected by user|rejected the request|request rejected|denied transaction|no wallet selected/i.test(m)) return declinedWords(e);
   if (/insufficient sats|no plain-sats|not enough (?:signet )?sats/i.test(m)) return 'Not enough sats for this and its Bitcoin fee.';
   if (/does not match the ceremony|verification key does not match/i.test(m)) return 'The proving key did not match its published hash, so it was not used. Reload and try again.';
@@ -92,7 +92,7 @@ function errMsg(e) {
   if (/\bHTTP 5\d\d\b/.test(m)) return 'The service is busy right now. Try again in a moment.';
   if (e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || /^the quota has been exceeded\.?$|^failed to execute 'setItem' on 'storage'/i.test(m)) return 'Could not save this in your browser. Its storage for this site is full. Free up space on this device or clear old site data, then try again.';
   if (/failed to fetch|networkerror|load failed|all rpcs failed/i.test(m)) return 'Could not reach the network. Check your connection and try again.';
-  if (/rate.?limit|too many requests|\b429\b|exceeded.*(?:request|quota)|upgrade.*(?:plan|tier)/i.test(m)) return 'That network is busy right now. Try again in a moment.';
+  if (/rate.?limit|too many requests|\b429\b|exceeded.{0,200}(?:request|quota)|upgrade.{0,200}(?:plan|tier)/i.test(m)) return 'That network is busy right now. Try again in a moment.';
   if (/timed? ?out|timeout|aborted due to timeout/i.test(m)) return 'The network took too long to answer. Try again.';
   if (/previously derived a different Tacit identity|ETH signature changed/i.test(m)) return 'This account opened a different Tacit key on this device before. Switch to that account in your wallet, or open your key another way.';
   if (/non-canonical \(high-s\) signature/i.test(m)) return 'The wallet’s signature came back in a form Tacit does not use, so nothing was opened. Reconnect the wallet and try again.';

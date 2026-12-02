@@ -1,11 +1,11 @@
-import '/relay-route.js?cb=99898ecb';
+import '/relay-route.js?cb=6a45a703';
 import { mountChart, fmtLocalStamp, fmtLocalTime } from '/trade/chart.js?cb=c0b1d232';
-import { makeConnect, UserStopped } from '/trade/connect.js?cb=1a3bf99b';
-import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=28497f62';
+import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
+import { makeKeySession, signInSheet, pickWalletSheet, Cancelled } from '/trade/key.js?cb=362e21c4';
 import { readPool, heldHistory, heldBars, rangesFor, barSize, recentMoves, movedSince, readRates, readProgram, poolRows, positionsIn, programEnds, wrapQuote, shown, POOL, WRAP_TIP } from '/teth/read.js?cb=3784b81d';
 import { wrapEth, wrapFirst, settle, readHeld, finish, wrapIssue, relayWords, selfable, selfFinish, settleCost, proveOwn, ownWords, ownable, deviceWords, relayState, relayStopped, forgetUx, getUx } from '/teth/wrap.js?cb=ce5e16c2';
 import { ownPref, setOwnPref, devicePref, setDevicePref, deviceProver, proverFor, readCredit, proofsFor, fundFromWallet, quoteEth, quoteEthFor, fundWithEth, loadSelfProver, tokenBalance } from '/teth/prover.js?cb=f9644c86';
-import { overlay } from '/trade/sheet.js?cb=9e48db86';
+import { overlay } from '/trade/sheet.js?cb=dc9667e1';
 import { addrFlat } from '/address-view.js?cb=58dd4914';
 import { mountDepth } from '/trade/depth.js?cb=4f87419e';
 import { candlesFromTrades, closeAt } from '/trade/tape.js?cb=337da1f0';
@@ -183,7 +183,7 @@ function notify(msg, kind = '', ms = 5000) {
 }
 async function openBitcoin(prime = null) {
   try {
-    bitcoin ||= (await import('/trade/btc.js?cb=f719a838')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
+    bitcoin ||= (await import('/trade/btc.js?cb=c2038a65')).makeBitcoin({ notify, onTraded: () => loadMarket().then(paintAll).catch(() => {}),
       asset: { id: BTC_ID, title: 'tETH on Bitcoin', ticker: 'tETH', decimals: 8, bound: true, after: 'tETH reaches Bitcoin through the bridge: <a href="/#private/bitcoin/out">Bridge →</a>' } });
     await bitcoin.open(prime);
   } catch (e) { notify(`Could not open the Bitcoin market: ${e?.message || e}`, 'error', 9000); }
@@ -1041,6 +1041,7 @@ function useLinks() {
     ['/#private/bitcoin/out', 'Bridge it to Bitcoin', 'To your own Bitcoin address, and back when you like. 0.001 to 0.5 tETH a bridge, usually a few hours.', '', 'btc'],
     [`/#card=shield:eth:wallet${amt}`, 'Back to ETH', `One for one, to your wallet or any address. Relay fee: ${fee}.`, '', 'eth'],
     ['/#private/bitcoin/back', 'Bring tETH back from Bitcoin', 'Return what you bridged as private tETH.', '', 'teth'],
+    ['/swap/#pool', 'tETH / TAC pool on Bitcoin', 'Swap in it, or put tETH and TAC in and earn its fee. For tETH you hold on Bitcoin.', '', 'btc'],
   ];
 }
 // What the key last held on its Bitcoin address, as the front page kept it: public figures only (a total, a count), local to this browser.
@@ -1218,7 +1219,7 @@ Promise.allSettled([loadMarket().then(() => { renderBtc(); renderLanes(); render
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   if (params.get('mode') === 'use') setMode('use');
   S.ready = true;
-  if (params.get('amount') && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
+  if (params.get('amount') && params.get('amount').length <= 64 && S.mode === 'get') { S.amt = params.get('amount'); $('#amt').value = S.amt; renderChips(); requote(); } else keepInHash();
   paintAll();
 });
 // the minute's reads, painted once when they are all in

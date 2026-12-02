@@ -101,7 +101,9 @@ const evm = makeFastBridgeEvm({ ux, secp, keccak256: keccak_256, hmacSha256, wal
 // the next block (`btcFeeTarget`, the explorers' estimate for that many blocks: '1') and never under `btcMinFeeRate` sat/vB (2), as the page's locks do
 // (dapp/fast/pair-wire.js); the fee comes out of the provider's spread, and a lock that still misses a block is bumped from its change (fastbridge-bl.js
 // bumpLock). The TAC provider keeps its three-block estimate unless its config says otherwise: its quotes ask the user for the fee of its take.
-const btcFees = { feeTarget: String(C.btcFeeTarget ?? (PAIR ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR ? 2 : 1)) };
+// Our own node (when the list names it) is asked alone for a fee estimate: the shared explorers rate limit those calls and the node needs no second opinion
+const ownBtc = (C.btcBases || []).find((b) => { try { return new URL(b).hostname === 'node.tacit.finance'; } catch { return false; } }) || null;
+const btcFees = { ...(ownBtc ? { ownBase: ownBtc } : {}), feeTarget: String(C.btcFeeTarget ?? (PAIR ? '1' : '3')), minFeeRate: Number(C.btcMinFeeRate ?? (PAIR ? 2 : 1)) };
 const btc = makeNodeBtcChain({
   bases: C.btcBases, tacit, prims, builder, pool: ux.pool, ethGetStorageAt: (to, slot, tag) => ux.rpc('eth_getStorageAt', [to, slot, tag]),
   poolAddress: C.poolAddress, binding: ux.chainBindingHex(), keccak256: keccak_256, secp, log, ...btcFees,
@@ -194,6 +196,8 @@ if (!DRY) setInterval(async () => { if (busy) return; busy = true; try { await s
 // amount, and can take that back with an approval of 0) and shielded. The key can pull nothing the treasury has not approved.
 if (C.refill !== false && !DRY) {
   const { makeRefill } = await import('./lib/refill.mjs');
+  const { run: runSettle, wrapTopic } = await import('./lib/settle-core.mjs');
+  const { settleDeposit } = await import('./lib/shield-core.mjs');
   const rc = C.refill && typeof C.refill === 'object' ? C.refill : {};
   const treasury = rc.treasury == null ? null : String(rc.treasury).toLowerCase();
   if (treasury != null && !/^0x[0-9a-f]{40}$/.test(treasury)) { console.error('refill.treasury must be an Ethereum address'); process.exit(1); }
@@ -222,20 +226,27 @@ if (C.refill !== false && !DRY) {
       const sent = await ux.sendPreparedTx({ walletPriv: key, to: token, calldata: '0x23b872dd' + word(treasury) + word(acct.address) + word(amount), gasLimit: 120000n });
       await ux.waitReceipt(sent.txHash);
     }),
-    shield: async (amount) => {
+    shield: async (amount, record) => {
       const sent = await turn(() => ux.routerWrap({ walletPriv: key, amountWei: amount, ticker: 'TAC' }));
       let deposited = false;
       try {
         await ux.waitReceipt(sent.txHash);
         deposited = true;
+        // kept before the relay is asked: a restart while it settles (a deploy) finds the deposit and asks again, it does not deposit again
+        await record({ tx: sent.txHash, index: sent.index });
         // when the relay is not sending settles it only proves, and this address sends the settle
         const state = await ux.relay.state().then((s) => (s && s.state) || null).catch(() => null);
         await ux.submitWrapSettle({ built: sent, depositTx: sent.txHash, ...(state != null && state !== 'ok' ? { selfSettle } : {}) });
-      } catch (e) { if (deposited) e.deposited = sent.txHash; throw e; }
+      } catch (e) { if (deposited) { e.deposited = sent.txHash; e.index = sent.index; } throw e; }
     },
+    // a kept deposit whose settle did not go through is settled again from the chain (its transaction and the key's wrap number), never deposited again
+    resume: ({ tx, index }) => runSettle({
+      ux, key, tx, index, topic: wrapTopic(keccak_256), send: true,
+      settle: ({ sent }) => settleDeposit({ ux, key, address: acct.address, sent, turn }),
+    }),
     load: async () => { try { return JSON.parse(readF(stateFile, 'utf8')); } catch { return {}; } },
     save: async (s) => { writeF(stateFile + '.tmp', JSON.stringify(s)); renameF(stateFile + '.tmp', stateFile); },
-    config: { lowWater: wei(rc.lowWaterTac ?? 3000), chunk: wei(rc.chunkTac ?? 5000), minShield: wei(rc.minShieldTac ?? 100), maxPerDay: wei(rc.maxPerDayTac ?? 20000), minIntervalSecs: rc.minIntervalSecs ?? 1800, afterShieldSecs: rc.afterShieldSecs ?? 60 },
+    config: { lowWater: wei(rc.lowWaterTac ?? 3000), chunk: wei(rc.chunkTac ?? 5000), minShield: wei(rc.minShieldTac ?? 100), maxPerDay: wei(rc.maxPerDayTac ?? 20000), minIntervalSecs: rc.minIntervalSecs ?? 1800, afterShieldSecs: rc.afterShieldSecs ?? 60, resumeSecs: rc.resumeSecs ?? 300 },
     log, alert, address: acct.address,
   });
   log({ level: 'info', msg: 'refill is on: TAC sent to the provider\'s address is shielded and lent', address: acct.address, treasury, lowWaterTac: rc.lowWaterTac ?? 3000, chunkTac: rc.chunkTac ?? 5000, maxPerDayTac: rc.maxPerDayTac ?? 20000 });

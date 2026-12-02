@@ -77,17 +77,22 @@ const IN_AT = {
   'rburn-signed': 0, 'rburn-sent': 0, 'rburn-mined': 2, rfolded: 3,
   'migrate-signed': 0, 'migrate-sent': 0, 'migrate-confirmed': 0, traced: 0, 'burn-signed': 0, 'burn-submitted': 0, 'burn-mined': 2, registered: 2, folded: 3,
 };
-const IN_SIGNED = ['rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'];
-const IN_DONE = ['minted', 'reclaimed'];
+// (exported: the front page's rows read the same lists, so a stage added here reaches both pages)
+export const IN_SIGNED = ['rburn-signed', 'rburn-sent', 'migrate-signed', 'migrate-sent'];
 const IN_BACK = ['reclaimed', 'recovered'];
-const MINER_WAIT = 12 * 3600e3;
+export const MINER_WAIT = 12 * 3600e3;
+// From the fourth counted error a mint is not tried again by itself (mintRetryDue in burndep-ux.js; tests/bridge-track.test.mjs holds the two together).
+export const MINT_TRIES = 4;
 
 export function inDue(r, now = Date.now(), plan = null) {
   const err = r.lastError, tries = r.errorCount || 0;
   if (r.stage === 'traced') return (plan?.burn || r.checkWait?.go) && !err && !r.feeWait ? '' : 'Burn it';
-  if ((r.stage === 'folded' || r.stage === 'rfolded') && !(r.arm && r.arm.ok)) {
+  if (r.stage === 'folded' || r.stage === 'rfolded') {
     if (err && Number(err.until) > now) return '';
     if (err && err.relay) return '';
+    // armed: the relay has the mint, and nothing is the holder's to press, until this page's own tries have run out. Then neither the relay nor the
+    // page tries again, and the arm is never taken back, so the bridge would wait unsaid for ever.
+    if (r.arm && r.arm.ok && !(err && tries >= MINT_TRIES)) return '';
     return 'Mint now';
   }
   if (r.stage === 'stopped') return 'Move it back';
@@ -171,13 +176,16 @@ export function rowNote(row) {
   return parts.map((x) => (/[.!?]$/.test(x) ? x : `${x}.`)).join(' ');
 }
 
-const OUT_AT = { settling: 0, settled: 1, covered: 2, 'mint-signed': 2, 'mint-submitted': 3, 'mint-confirmed': 3, 'mint-rejected': 3 };
+export const OUT_AT = { settling: 0, settled: 1, covered: 2, 'mint-signed': 2, 'mint-submitted': 3, 'mint-confirmed': 3, 'mint-rejected': 3 };
 
+// A rejected send to Bitcoin can be sent again while its burn is known to be the holder's and it has not been tried three times.
+export const OUT_TRIES = 3;
+export const outCanRetry = (r) => r.stage === 'mint-rejected' && r.settle?.claimIdVerified !== false && (r.attempts || []).length + 1 < OUT_TRIES;
 // A covered bridge whose Bitcoin step Tacit's relay has (asked, sending or sent) is not the holder's to send: nothing is due.
 export const relaySends = (r) => !!r.relay && !['declined', 'rejected', 'expired', 'failed'].includes(r.relay.status) && !r.lastError;
 export function outDue(r) {
   if (r.stage === 'covered') return relaySends(r) ? '' : r.lastError?.fundWait ? 'Add bitcoin' : 'Send to Bitcoin';
-  if (r.stage === 'mint-rejected') return r.settle?.claimIdVerified !== false && (r.attempts || []).length + 1 < 3 ? 'Send it again' : 'Look at it';
+  if (r.stage === 'mint-rejected') return outCanRetry(r) ? 'Send it again' : 'Look at it';
   if (r.stage === 'settled' && r.settle && r.settle.claimIdVerified === false) return 'Look at it';
   if ((r.stage === 'mint-signed' || r.stage === 'mint-submitted') && r.lastError && (r.errorCount || 0) >= 6 && !r.feeWait) return 'Try again';
   return '';
@@ -192,7 +200,7 @@ export function outActs(r, now = Date.now()) {
   if (unsure) acts.push({ kind: 'recheck', label: 'Check it again', main: true });
   else if (r.stage === 'settling') acts.push({ kind: 'poll', label: 'Look again' });
   else if (r.stage === 'covered' && high) acts.push({ kind: 'force', label: 'Send it anyway', main: true });
-  else if (rejected && r.settle?.claimIdVerified !== false && (r.attempts || []).length + 1 < 3) acts.push({ kind: 'retry', label: 'Send it again', main: true });
+  else if (outCanRetry(r)) acts.push({ kind: 'retry', label: 'Send it again', main: true });
   else if (fund) acts.push({ kind: 'poll', label: 'Check again' });
   else if (failing && !rejected) acts.push({ kind: 'poll', label: 'Try again' });
   if ((r.stage === 'mint-signed' || r.stage === 'mint-submitted') && failing && tries >= 3) acts.push({ kind: 'resign', label: 'Sign it again' });

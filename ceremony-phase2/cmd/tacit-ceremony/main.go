@@ -316,16 +316,40 @@ next: post your attestation, e.g. as a gist or a post, and add it to ceremony-ph
 `, r.Index, r.ContributionHash, r.PrevFileSHA256, version())
 }
 
+// checkMachine: before a place in the line is taken, is this machine able to make a turn? Its memory (a contribution peaks near 4 GB) and its cores (a turn gives
+// 40 minutes from the claim to the start of the upload). A check that cannot be made lets the contribution go on.
+func checkMachine() error {
+	if total, avail, err := ceremony.MemoryInfo(); err != nil {
+		fmt.Println("could not read this machine's memory size; going on")
+	} else if warn, err := ceremony.CheckMemory(total, avail); err != nil {
+		return err
+	} else if warn != "" {
+		fmt.Println(warn)
+	}
+	if warn, err := ceremony.CheckCores(runtime.NumCPU()); err != nil {
+		return err
+	} else if warn != "" {
+		fmt.Println(warn)
+	}
+	return nil
+}
+
 func contribute(args []string) error {
 	fs, o, out := contributorFlags("contribute")
 	work := fs.String("workdir", "", "where to keep the head and the contribution while working (default: a temporary directory)")
+	skip := fs.Bool("skip-machine-check", false, "start even if this machine looks too small or too slow for a turn (its memory and its cores)")
 	var cf communityFlags
 	cf.register(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if o.Coordinator == "" || o.Name == "" || fs.NArg() != 0 {
-		return usageErr("contribute --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] [--workdir <dir>] [--receipt-dir <dir>] [--community-address 0x.. [--community-sign-cmd <cmd>]]")
+		return usageErr("contribute --coordinator <url> --name <name> [--handle @you] [--coordinator-key <hex>] [--workdir <dir>] [--receipt-dir <dir>] [--skip-machine-check] [--community-address 0x.. [--community-sign-cmd <cmd>]]")
+	}
+	if !*skip {
+		if err := checkMachine(); err != nil {
+			return err
+		}
 	}
 	if err := cf.apply(o); err != nil {
 		return err

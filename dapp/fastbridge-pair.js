@@ -45,7 +45,7 @@ export const ETH_ASSET = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d
 
 export const PAIR_POLICY = {
   csvBlocks: 144, minCsv: 72, maxCsv: 288, minClaimSecs: 3600, offerWaitSecs: 2 * 3600, maxEvmWindowSecs: 6 * 3600, quoteMarginSecs: 120,
-  askMs: 12000, warnWorseBps: 250, maxWorseBps: 300, referenceFreshSecs: 120,
+  askMs: 12000, quoteGraceMs: 4000, warnWorseBps: 250, maxWorseBps: 300, referenceFreshSecs: 120,
   // the market reading a quote is judged against: from at least this many sources that agree, and no further than maxMarketJumpBps from the last good reading of
   // the past marketMemoSecs (ETH / BTC does not move that far in a day; a reading that does is taken for a wrong one until it holds for that long)
   minMarketSources: 2, maxMarketJumpBps: 1500, marketMemoSecs: 86400,
@@ -326,6 +326,17 @@ const said = (e, fallback) => {
   const hit = REMOTE_WORDS.find(([re]) => re.test(e.message));
   return hit ? hit[1] : fallback;
 };
+// What the promises (none rejects) gave: all of them once all have, or, `graceMs` after the first with no `error`, those that have by then
+const settled = (ps, graceMs) => new Promise((resolve) => {
+  const out = new Array(ps.length).fill(null);
+  let left = ps.length, timer = 0, done = false;
+  const finish = () => { if (done) return; done = true; clearTimeout(timer); resolve(out.filter(Boolean)); };
+  if (!left) return finish();
+  ps.forEach((p, i) => p.then((v) => {
+    out[i] = v; left--;
+    if (!left) finish(); else if (!timer && v && !v.error && Number.isFinite(graceMs)) timer = setTimeout(finish, graceMs);
+  }));
+});
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('the provider did not answer in time')), ms))]);
 
 // `ethAsset` is the pool's asset for ETH (a test's pool has a stand-in)
@@ -572,9 +583,11 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
     if (dir === 'e2b' && !all.some((p) => p.e2b)) throw new Error('no provider is offering ETH for Bitcoin right now');
     if (!can.length) throw new Error('no provider takes that amount');
     const asked = await toAsk(dir, can, want);
-    const got = await Promise.all(asked.map(async (p) => {
+    // Every provider asked is waited for, but not past a grace after the first good quote: one that does not answer (a quote waits askMs) cost every quote that long, however
+    // quickly the others answered. A late answer is dropped (its provider is struck if it failed, and a quote it made is only a quote kept there, never started).
+    const got = await settled(asked.map(async (p) => {
       try { return await (dir === 'b2e' ? quoteFwd(p, want) : quoteRev(p, want)); } catch (error) { strike(p.id); return { p, error }; }
-    }));
+    }), policy.quoteGraceMs);
     // (the best quote of a provider that has not failed lately wins: one that could not hold its last quote is taken only when no other quotes)
     const good = got.filter((g) => !g.error).sort((a, b) => (strikesOf(a.p.id) > 0) - (strikesOf(b.p.id) > 0) || (a.get > b.get ? -1 : a.get < b.get ? 1 : 0));
     if (!good.length) throw new Error(said(got[0] && got[0].error, 'no provider could quote that amount just now'));

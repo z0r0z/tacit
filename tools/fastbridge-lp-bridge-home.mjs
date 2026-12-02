@@ -136,7 +136,7 @@ async function openNote(r) {
   const f = tx.vin[1], le = new Uint8Array(4); new DataView(le.buffer).setUint32(0, f.vout >>> 0, true);
   const out = dec.outputs[r.vout];
   const rev = Uint8Array.from([...hexB(f.txid)].reverse()), anchorBytes = new Uint8Array(36); anchorBytes.set(rev, 0); anchorBytes.set(le, 32);
-  const o = T.openTransferOutput({ priv, pub: T.wallet.pub, senderPubHex: (f.witness && f.witness.length === 2 && f.witness[1].length === 66) ? f.witness[1] : null, anchorBytes, vout: r.vout, ct: out.encryptedAmount, commitment: out.commitment });
+  const o = T.openTransferOutput({ priv, pub: T.wallet.pub, senderPubHex: T.firstInputSenderKey(f), anchorBytes, vout: r.vout, ct: out.encryptedAmount, commitment: out.commitment });
   if (!o) throw new Error('this key cannot open the note');
   const status = tx.status || {};
   return { txid: r.txid, vout: r.vout, sats: 546, assetId: TAC_BTC_ID, amount: BigInt(o.amount), blinding: BigInt(o.blinding), confirmed: !!status.confirmed, height: status.block_height, stealth: false, stealthTweakedSk: null, form: 'tacit', p2tr: false };

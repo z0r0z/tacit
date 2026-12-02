@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks the header's page menu and the footer that every page wears (build/chrome.mjs) in a real browser, with nothing reaching a live
 // service and no fork needed:
-//   menu     the pages a holder goes to, in order, with no divider; Assets, Farm, Rewards and Prove beside it in a wide header and first in it on a phone
+//   menu     the pages a holder goes to, in order, with no divider; the seven sections beside it in a wide header, and on a phone four in the bar and three first in the menu
 //   footer   icons for the places outside the app, Build and Stats among them, and the whole row on the page down to a 320 px phone
 //   here     the page you are on is marked in the menu; the Tacit chain has no entry of its own, and its old address goes on to TAC's page
 //   PLAYWRIGHT=<path to playwright-core> node tools/chrome-check.mjs
@@ -28,12 +28,13 @@ const server = createServer((req, res) => {
 let failed = 0;
 const ok = (c, m, extra = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${m}${extra ? ` (${extra})` : ''}`); if (!c) failed++; };
 
-const HEADER = 'Portfolio:/#portfolio Payments:/#/payments DeFi:/#/defi Chains:/#/chains Borrow:/vault/ Rewards:/rewards/';
-const BAR = 'Portfolio:/#portfolio Payments:/#/payments DeFi:/#/defi Chains:/#/chains More:/#/menu', PHONE = 'Borrow:/vault/ Rewards:/rewards/';
-const MENU = 'Assets:/assets/ TAC:/tac/ Trade:/trade/tac/?src=menu Pay pool:/pay/ Bridges:/bridge/ Etch:/etch/ Shop:/shop/ Prove:/prove/ Tasks:/tasks/ FACE:/face/';
-const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
+const HEADER = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu DeFi:/#/defi Pay:/#/payments Bridge:/#/chains Borrow:/vault/ Rewards:/rewards/';
+const BAR = 'Portfolio:/#portfolio $TAC:/trade/tac/?src=menu DeFi:/#/defi Pay:/#/payments More:/#/menu', PHONE = 'Bridge:/#/chains Borrow:/vault/ Rewards:/rewards/';
+// (2026-11-28: the menu is in three named groups on main, Yours, Make and Help build, and every way between the chains is the Bridge section's)
+const MENU = 'Assets:/assets/ Tacit chain:/tac/ Pay pool:/pay/ Etch:/etch/ Shop:/shop/ FACE:/face/ Prove:/prove/ Tasks:/tasks/ Praxis:/praxis/ Govern:/govern/ Crowd:/crowd/';
+const FOOTER = 'Whitepaper | Build | Security | Source | Pool contract | Stats | Nodes | DefiLlama | Listed on ETHBeat | @tacitfi on X | Tacit Discord community';
 // page → the section or menu entry marked as the page you are on (none for a page neither lists)
-const PAGES = { '/': null, '/tac/': 'TAC', '/chain/': 'TAC', '/vault/': 'Borrow', '/bridge/': 'Bridges', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/weld/stats/': null };
+const PAGES = { '/': null, '/tac/': 'Tacit chain', '/chain/': 'Tacit chain', '/trade/tac/': '$TAC', '/fast/': 'Bridge', '/fast/?in=tac': '$TAC', '/vault/': 'Borrow', '/bridge/': 'Bridge', '/pay/': 'Pay pool', '/shop/': 'Shop', '/build/': null, '/docs/chain/': null, '/docs/btc/': null, '/weld/stats/': null, '/crowd/': 'Crowd' };
 const VIEWS = { desktop: { width: 1280, height: 800 }, 'phone 390': { width: 390, height: 800 }, 'phone 360': { width: 360, height: 800 }, 'phone 320': { width: 320, height: 700 } };
 
 const browser = await chromium.launch();
@@ -74,8 +75,8 @@ for (const [vname, viewport] of Object.entries(VIEWS)) {
     const tag = `${vname} ${path}`;
     if (path === '/chain/') ok(seen.at === '/tac/', `${tag}: the old address goes on to TAC's page`, seen.at);
     ok(seen.menu === MENU && seen.dividers === 0, `${tag}: the menu is every page that is not a section, with no divider`, seen.menu);
-    if (vname === 'desktop') ok(seen.header === HEADER && seen.bar === '', `${tag}: and the six sections sit beside the mark, with no bar at the foot`, `${seen.header} | ${seen.bar}`);
-    else ok(seen.bar === BAR && seen.phone === PHONE && seen.header === '', `${tag}: and on a phone four sections and More are the bar at the foot, the other two first in the menu`, `${seen.bar} | ${seen.phone} | ${seen.header}`);
+    if (vname === 'desktop') ok(seen.header === HEADER && seen.bar === '', `${tag}: and the seven sections sit beside the mark, with no bar at the foot`, `${seen.header} | ${seen.bar}`);
+    else ok(seen.bar === BAR && seen.phone === PHONE && seen.header === '', `${tag}: and on a phone four sections and More are the bar at the foot, the other three first in the menu`, `${seen.bar} | ${seen.phone} | ${seen.header}`);
     ok(seen.chain === 0, `${tag}: the Tacit chain has no entry of its own`);
     ok(seen.marked === (here || ''), `${tag}: the page you are on is marked${here ? ` (${here})` : ' (none)'}`, seen.marked);
     ok(seen.foot === FOOTER && seen.footHref.Build === '/build/' && seen.footHref.Stats === '/weld/stats/', `${tag}: the footer has Build and Stats among its icons`, seen.foot);

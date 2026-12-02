@@ -331,13 +331,18 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     lastBase = p ? { base: p.base, until: p.until ?? Infinity, at: now } : null;
     return p?.base ?? null;
   }
+  // (the last list asked for stays at hand: a page that has just asked for the total reads the notes behind it from here, without asking the leader again)
+  let incomingList = [];
+  const listIncoming = async () => (incomingList = await incomingNotes());
+  const INCOMING_MAX = 1000;
   async function incomingNotes() {
     await ready();
     const bases = [...new Set([cfg.leader, await incomingBase()].filter(Boolean))];
     const rs = (await Promise.all(bases.map((b) => api('GET', '/pending-notes', undefined, b).catch(() => null))))
       .filter((x) => x?.ok && Array.isArray(x.leaves) && x.leaves.length && x.memos?.length === x.leaves.length);
+    // Every leaf is trial-opened on every poll, and the endpoints are a leader's: one of them (the slot's names its own) can list as many as it likes. No more than INCOMING_MAX are opened.
     const seen = new Set(), r = { ok: true, leaves: [], memos: [] };
-    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k)) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
+    for (const x of rs) x.leaves.forEach((l, i) => { const k = leafKey(l); if (!seen.has(k) && r.leaves.length < INCOMING_MAX) { seen.add(k); r.leaves.push(l); r.memos.push(x.memos[i]); } });
     if (!r.leaves.length) return [];
     const skip = new Set([...held().flatMap((e) => e.own || []).map((x) => leafKey(x.leaf)), ...allNotes().map((x) => leafKey(x.leaf))]);
     const page = { leaves: r.leaves, memos: r.memos, next: r.leaves.length, total: r.leaves.length };
@@ -686,9 +691,12 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     worth: async () => worthOf(balance(), await rate()),
     settling: () => settling() > 0n || held().length > 0,
     async incoming() {
-      return (await incomingNotes()).reduce((t, x) => t + x.units, 0n);
+      return (await listIncoming()).reduce((t, x) => t + x.units, 0n);
     },
-    incomingNotes,
+    incomingNotes: listIncoming,
+    incomingLast: () => incomingList,
+    // the chain's height as the leader reads it, or null: a page dates what it first saw by it
+    height: async () => { const s = await leader.state().catch(() => null); return Number.isSafeInteger(s?.height) ? s.height : null; },
     async noteList() {
       await ready();
       const r = await rate();

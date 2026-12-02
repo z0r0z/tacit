@@ -406,7 +406,7 @@ test('the reverse terms of an ad have only theirs, and every member the provider
   assert.equal(checkAd(ad, c.now()), ad); assert.equal(board.ads().length, 1);
   assert.deepEqual(Object.keys(ad).filter((k) => !AD_MEMBERS.includes(k)), [], 'nothing it posts is a member the board refuses');
   assert.deepEqual(Object.keys(ad.reverse).filter((k) => !REVERSE_MEMBERS.includes(k)), []);
-  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad)), [], 'and the list has no member the publisher never posts');
+  assert.deepEqual(AD_MEMBERS.filter((k) => !(k in ad) && !(k === 'lineageBps' && ad.anyTac === true)), [], 'and the list has no member the publisher never posts');
   assert.deepEqual(REVERSE_MEMBERS.filter((k) => !(k in ad.reverse)), []);
 });
 
@@ -652,6 +652,33 @@ async function echoServer(opts) {
   const who = async (headers) => { await get(headers); return seen.at(-1); };
   return { seen, get, who };
 }
+
+test('a body that is not declared JSON is refused unread: a page of another site can send one without being asked first; JSON bodies and requests with no body are taken as before', async () => {
+  let handled = 0;
+  const server = makeHttpServer({ handle: async ({ body }) => { handled++; return { status: 200, body: { got: body } }; }, kindOf: () => 'default', limits: { default: [1000, 3600] }, origins: ['https://tacit.finance'] });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const base = `http://127.0.0.1:${server.address().port}`, json = JSON.stringify({ a: 1 });
+  const send = (method, headers, body) => realFetch(base + '/x', { method, headers, body });
+  for (const method of ['POST', 'PUT']) {
+    for (const type of ['text/plain', 'text/plain;charset=UTF-8', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonx']) {
+      const r = await send(method, { 'content-type': type, origin: 'https://evil.example' }, json);
+      assert.equal(r.status, 415, `${method} as ${type} is refused`);
+    }
+    assert.equal((await send(method, undefined, json)).status, 415, `${method} with no content type is refused (fetch gives a string body text/plain)`);
+  }
+  assert.equal(handled, 0, 'none of them reached the handler');
+  assert.deepEqual(await (await send('POST', { 'content-type': 'application/json' }, json)).json(), { got: { a: 1 } });
+  assert.equal((await send('PUT', { 'content-type': 'Application/JSON; charset=utf-8' }, json)).status, 200, 'the type is read as a type: case and parameters do not matter');
+  assert.equal((await send('POST', undefined, undefined)).status, 200, 'a request with no body needs none');
+  assert.equal((await send('GET', undefined, undefined)).status, 200);
+  assert.equal(handled, 4, 'the two JSON bodies, the bodyless POST and the GET');
+  // and the page's own JSON request still passes the browser's check: the server answers the preflight for its listed origin only
+  const pre = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(pre.headers.get('access-control-allow-origin'), null, 'another site is not given the preflight');
+  const ok = await realFetch(base + '/x', { method: 'OPTIONS', headers: { origin: 'https://tacit.finance', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'https://tacit.finance');
+});
 
 test('behind Render the client is the address its Cloudflare edge added to the forwarded list, the one before the edge\'s own', async () => {
   const { get, who } = await echoServer({ trustProxy: true });

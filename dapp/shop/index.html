@@ -21,15 +21,15 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
-<!-- preload-roots: /shop/app.js -->
+<!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=332ed73f">
-<link rel="modulepreload" href="/trade/connect.js?cb=1a3bf99b">
+<link rel="modulepreload" href="/shop/app.js?cb=6ecfeeb8">
+<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
-<link rel="modulepreload" href="/trade/wallet.js?cb=ff74eb58">
-<link rel="modulepreload" href="/trade/sheet.js?cb=9e48db86">
+<link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
+<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -39,9 +39,17 @@
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
-<link rel="modulepreload" href="/zrouter-guard.js">
-<link rel="modulepreload" href="/shop/shelf.js?cb=0182afe8">
+<link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=0deb95fc">
+<link rel="modulepreload" href="/shop/cards.js?cb=d89ad07e">
+<link rel="modulepreload" href="/shop/cards-private.js?cb=ef216c9b">
+<link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
+<link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
+<link rel="modulepreload" href="/shop/offers.js?cb=3c93be10">
+<link rel="modulepreload" href="/shop/market.js?cb=0491ec57">
+<link rel="modulepreload" href="/shop/market-core.js?cb=1cb569b0">
+<link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
+<link rel="modulepreload" href="/shop/collection-requests.js?cb=38c5612f">
 <!-- preload:end -->
 <style>
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2'); }
@@ -196,6 +204,293 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .useform { display: grid; grid-template-columns: 1fr; column-gap: 16px; }
 .useform .wide { grid-column: 1 / -1; }
 @media (min-width: 760px) { .useform { grid-template-columns: 1fr 1fr; } .useform .btn { width: auto; min-width: 220px; justify-self: start; } }
+
+/* the tabs: what the shop sells, in the pills the filters use */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; }
+.tabs[hidden] { display: none; }
+.tabs .tab, .kcs .kc { min-height: 36px; padding: 6px 12px; background: transparent; border: 1px solid var(--hair-2); border-radius: 999px; font-size: 12.5px; cursor: pointer; }
+.tabs .tab { min-height: 40px; padding: 8px 16px; font-size: 13.5px; }
+.tabs .tab[aria-selected="true"], .kcs .kc[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.kcs .kc[data-zero] { opacity: .55; }
+.cards.sk .art.wait { aspect-ratio: 1; }
+.cards.sk .cname b, .cards.sk .cname small { background: var(--hair); border-radius: 4px; color: transparent; }
+.cards.sk .cbuy .btn { color: transparent; pointer-events: none; }
+@media (pointer: coarse) { .tabs .tab, .kcs .kc { min-height: 44px; } }
+@media (hover: hover) { .tabs .tab:hover:not([aria-selected="true"]), .kcs .kc:hover:not([aria-pressed="true"]) { border-color: var(--ink); } }
+.kcs { display: flex; flex-wrap: wrap; gap: 6px; }
+.kcs .kc { display: inline-flex; align-items: center; gap: 6px; }
+/* collection and sort pills: quiet by default, a soft fill when chosen, no hard inversion */
+.kcs .kc { min-height: 32px; padding: 4px 11px; font-size: 12.5px; border-color: color-mix(in srgb, var(--ink) 14%, transparent); color: var(--mute); transition: background-color .15s, color .15s, border-color .15s; }
+.kcs .kc small { opacity: .6; font-size: 11px; }
+.kcs .kc[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); border-color: color-mix(in srgb, var(--ink) 38%, transparent); }
+.kcs .kc[aria-pressed="true"] small { opacity: .8; }
+#cards .kcs { gap: 6px; } .kcs .kc.sellgo { margin-left: auto; color: var(--ink); border-color: color-mix(in srgb, var(--orange) 55%, transparent); } #cards .kcs + .kcs { margin-top: 8px; }
+.kcthumb { display: block; width: 20px; height: 20px; border-radius: 999px; overflow: hidden; flex: none; }
+.kcthumb .art { display: block; width: 100%; height: 100%; aspect-ratio: 1; border-radius: 999px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.kcthumb .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.kcthumb img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.kcthumb img.art.fade.in { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .kcthumb .art.wait { animation: none; } .kcthumb img.art.fade { transition: none; } }
+/* the cards: a grid of tiles, each the card's own art, its name, and its prices as the buttons that buy it */
+.cards { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; }
+.cards > .empty { grid-column: 1 / -1; }
+.card { display: grid; align-content: start; gap: 8px; padding: 10px; border: 1px solid var(--hair); border-radius: 14px; background: var(--paper); min-width: 0; }
+.card.busy { border-color: var(--ink); }
+.card.open { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.card .art { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.card .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.card .art.none { background: var(--skel); }
+.card img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.card img.art.fade.in { opacity: 1; }
+@keyframes cardshimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .card .art.wait { animation: none; } .card img.art.fade { transition: none; } }
+.card .artlink { display: block; border-radius: 10px; }
+.cname { display: grid; gap: 1px; min-width: 0; }
+.cname b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cname small { font-size: 11.5px; color: var(--mute); }
+.card > .cprices .cprice { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.cname .cmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 18px; }
+.cname .cmeta .rank.top { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--orange, #ffc533) 22%, transparent); color: var(--ink); }
+.cname .cmeta .soon { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.cname .rank { color: var(--ink); font-variant-numeric: tabular-nums; }
+.cname .transmuted { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.filters .kcs + .kcs { margin-top: 2px; }
+.cbuy { display: grid; gap: 6px; }
+.cbuy .btn.ghost { width: 100%; min-height: 40px; padding: 6px 10px; gap: 6px; font-size: 13px; justify-content: space-between; }
+.cbuy .btn.ghost .usd { display: inline; margin-left: auto; }
+.cnote { grid-column: 1 / -1; margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; background: color-mix(in srgb, var(--ink) 4%, transparent); overflow-wrap: anywhere; }
+.cnote:empty { display: none; }
+.cnote.bad { color: var(--warn, #b4452c); }
+.cnote a { color: var(--ink); }
+.bought { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 13px; }
+.bought p { margin: 0; overflow-wrap: anywhere; }
+.bought a { color: var(--ink); }
+.sellform { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 18px 0 0; padding: 16px; border: 1px solid var(--hair-2); border-radius: 14px; }
+.payrow { display: grid; grid-template-columns: minmax(0, 1fr); }
+.sellform h3 { margin: 0; font: 400 22px/1.15 var(--serif); }
+.sellform .linkbtn { justify-self: start; margin-top: 12px; }
+.sellform .cnote { margin-top: 12px; }
+.sellform .conv { margin: 6px 0 0; min-height: 18px; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.sellform .conv .linkbtn { margin-left: 6px; font-size: 12px; }
+#mine { margin-top: 22px; }
+.buyform h3:focus, .bought:focus { outline: none; }
+/* a card's prices, one line each, and the pay panel's ways to pay: the private way first */
+.cprices { display: grid; gap: 2px; }
+.cprice { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.cprice .usd { display: inline; margin-left: auto; }
+.payways { display: grid; gap: 8px; margin: 14px 0 0; }
+.way { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--hair-2); border-radius: 12px; cursor: pointer; }
+.way:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 12%, transparent); }
+.way input { margin: 3px 0 0; accent-color: var(--ink); }
+.way { align-items: flex-start; gap: 12px; }
+.way .wico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-top: -6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.way .wico .tk { width: 20px; height: 20px; }
+.tk.lock { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wico-chain { position: relative; display: grid; place-items: center; width: 20px; height: 20px; }
+.wico-badge { position: absolute; right: -7px; bottom: -7px; width: 13px; height: 13px; padding: 2px; border-radius: 999px; background: var(--card); box-shadow: 0 0 0 2px var(--card); fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.way .wtx { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.way .wamt { display: flex; align-items: center; gap: 5px; flex: none; font: 500 13px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.way .wamt .tk { width: 16px; height: 16px; }
+.way b { font-weight: 500; font-size: 14px; }
+.way small { font-size: 12px; line-height: 1.45; color: var(--mute); }
+.way .best { justify-self: start; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); font-style: normal; font-size: 11.5px; font-weight: 500; }
+.way { cursor: pointer; }
+@media (max-width: 420px) { .way { flex-wrap: wrap; } .way .wamt { margin-left: 46px; } }
+.chainpay .steps { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 10px; font-size: 13px; line-height: 1.5; }
+.chainpay .steps li.done::marker { color: var(--ok); }
+.chainpay code { font-size: 12px; overflow-wrap: anywhere; }
+.chainpay .boxaddr { display: block; margin: 4px 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.chainpay > .btn { text-decoration: none; }
+.chainpay .chainstate { margin: 12px 0 0; }
+.sales { margin: 22px 0 0; padding: 14px 0 0; border-top: 1px solid var(--hair); }
+.sales-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.sales-h h3 { margin: 0; font: 400 20px/1.15 var(--serif); }
+.salestat { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.salelist { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.salelist li { display: flex; align-items: center; gap: 12px; padding: 6px 0; min-width: 0; }
+.sale-art { flex: none; display: block; width: 40px; border-radius: 8px; }
+.sale-art .art { display: block; width: 100%; aspect-ratio: 4 / 5; border-radius: 8px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.sale-art .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.sale-art img.art.fade { opacity: 0; transition: opacity .25s ease; } .sale-art img.art.fade.in { opacity: 1; }
+.sale-n { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.sale-n b { font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sale-n small { font-size: 11.5px; color: var(--mute); }
+.sale-p { flex: none; display: grid; justify-items: end; gap: 1px; font-variant-numeric: tabular-nums; }
+.salestats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
+.salestats > div { display: grid; gap: 1px; align-content: start; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; min-width: 0; }
+.salestats small { font-size: 11px; color: var(--mute); }
+.salestats b { font-weight: 500; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.salestats em { font-style: normal; font-size: 11.5px; color: var(--mute); }
+@media (max-width: 520px) { .salestats { grid-template-columns: 1fr 1fr; } .salestats > div:last-child { grid-column: 1 / -1; } }
+.justsold { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 10px 0 14px; font-size: 13px; color: var(--mute); }
+.justsold b { color: var(--ink); font-weight: 500; }
+.justsold .cprice { display: inline-flex; font-size: 13px; color: var(--ink); }
+.jsdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.sale-usd { font-size: 11.5px; color: var(--mute); }
+.cm-last { color: var(--ink); }
+.cm-transmuted { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
+/* selling: one price, a currency toggle, what comes back */
+.sf-head { display: flex; align-items: center; gap: 14px; }
+.sf-head h3 { margin: 0; }
+.sfart { flex: none; width: 68px; }
+.sfart .art { display: block; width: 100%; aspect-ratio: 1; border-radius: 10px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.sfart .art.wait { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.sfart img.art.fade { opacity: 0; transition: opacity .25s ease; } .sfart img.art.fade.in { opacity: 1; }
+.sf-label { margin: 16px 0 6px; font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+.cur { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 10px; }
+.curopt { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; border: 1px solid var(--hair-2); border-radius: 12px; font-weight: 500; font-size: 14px; cursor: pointer; }
+.curopt input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.curopt .tk { width: 20px; height: 20px; }
+.curopt:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 12%, transparent); }
+.curopt:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.pricein { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); }
+.pricein:focus-within { border-color: var(--ink); }
+.pricein .pfx .tk { width: 24px; height: 24px; }
+.pricein input { flex: 1; width: 100%; min-width: 0; border: 0; background: transparent; color: var(--ink); font: 500 22px/1.2 var(--mono); outline: none; font-variant-numeric: tabular-nums; }
+.pricein .sfx { font: 500 13px/1 var(--mono); color: var(--mute); }
+.sellrecv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0 0; min-height: 22px; font-size: 13px; }
+.sellrecv .rl { color: var(--mute); font-size: 12px; }
+.sellrecv .rv { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.sellrecv .rv .tk { width: 16px; height: 16px; }
+.sellrecv .rv .usd { color: var(--mute); font-style: normal; font-size: 12px; margin-left: 2px; }
+.sellform > .linkbtn#sellmore { margin: 14px 0 0; font-size: 12.5px; color: var(--mute); }
+@media (max-width: 420px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .card { padding: 8px; } }
+/* a card's tile opens its page: the art and the name are the way in */
+.card .artlink { width: 100%; padding: 0; border: 0; background: none; cursor: pointer; overflow: hidden; }
+.card .artlink .art { transition: transform .3s ease; }
+.card .artlink:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cnamebtn { max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .card:hover { border-color: var(--hair-2); } .card .artlink:hover .art { transform: scale(1.035); } .cnamebtn:hover { text-decoration: underline; text-underline-offset: 3px; } }
+/* a card's page: a dialog over the shop, below the wallet's sheets */
+.cmodal { position: fixed; inset: 0; z-index: 800; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 28px 16px; border: 0; background: var(--scrim); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); color: var(--ink); overflow: auto; overscroll-behavior: contain; }
+.cmodal[open] { display: flex; flex-direction: column; }
+html.cm-open { overflow: hidden; }
+.cm { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; width: min(940px, 100%); margin: auto; padding: 22px; background: var(--card); border: 1px solid var(--hair); border-radius: 20px; box-shadow: var(--sheet-shadow); animation: cmin .2s ease-out; }
+@keyframes cmin { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+.cm-art { align-self: start; position: sticky; top: 0; }
+.cm-art .art { display: block; width: 100%; aspect-ratio: 1; border-radius: 14px; background: var(--skel); object-fit: cover; image-rendering: pixelated; }
+.cm-art .art.wait, .cm-traits.wait .tr { background: linear-gradient(100deg, var(--skel) 30%, color-mix(in srgb, var(--ink) 12%, transparent) 50%, var(--skel) 70%) 0 0 / 300% 100%; animation: cardshimmer 1.6s ease-in-out infinite; }
+.cm-art img.art.fade { opacity: 0; transition: opacity .25s ease; }
+.cm-art img.art.fade.in { opacity: 1; }
+.cm-x { position: absolute; top: 14px; right: 14px; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--hair-2); border-radius: 999px; background: var(--card); color: var(--ink); cursor: pointer; }
+.cm-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (hover: hover) { .cm-x:hover { border-color: var(--ink); } }
+.cm-body { display: grid; align-content: start; min-width: 0; }
+.cm-kind { margin: 4px 0 0; padding-right: 48px; font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+#cm-title { margin: 6px 0 0; padding-right: 48px; font: 400 38px/1.02 var(--serif); }
+.cm-rank { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 10px 0 0; font-size: 13px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.cm-rank b { color: var(--ink); font-weight: 500; }
+.cm-rank span { padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--ink); font-size: 11.5px; }
+.cm-sale { display: grid; gap: 10px; margin: 18px 0 0; padding: 16px; border: 1px solid var(--hair); border-radius: 14px; background: var(--paper); }
+.cm-sale .cprices { gap: 6px; }
+.cm-sale .cprice { font-size: 17px; font-variant-numeric: tabular-nums; }
+.cm-sale .cprice .tk { width: 18px; height: 18px; }
+.cm-sale .cprice .usd { font-size: 13px; color: var(--mute); font-style: normal; }
+.cm-meta { margin: 0; font-size: 12px; color: var(--mute); }
+.cm-meta a, .cm-links a { color: var(--ink); text-underline-offset: 3px; }
+.cm-sale > .btn { margin-top: 2px; min-height: 48px; }
+.cm-sale .buyform { margin: 2px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
+.cm-sale .buyform h3 { font-size: 20px; }
+.cm-desc { margin: 18px 0 0; font-size: 13px; line-height: 1.6; color: var(--mute); overflow-wrap: anywhere; }
+.cm-body h4 { margin: 20px 0 8px; font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
+.cm-traits { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
+.cm-traits .tr { display: grid; gap: 2px; min-width: 0; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.cm-traits .tr small { font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-traits .tr b { font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
+.cm-traits.wait { margin-top: 20px; }
+.cm-traits.wait .tr { height: 48px; border: 0; }
+.privnote { margin: 12px 0 0; font-size: 12.5px; color: var(--mute); }
+.privnote summary { cursor: pointer; color: var(--ink); }
+.privnote p { margin: 8px 0 0; line-height: 1.5; }
+.privnote b { color: var(--ink); font-weight: 500; }
+.guidefill { margin: 4px 0 8px; }
+.hint.guide b { color: var(--ink); font-weight: 500; }
+.cm-offers { margin: 18px 0 0; }
+.cm-offers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.cm-offers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.offershelf { margin: 12px 0 0; display: grid; gap: 10px; max-width: 780px; }
+.ofcard { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--hair-2); border-radius: 14px; background: var(--card); }
+.ofcard.rising { border-color: color-mix(in srgb, var(--orange) 55%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 5%, var(--card)); }
+.ofhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--mute); }
+.ofbadge { padding: 2px 9px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 11.5px; letter-spacing: .02em; }
+.ofcard.rising .ofbadge { background: var(--orange); color: #1a1205; }
+.ofwhat { color: var(--ink); font-weight: 500; } .ofwho { margin-left: auto; } .ofwho a { color: var(--ink); }
+.ofbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 8px 22px; align-items: center; }
+.ofbody:not(:has(.ofsvg)) { grid-template-columns: 1fr; }
+.offerhint { display: grid; gap: 6px; margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--orange) 60%, var(--hair-2)); background: color-mix(in srgb, var(--orange) 6%, transparent); font-size: 13.5px; }
+.offerhint span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; } .offerhint .tk { margin-right: 2px; } .offerhint .usd { font-style: normal; color: var(--mute); margin-left: 4px; } .offerhint .linkbtn { margin-left: auto; font-weight: 500; }
+.ofexplain { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; line-height: 1.55; color: var(--mute); } .ofexplain b { color: var(--ink); font-weight: 500; }
+.ofnow { display: grid; gap: 2px; } .ofnow small { color: var(--mute); font-size: 12px; }
+.ofp { display: block; white-space: nowrap; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ofp .tk { width: 22px; height: 22px; vertical-align: -4px; } .ofp .usd { display: block; font-style: normal; font-size: 13px; font-weight: 400; color: var(--mute); }
+.ofsvg { width: 100%; max-width: 380px; height: auto; justify-self: end; overflow: visible; }
+.ofsvg .past { stroke: var(--orange); stroke-width: 4; stroke-linecap: round; }
+.ofsvg .base { stroke: var(--hair-2); stroke-width: 1; } .ofsvg .end { fill: none; stroke: var(--mute); stroke-width: 2; }
+.ofsvg .fut { stroke: var(--mute); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; opacity: .7; }
+.ofsvg .dot { fill: var(--orange); stroke: var(--card); stroke-width: 2; }
+.ofsvg .lab { fill: var(--mute); font-size: 11.5px; font-family: inherit; } .ofsvg .lab.now { fill: var(--ink); font-weight: 600; }
+.ofmeta { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ofhow { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--mute); }
+.ofcard > .btn { width: auto; justify-self: start; min-height: 42px; padding: 8px 18px; margin: 4px 0 0; }
+.ofmake .btn { width: auto; min-height: 40px; padding: 8px 16px; }
+.sellto { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; }
+.sellto h4 { margin: 0; font-size: 13px; font-weight: 500; color: var(--mute); }
+.selllist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.selllist li { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; }
+.selllist .btn { width: auto; min-height: 38px; padding: 6px 14px; font-size: 13px; }
+.sl-art .art { display: block; width: 44px; aspect-ratio: 1; border-radius: 8px; object-fit: cover; image-rendering: pixelated; background: var(--skel); }
+@media (max-width: 560px) { .ofbody { grid-template-columns: 1fr; } .ofsvg { justify-self: stretch; max-width: none; } .ofwho { margin-left: 0; } .ofcard > .btn, .ofmake .btn { width: 100%; justify-self: stretch; } }
+.cm-offers .ofcard { margin: 0 0 10px; }
+.cm-offers li { display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.of-p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.of-p .tk { width: 16px; height: 16px; } .of-p .usd { font-style: normal; font-weight: 400; font-size: 12px; color: var(--mute); }
+.of-w { font-size: 12px; color: var(--mute); }
+.offerpill { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.floorline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 10px; font-size: 13px; }
+.floorline b { font-weight: 500; } .floorline span { color: var(--mute); font-size: 12px; } .floorline .tk { width: 16px; height: 16px; vertical-align: -3px; }
+.floorline .usd { font-style: normal; color: var(--mute); font-size: 12px; }
+.cm-offers li { grid-template-columns: 1fr auto; align-items: center; }
+.cm-offers li .of-w { grid-column: 1; } .cm-offers li .btn, .cm-offers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; width: auto; min-height: 36px; padding: 6px 14px; font-size: 13px; }
+.cm-offers li .linkbtn { padding: 0; min-height: 0; }
+.cm-offers > .btn { margin: 10px 0 0; }
+.offerform { margin: 12px 0 0; max-width: 560px; gap: 14px; }
+.offerform h3 { margin: 0 0 2px; }
+.offerform .sf-label { margin: 0 0 6px; }
+.offerform .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--hair-2); border-radius: 12px; }
+.offerform .seg .curopt { min-height: 38px; border: 0; border-radius: 9px; font-size: 13.5px; }
+.offerform .seg .curopt:has(input:checked) { background: var(--ink); color: var(--paper); box-shadow: none; }
+.offerform .seg .curopt .tk { width: 18px; height: 18px; }
+.offerform .pricein { min-height: 50px; } .offerform .pricein input { font-size: 19px; }
+.offerform .askline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0; font-size: 12.5px; color: var(--mute); } .offerform .askline b { color: var(--ink); font-weight: 500; }
+.offerform .askline .guidefill { margin: 0; display: flex; gap: 6px; flex-wrap: wrap; } .offerform .askline .kc { padding: 4px 10px; font-size: 12px; }
+.offerform .oclimb { justify-self: start; font-size: 13px; }
+.offerform .to { margin: 0; }
+.offerform .hint { margin: 0; font-size: 12.5px; color: var(--mute); min-height: 1.4em; }
+.ofactions { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; } .ofactions .btn { width: 100%; margin: 0; }
+.cnote.ok { color: var(--ok); }
+.yoffers { margin: 14px 0 0; } .yoffers h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.yoffers ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.yoffers li { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--hair); border-radius: 10px; }
+.yoffers li .of-w { grid-column: 1; } .yoffers li .linkbtn { grid-column: 2; grid-row: 1 / span 2; }
+.floorline .linkbtn { font-size: 12.5px; margin-left: auto; }
+.cm-hist { margin: 20px 0 0; }
+.cm-hist h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--mute); }
+.cm-hist ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 190px; overflow-y: auto; }
+.cm-hist li { display: grid; grid-template-columns: 6.5em 1fr auto; gap: 8px; align-items: baseline; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.h-when { color: var(--mute); white-space: nowrap; } .h-what { overflow-wrap: anywhere; } .h-tx { color: var(--mute); }
+.cm-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 20px 0 0; font-size: 12.5px; }
+@media (max-width: 720px) {
+  .cmodal { padding: 12px 0 0; }
+  .cm { grid-template-columns: minmax(0, 1fr); gap: 16px; margin: auto 0 0; padding: 16px; border-radius: 20px 20px 0 0; animation-name: cmup; }
+  .cm-art { position: static; justify-self: center; width: min(100%, 340px); }
+  #cm-title { font-size: 30px; }
+  /* the Pay button stays in reach while the options and the address field scroll; the chat bubble steps aside while a card's page is open */
+  .buyform .payrow { position: sticky; bottom: 0; z-index: 3; margin: 0 -16px -16px; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--card); box-shadow: 0 -12px 14px -12px rgba(0, 0, 0, .28); }
+  .buyform .payrow .btn { margin: 0; }
+  html.cm-open #hw { display: none; }
+}
+@keyframes cmup { from { transform: translateY(24px); opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .cm, .card .artlink .art { animation: none; transition: none; } .cm-art .art.wait, .cm-traits.wait .tr { animation: none; } }
 </style>
 <!-- chrome:head:begin inline -->
 <style>
@@ -210,7 +505,7 @@ header.top { padding-top: 22px; padding-bottom: 8px; }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
-/* the sections: six in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
+/* the sections: seven in the header, beside the mark (glyphs, then names as the header gets wide), every other page in the menu at the far end; on a phone
    the sections are the bar at the foot of the window */
 header.top .top-r { flex: 1 1 auto; margin-left: 14px; }
 .sn { display: flex; align-items: center; gap: 2px; flex: 1 1 auto; min-width: 0; }
@@ -233,6 +528,8 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+/* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
+html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
 .sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
@@ -299,6 +596,8 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a { position: relative; }
+  .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
   .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
@@ -318,8 +617,16 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh-t a { display: flex; align-items: center; justify-content: center; min-height: 38px; padding: 6px 16px; border-radius: 12px; color: var(--mute); font: 500 13px/1.2 var(--mono); text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s; }
 .sh-t a[aria-current="page"] { color: var(--ink); background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
 .sh-t a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+/* a vote open that the holder has not looked at (chrome.js): a dot after the Vote tab's name */
+.sh-t a > .bd { display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 6px; border-radius: 50%; background: var(--orange); vertical-align: middle; }
 /* the pill under the current tab: chrome.js places it and, between two views of one document, slides it; unplaced, the tab wears it itself */
 .sh-t { position: relative; }
+/* (the row is marked "pill" once its pill is placed, and a page may have a .pill of its own: Govern's badges, with a dot before each. None of that is the row's:
+   the dot took the first place in $TAC's grid there and pushed the tabs to three and four) */
+.sh-t.pill { align-items: stretch; border: 0; font-size: inherit; letter-spacing: normal; color: inherit; }
+.sh-t.pill::before, .sh-t.pill::after { content: none; }
+/* (until chrome.js has placed it the pill has no width, and in a row of two lines it stood the row's whole height: it is not there to be seen, so not there to be measured as moving) */
+.sh-t:not(.pill) .sh-i { display: none; }
 .sh-t a { position: relative; }
 .sh-t .sh-i { position: absolute; top: 3px; bottom: 3px; left: 0; width: 0; border-radius: 12px; background: var(--card); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); pointer-events: none; transition: transform .24s cubic-bezier(.2,.7,.2,1), width .24s cubic-bezier(.2,.7,.2,1); }
 .sh-t.pill a[aria-current="page"] { background: none; box-shadow: none; }
@@ -329,11 +636,14 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
 .sh.sh-l { max-width: 560px; text-align: left; } .sh.sh-l .sh-more { margin-top: 18px; }
 @media (hover: hover) { .sh-t a:hover { color: var(--ink); } }
 @media (max-width: 520px) { .sh { margin-top: 18px; } .sh-t { display: grid; grid-auto-columns: 1fr; } .sh-t a { padding: 6px 6px; font-size: 12px; } }
-/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid */
+/* Bridge's tabs carry longer names: on a phone they are one row that scrolls sideways, each name whole, rather than a squeezed grid.
+   $TAC has seven short ones: there they are a legible map in two rows, four and three, not seven squeezed labels in one row. */
 @media (max-width: 640px) {
   .sh[data-of="chains"] .sh-t { display: flex; justify-content: flex-start; width: 100%; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
   .sh[data-of="chains"] .sh-t::-webkit-scrollbar { display: none; }
   .sh[data-of="chains"] .sh-t a { flex: none; padding-inline: 12px; }
+  .sh[data-of="tac"] .sh-t { display: grid; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }      /* seven tabs: four and three */
+  .sh[data-of="tac"] .sh-t a { min-width: 0; padding-inline: 6px; white-space: normal; text-wrap: balance; }
 }
 .sh-more { list-style: none; margin: 22px auto 0; padding: 4px 18px; max-width: 560px; text-align: left; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .sh-more li + li { border-top: 1px solid var(--hair); }
@@ -358,8 +668,14 @@ html[data-sec="borrow/btc"] :is(#app, #how), html[data-sec="borrow/tac"] .btc-si
 /* opened on #btc, the head stamped for the first view shows the Bitcoin tab as the current one until chrome.js has said so (as the page's own switch does) */
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="tac"] { color: var(--mute); background: none; box-shadow: none; }
 :root:has(#btc:target) .sh-t:not(.pill) a[data-side="btc"] { color: var(--ink); background: var(--raise, var(--card)); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }      /* /vault/#pools is the whole page (chrome.js takes the head away) */
-html[data-sec="chains/fast"] .hero :is(h1, .sub) { display: none !important; }
-html[data-sec="chains/fast"] .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero :is(h1, .sub) { display: none !important; }
+/* (a head stamped into a page that is a view only by its address: there, and shown once the address has said so, /sec-early.js) */
+#sec-head[data-also] { display: none; }
+html[data-sec] #sec-head[data-also] { display: block; }
+/* Govern as TAC's Vote tab: the section's head is the heading, so the page's own name and line step aside (opened from the menu it keeps them) */
+html[data-sec="tac/vote"] .hero :is(h1, .sub) { display: none !important; }
+html[data-sec="tac/vote"] .hero { padding: 0; }
+html:is([data-sec="chains/fast"], [data-sec="tac/fast"]) .hero { padding: 0; }      /* (its status line, when it shows, keeps its own margin) */
 html[data-sec="defi/farm"] .hero :is(#farm-h1, .lede) { display: none !important; }
 html[data-sec="rewards/"] #find-h { display: none !important; }
 
@@ -457,7 +773,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
 </style>
-<script src="/chrome.js?cb=db27ce5d" defer></script>
+<script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
 </head>
 <body>
@@ -476,21 +792,22 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <!-- chrome:nav:begin -->
       <nav class="sn" aria-label="Sections">
           <a href="/#portfolio" title="Portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+          <a href="/trade/tac/?src=menu" title="$TAC"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
           <a href="/#/defi" title="DeFi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
+          <a href="/#/payments" title="Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
           <a href="/#/chains" title="Bridge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
           <a href="/vault/" title="Borrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg><span>Borrow</span></a>
           <a href="/rewards/" title="Rewards"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg><span>Rewards</span></a>
           <details class="sm">
             <summary aria-label="More pages" title="More" class="here"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.7"/></svg></summary>
             <div class="sm-p">
+            <a class="pr" href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg>Bridge</a>
             <a class="pr" href="/vault/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5L12 4l9 5.5"/><path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8"/><path d="M3 20.5h18"/></svg>Borrow</a>
             <a class="pr" href="/rewards/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"/><path d="M7.5 8a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 1 1 0 5"/></svg>Rewards</a>
             <hr class="pr">
             <p class="smg">Yours</p>
-            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg>Assets</a>
-            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>TAC</a>
-            <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-6 4 4 7-8"/><path d="M15 7h5v5"/></svg>Trade</a>
+            <a href="/assets/"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6.5"/><path d="M4.5 12v5.5c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V12"/></svg>Assets</a>
+            <a href="/tac/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8-7.5 9.5-4.3-1.5-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg>Tacit chain</a>
             <a href="/pay/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10.5 13.5"/><path d="M21 3l-6.5 18-4-7.5L3 9.5z"/></svg>Pay pool</a>
             <p class="smg">Make</p>
             <a href="/etch/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.2-1 10.6-10.6a2.1 2.1 0 0 0-3-3L5.2 16z"/><path d="M13.6 7.4l3 3"/></svg>Etch</a>
@@ -501,6 +818,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
             <a href="/tasks/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>Tasks</a>
             <a href="/praxis/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5"/><path d="M17 6.5l2.5 2.5"/><path d="M14.5 9l2 2"/></svg>Praxis</a>
             <a href="/govern/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 14V4.5h8V14"/><path d="M10.2 8.7l1.3 1.3 2.4-2.6"/></svg>Govern</a>
+            <a href="/crowd/"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4"/><path d="M18 14.2a6 6 0 0 1 3 5.2v.6"/></svg>Crowd</a>
             </div>
           </details>
         </nav>
@@ -514,12 +832,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span>tacit <em>shop</em></span></h1>
       <p class="sub">Addresses that start with zeros, for TAC. Each comes as a token you can use, once, to deploy any contract to that address on Ethereum.</p>
       <noscript><p class="note">This page needs JavaScript.</p></noscript>
+      <div class="tabs" id="tabs" role="tablist" aria-label="What the shop sells" hidden>
+        <button class="tab" type="button" role="tab" data-tab="cards" aria-selected="true">NFTs</button>
+        <button class="tab" type="button" role="tab" data-tab="addresses" aria-selected="false">Addresses</button>
+      </div>
     </section>
 
-    <section class="panel shop" id="after" aria-live="polite" hidden></section>
-    <section class="panel shop" id="shelf" aria-live="polite"></section>
-    <p class="note">The shop's contract is <a href="https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code" target="_blank" rel="noopener noreferrer">verified on Etherscan</a>. A buy pays the price in TAC and nothing else.</p>
-    <section class="panel shop" id="use" aria-labelledby="h-use"></section>
+    <div id="tab-addresses">
+      <section class="panel shop" id="after" aria-live="polite" hidden></section>
+      <section class="panel shop" id="shelf" aria-live="polite"></section>
+      <p class="note">The shop's contract is <a href="https://etherscan.io/address/0x00000000000785882df83d4CC6ED45c21eB1176C#code" target="_blank" rel="noopener noreferrer">verified on Etherscan</a>. A buy pays the price in TAC and nothing else.</p>
+      <section class="panel shop" id="use" aria-labelledby="h-use"></section>
+    </div>
+    <section class="panel shop" id="cards" aria-label="NFTs for sale" hidden></section>
+    <section class="panel shop" id="mine" aria-label="Your cards" hidden></section>
   </main>
 
   <!-- chrome:foot:begin -->
@@ -541,13 +867,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </footer>
   <nav class="bn" aria-label="Sections">
     <a href="/#portfolio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11"/><path d="M16 14h.01"/></svg><span>Portfolio</span></a>
-    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
+    <a href="/trade/tac/?src=menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.1 9.3h7.2"/><path d="M13 6.1L10 16.3Q10 17.9 13.3 17.2"/></svg><span>$TAC</span></a>
     <a href="/#/defi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10l-3-3"/><path d="M17 17H7l3 3"/></svg><span>DeFi</span></a>
-    <a href="/#/chains"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12h6"/><path d="M7 8a4 4 0 0 0 0 8"/><path d="M17 8a4 4 0 0 1 0 8"/></svg><span>Bridge</span></a>
+    <a href="/#/payments"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h14"/><path d="M13 6l6 6-6 6"/></svg><span>Pay</span></a>
     <a href="/#/menu" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>More</span></a>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=332ed73f"></script>
+<script type="module" src="/shop/app.js?cb=6ecfeeb8"></script>
+<!-- warm:begin -->
+<template id="warm">
+<link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">
+<link rel="modulepreload" href="/zrouter-guard.js">
+</template>
+<!-- warm:end -->
 </body>
 </html>

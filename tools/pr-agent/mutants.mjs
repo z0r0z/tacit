@@ -7,6 +7,7 @@
 //   maskCode(src)               the source with strings, template text, comments and regular expressions blanked (same length), so a mutation never lands inside one
 //   mutantsOfLine(line, masked) the one-token changes of one line: a boundary moved, a comparison turned round, && and || swapped, a condition negated, a number off by one, true and false swapped, max and min swapped
 //   applyMutant(src, m)         the source with that line replaced (null when the line is not what the mutant was made from)
+//   findTargets({ repo, noweb, gap })  the other changes near a gap that no test notices either: the test is asked to fail for every one of them, not only the first
 //   findGap({ repo, noweb, files })  looks, in the lines changed lately, for a mutant that survives the tests that mention the file; returns { gap, tried, notes }
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { makeHands, isRunnableTest, scrubbedEnv } from './engine.mjs';
+import { applyMutant, functionAround, functionLocator } from './plant.mjs';
 
 // ---- which characters are code
 const REGEX_AFTER = '(,=:[!&|?{};+-*%<>~^';   // after one of these a slash starts a regular expression; after anything else (a name, a number, a closing bracket) it divides
@@ -66,11 +68,7 @@ export function mutantsOfLine(line, masked = line) {
   }
   return out;
 }
-export function applyMutant(src, m) {
-  const lines = String(src).split('\n');
-  if (!m || !(m.line >= 1 && m.line <= lines.length) || lines[m.line - 1] !== m.old || typeof m.new !== 'string') return null;
-  lines[m.line - 1] = m.new; return lines.join('\n');
-}
+export { applyMutant };   // (it lives in plant.mjs, which the engine and the gates use as well)
 export function parses(rel, text) {
   const dir = mkdtempSync(join(tmpdir(), 'mut-'));
   try { const f = join(dir, rel.endsWith('.cjs') ? 'x.cjs' : 'x.mjs'); writeFileSync(f, text); return spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', env: scrubbedEnv() }).status === 0; }
@@ -107,7 +105,8 @@ export function importsFile(repo, file, tests) {
 
 // The search. For each recently changed file that tests mention (and whose tests pass as they are): plant one bug at a time in the lines changed lately, run those tests, and stop at the
 // first bug they all still pass with. The file is put back after every try. Bounded: `maxMutants` tries in all, `perFile` in a file, `wallMs` of time.
-export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile = 3, wallMs = 12 * 60000, say = () => {} }) {
+export const MAX_FN_LINES = 200;   // a change inside a function longer than this is not looked at: it is a router or a main, and a closure inside it cannot be imported by a test
+export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile = 3, wallMs = 12 * 60000, maxFnLines = MAX_FN_LINES, say = () => {} }) {
   const { runTest } = makeHands({ repo, noweb });
   const t0 = Date.now(), notes = []; let tried = 0;
   const rank = (s) => createHash('sha1').update(s).digest('hex');
@@ -127,9 +126,11 @@ export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile 
     const base = tests.map((t) => runTest(t)), broken = base.find((r) => !r.ok);
     if (broken) { notes.push(`${file}: ${broken.rel} fails before any change`); continue; }
     const cands = changed.flatMap((n) => mutantsOfLine(lines[n - 1], masked[n - 1]).map((m) => ({ ...m, line: n }))).sort((a, b) => rank(`${file}:${a.line}:${a.col}:${a.op}`).localeCompare(rank(`${file}:${b.line}:${b.col}:${b.op}`)));
-    let here = 0;
+    let here = 0, giants = 0; const fnAt = functionLocator(lines);
     for (const m of cands) {
       if (here >= perFile || tried >= maxMutants || Date.now() - t0 > wallMs) break;
+      // the sixth real run chose a line inside the 3,000-line router of worker/src/index.js (a closure no test can import): the model read for 14 turns and never wrote the test
+      const fn = fnAt(m.line); if (fn && fn.end - fn.start + 1 > maxFnLines) { giants++; continue; }
       const mutated = applyMutant(orig, m); if (!mutated || !parses(file, mutated)) continue;
       here++; tried++;
       let survived = false;
@@ -137,7 +138,31 @@ export function findGap({ repo, noweb, files, days = 3, maxMutants = 8, perFile 
       say(`planted ${m.op} at ${file}:${m.line}: ${survived ? 'SURVIVED every test' : 'a test noticed'}`);
       if (survived) return { gap: { file, line: m.line, op: m.op, old: m.old, new: m.new, tests, importable }, tried, notes };
     }
-    if (!here) notes.push(`${file}: no plantable change in the lines changed lately`);
+    if (!here) notes.push(giants ? `${file}: the lines changed lately are inside a function longer than ${maxFnLines} lines (a router or a main: a closure there cannot be imported by a test)` : `${file}: no plantable change in the lines changed lately`);
   }
   return { gap: null, tried, notes };
+}
+
+// A test that fails for the one planted change and for nothing else is a weak test (the first test the bot got merged noticed 4 of the 14 changes that could be made to the lines it was about). So the gap
+// is not one change but all that can be made nearby: the one the search found first, then the others in the same function (nearest first, at most `max` in all) that every test mentioning the file
+// still passes with. A change an existing test already notices is not on the list: it is covered. -> { targets: [{ n, op, line, old, new }], tried }, the found change as number 1
+export function findTargets({ repo, noweb, gap, max = 10, maxTried = 30, wallMs = 6 * 60000, say = () => {} }) {
+  const { runTest } = makeHands({ repo, noweb });
+  const abs = join(repo, gap.file), orig = readFileSync(abs, 'utf8'), lines = orig.split('\n'), masked = maskCode(orig).split('\n');
+  const fn = functionAround(lines, gap.line);
+  const lo = Math.max(1, fn ? fn.start : gap.line - 15, gap.line - 25), hi = Math.min(lines.length, fn ? fn.end : gap.line + 15, gap.line + 30);
+  const cands = [];
+  for (let n = lo; n <= hi; n++) { if (lines[n - 1].length > 300) continue; for (const m of mutantsOfLine(lines[n - 1], masked[n - 1])) cands.push({ ...m, line: n }); }
+  cands.sort((a, b) => Math.abs(a.line - gap.line) - Math.abs(b.line - gap.line) || a.line - b.line || a.col - b.col || a.op.localeCompare(b.op));
+  const targets = [{ n: 1, op: gap.op, line: gap.line, old: gap.old, new: gap.new }], t0 = Date.now(); let tried = 0;
+  for (const m of cands) {
+    if (targets.length >= max || tried >= maxTried || Date.now() - t0 > wallMs) break;
+    if (m.line === gap.line && m.old === gap.old && m.new === gap.new) continue;   // the one found already
+    const mutated = applyMutant(orig, m); if (!mutated || !parses(gap.file, mutated)) continue;
+    tried++;
+    let survived = false;
+    try { writeFileSync(abs, mutated); survived = (gap.tests || []).every((t) => runTest(t).ok); } finally { writeFileSync(abs, orig); }
+    if (survived) { targets.push({ n: targets.length + 1, op: m.op, line: m.line, old: m.old, new: m.new }); say(`also unnoticed: ${m.op} at ${gap.file}:${m.line}`); }
+  }
+  return { targets, tried };
 }

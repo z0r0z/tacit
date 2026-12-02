@@ -12,7 +12,7 @@ import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { marketAddress } from '../worker/src/salt-pool.js';
 import { encodeList } from '../tools/vanity-shop-list.mjs';
-import { foldShelf, TOPICS, FROM_BLOCK, forwarderRuntime, zerosOf } from '../dapp/shop/shelf.js';
+import { foldShelf, TOPICS, FROM_BLOCK, forwarderRuntime, zerosOf, shelfSnapshot } from '../dapp/shop/shelf.js';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || '/Users/z/zFi/node_modules/playwright-core');
 const DAPP = new URL('../dapp/', import.meta.url).pathname;
@@ -30,8 +30,10 @@ for (let i = 0; ; i++) {
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+const snap = { body: null };     // what /shop/shelf-snapshot.json answers: nothing (404) until a scenario sets it
 server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p === '/shop/shelf-snapshot.json') { if (snap.body === null) { res.writeHead(404); return res.end('not found'); } res.writeHead(200, { 'content-type': 'application/json' }); return res.end(snap.body); }
   let f = join(DAPP, p);
   if (existsSync(f) && statSync(f).isDirectory()) f = p.endsWith('/') ? join(f, 'index.html') : join(DAPP, 'index.html');     // as the host does: a directory is served at its address with the slash
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
@@ -108,17 +110,21 @@ async function stubWallet(ctx, w) {
 }
 
 // every https request the page makes is a node's: it is answered by the fork, and anything else is noted
-const stray = [], flags = { failLogs: false };
+const stray = [], flags = { failLogs: false, logAsks: [] };
 async function openPage(viewport, wallet = null) {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   const ctx = await browser.newContext({ viewport, colorScheme: 'light' });
   const walletLog = wallet ? await stubWallet(ctx, wallet) : null;
   await ctx.route(/^https:\/\//, async (route) => {
     const req = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' };
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = req.postData() || '';
+    // the site's own node list (trade/rpc.js asks tacit-api for community fee nodes on every page, since 11-25): its own host; an empty list leaves the built-in nodes
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/nodes\//.test(req.url())) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: '{"nodes":[]}' });
+    if (req.method() === 'GET' && /^https:\/\/api\.tacit\.finance\/shop\/shelf$/.test(req.url())) return route.fulfill({ status: 404, headers: cors, body: '{"ok":false}' });      // the API's copy of the shelf: not here, the page then uses the file it was served
     if (req.method() !== 'POST' || !/"jsonrpc"/.test(body)) { stray.push(req.url()); return route.fulfill({ status: 404, headers: cors, body: '' }); }
     try {
+      if (/"eth_getLogs"/.test(body)) { try { for (const q of [].concat(JSON.parse(body))) if (q.method === 'eth_getLogs') flags.logAsks.push(Number(BigInt(q.params[0].fromBlock))); } catch { /* not for the record */ } }
       if (flags.failLogs && /"eth_getLogs"/.test(body)) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(body).id, error: { code: -32005, message: 'query timeout exceeded' } }) });
       const asked = JSON.parse(body), feed = (q) => q.method === 'eth_call' && String(q.params?.[0]?.to).toLowerCase() === CHAINLINK_ETH_USD && q.params[0].data === '0xfeaf968c';
       if (Array.isArray(asked) ? asked.some(feed) : feed(asked)) {
@@ -133,7 +139,7 @@ async function openPage(viewport, wallet = null) {
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));
   page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (/favicon/i.test(t)) return; (/Content Security Policy|Refused to/i.test(t) ? blocked : errors).push(t); } });
-  await page.goto(`http://127.0.0.1:${WEB}/shop/`);
+  await page.goto(`http://127.0.0.1:${WEB}/shop/#addresses`);   // the shop opens on Zombis; the addresses are their own tab
   return { browser, page, errors, blocked, walletLog };
 }
 
@@ -403,6 +409,43 @@ try {
   if (SHOTS) await p.screenshot({ path: join(SHOTS, 'vanity-desktop.png'), fullPage: true });
   ok(r2.errors.length === 0 && r2.blocked.length === 0, `no page errors and nothing blocked by the page's policy (${[...r2.errors, ...r2.blocked].join(' | ').slice(0, 300)})`);
   await r2.browser.close(); r2 = null;
+
+  // ---- the shelf's snapshot: the page starts from the site's copy (and the browser's own) and reads only the blocks after it
+  {
+    await listCall([itemOf(findId(9, (b) => b >= 4), 12)]);      // one more listing, in a block of its own: the copy made below stops just before it
+    await rpcA('anvil_mine', ['0x14']);                          // the chain moves on twenty blocks, so what the page settles is past the shop's last change
+    const tip = Number(BigInt(await rpcA('eth_blockNumber')));
+    let all = [];
+    for (let from = FROM_BLOCK; from <= tip; from += 2000) all = all.concat(await rpcA('eth_getLogs', [{ address: SHOP, fromBlock: '0x' + from.toString(16), toBlock: '0x' + Math.min(from + 1999, tip).toString(16), topics: [Object.values(TOPICS)] }]));
+    const blockOf = (l) => Number(BigInt(l.blockNumber)), sig = (logs) => JSON.stringify(foldShelf(logs).map((x) => [x.id, x.price.toString()]).sort());
+    const want = foldShelf(all).length, snapTo = Math.max(...all.map(blockOf)) - 1;       // the site's copy is a little behind, as it always is: the shop's last change is not in it
+    snap.body = JSON.stringify(shelfSnapshot(all, snapTo));
+    ok(want >= 3 && sig(all.filter((l) => blockOf(l) <= snapTo)) !== sig(all), `the copy made for this run is behind the shop (it lists ${JSON.parse(snap.body).listed.length}, the shop ${want}), so the page has something to add to it`);
+    flags.failLogs = true; flags.logAsks = [];
+    const rs = await openPage({ width: 1280, height: 900 });
+    await until(rs.page, () => document.querySelectorAll('#shelf .row').length > 0, null, 120000);
+    ok(!(/The list could not be read/i.test(await text(rs.page, '#shelf'))) && !!(await rs.page.$('#stale')) && (await rows(rs.page)).length === JSON.parse(snap.body).listed.length,
+      'with the nodes giving no logs, the site\'s copy is shown, with a note that it may be behind');
+    flags.failLogs = false;
+    await rs.page.click('#again');
+    await until(rs.page, (n) => !document.querySelector('#stale') && document.querySelectorAll('#shelf .row').length === n, want, 120000);
+    ok(true, 'when the nodes answer, the note goes and the list has what the copy lacked: the same shelf as the whole history gives');
+    ok(flags.logAsks.length > 0 && flags.logAsks.every((b) => b === snapTo + 1), `the page asked for logs from the block after the copy (${[...new Set(flags.logAsks)].join(', ')} against ${snapTo + 1}), never from the shop's first block`);
+    ok(await rs.page.evaluate(() => !!localStorage.getItem('tacit-shop-shelf-v1')), 'it keeps its own copy in the browser');
+    // the browser's copy alone: the site's copy gone and the nodes down, the reload still shows the list
+    snap.body = null; flags.failLogs = true;
+    await rs.page.reload();
+    await until(rs.page, () => document.querySelectorAll('#shelf .row').length > 0 && !!document.querySelector('#stale'), null, 120000);
+    ok((await rows(rs.page)).length === want && !(/The list could not be read/i.test(await text(rs.page, '#shelf'))), 'a return visit with no copy on the site and no nodes still shows the list from the browser\'s own copy');
+    // a copy that is not one (damaged, or another shop's) is left alone: nothing to show, so the page says it could not read
+    await rs.page.evaluate(() => localStorage.setItem('tacit-shop-shelf-v1', JSON.stringify({ v: 1, shop: '0x' + '00'.repeat(20), to: 99999999, listed: [], sold: [] })));
+    await rs.page.reload();
+    await until(rs.page, () => /The list could not be read/i.test(document.querySelector('#shelf')?.textContent || ''), null, 120000);
+    ok(true, 'a stored copy for another shop is not believed: with nothing else to go on the page says the list could not be read');
+    flags.failLogs = false;
+    ok(rs.errors.length === 0 && rs.blocked.length === 0, `and the page had no errors, nothing blocked by its policy (${[...rs.errors, ...rs.blocked].join(' | ').slice(0, 200)})`);
+    await rs.browser.close(); snap.body = null;
+  }
 
   // ---- a phone
   await listCall([itemOf(findId(7, (b) => b >= 8), 30)]);

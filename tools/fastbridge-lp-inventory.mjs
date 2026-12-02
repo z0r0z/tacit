@@ -63,7 +63,7 @@ for (const [i, u] of dust.entries()) {
       const f = tx.vin[1], le = new Uint8Array(4); new DataView(le.buffer).setUint32(0, f.vout >>> 0, true);
       const out = dec.outputs[u.vout];
       if (!out) why = 'no such output';
-      else opened = T.openTransferOutput({ priv: T.wallet.priv, pub: T.wallet.pub, senderPubHex: (f.witness && f.witness.length === 2 && f.witness[1].length === 66) ? f.witness[1] : null, anchorBytes: concatBytes(rev(hexB(f.txid)), le), vout: u.vout, ct: out.encryptedAmount, commitment: out.commitment });
+      else opened = T.openTransferOutput({ priv: T.wallet.priv, pub: T.wallet.pub, senderPubHex: T.firstInputSenderKey(f), anchorBytes: concatBytes(rev(hexB(f.txid)), le), vout: u.vout, ct: out.encryptedAmount, commitment: out.commitment });
     }
   } catch (e) { why = 'error ' + String(e.message).slice(0, 40); }
   if (opened) notes.push({ txid: u.txid, vout: u.vout, amount: BigInt(opened.amount) }); else unopened.push({ txid: u.txid, vout: u.vout, why });

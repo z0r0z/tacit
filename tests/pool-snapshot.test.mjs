@@ -154,6 +154,104 @@ test('a burst of 5xx from every gateway is ridden out by a second pass; a gatewa
   assert.deepEqual([...asked.values()], SNAPSHOT.gateways.map(() => 1));
 });
 
+// fetchBlock races the gateways: the first is asked at once, the next after `hedgeMs` or as soon as one has failed, the first answer whose bytes hash to the CID wins.
+const GW_HOSTS = SNAPSHOT.gateways.map((g) => new URL(g).host);
+const raceWorld = async () => { const { cid, files } = await snapshotOf(history(5), 30_000_000); return { cid, good: gatewayFetch(files) }; };
+
+test('a slow gateway is not waited for: the next is asked after the pause, its answer wins, and the slow request is cancelled', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = []; let slow = null, slowCancelled = false;
+  const fetchImpl = async (url, o) => {
+    const h = new URL(url).host; asked.push(h);
+    slow ||= h;                                   // whichever gateway is asked first is the slow one (the one tried first is the last that answered, and varies from test to test)
+    if (h === slow) await new Promise((res, rej) => { const t = setTimeout(res, 5000); o.signal.addEventListener('abort', () => { clearTimeout(t); slowCancelled = true; rej(new Error('aborted')); }); });
+    return good(url, o);
+  };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1500, `not held up by the slow one (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0], slow);
+  assert.equal(slowCancelled, true, 'the slow request was cancelled when the other won');
+  // the gateway that answered is asked first the next time, so the slow one is not tried first again
+  const winner = asked[1]; asked.length = 0; slow = '(none)';
+  await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60 });
+  assert.equal(asked[0], winner);
+});
+
+// A response whose body arrives in `n` chunks, `gap` ms apart (the link is slow but alive), or never (it stalls until the request is cancelled).
+const trickle = (bytes, n, gap, signal, stall = false) => new Response(new ReadableStream({
+  async start(c) {
+    if (stall) { await new Promise((_, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))); return; }
+    const step = Math.ceil(bytes.length / n);
+    for (let i = 0; i < bytes.length; i += step) { await new Promise((r) => setTimeout(r, gap)); c.enqueue(bytes.slice(i, i + step)); }
+    c.close();
+  },
+}), { status: 200 });
+
+test('a slow body that keeps flowing is not hedged: that is the link, and a second download beside it only shares it', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const fetchImpl = async (url, o) => {
+    asked.push(new URL(url).host);
+    const r = await good(url, o);
+    return asked.length > 1 ? r : trickle(new Uint8Array(await r.arrayBuffer()), 10, 40, o.signal);   // headers at once, then a chunk every 40 ms for 400 ms: slow, never quiet for the 100 ms pause
+  };
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 100 });
+  assert.ok(got.length > 0);
+  assert.equal(asked.length, 1, `the slow, flowing body was waited for, not duplicated (${asked.length} gateways asked)`);
+});
+
+test('a body that stalls IS hedged: nothing arrives for the pause, so the next gateway is asked and the stalled request is cancelled', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = []; let cancelled = false;
+  const fetchImpl = async (url, o) => {
+    asked.push(new URL(url).host);
+    if (asked.length > 1) return good(url, o);
+    o.signal.addEventListener('abort', () => { cancelled = true; });
+    return trickle(new Uint8Array(0), 1, 0, o.signal, true);   // headers at once, no bytes ever
+  };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 100 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1500, `not held up by the stall (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+  assert.equal(cancelled, true);
+});
+
+test('a gateway that fails at once starts the next one at once, not after the pause', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const fetchImpl = async (url, o) => { const h = new URL(url).host; asked.push(h); return h === asked[0] ? new Response('busy', { status: 503 }) : good(url, o); };
+  const t0 = Date.now();
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 60000 });
+  assert.ok(got.length > 0);
+  assert.ok(Date.now() - t0 < 1000, `no wait for the pause (${Date.now() - t0} ms)`);
+  assert.equal(asked.length, 2);
+});
+
+test('a gateway that answers within the pause is the only one asked', async () => {
+  const { cid, good } = await raceWorld();
+  const asked = [];
+  const got = await fetchBlock(cid, { fetchImpl: async (url, o) => { asked.push(new URL(url).host); return good(url, o); }, sha256, hedgeMs: 2000 });
+  assert.ok(got.length > 0);
+  assert.equal(asked.length, 1);
+});
+
+test('the first answer whose bytes hash to the CID wins: fast gateways serving other bytes lose to an honest one, and none is asked twice', async () => {
+  const { cid, good } = await raceWorld();
+  const liars = [], asked = new Map();
+  const fetchImpl = async (url, o) => {
+    const h = new URL(url).host; asked.set(h, (asked.get(h) || 0) + 1);
+    if (!liars.includes(h) && liars.length < 2) liars.push(h);     // the first two gateways asked serve other bytes at once
+    return liars.includes(h) ? new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }) : good(url, o);
+  };
+  const got = await fetchBlock(cid, { fetchImpl, sha256, hedgeMs: 30 });
+  assert.ok(got.length > 4, 'the honest gateway\'s bytes');
+  for (const h of liars) assert.equal(asked.get(h), 1, `${h} asked once`);
+});
+
 test('the record is read from the WNS text record', () => {
   const call = pointerCall(keccak_256);
   assert.equal(call.to, SNAPSHOT.wns);
@@ -165,7 +263,7 @@ test('the record is read from the WNS text record', () => {
 
 // The page, its nodes and gateways stood in for. `chain`: every log on chain; `snap`: what the snapshot holds (up to snapTo); `storage`: the pool's words.
 // A JSON-RPC batch is answered item by item (`batches` counts them); `swap(h)` → the transaction a lying node hands back in a batch in place of h.
-function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null }) {
+function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swap = null, logStore = null, retryMs = null, slowMs = 0, auditMs = 0 }) {
   const asked = [], txAsked = [], batches = [];
   const record = snap ? (() => { const v = enc.encode(JSON.stringify({ v: 1, cid: snap.cid, to: snapTo })); return '0x' + W(32) + W(v.length) + hex(v).padEnd(Math.ceil(v.length / 32) * 64, '0'); })() : '0x' + W(32) + W(0);
   const node = (method, params) => {
@@ -183,7 +281,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
   };
   const files = snap ? snap.files : new Map();
   const fetchImpl = async (url, opts) => {
-    if (/\/ipfs\//.test(url)) return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url);
+    if (/\/ipfs\//.test(url)) { if (slowMs) await new Promise((r) => setTimeout(r, slowMs)); return gatewayFetch(files, { lie: lie ? new Set(SNAPSHOT.gateways.map((g) => new URL(g).host)) : new Set() })(url); }
     if (/\/pool\/snapshot$/.test(url)) return new Response('no', { status: 503 });
     const body = JSON.parse(opts.body);
     if (Array.isArray(body)) {
@@ -195,7 +293,7 @@ function page({ chain, head, snap, snapTo, storage, lie = false, txs = null, swa
     const out = node(method, params);
     return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: out }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
-  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl, logStore, snapshotOpts: { auditMs: 0 } });
+  const ux = makeConfidentialPoolUx({ secp, keccak256: keccak_256, sha256, network: 'mainnet', fetchImpl, logStore, snapshotOpts: { auditMs, ...(retryMs != null ? { retryMs } : {}) } });
   return { ux, asked, txAsked, batches };
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
@@ -242,6 +340,46 @@ test('a snapshot whose nullifiers differ from the chain\'s holds the trees, and 
   const after = (await ux.fetchEvents()).filter((e) => e.type === 'NullifiersSpent').length;
   assert.ok(before < after, `the nodes' nullifiers replace the snapshot's (${before} -> ${after})`);
   assert.equal(after, chain.filter((l) => l.topics[0] === T.NullifiersSpent).length);
+});
+
+test('a snapshot that failed at once the first time is asked for again, and the first read starts from it', async () => {
+  mem.clear();
+  const chain = history(40);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const snapTo = Number(BigInt(chain[50].blockNumber));
+  const snap = await snapshotOf(chain.filter((l) => Number(BigInt(l.blockNumber)) <= snapTo), snapTo);
+  const held = new Map(snap.files); snap.files.clear();            // the gateways answer 404 for every block at first
+  setTimeout(() => { for (const [k, v] of held) snap.files.set(k, v); }, 30);   // and have them a moment later
+  const { ux, asked } = page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), retryMs: 80 });
+  const evs = await ux.fetchEvents();
+  assert.equal(evs.filter((e) => e.type === 'LeavesInserted').length, 40);
+  assert.equal(asked[0][0], snapTo + 1, `the first log read starts after the snapshot, not at the launch (${asked[0][0]})`);
+});
+
+test('the deposits of an asset, asked for while the first pass is still on the snapshot, wait for the pass: nothing is walked from launch beside it', async () => {
+  mem.clear();
+  const chain = history(30);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const snapTo = Number(BigInt(chain[40].blockNumber));
+  const snap = await snapshotOf(chain.filter((l) => Number(BigInt(l.blockNumber)) <= snapTo), snapTo);
+  const { ux, asked } = page({ chain, head, snap, snapTo, storage: storageFor(treesFor(chain)), slowMs: 120, auditMs: 3000 });   // (the gateways are slow: the pass is still on the snapshot when the shield asks)
+  const walletPriv = '0x' + '71'.repeat(32);
+  const [, idx] = await Promise.all([ux.fetchEvents(), ux.nextWrapIndex({ walletPriv })]);
+  assert.equal(idx, 0);
+  assert.ok(asked.length >= 1 && asked.every(([a]) => a > Number(cfg.deployBlock)), `no read starts at the launch block, the snapshot's tail is all that is read (${JSON.stringify(asked.slice(0, 4))})`);
+  assert.equal(asked[0][0], snapTo + 1);
+});
+
+test('no snapshot record at all is not asked again: the page goes straight to reading from launch', async () => {
+  mem.clear();
+  const chain = history(10);
+  const head = Number(BigInt(chain[chain.length - 1].blockNumber)) + 500;
+  const t0 = Date.now();
+  const p = page({ chain, head, storage: storageFor(treesFor(chain)) });   // (the default pause between tries is 1.5 s)
+  const evs = await p.ux.fetchEvents();
+  assert.equal(evs.filter((e) => e.type === 'LeavesInserted').length, 10);
+  assert.equal(p.asked[0][0], Number(cfg.deployBlock));
+  assert.ok(Date.now() - t0 < 1200, `no pause for a record that is not there (${Date.now() - t0} ms)`);
 });
 
 test('with every gateway lying, or no record, the page reads from launch as before', async () => {

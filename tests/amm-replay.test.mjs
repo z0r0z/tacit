@@ -100,9 +100,15 @@ console.log('\nSoundness — forged/tampered ops are rejected:');
 throws('pool_init with inflated founder shares → reject', () =>
   replayAmmPoolState([{ ...SEQ[0], shareAmount: initFounder + 1n }], DEPS), /founder-share mismatch/);
 
-// 5. An LP_ADD claiming more shares than the formula yields.
-throws('lp_add over-claiming shares → reject', () =>
-  replayAmmPoolState([SEQ[0], { ...SEQ[1], shareAmount: addShares + 1n }], DEPS), /share mismatch/);
+// 5. An LP_ADD whose share floor the pool cannot meet (declared more than the formula yields) is refunded, as reflection does it: the pool is unchanged.
+//    One the pool can beat is taken at what the pool computes. An expired one is refunded.
+{
+  const before = replayAmmPoolState([SEQ[0]], DEPS), same = (x) => x.reserveA === before.reserveA && x.reserveB === before.reserveB && x.totalShares === before.totalShares;
+  ok('lp_add over its share floor leaves the pool', same(replayAmmPoolState([SEQ[0], { ...SEQ[1], shareAmount: addShares + 1n }], DEPS)));
+  ok('lp_add under what the pool computes mints what the pool computes', replayAmmPoolState([SEQ[0], { ...SEQ[1], shareAmount: addShares - 1n }], DEPS).totalShares === before.totalShares + addShares);
+  ok('an expired lp_add leaves the pool', same(replayAmmPoolState([SEQ[0], { ...SEQ[1], expiryHeight: 10, height: 11 }], DEPS)));
+  ok('an lp_add at its expiry height is taken', !same(replayAmmPoolState([SEQ[0], { ...SEQ[1], expiryHeight: 11, height: 11 }], DEPS)));
+}
 
 // 6. Pass-through: a swap whose re-priced output is below min_out leaves
 //    the pool state UNCHANGED (the trader is refunded). The replay must model
@@ -115,9 +121,11 @@ throws('lp_add over-claiming shares → reject', () =>
   ok('pass-through swap leaves totalShares unchanged', st.totalShares === S1);
 }
 
-// 7. An LP_REMOVE claiming a larger payout than proportional.
-throws('lp_remove over-stating outA → reject', () =>
-  replayAmmPoolState([SEQ[0], SEQ[1], SEQ[2], { ...SEQ[3], outA: remA + 1n }], DEPS), /outA mismatch/);
+// 7. An LP_REMOVE is paid from the pool as it stands, never what it declares (reflection's fold_lp_remove): a stale or over-stated figure changes nothing.
+{
+  const honest = replayAmmPoolState([SEQ[0], SEQ[1], SEQ[2], SEQ[3]], DEPS), over = replayAmmPoolState([SEQ[0], SEQ[1], SEQ[2], { ...SEQ[3], outA: remA + 1n, outB: 1n }], DEPS);
+  ok('lp_remove declaring other figures pays the proportional ones', over.reserveA === honest.reserveA && over.reserveB === honest.reserveB && over.totalShares === honest.totalShares);
+}
 
 // 8. swap_batch must be proof-verified, not replayed by deltas (fail closed).
 throws('swap_batch without Groth16 → reject (fail closed)', () =>
@@ -231,10 +239,10 @@ console.log('\nPhase 3 — deriveAmmPoolState (discover + on-chain verify + repl
   await throwsAsync('unfetchable op → halt', () =>
     deriveAmmPoolState(POOL, baseEnv({ fetchTx: async (txid) => (txid === 't2' ? null : mkTx(txid)) })), /unfetchable/);
 
-  // 6. Forged op value (worker lies about an LP_ADD share amount) → reject via replay.
-  await throwsAsync('forged LP_ADD share amount → reject', () =>
-    deriveAmmPoolState(POOL, baseEnv({ decodeForOpcode: (_o, payload) =>
-      (payload === payloads.t1.payload ? { ...payload, shareAmount: addShares + 1n } : payload) })), /share mismatch/);
+  // 6. An add whose declared shares the pool cannot meet is not taken (reflection refunds it), so a pool that counted it disagrees with the replay.
+  const forged = await deriveAmmPoolState(POOL, baseEnv({ decodeForOpcode: (_o, payload) =>
+    (payload === payloads.t1.payload ? { ...payload, shareAmount: addShares + 1n } : payload) }));
+  ok('an LP_ADD over its share floor is not counted', forged.totalShares !== direct.totalShares);
 }
 
 console.log('\nCanonical asset order (non-canonical envelopes, as the worker swaps them):');
@@ -315,8 +323,8 @@ console.log('\nOp order from chain data (deriveAmmPoolState):');
   });
   const st = await deriveAmmPoolState(POOL, env());
   ok('same-block ops follow the block\'s own order, not the listing', st.totalShares === initTotal + addAfterSwap && st.reserveA === raS + 1000n);
-  await throwsAsync('ordered by the listing\'s tx_index instead, the add fails its share check', () =>
-    deriveAmmPoolState(POOL, env({ blockTxids: undefined })), /share mismatch/);
+  const listed = await deriveAmmPoolState(POOL, env({ blockTxids: undefined }));
+  ok('ordered by the listing\'s tx_index instead, it comes to a different pool', listed.totalShares !== st.totalShares);
   await throwsAsync('an op missing from its block → reject', () =>
     deriveAmmPoolState(POOL, env({ blockTxids: async (hash) => (hash === 'h101' ? ['s1'] : blocks[hash]) })), /not found in block/);
   const dup = await deriveAmmPoolState(POOL, env({ discover: async () => [{ txid: 'i0' }, { txid: 'i0' }, { txid: 's1' }, { txid: 'a1' }, { txid: 'a1' }] }));

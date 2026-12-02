@@ -4,12 +4,14 @@
 #   bash fetch.sh                 fetch what is missing (resumable: run it again if it is interrupted)
 #   bash fetch.sh --no-model      only llama-server
 #   bash fetch.sh --model-only    only the model
+#   bash fetch.sh --vision-only   only the model's vision file (HELPDESK_MMPROJ_URL and HELPDESK_MMPROJ_SHA name it)
 #   bash fetch.sh --status | --uninstall
 # run.sh calls this for you.
 set -u
 BASE=https://github.com/ggml-org/llama.cpp/releases/download/b12211
 MODEL_URL=${HELPDESK_MODEL_URL:-https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf}
 MODEL_SHA=${HELPDESK_MODEL_SHA:-00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4}; MODEL_SIZE=${HELPDESK_MODEL_SIZE:-2740937888}   # the three overrides are for tests
+MMPROJ_URL=${HELPDESK_MMPROJ_URL:-}; MMPROJ_SHA=${HELPDESK_MMPROJ_SHA:-}   # the model's vision file (about 0.9 GB): only fetched when both are given (run-agent.sh does that when VISION=1)
 D=${HELPDESK_NODE_DIR:-$HOME/.tacit-helpdesk-node}; mkdir -p "$D"
 say() { printf '%s\n' "$*"; }; die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -68,6 +70,16 @@ install_model() {
   [ "$(sha "$M.part")" = "$MODEL_SHA" ] || { rm -rf "$M.part" "$parts"; die "the model's checksum does not match, so the download was thrown away: run this again to start over"; }
   mv "$M.part" "$M"; rm -rf "$parts"
 }
+install_mmproj() {   # a resumable download, checked against its pinned SHA-256 before it is used (a mismatch throws it away)
+  [ -n "$MMPROJ_URL" ] && [ -n "$MMPROJ_SHA" ] || return 0
+  V="$D/mmproj.gguf"; [ -f "$V" ] && [ "$(sha "$V")" = "$MMPROJ_SHA" ] && return 0
+  say "downloading the vision file (0.9 GB, resumable)"
+  fetch_verified "$MMPROJ_URL" "$V.part" "$MMPROJ_SHA"; mv "$V.part" "$V"
+}
+if [ "${1:-}" = --vision-only ]; then   # just the vision file (a node that already has the model, adding pictures): needs HELPDESK_MMPROJ_URL and HELPDESK_MMPROJ_SHA
+  [ -n "$MMPROJ_URL" ] && [ -n "$MMPROJ_SHA" ] || die "--vision-only needs HELPDESK_MMPROJ_URL and HELPDESK_MMPROJ_SHA"
+  install_mmproj; say "done."; exit 0
+fi
 [ "$(df -k "$D" | awk 'NR==2 {print int($4/1024)}')" -ge 4000 ] || die "needs about 4 GB free in $D"
-[ "${1:-}" = --model-only ] || install_llama; [ "${1:-}" = --no-model ] || install_model
+[ "${1:-}" = --model-only ] || install_llama; [ "${1:-}" = --no-model ] || { install_model; install_mmproj; }
 say "done."

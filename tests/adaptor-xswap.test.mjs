@@ -152,6 +152,17 @@ test('offers with fields that do not parse are refused with reasons and never th
   assert.match(e.reasons.join(';'), /malformed offer/);
 });
 
+test('an offer\'s deadline is a time in seconds: a string, a fraction, a negative, or a value the leaf\'s eight bytes would wrap is refused', () => {
+  const r = run({ btcLocker: user, evmLocker: lp });
+  const check = (deadline) => X.verifyEvmOffer({ ...r.evmOffer, deadline }, { mine: r.mine, expect: QUOTE, inLockSet: true, nowSecs: NOW });
+  assert.equal(X.verifyEvmOffer(r.evmOffer, { mine: r.mine, expect: QUOTE, inLockSet: true, nowSecs: NOW }).ok, true, 'the offer as made passes');
+  for (const bad of [String(r.evmOffer.deadline), r.evmOffer.deadline + 0.5, -1, r.evmOffer.deadline + 2 ** 64, BigInt(r.evmOffer.deadline), 2 ** 60, NaN, null, undefined]) {
+    const e = check(bad);
+    assert.equal(e.ok, false, `${typeof bad} ${String(bad)} is refused`);
+    assert.match(e.reasons.join(';'), /the deadline is not a time|malformed offer/);
+  }
+});
+
 test('the recovery hint: the locker finds its lock and its opening from key + chain; nobody else does', () => {
   const r = run({ btcLocker: user, evmLocker: lp });
   const hint = X.lockHintScript({ seed: user.seed, swapId: r.swapId, claimerPub: pub33(lp.dBtc), csvBlocks: CSV, value: QUOTE.btcValue });

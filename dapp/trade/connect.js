@@ -1,6 +1,6 @@
 import { announceWalletConnect, wcSheets, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
-import { makeWallet, UserStopped } from '/trade/wallet.js?cb=ff74eb58';
-import { overlay, esc } from '/trade/sheet.js?cb=9e48db86';
+import { makeWallet, UserStopped } from '/trade/wallet.js?cb=497e124b';
+import { overlay, esc } from '/trade/sheet.js?cb=dc9667e1';
 import { rpc, RPCS, short, $ } from '/trade/util.js?cb=9c8b4133';
 
 export { UserStopped };
@@ -52,17 +52,19 @@ export function makeConnect({ describe, name = 'tacit trade', rpc: read = rpc, r
     $('#wallet-label').textContent = on ? short(W.account, 4) : idle;
     $('#wallet-chip').setAttribute('aria-label', connecting ? 'Waiting for your wallet' : on ? `Wallet ${W.account}${wrong ? ', on another network' : ''}` : idle === 'Connect' ? 'Connect a wallet' : idle);
     $('#wallet-chip').toggleAttribute('aria-busy', connecting);
+    if (on) import('/pfp-ui.js?cb=0d194143').then((m) => m.paintChip(W.account)).catch(() => {}); else document.getElementById('wallet-pfp')?.remove();
     $('#wallet-chip').title = connecting ? 'Waiting for your wallet…' : wrong ? 'Your wallet is on another network. It is asked to switch to Ethereum when you send.' : '';
   }
   function accountSheet() {
     const o = overlay({ title: 'Wallet', top: true });
     const wrong = W.chain && W.chain !== '0x1', stop = busy(), app = W.prov?.peerName?.();
-    o.body.innerHTML = `<div class="kv"><span>Connected with</span><b>${esc(W.name)}${app ? ` · ${esc(app)}` : ''}${stop ? '' : ' <button class="linkbtn" type="button" data-change>Change account</button>'}</b></div><div class="kv"><span>Account</span><b class="addr-s">${esc(W.account)}</b></div>${wrong ? '<div class="kv"><span>Network</span><b>Not Ethereum <button class="linkbtn" type="button" data-switch>Switch</button></b></div>' : ''}${rows()}${rewards ? `<a class="btn ghost" href="/rewards/?q=${esc(W.account)}">Rewards →</a>` : ''}<div class="bsheet-actions" style="margin-top:14px"><button class="btn ghost" type="button" data-copy>Copy address</button><button class="btn" type="button" data-leave${stop ? ' disabled' : ''}>Disconnect</button></div>${stop ? '<p class="note">Something is in progress; disconnect when it ends.</p>' : ''}`;
+    o.body.innerHTML = `<div class="kv"><span>Connected with</span><b>${esc(W.name)}${app ? ` · ${esc(app)}` : ''}${stop ? '' : ' <button class="linkbtn" type="button" data-change>Change account</button>'}</b></div><div class="kv"><span>Account</span><b class="addr-s">${esc(W.account)}</b></div><div class="kv"><span>Picture</span><b><button class="linkbtn" type="button" data-pfp>Choose a Zombi or zOrg</button></b></div>${wrong ? '<div class="kv"><span>Network</span><b>Not Ethereum <button class="linkbtn" type="button" data-switch>Switch</button></b></div>' : ''}${rows()}${rewards ? `<a class="btn ghost" href="/rewards/?q=${esc(W.account)}">Rewards →</a>` : ''}<div class="bsheet-actions" style="margin-top:14px"><button class="btn ghost" type="button" data-copy>Copy address</button><button class="btn" type="button" data-leave${stop ? ' disabled' : ''}>Disconnect</button></div>${stop ? '<p class="note">Something is in progress; disconnect when it ends.</p>' : ''}`;
     const addr = W.account;
     o.body.querySelector('[data-switch]')?.addEventListener('click', (e) => { e.target.disabled = true; wallet.ensureMainnet().then(() => { o.close(); renderChip(); }, () => { e.target.disabled = false; }); });
     o.body.querySelector('[data-copy]').onclick = (e) => navigator.clipboard?.writeText(addr).then(() => { e.target.textContent = 'Copied'; }, () => { e.target.textContent = 'Could not copy'; });
     wire(o.body, o.close);
     o.body.querySelector('[data-change]')?.addEventListener('click', () => { o.close(); changeAccount(); });
+    o.body.querySelector('[data-pfp]')?.addEventListener('click', () => { o.close(); import('/pfp-ui.js?cb=0d194143').then((m) => m.openPicker({ W, wallet, onDone: renderChip })).catch(() => say('The picture picker could not open. Try again.', true)); });
     o.body.querySelector('[data-leave]').onclick = async () => { o.close(); await leaveAccount(); };
   }
   $('#wallet-chip').addEventListener('click', () => { if (W.account) accountSheet(); else connect(); });

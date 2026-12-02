@@ -2,18 +2,18 @@
 // and the two presses that need only the relay (the burn of a moved bridge, the mint of a recorded one). Nothing is loaded until the holder asks:
 // this module, the key sheet and tacit.js (four megabytes) all come in on that press. Starting a bridge is the front page's Bridge tab. Merging, bridging all, minting to another address,
 // paying the mint from a wallet and proving it oneself stay on the front page, which these rows link to.
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=28497f62';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=362e21c4';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
-import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery } from '/bridge-tick.js?cb=8f677598';
-import { ROUTES } from '/bridge/track.js?cb=960a3b4b';
+import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_BURN_SENT as BURN_SENT } from '/bridge-tick.js?cb=8f677598';
+import { ROUTES, PLAN_KEY, IN_PREFIX } from '/bridge/track.js?cb=3e7db86f';
 import { parseUnits } from '/trade/util.js?cb=9c8b4133';
 import { forgetUx } from '/trade/poolux.js?cb=59d125e5';
 import { relayWords } from '/relay-outcome.js?cb=ad7c898d';
 import { secp, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { btcWay, btcSeen } from '/trade/btc-way.js?cb=c50c1c0c';
+import { btcWay, btcSeen } from '/trade/btc-way.js?cb=9e0b8a37';
 
-const TACIT_URL = '/tacit.js?cb=2cb0b33a';
-const PLAN_KEY = 'tacit-lite-bridge-plan-v1', SELF_PROVE = 'tacit-lite-prove-self-v1:';
+const TACIT_URL = '/tacit.js?cb=c90fe983';
+const SELF_PROVE = 'tacit-lite-prove-self-v1:';
 const EVERY = 75e3;                                                                  // as often as the front page's pass
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const memory = { get: read, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage is a convenience */ } } };
@@ -26,7 +26,6 @@ async function esplora(path) {
   }
   throw new Error(`Bitcoin explorers are unreachable (${last?.message || 'network'})`);
 }
-const BURN_SENT = ['burn-submitted', 'burn-mined', 'registered', 'folded', 'minted'];
 
 // `repaint()` reads the journals again; `say(text, front)` writes the status line (`front`: the text ends with the way to the front page).
 export function mountMover({ pick, repaint = () => {}, say = () => {}, onState = () => {} } = {}) {
@@ -35,7 +34,7 @@ export function mountMover({ pick, repaint = () => {}, say = () => {}, onState =
   let timer = null, busy = false, pressing = false, last = 0, loadSaid = false;     // busy: a pass is running (a press runs beside it: the engines lease each bridge, and a mint's wait for the relay lasts minutes); pressing: a press is running (the tick waits for it, so a ready step is not taken by itself meanwhile)
   const rechecked = {};                                                              // when a burn whose claim was not matched was last looked at again (stepOut waits ten minutes)
 
-  const journaledIn = (pub) => { try { return /"stage":"(?!minted"|reclaimed")/.test(localStorage.getItem(`tacit-burndep-bridge-v1:mainnet:${pub}`) || ''); } catch { return false; } };
+  const journaledIn = (pub) => { try { return /"stage":"(?!minted"|reclaimed")/.test(localStorage.getItem(`${IN_PREFIX}${pub}`) || ''); } catch { return false; } };
   const planOf = (pub) => (rec) => read(PLAN_KEY)?.[pub]?.[rec.id] || null;
 
   // One pass: the way in for the open key, the way out for every key with a journal here (only the Bitcoin step needs the open key).

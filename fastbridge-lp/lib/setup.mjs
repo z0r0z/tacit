@@ -64,6 +64,12 @@ export function backupNotice(keyHex, path) {
   ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
 }
 
+// What setup says when it made a key and what it prints into is not a terminal (a log, a pipe): the key is not printed there, since what is printed into a log is kept
+// and shared as logs are. It is in its file, and `setup show-key` in a terminal prints it for the backup.
+export function keptNotice(path) {
+  return ['', `  A key was made for this provider and kept in ${path || 'its data directory'} (readable by you only).`, '  It is not printed here because this output is not a terminal. Run `setup show-key` in a terminal to see it, and back it up before funding anything.', ''].join('\n');
+}
+
 // ---- the state (what setup did, so a second run picks up where the first stopped) ------------------------------------------------------------
 
 export function makeStateFile(dataDir) {

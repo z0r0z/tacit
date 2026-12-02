@@ -35,6 +35,25 @@
 .swc #btc .coin { cursor: default; } .swc #btc .ack label { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; color: var(--mute); }
 .swc .brd { display: grid; gap: 6px; margin: 10px 2px 0; font-size: 12px; line-height: 1.5; color: var(--mute); } .swc .brd em { font-style: normal; color: var(--warn); }
 .swc .brd button.link { padding: 0; font: 12px var(--mono); color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* the lane's Swap and Pool views: a switch like the card's own, and the pool's panel (swap/bitcoin-pool.js) */
+.swc .lm { display: inline-flex; gap: 2px; margin: 0 0 12px; padding: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); font-size: 12.5px; }
+.swc .lm button { min-height: 30px; padding: 2px 14px; border: 0; border-radius: 999px; background: none; color: var(--mute); cursor: pointer; transition: background .15s, color .15s; }
+.swc .lm button[aria-checked="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+@media (pointer: coarse) { .swc .lm button { min-height: 38px; } }
+.swc #b-swapv[hidden], .swc .pool[hidden] { display: none; }
+.swc .pool .pl-h { margin-bottom: 2px; min-height: 30px; }
+.swc .pool .pl-t { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink); }
+.swc .pool .pl-t .tk { width: 24px; height: 24px; } .swc .pool .pl-t .pl-2 { margin-left: -14px; box-shadow: 0 0 0 2px var(--card); border-radius: 50%; }
+.swc .pool .note { margin: 6px 2px 0; font-size: 12px; line-height: 1.55; color: var(--mute); } .swc .pool .note a { color: var(--ink); }
+.swc .pool .pl-an { margin: 0 2px 10px; }
+.swc .pool .lbl.sep { margin: 20px 2px 8px; font-size: 12px; letter-spacing: .02em; color: var(--mute); }
+.swc .pool .kv { margin: 0 2px; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.swc .pool .pl-pos { margin-top: 4px; }
+.swc .pool #pl-rcpt > div, .swc .pool .pl-pos .rcpt > div { grid-column: 1 / -1; } /* the forms' rows are sentences: each takes the width */
+.swc .pool .pl-go { margin: 18px 2px 4px; }
+.swc .pool button.link { position: relative; padding: 0; font: 12px var(--mono); color: var(--ink); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.swc .pool button.link::after { content: ''; position: absolute; inset: -10px -9px; }
+.swc .pool .mid { height: 8px; }
 .swc .snt { display: grid; gap: 8px; margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
 .swc .snt > div { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 14px; }
 .swc .snt b { font-weight: 500; color: var(--ink); } .swc .snt .what { grid-column: 1 / -1; color: var(--ink); } .swc .snt small { grid-column: 1 / -1; font-size: 12px; } .swc .snt a { color: var(--ink); }
@@ -55,6 +74,9 @@
 .swc.atom > :not(.mode):not(#atomic):not(.sr) { display: none; }
 .swc #atomic .coin { cursor: default; }
 /* the From coin of a swap of ETH is a choice of where the ETH comes from: the private balance (tETH) or the wallet's own ETH */
+/* a link for the BTC and ETH pair is waiting to hear whether a provider exists: the card is its own pair for now, dimmed and out of reach, so nothing is entered into a form that is about to be replaced */
+.swc.lane-wait > :not(.mode):not(.sr):not(.q) { opacity: .45; pointer-events: none; transition: opacity .15s; }
+.swc.lane-wait .q { opacity: 1; }
 .swc #atomic .coin.srcpick { cursor: pointer; }
 .swc #atomic .coin.srcpick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .swc #atomic #a-pay { position: relative; }
@@ -394,6 +416,8 @@
 .swc .rcpt { padding: 0; border: 0; }
 .swc .acts { border: 0; }
 .swc .ack input[type="checkbox"] { accent-color: var(--ink); }
+.swc #btc .ack label[hidden] { display: none; }
+.swc #btc .ack input[inputmode="numeric"] { width: 64px; height: 28px; padding: 0 8px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; }
 .swc .mid .flip { display: grid; margin: -18px 0 0 -18px; }
 .swc .btn:hover:not(:disabled), .swc .btn:active:not(:disabled) { transform: none; box-shadow: none; }
 .swc .tk.sm { width: 18px; height: 18px; }

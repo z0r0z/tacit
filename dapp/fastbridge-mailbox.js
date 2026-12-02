@@ -73,6 +73,10 @@ export function makeMailboxServer({ board, keys, handle, signReply, now = () => 
   // a request whose handler never returns (a node that does not answer) is let go of after `handleMs`, so it holds up neither the lane nor the next read; and a read
   // that has held the loop for `stuckMs` (a hang nothing above bounds) is given up on, so the inbox is read again. Nothing is answered twice: `fresh` drops a request seen.
   const bounded = (p, ms, what) => { let t; return Promise.race([Promise.resolve(p), new Promise((_, no) => { t = setTimeout(() => no(new Error(`${what} took over ${Math.round(ms / 1000)} s`)), ms); })]).finally(() => clearTimeout(t)); };
+  // The claim key signs what the provider posts to the board. A request posted under another ad that names this gateway is not the claim key's to answer
+  // or set aside, and the board refuses it; the gateway key, which opened it, then signs it (a board that takes only the claim key refuses that too, as before).
+  const gwSign = (digest) => signSchnorr(digest, bigintToBytes32(keys.g));
+  const either = async (post, digest) => { try { return await post(bytesToHex(signReply(digest))); } catch (e) { if (typeof keys.g !== 'bigint') throw e; return post(bytesToHex(gwSign(digest))); } };
   // a request is answered once: a one-time key and nonce seen again is dropped
   const fresh = (id, until) => {
     const t = now();
@@ -100,13 +104,13 @@ export function makeMailboxServer({ board, keys, handle, signReply, now = () => 
             let req;
             try { req = await openRequest(keys, m.bytes, { now, seen: fresh }); } catch (e) {
               // a request this gateway cannot open can never be answered: it is set aside so it does not wait in the queue (a board without `drop` keeps it)
-              if (e instanceof SealedError && board.drop) await Promise.resolve(board.drop(m.id, bytesToHex(signReply(dropDigest(m.id))))).catch(() => {});
+              if (e instanceof SealedError && board.drop) await either((sig) => board.drop(m.id, sig), dropDigest(m.id)).catch(() => {});
               throw e;
             }
             // (the board's tag of the client address, when it gives one: the provider's holds are then shared out per client and not among all of the board's)
             const out = await bounded(handle({ method: req.method, path: req.path, body: req.body, ...(typeof m.from === 'string' && /^[0-9a-f]{16}$/.test(m.from) ? { client: `board:${m.from}` } : {}) }), handleMs, 'the provider\'s handler');
             const bytes = await req.reply(out.status, {}, te.encode(JSON.stringify(out.body)));
-            await board.putReply(m.id, bytes, bytesToHex(signReply(replyDigest(m.id, bytes))));
+            await either((sig) => board.putReply(m.id, bytes, sig), replyDigest(m.id, bytes));
           } catch (e) { log({ level: 'warn', msg: 'a request was not answered', error: String((e && e.message) || e).slice(0, 120) }); }
         }
       };
@@ -149,6 +153,7 @@ export function makeAdPublisher({ board, handle, claimPriv, claimPub, keys, name
       claimPub, gateway: bytesToHex(keys.pub), btcAsset: strip(i.btcAsset), evmAsset: strip(i.evmAsset), minAmount: String(i.minAmount), maxAmount: String(i.maxAmount),
       available: i.available == null ? null : String(i.available), feeBps: Number(i.feeBps) + (worst ? worst.feeBps : 0), flatFee: String(BigInt(i.flatFee ?? 0) + (worst ? worst.flatFee : 0n)), csvBlocks: i.csvBlocks, evmWindowSecs: i.evmWindowSecs,
       ...(i.anyTac === true ? { anyTac: true } : {}),
+      ...(i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 ? { lineageBps: i.lineageBps } : {}),
       ...(ri ? { reverse: { minAmount: String(ri.minAmount), maxAmount: String(ri.maxAmount), available: ri.available == null ? null : String(ri.available), feeBps: ri.feeBps, flatFee: String(ri.flatFee), csvBlocks: ri.csvBlocks, evmWindowSecs: ri.evmWindowSecs } } : {}),
       name: label, at: t, until: t + Math.min(600, Math.max(AD_SECS, 2 * everySecs + 60)),
     }, claimPriv);

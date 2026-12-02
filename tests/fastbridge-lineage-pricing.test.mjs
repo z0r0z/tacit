@@ -55,6 +55,9 @@ test('/info and /quote: class fees are added to the base fee, a request that nam
   assert.equal((await quote('pool-exit')).evmAmount, String(5000 - (15 + 200 + 125)));
   assert.equal((await quote()).evmAmount, String(5000 - (15 + 200 + 125)), 'no hint is priced as pool-exit');
   assert.equal((await quote('long')).lineage, 'long');
+  assert.ok((await quote('clean')).id.startsWith('03'), 'a clean class quote seals as version 03');
+  assert.ok((await quote('long')).id.startsWith('04'), 'a long class quote seals as version 04');
+  assert.ok((await quote('pool-exit')).id.startsWith('05'), 'a pool-exit class quote seals as version 05');
   const bad = await call(s.base, 'POST', '/quote', { amount: '5000', lineage: 'unknown' });
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /lineage/);

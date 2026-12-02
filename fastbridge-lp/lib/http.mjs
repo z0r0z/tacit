@@ -106,6 +106,10 @@ export function makeHttpServer({ handle, origins = [], maxBody = 65536, limits =
     if (req.method === 'POST' || req.method === 'PUT') {
       const tooBig = () => { res.shouldKeepAlive = false; send(413, { error: 'body too large' }); res.once('finish', () => req.destroy()); };
       if (Number(req.headers['content-length']) > maxBody) return tooBig();
+      // A body is JSON and says so. A page of another site can send a request with any other content type (text/plain) without the browser asking this side first, so
+      // a body that is not declared JSON is not read: the request is one a listed page's own JSON request would never be mistaken for.
+      const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'];
+      if (hasBody && String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') { res.shouldKeepAlive = false; send(415, { error: 'send the body as JSON (content-type: application/json)' }); res.once('finish', () => req.destroy()); return; }
       let text;
       try { text = await readBody(req, maxBody); } catch { return req.destroy(); }
       if (text == null) return tooBig();

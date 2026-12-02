@@ -96,9 +96,12 @@ export const ADDR = {
   // PM — zfi's parimutuel prediction-market singleton (Created/Bet/Transfer — see points-indexer.js's
   // scanPmCycle). Mainnet only.
   pm: opt('PM_ADDR', '0x0000003b32cDD39bc950e56093df98aF220aB5C5'),
-  // NameNFT — .wei name registrations via zRouter's revealName (NameRegistered/Transfer — see
+  // NameNFT — .wei name registrations via zRouter's revealName or WeiTerms (NameRegistered/Transfer — see
   // points-indexer.js's scanWeinameCycle). Mainnet only.
   nameNft: opt('NAME_NFT_ADDR', '0x0000000000696760E15f265e828DB644A0c242EB'),
+  // WeiTerms — wei.domains' helper for registering a name for several years in one transaction (verified source): it reveals as
+  // itself, hands the name on, renews the extra years and refunds the rest.
+  weiTerms: opt('WEI_TERMS_ADDR', '0x0000002ba1dd65dBe75388F6672826FaC6Ec69fe'),
   // Routes an EscrowPosted whose `from` is any of these helpers back to the real depositor via the
   // helper's own HelperEscrowPosted event — see points-indexer.js. Comma-separated: every CbtcEscrowHelper
   // ever deployed stays here, since old ones keep taking reclaimEscrow calls (and, in principle, further
@@ -317,8 +320,14 @@ export const CFG = {
   gasRelayAddr: opt('GAS_RELAY_ADDR', '0x000000197E8f0B64463B2010e568fF42090Af88d'),
   gasRelayMarginBps: num('GAS_RELAY_MARGIN_BPS', 12000),
   gasRelayPollSecs: num('GAS_RELAY_POLL_SECS', 5),
+  // TacitShop's private-buy board (worker/src/shop-board.js): fill a paid order, refund a dead one. Off until SHOP_ADDR names the deployed shop.
+  shopAddr: /^0x[0-9a-fA-F]{40}$/.test(opt('SHOP_ADDR', '')) ? opt('SHOP_ADDR', '') : null,
+  shopPollSecs: num('SHOP_POLL_SECS', 15),
+  shopMaxGasWei: BigInt(opt('SHOP_MAX_GAS_WEI', '3000000000000000')),
   openBoard: opt('OPEN_BOARD', '1') === '1',
   openBoardPollSecs: num('OPEN_BOARD_POLL_SECS', 5),
+  // A loop that only sends proofs from the open board and never proves, so a posted proof does not wait behind the proving loops (OPEN_SENDER_LOOP=0 turns it off).
+  openSenderLoop: num('OPEN_SENDER_LOOP', 1) !== 0,
   // Relay fees paid in cTAC are never sold (TAC is never in FEE_ASSETS), so they pile up on the earning wallet.
   // When set, each replenish pass moves that TAC to this reserve once it reaches tacReserveMinWei. Empty = hold.
   tacReserveAddr: opt('TAC_RESERVE_ADDR', ''),
@@ -803,7 +812,7 @@ export const CFG = {
   pmDeployBlock: num('PM_DEPLOY_BLOCK', 26033835),
 
   // ── .wei name registration activity (src/points-indexer.js's scanWeinameCycle) ──
-  // A sixth way to earn points: registering a .wei name through zRouter (NameNFT). Mainnet only. Unlike
+  // A sixth way to earn points: registering a .wei name through zRouter or, for several years at once, WeiTerms. Mainnet only. Unlike
   // wrap/sweep, this ETH is spent for good — NameNFT keeps it, there's no round trip — so it's scored
   // immediately with no gaming mitigation needed. A free .id.wei name costs 0 and so earns 0 automatically.
   pointsBasePerWeiname: num('POINTS_BASE_PER_WEINAME', 1000),
@@ -996,6 +1005,16 @@ export const CFG = {
   pointsCeremonySchedule: opt('POINTS_CEREMONY_SCHEDULE', ''),
   pointsCeremonyPocket: opt('POINTS_CEREMONY_POCKET_WEI', ''),
   pointsCeremonyEndSec: opt('POINTS_CEREMONY_END_SEC', ''),
+  // tETH held on Bitcoin (lib/points-btchold-service.js): the same shape as proof mining with its own pocket and credit ids (tb:), off unless the schedule, the
+  // pocket and the end time are set. POINTS_TETHBTC_SCHEDULE is "<day>:daily=<TAC>,cap=<TAC per point>;<day>:off", a point being 0.001 tETH held for a day.
+  // POINTS_TETHBTC_API is tacit-api: the reflection's live set and the Bitcoin reads that check registered notes.
+  pointsTethbtcSchedule: opt('POINTS_TETHBTC_SCHEDULE', ''),
+  pointsTethbtcPocket: opt('POINTS_TETHBTC_POCKET_WEI', ''),
+  pointsTethbtcEndSec: opt('POINTS_TETHBTC_END_SEC', ''),
+  pointsTethbtcApi: opt('POINTS_TETHBTC_API', 'https://api.tacit.finance'),
+  // Back pay, once, for tETH already held there before the campaign: "<day>:daily=<TAC budget>,cap=<TAC per point>". Holders join by the end of that UTC day and still
+  // hold through it; each whole day a note was held before the campaign's first earning day is a point per 0.001 tETH. Paid after the day, from a budget of its own.
+  pointsTethbtcBack: opt('POINTS_TETHBTC_BACK', ''),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

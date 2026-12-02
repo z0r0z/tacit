@@ -81,7 +81,7 @@ if (cmd === 'run') {
   // ---- setup ----
   say('Tacit swap provider setup (Bitcoin <-> ETH)\n');
   const k = (() => { try { return S.ensureKey({ dataDir }); } catch (e) { return die(String(e.message)); } })();
-  if (k.created) say(S.backupNotice(k.keyHex, k.path));
+  if (k.created) say(process.stdout.isTTY ? S.backupNotice(k.keyHex, k.path) : S.keptNotice(k.path));
   else say(k.source === 'env' ? 'Using the key in FB_LP_KEY (it is not written anywhere).' : `Using the key in ${k.path}${k.tightened ? ' (its mode was loose: set to 600)' : ''}.`);
   const store = S.makeStateFile(dataDir), state = store.load(), save = (s) => store.save(s);
 

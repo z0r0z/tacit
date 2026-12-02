@@ -234,25 +234,74 @@ export function readPointer(result) {
 
 // The bytes a raw-block CID names, from the first gateway whose answer hashes to it. A gateway that errors or times out
 // is asked again on a second pass (their 5xx comes in short bursts); one that served the wrong bytes is not.
-export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700 }) {
+// The gateway that last served a block, asked first for the next (a session sticks to what is answering).
+let fastest = null;
+// When a byte of any snapshot request last arrived (the link's pulse: the pause before a second gateway is about this, not about one request).
+let lastBytesAt = 0;
+// A response's bytes, read as they come so each chunk shows the link alive; it stops reading past the largest piece a block may be (the caller discards that).
+async function readBody(r) {
+  if (!r.body || typeof r.body.getReader !== 'function') { const b = new Uint8Array(await r.arrayBuffer()); lastBytesAt = Date.now(); return b; }
+  const rd = r.body.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    parts.push(value); n += value.length; lastBytesAt = Date.now();
+    if (n > SNAPSHOT.maxPiece) { rd.cancel().catch(() => {}); break; }
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// A block (a raw-block CID: its bytes must hash to the CID) from the gateways, raced: the first gateway is asked at once, the next only when NOTHING has arrived for `hedgeMs` (from any
+// snapshot request: the link is dead or the gateway does not answer) or when one has failed, which starts the next at once; the first answer whose bytes hash to the CID wins and the others
+// are cancelled. One at a time, a gateway that was slow (20 s before it gives up) held every piece behind it: on 2026-12-01 a first read of the pool's snapshot took 6 s to 35 s, and the
+// gateways differ by 100x (filebase 0.04-0.15 s a piece, orbitor 0.7-1.8 s, pinata 4-7 s, trustless-gateway.link answering 5xx). The pause is for a link that carries nothing, never for one
+// that is slow: pieces on a 2 Mbps link take seconds because they share it, and a second download beside each only shares the same link (38 s with one gateway at a time, 52 s with a second
+// asked after a fixed 1.2 s, 38 s with this). A gateway that served other bytes is never asked again; a second pass follows a pass in which every one failed.
+export async function fetchBlock(cid, { fetchImpl, sha256, gateways = SNAPSHOT.gateways, timeoutMs = 20000, retryMs = 700, hedgeMs = 1200 }) {
   const want = cidSha(cid);
   if (!want) throw new Error(`pool-snapshot: ${cid} is not a raw-block CID`);
   let last = null;
   const liars = new Set();
+  const ask = async (g, signal) => {
+    const raw = /trustless-gateway/.test(g);
+    const r = await fetchImpl(g + cid + (raw ? '?format=raw' : ''), { headers: raw ? { accept: 'application/vnd.ipld.raw' } : {}, signal });
+    if (!r.ok) { last = new Error(`${new URL(g).host}: HTTP ${r.status}`); if (r.status === 404 || r.status === 410) liars.add(g); return null; }
+    const bytes = await readBody(r);
+    if (bytes.length <= SNAPSHOT.maxPiece && hex(sha256(bytes)) === hex(want)) return bytes;
+    liars.add(g);
+    last = new Error(`${new URL(g).host}: bytes that are not ${cid}`);
+    return null;
+  };
   for (let pass = 0; pass < 2; pass++) {
     if (pass) { if (liars.size === gateways.length) break; await new Promise((r) => setTimeout(r, retryMs)); }
-    for (const g of gateways) {
-      if (liars.has(g)) continue;
-      try {
-        const raw = /trustless-gateway/.test(g);
-        const r = await fetchImpl(g + cid + (raw ? '?format=raw' : ''), { headers: raw ? { accept: 'application/vnd.ipld.raw' } : {}, signal: AbortSignal.timeout(timeoutMs) });
-        if (!r.ok) { last = new Error(`${new URL(g).host}: HTTP ${r.status}`); if (r.status === 404 || r.status === 410) liars.add(g); continue; }
-        const bytes = new Uint8Array(await r.arrayBuffer());
-        if (bytes.length <= SNAPSHOT.maxPiece && hex(sha256(bytes)) === hex(want)) return bytes;
-        liars.add(g);
-        last = new Error(`${new URL(g).host}: bytes that are not ${cid}`);
-      } catch (e) { last = e; }
-    }
+    const order = gateways.filter((g) => !liars.has(g)).sort((a, b) => (b === fastest) - (a === fastest));
+    if (!order.length) break;
+    const ctls = [];
+    const got = await new Promise((resolve) => {
+      let started = 0, settled = 0, over = false, hedge = null;
+      const startNext = () => {
+        if (over || started >= order.length) return;
+        const i = started++, g = order[i], c = new AbortController(), t = setTimeout(() => c.abort(), timeoutMs);
+        ctls[i] = c;
+        ask(g, c.signal).catch((e) => { last = e; return null; }).then((bytes) => {
+          clearTimeout(t);
+          settled++;
+          if (over) return;
+          if (bytes) { over = true; clearTimeout(hedge); fastest = g; for (const x of ctls) x.abort(); resolve(bytes); }
+          else if (settled === order.length) resolve(null);
+          else if (settled === started) { clearTimeout(hedge); startNext(); }       // everything asked so far has failed: the next goes now, not after the pause
+        });
+        if (started < order.length) hedge = setTimeout(pause, hedgeMs);
+      };
+      // the pause is over: a second gateway only if nothing has arrived for the whole of it, from any snapshot request
+      const pause = () => { if (over) return; const quiet = Date.now() - lastBytesAt; if (quiet >= hedgeMs) startNext(); else hedge = setTimeout(pause, hedgeMs - quiet); };
+      startNext();
+    });
+    if (got) return got;
   }
   throw last || new Error('pool-snapshot: no gateway');
 }
