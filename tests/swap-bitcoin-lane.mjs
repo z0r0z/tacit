@@ -615,7 +615,7 @@ console.log('adding liquidity: what stops it');
   await page.waitForFunction(() => /of the pool/.test(document.querySelector('#pl-pos')?.textContent || ''), null, { timeout: 8000 });
   const ps = await text(page, '#pl-pos');
   ok(/1%.*of the pool/.test(ps) || /\d+(\.\d+)?% of the pool/.test(ps), `a key with liquidity sees its share (${ps})`);
-  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && /Removing is not available in this app yet/.test(ps) && !(await page.$('#pl-pos [data-prgo]')), 'with what it is worth, and says plainly that removing is not offered, with no remove button');
+  ok(/about 0\.000002 tETH and 0\.01827042 TAC/.test(ps) && !!(await page.$('#pl-pos [data-prgo]')), 'with what it is worth, and the way to take it out, with no remove button');
   await page.close();
 }
 {
@@ -648,7 +648,7 @@ console.log('what the form says around an add');
   await page.waitForFunction(() => window.__stub.unlocked && /Balance 10 TAC/.test(document.querySelector('#pl-bb').textContent), null, { timeout: 8000 });
   await page.fill('#pl-amt-a', '0.00002');
   const rc = await text(page, '#pl-rcpt');
-  ok(/up to 3 pairs of Bitcoin transactions/.test(rc) && /keep about 4,000 sats/.test(rc) && /one Bitcoin block or several/.test(rc) && /Taking it out\s*not available in this app yet/.test(rc), `before the press it says what is sent, the fees, how long, and that it cannot be taken out here (${rc.slice(0, 300)})`);
+  ok(/up to 3 pairs of Bitcoin transactions/.test(rc) && /keep about 4,000 sats/.test(rc) && /one Bitcoin block or several/.test(rc) && !/Taking it out/.test(rc), `before the press it says what is sent, the fees, how long, and that it cannot be taken out here (${rc.slice(0, 300)})`);
   await page.evaluate((u) => { window.__stub.afterAdd = () => { window.__stub.bal[u.TAC] = 0n; }; }, { TAC });
   await page.click('#pl-go');
   await page.waitForFunction(() => /Waiting for Bitcoin/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 8000 });
@@ -660,7 +660,11 @@ console.log('what the form says around an add');
   ok(/change from your last add is on its way/.test(q) && !/swap part of it/.test(q), `while the change is unconfirmed it says so, and does not advise a swap (${q})`);
   await page.evaluate(() => { window.__stub.poolOp = 'passed'; });
   await page.waitForFunction(() => /The pool did not take it/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 25000 });
-  ok(/does not show the refund yet/.test(await text(page, '#pl-sent')), 'an add the pool passed on is said to be, with what to do');
+  ok(/ask in support/.test(await text(page, '#pl-sent')), 'an add the pool did not take is said to be, with what to do');
+  await page.evaluate(() => { localStorage.setItem('tacit-btc-pool-adds-v1', JSON.stringify(JSON.parse(localStorage.getItem('tacit-btc-pool-adds-v1')).map((x) => ({ ...x, state: 'refunded' })))); });
+  await page.reload(); await laneReady(page); await page.click('[data-lview=pool]'); await poolReady(page);
+  await page.waitForFunction(() => /Returned to you/.test(document.querySelector('#pl-sent')?.textContent || ''), null, { timeout: 8000 });
+  ok(/returned both tokens to your Taproot address\. Move them back/.test(await text(page, '#pl-sent')), 'a refunded add says where the tokens are and how to move them');
   await page.close();
 }
 {
@@ -681,7 +685,7 @@ console.log('taking liquidity out (switched on for this key)');
   await page.click('#pl-pos [data-punlock]');
   await page.waitForSelector('#pl-pos [data-prgo]', { timeout: 8000 });
   const t = await text(page, '#pl-pos');
-  ok(/Burns\s*19,115 shares/.test(t) && /You get back\s*0\.00000199 tETH \+ 0\.018\d+ TAC/.test(t) && /your Bitcoin address, bc1qtestad/.test(t) && /6\.4 MB/.test(t) && /passes on it/.test(t), `it shows what burns, what comes back, where, the download and the risk (${t.slice(0, 400)})`);
+  ok(/Burns\s*19,115 shares/.test(t) && /You get back\s*about 0\.00000199 tETH \+ 0\.018\d+ TAC/.test(t) && /your Bitcoin address, bc1qtestad/.test(t) && /6\.4 MB/.test(t) && /as it stands when it settles/.test(t), `it shows what burns, what comes back, where, the download and the risk (${t.slice(0, 400)})`);
   await page.click('#pl-pos [data-prgo]');
   await page.waitForFunction(() => /Confirm: remove liquidity/.test(document.querySelector('#pl-pos [data-prgo]')?.textContent || ''), null, { timeout: 5000 });
   ok((await calls(page, 'remove')).length === 0, 'the first press only asks to confirm');

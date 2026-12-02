@@ -12,11 +12,10 @@ const ADDS_KEY = 'tacit-btc-pool-adds-v1', ADDS_KEEP = 5;
 export const ADD_FLAG = 'tacit-btc-pool-add-v1';
 export const ADD_ON = true;
 export const addEnabled = () => { if (ADD_ON) return true; try { return localStorage.getItem(ADD_FLAG) === '1'; } catch { return false; } };
-// Taking a share out is OFF for everyone. The pool's indexer takes a remove only while the reserves are the ones it was built on: if a swap or an add
-// settles first it passes on it, with the share already spent, and nothing in this app shows that share again. REMOVE_ON = true once the indexer pays a
-// late remove from the reserves it finds (as the reflection does) or credits the refund. A key can switch it on for itself with the flag set to '1'.
+// Taking a share out is on for everyone. The indexer pays a remove from the pool as it stands when it settles (as reflection does), so a swap or an add
+// that gets in first changes the amounts and never strands the share. REMOVE_ON = false turns it off again for all (a key can still switch it on).
 export const REMOVE_FLAG = 'tacit-btc-pool-remove-v1';
-export const REMOVE_ON = false;
+export const REMOVE_ON = true;
 export const removeEnabled = () => { if (REMOVE_ON) return true; try { return localStorage.getItem(REMOVE_FLAG) === '1'; } catch { return false; } };
 const PAUSED = 'Adding is paused while the pool’s records are checked. Nothing was sent.';
 const elapsed = (t) => { const x = Math.floor((Date.now() - t) / 1000); return x < 60 ? `${x} s` : `${Math.floor(x / 60)} min ${x % 60} s`; };
@@ -73,7 +72,7 @@ export function makePoolView({ host, ctx }) {
       <div class="brd" id="pl-brd" hidden></div>
       <div class="pl-a" id="pl-addbox">
         <div class="lbl sep"><span>Add liquidity</span></div>
-        <p class="note pl-an">Both go in at the pool’s price, and you get a share of the pool. If a swap settles first, the price moves and the pool passes on the add.</p>
+        <p class="note pl-an">Both go in at the pool’s price, and you get a share of the pool. If a swap settles first, the price moves and the pool returns both tokens to your Taproot address, to move back from your Bitcoin wallet’s Notes.</p>
         <div class="f" id="pl-fa"><div class="fh"><span id="pl-la"></span><span id="pl-ba" class="num"></span></div><div class="fm"><input class="amt" id="pl-amt-a" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="tETH to put in"><span class="coin" id="pl-ca"></span></div></div>
         <div class="mid"></div>
         <div class="f" id="pl-fb"><div class="fh"><span id="pl-lb"></span><span id="pl-bb" class="num"></span></div><div class="fm"><input class="amt" id="pl-amt-b" inputmode="decimal" placeholder="0" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" spellcheck="false" aria-label="TAC to put in"><span class="coin" id="pl-cb"></span></div><div class="ff"><span></span><span class="quick" id="pl-quick"></span></div></div>
@@ -132,7 +131,7 @@ export function makePoolView({ host, ctx }) {
   }
   const paused = () => P.check?.ok === false;
   // an add of this browser's that has not landed: what it did not use is on its way back to the Bitcoin address, so a balance read now is short
-  const waitingAdd = () => P.adds.find((s) => s.kind !== 'remove' && s.state !== 'added' && s.state !== 'passed' && Date.now() - s.at < 24 * 3600e3);
+  const waitingAdd = () => P.adds.find((s) => s.kind !== 'remove' && s.state !== 'added' && s.state !== 'passed' && s.state !== 'refunded' && Date.now() - s.at < 24 * 3600e3);
 
   // what the add can do now, as the button says it
   function gate() {
@@ -256,14 +255,14 @@ export function makePoolView({ host, ctx }) {
       .map(([v, t]) => `<button type="button" data-prpick="${esc(v)}" aria-pressed="${P.pick === v}">${esc(t)}</button>`).join('')}</div>` : '';
     const rows = q ? [
       ['Burns', `${q.shares.toLocaleString('en-US')} shares`],
-      ['You get back', paused() ? 'shown once the check passes' : `${fmt(q.teth, TETH)} tETH + ${fmt(q.tac, TAC)} TAC`],
+      ['You get back', paused() ? 'shown once the check passes' : `about ${fmt(q.teth, TETH)} tETH + ${fmt(q.tac, TAC)} TAC`],
       ['To', addr ? `your Bitcoin address, ${addr.slice(0, 10)}…${addr.slice(-6)}` : 'your Bitcoin address'],
       ...(P.rneed != null ? [['Bitcoin fees', `keep about ${P.rneed.toLocaleString('en-US')} sats`]] : []),
       ['Proof', 'made on this device: a 6.4 MB download the first time, then under a minute'],
       ['Credited', 'once the pool takes it, after Bitcoin confirms it'],
     ] : [];
     return `${picks}<dl class="rcpt">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-      <p class="note warn">If a swap or an add settles before this does, the pool passes on it, and this app cannot show your share after that.</p>
+      <p class="note">It is paid from the pool as it stands when it settles, so a swap that gets in first changes the two amounts a little.</p>
       <div class="act"><button class="go" type="button" data-prgo data-act="${g.act || ''}"${g.off ? ' disabled' : ''}>${esc(g.label)}</button><p class="q${P.rcls ? ` ${P.rcls}` : ''}" role="status">${P.rline}</p></div>`;
   }
 
@@ -271,15 +270,16 @@ export function makePoolView({ host, ctx }) {
     const box = $('pl-sent'), any = P.adds.length; box.hidden = !any;
     box.innerHTML = P.adds.map((s, i) => {
       const link = `<a href="${MEMPOOL}/tx/${esc(s.txid)}" target="_blank" rel="noopener noreferrer">${esc(s.txid.slice(0, 10))}…↗</a>`;
-      const out = s.kind === 'remove', done = s.state === 'added' || s.state === 'removed', passed = s.state === 'passed';
-      const head = done ? (out ? 'Taken out' : 'In the pool') : passed ? 'The pool did not take it' : 'Waiting for Bitcoin';
+      const out = s.kind === 'remove', done = s.state === 'added' || s.state === 'removed', back = s.state === 'refunded', passed = s.state === 'passed' || back;
+      const head = done ? (out ? 'Taken out' : 'In the pool') : back ? 'Returned to you' : passed ? 'The pool did not take it' : 'Waiting for Bitcoin';
       const tail = done ? (out ? 'Your tokens show at your Bitcoin address once read again.' : 'Your share shows above.')
-        : passed ? 'Usually a swap settled first. This app does not show the refund yet: keep this link and ask in support before doing anything else.'
+        : back ? 'The price moved before it settled, so the pool returned both tokens to your Taproot address. Move them back from your Bitcoin wallet’s Notes.'
+        : passed ? 'Keep this link and ask in support before doing anything else.'
         : `Sent ${ageText(s.at)}. The pool takes it once its transactions confirm, which can take several blocks.`;
       return `<div class="${done ? 'ok' : 'wait'}"><span><i class="dot" aria-hidden="true"></i><b>${head}</b></span><span>${link}${done || passed ? ` <button class="link" type="button" data-pdismiss="${i}" aria-label="Dismiss">×</button>` : ''}</span><span class="what">${out ? 'Remove: ' : ''}${esc(fmt(BigInt(s.da), TETH))} tETH + ${esc(fmt(BigInt(s.db), TAC))} TAC${done || passed ? '' : ' (about)'}</span><small>${tail}</small></div>`;
     }).join('');
   }
-  const settledState = (s) => s.state === 'added' || s.state === 'removed' || s.state === 'passed';
+  const settledState = (s) => s.state === 'added' || s.state === 'removed' || s.state === 'passed' || s.state === 'refunded';
   async function follow(wait = 15e3) {
     clearTimeout(poll);
     if (!P.open || !T() || !P.adds.some((s) => !settledState(s))) return;
@@ -288,7 +288,7 @@ export function makePoolView({ host, ctx }) {
         for (const s of P.adds.filter((x) => !settledState(x))) {
           try {
             const { state } = await T().bitcoinPoolOpState(s.txid);
-            if (state === 'added' || state === 'removed' || state === 'passed') { s.state = state; if (state !== 'passed') ctx.notify(state === 'added' ? 'Liquidity added' : 'Liquidity removed'); P.posAt = 0; read(); readPos(); ctx.refresh(); }
+            if (['added', 'removed', 'passed', 'refunded'].includes(state)) { s.state = state; if (state !== 'passed') ctx.notify(state === 'added' ? 'Liquidity added' : state === 'refunded' ? 'Your add was returned' : 'Liquidity removed'); P.posAt = 0; read(); readPos(); ctx.refresh(); }
           } catch { /* asked again */ }
         }
         saveAdds(P.adds); paint();

@@ -318,6 +318,7 @@ console.log('\nThe share an add minted, found by a fresh page:');
   dapp._testForgetAmmPools();
   const pos = await dapp.bitcoinPoolPositions();
   ok('and so does the first read of the position', pos.length === 1 && pos[0].shares === addFor(17828n).shares, JSON.stringify(pos.map((x) => String(x.shares))));
+
   globalThis.fetch = net;
 }
 
@@ -372,6 +373,60 @@ else {
   if (!good) { proof.pi_b = [[big(96), big(64)], [big(160), big(128)], ['1', '0']]; good = await snarkjs.groth16.verify(vk, pub, proof); }
   ok('the proof verifies against the pool\'s own verification key', good === true);
   ok('and does not verify for any other payout', (await snarkjs.groth16.verify(vk, pub.map((x, i) => (i === 2 ? String(want.deltaA + 1n) : x)), proof)) === false);
+
+  // A swap gets in before the remove: the indexer pays from the pool as it finds it (as reflection does), keeps what it paid, and the wallet reads that.
+  {
+    const FIX = JSON.parse(fs.readFileSync(new URL('./fixtures/amm-reread-mainnet.json', import.meta.url), 'utf8')).add;
+    const parentTx = fs.readFileSync(new URL('./fixtures/amm-add-tx-79f7.json', import.meta.url), 'utf8');
+    const reveal = broadcasts[1], H = 978500, blockHash = 'cd'.repeat(32), funding = FUNDING;
+    const mini = FIX.miniBlock.slice(0, 160) + '01' + reveal;
+    const movedA = RA3 * 11n / 10n, movedB = RB3 * 95n / 100n;
+    const m = new Map(), kv = {
+      async get(k, t) { if (!m.has(k)) return null; const v = m.get(k); return (t === 'json' || t?.type === 'json') ? JSON.parse(v) : v; },
+      async put(k, v) { m.set(k, String(v)); }, async delete(k) { m.delete(k); },
+      async list({ prefix = '' } = {}) { return { keys: [...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }; },
+    };
+    const env = { REGISTRY_KV: kv, MAINNET_API: 'https://esplora.test/api' };
+    const poolRec = { ...FIX.pool, reserve_a: String(movedA), reserve_b: String(movedB), lp_total_shares: String(S3), applied: [], applied_floor: 0, last_lp_add_txid: null, last_swap_txid: null, last_lp_add_height: 0, last_swap_height: 0 };
+    await worker.ammPoolPut(env, 'mainnet', REAL_ID, poolRec);
+    await worker.ammPairAppend(env, 'mainnet', TETH, TAC, REAL_ID);
+    const shareC = Buffer.from(bp.pedersenCommit(SHARES, LP_BLIND).toRawBytes(true)).toString('hex');
+    await worker.ammOpAcceptedPut(env, 'mainnet', LP_NOTE, { h: H - 10, op: 'lp_add', pool_id: REAL_ID, outputs: [{ vout: 0, asset_id: LP_AID, amount: String(SHARES), commitment: shareC }] });
+    await kv.put('meta:last_scanned:mainnet', String(H - 1));
+    const saved = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      const path = String(input?.url ?? input).replace('https://esplora.test/api', '');
+      if (path === '/blocks/tip/height') return new Response(String(H));
+      if (path === `/block-height/${H}`) return new Response(blockHash);
+      if (path === `/block/${blockHash}/raw`) return new Response(Buffer.from(mini, 'hex'));
+      if (path === `/tx/${LP_NOTE}`) return new Response(parentTx, { headers: { 'content-type': 'application/json' } });
+      return new Response('not found', { status: 404 });
+    };
+    await worker.scanForEtches(env, 'mainnet');
+    globalThis.fetch = saved;
+    const after = await worker.ammPoolGet(env, 'mainnet', REAL_ID), rec = await worker.ammOpAcceptedGet(env, 'mainnet', r.revealTxid);
+    const payA = movedA * SHARES / S3, payB = movedB * SHARES / S3;
+    ok('a remove that confirms after the pool moved is still paid', payA !== want.deltaA && BigInt(after.reserve_a) === movedA - payA && BigInt(after.reserve_b) === movedB - payB && BigInt(after.lp_total_shares) === S3 - SHARES, `${after.reserve_a} ${after.reserve_b} ${after.lp_total_shares}`);
+    ok('and the record says what it paid, committed under the blindings the remove published', !!rec && rec.outputs.length === 2 && rec.outputs[0].amount === String(payA) && rec.outputs[1].amount === String(payB)
+      && rec.outputs[0].commitment === Buffer.from(bp.pedersenCommit(payA, BigInt('0x' + d.r_recv_a)).toRawBytes(true)).toString('hex'), JSON.stringify(rec));
+
+    // the wallet, reading its own address afterwards
+    const tx2 = esploraOf(reveal, r.revealTxid);
+    chainTxs.set(r.revealTxid, tx2);
+    FUNDING = [0, 1].map((vout) => ({ txid: r.revealTxid, vout, value: 546, status: { confirmed: true, block_height: H } }));
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes('/amm/op-accepted')) return json(u.includes(r.revealTxid) ? { accepted: true, op: 'lp_remove', height: H, outputs: rec.outputs, since_height: 1, scanned_height: H + 5 } : { accepted: false, since_height: 1, scanned_height: H + 5 });
+      return net(url, opts);
+    };
+    dapp._testSetScanHoldingsOverride(null);
+    dapp.clearValidatorCaches?.();
+    dapp._testForgetAmmPools();
+    const held = await dapp.scanHoldings(true);
+    ok('the wallet holds exactly what was paid, not what the remove declared', held.get(TETH)?.balance === payA && held.get(TAC)?.balance === payB, `${held.get(TETH)?.balance} ${held.get(TAC)?.balance} want ${payA} ${payB}`);
+    globalThis.fetch = saved;
+    FUNDING = funding; dapp.clearValidatorCaches?.(); dapp.invalidateHoldingsCache?.();
+  }
 
   // the dapp's own replay of a pool's transactions takes the remove: found the pool, add, then take the same share out
   const replay = await import('../dapp/amm-replay.js');
