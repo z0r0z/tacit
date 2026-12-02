@@ -14604,6 +14604,7 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
     const dec = decodeTWithdrawPayload(env.payload);
     if (!dec) { validatedSet.set(key, false); return false; }
     const aidHex = bytesToHex(dec.assetId);
+    await _mixerRefreshDone();      // the registry read below is the one a refresh under way is building
     if (!mixerIsPoolRegistered(aidHex, dec.denomination)) {
       validatedSet.set(key, false); return false;
     }
@@ -15889,6 +15890,11 @@ function _getPersistedValidatedTrue() {
 }
 let _holdingsInFlight = null;
 let _holdingsLatestGen = 0;
+// Whether a holdings read waits for the mixer's pool registry before it starts. A page with the mixer's controls reads that registry right after, so it does (the default).
+// A page without them (the front page) need not, and its reads are seconds shorter: only a mixer withdrawal somewhere in an output's history needs the registry, and the
+// check of one waits for it itself (_mixerRefreshDone).
+let _holdingsAwaitMixer = true;
+function setHoldingsAwaitMixer(on) { _holdingsAwaitMixer = !!on; }
 
 const _STEALTH_AUTO_SCAN_DISCOVER_LIMIT = 25;
 const _STEALTH_AUTO_SCAN_DISCOVER_CONCURRENCY = 2;
@@ -16082,6 +16088,7 @@ const _noteOpener = makeNoteOpener({
     : opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(payload) : opcode === T_AXFER ? decodeAxferPayload(payload)
     : opcode === T_AXFER_BPP ? decodeAxferBppPayload(payload) : null),
   deriveAmountKeystreamECDH, deriveAmountKeystreamSelf, decryptAmount, deriveBlinding, deriveChangeBlinding, pedersenCommit, bytesToPoint,
+  firstInputSenderKey,
 });
 function _burndepUxSingleton() {
   const net = NET.name;
@@ -16539,16 +16546,33 @@ async function scanHoldingsOrStale(maxAgeMs = Infinity) {
 // This key's own change comes by the self channel. A transfer this key made to ITSELF through a Taproot key-path input (a bridged note moved to the
 // trading address) shows no sender key at all, one signature being all that witness holds, and the sender is this key: so its own is tried too. Before
 // that such a note was counted only by the browser that made it, which had kept its opening, and not at all by any other.
+// The key a transfer's recipient derives its opening with: the one the first asset input (vin[1]) is spent with. A P2WPKH spend shows it in its witness. A Taproot key-path
+// spend (a note sent from the Taproot address, where the bridge delivers TAC, tETH and the other bridged tokens) shows only a signature, and its key is the output being spent.
+// Its x is enough: the shared secret's x is the same for either parity (s·P and s·(−P) share it), so it is taken as even. `prevScript` is that output's script, for a
+// transaction read without its inputs' outputs.
+function _isKeyPathWitness(w) { return w.length === 1 && (w[0].length === 128 || w[0].length === 130); }
+function firstInputSenderKey(vin, prevScript = null) {
+  const w = (vin && vin.witness) || [];
+  if (w.length === 2 && w[1].length === 66) return w[1];
+  if (!_isKeyPathWitness(w)) return null;
+  const spk = String((vin.prevout && vin.prevout.scriptpubkey) || prevScript || '').toLowerCase();
+  return /^5120[0-9a-f]{64}$/.test(spk) ? '02' + spk.slice(4) : null;
+}
+// whether telling the sender takes the spent output's script, read apart (see firstInputSenderKey)
+function firstInputNeedsPrevScript(vin) { return !!vin && !vin.prevout && _isKeyPathWitness(vin.witness || []); }
+
 function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, commitment }) {
   const fits = (amount, blinding) => { try { return pedersenCommit(amount, blinding).equals(bytesToPoint(commitment)); } catch { return false; } };
   const inRange = (v) => v >= 0n && v < (1n << 64n);
   if (senderPubHex) {
-    const senderPub = hexToBytes(senderPubHex);
-    const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, senderPub, anchorBytes, vout));
-    if (inRange(candidate)) {
-      const r = deriveBlinding(priv, senderPub, anchorBytes, vout);
-      if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'ecdh', senderPubHex: null };
-    }
+    try {
+      const senderPub = hexToBytes(senderPubHex);
+      const candidate = decryptAmount(ct, deriveAmountKeystreamECDH(priv, senderPub, anchorBytes, vout));
+      if (inRange(candidate)) {
+        const r = deriveBlinding(priv, senderPub, anchorBytes, vout);
+        if (fits(candidate, r)) return { amount: candidate, blinding: r, path: 'ecdh', senderPubHex: null };
+      }
+    } catch { /* not a key: not an output it sent here */ }
   }
   {
     const candidate = decryptAmount(ct, deriveAmountKeystreamSelf(priv, anchorBytes, vout));
@@ -16569,7 +16593,8 @@ function openTransferOutput({ priv, pub, senderPubHex, anchorBytes, vout, ct, co
 
 async function _scanHoldingsImpl() {
   const owner = _holdingsOwner(), gen0 = _holdingsLatestGen;
-  try { await refreshPoolsIfStale(); } catch {}
+  const mixerReady = refreshPoolsIfStale().catch(() => {});
+  if (_holdingsAwaitMixer) await mixerReady;
   const utxos = await getUtxos(wallet.address(), (msg) => {
     try { setStatus('#holdings-status', msg, true); } catch {}
   });
@@ -16590,6 +16615,18 @@ async function _scanHoldingsImpl() {
     const t = _txArchive().get(id) || await getTx(id);
     txCache.set(id, t);
     return t;
+  };
+  // The sender's key an output sent to this one opens with (firstInputSenderKey): a Taproot spend read without its inputs' outputs (an archived one) has that output read.
+  // undefined: that read failed, so the output is not yet told (it is listed unread and read again), not one this key cannot open.
+  const senderKeyOf = async (vin) => {
+    let prev = null;
+    if (firstInputNeedsPrevScript(vin)) {
+      const parent = await fetchTx(vin.txid).catch(() => null);
+      if (!parent) return undefined;
+      prev = parent.vout?.[vin.vout]?.scriptpubkey;
+    }
+    const k = firstInputSenderKey(vin, prev), own = bytesToHex(wallet.pub);
+    return k && k.slice(2) === own.slice(2) ? own : k;      // this key's own, with the parity it has
   };
 
   const persistedTrue = _getPersistedValidatedTrue();
@@ -16664,7 +16701,7 @@ async function _scanHoldingsImpl() {
     const env = _txOutputEnvelope(tx);
     if (!env) continue;
 
-    let assetIdHex = null, ticker = '???', decimals = 0, onChainCommitment = null;
+    let assetIdHex = null, ticker = '???', decimals = 0, onChainCommitment = null, senderUnread = false;
 
     if (env.opcode === T_CETCH) {
       const dec = decodeCEtchPayload(env.payload);
@@ -17303,8 +17340,8 @@ async function _scanHoldingsImpl() {
           reverseBytes(hexToBytes(firstIn.txid)),
           (() => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, firstIn.vout >>> 0, true); return b; })(),
         );
-        let senderPubHex = (firstIn.witness && firstIn.witness.length === 2 && firstIn.witness[1].length === 66)
-          ? firstIn.witness[1] : null;
+        let senderPubHex = await senderKeyOf(firstIn);
+        if (senderPubHex === undefined) { senderUnread = true; senderPubHex = null; }
         const ct = dec.outputs[u.vout].encryptedAmount;
         const opened = openTransferOutput({ priv: wallet.priv, pub: wallet.pub, senderPubHex, anchorBytes, vout: u.vout, ct, commitment: onChainCommitment });
         let recovered = opened ? { amount: opened.amount, blinding: opened.blinding } : null;
@@ -17400,8 +17437,9 @@ async function _scanHoldingsImpl() {
       const tacitIdx = axferVarOutputIndexForVout(u.vout);
       if (tacitIdx !== null) {
         const firstIn = tx.vin[1];
-        const senderPubHex = (firstIn.witness && firstIn.witness.length === 2 && firstIn.witness[1].length === 66)
-          ? firstIn.witness[1] : null;
+        const senderKey = await senderKeyOf(firstIn);
+        if (senderKey === undefined) senderUnread = true;
+        const senderPubHex = senderKey || null;
         let op80 = null;
         for (const out of tx.vout) {
           try {
@@ -17478,6 +17516,7 @@ async function _scanHoldingsImpl() {
       }
     } catch { }
 
+    if (senderUnread) { holdings.unclassified.add(`${u.txid}:${u.vout}`); continue; }
     h.ghosts.push({ utxo: u, commitment: onChainCommitment });
   }
 
@@ -33042,13 +33081,16 @@ async function scanPools() {
 }
 
 const MIXER_POOL_CACHE_TTL_MS = 60 * 1000;
-let _mixerPoolCacheUntil = 0;
+let _mixerPoolCacheUntil = 0, _mixerRefreshP = null;
 async function refreshPoolsIfStale() {
   const now = Date.now();
   if (now < _mixerPoolCacheUntil) return null;
   _mixerPoolCacheUntil = now + MIXER_POOL_CACHE_TTL_MS;
-  return scanPools();
+  const p = (_mixerRefreshP = scanPools());
+  try { return await p; } finally { if (_mixerRefreshP === p) _mixerRefreshP = null; }
 }
+// The refresh under way, if one is: the check of a mixer withdrawal waits for it, as it reads the registry that refresh builds.
+function _mixerRefreshDone() { return _mixerRefreshP ? _mixerRefreshP.catch(() => {}) : null; }
 
 async function renderMixer() {
   try { await refreshPoolsIfStale(); } catch {}
@@ -63071,7 +63113,7 @@ export {
   watchtowerBidFinished, returnWatchtowerBidFunds, scheduleBidWalletReturn,
   deriveWatchtowerBidKey, encryptWatchtowerBidKey, watchtowerRegisterMsg, watchtowerCancelMsg,
   _govPostWeightProof as _testGovPostWeightProof,
-  _testInjectHoldingsCache, _testSetScanHoldingsOverride, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput,
+  _testInjectHoldingsCache, setHoldingsAwaitMixer, _testSetScanHoldingsOverride, _testForgetAmmPools, _testClearRecentSpends, _testSetTrackedNotes, openTransferOutput, firstInputSenderKey, firstInputNeedsPrevScript,
   recordActivity, renderActivity, renderHoldings, activityKey, _resolveActivityBuyers,
   _preauthSaleAuthMsg as preauthSaleAuthMsg,
   _preauthSaleCancelMsg as preauthSaleCancelMsg,

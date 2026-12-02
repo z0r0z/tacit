@@ -115,6 +115,19 @@ async function reflect(sent, { input, inputs = null, auth, bound, asset = CUSDT 
   return { ix, cp, folded: out.blocks[0].txs.map((t) => t.outputs.length), skipped: out.nonConserving, before, after: ix.state().counts(), inputLive: ix.state()._acc.live.get(key) != null, triple };
 }
 
+// What the recipient's wallet derives from a reveal spent out of the Taproot address, as its holdings scan does: the sender from the first asset input (a bare key-path
+// signature; the spent output's script names the key), then the opening of vout 0. Returns the amount, or null when the wallet cannot open it.
+function recipientOpens(s, { payloadAt, prevScript = '5120' + bytesToHex(XONLY) } = {}) {
+  const vin = { witness: s.reveal.inputs[1].witness.map((w) => bytesToHex(w)), prevout: null };
+  const inTx = s.reveal.inputs[1];
+  const anchor = concatBytes(hexToBytes(rev(inTx.txid)), Uint8Array.of(inTx.vout & 0xff, (inTx.vout >>> 8) & 0xff, (inTx.vout >>> 16) & 0xff, (inTx.vout >>> 24) & 0xff));
+  // (a bound transfer's first output sits at byte 130: opcode, binding, asset, kernel signature, count)
+  const out = s.env.opcode === 0x39 ? { commitment: s.env.payload.slice(130, 163), encryptedAmount: s.env.payload.slice(163, 171) }
+    : (s.env.opcode === 0x22 ? dapp.decodeCXferBppPayload(s.env.payload) : dapp.decodeCXferPayload(s.env.payload)).outputs[0];
+  const o = dapp.openTransferOutput({ priv: RECIP_SK, pub: RECIP_PUB, senderPubHex: dapp.firstInputSenderKey(vin, prevScript), anchorBytes: anchor, vout: 0, ct: out.encryptedAmount, commitment: out.commitment });
+  return o ? o.amount : null;
+}
+
 let held = null;   // the send of §1, reused by §2 and §3
 
 await section('1. a send of cUSDT from a note at the key\'s P2WPKH address is a bound transfer', async () => {
@@ -204,6 +217,8 @@ await section('7. TAC sent straight from the Taproot address: no move first, and
   ok(s.env && (s.env.opcode === 0x22 || s.env.opcode === 0x23), `a plain TAC transfer (0x${s.env.opcode.toString(16)}), not a bound one`);
   ok(s.reveal.inputs.length === 2 && s.reveal.inputs[1].txid === A.txid && s.reveal.inputs[1].witness.length === 1 && s.reveal.inputs[1].witness[0].length === 64, 'it spends the 500 note, by a 64-byte key-path signature');
   ok(bytesToHex(s.reveal.outputs[0].script) === bytesToHex(p2wpkh(RECIP_PUB)) && bytesToHex(s.reveal.outputs[1].script) === bytesToHex(p2wpkh(PUB)), 'vout 0 pays the recipient, vout 1 is change back to the sender\'s Bitcoin address');
+  ok(recipientOpens(s) === 200n, 'the recipient\'s wallet opens it: the sender is the key of the Taproot output spent');
+  ok(recipientOpens(s, { prevScript: null }) === null, 'and only from that: the witness of a key-path spend names no key');
   const m = await reflect(s, { input: toInput(A), auth: '0x' + bytesToHex(XONLY), bound: 0, asset: TAC });
   const t0 = m.triple(s.reveal.txid, 0), t1 = m.triple(s.reveal.txid, 1);
   ok(m.folded[1] === 2 && m.skipped.length === 0 && t0 && t1 && !m.inputLive, `the reflection folds both outputs and nullifies the Taproot note (skipped: ${m.skipped.map((x) => x.reason).join(',') || 'none'})`);
@@ -245,6 +260,7 @@ await section('8. tETH sent straight from the Taproot address: the same send, as
   const t0 = m.triple(s.reveal.txid, 0), t1 = m.triple(s.reveal.txid, 1);
   ok(m.folded[1] === 2 && m.skipped.length === 0 && t0 && t1 && !m.inputLive, `the reflection folds both outputs and nullifies the Taproot note (skipped: ${m.skipped.map((x) => x.reason).join(',') || 'none'})`);
   ok(t0 && t1 && Number(t0[4]) === 1 && Number(t1[4]) === 1, 'both outputs are live as BOUND notes: the recipient can bring them back to Ethereum like the sender could');
+  ok(recipientOpens(s) === 200n, 'the recipient\'s wallet opens it, as the holdings scan derives the sender from the Taproot output spent');
   // the recipient can open what it was sent (section 3 holds that such a note burns home by its bound leaf)
   const anchor = concatBytes(hexToBytes(rev(A.txid)), Uint8Array.of(0, 0, 0, 0));
   const out0 = s.env.payload.slice(1 + 32 + 32 + 64 + 1, 1 + 32 + 32 + 64 + 1 + 41);
