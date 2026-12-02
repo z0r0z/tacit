@@ -216,6 +216,12 @@ Contributors' clients pin the coordinator key, so the chain continues under the 
 the chain would continue from the same head under a new key, published here and on the page; receipts already issued
 stay checkable with the old key.
 
+### Publishing the sealed keys
+
+The sealing machine holds no storage keys. `upkeep/publish-keys.mjs plan <object> <size> <dir>`, run where the keys
+are, writes an `upload.sh` with one expiring link for each 256 MB part of that one object; run it where the file is,
+then `finish <dir> <etags.txt>` joins the parts and prints the file's IPFS CID.
+
 ### A second copy (Backblaze B2)
 
 The first mirror (Filebase) is fed by the HTTPS proxy. `upkeep/b2-sync.mjs` keeps a second, independent copy in a Backblaze B2 bucket,
