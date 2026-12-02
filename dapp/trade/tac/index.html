@@ -57,7 +57,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b/bid-intents?network=mainnet" crossorigin fetchpriority="low">
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload:begin -->
-<link rel="modulepreload" href="/trade/app.js?cb=ee031ee9">
+<link rel="modulepreload" href="/trade/app.js?cb=b2ab2db3">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
@@ -544,7 +544,6 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 .prose p { margin: 0 0 12px; color: var(--mute); font-size: 13px; max-width: 70ch; } .prose p b { color: var(--ink); font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-/* The TAC market keeps its own wallet controls, with the mobile Home avatar when a Tacit session is open. */
 header.top :is(.trade-brand-mobile, .trade-wallet-avatar, .trade-tacit-wallet.chip) { display: none; }
 @media (max-width: 640px) {
   header.top .trade-brand-desktop, header.top [data-tacit-wallet-link] #wallet-chip { display: none; }
@@ -1035,6 +1034,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/trade/app.js?cb=ee031ee9"></script>
+<script type="module" src="/trade/app.js?cb=b2ab2db3"></script>
 </body>
 </html>

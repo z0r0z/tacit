@@ -1468,7 +1468,6 @@ if ('IntersectionObserver' in window) {
 setTimeout(startFarm, 2500);
 
 connect.restore();
-// Restore the existing Tacit session for the mobile header without prompting for a wallet.
 const mobileHeader = matchMedia('(max-width: 640px)');
 function restoreHeaderWallet() {
   if (mobileHeader.matches && tabKeyRead()) getBitcoin().catch(() => {});

@@ -49,9 +49,9 @@ import { bridgeError, checkText, listNotes as listBridgeNotes, begin as beginBri
 import { stepIn, stepOut, advanceOut, outPubs, discoverIn, unsearched, discoverEvery, IN_DONE, IN_HELD, IN_BURN_SENT, waitRanOut } from '/bridge-tick.js?cb=8f677598';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { ACT_KEY, ACT_MAX, JOB_LABEL, ENDS, ended, listed as listedOf, activityHistory, actBridge, actOpen, actDone, makeJournal, makeFollow, makeOffers, makeRelayState, makePace, WAIT_WHY, OPENISH, ahead, fastItem, lookReplaced, landedHash, traceTx, guessSeen, REPLACED_TEXT } from '/activity.js?cb=85580978';
-import { mountActivityPreview } from '/activity-preview.js?cb=d3872d14';
+import { mountActivityPreview } from '/activity-preview.js?cb=7aa373c2';
 import { maskedAvatarSeed, walletAvatarSrc, walletMasked, setWalletMasked } from '/wallet-avatar.js?cb=434041ab';
-import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=0111fd9f';
+import { backdropClose, mountMobilePicker, mountSheet } from '/sheet.js?cb=243e0ad1';
 // The relay's API goes through the private route when a forwarder answers it (private-route.js apiFetch). The pool client below and the page's own reads of the relay take their fetch from here at each
 // call, so a call made before this has loaded is a plain fetch, as it always was.
 import('/private-route.js?cb=6c16db65').then((m) => { globalThis.__tacitRelayFetch ||= m.apiFetch(); }, () => {});
@@ -2576,7 +2576,6 @@ function btcSend(to, sats) {
 let walletAvatarAddress = null;
 function paintWallet() {
   try { hxPathPaint(); } catch { }
-  // The Tacit account's address stays the same when the gas payer changes.
   const avatarAddress = S.key ? S.acct?.address ?? null : null;
   if (avatarAddress !== walletAvatarAddress) {
     const avatar = $('#wallet-avatar');
@@ -14569,7 +14568,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=6f675860').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=3606f619').catch((e) => { SWC.p = null; throw e; }));
 // Intent on Shield or Swap is a useful head start: fetch both the card and the
 // private action engine, and warm the fee/log reads they need before submit.
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
@@ -14685,8 +14684,6 @@ function hxSwap() {
   }, () => { const s = $('#hx-swap'); if (s && !SWC.el) mount(s, html`<p class="hx-q warn">The swap could not be loaded. <a href="${location.pathname + location.search}">Try again →</a></p>`); });
 }
 
-// Home borrows the existing card while its dialog is open. Keeping the node
-// preserves input, quote and proof state when the card returns to its inline slot.
 const HMH = { home: $('#mobile-home'), phone: matchMedia('(max-width: 640px)'), requested: false, balancePub: null, balanceHidden: false };
 const hxHomePhone = () => HMH.home && HMH.phone.matches && location.pathname === '/' && !document.documentElement.hasAttribute('data-sec') && !PFP.on && !TACP.on;
 const hxHomeOn = () => hxHomePhone() && !!S.key;
@@ -14864,7 +14861,6 @@ function hxHomePortfolioPaint({ held, total, categories, partial, amount } = mob
   if (badgeLabel.textContent !== caption) badgeLabel.textContent = caption;
   badge.setAttribute('aria-label', lead ? `Portfolio balance breakdown, ${caption}` : 'Portfolio balance breakdown');
 
-  // The ring’s segments account for the priced holdings in the headline.
   let end = 0;
   const stops = HMH.balanceHidden ? [] : held.map((group, i) => {
     const start = end;
@@ -14984,7 +14980,6 @@ function hxHomePaint() {
     return;
   }
   if (!was) {
-    // Keep the landing's automatic swap lane out of Home unless the user has already started using it.
     SWC.promoFree?.();
     hxPromoBack();
     homeActivity ||= mountActivityPreview($('#mh-activity'), { controls: 'sheet-act', onOpen: openAct, showHeading: false });

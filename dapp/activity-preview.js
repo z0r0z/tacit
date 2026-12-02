@@ -15,7 +15,6 @@ function statusOf(item, inProgress) {
   return [item.hash && ['pending', 'sending'].includes(item.status) ? 'Submitted' : 'In progress', 'live'];
 }
 
-// Mount once and update with the activity chosen by the host surface.
 export function mountActivityPreview(root, { onOpen, controls, showHeading = true } = {}) {
   const doc = root.ownerDocument;
   const href = new URL('/activity-preview.css?cb=456a0e30', import.meta.url).href;

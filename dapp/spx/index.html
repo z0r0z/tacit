@@ -37,7 +37,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=fe23448f">
+<link rel="modulepreload" href="/front/main.js?cb=0b74a930">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -90,11 +90,11 @@
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/activity.js?cb=85580978">
-<link rel="modulepreload" href="/activity-preview.js?cb=d3872d14">
+<link rel="modulepreload" href="/activity-preview.js?cb=7aa373c2">
 <link rel="modulepreload" href="/wallet-avatar.js?cb=434041ab">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
-<link rel="modulepreload" href="/sheet.js?cb=0111fd9f">
-<link rel="modulepreload" href="/swap/card.js?cb=6f675860">
+<link rel="modulepreload" href="/sheet.js?cb=243e0ad1">
+<link rel="modulepreload" href="/swap/card.js?cb=3606f619">
 <link rel="modulepreload" href="/trade/wallet.js?cb=01f7db31">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -379,7 +379,6 @@ main:focus { outline: none; }
 
 /* ── hero ── */
 .hero { padding: 48px 0 28px; }
-/* The landing page keeps a compact promotion. Mobile Home presents the same campaign as a card. */
 .home-promos { width: fit-content; max-width: 100%; margin: -18px auto 26px; }
 .home-promos-track { margin: 0; padding: 0; list-style: none; }
 .home-promos-track:has(> li + li) {
@@ -503,7 +502,6 @@ html[data-sec="payments/links"] #tp-claim-go.btn.ghost { color: var(--card); bac
 @media (max-width: 370px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 560px; } }
 @media (max-width: 356px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 585px; } }
 @media (max-width: 334px) { .hx:has(#hx-body:empty), .hx:has(#hx-body > .hx-sk) { min-height: 604px; } }
-/* Default front Swap at first paint, measured by tests/front-tile-height.mjs. */
 :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 500px; }
 @media (max-width: 640px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 497px; } }
 @media (max-width: 338px) { :where(:root:not([data-page="spx"])) .hx:has(#hx-body:empty), :where(:root:not([data-page="spx"])) .hx:has(#hx-body > .hx-sk) { min-height: 522px; } }
@@ -2294,7 +2292,6 @@ html:not([data-page="spx"]) {
 .mobile-home[data-wallet-masked] .dash-due-detail { display: none; }
 .mobile-home[data-wallet-masked] .dash-due-masked { display: inline; }
 .wallet-avatar { display: none; width: 32px; height: 32px; border-radius: 50%; image-rendering: pixelated; }
-/* The signed-in Home is scoped to phones. */
 @media (max-width: 640px) {
   .mobile-home .hero > :is(.hero-t, #hx, .starts, .proof-row, .says, .tape),
   .mobile-home :is(#how, #tac, .pg, .sx.pi) { display: none; }
@@ -3455,6 +3452,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=fe23448f"></script>
+<script type="module" src="/front/main.js?cb=0b74a930"></script>
 </body>
 </html>

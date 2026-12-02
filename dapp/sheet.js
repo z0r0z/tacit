@@ -1,4 +1,3 @@
-// Native dialog supplies modal focus containment, autofocus, and Escape.
 export function backdropClose(dialog, close = () => dialog.close()) {
   let down = null;
   dialog.addEventListener('pointerdown', (event) => { down = event.target; });
@@ -55,7 +54,6 @@ function mountDrawerDrag(panel, head, { canStart, reduced, onRelease }) {
   function move(event, point) {
     const x = Math.abs(point.clientX - drag.x), y = point.clientY - drag.y;
     if (!drag.started) {
-      // Touch direction has to be decided before the browser claims the scroll.
       const slop = drag.touchId == null ? 4 : 0;
       if (Math.max(x, Math.abs(y)) <= slop) return;
       if (x >= y || (!drag.fromHeader && contentIsScrolled(drag.target))) {
@@ -83,9 +81,7 @@ function mountDrawerDrag(panel, head, { canStart, reduced, onRelease }) {
   function finish(event, released) {
     const { distance, fromHeader, samples } = drag;
     const first = samples[0], last = samples.at(-1);
-    // Count the motion just before release. Holding briefly after a pull is not a flick.
     const recent = event.timeStamp - last.time <= flickWindow;
-    // A short touch flick can arrive as one move after the browser's touch slop.
     const elapsed = last.time - first.time;
     const interval = samples.length === 2 && elapsed > flickWindow ? 40 : elapsed;
     const speed = (last.y - first.y) / Math.max(1, interval);
@@ -96,8 +92,6 @@ function mountDrawerDrag(panel, head, { canStart, reduced, onRelease }) {
     if (distance) onRelease(dismiss, `translateY(${distance}px)`);
   }
 
-  // Mouse and pen use pointer capture. Touch only claims a downward move from
-  // the top of the scrollable content, leaving other moves to native scrolling.
   panel.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return;
     start(event, event);
@@ -180,7 +174,6 @@ export function mountSheet(dialog, { dismissOnBackdrop = false, slide = false, b
 
   function close() {
     if (dialog.open) dialog.close();
-    // Programmatic callers can continue with their layout as soon as this returns.
     finishClose();
   }
 
@@ -219,7 +212,6 @@ export function mountSheet(dialog, { dismissOnBackdrop = false, slide = false, b
     get isOpen() { return dialog.open; },
     open(trigger = doc.activeElement, { animate = false } = {}) {
       if (dialog.open) return false;
-      // Escape queues the native close event. Finish that session before opening another.
       finishClose();
       beforeOpen?.(trigger);
       dialog.showModal();
@@ -234,13 +226,10 @@ export function mountSheet(dialog, { dismissOnBackdrop = false, slide = false, b
   };
 }
 
-
-// Keep the picker inside the transaction's modal layer, but size it to the visible screen.
 export function mountMobilePicker(box, { animate = false, onDismiss } = {}) {
   const sheet = box.closest('#mobile-transaction[open]');
   if (!sheet) return null;
 
-  // A transformed dialog would become the containing block for the fixed picker.
   sheetEntries.get(sheet)?.();
   const panel = box.querySelector('.pk-s');
   panel.classList.add('mobile-drawer');
