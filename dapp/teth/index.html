@@ -24,7 +24,7 @@
 <link rel="preload" as="fetch" href="https://api.tacit.finance/farm/program?network=mainnet" crossorigin fetchpriority="low">
 <!-- preload-roots: /teth/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/teth/app.js?cb=7f1ade94">
+<link rel="modulepreload" href="/teth/app.js?cb=b2283514">
 <link rel="modulepreload" href="/relay-route.js?cb=6a45a703">
 <link rel="modulepreload" href="/private-route.js?cb=6c16db65">
 <link rel="modulepreload" href="/evm-pool-relays.js">
@@ -64,7 +64,7 @@
 <link rel="modulepreload" href="/trade/depth.js?cb=4f87419e">
 <link rel="modulepreload" href="/trade/book.js?cb=577d1f94">
 <link rel="modulepreload" href="/trade/tape.js?cb=337da1f0">
-<link rel="modulepreload" href="/teth/market.js?cb=c10a7882">
+<link rel="modulepreload" href="/teth/market.js?cb=8bc6a95f">
 <link rel="modulepreload" href="/btc-book.js?cb=7b5337d9">
 <!-- preload:end -->
 <!-- style:shared:begin -->
@@ -367,28 +367,28 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .ob-head { height: 30px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); border-bottom: 1px solid var(--hair); }
 .ob-head > span:not(:first-child), .ob-row > span:not(:first-child) { text-align: right; }
 .ob-row { position: relative; z-index: 0; width: 100%; min-height: 27px; padding-top: 3px; padding-bottom: 3px; background: none; border: 0; color: var(--ink); font: inherit; font-size: 12px; text-align: left; }
-.ob-row::before { content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: var(--w, 0%); z-index: -1; pointer-events: none; transition: width .25s ease-out; }
-.ob-row.ask::before { background: color-mix(in srgb, var(--down) 8%, transparent); }
-.ob-row.bid::before { background: color-mix(in srgb, var(--up) 12%, transparent); }
+.ob-row::before { content: ''; position: absolute; right: 0; top: 1px; bottom: 1px; width: calc(var(--w, 0%) * .54); border-radius: 3px 0 0 3px; z-index: -1; pointer-events: none; transition: width .25s ease-out; }   /* the depth stays clear of the price and the marks */
+.ob-row.ask::before { background: color-mix(in srgb, var(--down) 9%, transparent); }
+.ob-row.bid::before { background: color-mix(in srgb, var(--up) 11%, transparent); }
 button.ob-row { cursor: pointer; }
 @media (hover: hover) { button.ob-row:hover { background: var(--field); } button.ob-row:hover .p { text-decoration: underline; text-underline-offset: 3px; } }
 button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 @media (pointer: coarse) { .ob-row { min-height: 36px; } }
 .ob-row .p { font-weight: 500; } .ob-row.ask .p { color: color-mix(in srgb, var(--down) 90%, var(--ink)); } .ob-row.bid .p { color: color-mix(in srgb, var(--up) 90%, var(--ink)); }
 .ob-row .p small { display: inline; margin-left: 6px; font-weight: 400; font-size: 11px; color: var(--mute); }
-.ob-row .a, .ob-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ob-row .t { color: var(--mute); }
+.ob-n { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid var(--hair-2); border-radius: 4px; font-style: normal; font-weight: 400; font-size: 10px; line-height: 15px; color: var(--mute); vertical-align: 1px; }
+.ob-row .a, .ob-row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ob-row .t { color: var(--mute); } .ob-row .a { padding-right: 2px; }      /* (a 0 or 9 ends past its box: a cell edge on a part pixel would clip it) */
 .ob-row.mine { box-shadow: inset 3px 0 0 var(--mute); } .ob-row.take { box-shadow: inset 3px 0 0 var(--orange); }
 .ob-row.ob-fold { font-style: italic; color: var(--mute); border-top: 1px dashed var(--line, currentColor); }
 .ob-row.ob-fold::before { display: none; }
-.ob-tag { font-style: normal; font-size: 9px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--warn); margin-right: 6px; }
+.ob-tag { display: inline-block; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, currentColor 9%, transparent); font-style: normal; font-size: 9px; font-weight: 500; line-height: 15px; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: var(--warn); margin-right: 6px; vertical-align: 1px; }
 /* what the marks mean, under the book: a line each, the mark first, so it is found by the eye that has just read one on the ladder */
-.ob-key { display: grid; grid-template-columns: 78px 1fr; column-gap: 8px; align-items: baseline; margin-top: 5px; }
+.ob-key { display: grid; grid-template-columns: 84px 1fr; column-gap: 8px; align-items: baseline; margin-top: 5px; }
 .ob-key:first-of-type { margin-top: 9px; }
-.ob-key .ob-tag { margin-right: 0; }
+.ob-key .ob-tag { margin-right: 0; justify-self: start; }
 .ob-tag.stay { color: color-mix(in srgb, var(--down) 90%, var(--ink)); }
-.ob-row.slow .p { opacity: .6; } .ob-row.slow .a, .ob-row.slow .t { color: var(--mute); }
 /* a marked amount keeps its number whole: where the two do not fit it is the mark that is cut short */
-.ob-row .a.tagged { display: flex; justify-content: flex-end; align-items: baseline; } .ob-row .a.tagged .ob-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ob-row .a.tagged { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; } .ob-row .a.tagged .ob-tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ob-spread { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 36px; padding: 4px 12px; border-top: 1px solid var(--hair-2); border-bottom: 1px solid var(--hair-2); background: var(--field); font-size: 11px; color: var(--mute); }
 .ob-last { display: inline-flex; align-items: baseline; gap: 6px; } .ob-last b { font-size: 15px; font-weight: 500; color: var(--ink); } .ob-last em { font-style: normal; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; } .ob-last.old b { font-weight: 400; color: var(--mute); }
 .ob-empty { padding: 12px; font-size: 11.5px; color: var(--mute); }
@@ -407,7 +407,7 @@ button.ob-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2p
 @media (max-width: 560px) { .yours td small { display: block; margin-left: 0; } .yours.recent td { padding-left: 4px; padding-right: 4px; } }
 .ob-more { display: block; width: 100%; height: 32px; background: none; border: 0; border-top: 1px solid var(--hair); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); cursor: pointer; }
 @media (hover: hover) { .ob-more:hover { color: var(--ink); background: var(--field); } }
-@container (max-width: 560px) { .ob-row .p small { display: none; } .ob.btc .ob-head, .ob.btc .ob-row { grid-template-columns: .85fr 1.3fr 1fr; } .ob.btc .a.tagged .ob-tag { font-size: 8px; letter-spacing: .02em; margin-right: 4px; } }
+@container (max-width: 560px) { .ob-row .p small { display: none; } .ob-row::before { width: calc(var(--w, 0%) * .48); } .ob.btc .ob-head, .ob.btc .ob-row { grid-template-columns: .85fr 1.45fr .8fr; } .ob.btc .a.tagged .ob-tag { font-size: 8px; letter-spacing: .02em; margin-right: 0; padding: 0 3px; } }
 .hints .up { color: var(--up); } .hints .down { color: var(--down); }
 .table.empty thead { display: none; } .table.empty td { border-top: 0; padding: 0 0 4px; }
 .fillbtn { min-height: 28px; padding: 3px 11px; font-size: 12px; cursor: pointer; background: none; color: var(--ink); border: 1px solid var(--hair-2); border-radius: 10px; text-decoration: none; display: inline-flex; align-items: center; }
@@ -1041,6 +1041,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/teth/app.js?cb=7f1ade94"></script>
+<script type="module" src="/teth/app.js?cb=b2283514"></script>
 </body>
 </html>
