@@ -573,7 +573,7 @@ const go = (p, h) => p.evaluate((x) => { location.hash = ''; location.hash = x; 
 // are pressed with the page open: a row of a shut asset once its asset is opened (portPress).
 const PF_PAGE = 'html[data-view="portfolio"] #dash-g';
 // "Paste a key" is under the wallet sheet's "Other ways to sign in": that is opened, then the way pressed.
-const pasteWay = async (p, root) => { await p.waitForSelector(`${root} [data-in="paste"]`, { state: 'attached', timeout: 60000 }); await p.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; })); await p.click(`${root} [data-in="paste"]`); };
+const pasteWay = async (p, root) => { await p.waitForSelector(`${root} [data-in="paste"]`, { state: 'attached', timeout: 60000 }); if (root === '#wallet-body' && await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other'); await p.evaluate(() => document.querySelectorAll('details.more-in').forEach((d) => { d.open = true; })); await p.click(`${root} [data-in="paste"]`); };
 const port = async (p) => { if (!(await p.$(PF_PAGE))) await go(p, '#portfolio'); await p.waitForSelector(PF_PAGE, { timeout: 30000 }); };
 const portPress = async (p, sel) => { await port(p); await p.evaluate((s) => { const more = document.querySelector(s)?.closest('.ppg-more'); if (more?.hidden) more.previousElementSibling.click(); }, sel); await p.click(sel); };
 // a tab of the card: Bridge and Borrow sit under its More tab, which is opened first when they are not shown
@@ -598,6 +598,7 @@ const tacWays = async (p, which) => {
 const walletMethod = async (p, method) => {
   if (method === 'eth' || method === 'btc') {
     await p.waitForSelector(`#ws-connect, #wallet-body [data-in="${method}"]`, { state: 'attached' });
+    if (await p.$('#ws-remembered:not([hidden]) #ws-other')) await p.click('#ws-other');
     const connect = await p.$('#ws-entry:not([hidden]) #ws-connect');
     if (connect) await connect.click();
   }

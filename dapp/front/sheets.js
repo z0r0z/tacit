@@ -315,14 +315,13 @@ const walletKeys = (open = false) => html`<details class="w-acc"${open ? ' open'
 render.wallet = () => {
   const el = $('#wallet-body');
   $('#wallet-h').textContent = S.key ? 'Wallet' : 'Sign in';
+  $('#ws-back').hidden = true;
   if (!S.key) {
-    const known = knownWallet(), other = otherWallet(), returning = known || other;
-    mount(el, html`<div class="wallet-sign-feedback${returning ? '' : ' wallet-entry-feedback'}">
-      ${returning ? html`<p class="lede-s">Use the wallet or passkey you signed in with before.</p>` : ''}
-      <div id="ws-status" aria-live="polite"></div>
-    </div>${returning ? signIn('ws') : walletSignIn()}
-      ${returning ? html`<p class="note">Looking for your key? Sign in first, then use Back up your key.</p>` : ''}
+    const known = knownWallet(), other = otherWallet();
+    const status = el.closest('dialog').open ? $('#ws-status', el) : null;
+    mount(el, html`<div class="wallet-sign-feedback wallet-entry-feedback"><div id="ws-status" aria-live="polite"></div></div>${walletSignIn(known, other)}
       ${S.wallet && S.provider ? html`<div class="wl-foot"><div class="lbl"><span>Connected</span></div>${ethLine(openerOn(known) || openerOn(other))}</div>` : ''}`);
+    if (status && !$('.wait', status)) $('#ws-status', el).replaceChildren(...status.childNodes);
     return wireSignIn(el, 'ws', () => $('#sheet-wallet').close());
   }
   const k = S.key, kept = k.mode === 'ext' || k.mode === 'local', a = S.acct, pays = payer(), btcAddr = ctx.T?.extWallet?.state?.address || (k.mode === 'btc' || k.mode === 'ext' ? k.address : null);

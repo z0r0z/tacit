@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://rpc.mevblocker.io" crossorigin>
 <link rel="preconnect" href="https://tacit-evm-pool-keepers.onrender.com" crossorigin>
 <script async src="/front-guard.js?cb=6924ffa7"></script>
-<script src="/front-route.js?cb=0909fb96"></script>
+<script src="/front-route.js?cb=07be23e2"></script>
 <script type="module" src="/px-strip.js?cb=a9d5dc44" async fetchpriority="high"></script>
 <link rel="preload" href="/swap/card.css?cb=4116969b" as="style">
 <link rel="preload" href="/fonts/newsreader-400-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -36,7 +36,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=e5356788">
+<link rel="modulepreload" href="/front/main.js?cb=a526322d">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -2440,7 +2440,11 @@ html:not([data-page="spx"]) {
 #sheet-wallet #ws-in .ws-action { min-height: 48px; margin: 0; justify-content: flex-start; text-align: start; }
 #ws-in :is(.ws-action, .ws-import #ws-paste) > svg { flex: none; width: 21px; height: 21px; }
 #ws-in .ws-action > span { margin-inline-start: auto; }
-#ws-in .ws-back { min-height: 44px; justify-self: start; text-decoration: none; }
+#ws-in .ws-avatar { border-radius: 50%; }
+#ws-in #ws-remembered .opt-m { padding-inline-start: 0; }
+#ws-in #ws-remembered .opt.mine:not([aria-busy="true"]) .opt-t::after { content: none; }
+#ws-in .ws-method-icon { position: absolute; inset-inline-start: 28px; top: calc(50% + 2px); display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--hair-2); border-radius: 50%; background: var(--card); }
+#ws-in .ws-method-icon .tk { width: 12px; height: 12px; }
 #ws-in .ws-passkey { min-height: 44px; margin-top: 9px; border-radius: 10px; text-decoration: none; }
 #ws-in .ws-passkey b { color: var(--ink); font-weight: 600; }
 #ws-in .ws-import #ws-paste { height: 48px; margin: 0; padding: 0 2px 0 16px; gap: 10px; border-radius: 12px; }
@@ -2497,12 +2501,12 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
   #sheet-wallet.mobile-drawer { max-width: 480px; }
   html:has(dialog.mobile-drawer[open]) { overflow: hidden; }
   .mobile-drawer[data-drawer-height] .mobile-drawer-head {
-    display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; width: 100%; max-width: 480px;
+    flex: none; width: 100%; max-width: 480px;
     margin: 0 auto 8px; padding: 4px 0; background: var(--card);
     touch-action: none; user-select: none; cursor: grab;
   }
   .mobile-drawer-head > .mobile-drawer-handle {
-    display: grid; place-items: center; flex-basis: 100%; height: 16px;
+    display: grid; place-items: center; height: 16px;
   }
   .mobile-drawer-head:active { cursor: grabbing; }
   .mobile-drawer-handle::before {
@@ -2510,7 +2514,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
   }
   #mobile-transaction > .mobile-drawer-head { padding-top: max(4px, env(safe-area-inset-top)); }
   .mobile-drawer[data-drawer-height] .mobile-drawer-head :is(h2, b) {
-    margin: 0 auto 0 0; font: italic 400 26px/1.1 var(--serif); color: var(--ink);
+    font: italic 400 26px/1.1 var(--serif); color: var(--ink);
   }
   .mobile-drawer[data-drawer-height] .mobile-drawer-head :is(.mobile-drawer-close, [data-mh-back]) {
     display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0;
@@ -2540,7 +2544,7 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     animation: none;
   }
-  #mobile-transaction [data-mobile-picker] .mobile-drawer-head { margin-bottom: 0; padding-inline: 16px 8px; }
+  #mobile-transaction [data-mobile-picker] .mobile-drawer-head { margin-bottom: 0; padding-inline: 12px; }
   #mobile-transaction [data-mobile-picker] .pk-q { flex: none; font-size: 16px; }
   #mobile-transaction [data-mobile-picker] .pk-l { flex: 1; min-height: 0; overscroll-behavior: contain; }
   #mobile-transaction [data-mobile-picker][data-picker-exiting] .pk-s { pointer-events: none; }
@@ -2562,6 +2566,19 @@ dialog.mobile-drawer[data-sheet-exiting] { pointer-events: none; }
 }
 .mh-sheet-head [data-mh-back] svg { width: 20px; height: 20px; vertical-align: middle; }
 .mh-sheet-head h2:focus { outline: none; }
+.mobile-drawer[data-drawer-height] .mobile-drawer-head {
+  display: grid; grid-template-columns: var(--drawer-header-side, var(--tap)) minmax(0, 1fr) var(--drawer-header-side, var(--tap));
+  grid-template-areas: "handle handle handle" "back title close"; align-items: center; gap: 0 8px;
+}
+.mobile-drawer-head > .mobile-drawer-handle { grid-area: handle; }
+.mobile-drawer[data-drawer-height] .mobile-drawer-head > :is(h2, b) { grid-area: title; margin: 0; text-align: center; }
+.mobile-drawer-head > :is([data-mh-back], #ws-back) { grid-area: back; justify-self: start; margin: 0; }
+.mobile-drawer-head > :is([data-mh-back], #ws-back)[hidden] { display: none; }
+.mobile-drawer-head > .mobile-drawer-close:not(#ws-back) { grid-area: close; justify-self: end; margin: 0; }
+.mobile-drawer-head > #ws-back svg { width: 20px; height: 20px; }
+#sheet-wallet:has(#w-tacit) .mobile-drawer-head { --drawer-header-side: calc(2 * var(--tap)); }
+#sheet-wallet .mobile-drawer-head > .share { grid-area: close; justify-self: start; margin: 0; }
+
 #mh-action-menu { width: 100%; max-width: 480px; margin: 0 auto; }
 #mh-action-menu:not([hidden]) { display: grid; gap: 8px; }
 #mh-action-menu button {
@@ -3330,7 +3347,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </dialog>
 <dialog class="sheet mobile-drawer" id="sheet-wallet" data-drawer-height="fit" aria-labelledby="wallet-h">
   <div class="sheet-in">
-    <div class="sheet-head mobile-drawer-head"><h2 id="wallet-h" tabindex="-1" autofocus>Wallet</h2><button class="x mobile-drawer-close" type="button" data-close data-sheet-close aria-label="Close">×</button></div>
+    <div class="sheet-head mobile-drawer-head"><button class="x mobile-drawer-close" id="ws-back" type="button" aria-label="Back" hidden><svg class="mh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button><h2 id="wallet-h" tabindex="-1" autofocus>Wallet</h2><button class="x mobile-drawer-close" type="button" data-close data-sheet-close aria-label="Close">×</button></div>
     <div id="wallet-body"></div>
   </div>
 </dialog>
@@ -3468,6 +3485,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=e5356788"></script>
+<script type="module" src="/front/main.js?cb=a526322d"></script>
 </body>
 </html>
