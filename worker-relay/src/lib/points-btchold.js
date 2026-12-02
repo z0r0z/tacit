@@ -4,9 +4,10 @@
 // A holder registers notes: each one's outpoint and opening (amount, blinding), signed by the key that locks it (dapp/btchold-claim.js says what is signed). A note
 // counts only if the reflection (the pool's proof of Bitcoin) holds it live as tETH with exactly that opening, so its amount is proven and it is bridge-backed, only if
 // the signing key controls the output (P2WPKH, or the untweaked P2TR a bridged mint pays), and only if its value cannot leave while the output stays unspent: a note
-// bound to the pool with an owner key can be spent there by a signature alone (SPEC 6.3, the fast lane), so it is refused. It earns for each UTC day it is held in full:
-// registered before the day began, and when the day ends unspent on Bitcoin and still live in the reflection, so the same tETH can never count twice in a day.
-// 1 point = 0.001 tETH held for a day.
+// bound to the pool with an owner key can be spent there by a signature alone (SPEC 6.3, the fast lane), so it is refused. The proof trails Bitcoin by hours, so a note
+// it has not reached yet may be registered too; it counts for nothing until the reflection holds it as registered (points-btchold-service.js). It earns for each UTC day
+// it is held in full: registered before the day began, and when the day ends unspent on Bitcoin and still live in the reflection, so the same tETH can never count
+// twice in a day. 1 point = 0.001 tETH held for a day.
 //
 // Self-contained: the service's image holds worker-relay alone (no dapp/), so the signed text, the commitment and the signature check are written here and held equal
 // to the dapp's by the tests (tests/points-btchold.test.mjs).
@@ -95,15 +96,20 @@ export function commitmentHash(amount, blinding) {
   return '0x' + bytesToHex(keccak_256(concatBytes(be32(p.x), be32(p.y))));
 }
 
-// `live`: Map(outpoint key -> the reflection's live triple [key, commitment hash, asset, auth key, bound]). Why a note does not count, or null.
+// Why the reflection's live triple [key, commitment hash, asset, auth key, bound] for a note does not count it, given the hash of the registered opening, or null.
+export function tripleRefusal(t, hash) {
+  if (String(t[2]).toLowerCase() !== TETH_ASSET) return 'not-teth';
+  if (Number(t[4]) && !/^0x0{64}$/.test(String(t[3]))) return 'can-leave';      // bound with an owner key: the fast lane can take it without a Bitcoin spend
+  return String(t[1]).toLowerCase() === hash ? null : 'wrong-opening';
+}
+
+// `live`: Map(outpoint key -> live triple). Why a note does not count, or null.
 export function noteRefusal(note, live) {
   const t = live.get(outpointKey(note.txid, note.vout));
   if (!t) return 'not-proven';
-  if (String(t[2]).toLowerCase() !== TETH_ASSET) return 'not-teth';
-  if (Number(t[4]) && !/^0x0{64}$/.test(String(t[3]))) return 'can-leave';      // bound with an owner key: the fast lane can take it without a Bitcoin spend
-  let h;
-  try { h = commitmentHash(note.amount, note.blinding); } catch { return 'wrong-opening'; }
-  return String(t[1]).toLowerCase() === h ? null : 'wrong-opening';
+  let h = '';
+  try { h = commitmentHash(note.amount, note.blinding); } catch { /* no hash matches */ }
+  return tripleRefusal(t, h);
 }
 
 // the output script is one this key alone spends: its P2WPKH address, or its untweaked x-only as a Taproot output (where a bridged mint pays)

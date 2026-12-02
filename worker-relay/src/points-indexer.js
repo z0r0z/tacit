@@ -1926,11 +1926,11 @@ function startHttp(store, evmState) {
           if (!btchold || !btcholdPay) { res.end(JSON.stringify({ enabled: false })); return; }
           const pay = btcholdPay.view({ address }), held = btchold.view({ address });
           const back = btcholdBack?.view({ address });
-          const { units, ...totals } = held;
+          const { units, pending, pendingUnits, ...totals } = held;
           res.end(JSON.stringify({ enabled: pay.enabled, endSec: pay.endSec, pocket: pay.pocket, terms: pay.terms, next: pay.next, lastPaidDay: pay.lastPaidDay, ...totals,
             ...(back ? { back: { day: btcholdBack.day, first: btcholdBack.first, pocket: back.pocket, capWeiPerPoint: String(btcholdBack.capWeiPerPoint), paid: btcholdBack.paid() } } : {}),
             // what an address has been credited is the campaign's days and its back pay together
-            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0 } } : {}) }));
+            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0, pending: pending ?? 0, pendingUnits: pendingUnits ?? 0 } } : {}) }));
           return;
         }
         const day = Number(tbRoute[1]), kept = btcholdPay?.dayRecord(day);
@@ -2452,6 +2452,8 @@ async function main() {
     } catch (err) {
       log('settle cycle failed:', err?.message || err);
     }
+    // tETH on Bitcoin notes registered before the proof reached them join once it has (lib/points-btchold-service.js)
+    if (btchold) { wd.stage('tethbtc-verify'); try { await stage('tethbtc-verify', () => btchold.verifyPending()); } catch (err) { log('tETH on Bitcoin: waiting notes not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
     for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }

@@ -39,14 +39,17 @@ function signed(key, address, notes) {
 // the service on a temp store, with a chain it reads: the reflection's live set, transactions (output scripts) and spends
 function world({ endSec = T(D0 + 60), limits } = {}) {
   const clock = { t: T(D0, 1) }, dir = mkdtempSync(join(tmpdir(), 'btchold-'));
-  const chain = { live: new Map(), txs: new Map(), spends: new Map(), down: false };
+  const chain = { live: Object.assign(new Map(), { height: 900 }), txs: new Map(), spends: new Map(), down: false, reads: 0 };
   const hold = (nt, script, asset) => { chain.live.set(outpointKey(nt.txid, nt.vout), triple(nt, asset)); chain.txs.set(nt.txid, { vout: [{ scriptpubkey: script }] }); };
   const spend = (nt, atSec, confirmed = true) => chain.spends.set(`${nt.txid}:${nt.vout}`, { spent: true, status: confirmed ? { confirmed: true, block_time: atSec } : { confirmed: false } });
   const readers = {
     liveSet: async () => { if (chain.down) throw new Error('down'); return chain.live; },
-    getTx: async (id) => { const t = chain.txs.get(id); if (!t) throw new Error('404'); return t; },
+    getTx: async (id) => { chain.reads++; const hook = chain.during; if (hook) { chain.during = null; await hook(); } const t = chain.txs.get(id); if (!t) throw new Error('404'); return t; },
     outspend: async (id, v) => { if (chain.down) throw new Error('down'); return chain.spends.get(`${id}:${v}`) || { spent: false }; },
   };
+  // a note's transaction, mined in `block` (the proof is through block 900) or still unconfirmed; and the proof reaching it
+  const mined = (nt, script, block, at = T(D0, 1)) => chain.txs.set(nt.txid, { vout: [{ scriptpubkey: script }], status: block ? { confirmed: true, block_height: block, block_time: at } : { confirmed: false } });
+  const prove = (nt, { amount = nt.amount, authKey, bound = 0, asset } = {}) => chain.live.set(outpointKey(nt.txid, nt.vout), triple({ ...nt, amount }, asset, authKey, bound));
   const store = openStore(join(dir, 'points.db'));
   const service = createBtcHold({ store, readers, endSec, nowSec: () => clock.t, limits });
   const said = [];
@@ -63,7 +66,7 @@ function world({ endSec = T(D0 + 60), limits } = {}) {
   });
   const born = (nt, atSec) => { chain.txs.get(nt.txid).status = { confirmed: true, block_time: atSec }; };
   const backCredits = () => store.listAdjustments().filter((a) => a.id.startsWith('tbr:')).map((a) => ({ id: a.id, address: a.address, wei: BigInt(a.wei) }));
-  return { clock, chain, hold, spend, born, service, campaign, backPay, backCredits, credits, said, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { clock, chain, hold, spend, born, mined, prove, store, service, campaign, backPay, backCredits, credits, said, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('the reflection\'s names for a note are the pool\'s own, and the asset is the pool\'s tETH', () => {
@@ -139,7 +142,7 @@ test('register: the proven, owned notes are kept from the next day; the same not
   try {
     const k = KEY(11), pub = pubOf(k);
     const addr = note(3, 150_000), tr = note(4, 200_000), theirs = note(5, 300_000), unproven = note(6, 100_000);
-    w.hold(addr, p2wpkh(pub)); w.hold(tr, p2tr(pub)); w.hold(theirs, p2wpkh(pubOf(KEY(12))));
+    w.hold(addr, p2wpkh(pub)); w.hold(tr, p2tr(pub)); w.hold(theirs, p2wpkh(pubOf(KEY(12)))); w.mined(unproven, p2wpkh(pub), 800);
     const r = await w.service.register(signed(k, A, [addr, tr, theirs, unproven]));
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.accepted, [{ outpoint: `${addr.txid}:0`, fromDay: D0 + 1 }, { outpoint: `${tr.txid}:0`, fromDay: D0 + 1 }]);
@@ -149,7 +152,7 @@ test('register: the proven, owned notes are kept from the next day; the same not
     assert.deepEqual((await w.service.register(signed(k, B, [addr]))).body.accepted, [{ outpoint: `${addr.txid}:0`, fromDay: D0 + 4 }], 'a new address earns from the next day');
     assert.equal((await w.service.register({ ...signed(k, A, [addr]), sig: '00'.repeat(64) })).status, 403);
     assert.equal((await w.service.register({ nonsense: 1 })).status, 400);
-    assert.deepEqual(w.service.view({ address: B }), { unit: '100000', notes: 2, holders: 2, totalUnits: 3, units: 1 });
+    assert.deepEqual(w.service.view({ address: B }), { unit: '100000', notes: 2, holders: 2, totalUnits: 3, units: 1, pending: 0, pendingUnits: 0 });
   } finally { w.done(); }
 });
 
@@ -261,6 +264,122 @@ test('back pay: a budget too small for everyone at the cap is shared pro rata, a
   } finally { w.done(); }
 });
 
+test('a note the proof has not reached waits, counts for nothing meanwhile, and joins when the proof holds it as registered', async () => {
+  const w = world();
+  try {
+    const k = KEY(41), n = note(40, 300_000), fresh = note(41, 200_000);
+    w.mined(n, p2tr(pubOf(k)), 950); w.mined(fresh, p2wpkh(pubOf(k)), 0);          // above the proof, and still unconfirmed
+    const r = await w.service.register(signed(k, A, [n, fresh]));
+    assert.deepEqual(r.body.accepted, [{ outpoint: `${n.txid}:0`, fromDay: D0 + 1, pending: true }, { outpoint: `${fresh.txid}:0`, fromDay: D0 + 1, pending: true }]);
+    assert.deepEqual(w.service.view({ address: A }), { unit: '100000', notes: 0, holders: 0, totalUnits: 0, units: 0, pending: 2, pendingUnits: 5 });
+    const reads = w.chain.reads;
+    assert.equal((await w.service.register(signed(k, A, [n]))).body.accepted[0].pending, true);
+    assert.equal(w.chain.reads, reads, 'registered again just so: nothing read');
+    w.clock.t = T(D0 + 2) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [], 'not proven by the day\'s tally: it earns nothing that day');
+    w.mined(fresh, p2wpkh(pubOf(k)), 951); w.prove(n); w.prove(fresh);
+    assert.deepEqual(await w.service.verifyPending(), { verified: 2, dropped: 0 });
+    assert.deepEqual(w.service.view({ address: A }), { unit: '100000', notes: 2, holders: 1, totalUnits: 5, units: 5, pending: 0, pendingUnits: 0 });
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [{ miner: A, proofs: 2, points: 5 }]);
+    assert.deepEqual((await w.service.register(signed(k, A, [n]))).body.accepted, [{ outpoint: `${n.txid}:0`, fromDay: D0 + 1 }], 'proven now: the day stays');
+  } finally { w.done(); }
+});
+
+test('a note that confirmed after it was registered earns no earlier than the day after it confirmed', async () => {
+  const w = world();
+  try {
+    const k = KEY(42), n = note(42, 100_000);
+    w.mined(n, p2tr(pubOf(k)), 0);
+    await w.service.register(signed(k, A, [n]));
+    w.mined(n, p2tr(pubOf(k)), 960, T(D0 + 2, 15)); w.prove(n);
+    w.clock.t = T(D0 + 3) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 2)).miners, [], 'it confirmed during D0+2');
+    w.clock.t = T(D0 + 4) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 3)).miners, [{ miner: A, proofs: 1, points: 1 }]);
+  } finally { w.done(); }
+});
+
+test('a waiting note the proof holds otherwise, or that can leave, or that was spent first, never counts', async () => {
+  const w = world();
+  try {
+    const k = KEY(43), x = '0x' + 'ab'.repeat(32);
+    const inflated = note(43, 900_000_000), leaves = note(44, 100_000), spentFirst = note(45, 100_000), silent = note(46, 100_000);
+    for (const n of [inflated, leaves, spentFirst, silent]) w.mined(n, p2wpkh(pubOf(k)), 950);
+    await w.service.register(signed(k, A, [inflated, leaves, spentFirst, silent]));
+    assert.equal(w.service.view({ address: A }).pending, 4);
+    w.prove(inflated, { amount: 100_000n });                    // the proof holds a smaller amount than was claimed
+    w.prove(leaves, { authKey: x, bound: 1 });
+    w.spend(spentFirst, T(D0 + 2, 1));                          // moved before the proof ever held it
+    assert.deepEqual(await w.service.verifyPending(), { verified: 0, dropped: 2 });
+    w.clock.t = T(D0 + 2) + 1800;
+    assert.deepEqual((await w.service.tally(D0 + 1)).miners, [], 'spent after the day ended, but never proven: nothing');
+    w.clock.t = T(D0 + 7, 13);
+    assert.deepEqual(await w.service.verifyPending(), { verified: 0, dropped: 2 }, 'after a week the rest go too');
+    assert.equal(w.service.view({ address: A }).pending, 0);
+  } finally { w.done(); }
+});
+
+test('only a note the proof has yet to reach may wait: not one it passed, one spent, another key\'s, or when it cannot say how far it is', async () => {
+  const w = world();
+  try {
+    const k = KEY(47), passed = note(47, 100_000), gone = note(48, 100_000), theirs = note(49, 100_000), later = note(50, 100_000);
+    w.mined(passed, p2wpkh(pubOf(k)), 900); w.mined(gone, p2wpkh(pubOf(k)), 950); w.mined(theirs, p2wpkh(pubOf(KEY(48))), 950); w.mined(later, p2wpkh(pubOf(k)), 950);
+    w.spend(gone, T(D0, 1));
+    const r = await w.service.register(signed(k, A, [passed, gone, theirs]));
+    assert.deepEqual(r.body.accepted, []);
+    assert.deepEqual(r.body.rejected.map((x) => x.why), ['not-proven', 'not-proven', 'not-yours']);
+    delete w.chain.live.height;
+    assert.deepEqual((await w.service.register(signed(k, A, [later]))).body.rejected, [{ outpoint: `${later.txid}:0`, why: 'not-proven' }]);
+  } finally { w.done(); }
+});
+
+test('waiting notes are capped per address and in all, and their chain reads are limited', async () => {
+  const w = world({ limits: { pendingPerAddress: 2, maxPending: 3, maxChecks: 8 } });
+  try {
+    const k = KEY(51), ns = [51, 52, 53, 54].map((i) => note(i, 100_000));
+    for (const n of ns) w.mined(n, p2wpkh(pubOf(k)), 950);
+    const r = await w.service.register(signed(k, A, ns.slice(0, 3)));
+    assert.deepEqual([r.body.accepted.length, r.body.rejected.map((x) => x.why)], [2, ['full']]);
+    const r2 = await w.service.register(signed(k, B, ns.slice(2)));
+    assert.deepEqual([r2.body.accepted.length, r2.body.rejected.map((x) => x.why)], [1, ['full']], 'three waiting in all');
+    await w.service.register(signed(k, B, [ns[3]])); await w.service.register(signed(k, B, [ns[3]])); await w.service.register(signed(k, B, [ns[3]]));
+    assert.deepEqual((await w.service.register(signed(k, B, [ns[3]]))).body.rejected, [{ outpoint: `${ns[3].txid}:0`, why: 'unread' }], 'past the reads allowed: asked again later');
+  } finally { w.done(); }
+});
+
+test('a note claimed anew while it is being checked is not counted on the check of the old claim', async () => {
+  const w = world();
+  try {
+    const k = KEY(61), n = note(61, 100_000);
+    w.mined(n, p2wpkh(pubOf(k)), 950);
+    await w.service.register(signed(k, A, [n]));
+    w.prove(n);
+    // while the check reads the note's confirmation, a larger claim for the same output arrives, from a reading of the proof that lacks it
+    w.chain.during = async () => {
+      const t = w.chain.live.get(outpointKey(n.txid, 0));
+      w.chain.live.delete(outpointKey(n.txid, 0));
+      assert.equal((await w.service.register(signed(k, A, [{ ...n, amount: 900_000_000n }]))).body.accepted[0].pending, true);
+      w.chain.live.set(outpointKey(n.txid, 0), t);
+    };
+    assert.deepEqual(await w.service.verifyPending(), { verified: 0, dropped: 0 });
+    assert.equal(w.service.view({ address: A }).units, 0);
+    assert.deepEqual(await w.service.verifyPending(), { verified: 0, dropped: 1 }, 'its own check: the proof holds another amount');
+  } finally { w.done(); }
+});
+
+test('a table from before notes could wait keeps its rows counting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'btchold-old-'));
+  try {
+    const store = openStore(join(dir, 'points.db'));
+    store.db.exec(`CREATE TABLE btchold_notes (outpoint TEXT PRIMARY KEY, txid TEXT NOT NULL, vout INTEGER NOT NULL, address TEXT NOT NULL, amount TEXT NOT NULL,
+      from_day INTEGER NOT NULL, registered_at INTEGER NOT NULL, spent_time INTEGER)`);
+    store.db.prepare('INSERT INTO btchold_notes VALUES (?, ?, 0, ?, ?, ?, ?, NULL)').run(`${txid(60)}:0`, txid(60), A, '250000', D0, T(D0 - 1, 5));
+    const service = createBtcHold({ store, readers: {}, nowSec: () => T(D0, 1) });
+    assert.deepEqual(service.view({ address: A }), { unit: '100000', notes: 1, holders: 1, totalUnits: 2, units: 2, pending: 0, pendingUnits: 0 });
+    createBtcHold({ store, readers: {}, nowSec: () => T(D0, 1) });          // started again: nothing to change
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a client past its rate is told to wait, and a campaign that has ended takes nothing', async () => {
   const w = world({ limits: { perClient: 2, windowSecs: 600 } });
   try {
@@ -278,12 +397,13 @@ test('the reads: the live set from tacit-api (kept a minute), transactions and s
   const asked = [];
   const fetchImpl = async (url) => {
     asked.push(url);
-    if (url.startsWith('https://api.example/reflection/live')) return new Response(JSON.stringify({ liveTriples: [['0xAB', '0x1', TETH_ASSET, '0x0', 0]] }));
+    if (url.startsWith('https://api.example/reflection/live')) return new Response(JSON.stringify({ height: 978_000, liveTriples: [['0xAB', '0x1', TETH_ASSET, '0x0', 0]] }));
     if (url.startsWith('https://api.example/chain/')) return new Response('no', { status: 503 });
     return new Response(JSON.stringify({ spent: false }));
   };
   const r = btcHoldReaders({ api: 'https://api.example/', fetchImpl, mirrors: ['https://mirror.example/api'] });
   assert.ok((await r.liveSet()).has('0xab'));
+  assert.equal((await r.liveSet()).height, 978_000, 'how far the proof is');
   await r.liveSet();
   assert.equal(asked.filter((u) => u.includes('/reflection/live')).length, 1);
   assert.deepEqual(await r.outspend('cd'.repeat(32), 1), { spent: false });
