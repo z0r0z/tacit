@@ -342,19 +342,25 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
     };
   }
 
-  async function scan(k, leader, { from = 0, known = [], keep = true } = {}) {
+  // `to` stops the scan before that note, so a client can read a long list in stretches and keep each one (a phone that is closed part way through resumes from the last stretch, not from the start); `onPage` is told after each page where the scan is.
+  async function scan(k, leader, { from = 0, known = [], keep = true, to = Infinity, onPage = null } = {}) {
     const mine = [...known];
     const record = keep && typeof leader.state === 'function';
-    let next = from, rounds = 0;
+    let next = from, rounds = 0, done = false;
     for (;;) {
+      if (next >= to) break;
       // The pages come from a leader (any seat holder names the endpoint a visitor is sent to): one that never ends, or whose `next` does not move on, is not read for ever.
       if (++rounds > SCAN_PAGES_MAX) throw new Error('the leader\'s note list does not end');
-      const page = await leader.notes(next, 200);
-      if (record && treeLeaves.length === next && page.leaves.length) { for (const leaf of page.leaves) treeLeaves.push(BigInt(leaf)); built = null; }
-      const memos = page.leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
+      const room = to - next;
+      const page = await leader.notes(next, Math.min(200, room));
+      // a page that runs past `to` is read only up to it
+      const over = page.leaves.length > room;
+      const leaves = over ? page.leaves.slice(0, room) : page.leaves;
+      if (record && treeLeaves.length === next && leaves.length) { for (const leaf of leaves) treeLeaves.push(BigInt(leaf)); built = null; }
+      const memos = leaves.map((_, i) => bytes(page.memos[i], MEMO_LEN, 'memo'));
       let said = null;
       if (openMany && memos.length) { try { said = await openMany(memos, k.memo.secret); } catch { said = null; } }
-      page.leaves.forEach((leaf, i) => {
+      leaves.forEach((leaf, i) => {
         const opened = said && said[i] !== undefined ? said[i] : openMemo(memos[i], k.memo.secret);
         if (!opened) return;
         const own = Z.ownedKeys(k.zk, opened.s);
@@ -362,9 +368,11 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
         if (mineLeaf !== BigInt(leaf) || opened.value === 0n) return;
         if (!mine.some((n) => n.index === next + i)) mine.push({ index: next + i, value: opened.value, s: opened.s, leaf: mineLeaf });
       });
-      if (page.next >= page.total || page.leaves.length === 0) { next = page.total; break; }
+      if (over) { next += room; if (onPage) onPage({ next, total: page.total, found: mine.length }); break; }
+      if (page.next >= page.total || page.leaves.length === 0) { next = page.total; done = true; if (onPage) onPage({ next, total: page.total, found: mine.length }); break; }
       if (!(page.next > next)) throw new Error('the leader\'s note pages do not move on');
       next = page.next;
+      if (onPage) onPage({ next, total: page.total, found: mine.length });
     }
     const notes = [];
     const spent = [];
@@ -375,7 +383,7 @@ export function makeChainWallet({ poseidon, prover, chain, asset, network = 'mai
       const isSpent = spentSet ? spentSet.has(nfHex.toLowerCase()) : await leader.spent(nfHex);
       (isSpent ? spent : notes).push({ ...n, nullifier: nfHex });
     }
-    return { notes, spent, next };
+    return { notes, spent, next, done };
   }
 
   return { keys, address, encodeAddress, decodeAddress, chainAddressHash, resolve, publish, spend, scan, makeNote, leavesKept, leavesKeep, nullifiersKept, nullifiersKeep, syncNullifiers, nullifierPrefix, snapshotTree, voteSpend, Z };
