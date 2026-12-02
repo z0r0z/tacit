@@ -16392,7 +16392,9 @@ async function bridgedNotes(assetIdHex = CANONICAL_TAC_ASSET_ID_HEX) {
   await ensurePrivkey();
   // a mint the worker has decided is not its bridge's (a second mint of a claim, or a rejected one) is not a note to list or move
   const found = await _bridgedOpen(asset);
-  const notes = found.filter((n) => n.credited !== false).map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null, ...(n.source ? { source: n.source } : {}) }));
+  const notes = found.filter((n) => n.credited !== false).map((n) => ({ txid: n.txid, vout: n.vout, sats: n.sats, amount: n.amount, confirmed: !!n.confirmed, openErr: n.openErr || null, ...(n.source ? { source: n.source } : {}),
+    // the API answers for a mint only once it is a few blocks deep, and it cannot be moved before that
+    ...(!n.source && n.confirmed && n.credited !== true ? { pending: true } : {}) }));
   return { notes, unread: found.unread || 0 };
 }
 const bridgedTacNotes = () => bridgedNotes(CANONICAL_TAC_ASSET_ID_HEX);
@@ -16477,6 +16479,7 @@ async function moveBridgedNote({ txid, vout = 0, assetIdHex = CANONICAL_TAC_ASSE
   const at = Number(n.vout);
   if (n.amount == null || n.blinding == null) throw new Error(n.openErr ? 'its amount could not be read just now: try again in a minute' : 'its amount could not be worked out from this key and the chain');
   if (!n.confirmed) throw new Error('it is waiting for its Bitcoin confirmation');
+  if (!swap && !n.source && n.credited !== true) throw new Error('it is waiting for a few more Bitcoin confirmations (3 in all): try again shortly');
   const os = await getOutspend(id, at);
   if (os && os.spent === true) throw new Error('that note is already spent');
   await requireValidatedLot(id, at, 'this note');

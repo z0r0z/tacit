@@ -5,7 +5,7 @@ import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
 import { makePoolView } from '/swap/bitcoin-pool.js?cb=397ae5fe';
 
-const BTC_MODULE = '/trade/btc.js?cb=00c0e63b';
+const BTC_MODULE = '/trade/btc.js?cb=d5f70625';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -189,7 +189,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (!pub || r.unread) return;
     try {
       const all = JSON.parse(localStorage.getItem(BRIDGED_KEY) || '{}') || {}, mine = (all[pub] ||= {}), ok = r.notes.filter((n) => n.amount != null);
-      mine[name] = { v: String(ok.reduce((t, n) => t + BigInt(n.amount), 0n)), n: ok.length, ready: ok.filter((n) => n.confirmed).length, at: Date.now() };
+      mine[name] = { v: String(ok.reduce((t, n) => t + BigInt(n.amount), 0n)), n: ok.length, ready: ok.filter((n) => n.confirmed && !n.pending).length, at: Date.now() };
       localStorage.setItem(BRIDGED_KEY, JSON.stringify(all));
     } catch { /* storage is a convenience */ }
   }
@@ -214,7 +214,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   // The bridged note of a token that is ready to move (its amount read, its block confirmed), the largest first, or -1.
   const readyNote = (aid) => {
     let best = -1;
-    L.notes.forEach((n, i) => { if (n.aid === aid && n.amount != null && n.confirmed && (best < 0 || n.amount > L.notes[best].amount)) best = i; });
+    L.notes.forEach((n, i) => { if (n.aid === aid && n.amount != null && n.confirmed && !n.pending && (best < 0 || n.amount > L.notes[best].amount)) best = i; });
     return best;
   };
 
@@ -328,7 +328,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       if (inRow(n) && L.asking !== i) return '';
       const what = n.amount != null ? `${tidy(fmt(n.amount, n.aid))} ${TOKENS[n.aid].sym}` : `A note of ${TOKENS[n.aid].sym}`;
       if (L.asking === i) return `<div><span>Move ${esc(what)} to your trading address? Costs ${costText()} in Bitcoin fees. ${esc(worthLess(n))}</span> <button class="link" type="button" data-move-yes="${i}">Move</button> <button class="link" type="button" data-move-no>Cancel</button></div>`;
-      const ready = n.amount != null && n.confirmed;
+      const ready = n.amount != null && n.confirmed && !n.pending;
       return `<div><span>${esc(what)} ${n.swap ? 'from your swap' : n.source === 'refund' ? 'that came back from the pool' : 'you bridged'} sits at your Taproot address, which ${L.view === 'pool' ? 'the pool' : 'a swap'} does not spend from.${ready ? '' : ` <em>${esc(n.amount == null ? 'Its amount is not readable yet.' : 'Waiting for its Bitcoin confirmation.')}</em>`}</span>${ready && !L.busy ? ` <button class="link" type="button" data-move="${i}">Move to trade</button>` : ''}</div>`;
     });
     for (let i = rows.length - 1; i >= 0; i--) if (!rows[i]) rows.splice(i, 1);
@@ -403,7 +403,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     const i = L.notes.findIndex((n) => n.swap && n.txid === s.txid);
     if (i < 0) return '';
     const n = L.notes[i], where = s.state === 'refunded' ? 'Returned to your Taproot address.' : 'Paid to your Taproot address.';
-    if (!n.confirmed) return `<small>${where} It can be moved once it confirms.</small>`;
+    if (!n.confirmed || n.pending) return `<small>${where} It can be moved once it has 3 Bitcoin confirmations.</small>`;
     if (Date.now() - moveNeedRead > 60e3) { moveNeedRead = Date.now(); readMoveNeed().then(() => paintSent(), () => {}); }
     const less = worthLess(n);
     return `<small>${where} Move it to your Bitcoin address to swap or send it.</small>${less ? `<small class="paid err">${esc(less)}</small>` : ''}<span class="nx"><button type="button" class="nx-b main" data-move-now="${i}"${L.busy ? ' disabled' : ''}>Move ${esc(tidy(fmt(n.amount, n.aid)))} ${esc(TOKENS[n.aid].sym)} · fee ${costText()}</button></span>`;
