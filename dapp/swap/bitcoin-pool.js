@@ -1,8 +1,10 @@
 // The Pool view of the swap page's Bitcoin lane (swap/bitcoin.js): the tETH and TAC pool on Bitcoin, named, with what it holds, its price, the share the
-// key has in it, a way into a swap, a form that puts both tokens in and one that takes a share out. The lane gives this view its tacit.js, its key's
-// balances and its wallet prompts (`ctx`); nothing here builds or signs a transaction: tacit.js does (bitcoinPoolAdd, bitcoinPoolRemove).
+// key has in it, a way into a swap, a form that puts both tokens in, one that takes a share out, and the TAC tETH put in here earns (swap/pool-points.js).
+// The lane gives this view its tacit.js, its key's balances and its wallet prompts (`ctx`); nothing here builds or signs a transaction: tacit.js does
+// (bitcoinPoolAdd, bitcoinPoolRemove, and signBtcPoolClaim for the points).
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { offMarket, ackFor, pairCost } from '/lp-zap.js?cb=1cc6342a';
+import { joined, join, openNow, tacPerTethDay, tacSays, untilSays, readPoolPoints, registerAdds } from '/swap/pool-points.js?cb=4e1e891c';
 
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
@@ -77,7 +79,9 @@ const ageText = (t) => { const m = Math.floor((Date.now() - t) / 60e3); return m
 // the Taproot address), refresh() (the lane reads the key again), say(text) (the lane's line), price(px) (the lane's price text), swap() (to the Swap view)
 export function makePoolView({ host, ctx }) {
   const P = { pool: null, noPool: false, pos: null, amt: { a: '', b: '' }, last: 'a', need: null, adds: loadAdds(), busy: false, line: '', cls: '', open: false, readAt: 0, posAt: 0, loading: null,
-    check: null, checked: '', pick: 'all', rneed: null, rate: null, rbusy: false, rarm: '', rline: '', rcls: '', ack: false, typed: '' };
+    check: null, checked: '', pick: 'all', rneed: null, rate: null, rbusy: false, rarm: '', rline: '', rcls: '', ack: false, typed: '',
+    pts: null, joining: false, jline: '' };
+  const tried = new Set();            // adds sent to the points service in this sitting
   let timer = 0, poll = 0;
   const $ = (id) => host.querySelector(`#${id}`);
   const T = () => ctx.T();
@@ -90,6 +94,7 @@ export function makePoolView({ host, ctx }) {
       <p class="note warn" id="pl-mkt" hidden></p>
       <div class="pl-pos" id="pl-pos" hidden></div>
       <div class="brd" id="pl-brd" hidden></div>
+      <div class="pl-earn" id="pl-earn" hidden></div>
       <div class="pl-a" id="pl-addbox">
         <div class="lbl sep"><span>Add liquidity</span></div>
         <p class="note pl-an">Both go in at the pool’s price, and you get a share of the pool. If a swap settles first, the price moves and the pool returns both tokens to your Taproot address, to move back from your Bitcoin wallet’s Notes.</p>
@@ -135,6 +140,60 @@ export function makePoolView({ host, ctx }) {
     P.posAt = Date.now();
     try { P.pos = (await T().bitcoinPoolPositions()).find((x) => P.pool && x.poolId === P.pool.poolId) || null; } catch { P.posAt = 0; }
     paint();
+    registerMine();
+  }
+
+  // ── TAC for the tETH put in (swap/pool-points.js): one join, then this browser's adds and the share notes the key holds are sent once each ──
+  const pubNow = () => { try { return ctx.unlocked() && T() ? T().wallet.pubHex() : null; } catch { return null; } };
+  async function readPts(force = false) {
+    const pub = pubNow(), v = await readPoolPoints(pub ? joined(pub) : null, { force });
+    if (v) { P.pts = v; paint(); }
+  }
+  const myAdds = () => [...new Set([...(P.pos?.notes || []).filter((n) => n.vout === 0).map((n) => n.txid),
+    ...P.adds.filter((s) => s.kind === 'add' && s.state !== 'passed' && s.state !== 'refunded').map((s) => s.txid)])];
+  async function registerMine() {
+    const pub = pubNow();
+    if (!pub || !joined(pub)) return;
+    if (!P.pts) await readPts();
+    if (!openNow(P.pts)) return;
+    const todo = myAdds().filter((t) => !tried.has(t));
+    if (!todo.length) return;
+    todo.forEach((t) => tried.add(t));
+    try {
+      const j = await registerAdds({ pub, txids: todo, sign: (c) => T().signBtcPoolClaim(c) });
+      if (!j) return;
+      for (const x of j.rejected) if (x.why === 'unread' || x.why === 'full') tried.delete(x.txid);
+      P.jline = '';
+      await readPts(true);
+    } catch (e) { todo.forEach((t) => tried.delete(t)); P.jline = esc(e?.message || e); paint(); }
+  }
+  async function joinPts() {
+    if (P.joining) return;
+    P.joining = true; P.jline = ''; paint();
+    try {
+      if (!ctx.unlocked()) await ctx.unlock();
+      if (!ctx.unlocked()) return;
+      join(T().wallet.pubHex(), await T().keyAccountAddress());
+      tried.clear();
+      await registerMine();
+      await readPts(true);
+    } catch (e) { P.jline = esc(e?.message || e); }
+    finally { P.joining = false; paint(); }
+  }
+  function paintEarn() {
+    const v = P.pts, box = $('pl-earn'), r = openNow(v) ? tacPerTethDay(v) : null;
+    let html = '';
+    if (r != null) {
+      const pub = pubNow(), me = pub && joined(pub), a = me && v.account?.address === me ? v.account : null;
+      const what = `tETH you put in earns about <b class="num">${tacSays(r)} TAC</b> a day per tETH while it stays in, until ${esc(untilSays(v))}.`;
+      const now = a?.pending ? ' Your newest add starts once the pool takes it.' : a?.units ? ` Earning on ${fmt(BigInt(a.units) * 100000n, TETH)} tETH.` : ' You have joined: what you add counts from the next day.';
+      html = me
+        ? `<div class="lbl sep"><span>${a?.units ? 'Earning TAC' : 'Earn TAC'}</span></div><p class="note">${what}${now} <a href="/#points">Points →</a></p>`
+        : `<div class="lbl sep"><span>Earn TAC</span></div><p class="note">${what} <button class="link" type="button" data-pjoin${P.joining ? ' disabled' : ''}>${P.joining ? 'Joining…' : 'Join'}</button></p>`;
+      if (P.jline) html += `<p class="q err" role="status">${P.jline}</p>`;
+    }
+    box.hidden = !html;
+    if (box.__h !== html) { box.__h = html; box.innerHTML = html; }
   }
   const rateText = () => `${Number(P.rate).toLocaleString('en-US', { maximumFractionDigits: 2 })} sat/vB, the next-block rate`;
   async function readNeed() {
@@ -212,6 +271,7 @@ export function makePoolView({ host, ctx }) {
       ].map(([k, v, c]) => `<div><dt>${esc(k)}</dt><dd${c ? ` class="${c}"` : ''}>${esc(v)}</dd></div>`).join('');
       paintPos(pool);
     }
+    paintEarn();
     const warn = pool ? offSay(ratio()) : '';
     $('pl-mkt').hidden = !warn; $('pl-mkt').textContent = warn;
     $('pl-paused').hidden = !paused();
@@ -231,6 +291,7 @@ export function makePoolView({ host, ctx }) {
           ['You put in', `${fmt(pl.da, TETH)} tETH + ${fmt(pl.db, TAC)} TAC`],
           ['You get', `${pl.shares.toLocaleString('en-US')} of the pool’s ${pl.total.toLocaleString('en-US')} shares`],
           ['Your share', pctText(pl.bps)],
+          ...(openNow(P.pts) && pl.da >= 100000n && tacPerTethDay(P.pts) != null ? [['Earns', `about ${tacSays(tacPerTethDay(P.pts, Number(pl.da / 100000n)) * Number(pl.da) / 1e8)} TAC a day while it stays in`]] : []),
           ['Sends', 'up to 3 pairs of Bitcoin transactions: cut the tETH, cut the TAC, add'],
           ...(P.rate != null ? [['Fee rate', rateText()]] : []),
           ...(P.need != null ? [['Bitcoin fees', `keep about ${P.need.toLocaleString('en-US')} sats; usually less is spent`]] : []),
@@ -361,7 +422,7 @@ export function makePoolView({ host, ctx }) {
       P.adds = [{ kind: 'add', txid: r.revealTxid, da: String(pl.da), db: String(pl.db), shares: String(r.shares), at: Date.now(), state: 'waiting' }, ...P.adds].slice(0, ADDS_KEEP);
       saveAdds(P.adds);
       P.amt = { a: '', b: '' }; $('pl-amt-a').value = ''; $('pl-amt-b').value = '';
-      pr.stop(); say('Sent. Nothing more to press.', 'ok'); follow(1e3);
+      pr.stop(); say('Sent. Nothing more to press.', 'ok'); follow(1e3); registerMine();
     } catch (e) {
       pr.stop();
       if (e?.poolUnverified) { P.check = { ok: false }; say(PAUSED, 'err'); }
@@ -413,7 +474,8 @@ export function makePoolView({ host, ctx }) {
     if (!t.closest('#b-pool')) return;
     const v = t.closest('#b-pool [data-view]'); if (v) { ctx.swap(); return; }
     const dm = t.closest('[data-pdismiss]'); if (dm) { P.adds.splice(Number(dm.dataset.pdismiss), 1); saveAdds(P.adds); paintSent(); return; }
-    if (t.closest('[data-punlock]')) { ctx.unlock().then(() => { read(); readPos(); readNeed(); }); return; }
+    if (t.closest('[data-punlock]')) { ctx.unlock().then(() => { read(); readPos(); readNeed(); readPts(true); }); return; }
+    if (t.closest('[data-pjoin]')) { joinPts(); return; }
     const rp = t.closest('[data-prpick]'); if (rp) { P.pick = rp.dataset.prpick; P.rarm = ''; paint(); return; }
     const rg = t.closest('[data-prgo]');
     if (rg) {
@@ -435,8 +497,9 @@ export function makePoolView({ host, ctx }) {
     show() {
       P.open = true; $('b-pool').hidden = false; paint();
       read().then(() => { readPos(); readNeed(); follow(1e3); });
+      readPts();
       clearInterval(timer);
-      timer = setInterval(() => { if (!document.hidden && P.open) { read(); readPos(); } }, 45e3);
+      timer = setInterval(() => { if (!document.hidden && P.open) { read(); readPos(); readPts(); } }, 45e3);
     },
     hide() { P.open = false; $('b-pool').hidden = true; clearInterval(timer); clearTimeout(poll); },
     // the lane read the key again: the form's balances and the gate are drawn afresh

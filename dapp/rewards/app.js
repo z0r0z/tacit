@@ -8,7 +8,7 @@ import { nodeHealth } from '/trade/rpc.js';
 import { batchReads } from '/trade/batch.js';
 import { TAC, POOL, FARM, aprText, readPrecision, readSpot, readStake, privateFarms } from '/trade/farm-read.js?cb=fb6ec72f';
 import { rememberOwed } from '/trade/rewards-dot.js?cb=31450ff3';
-import { readTasks, readBtcHold } from '/rewards/earn.js?cb=766615ad';
+import { readTasks, readBtcHold, readBtcPool } from '/rewards/earn.js?cb=fb1332dd';
 import { addrView, addrFlat } from '/address-view.js?cb=58dd4914';
 import { readCampaign, bestApr, notTrading } from '/trade/lp-campaign.js?cb=8da1c942';
 import { DEPLOYMENTS } from '/vault/deployments.js?cb=02c84743';
@@ -494,6 +494,7 @@ function noteLiquidity(c, tacUsd = 0) {
 }
 const noteTasks = (t) => { $('#tk-f').textContent = t && !(t.endSec && Date.now() / 1000 >= t.endSec) ? tac(t.left, 0) : '—'; };
 const noteBtcHold = (h) => { if (!h) return; $('#tb-row').hidden = false; $('#tb-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); const on = (d) => new Date(d * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); $('#tb-what').textContent = `Bridge tETH to Bitcoin and hold it there: TAC each day${h.lastDay ? ` until ${on(h.lastDay)}` : ''}`; $('#tb-back').textContent = h.joinBy ? `Already there? Earlier days count if you join by ${on(h.joinBy)}` : ''; };
+const noteBtcPool = (h) => { if (!h) return; $('#tbl-row').hidden = false; $('#tbl-f').textContent = h.perTeth >= 10 ? Math.round(h.perTeth) : +h.perTeth.toFixed(2); $('#tbl-what').textContent = `Put tETH and TAC in the pool on Bitcoin: TAC each day on the tETH${h.lastDay ? ` until ${new Date(h.lastDay * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : ''}, while it stays in`; };
 function farmChanged() {
   kept.delete('farm');
   farmFacts().then(noteFarm, () => {});
@@ -516,6 +517,7 @@ function readEarn() {
   Promise.all([readCampaign({ ethCall: (to, data) => call({ to, data }), synths }), spot, facts]).then(([c, px, f]) => noteLiquidity(c, (px.ethUsd || 0) * (f?.tacEth || 0)), () => noteLiquidity(null));
   readTasks(json).then(noteTasks, () => noteTasks(null));
   readBtcHold(json).then(noteBtcHold, () => {});
+  readBtcPool(json).then(noteBtcPool, () => {});
 }
 
 const ETH_USD = '0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419';

@@ -1015,6 +1015,11 @@ export const CFG = {
   // Back pay, once, for tETH already held there before the campaign: "<day>:daily=<TAC budget>,cap=<TAC per point>". Holders join by the end of that UTC day and still
   // hold through it; each whole day a note was held before the campaign's first earning day is a point per 0.001 tETH. Paid after the day, from a budget of its own.
   pointsTethbtcBack: opt('POINTS_TETHBTC_BACK', ''),
+  // tETH put in the Bitcoin tETH pool (lib/points-btcpool.js): the same shape again with its own schedule, pocket and credit ids (tbl:), ending when the held-tETH
+  // campaign does (POINTS_TETHBTC_END_SEC) and reading through POINTS_TETHBTC_API. A point is 0.001 tETH a deposit's share can take out, held for a day.
+  pointsTethbtcLpSchedule: opt('POINTS_TETHBTC_LP_SCHEDULE', ''),
+  pointsTethbtcLpPocket: opt('POINTS_TETHBTC_LP_POCKET_WEI', ''),
+  pointsTethbtcLpPool: opt('POINTS_TETHBTC_LP_POOL', 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79'),
   // Where the balance monitor reads the points service's /rewards funding report.
   pointsApiBase: opt('POINTS_API_BASE', 'https://tacit-points.onrender.com'),
   pointsSettleMaxWaitSecs: num('POINTS_SETTLE_MAX_WAIT_SECS', 21600),

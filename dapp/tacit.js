@@ -69,7 +69,7 @@ import { CONFIDENTIAL_DEPLOYMENTS as CROSSLANE_DEPLOYMENTS, setActiveNetwork as 
 import { notifyPendingWrapsOnce } from './confidential-scan-health.js';
 import { makeCrossLaneGuard } from './confidential-crosslane-guard.js';
 import { makeNoteOpener } from './note-opening.js';
-import { btcHoldText } from './btchold-claim.js';
+import { btcHoldText, btcPoolText } from './btchold-claim.js';
 import { makeCrossChainAssets } from './cross-chain-asset-resolver.js';
 import { makeTacitAddress } from './tacit-address.js';
 import {
@@ -16368,6 +16368,18 @@ async function signBtcHoldClaim({ address, notes }) {
   const list = notes.map((n) => ({ txid: String(n.txid).toLowerCase(), vout: Number(n.vout), amount: String(BigInt(n.amount)), blinding: bytesToHex(bigintToBytes32(BigInt(n.blinding))) }));
   const sig = signSchnorr(sha256(new TextEncoder().encode(btcHoldText({ address, notes: list }))), wallet.priv);
   return { address: String(address).toLowerCase(), pubkey: bytesToHex(wallet.pub), notes: list, sig: bytesToHex(sig) };
+}
+// The same for tETH put in the Bitcoin tETH pool: signs the address that earns and each add's txid, by this key, which holds each add's share note.
+async function signBtcPoolClaim({ address, deposits }) {
+  await ensurePrivkey();
+  const list = deposits.map((d) => String(d).toLowerCase());
+  const sig = signSchnorr(sha256(new TextEncoder().encode(btcPoolText({ address, deposits: list }))), wallet.priv);
+  return { address: String(address).toLowerCase(), pubkey: bytesToHex(wallet.pub), deposits: list, sig: bytesToHex(sig) };
+}
+// The Ethereum address this key controls on mainnet (the "key address" the pages show), which earns the points for what the key holds on Bitcoin.
+async function keyAccountAddress() {
+  await ensurePrivkey();
+  return makeEvmAccount({ secp, keccak256: keccak_256, sha256 }).deriveEvmAccount(wallet.priv, 'mainnet').address.toLowerCase();
 }
 // A bridged token's notes (other than TAC) at the key's own P2WPKH address: sent or moved there by the bound transfer, or change from one. The Bridge tab
 // lists them beside the notes the bridge minted and burns them home the same way (a bound note's burn names its bound leaf), and a seller offers them.
@@ -63146,7 +63158,7 @@ export {
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
   validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
-  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
+  bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, signBtcPoolClaim, keyAccountAddress, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,
   _txMarkNotFound as txMarkNotFound, _txIsRecentlyNotFound as txIsRecentlyNotFound,

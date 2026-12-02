@@ -124,9 +124,9 @@ export function boundNullifier({ asset = TETH_ASSET, amount, blinding, authKey, 
 }
 // the pool's name in a bound note (dapp/confidential-pool-ux.js chainBindingHex)
 export const chainBinding = (chainId, pool) => '0x' + bytesToHex(keccak_256(hexToBytes(BigInt(chainId).toString(16).padStart(64, '0') + bare(pool).padStart(40, '0'))));
-// The pool a transaction's Tacit envelope binds its notes to (T_CXFER_BOUND, 0x39), or null: the envelope sits in the first input's witness as
-// <key> CHECKSIG FALSE IF <magic> <version> <payload pushes> ENDIF, and its payload begins with the opcode and the target.
-export function boundTarget(tx) {
+// A transaction's Tacit envelope payload, or null: it sits in the first input's witness as <key> CHECKSIG FALSE IF <magic> <version> <payload pushes> ENDIF,
+// and the payload begins with the opcode.
+export function tacitPayload(tx) {
   const script = tx?.vin?.[0]?.witness?.[1];
   if (!script) return null;
   let b;
@@ -144,8 +144,13 @@ export function boundTarget(tx) {
     else return null;
     pushes.push(b.slice(p, p + n)); p += n;
   }
-  const payload = concatBytes(...pushes.slice(2));
-  return payload.length >= 33 && payload[0] === 0x39 ? '0x' + bytesToHex(payload.slice(1, 33)) : null;
+  return pushes.length > 2 ? concatBytes(...pushes.slice(2)) : null;
+}
+
+// The pool a transaction's envelope binds its notes to (T_CXFER_BOUND, 0x39: the opcode, then the target), or null.
+export function boundTarget(tx) {
+  const payload = tacitPayload(tx);
+  return payload && payload.length >= 33 && payload[0] === 0x39 ? '0x' + bytesToHex(payload.slice(1, 33)) : null;
 }
 
 // the output script is one this key alone spends: its P2WPKH address, or its untweaked x-only as a Taproot output (where a bridged mint pays)
