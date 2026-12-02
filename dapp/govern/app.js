@@ -5,7 +5,7 @@ import { esc } from '/trade/sheet.js?cb=dc9667e1';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
 import { makeKeySession, signInSheet } from '/trade/key.js?cb=362e21c4';
-import { openBtcWallet } from '/trade/btc-session.js?cb=c615ae7f';
+import { openBtcWallet } from '/trade/btc-session.js?cb=cf8dfd55';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
@@ -22,7 +22,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 //   Tacit chain: the same Tacit wallet also holds TAC on the Tacit chain; chain.js (loaded only for that) proves, with the chain's own spend proof that
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
-const TACIT_URL = '/tacit.js?cb=633fa612';
+const TACIT_URL = '/tacit.js?cb=06e7e123';
 const CHAIN_URL = '/govern/chain.js?cb=fa4d0b9d';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;

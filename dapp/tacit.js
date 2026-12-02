@@ -2678,8 +2678,63 @@ const _heavyAddresses = new Set(_loadHeavyAddressesFromStorage());
 const _utxoCacheByTxCount = new Map();
 const _recentlySpentUtxos = new Map();
 const _RECENT_SPENT_TTL_MS = 90 * 1000;
+const NO_FREE_SATS = 'Not enough free sats for the network fee, so nothing was sent. If you have just sent something, its change is still on the way: try again in a minute. Otherwise add sats to your Bitcoin address.';
 function _markUtxoSpent(txid, vout) {
   _recentlySpentUtxos.set(`${txid}:${vout | 0}`, Date.now() + _RECENT_SPENT_TTL_MS);
+  _ownChange.delete(`${txid}:${vout | 0}`);
+}
+// The sats change of this key's own transactions, from the moment they are sent. An explorer lists it a while later (one later than another), and a
+// key whose plain sats are one coin had nothing to fund its next transaction with in between: a swap cut its amount, then found no sats to send
+// itself with (mainnet, 2026-12-02). Only an output this wallet built to pay its own address is kept, never a token-sized one; one spent by a
+// later send is dropped, and what is left is forgotten after a while, by when the explorers list it.
+const _OWN_CHANGE_TTL_MS = 10 * 60 * 1000;
+const _ownChange = new Map();
+function _noteOwnChange(txidHex, vout, value) {
+  if (!(value > DUST)) return;
+  _ownChange.set(`${txidHex}:${vout}`, { address: wallet.address(), txid: txidHex, vout, value, until: Date.now() + _OWN_CHANGE_TTL_MS });
+}
+// the outputs of a commit transaction that pay this key's own address: its change
+function _noteCommitChange(commitTx) {
+  const own = bytesToHex(p2wpkhScript(wallet.pub));
+  const id = txid(commitTx);
+  commitTx.outputs.forEach((o, vout) => { if (bytesToHex(o.script) === own) _noteOwnChange(id, vout, o.value); });
+}
+// the same, from the raw hex (the id is the transaction's without its witnesses)
+function _noteOwnChangeHex(hex) {
+  try {
+    const b = hexToBytes(hex);
+    let o = 4;
+    const segwit = b[o] === 0 && b[o + 1] === 1;
+    if (segwit) o += 2;
+    const start = o;
+    const varint = () => { const f = b[o++]; if (f < 0xfd) return f; const n = f === 0xfd ? 2 : f === 0xfe ? 4 : 8; let v = 0; for (let i = n - 1; i >= 0; i--) v = v * 256 + b[o + i]; o += n; return v; };
+    const inputs = [];
+    for (let n = varint(), i = 0; i < n; i++) {
+      const t = bytesToHex(reverseBytes(b.slice(o, o + 32))); o += 32;
+      const vout = (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0; o += 4;
+      const len = varint(); o += len;
+      const sequence = (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0; o += 4;
+      inputs.push({ txid: t, vout, sequence, witness: [] });
+    }
+    const outputs = [];
+    for (let n = varint(), i = 0; i < n; i++) {
+      let value = 0; for (let k = 7; k >= 0; k--) value = value * 256 + b[o + k]; o += 8;
+      const len = varint(); outputs.push({ value, script: b.slice(o, o + len) }); o += len;
+    }
+    const locktime = (b[b.length - 4] | b[b.length - 3] << 8 | b[b.length - 2] << 16 | b[b.length - 1] << 24) >>> 0;
+    const version = (b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24) >>> 0;
+    _noteCommitChange({ version, locktime, inputs, outputs });
+  } catch { /* the explorer lists it in its own time */ }
+}
+function _withOwnChange(a, utxos) {
+  if (!_ownChange.size) return utxos;
+  const listed = new Set(utxos.map((u) => `${u.txid}:${u.vout}`));
+  const extra = [];
+  for (const [key, c] of _ownChange) {
+    if (c.until <= Date.now()) { _ownChange.delete(key); continue; }
+    if (c.address === a && !listed.has(key)) extra.push({ txid: c.txid, vout: c.vout, value: c.value, status: { confirmed: false } });
+  }
+  return extra.length ? utxos.concat(extra) : utxos;
 }
 function _markTxInputsSpent(tx) {
   if (!tx || !Array.isArray(tx.vin)) return;
@@ -2777,7 +2832,7 @@ async function getUtxos(a, onProgress, { forSpend = false, split = false } = {})
   const _filterRecent = (utxos) => {
     if (!Array.isArray(utxos)) return split ? { free: utxos, held: [] } : utxos;
     const free = [], held = [];
-    for (const u of utxos) {
+    for (const u of _withOwnChange(a, utxos)) {
       if (_isRecentlySpent(u.txid, u.vout)) continue;
       const hold = _isProtectedOutpoint(u.txid, u.vout) ? 'lock' : (_burndepReserved(u.txid, u.vout) || _crossoutReserved(u.txid, u.vout)) ? 'bridge' : null;
       if (hold) held.push({ ...u, hold }); else free.push(u);
@@ -15894,7 +15949,7 @@ function _testInjectHoldingsCache(c) { _holdingsCache = c && c.pubHex === undefi
 let _scanHoldingsOverride = null;
 function _testSetScanHoldingsOverride(fn) { _scanHoldingsOverride = fn; }
 function _testForgetAmmPools() { _lpAssetIdLookup = new Map(); _lpAssetIdLookupLoadedAt = 0; }        // as a page that has not read the pool list yet
-function _testClearRecentSpends() { _recentlySpentUtxos.clear(); }
+function _testClearRecentSpends() { _recentlySpentUtxos.clear(); _ownChange.clear(); invalidateUtxoCache(); }
 function _testSetTrackedNotes(set) { Object.assign(_tracked, { set, at: Date.now(), net: currentNetworkName(), p: null }); }
 const _persistedValidatedTrue = new Map();
 class _ProvedOutpoints extends Map {
@@ -21220,6 +21275,7 @@ async function broadcastCommitReveal({ label, commitHex, commitTxid, revealTx, r
   } catch {}
   _progress('tx:commit:broadcast');
   await broadcast(commitHex);
+  _noteOwnChangeHex(commitHex);
   _progress('tx:reveal:broadcast');
   await broadcastWithRetry(revealHex);
 }
@@ -21604,7 +21660,7 @@ async function buildAndBroadcastLpAddVariant0({
     if (total >= commitValue + commitFee + DUST) break;
   }
   if (total < commitValue + commitFee) {
-    throw new Error(`insufficient sats for LP_ADD commit fees`);
+    throw new Error(NO_FREE_SATS);
   }
 
   _progress('tx:commit:build');
@@ -22289,7 +22345,7 @@ async function buildAndBroadcastSwapVarSelfFulfill({
   const sats = sortSatsForCommit(selectSatsUtxosSafe(allUtxos, holdings)
     .filter(u => `${u.txid}:${u.vout}` !== assetKey && u.value > DUST));
   if (sats.length === 0) {
-    throw new Error('no plain-sats UTXOs available to fund the swap commit');
+    throw new Error(NO_FREE_SATS);
   }
   const picked = []; let total = 0; let commitFee = 500;
   for (const u of sats) {
@@ -24483,9 +24539,11 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
 
   _progress('commit-start');
   await broadcast(commitHex);
+  _noteCommitChange(commitTx);
 
   _progress('reveal-start');
   await broadcastWithRetry(revealHex);
+  if (satsChange >= DUST && bytesToHex(senderP2wpkh) === bytesToHex(p2wpkhScript(wallet.pub))) _noteOwnChange(revealTxid, revealOutputs.length - 1, satsChange);
   _markAssetNotesSpent(pickedAssetUtxos);
   const settleReread = setTimeout(() => { try { invalidateHoldingsCache({ fromPoll: true }); } catch {} }, 6000);
   settleReread.unref?.();
@@ -39186,6 +39244,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
     return { revealTxid: r.revealTxid, quoted: r.deltaOut, floor, prepTxid: carved.splitTxid || null };
   } catch (e) {
     // A node's refusal of a transaction that spends what an unconfirmed one of the wallet's already spends, in its own words, tells nobody what to do.
+    if (e?.message === NO_FREE_SATS && carved?.splitTxid) throw new Error(`${NO_FREE_SATS} The amount you cut stays in your wallet.`);
     if (/rejecting replacement|txn-mempool-conflict/i.test(String(e?.message || e))) {
       throw new Error(`An earlier transaction from this wallet that spends the same coins has not confirmed yet, so this swap was not sent${carved?.splitTxid ? ' (the amount you cut stays in your wallet)' : ''}. Try again in a minute.`);
     }

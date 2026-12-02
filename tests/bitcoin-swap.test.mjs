@@ -15,6 +15,7 @@ globalThis.prompt = () => null; globalThis.alert = () => {}; globalThis.confirm 
 globalThis.__TACIT_NO_INIT__ = true;
 store.set('tacit-network-v1', 'signet');
 
+import { createHash } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
 
@@ -69,6 +70,18 @@ const envelopeOf = (tx) => {
   return Buffer.concat(pushes.slice(3));
 };
 let chainTxs = new Map(), receiptUtxos = [];
+// a segwit transaction's id: the double SHA-256 of it without the marker, flag and witnesses
+const dsha = (hex) => {
+  const b = Buffer.from(hex, 'hex'); let o = 6;
+  const vi = () => { const f = b[o++]; if (f < 0xfd) return f; const n = f === 0xfd ? 2 : 4; const v = b.readUIntLE(o, n); o += n; return v; };
+  const start = o; let ni = vi(); const nin = ni; for (let k = 0; k < ni; k++) { o += 36; const sl = vi(); o += sl + 4; }
+  const no = vi(); for (let k = 0; k < no; k++) { o += 8; const sl = vi(); o += sl; }
+  const body = b.subarray(start, o);
+  for (let k = 0; k < nin; k++) for (let n = vi(), j = 0; j < n; j++) { const l = vi(); o += l; }
+  const plain = Buffer.concat([b.subarray(0, 4), body, b.subarray(o)]);
+  const h = (x) => createHash('sha256').update(x).digest();
+  return Buffer.from(h(h(plain))).reverse().toString('hex');
+};
 let hints = [], hintRefusals = 0;
 
 let head = { projected: { reserve_a: String(RA), reserve_b: String(RB) }, pending_count: 0 }, broadcasts = [], pools = [{ pool_id: POOL_ID, asset_a: TETH, asset_b: TAC, reserve_a: String(RA), reserve_b: String(RB), fee_bps: 30, validation: 'xcurve-verified' }];
@@ -201,6 +214,26 @@ console.log('\nThe chain API is a moment behind (it still lists what the cut spe
   ok('and nothing more was sent', broadcasts.length === 4, `${broadcasts.length} broadcasts`);
 }
 
+// mainnet 2026-12-02: a key whose plain sats are ONE coin. The cut spends it, and the explorer does not list the cut's change for a while.
+console.log('\nOne coin of sats, and the explorer has not listed the cut\'s change yet:');
+for (const lag of [false, true]) {
+  dapp._testClearRecentSpends(); newCoins(); apiLags = lag; FUNDING = [FUNDING[0]];
+  dapp._testSetScanHoldingsOverride(() => new Map([[TETH, { balance: 5000n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: 5000n, blinding: BLINDING }] }]]));
+  let err = null;
+  try { await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }); } catch (e) { err = e; }
+  const cutCommit = broadcasts[0] ? dsha(broadcasts[0]) : '';
+  ok(`one press cuts and swaps${lag ? ' (the spent coin still listed too)' : ''}`, !err && broadcasts.length === 4, err ? String(err.message) : `${broadcasts.length} broadcasts`);
+  ok('the swap\'s commit pays from the cut\'s own change', !err && inputsOf(broadcasts[2])[0] === `${cutCommit}:1`, !err ? `${inputsOf(broadcasts[2])[0]} vs ${cutCommit}:1` : '');
+}
+{
+  dapp._testClearRecentSpends(); newCoins(); FUNDING = [];
+  dapp._testSetScanHoldingsOverride(() => new Map([[TETH, { balance: 2000n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: 2000n, blinding: BLINDING }] }]]));
+  let err = null;
+  try { await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }); } catch (e) { err = e; }
+  ok('with no sats at all it says so in words, and sends nothing', /Not enough free sats/.test(String(err?.message)) && /try again in a minute/i.test(String(err?.message)) && broadcasts.length === 0, String(err?.message));
+}
+
+dapp._testClearRecentSpends();
 console.log('\nA conflict that gets through is said in words:');
 {
   newCoins(); rejectAt = 3;
@@ -275,6 +308,19 @@ const addFor = (x) => { const da = x, db = (x * RB2 + RA2 - 1n) / RA2; return { 
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
 }
 
+console.log('\nAn add that cuts both tokens, from one coin of sats:');
+{
+  dapp._testClearRecentSpends(); newCoins(); FUNDING = [FUNDING[0]]; const P = addFor(17828n), TAC_NOTE = 'f2'.repeat(32);
+  dapp._testSetScanHoldingsOverride(() => new Map([
+    [TETH, { balance: P.da + 500n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: P.da + 500n, blinding: BLINDING }] }],
+    [TAC, { balance: P.db + 700n, utxos: [{ utxo: { txid: TAC_NOTE, vout: 1, value: 546 }, amount: P.db + 700n, blinding: BLINDING }] }],
+  ]));
+  let err = null;
+  try { await dapp.bitcoinPoolAdd({ poolId: REAL_ID, deltaA: P.da, deltaB: P.db }); } catch (e) { err = e; }
+  ok('one press cuts twice and adds (three transaction pairs)', !err && broadcasts.length === 6, err ? String(err.message) : `${broadcasts.length} broadcasts`);
+}
+
+dapp._testClearRecentSpends();
 console.log('\nAn add that goes out, read as the pool\'s indexer reads it:');
 {
   newCoins(); const P = addFor(17828n), TAC_NOTE = 'f1'.repeat(32), TAC_BLINDING = 0x0fedcba9876543210fedcba9876543210fedcba9876543210fedcba987654321n;
