@@ -1958,7 +1958,7 @@ function btcSendForm(f, status, b) {
     } catch (e) { sayErr(status, /insufficient sats|no plain-sats/i.test(e?.message || '') ? new Error('Not enough BTC for this and its Bitcoin fee.') : e); }
   });
 }
-const BNOTES = { pub: null, at: 0, loading: null, bridged: null, err: null, pick: {} };
+const BNOTES = { pub: null, at: 0, loading: null, bridged: null, stranded: null, err: null, pick: {} };
 function loadBridgedHere(force = false) {
   const pub = S.key?.pubHex;
   if (!pub) return Promise.resolve();
@@ -1968,8 +1968,10 @@ function loadBridgedHere(force = false) {
     // cBTC stays at its Taproot address: a redeem burns the notes the bridge minted there
     const read = await Promise.all(BTC_NOTE_ASSETS.filter((a) => a !== CHAIN_ASSETS.cbtc).map((a) => t.bridgedNotes(a.id).then((r) => r.notes.map((n) => ({ ...n, aid: a.id })))));
     try { MOVE_SATS = BigInt(await (await import('/btc-book.js?cb=7b5337d9')).moveSatsNeeded(() => t.getFeeRate())); } catch {}
-    return read.flat();
-  }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v, err: null }); },
+    // sats an earlier swap's change left at the Taproot address (a read that fails offers nothing)
+    const stranded = (await t.strandedSwapSats?.().catch(() => null)) || null;
+    return { notes: read.flat(), stranded };
+  }, pub).then((v) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), bridged: v.notes, stranded: v.stranded, err: null }); },
     (e) => { if (S.key?.pubHex === pub) Object.assign(BNOTES, { pub, at: Date.now(), err: e }); }).finally(() => { BNOTES.loading = null; }));
 }
 const noteKey = (n) => `${n.txid}:${n.vout}`;
@@ -1980,6 +1982,7 @@ function btcNotes(f, status, b) {
   const toks = (b?.held || []).filter((a) => BTC_TOKENS[a.id] && a.notes?.length);
   const bridged = mine ? BNOTES.bridged || [] : [];
   const satsFor = (need) => !b || b.got < 1 || b.sats >= need;
+  const strand = mine && BNOTES.stranded?.total - BNOTES.stranded?.fee > 546 ? BNOTES.stranded : null;
   const bnMark = (id) => { const x = assetById(id); return x?.runtime ? x.icon : ({ TAC: 'tk-tac', tETH: 'tk-teth', cBTC: 'tk-cbtc', cUSD: 'tk-cusd', cUSDT: 'tk-usdt' })[x?.ticker] || null; };
   const bnIco = (id) => { const m = bnMark(id); return m ? html`<svg class="tk" aria-hidden="true"><use href="#${m}"/></svg>` : ''; };
   const noteLi = (a, n) => html`<label class="pick"><input type="radio" name="bn-${a.id.slice(0, 8)}" value="${noteKey(n)}" data-bnpick="${a.id}" ${BNOTES.pick[a.id] === noteKey(n) ? 'checked' : ''}><span><b class="num">${fmt(n.amount, a.decimals, 8)} ${a.ticker}</b> · <a href="${MEMPOOL}/tx/${n.txid}" target="_blank" rel="noopener">${short(n.txid, 6)} ↗</a>${n.confirmed ? '' : ' · waiting for its confirmation'}</span></label>`;
@@ -1993,6 +1996,9 @@ function btcNotes(f, status, b) {
         <div class="brr-a"><button class="btn ghost" type="button" data-bnsplit="${a.id}" ${pick ? '' : 'disabled'}>Split</button>${ready.length > 1 ? html`<button class="btn ghost" type="button" data-bncombine="${a.id}">Combine ${Math.min(ready.length, NOTES_MAX)} notes</button>` : ''}${BTC_NOTE_ASSETS.some((x) => x.id === a.id && x.runtime) ? html`<button class="btn ghost" type="button" data-btcmarket-id="${a.id}">Buy or sell for sats</button>` : ''}</div>
       </div>`;
     }) : html`<p class="note">${b?.got >= 2 ? 'No notes at this key’s Bitcoin address yet.' : 'Reading your notes…'}</p>`}
+    ${strand ? html`<div class="blk" id="bn-sats"><div class="lbl sep"><span>Sats from earlier swaps</span></div>
+      <p class="note">${strand.total.toLocaleString('en-US')} sats of change from earlier swaps are at your Taproot address, where nothing spends them. Moving them to your Bitcoin address costs about ${strand.fee.toLocaleString('en-US')} sats.</p>
+      <div class="brr-a"><button class="btn ghost" type="button" data-swsats>Move back ${(strand.total - strand.fee).toLocaleString('en-US')} sats</button></div></div>` : ''}
     ${bridged.length ? html`<div class="blk"><div class="lbl sep"><span>Bridged to Bitcoin</span></div>
       <p class="note">These sit at your Taproot address. Move one to your Bitcoin address to send, split, combine or trade it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
       ${bridged.map((n) => { const tk = BTC_TOKENS[n.aid]; return html`<div class="kv bn-row">${bnIco(n.aid)}<span>${n.amount == null ? `${tk}, amount not readable yet` : `${fmt(BigInt(n.amount), assetById(n.aid)?.dec ?? 8, 8)} ${tk}`}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnmove="${n.txid}" data-bnaid="${n.aid}" ${n.confirmed && n.amount != null ? '' : 'disabled'}>Move</button></div>`; })}</div>`
@@ -2022,6 +2028,15 @@ function btcNotes(f, status, b) {
     if (ns.length < 2) return;
     const sum = ns.reduce((s, n) => s + n.amount, 0n);
     try { await done(await self(a, ns, null, `Combining ${ns.length} ${a.ticker} notes`), `Combined ${ns.length} notes into ${fmt(sum, a.decimals, 8)} ${a.ticker}`); } catch (e) { fail(e); }
+  }));
+  $$('[data-swsats]', f).forEach((x) => x.onclick = () => busy(x, async () => {
+    try {
+      say(status, 'Moving your sats…');
+      const r = await withKey((t) => t.recoverStrandedSwapSats(), pub);
+      BNOTES.at = 0; BNOTES.stranded = null;
+      await done(r.txid, `Moved ${r.value.toLocaleString('en-US')} sats to your Bitcoin address`);
+      loadBridgedHere(true).then(() => rerender('btc'));
+    } catch (e) { fail(e); }
   }));
   $$('[data-bnmove]', f).forEach((x) => x.onclick = () => busy(x, async () => {
     const aid = x.dataset.bnaid, tk = BTC_TOKENS[aid], n = bridged.find((m) => m.txid === x.dataset.bnmove && m.aid === aid);

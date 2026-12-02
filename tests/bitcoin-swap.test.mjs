@@ -18,6 +18,7 @@ store.set('tacit-network-v1', 'signet');
 import { createHash } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
+import { ripemd160 } from '@noble/hashes/ripemd160';
 
 const dapp = await import('../dapp/tacit.js');
 
@@ -83,6 +84,9 @@ const dsha = (hex) => {
   return Buffer.from(h(h(plain))).reverse().toString('hex');
 };
 let hints = [], hintRefusals = 0;
+const outspends = new Map();
+let swapReveal = null;
+const ownScript = () => `0014${bytesToHex(ripemd160(createHash('sha256').update(dapp.wallet.pub).digest()))}`;
 
 let head = { projected: { reserve_a: String(RA), reserve_b: String(RB) }, pending_count: 0 }, broadcasts = [], pools = [{ pool_id: POOL_ID, asset_a: TETH, asset_b: TAC, reserve_a: String(RA), reserve_b: String(RB), fee_bps: 30, validation: 'xcurve-verified' }];
 newCoins();
@@ -104,7 +108,7 @@ globalThis.fetch = async (url, opts = {}) => {
     if (posts === rejectAt || inputsOf(opts.body).some((k) => gone.has(k))) return new Response('sendrawtransaction RPC error: {"code":-26,"message":"insufficient fee, rejecting replacement ' + '0'.repeat(64) + ', less fees than conflicting txs; 0.000005 < 0.00001"}', { status: 400 });
     broadcasts.push(opts.body); return new Response('0'.repeat(64), { status: 200 });
   }
-  if (/\/tx\/[0-9a-f]{64}\/outspend\/\d+$/.test(u)) return json({ spent: false });
+  if (/\/tx\/[0-9a-f]{64}\/outspend\/\d+$/.test(u)) { const m = u.match(/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/); return json(outspends.get(`${m[1]}:${m[2]}`) || { spent: false }); }
   if (method === 'GET' && /\/tx\/[0-9a-f]{64}$/.test(u)) return broadcasts.length ? json({ txid: u.slice(-64), status: { confirmed: false }, vout: [], vin: [] }) : json({ error: 'Not found' }, 404);
   if (u.includes('/blocks/tip/height')) return new Response('800000', { status: 200 });
   if (u.includes('/amm/swap-accepted')) return json(swapAccepted);
@@ -159,6 +163,9 @@ console.log('\nA swap that goes out:');
   // the fee follows the next-block rate (10 sat/vB in this market, where the within-an-hour rate is 2)
   {
     const commit = esploraOf(broadcasts[0], '0'.repeat(64)), reveal = esploraOf(broadcasts[1], r.revealTxid);
+    swapReveal = reveal;
+    // the sats change of the first transaction comes back to the key's own address, never to its Taproot address (where nothing counts it)
+    ok('the swap\'s sats change goes to the key\'s own address', commit.vout.length === 2 && commit.vout[1].scriptpubkey === ownScript(), commit.vout[1]?.scriptpubkey);
     const paid = commit.vout[0].value + 546 - reveal.vout.reduce((t, o) => t + o.value, 0), need = await dapp.bitcoinSwapFundsNeeded();
     ok('a swap is built at the next-block rate, and asks for sats at it', paid >= 3000 && need >= 16000, `reveal fee ${paid}, asks ${need}`);
   }
@@ -503,6 +510,45 @@ else {
   const op = replay.replayOpFromDecoded(0x2E, dec2, { T_LP_ADD: 0x2D, T_LP_REMOVE: 0x2E }, REAL_ID);
   const after = replay.replayAmmPoolState([init, { kind: 'lp_add', deltaA: 2000n, deltaB: 18270426n, shareAmount: addShares }, op], deps);
   ok('the replay takes the remove, and the pool is back to its founding shares with at most a unit of rounding left in it', after.totalShares === 1911566n && after.reserveA - 20000n >= 0n && after.reserveA - 20000n <= 2n && after.reserveB - 182704255n >= 0n && after.reserveB - 182704255n <= 20000n, `${after.reserveA} ${after.reserveB} ${after.totalShares}`);
+  globalThis.fetch = net;
+}
+
+console.log('\nSats an earlier swap left at the Taproot address:');
+{
+  const net = globalThis.fetch;
+  const own = ownScript(), tap = `5120${bytesToHex(dapp.wallet.pub.slice(1))}`;
+  const id = (c) => c.toString(16).padStart(2, '0').repeat(32);
+  const mineIn = { txid: id(0x11), vout: 0, witness: ['30'.repeat(36), '02'.repeat(33)], prevout: { scriptpubkey: own, value: 40000 } };
+  const commit = (txid, over = {}) => ({ txid, status: { confirmed: true }, vin: [mineIn], vout: [{ value: 1242, scriptpubkey: '5120' + 'cc'.repeat(32) }, { value: 27094, scriptpubkey: tap }], ...over });
+  const reveal = (txid, of) => ({ txid, status: { confirmed: true }, vin: [{ ...swapReveal.vin[0], txid: of, vout: 0 }], vout: swapReveal.vout });
+  const note = (txid, vout, value, confirmed = true) => ({ txid, vout, value, status: { confirmed } });
+  // two real strandings, and everything that must be left alone
+  const A = id(0x21), B = id(0x22), SWAPPED = id(0x23), NOT_SWAP = id(0x24), FOREIGN = id(0x25), THREE = id(0x26), PENDING = id(0x27), ENVELOPE = id(0x28);
+  const R = (n) => id(0x40 + n);
+  chainTxs = new Map([
+    [A, commit(A)], [B, commit(B, { vout: [{ value: 1242, scriptpubkey: '5120' + 'cd'.repeat(32) }, { value: 7343, scriptpubkey: tap }] })],
+    [NOT_SWAP, commit(NOT_SWAP)], [FOREIGN, commit(FOREIGN, { vin: [{ ...mineIn, prevout: { scriptpubkey: '0014' + 'ee'.repeat(20), value: 40000 } }] })],
+    [THREE, commit(THREE, { vout: [{ value: 546, scriptpubkey: own }, { value: 27094, scriptpubkey: tap }, { value: 546, scriptpubkey: tap }] })],
+    [PENDING, commit(PENDING)], [ENVELOPE, commit(ENVELOPE, { vin: [{ ...swapReveal.vin[0], prevout: { scriptpubkey: own, value: 40000 } }] })],
+    [SWAPPED, { txid: SWAPPED, status: { confirmed: true }, vin: swapReveal.vin, vout: swapReveal.vout }],
+    [R(1), reveal(R(1), A)], [R(2), reveal(R(2), B)], [R(3), reveal(R(3), FOREIGN)], [R(4), reveal(R(4), THREE)], [R(5), reveal(R(5), PENDING)], [R(6), reveal(R(6), ENVELOPE)],
+    [R(7), { txid: R(7), status: { confirmed: true }, vin: [{ txid: NOT_SWAP, vout: 0, witness: ['aa', 'bb'] }], vout: [] }],
+  ]);
+  outspends.clear();
+  for (const [c, r] of [[A, R(1)], [B, R(2)], [FOREIGN, R(3)], [THREE, R(4)], [PENDING, R(5)], [ENVELOPE, R(6)], [NOT_SWAP, R(7)]]) outspends.set(`${c}:0`, { spent: true, txid: r });
+  receiptUtxos = [note(A, 1, 27094), note(B, 1, 7343), note(SWAPPED, 1, 546), note(SWAPPED, 2, 546), note(SWAPPED, 1, 27000), note(NOT_SWAP, 1, 27094),
+    note(FOREIGN, 1, 27094), note(THREE, 1, 27094), note(PENDING, 1, 27094, false), note(ENVELOPE, 1, 27094)];
+  broadcasts = []; posts = 0; rejectAt = 0;
+  const found = await dapp.strandedSwapSats();
+  ok('only a swap\'s own sats change is found: never a token note, whatever its size', found.outputs.map((o) => `${o.txid.slice(0, 2)}:${o.vout}:${o.value}`).join(' ') === '21:1:27094 22:1:7343' && found.total === 34437 && found.fee > 0,
+    JSON.stringify(found));
+  const done = await dapp.recoverStrandedSwapSats();
+  const sent = esploraOf(broadcasts[0], done.txid);
+  ok('one transaction moves exactly those two to the key\'s own address, less the fee', broadcasts.length === 1 && sent.vin.map((v) => `${v.txid.slice(0, 2)}:${v.vout}`).join(' ') === '21:1 22:1'
+    && sent.vout.length === 1 && sent.vout[0].scriptpubkey === own && sent.vout[0].value === 34437 - done.fee && done.value === sent.vout[0].value, JSON.stringify(sent.vout));
+  ok('each input carries a key-path signature', sent.vin.every((v) => v.witness.length === 1 && v.witness[0].length === 128));
+  receiptUtxos = [];
+  ok('with nothing stranded it says so and sends nothing', await refuses(() => dapp.recoverStrandedSwapSats(), /no sats from earlier swaps/) && broadcasts.length === 1);
   globalThis.fetch = net;
 }
 

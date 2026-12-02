@@ -5,7 +5,7 @@ import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, MOVE_SATS_FLAT } from '/btc-book.js?cb=7b5337d9';
 import { makePoolView } from '/swap/bitcoin-pool.js?cb=e64d7c25';
 
-const BTC_MODULE = '/trade/btc.js?cb=6aec12b1';
+const BTC_MODULE = '/trade/btc.js?cb=962c0477';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -68,6 +68,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   const $ = (id) => host.querySelector(`#${id}`);
 
   host.innerHTML = `
+    <p class="note" id="b-strand" hidden></p>
     <div class="lm" id="b-lm" role="radiogroup" aria-label="Swap or pool"><button type="button" role="radio" data-lview="swap" aria-checked="true">Swap</button><button type="button" role="radio" data-lview="pool" aria-checked="false">Pool</button></div>
     <div id="b-swapv">
     <div class="f" id="b-pay">
@@ -160,10 +161,22 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
         L.need = await T.bitcoinSwapFundsNeeded().catch(() => L.need);
         paint();
         readBridged();
+        readStranded(key);
       } catch (e) { if (!quiet) say(esc(e?.message || e), 'err'); }
       finally { reading = null; }
     })();
     return reading;
+  }
+  // Sats an earlier swap left at the key's Taproot address (its change, until 2026-12-02): said here, and moved back from the Bitcoin wallet's Notes.
+  let strandedFor = null, strandedAt = 0;
+  async function readStranded(key) {
+    if (!T.strandedSwapSats || (strandedFor === key && Date.now() - strandedAt < 60e3)) return;
+    strandedFor = key; strandedAt = Date.now();
+    const r = await T.strandedSwapSats().catch(() => null), el = $('b-strand');
+    if (!el || bitcoin.session.key?.pubHex !== key) return;
+    const some = !!r && r.total - r.fee > DUST;
+    el.hidden = !some;
+    el.innerHTML = some ? `${r.total.toLocaleString('en-US')} sats from earlier swaps are at your Taproot address, where nothing spends them. <a class="link" href="/#bitcoin/notes">Move them back →</a>` : '';
   }
   // Tokens bridged to Bitcoin sit at the key's Taproot address, which a swap does not spend from: they are listed here with the move.
   // What was read is kept for the key as the front page keeps it (a count and a sum, no note), so the page's Bitcoin switch can say a move is waiting

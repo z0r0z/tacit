@@ -22361,13 +22361,15 @@ async function buildAndBroadcastSwapVarSelfFulfill({
   _progress('tx:commit:build');
   const satsChange = total - commitValue - commitFee;
   const commitOutputs = [{ value: commitValue, script: commitSpk }];
-  if (satsChange >= DUST) commitOutputs.push({ value: satsChange, script: changeSpk });
+  // The sats change goes back to the key's own address, where every other transaction pays it. `changeSpk` (Taproot) is the token change note's,
+  // bound by the intent; sats sent there were counted and spent by nothing (mainnet, until 2026-12-02: strandedSwapSats brings those back).
+  const wpkhSpk = p2wpkhScript(wallet.pub);
+  if (satsChange >= DUST) commitOutputs.push({ value: satsChange, script: wpkhSpk });
   const commitTx = {
     version: 2, locktime: 0,
     inputs: picked.map(u => ({ txid: u.txid, vout: u.vout, sequence: 0xfffffffd, witness: [] })),
     outputs: commitOutputs,
   };
-  const wpkhSpk = p2wpkhScript(wallet.pub);
   signCommitInputs(commitTx, picked, wpkhSpk);
   const commitHex = bytesToHex(serializeTx(commitTx));
   const commitTxidHex = txid(commitTx);
@@ -39252,6 +39254,58 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
     throw e;
   }
 }
+// ── Sats an earlier swap left at the key's Taproot address ──────────────────────────────────────────────────────────────────────────
+// Until 2026-12-02 a swap's first transaction paid its sats change to the key's Taproot address, which nothing counts or spends. That address also
+// holds token notes, and spending one as fees destroys the token, so an output is taken for sats only on proof, never on its size: its transaction
+// carries no envelope (so none of its outputs can be a token), spends nothing but the key's own plain address, has exactly the two outputs a swap's
+// first transaction has, and its first output was spent by a swap (T_SWAP_VAR). Only confirmed ones.
+const _strandedVbytes = (n) => Math.ceil(10.5 + 57.5 * n + 31);
+export async function strandedSwapSats() {
+  await ensurePrivkey();
+  const xonly = wallet.pub.slice(1), spk = bytesToHex(p2trScript(xonly)), own = bytesToHex(p2wpkhScript(wallet.pub));
+  const listed = await apiJson(`/address/${_crossoutP2trAddress(bytesToHex(xonly), NET.hrp)}/utxo`);
+  const outputs = [];
+  for (const u of (Array.isArray(listed) ? listed : [])) {
+    if (Number(u.vout) !== 1 || !(Number(u.value) > DUST) || !u.status?.confirmed) continue;
+    if (_isProtectedOutpoint(u.txid, 1) || _isRecentlySpent(u.txid, 1) || _burndepReserved(u.txid, 1) || _crossoutReserved(u.txid, 1)) continue;
+    try {
+      const tx = await apiJson(`/tx/${u.txid}`);
+      if (!tx || tx.vout?.length !== 2 || _txOutputEnvelope(tx)) continue;
+      if (String(tx.vout[1].scriptpubkey).toLowerCase() !== spk || Number(tx.vout[1].value) !== Number(u.value)) continue;
+      if (!tx.vin?.length || !tx.vin.every((v) => String(v.prevout?.scriptpubkey || '').toLowerCase() === own && v.witness?.length === 2)) continue;
+      const spent = await apiJson(`/tx/${u.txid}/outspend/0`);
+      if (!spent?.spent || !/^[0-9a-f]{64}$/.test(String(spent.txid))) continue;
+      const reveal = await apiJson(`/tx/${spent.txid}`), env = reveal && _txOutputEnvelope(reveal);
+      if (!env || env.opcode !== T_SWAP_VAR || reveal.vin?.[0]?.txid !== u.txid || Number(reveal.vin[0].vout) !== 0) continue;
+      outputs.push({ txid: u.txid, vout: 1, value: Number(u.value) });
+    } catch { /* one that cannot be read is not taken */ }
+  }
+  const total = outputs.reduce((a, o) => a + o.value, 0);
+  const fee = outputs.length ? feeFor(_strandedVbytes(outputs.length), await getFeeRate()) : 0;
+  return { outputs, total, fee };
+}
+// One transaction: those outputs in, the key's own address out, signed by the key at its Taproot address.
+export async function recoverStrandedSwapSats() {
+  const { outputs, total, fee } = await strandedSwapSats();
+  if (!outputs.length) throw new Error('there are no sats from earlier swaps left at your Taproot address');
+  if (!(total - fee > DUST)) throw new Error(`those ${total} sats are less than it costs to move them`);
+  const spk = p2trScript(wallet.pub.slice(1));
+  const tx = {
+    version: 2, locktime: 0,
+    inputs: outputs.map((o) => ({ txid: o.txid, vout: o.vout, sequence: 0xfffffffd, witness: [] })),
+    outputs: [{ value: total - fee, script: p2wpkhScript(wallet.pub) }],
+  };
+  const prevouts = outputs.map((o) => ({ value: o.value, script: spk }));
+  for (let i = 0; i < tx.inputs.length; i++) {
+    tx.inputs[i].witness = signTaprootKeyPathInputWithKey(tx, i, prevouts, wallet.priv);
+    if (!verifySchnorr(tx.inputs[i].witness[0], tapSighashKeyPath(tx, i, prevouts, 0x00), wallet.pub.slice(1))) throw new Error('the Taproot signature does not verify, so nothing was sent');
+  }
+  const id = txid(tx);
+  await broadcast(bytesToHex(serializeTx(tx)));
+  try { invalidateHoldingsCache(); } catch { }
+  return { txid: id, value: total - fee, fee, from: outputs.length };
+}
+
 // Where a sent swap stands: waiting, filled (with what it got) or refunded back (with why).
 export async function bitcoinSwapOutcome(revealTxid) {
   try {
