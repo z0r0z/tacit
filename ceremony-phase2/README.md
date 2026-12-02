@@ -1,5 +1,7 @@
 # Tacit Praxis ceremony: Phase 2 tool
 
+**The ceremony is closed** at `phase2-282`: see [CLOSE.md](CLOSE.md).
+
 The Tacit Praxis ceremony adds new contributions to the public Groth16 Phase-2 setup of **SP1 v6.1.0's wrapper
 circuit** (the one circuit that checks an SP1 proof of any program), continuing from Succinct's last file, `phase2-17`.
 Phase 1 is the Hermez / Perpetual Powers of Tau file that Succinct's setup used.

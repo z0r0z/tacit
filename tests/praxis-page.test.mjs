@@ -29,6 +29,8 @@ const POINTS = { enabled: true, endSec: 1798761600, pocket: { totalWei: String(6
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = join(DAPP, p);
+  // the shipped page is marked closed; the cases that follow an open ceremony serve it without the mark, as it was before the close
+  if (p === '/praxis/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(readFileSync(join(f, 'index.html'), 'utf8').replace(' data-closed>', '>')); }
   if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
   if (p === '/praxis/transcript.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(FIXTURE); }
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
@@ -186,16 +188,15 @@ console.log('what a shared link looks like');
   const png = readFileSync(join(DAPP, 'praxis/og.png'));
   ok(png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630 && png.length < 400000, 'the card file is 1200 x 630 and small');
   const d = await page0.getAttribute('meta[name="twitter:description"]', 'content');
-  ok(/Smart contracts on Bitcoin/.test(d) && /5 TAC/.test(d) && !/trustless|audited|secure|locks keys/i.test(d), 'its text says what it is and what it pays, in plain words');
+  ok(/Smart contracts on Bitcoin/.test(d) && /closed/.test(d) && !/earn|Add your/.test(d) && !/trustless|audited|secure|locks keys/i.test(d), 'its text says what it is and that the ceremony is closed');
 }
 
-console.log('the banner on the landing page');
+console.log('closed as shipped: no banner on the landing page, and the page is closed before any script has read anything');
 {
-  const land = frontPage(join(DAPP, 'index.html'));
-  const m = land.match(/<a class="pxb" href="([^"]+)"[^>]*>(.*?)<\/a>/s);
-  const txt = m ? m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '';
-  ok(m && m[1] === '/praxis/' && /smart contracts on Bitcoin/.test(txt) && /up to 5 TAC/.test(txt) && !/not reviewed|not built/i.test(txt), `the landing page has a quiet line to the ceremony that says what it is (${txt.slice(0, 90)})`);
-  ok(/class="pxb"/.test(frontPage(join(DAPP, 'tac/index.html'))) && /class="pxb"/.test(frontPage(join(DAPP, 'spx/index.html'))), 'and the pages built from it carry it too');
+  ok(!['index.html', 'tac/index.html', 'spx/index.html'].some((p) => /class="pxb"/.test(frontPage(join(DAPP, p)))), 'the front page and the pages built from it no longer ask anyone to contribute');
+  const shipped = readFileSync(join(DAPP, 'praxis/index.html'), 'utf8');
+  const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
+  ok(/<html lang="en" data-closed>/.test(shipped) && copy.closed === true && shipped.includes(`<b id="done-file">phase2-${copy.head_index}</b>`) && shipped.includes(copy.head_sha256), `the shipped page and its saved transcript agree on phase2-${copy.head_index}`);
 }
 
 console.log('a receipt that was changed, and a chain that does not link');
