@@ -383,6 +383,7 @@ for (const pre of document.querySelectorAll('.cmd pre')) {
 
 ddWatch();
 if (first.amt || first.src === 'wallet') lane.set({ ...(first.amt ? { amt: first.amt } : {}), src: first.src });
-market().catch(() => {});
+// (the lane's held height is let go once the market is read and it has drawn what that tells)
+market().catch(() => {}).finally(() => setTimeout(() => document.querySelector('.lane').classList.remove('wait'), 300));
 lane.show();
 paintChip();

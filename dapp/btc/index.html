@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://ethereum-rpc.publicnode.com" crossorigin>
 <!-- preload-roots: /btc/app.js | | /swap/atomic-market.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/btc/app.js?cb=45fa1d16">
+<link rel="modulepreload" href="/btc/app.js?cb=33024f05">
 <link rel="modulepreload" href="/swap/atomic.js?cb=272ae21b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
@@ -128,6 +128,13 @@ html[data-sec="chains/btc"] .hero { padding-top: clamp(8px, 2vh, 20px); }      /
 /* the track record at the top: swaps finished, orange for Bitcoin sold for ETH, blue for ETH sold for Bitcoin (the numbers are darkened toward the ink so they stay readable) */
 .rec { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 16px auto 0; max-width: 46em; overflow: hidden; background: var(--hair); border: 1px solid var(--hair); border-radius: 14px; box-shadow: 0 14px 28px -26px rgba(0,0,0,.55); }
 .rec[hidden] { display: none; }
+/* the track record, the line over it and the lane are read after the page is drawn: their room is held until then, so nothing under them moves */
+.rec:empty { height: 143px; visibility: hidden; }
+.lane.wait { min-height: 563px; }
+@media (max-width: 480px) { .rec:empty { height: 284px; } }
+@media (max-width: 430px) { .live { min-height: 40px; } .lane.wait { min-height: 555px; } }
+@media (max-width: 380px) { .lane.wait { min-height: 592px; } }
+@media (max-width: 340px) { .lane.wait { min-height: 556px; } }
 .rt { min-width: 0; padding: 12px 10px 11px; text-align: center; background: var(--card); border: 0; border-top: 3px solid var(--hair-2); border-radius: 0; }
 .rt b { display: block; font: 500 22px/1 var(--mono); letter-spacing: -.02em; color: var(--ink); }
 .rt span { display: block; margin-top: 5px; font-size: 10.5px; color: var(--mute); }
@@ -700,11 +707,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h">BTC <em>⇄</em> ETH</h1>
       <p class="sub">Swap Bitcoin and ETH directly. Your ETH arrives private. <a href="/docs/btc/">How it works</a></p>
       <p class="live num" id="live" role="status"></p>
-      <div class="rec" id="rec" role="group" aria-label="Track record of Tacit’s provider" hidden></div>
+      <div class="rec" id="rec" role="group" aria-label="Track record of Tacit’s provider"></div>
       <noscript><p>This page needs JavaScript.</p></noscript>
     </section>
 
-    <section class="lane swc atom" aria-label="Swap"><div id="atomic"></div></section>
+    <section class="lane wait swc atom" aria-label="Swap"><div id="atomic"></div></section>
 
     <details class="sec dd first" id="mine" data-dd><summary><h2 id="mine-h">Your swaps</h2><span class="sum" id="mine-sum">sign in</span><i class="chev" aria-hidden="true"></i></summary><div class="dd-b">
       <p id="mine-say">Sign in above to see your swaps.</p>
@@ -858,6 +865,6 @@ docker run -d --restart unless-stopped -v tacit-lp:/var/lib/tacit-fastbridge-lp 
 <link rel="modulepreload" href="/swap/atomic-probe.js?cb=2251820e">
 </template>
 <!-- warm:end -->
-<script type="module" src="/btc/app.js?cb=45fa1d16"></script>
+<script type="module" src="/btc/app.js?cb=33024f05"></script>
 </body>
 </html>
