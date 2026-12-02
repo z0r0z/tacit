@@ -11,9 +11,9 @@ import { openStore } from '../src/lib/points-store.js';
 import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
 import { createMine } from '../src/lib/points-mine-service.js';
 import { createBtcHold, btcHoldReaders } from '../src/lib/points-btchold-service.js';
-import { TETH_ASSET, UNIT, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf } from '../src/lib/points-btchold.js';
-import { btcHoldText } from '../../dapp/btchold-claim.js';
-import { signSchnorr, pedersenCommit } from '../../dapp/bulletproofs.js';
+import { TETH_ASSET, UNIT, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf, commitPoint, verifyBip340, btcHoldText as serverText, BTCHOLD_MAX_NOTES as serverMax } from '../src/lib/points-btchold.js';
+import { btcHoldText, BTCHOLD_MAX_NOTES } from '../../dapp/btchold-claim.js';
+import { signSchnorr, verifySchnorr, pedersenCommit } from '../../dapp/bulletproofs.js';
 import { secp, sha256, ripemd160, bytesToHex, hexToBytes, keccak_256 } from '../../dapp/vendor/tacit-deps.min.js';
 import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
 import { getConfidentialDeployment } from '../../dapp/confidential-deployments.js';
@@ -68,6 +68,22 @@ test('the reflection\'s names for a note are the pool\'s own, and the asset is t
   const teth = getConfidentialDeployment('mainnet').assets.find((a) => a.ticker === 'cETH');
   assert.equal(TETH_ASSET, teth.bitcoinLink.toLowerCase());
   assert.equal(UNIT, 100_000n, '0.001 tETH at 8 decimals');
+});
+
+test('the service\'s own copy of the signed text, the commitment and the signature check agree with the dapp\'s', () => {
+  const claim = { address: '0xAbCdef0123456789abcdef0123456789ABCDEF01', notes: [{ txid: 'AB'.repeat(32), vout: 1, amount: '280000', blinding: '0x' + '0f'.repeat(32) }, { txid: 'cd'.repeat(32), vout: 0, amount: 5n, blinding: '01'.repeat(32) }] };
+  assert.equal(serverText(claim), btcHoldText(claim));
+  assert.equal(serverMax, BTCHOLD_MAX_NOTES);
+  for (const [a, r] of [[1n, 0n], [0n, 5n], [280_000n, 0x1234567890abcdefn], [(1n << 64n) - 1n, 7n]]) {
+    assert.equal(commitPoint(a, r).toHex(true), pedersenCommit(a, r).toHex(true), `commit(${a}, ${r})`);
+  }
+  for (let i = 1; i <= 8; i++) {
+    const k = KEY(20 + i), msg = sha256(new TextEncoder().encode('m' + i)), sig = signSchnorr(msg, k), x = secp.getPublicKey(k, true).slice(1);
+    assert.ok(verifyBip340(sig, msg, x) && verifySchnorr(sig, msg, x), `signature ${i}`);
+    const bad = sig.slice(); bad[40] ^= 1;
+    assert.equal(verifyBip340(bad, msg, x), false);
+    assert.equal(verifyBip340(sig, sha256(new TextEncoder().encode('other')), x), false);
+  }
 });
 
 test('a registration is well formed and signed by the key it names, over the address and every opening', () => {

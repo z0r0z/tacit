@@ -7,9 +7,44 @@
 // bound to the pool with an owner key can be spent there by a signature alone (SPEC 6.3, the fast lane), so it is refused. It earns for each UTC day it is held in full:
 // registered before the day began, and when the day ends unspent on Bitcoin and still live in the reflection, so the same tETH can never count twice in a day.
 // 1 point = 0.001 tETH held for a day.
-import { sha256, ripemd160, keccak_256, bytesToHex, hexToBytes, concatBytes } from '../../../dapp/vendor/tacit-deps.min.js';
-import { pedersenCommit, verifySchnorr } from '../../../dapp/bulletproofs.js';
-import { btcHoldText, BTCHOLD_MAX_NOTES } from '../../../dapp/btchold-claim.js';
+//
+// Self-contained: the service's image holds worker-relay alone (no dapp/), so the signed text, the commitment and the signature check are written here and held equal
+// to the dapp's by the tests (tests/points-btchold.test.mjs).
+import { sha256 } from '@noble/hashes/sha2.js';
+import { ripemd160 } from '@noble/hashes/legacy.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
+import { bytesToHex, hexToBytes, concatBytes } from '@noble/hashes/utils';
+import * as secp from '@noble/secp256k1';
+
+const Pt = secp.ProjectivePoint, N = secp.CURVE.n, FIELD = secp.CURVE.p;
+// the pool's second generator (SPEC §2): a commitment is amount·H + blinding·G
+const H = Pt.fromHex('02bd7bf40fb5db2f7e0a1e8660ca13df55bb0d9f904e36e6297361f00376865e56');
+const mul = (pt, k) => { const s = ((k % N) + N) % N; return s === 0n ? Pt.ZERO : pt.multiply(s); };
+const num = (b) => BigInt('0x' + bytesToHex(b));
+export const commitPoint = (amount, blinding) => mul(H, BigInt(amount)).add(mul(Pt.BASE, BigInt(blinding)));
+
+// BIP-340: a signature (R.x ‖ s) of a 32-byte message under an x-only key
+export function verifyBip340(sig, msg, xonly) {
+  if (sig.length !== 64 || msg.length !== 32 || xonly.length !== 32) return false;
+  const rx = sig.slice(0, 32), s = num(sig.slice(32));
+  if (s >= N || num(xonly) >= FIELD) return false;
+  let key;
+  try { key = Pt.fromHex('02' + bytesToHex(xonly)); } catch { return false; }
+  const tag = sha256(new TextEncoder().encode('BIP0340/challenge'));
+  const e = num(sha256(concatBytes(tag, tag, rx, xonly, msg))) % N;
+  const R = mul(Pt.BASE, s).add(mul(key, e).negate());
+  if (R.equals(Pt.ZERO)) return false;
+  const r = R.toRawBytes(true);
+  return r[0] === 2 && bytesToHex(r.slice(1)) === bytesToHex(rx);
+}
+
+// The text a holder signs, as the page writes it (dapp/btchold-claim.js).
+export const BTCHOLD_TAG = 'tacit-points:teth-btc:v1';
+export const BTCHOLD_MAX_NOTES = 20;
+const bare = (h) => String(h).toLowerCase().replace(/^0x/, '');
+export function btcHoldText({ address, notes }) {
+  return [BTCHOLD_TAG, String(address).toLowerCase(), ...notes.map((n) => `${bare(n.txid)}:${Number(n.vout)}:${BigInt(n.amount)}:${bare(n.blinding)}`)].join('\n');
+}
 
 export const TETH_ASSET = '0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 export const UNIT = 100_000n;                 // 0.001 tETH (8 decimals): the smallest amount a bridge to Bitcoin moves
@@ -45,7 +80,7 @@ export function parseRegistration(body) {
 
 export function signatureHolds({ address, pubkey, sig, notes }) {
   const msg = sha256(new TextEncoder().encode(btcHoldText({ address, notes })));
-  try { return verifySchnorr(hexToBytes(sig), msg, hexToBytes(pubkey.slice(2))); } catch { return false; }
+  try { return verifyBip340(hexToBytes(sig), msg, hexToBytes(pubkey.slice(2))); } catch { return false; }
 }
 
 // The reflection's names for a note: its outpoint key (keccak of the txid in internal order and the output) and its commitment hash (keccak of x and y).
@@ -56,7 +91,7 @@ export function outpointKey(txid, vout) {
 }
 const be32 = (v) => hexToBytes(v.toString(16).padStart(64, '0'));
 export function commitmentHash(amount, blinding) {
-  const p = pedersenCommit(amount, BigInt('0x' + blinding)).toAffine();
+  const p = commitPoint(amount, BigInt('0x' + blinding)).toAffine();
   return '0x' + bytesToHex(keccak_256(concatBytes(be32(p.x), be32(p.y))));
 }
 
