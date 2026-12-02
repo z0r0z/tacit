@@ -8,6 +8,13 @@ import { parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroug
 
 const DAY = 86400;
 
+// Back pay as a campaign of one day for createMine, from POINTS_TETHBTC_BACK's entry: `terms.fromDay` is the last day to join by and the day paid, pro rata if its
+// budget would not pay everyone at the cap. The engine stops trying a few days after a campaign ends and what waits must not be lost, so its end is a month on.
+export const backPayCfg = (terms) => ({
+  schedule: [terms, { fromDay: terms.fromDay + 1, off: true }], feedUrl: 'btchold://back', pocketWei: terms.dailyWei,
+  endSec: (terms.fromDay + 31) * DAY - 1, campaign: { name: 'tethbtcback', prefix: 'tbr:', table: 'tbr', label: 'tETH on Bitcoin back pay' },
+});
+
 export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.floor(Date.now() / 1000), log = () => {}, limits = {} }) {
   const db = store.db;
   db.exec(`
@@ -58,11 +65,10 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
     return { status: 200, body: { ok: true, accepted, rejected } };
   }
 
-  // The day's points by address, in the shape points-mine-service.js readTally takes. A spend or the live set that cannot be read throws, so the day waits rather than
-  // paying on a guess.
-  async function tally(day) {
+  // Of `rows`, those still held at the end of `day`, summed by address with each note counted as `weigh` says (nothing for a weight of zero), in the shape
+  // points-mine-service.js readTally takes. A spend or the live set that cannot be read throws, so the day waits rather than paying on a guess.
+  async function heldTally(day, rows, weigh) {
     const end = (day + 1) * DAY;
-    const rows = db.prepare('SELECT * FROM btchold_notes WHERE from_day <= ? AND (spent_time IS NULL OR spent_time >= ?)').all(day, end);
     const sums = new Map(), counts = new Map();
     const live = rows.length ? await readers.liveSet() : null;
     for (let i = 0; i < rows.length; i += 4) {
@@ -75,13 +81,30 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
           if (held && !spend.spent) held = live.has(outpointKey(r.txid, r.vout));
           if (spend.spent && spend.status?.confirmed) setSpent.run(Number(spend.status.block_time), r.outpoint);
         }
-        if (!held) return;
-        sums.set(r.address, (sums.get(r.address) ?? 0n) + BigInt(r.amount));
+        const weight = held ? await weigh(r) : 0n;
+        if (weight <= 0n) return;
+        sums.set(r.address, (sums.get(r.address) ?? 0n) + weight);
         counts.set(r.address, (counts.get(r.address) ?? 0) + 1);
       }));
     }
     const miners = [...sums].map(([miner, sum]) => ({ miner, proofs: counts.get(miner), points: unitsOf(sum) })).filter((m) => m.points > 0);
     return { day, over: nowSec() >= end, miners };
+  }
+
+  // The day's points: what each address held through it.
+  const tally = (day) => heldTally(day, db.prepare('SELECT * FROM btchold_notes WHERE from_day <= ? AND (spent_time IS NULL OR spent_time >= ?)').all(day, (day + 1) * DAY), (r) => BigInt(r.amount));
+
+  // Back pay, one tally on day `day`: for every note registered by the end of that day and still held through it, the whole days it had been held before `first`,
+  // the first day the campaign pays, counted from the day after it confirmed. A note holds its confirmation time on chain, so nothing is taken on the holder's word.
+  async function backTally(day, first) {
+    const end = (day + 1) * DAY;
+    const rows = db.prepare('SELECT * FROM btchold_notes WHERE registered_at < ? AND (spent_time IS NULL OR spent_time >= ?)').all(end, end);
+    return heldTally(day, rows, async (r) => {
+      const confirmed = Number((await readers.getTx(r.txid))?.status?.block_time);
+      if (!(confirmed > 0)) throw new Error('when a note confirmed could not be read');
+      const days = first - Math.floor(confirmed / DAY) - 1;
+      return days > 0 ? BigInt(r.amount) * BigInt(days) : 0n;
+    });
   }
 
   // What a page shows: totals, and one address's units (never its outpoints: which notes an address holds stays between the page and this service).
@@ -94,7 +117,7 @@ export function createBtcHold({ store, readers, endSec = 0, nowSec = () => Math.
     return { unit: String(UNIT), notes: open.length, holders: by.size, totalUnits: unitsOf(total), ...(me ? { units: unitsOf(by.get(me) ?? 0n) } : {}) };
   }
 
-  return { register, tally, view };
+  return { register, tally, backTally, view };
 }
 
 // The campaign's reads: the reflection's live set from tacit-api (kept a minute), and transactions and spends from its chain proxy, then public explorers.

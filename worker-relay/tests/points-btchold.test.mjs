@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { openStore } from '../src/lib/points-store.js';
 import { parseLpSchedule, WAD } from '../src/lib/points-lp.js';
 import { createMine } from '../src/lib/points-mine-service.js';
-import { createBtcHold, btcHoldReaders } from '../src/lib/points-btchold-service.js';
+import { createBtcHold, btcHoldReaders, backPayCfg } from '../src/lib/points-btchold-service.js';
 import { TETH_ASSET, UNIT, outpointKey, commitmentHash, parseRegistration, signatureHolds, noteRefusal, lockedByKey, heldThroughDay, unitsOf, commitPoint, verifyBip340, btcHoldText as serverText, BTCHOLD_MAX_NOTES as serverMax } from '../src/lib/points-btchold.js';
 import { btcHoldText, BTCHOLD_MAX_NOTES } from '../../dapp/btchold-claim.js';
 import { signSchnorr, verifySchnorr, pedersenCommit } from '../../dapp/bulletproofs.js';
@@ -56,7 +56,14 @@ function world({ endSec = T(D0 + 60), limits } = {}) {
     cfg: { schedule: parseLpSchedule(`${D0}:daily=10,cap=0.005`), feedUrl: 'btchold://tally', pocketWei: 3000n * WAD, endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
   });
   const credits = () => store.listAdjustments().filter((a) => a.id.startsWith('tb:')).map((a) => ({ id: a.id, address: a.address, wei: BigInt(a.wei) }));
-  return { clock, chain, hold, spend, service, campaign, credits, said, done: () => rmSync(dir, { recursive: true, force: true }) };
+  // back pay for the days before the campaign's first earning day (D0+1), joined by `day`, as points-indexer.js sets it up
+  const backPay = (schedule) => createMine({
+    store, fetchJson: async (u) => service.backTally(Number(new URL(u).searchParams.get('day')), D0 + 1), budgetFor: () => 1111n * WAD, graceSecs: 1800, nowSec: () => clock.t,
+    log: (...x) => said.push(x.join(' ')), fundingInputs: async () => ({ heldWei: 100_000n * WAD, claimedWei: 0n, nextDay: D0 + 1 }), cfg: backPayCfg(parseLpSchedule(schedule)[0]),
+  });
+  const born = (nt, atSec) => { chain.txs.get(nt.txid).status = { confirmed: true, block_time: atSec }; };
+  const backCredits = () => store.listAdjustments().filter((a) => a.id.startsWith('tbr:')).map((a) => ({ id: a.id, address: a.address, wei: BigInt(a.wei) }));
+  return { clock, chain, hold, spend, born, service, campaign, backPay, backCredits, credits, said, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('the reflection\'s names for a note are the pool\'s own, and the asset is the pool\'s tETH', () => {
@@ -196,6 +203,61 @@ test('a note the pool retired while its output stays unspent earns nothing; one 
     w.chain.live.delete(outpointKey(late.txid, 0)); w.spend(late, T(D0 + 2, 1));
     w.clock.t = T(D0 + 2) + 1800;
     assert.deepEqual((await w.service.tally(D0 + 1)).miners, [{ miner: A, proofs: 1, points: 3 }]);
+  } finally { w.done(); }
+});
+
+test('back pay: the whole days a note was held before the campaign began, for those who joined by the day and still hold, paid once', async () => {
+  const w = world();
+  try {
+    const ka = KEY(17), kb = KEY(18), kc = KEY(19), C = '0x3333333333333333333333333333333333333333';
+    // A: one note held since 10 days before the first earning day, one that arrived on the last day before it (no whole day)
+    const old = note(20, 150_000), fresh = note(21, 900_000);
+    // B: one note held since D0-2 but moved on D0+3, one since D0-1 and kept
+    const moved = note(22, 400_000), kept = note(23, 300_000);
+    const lateJoin = note(24, 500_000);                           // C: held for ages, joins after the join-by day
+    for (const [n, k, at] of [[old, ka, T(D0 - 10, 9)], [fresh, ka, T(D0, 9)], [moved, kb, T(D0 - 2, 9)], [kept, kb, T(D0 - 1, 9)], [lateJoin, kc, T(D0 - 99, 9)]]) { w.hold(n, p2tr(pubOf(k))); w.born(n, at); }
+    const pay = w.backPay(`${D0 + 5}:daily=500,cap=0.005`);
+    await w.service.register(signed(ka, A, [old, fresh]));
+    await w.service.register(signed(kb, B, [moved]));
+    await pay.cycle();
+    w.spend(moved, T(D0 + 3, 12));
+    w.clock.t = T(D0 + 5, 23);
+    await w.service.register(signed(kb, B, [kept]));              // on the join-by day itself
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 0, 'nothing before the day is over');
+    w.clock.t = T(D0 + 6, 1);
+    await w.service.register(signed(kc, C, [lateJoin]));
+    w.clock.t = T(D0 + 6) + 1800;
+    await pay.cycle();
+    // A: 0.0015 tETH for 10 days = 15 points; B: 0.003 for 1 day = 3 points; the cap pays 0.005 TAC a point
+    assert.deepEqual(w.backCredits(), [{ id: `tbr:day:${D0 + 5}:${A}`, address: A, wei: tac(0.075) }, { id: `tbr:day:${D0 + 5}:${B}`, address: B, wei: tac(0.015) }]);
+    assert.deepEqual(pay.dayRecord(D0 + 5).record.tally.map((x) => [x.miner, x.points]), [[A, 15], [B, 3]]);
+    assert.equal(pay.view({ address: A }).account.creditedWei, String(tac(0.075)));
+    assert.equal(w.credits().length, 0, 'the daily credits are a separate set');
+    w.clock.t = T(D0 + 9);
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 2, 'once');
+  } finally { w.done(); }
+});
+
+test('back pay: a budget too small for everyone at the cap is shared pro rata, and a note whose age cannot be read holds it rather than paying a guess', async () => {
+  const w = world();
+  try {
+    const ka = KEY(25), kb = KEY(26), a = note(30, 1_000_000), b = note(31, 3_000_000);
+    w.hold(a, p2tr(pubOf(ka))); w.hold(b, p2wpkh(pubOf(kb))); w.born(a, T(D0 - 4, 5));
+    const pay = w.backPay(`${D0 + 2}:daily=0.4,cap=0.005`);
+    await w.service.register(signed(ka, A, [a]));
+    await w.service.register(signed(kb, B, [b]));
+    await pay.cycle();
+    w.clock.t = T(D0 + 3) + 1800;
+    await pay.cycle();
+    assert.equal(w.backCredits().length, 0, 'b has no confirmation time yet');
+    assert.ok(w.said.some((x) => x.startsWith('tETH on Bitcoin back pay credits wait')), w.said.join(' | '));
+    w.born(b, T(D0 - 4, 5));
+    w.clock.t = T(D0 + 20);                                       // weeks later it is still tried
+    await pay.cycle();
+    // a: 10 points x 4 days = 40; b: 30 x 4 = 120. At the cap that is 0.8 TAC: 0.4 is shared 1 to 3
+    assert.deepEqual(w.backCredits().map((c) => c.wei), [tac(0.1), tac(0.3)]);
   } finally { w.done(); }
 });
 
