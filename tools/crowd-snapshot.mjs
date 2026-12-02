@@ -171,7 +171,7 @@ async function swarm() {
   if (!all.length) throw new Error('no provers in any feed');
   for (const [a] of all) joins(a);
   const href = list('swarm', 'prover swarm', chunked(all.map(([a]) => `<li>${scan(a)}</li>`), 400, '<ul class="cells">', '</ul>', ''));
-  put('swarm', `<p class="line" data-n="${all.length}">${count(all.length, 'address', 'addresses')} credited for work their machines did: proofs, vanity-address salts, or answering questions and reviewing code for the <a href="/help/" title="Ask about Tacit: machines the community runs write the answer from the docs, and review the app’s code when idle">help desk</a>. Most points first. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How the help desk works →</a></p>
+  put('swarm', `<p class="line" data-n="${all.length}">${count(all.length, 'address', 'addresses')} proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
 <ol class="top-list swarm">
 ${all.slice(0, 24).map(([a, p]) => `  <li>${scan(a)}<span>${num(p)} pts</span></li>`).join('\n')}
 </ol>
@@ -189,7 +189,7 @@ async function praxis() {
     const name = r.name === 'tacit-prover' || isAddress(r.name) ? '' : cleanName(r.name);
     const x = /^@[A-Za-z0-9_]{1,15}$/.test(handle) ? handle.slice(1) : null;
     const key = (addr || x || name).toLowerCase();
-    if (!key) continue;
+    if (!key || name === 'Tacit browser check') continue;
     const e = who.get(key) || { addr, x, name: '', n: 0 };
     e.n++;
     if (name) e.name = name;
@@ -200,7 +200,7 @@ async function praxis() {
     const text = `${esc(e.name || (e.addr ? short(e.addr) : `@${e.x}`))}${e.n > 1 ? ` <i>×${e.n}</i>` : ''}`;
     return `<li>${e.addr ? scan(e.addr, text) : e.x ? `<a href="https://x.com/${e.x}" target="_blank" rel="noopener noreferrer">${text}</a>` : `<span>${text}</span>`}</li>`;
   });
-  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')} as of ${day}, in the order they first came. <a href="/praxis/">Contribute →</a></p>
+  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')}. <a href="/praxis/">Contribute →</a></p>
 <ul class="chips">
 ${chips.map((c) => `  ${c}`).join('\n')}
 </ul>`);
@@ -280,9 +280,9 @@ async function closed() {
   const keys = byKey([...chains.amm, ...chains.evm]).length;
   put('closed', `<div class="closed" data-n="${total}" data-ids="${keys + mixerNames.length}">
 ${[
-    row('EVM pool ceremony', `${count(sum('evm'), 'contribution')}.`, 'evm-pool', evm, `All ${num(evm.length)}`),
-    row('AMM ceremony', `${count(sum('amm'), 'contribution')} over three circuits, from ${count(amm.length, 'key')}.`, 'amm', amm, `All ${num(amm.length)}`),
-    row('Mixer ceremony', `${count(mixerChain.length, 'contribution')}, under ${count(mixerNames.length, 'name')}.`, 'mixer', mixerNames, `All ${num(mixerNames.length)}`),
+    row('EVM pool ceremony', `${count(sum('evm'), 'contribution')} · ${count(evm.length, 'key')}`, 'evm-pool', evm, `All ${num(evm.length)}`),
+    row('AMM ceremony', `${count(sum('amm'), 'contribution')} · ${count(amm.length, 'key')}`, 'amm', amm, `All ${num(amm.length)}`),
+    row('Mixer ceremony', `${count(mixerChain.length, 'contribution')} · ${count(mixerNames.length, 'name')}`, 'mixer', mixerNames, `All ${num(mixerNames.length)}`),
   ].join('\n').replace(/^/gm, '  ')}
 </div>`);
   console.log(`closed ceremonies: amm ${sum('amm')} (${amm.length} keys), evm ${sum('evm')}, mixer ${mixerChain.length} (${mixerNames.length} names)`);
@@ -334,7 +334,6 @@ async function holders() {
     <p><b>${num(btc)}</b><span>TAC wallets on Bitcoin</span></p>
     <p class="links">${out(`https://tacitscan.io/assets/${asset}`, 'tacitscan')}${out(`https://uniscan.cc/tacit/${asset}`, 'Uniscan')}</p></div>
 </div>
-<p class="line after">As of ${day}.</p>
 <a class="go" href="/govern/">Govern →</a>`);
   console.log(`TAC: ${eth} Ethereum holders, ${btc} Bitcoin wallets ever`);
 }
@@ -397,10 +396,10 @@ async function nfts() {
   };
   const zorgz = collection('zorgz', 'zOrgz', [['zorgz', '']], zorgArt);
   const zombi = collection('zombi', 'Zombi', [['zombi', ''], ['zorgified', 'Z']], zombiArt,
-    'Each Zombi was minted with a signed statement of support for Project Zombi: our research and plan for a fork that recovers Bitcoin and Ethereum if their keys ever break. <a href="/zombi/">Project Zombi →</a>');
+    'Minted with a signed statement of support for our recovery fork research and plan. <a href="/zombi/">Project Zombi →</a>');
   const owners = new Set([...zorgz.owners, ...zombi.owners].filter((a) => !NOBODY.has(a)));
   for (const a of owners) joins(a);
-  put('nfts', `<div class="closed" data-n="${owners.size}">\n${[zorgz.html, zombi.html].join('\n').replace(/^/gm, '  ')}\n</div>\n<p class="line">As of block ${held('zorgz').block}.</p>`);
+  put('nfts', `<div class="closed" data-n="${owners.size}">\n${[zorgz.html, zombi.html].join('\n').replace(/^/gm, '  ')}\n</div>`);
   console.log(`nfts: ${zorgz.owners.length} of zOrgz, ${zombi.owners.length} of Zombi, ${owners.size} in all`);
 }
 
@@ -423,8 +422,8 @@ put('totals', `<p class="tally"><b>${num(crowd)}</b><span>in the crowd</span></p
   ${tile('holders', attr('holders'), 'TAC wallets')}
   ${tile('nfts', attr('nfts'), 'NFT wearers')}
   ${tile('build', attr('masters'), 'task masters')}
-</div>
-<p class="fine">As of <time datetime="${day}">${day}</time>.</p>`);
+</div>`);
+put('updated', `<p class="updated">Updated <time datetime="${day}">${day}</time></p>`);
 console.log(`crowd: ${crowd} (${addresses.size} addresses, ${others.size} other, ${attr('closed', 'ids')} ceremony keys and names)`);
 writeFileSync(PAGE, page);
 console.log('→ dapp/crowd/');

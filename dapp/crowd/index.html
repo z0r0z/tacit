@@ -117,7 +117,6 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .tiles span { color: var(--mute); font-size: 11.5px; line-height: 1.4; }
 @media (hover: hover) { .tiles a:hover { border-color: var(--hair-2); transform: translateY(-2px); } }
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.fine { margin: 12px 0 0; color: var(--mute); font-size: 11.5px; }
 .dao { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .chain { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; align-items: center; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
 .chain img { grid-row: span 2; width: 52px; height: 52px; border-radius: 50%; }
@@ -128,7 +127,8 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; 
 .chips.clamp { max-height: 300px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .more { margin-top: 8px; padding: 6px 14px; font: inherit; font-size: 12px; color: inherit; background: none; border: 1px solid var(--hair-2); border-radius: 999px; cursor: pointer; }
 .cat h2 { font: 400 clamp(28px, 4vw, 38px)/1.1 var(--serif); letter-spacing: -.02em; margin: 48px 0 16px; scroll-margin-top: 16px; }
-.cer .note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.55; max-width: 68ch; }
+.cer .note { margin: -4px 0 12px; color: var(--mute); font-size: 12px; line-height: 1.55; max-width: 68ch; }
+.updated { margin: 40px 0 0; color: var(--mute); font-size: 11.5px; text-align: center; }
 .cat h3 { font: 400 26px/1.15 var(--serif); letter-spacing: -.01em; margin: 24px 0 6px; }
 .cat h2 + h3 { margin-top: 0; }
 .cat h3 + .line { margin-top: 0; }
@@ -539,16 +539,15 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h1 id="h">The <em>crowd</em></h1>
       <p class="sub">Everyone building and backing Tacit, in the open.</p>
       <!-- totals:begin -->
-      <p class="tally"><b>30,066</b><span>in the crowd</span></p>
+      <p class="tally"><b>30,059</b><span>in the crowd</span></p>
       <div class="tiles">
         <a href="#code"><b>8</b><span>code contributors</span></a>
-        <a href="#swarm"><b>3,386</b><span>in the swarm</span></a>
-        <a href="#ceremonies"><b>34,974</b><span>ceremony contributions</span></a>
-        <a href="#holders"><b>6,214</b><span>TAC wallets</span></a>
-        <a href="#nfts"><b>4,365</b><span>NFT wearers</span></a>
+        <a href="#swarm"><b>3,391</b><span>in the swarm</span></a>
+        <a href="#ceremonies"><b>34,976</b><span>ceremony contributions</span></a>
+        <a href="#holders"><b>6,221</b><span>TAC wallets</span></a>
+        <a href="#nfts"><b>4,350</b><span>NFT wearers</span></a>
         <a href="#build"><b>8</b><span>task masters</span></a>
       </div>
-      <p class="fine">As of <time datetime="2026-12-02">2026-12-02</time>.</p>
       <!-- totals:end -->
     </section>
 
@@ -563,7 +562,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <img src="/crowd/avatars/z0r0z.png?v=0d0186e1" alt="" width="72" height="72" decoding="async">
           <span class="who"><b>@z0r0z</b><span class="name">ross</span></span>
           <span class="bio">codeslaw chef</span>
-          <span class="did"><span>7,352 commits</span><span>91 merged PRs</span></span>
+          <span class="did"><span>7,356 commits</span><span>91 merged PRs</span></span>
         </a></li>
         <li><a href="https://github.com/0xyuji" target="_blank" rel="noopener noreferrer">
           <img src="/crowd/avatars/0xyuji.jpg?v=39d501ac" alt="" width="72" height="72" decoding="async">
@@ -592,8 +591,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <span class="did"><span>1 commit</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/kalilkai" target="_blank" rel="noopener noreferrer">
-          <img src="/crowd/avatars/kalilkai.png?v=f949fa22" alt="" width="72" height="72" loading="lazy" decoding="async">
-          <span class="who"><b>@kalilkai</b></span>
+          <img src="/crowd/avatars/kalilkai.jpg?v=b9b7f0ed" alt="" width="72" height="72" loading="lazy" decoding="async">
+          <span class="who"><b>@kalilkai</b><span class="name">kalil</span></span>
           <span class="did"><span>1 commit</span><span>1 merged PR</span></span>
         </a></li>
         <li><a href="https://github.com/thanksia" target="_blank" rel="noopener noreferrer">
@@ -627,34 +626,34 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="swarm">
       <h2 id="swarm">Swarm</h2>
       <!-- swarm:begin -->
-      <p class="line" data-n="3386">3,386 addresses credited for work their machines did: proofs, vanity-address salts, or answering questions and reviewing code for the <a href="/help/" title="Ask about Tacit: machines the community runs write the answer from the docs, and review the app’s code when idle">help desk</a>. Most points first. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How the help desk works →</a></p>
+      <p class="line" data-n="3391">3,391 addresses proving, grinding vanity-address salts and running the <a href="/help/" title="Machines the community runs answer questions from the docs and review code">help desk</a>. <a href="https://github.com/src-company/tacit/blob/main/helpdesk/README.md" target="_blank" rel="noopener noreferrer">How it works →</a></p>
       <ol class="top-list swarm">
-        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>218,986 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x6f1c0dc1b24ab44dd902e5b90ade67461632a5e3" target="_blank" rel="noopener noreferrer">0x6f1c…a5e3</a><span>219,466 pts</span></li>
         <li><a href="https://etherscan.io/address/0x5e9e7e37e553d6cc79ed671e8b861b1693cfa5ff" target="_blank" rel="noopener noreferrer">0x5e9e…a5ff</a><span>79,652 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>63,805 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x855986efe38b8d29ce8f23fae3e0526efb74ca03" target="_blank" rel="noopener noreferrer">0x8559…ca03</a><span>63,804 pts</span></li>
         <li><a href="https://etherscan.io/address/0x9194efdf03174a804f3552f4f7b7a4bb74badb7f" target="_blank" rel="noopener noreferrer">0x9194…db7f</a><span>34,116 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>33,036 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x31c3b4a3c8deba6c8e625569ba7bd443b6be65dc" target="_blank" rel="noopener noreferrer">0x31c3…65dc</a><span>33,238 pts</span></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a><span>31,789 pts</span></li>
         <li><a href="https://etherscan.io/address/0x88289ac519efb1cba5f522970e63264a969bed06" target="_blank" rel="noopener noreferrer">0x8828…ed06</a><span>27,064 pts</span></li>
         <li><a href="https://etherscan.io/address/0xee5de9939059b530d3825f90a16ad5a5ead4a741" target="_blank" rel="noopener noreferrer">0xee5d…a741</a><span>22,333 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>21,843 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x1c0aa8ccd568d90d61659f060d1bfb1e6f855a20" target="_blank" rel="noopener noreferrer">0x1c0a…5a20</a><span>21,828 pts</span></li>
         <li><a href="https://etherscan.io/address/0x2935d6ad86640402a288d594805e2639e5136c8f" target="_blank" rel="noopener noreferrer">0x2935…6c8f</a><span>18,333 pts</span></li>
         <li><a href="https://etherscan.io/address/0x97c389a350622158586c690bdef493b27ce44f48" target="_blank" rel="noopener noreferrer">0x97c3…4f48</a><span>14,417 pts</span></li>
         <li><a href="https://etherscan.io/address/0x06cdedf4c792981846264493882c5d4feda64cf9" target="_blank" rel="noopener noreferrer">0x06cd…4cf9</a><span>13,949 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>12,708 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x29efedd968f92e4de7a6725da2681e2eb9ab6293" target="_blank" rel="noopener noreferrer">0x29ef…6293</a><span>12,733 pts</span></li>
         <li><a href="https://etherscan.io/address/0x287cfafede3e1f2fbd45e59b8d67f917591e5301" target="_blank" rel="noopener noreferrer">0x287c…5301</a><span>11,340 pts</span></li>
         <li><a href="https://etherscan.io/address/0x08f2321226147c55070876e97765afb55c730ba4" target="_blank" rel="noopener noreferrer">0x08f2…0ba4</a><span>10,452 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>10,033 pts</span></li>
-        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>9,922 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x99fa48ccea8a38cde6b437450ff9bbddafaa4fc8" target="_blank" rel="noopener noreferrer">0x99fa…4fc8</a><span>10,041 pts</span></li>
+        <li><a href="https://etherscan.io/address/0xb9ce276a385fd418f4a6cc48f496f652559782ba" target="_blank" rel="noopener noreferrer">0xb9ce…82ba</a><span>9,909 pts</span></li>
         <li><a href="https://etherscan.io/address/0xf33ce75baed614c6d41246ecb8d076e2ceedd3fe" target="_blank" rel="noopener noreferrer">0xf33c…d3fe</a><span>9,807 pts</span></li>
         <li><a href="https://etherscan.io/address/0x01c35a87b907216adf72feeda6b83e6d1d3696f5" target="_blank" rel="noopener noreferrer">0x01c3…96f5</a><span>9,792 pts</span></li>
         <li><a href="https://etherscan.io/address/0xa6249f1c007bd2d73799d05b4acddb1553aa9874" target="_blank" rel="noopener noreferrer">0xa624…9874</a><span>9,783 pts</span></li>
         <li><a href="https://etherscan.io/address/0x296f7b91f2fd2cfb536166a166992d89ef3323fc" target="_blank" rel="noopener noreferrer">0x296f…23fc</a><span>9,459 pts</span></li>
-        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,314 pts</span></li>
+        <li><a href="https://etherscan.io/address/0x24efe17913f9b81c0a384580f9e6429adb69ff3f" target="_blank" rel="noopener noreferrer">0x24ef…ff3f</a><span>9,319 pts</span></li>
         <li><a href="https://etherscan.io/address/0x2aeaefe1f89cfc630b042dee87fc757b3b4aef77" target="_blank" rel="noopener noreferrer">0x2aea…ef77</a><span>9,010 pts</span></li>
         <li><a href="https://etherscan.io/address/0x3bc3c8af8cfe3dfc9ba1a57c7c3b653e3f6d6951" target="_blank" rel="noopener noreferrer">0x3bc3…6951</a><span>8,883 pts</span></li>
       </ol>
-      <details class="fold" data-list="/crowd/lists/swarm.html?v=8ec6c27c"><summary>All 3,386</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=8ec6c27c">Open the list</a></div></details>
+      <details class="fold" data-list="/crowd/lists/swarm.html?v=32a772dd"><summary>All 3,391</summary><div class="fold-body"><a href="/crowd/lists/swarm.html?v=32a772dd">Open the list</a></div></details>
       <!-- swarm:end -->
       <a class="go" href="/prove/">Run a prover →</a>
     </section>
@@ -663,7 +662,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2 id="ceremonies">Ceremonies</h2>
       <h3>Tacit Praxis ceremony</h3>
       <!-- praxis:begin -->
-      <p class="line" data-n="237">237 contributions as of 2026-12-02, in the order they first came. <a href="/praxis/">Contribute →</a></p>
+      <p class="line" data-n="239">239 contributions. <a href="/praxis/">Contribute →</a></p>
       <ul class="chips">
         <li><a href="https://x.com/tacitfinance" target="_blank" rel="noopener noreferrer">Tacit <i>×2</i></a></li>
         <li><a href="https://etherscan.io/address/0x86e9fb71205a344baf5bbaedd0af5aa6f9b1ba27" target="_blank" rel="noopener noreferrer">0x86e9…ba27</a></li>
@@ -674,7 +673,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="https://etherscan.io/address/0x8E215948D18ca4D6E007EDD21eA7961eD19482f3" target="_blank" rel="noopener noreferrer">Gorbo</a></li>
         <li><a href="https://etherscan.io/address/0xc0FE1769e63125FF277D8a8E72267791B614Ffe0" target="_blank" rel="noopener noreferrer">0xc0FE…Ffe0</a></li>
         <li><a href="https://etherscan.io/address/0x6a82B2d35cf53D110abd488E6E5785f5923378F4" target="_blank" rel="noopener noreferrer">Phoenixx</a></li>
-        <li><span>Tacit browser check</span></li>
         <li><a href="https://etherscan.io/address/0x2CfdC3A7D7f597426f37fbAE1c45a3d9F1C8b190" target="_blank" rel="noopener noreferrer">0x2Cfd…b190</a></li>
         <li><a href="https://etherscan.io/address/0x50f2d8dA7f0349bE9de72FBbd1Bf1fC87E4A2B8b" target="_blank" rel="noopener noreferrer">itadori</a></li>
         <li><a href="https://etherscan.io/address/0x6c509209f478cb3852060c444933f60d2950df8e" target="_blank" rel="noopener noreferrer">kestrel</a></li>
@@ -891,23 +889,25 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><a href="https://etherscan.io/address/0x8e5F1a8959236545557D85ac3f68D0FDD8159552" target="_blank" rel="noopener noreferrer">Dreams Come True</a></li>
         <li><a href="https://etherscan.io/address/0x570B7Fcc5EaC22C4994bd0a1b1bDc0311b06610d" target="_blank" rel="noopener noreferrer">mag</a></li>
         <li><a href="https://etherscan.io/address/0x7273E0A41a941cc9B66d43a2af45dC663B1C73dc" target="_blank" rel="noopener noreferrer">Deep</a></li>
+        <li><a href="https://etherscan.io/address/0x7a2522850615Cf17992c47cd7994b9B8C4970275" target="_blank" rel="noopener noreferrer">Ethan</a></li>
+        <li><a href="https://etherscan.io/address/0xCdF98a5Fe05946D57D683349577E5dBfA6D010BD" target="_blank" rel="noopener noreferrer">A</a></li>
       </ul>
       <!-- praxis:end -->
       <!-- closed:begin -->
       <div class="closed" data-n="34737" data-ids="16985">
         <div class="cer">
           <h3>EVM pool ceremony</h3>
-          <p class="line">176 contributions.</p>
+          <p class="line">176 contributions · 120 keys</p>
           <details class="fold" data-list="/crowd/lists/evm-pool.html?v=cc627b8d"><summary>All 120</summary><div class="fold-body"><a href="/crowd/lists/evm-pool.html?v=cc627b8d">Open the list</a></div></details>
         </div>
         <div class="cer">
           <h3>AMM ceremony</h3>
-          <p class="line">32,334 contributions over three circuits, from 15,617 keys.</p>
+          <p class="line">32,334 contributions · 15,617 keys</p>
           <details class="fold" data-list="/crowd/lists/amm.html?v=e9356826"><summary>All 15,617</summary><div class="fold-body"><a href="/crowd/lists/amm.html?v=e9356826">Open the list</a></div></details>
         </div>
         <div class="cer">
           <h3>Mixer ceremony</h3>
-          <p class="line">2,227 contributions, under 1,257 names.</p>
+          <p class="line">2,227 contributions · 1,257 names</p>
           <details class="fold" data-list="/crowd/lists/mixer.html?v=c7939fa0"><summary>All 1,257</summary><div class="fold-body"><a href="/crowd/lists/mixer.html?v=c7939fa0">Open the list</a></div></details>
         </div>
       </div>
@@ -936,15 +936,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2 id="holders">Holders</h2>
       <p class="line">TAC holders are Tacit's DAO.</p>
       <!-- holders:begin -->
-      <div class="dao" data-n="6214" data-btc="3431">
+      <div class="dao" data-n="6221" data-btc="3431">
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
-          <p><b>2,783</b><span>TAC wallets on Ethereum</span></p>
+          <p><b>2,790</b><span>TAC wallets on Ethereum</span></p>
           <p class="links"><a href="https://etherscan.io/token/0xA1313eb9f3A445606D9583bcAc3ebeB56a858279" target="_blank" rel="noopener noreferrer">Etherscan ↗</a></p></div>
         <div class="chain"><img src="/tac-logo-200.png?v=303608c1" alt="" width="52" height="52" loading="lazy" decoding="async">
           <p><b>3,431</b><span>TAC wallets on Bitcoin</span></p>
           <p class="links"><a href="https://tacitscan.io/assets/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">tacitscan ↗</a><a href="https://uniscan.cc/tacit/f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b" target="_blank" rel="noopener noreferrer">Uniscan ↗</a></p></div>
       </div>
-      <p class="line after">As of 2026-12-02.</p>
       <a class="go" href="/govern/">Govern →</a>
       <!-- holders:end -->
     </section>
@@ -952,7 +951,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="cat" aria-labelledby="nfts">
       <h2 id="nfts">NFTs</h2>
       <!-- nfts:begin -->
-      <div class="closed" data-n="4365">
+      <div class="closed" data-n="4350">
         <div class="cer">
           <h3>zOrgz</h3>
           <div class="art"><img src="/crowd/art/zorg-42.svg?v=4ba80f93" alt="zOrg #42" title="zOrg #42" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-7.svg?v=4f791c19" alt="zOrg #7" title="zOrg #7" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-1337.svg?v=87ec291c" alt="zOrg #1337" title="zOrg #1337" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-2500.svg?v=029e1619" alt="zOrg #2500" title="zOrg #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/crowd/art/zorg-100.svg?v=294cf0b9" alt="zOrg #100" title="zOrg #100" width="72" height="72" loading="lazy" decoding="async"></div>
@@ -962,14 +961,16 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div class="cer">
           <h3>Zombi</h3>
           <div class="art"><img src="/zombi/assets/nft/era-1.png?v=517ad66f" alt="Zombi #1" title="Zombi #1" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-500.png?v=6e219040" alt="Zombi #500" title="Zombi #500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-2500.png?v=2d7fd1a0" alt="Zombi #2500" title="Zombi #2500" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/era-7777.png?v=f9c5f94e" alt="Zombi #7777" title="Zombi #7777" width="72" height="72" loading="lazy" decoding="async"><img src="/zombi/assets/nft/zorg-14.png?v=21fae29e" alt="Zorgified #14" title="Zorgified #14" width="72" height="72" loading="lazy" decoding="async"></div>
-          <p class="line">10,000 cards held by 2,981 addresses. Z marks a Zorgified Zombi.</p>
-          <p class="note">Each Zombi was minted with a signed statement of support for Project Zombi: our research and plan for a fork that recovers Bitcoin and Ethereum if their keys ever break. <a href="/zombi/">Project Zombi →</a></p>
-          <details class="fold" data-list="/crowd/lists/zombi.html?v=874717cf"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=874717cf">Open the list</a></div></details>
+          <p class="line">10,000 cards held by 2,966 addresses. Z marks a Zorgified Zombi.</p>
+          <p class="note">Minted with a signed statement of support for our recovery fork research and plan. <a href="/zombi/">Project Zombi →</a></p>
+          <details class="fold" data-list="/crowd/lists/zombi.html?v=caa55fb0"><summary>All 10,000, by owner</summary><div class="fold-body"><a href="/crowd/lists/zombi.html?v=caa55fb0">Open the list</a></div></details>
         </div>
       </div>
-      <p class="line">As of block 26540889.</p>
       <!-- nfts:end -->
     </section>
+      <!-- updated:begin -->
+      <p class="updated">Updated <time datetime="2026-12-02">2026-12-02</time></p>
+      <!-- updated:end -->
   </main>
 
   <!-- chrome:foot:begin -->
