@@ -595,9 +595,17 @@ const tacWays = async (p, which) => {
   await p.waitForSelector(sel, { timeout: 240000 });
   if (which === 'forms' ? !!(await p.$('#tac-forms[hidden]')) : !(await p.$('#tac-pub'))) await p.click(sel);
 };
+const walletMethod = async (p, method) => {
+  if (method === 'eth' || method === 'btc') {
+    await p.waitForSelector(`#ws-connect, #wallet-body [data-in="${method}"]`, { state: 'attached' });
+    const connect = await p.$('#ws-entry:not([hidden]) #ws-connect');
+    if (connect) await connect.click();
+  }
+  await p.click(`#wallet-body [data-in="${method}"]`);
+};
 const ethIn = async (p) => {
   await p.evaluate(() => { location.hash = ''; location.hash = '#wallet'; });
-  await p.click('#wallet-body [data-in="eth"]');
+  await walletMethod(p, 'eth');
   await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 180000);
   await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); history.replaceState(null, '', location.pathname); });
 };
@@ -1942,7 +1950,7 @@ await step('hxauto', async () => {
   const openKey = async () => {
     await p.waitForSelector('#wallet-body [data-in], #wallet-dot.on', { state: 'attached', timeout: 60000 });
     if (!(await p.$('#wallet-dot.on'))) {
-      await p.click((await p.$('#wallet-body [data-in="known"]')) ? '#wallet-body [data-in="known"]' : '#wallet-body [data-in="eth"]');
+      await walletMethod(p, (await p.$('#wallet-body [data-in="known"]')) ? 'known' : 'eth');
       await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 60000);
     }
     await p.keyboard.press('Escape');
@@ -2009,7 +2017,7 @@ await step('bonds', async () => {
     await page.reload();                                             // a new page: nothing read before the flags were set
     await page.waitForSelector('#wallet-body [data-in], #wallet-dot.on', { state: 'attached', timeout: 60000 });
     if (!(await page.$('#wallet-dot.on'))) {
-      await page.click((await page.$('#wallet-body [data-in="known"]')) ? '#wallet-body [data-in="known"]' : '#wallet-body [data-in="eth"]');
+      await walletMethod(page, (await page.$('#wallet-body [data-in="known"]')) ? 'known' : 'eth');
       await until(page, () => !!document.querySelector('#wallet-dot.on'), null, 60000);
     }
     await page.keyboard.press('Escape');
@@ -2053,7 +2061,7 @@ await step('bondadd', async () => {
     await page.reload();
     await page.waitForSelector('#wallet-body [data-in], #wallet-dot.on', { state: 'attached', timeout: 60000 });
     if (!(await page.$('#wallet-dot.on'))) {
-      await page.click((await page.$('#wallet-body [data-in="known"]')) ? '#wallet-body [data-in="known"]' : '#wallet-body [data-in="eth"]');
+      await walletMethod(page, (await page.$('#wallet-body [data-in="known"]')) ? 'known' : 'eth');
       await until(page, () => !!document.querySelector('#wallet-dot.on'), null, 60000);
     }
     await page.keyboard.press('Escape');
@@ -3264,10 +3272,10 @@ await step('makepub', async () => {
 await step('keys', async () => {
   const r = await openPage({ account: A0, key: K0 });
   await r.page.goto(r.url + '#wallet');
-  // Before anyone has signed in: the chip says what it opens, and the sheet says that signing in is free and sends nothing.
-  const first = await r.page.evaluate(() => ({ chip: document.querySelector('#wallet-label').textContent, eth: document.querySelector('#wallet-body [data-in="eth"]').textContent.replace(/\s+/g, ' '), lede: document.querySelector('#wallet-body .lede-s').textContent }));
-  ok(first.chip === 'Sign in' && /^\s*Ethereum wallet/.test(first.eth) && /free and sends nothing/.test(first.lede), `keys: the first visit says it is a sign-in, and that it is free (${first.chip} | ${first.eth})`);
-  await r.page.click('#wallet-body [data-in="eth"]');
+  await r.page.waitForSelector('#ws-connect');
+  const first = await r.page.evaluate(() => ({ chip: document.querySelector('#wallet-label').textContent, connect: document.querySelector('#ws-connect')?.textContent }));
+  ok(first.chip === 'Sign in' && /Connect a wallet/.test(first.connect), 'keys: the first visit offers to connect a wallet');
+  await walletMethod(r.page, 'eth');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'));
   const txt = await shown(r.page);
   const addr = addrIn(txt);
@@ -3356,7 +3364,7 @@ await step('bitcoin', async () => {
     };
   } } });
   await r.page.goto(r.url + '#wallet');
-  await r.page.click('#wallet-body [data-in="btc"]');
+  await walletMethod(r.page, 'btc');
   await until(r.page, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
   const txt = await shown(r.page), first = await shownSettled(r.page);
   ok(/Opened with Bitcoin bc1qte/.test(txt), `bitcoin: a Bitcoin wallet's signature opens a key (${first})`);
@@ -11412,7 +11420,7 @@ await step('tour', async () => {
     await p.goto(r.url);
     await p.waitForSelector('#hx-body .hx-h'); await snap('home');
     await go(p, '#wallet'); await p.waitForSelector('#wallet-body [data-in]'); await snap('wallet-signin');
-    await p.click('#wallet-body [data-in="eth"]'); await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
+    await walletMethod(p, 'eth'); await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
     await go(p, '#wallet'); await p.waitForSelector('#wallet-body .who'); await snap('wallet');
     await p.click('[data-wal="out"]'); await snap('wallet-send-out');
     await go(p, '#private'); await p.waitForSelector('#w-amt', { timeout: 120000 }); await p.fill('#w-amt', '0.05'); await loaded(p, '#eth-v1 .bal'); await shown(p, '#w-rcpt:not([hidden])'); await snap('eth-wrap');
@@ -11458,7 +11466,7 @@ await step('ethtour', async () => {
         await p.goto(r.url);
         await p.waitForSelector('#hx-body .hx-h', { timeout: 120000 });
         if (keyed) {
-          await go(p, '#wallet'); await p.waitForSelector('#wallet-body [data-in="eth"]'); await p.click('#wallet-body [data-in="eth"]');
+          await go(p, '#wallet'); await walletMethod(p, 'eth');
           await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 120000);
           await p.evaluate(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); history.replaceState(null, '', location.pathname); });
         }
@@ -15158,7 +15166,7 @@ await step('chainways', async () => {
   const walletPage = async (account, key) => {
     const r = await open({ account, key, viewport: { width: 1280, height: 1100 } }), p = r.page;
     await p.evaluate(() => { location.hash = ''; location.hash = '#wallet'; });
-    await p.click('#wallet-body [data-in="eth"]');
+    await walletMethod(p, 'eth');
     await until(p, () => !!document.querySelector('#wallet-dot.on'), null, 180000);
     await p.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
     await p.evaluate(() => document.querySelector('a[href="/tac/"]')?.click());

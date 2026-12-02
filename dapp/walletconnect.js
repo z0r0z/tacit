@@ -46,7 +46,7 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, onP
 
   async function pair({ p, qrcode }) {
     let cancel, done = null;
-    const cancelled = new Promise((_, reject) => { cancel = () => { dropPairings(p); reject(rejected('Connection cancelled')); }; });
+    const cancelled = new Promise((_, reject) => { cancel = () => { dropPairings(p); reject(Object.assign(rejected('Connection cancelled'), { cancelled: true })); }; });
     cancelled.catch(() => {});
     const shown = (uri) => {
       const q = qrcode(0, 'M');
@@ -58,6 +58,7 @@ export function announceWalletConnect({ projectId, chains, rpcMap, metadata, onP
     connecting.catch(() => {});
     try { await Promise.race([connecting, cancelled]); }
     catch (e) {
+      if (e?.cancelled) throw e;
       const m = e?.message || '';
       if (e?.code === 4001 || /reject|denied|cancel/i.test(m)) throw rejected(m || 'Connection refused');
       if (/expire|time(d)? ?out/i.test(m)) throw Object.assign(new Error('The code ran out before a wallet app approved it. Connect again for a new one.'), { expired: true });

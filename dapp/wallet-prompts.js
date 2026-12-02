@@ -43,7 +43,7 @@ export function guardProvider(provider, { quiet = QUIET_MS, retryQuiet = RETRY_Q
         return answer;
       } catch (e) {
         const took = now() - asked;
-        if (refused(e) && took < quick) {
+        if (!e?.cancelled && refused(e) && took < quick) {
           answered = now();
           if (tries) throw instantly(e);
           continue;

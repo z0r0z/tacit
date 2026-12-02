@@ -18,7 +18,7 @@ import { tabKeyRead, tabKeyWrite, tabKeyClear, tabKeyWatch, onTabKey } from '/ta
 import { makeTacitAddress, poolKeysOf } from '/tacit-address.js';
 import { bip352TaggedHash } from '/bip352.js';
 import { makeEvmWallet, declinedWords, stillWaiting } from '/evm-wallet.js?cb=997f4b15';
-import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=4740866f';
+import { announceWalletConnect, wcSheets, dialogHost, WC_PROJECT_ID } from '/walletconnect.js?cb=78b82b3e';
 import { makeEvmAccount } from '/evm-account.js';
 import { makeEvmTx } from '/evm-tx.js';
 import { makeTacAirdrop, makeRpcCall } from '/tac-airdrop.js';
@@ -1871,12 +1871,21 @@ const tacWarm = (e) => { if (!TAC_CODE && e.target.closest?.('a[href^="/tac/"], 
 for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm, { passive: true });
 // The sheets' code is front/sheets.js: it loads when a sheet first opens, on the first press or key, or once the page is idle.
 // front-sheets:begin
-const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
+const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, walletSignIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=05bea2af').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=a07179ae').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
+function loadWalletSheet() {
+  const el = $('#wallet-body');
+  mount(el, html`<div class="wallet-loading" role="status"><p>Loading wallet…</p><div aria-hidden="true"><i></i><i></i><i></i></div></div>`);
+  sheetsReady().then(() => rerender('wallet'), () => {
+    if (!el.closest('dialog').open || SHEET_CODE) return;
+    mount(el, html`<div class="wallet-loading" role="status"><p>Could not load the wallet.</p><button class="btn ghost" type="button">Reload</button></div>`);
+    $('button', el).onclick = () => location.reload();
+  });
+}
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
 function renderAct(...a) { if (SHEET_CODE) return SHEET_CODE.renderAct(...a); withSheets(() => { if ($('#sheet-act').open) renderAct(); }); }
 function autoClaim(...a) { if (SHEET_CODE) return SHEET_CODE.autoClaim(...a); return withSheets(() => SHEET_CODE?.autoClaim?.(...a)); }
@@ -2295,10 +2304,34 @@ const open = {
 
 const viaMark =(k) => html`<svg class="tk" aria-hidden="true"><use href="#${k.mode === 'eth' ? 'tk-eth' : k.mode === 'btc' || k.mode === 'ext' ? 'tk-btc' : 'i-key'}"/></svg>`;
 const openerOn = (k) => !!(k?.mode === 'eth' && S.wallet && S.provider && String(k.address || '').toLowerCase() === S.wallet.toLowerCase());
+function walletSignIn() {
+  const sole = evm.soleWallet(), pk = isPasskeyAvailable(), browser = evm.hasBrowserWallet();
+  const providers = $('#sheet-wallet').open && $('#ws-providers:not([hidden])');
+  const importing = $('#sheet-wallet').open && $('#ws-paste:not([hidden])');
+  const icon = (id) => html`<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+  const row = (method, label, mark, sub) => html`<button class="opt" type="button" data-in="${method}"><span class="opt-t">${mark}${label}</span><span class="opt-m">${sub}</span></button>`;
+  return html`<div class="opts wallet-sign-entry" id="ws-in">
+    <div class="ws-view" id="ws-entry"${providers ? ' hidden' : ''}>
+      <button class="btn ws-action" id="ws-connect" type="button">${icon('g-wallet')} Connect a wallet <span aria-hidden="true">›</span></button>
+      ${pk ? html`<button class="btn ghost ws-action" type="button" data-in="new">${icon('i-key')} Create with a passkey</button>` : ''}
+      <div class="ws-import">
+        <button class="btn ghost ws-action" type="button" data-in="paste" aria-controls="ws-paste"${importing ? ' hidden' : ''}>${icon('g-import')} Import a Tacit private key</button>
+        <div class="amt text" id="ws-paste"${importing ? '' : ' hidden'}>${icon('g-import')}<input id="ws-hex" type="password" placeholder="Tacit private key" aria-label="Tacit private key" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off"><button class="link" type="button" data-in="key" disabled>Open</button></div>
+      </div>
+      ${pk ? html`<button class="link ws-passkey" type="button" data-in="passkey">Already have a passkey? <b>Sign in</b></button>` : ''}
+    </div>
+    <div class="ws-view" id="ws-providers"${providers ? '' : ' hidden'}>
+      <button class="link ws-back" id="ws-back" type="button">← Back</button>
+      ${browser ? row('eth', sole?.named ? sole.name : 'Ethereum wallet', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>`, sole ? 'Detected Ethereum wallet' : 'Choose a browser wallet.') : ''}
+      ${row('btc', 'Bitcoin wallet', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>`, 'Xverse, Leather or UniSat.')}
+      <button class="btn ghost ws-action" type="button" data-in="wc">WalletConnect · Scan a QR code</button>
+    </div>
+  </div>`;
+}
 function signIn(id, first = 'eth') {
   const known = knownWallet(), other = otherWallet();
   const saved = known?.mode !== 'local' && other?.mode !== 'local' && isPub(readJson('tacit-wallet-v1:mainnet')?.pub);
-  const pk = isPasskeyAvailable();
+  const pk = isPasskeyAvailable(), walletSheet = id === 'ws';
   const opt = (k, title, sub, cls = '') => html`<button class="opt ${cls}" type="button" data-in="${k}"><span class="opt-t">${title}</span><span class="opt-m">${sub}</span></button>`;
   const mineOn = openerOn(known) || openerOn(other);
   const links = html`<p class="more">${saved ? html`<button class="link" type="button" data-in="local">Saved in this browser</button>` : ''}
@@ -2307,7 +2340,7 @@ function signIn(id, first = 'eth') {
   if (known || other) {
     const mine = (k, w, main) => {
       const t = seenAddr(w);
-      return opt(k, html`<svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>${t ? html`<span class="num">${tacitShort(t)}</span>` : html`<b>Tacit wallet</b>`}`,
+      return opt(k, html`<svg class="tk sm" aria-hidden="true"><use href="#tk-tac"/></svg>${t ? html`<span class="num">${walletSheet ? new Raw(addrFlat(t, 6, 12)) : tacitShort(t)}</span>` : html`<b>Tacit wallet</b>`}`,
         html`${viaMark(w)}<span>Opens with ${viaText(w)}</span>${openerOn(w) ? html`<span class="wl-on">connected</span>` : ''}`, `mine${main ? ' main' : ''}`);
     };
     // the wallet opened with the Ethereum wallet connected now goes first, one signature away; the other stays in view, by its address
@@ -2328,16 +2361,19 @@ function signIn(id, first = 'eth') {
   }
   const sole = evm.soleWallet(), on = !!(S.wallet && S.provider);
   const ethSub = on ? html`<span class="nw">${short(S.wallet)}</span> is connected. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? sole.name : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.';
-  const walletEth = opt('eth', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>Connect wallet`, ethSub, (on || sole) && first !== 'btc' ? 'main' : '');
+  const walletEth = opt('eth', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-eth"/></svg>${walletSheet ? 'Ethereum wallet' : 'Connect wallet'}`, ethSub, (on || sole) && first !== 'btc' ? 'main' : '');
   const walletBtc = opt('btc', html`<svg class="tk sm" aria-hidden="true"><use href="#tk-btc"/></svg>Bitcoin wallet`, 'Xverse, Leather or UniSat.');
+  const primary = first === 'btc' ? walletBtc : walletEth, secondary = first === 'btc' ? walletEth : walletBtc;
+  const passkey = pk ? opt('passkey', html`<svg class="tk sm" aria-hidden="true"><use href="#i-key"/></svg>Passkey`, walletSheet ? 'Open with an existing passkey.' : 'Already made one? Touch ID, Windows Hello or a security key.') : '';
+  const newWallet = pk ? opt('new', html`<svg class="tk sm" aria-hidden="true"><use href="#i-key"/></svg>No wallet yet? Create one`, 'Touch ID, Face ID or Windows Hello. Nothing to install.') : '';
   return html`<div class="opts" id="${id}-in">
-    ${first === 'btc' ? walletBtc : walletEth}
+    ${primary}
+    ${walletSheet ? html`${secondary}${passkey}` : ''}
     <details class="more-in"><summary>Other ways to sign in</summary>
-      ${first === 'btc' ? walletEth : walletBtc}
-      ${pk ? opt('passkey', html`<svg class="tk sm" aria-hidden="true"><use href="#i-key"/></svg>Passkey`, 'Already made one? Touch ID, Windows Hello or a security key.') : ''}
-      ${pk ? opt('new', html`<svg class="tk sm" aria-hidden="true"><use href="#i-key"/></svg>No wallet yet? Create one`, 'Touch ID, Face ID or Windows Hello. Nothing to install.') : ''}
+      ${walletSheet ? '' : html`${secondary}${passkey}${newWallet}`}
       ${links}
     </details>
+    ${walletSheet && pk ? html`<button class="btn ghost wallet-create" type="button" data-in="new">Create a passkey wallet</button>` : ''}
   </div>`;
 }
 let signing = false, cancelSign = null, signStep = null, openAtOnce = true;
@@ -2354,14 +2390,42 @@ function wireSignIn(root, id, after) {
   evm.warm();
   const box = root.querySelector(`#${id}-in`);
   if (!box) return;
+  const status = root.querySelector('#ws-status');
   const known = knownWallet(), other = otherWallet();
+  const entry = box.querySelector('#ws-entry');
+  const input = box.querySelector(`#${id}-hex`);
+  if (entry) {
+    const options = box.querySelector('#ws-providers'), connect = box.querySelector('#ws-connect');
+    const title = $('#wallet-h'), back = box.querySelector('#ws-back');
+    const openKey = box.querySelector('[data-in="key"]');
+    const syncImport = () => { openKey.disabled = signing || !input.value.trim(); };
+    input.addEventListener('input', syncImport);
+    syncImport();
+    const setView = (show) => {
+      if (signing) return;
+      entry.hidden = show;
+      options.hidden = !show;
+      status.replaceChildren();
+      title.textContent = show ? 'Connect a wallet' : 'Sign in';
+      (show ? title : connect).focus({ preventScroll: true });
+    };
+    connect.onclick = () => setView(true);
+    back.onclick = () => setView(false);
+    title.textContent = options.hidden ? 'Sign in' : 'Connect a wallet';
+  }
   for (const b of box.querySelectorAll('[data-in]')) b.onclick = () => {
     const k = b.dataset.in;
-    if (k === 'paste') { const p = box.querySelector(`#${id}-paste`); p.hidden = false; p.querySelector('input').focus(); return; }
+    if (k === 'paste') {
+      if (entry) b.hidden = true;
+      box.querySelector(`#${id}-paste`).hidden = false;
+      input.focus();
+      return;
+    }
     if (signing || midAction()) return;
+    status?.replaceChildren();
     busy(b, async () => {
       signing = true;
-      const rest = $$('[data-in]').filter((x) => x !== b && !x.disabled);
+      const rest = $$('[data-in], #ws-connect, #ws-back').filter((x) => x !== b && !x.disabled);
       rest.forEach((x) => { x.disabled = true; });
       const ac = new AbortController(), signal = ac.signal;
       const stop = new Promise((_, no) => { cancelSign = () => { ac.abort(); no(Object.assign(new Error('Cancelled in your wallet.'), { code: 4001 })); }; });
@@ -2369,7 +2433,8 @@ function wireSignIn(root, id, after) {
       wait.className = 'status wait';
       const how = k === 'known' ? known.mode : k === 'other' ? other.mode : k === 'wc' ? 'eth' : k === 'new' ? 'passkey' : k;
       mount(wait, html`<span>${SIGN_FIRST[how] || 'Waiting for your wallet…'}</span> <button class="link" type="button">Cancel</button>`);
-      wait.querySelector('button').onclick = () => cancelSign?.();
+      const cancel = wait.querySelector('button');
+      cancel.onclick = () => cancelSign?.();
       const say = wait.querySelector('span');
       let slow = null, slower = null;
       // what the last line says besides the wait: when the wallet was asked, and whether this page itself stayed responsive meanwhile (a wallet that is slow to show a request and a page that was too busy to ask for one need different answers)
@@ -2379,7 +2444,8 @@ function wireSignIn(root, id, after) {
       const asked = () => `(${lastStep ? `Your wallet was asked at “${SIGN_SAY[lastStep]}” ${((firstAt - t0) / 1000).toFixed(1)} s after you pressed, ${Math.round((performance.now() - stepAt) / 1000)} s ago` : 'Your wallet has not been asked yet'}; this page ${lagMax > 2000 ? `froze for up to ${Math.round(lagMax / 1000)} s meanwhile` : 'stayed responsive'}.)`;
       signStep = (x, i) => { if (SIGN_SAY[x]) { lastStep = x; stepAt = performance.now(); firstAt ??= stepAt; } if (SIGN_SAY[x]) say.textContent = `${SIGN_SAY[x]}${i?.of === 2 ? `${x === 'sign' ? ' The first time asks twice, so the same key opens every time.' : ''} Step ${x === 'confirm' ? 2 : 1} of 2.` : ''}`; clearTimeout(slow); clearTimeout(slower); slow = setTimeout(() => { say.textContent = 'Still waiting. Open your wallet to answer.'; slower = setTimeout(() => { say.textContent = `Nothing in your wallet? Cancel, then press again. If it keeps happening, reload this page. ${asked()}`; }, 15000); }, 10000); };
       const more = box.querySelector('details.more-in') || box.querySelector('.more');
-      const shown = k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(wait); } else box.append(wait); }, 600);
+      if (status && k !== 'key') status.append(wait);
+      const shown = status || k === 'key' ? null : setTimeout(() => { if (more?.isConnected) { more.style.display = 'none'; more.after(wait); } else box.append(wait); }, 600);
       const dlg = root.closest?.('dialog'), onClose = () => cancelSign?.();
       dlg?.addEventListener('close', onClose, { once: true });
       try {
@@ -2394,8 +2460,21 @@ function wireSignIn(root, id, after) {
         })(), stop]);
         openAtOnce = true;
         after?.();
-      } catch (e) { openAtOnce = false; if (!/cancel/i.test(e?.message || '') && e?.name !== 'NotAllowedError' && e?.code !== 4001 && !e?.unlockCancelled && errText(e) !== 'Cancelled in your wallet.') toast(errText(e), true); }
-      finally { signing = false; cancelSign = null; signStep = null; clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower); wait.remove(); if (more) more.style.display = ''; dlg?.removeEventListener('close', onClose); rest.forEach((x) => { x.disabled = false; }); }
+      } catch (e) {
+        openAtOnce = false;
+        const message = errText(e);
+        const cancelled = /cancel/i.test(e?.message || '') || e?.name === 'NotAllowedError' || e?.code === 4001 || e?.unlockCancelled || message === 'Cancelled in your wallet.';
+        const restoreFocus = status && dlg?.open && document.activeElement === cancel;
+        if (status && dlg?.open) mount(status, html`<p class="status${cancelled ? '' : ' err'}">${cancelled ? 'Sign-in cancelled. Try again when you’re ready.' : message}</p>`);
+        else if (!cancelled && !status) toast(message, true);
+        if (restoreFocus) requestAnimationFrame(() => { if (dlg.open && b.isConnected) b.focus({ preventScroll: true }); });
+      } finally {
+        signing = false; cancelSign = null; signStep = null;
+        clearInterval(lagIv); clearTimeout(shown); clearTimeout(slow); clearTimeout(slower);
+        wait.remove(); if (more && !status) more.style.display = ''; dlg?.removeEventListener('close', onClose);
+        rest.forEach((x) => { x.disabled = false; });
+        if (entry && k !== 'key') input.dispatchEvent(new Event('input'));
+      }
     });
   };
   box.querySelector(`#${id}-hex`)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('[data-in="key"]')?.click(); } });
@@ -2662,13 +2741,13 @@ function lockWallet() {      // locks the key: the account menu's Sign out and t
 }
 $('#wallet').onclick = (e) => {
   if (S.key) return acctMenu(!ACM.open, e.detail === 0);
-  openSheet('wallet'); getUx().catch(() => {});
+  openSheet('wallet', e); getUx().catch(() => {});
 };
 $('#acct-pop').onclick = (e) => {
   const k = e.target.closest('[data-acct]')?.dataset.acct;
   if (!k) return;
   acctMenu(false); $('#wallet').focus({ preventScroll: true });      // (the chip, so a sheet that shuts hands focus back to it)
-  if (k === 'wallet') openSheet('wallet'); else if (k === 'addresses') openLink('bitcoin/receive'); else if (k === 'proofs') openLink('prove-self'); else if (k === 'out') lockWallet();
+  if (k === 'wallet') openSheet('wallet', e); else if (k === 'addresses') openLink('bitcoin/receive'); else if (k === 'proofs') openLink('prove-self'); else if (k === 'out') lockWallet();
 };
 document.addEventListener('click', (e) => { if (ACM.open && !e.target.closest?.('#acct')) acctMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ACM.open) { acctMenu(false); $('#wallet').focus(); } });
@@ -3184,7 +3263,13 @@ function paintBack(sheet) {
   else if (b.link) line.firstChild.addEventListener('click', () => { FARM.back = null; b.then?.(); });
   head.after(line);
 }
-function openSheet(name) {
+const walletSheetDialog = $('#sheet-wallet');
+const walletSheet = mountSheet(walletSheetDialog, { slide: true, dismissOnBackdrop: true });
+walletSheetDialog.addEventListener('close', () => {
+  const key = $('#ws-entry #ws-hex');
+  if (key) clearField(key);
+});
+function openSheet(name, event) {
   if (Object.hasOwn(CARD, name)) return toCard(name);
   if (Object.hasOwn(AWAY, name)) return goAway(name);
   const [sheet, tab] = Object.hasOwn(ALIAS, name) ? ALIAS[name] : [name];
@@ -3195,9 +3280,13 @@ function openSheet(name) {
   if (sheet === 'farm') FARM.back = null;
   for (const o of $$('dialog.sheet[open]:not(.layer)')) if (o !== d) o.close();
   if (tab && !running(sheet)) selectTab(sheet, tab);
-  if (render[sheet]) { if (running(sheet)) deferred.add(sheet); else keep(d, render[sheet]); }
-  if (!d.open) d.showModal();
-  if (sheet === 'wallet') signInSoon();
+  if (sheet === 'wallet' && !SHEET_CODE) loadWalletSheet();
+  else if (render[sheet]) { if (running(sheet)) deferred.add(sheet); else keep(d, render[sheet]); }
+  if (sheet === 'wallet') {
+    if (!d.querySelector('#ws-providers:not([hidden])')) $('#wallet-h').textContent = S.key ? 'Wallet' : 'Sign in';
+    walletSheet.open(document.activeElement, { animate: event?.detail > 0 && matchMedia('(max-width: 640px)').matches });
+    signInSoon();
+  } else if (!d.open) d.showModal();
   paintBack(sheet);
   paintSp();
   syncLink();
@@ -3216,7 +3305,7 @@ function rerender(name) {
   syncLink();
 }
 for (const d of $$('dialog.sheet:not(.layer)')) {
-  backdropClose(d);
+  if (d !== walletSheetDialog) backdropClose(d);
   d.addEventListener('close', () => {
     for (const k of Object.keys(FLASH)) if (FLASH_OF[k] === d.id) delete FLASH[k];
     for (const k of Object.keys(KEPT)) delete KEPT[k];
@@ -3232,7 +3321,7 @@ $('#sheet-act').addEventListener('close', syncLink);
 backdropClose($('#sheet-prove'));
 $('#sheet-prove').addEventListener('close', () => { clearInterval(SP.timer); delete KEPT['sp-amt']; for (const k of Object.keys(FLASH)) if (FLASH_OF[k] === 'sheet-prove') delete FLASH[k]; syncLink(); });
 $('#asset-card').addEventListener('close', () => { assetOpen = null; syncLink(); });
-for (const b of $$('dialog [data-close]')) b.onclick = () => b.closest('dialog').close();
+for (const b of $$('dialog [data-close]:not([data-sheet-close])')) b.onclick = () => b.closest('dialog').close();
 $$('[data-open]').forEach((t) => t.onclick = (e) => { e.preventDefault(); openSheet(t.dataset.open); });
 const TABS = { eth: 'eth-mode', tac: 'tac-mode' };
 const TAB = { eth: 'v1', tac: 'home' };
