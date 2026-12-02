@@ -599,7 +599,7 @@ html:not([data-page="spx"]) {
   & .swc .rcpt:not(.hx-pts .rcpt) > div { display: grid; gap: 4px; align-content: start; padding: 10px 12px 11px; border-radius: 12px; background: var(--field); }
   & .swc .rcpt:not(.hx-pts .rcpt) > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
   & .swc .rcpt:not(.hx-pts .rcpt) dt { font-size: 11.5px; line-height: 1.2; color: color-mix(in srgb, var(--faint, var(--mute)) 78%, var(--ink)); white-space: normal; }   /* (a little toward the text colour: the label was 4.3 to 1 in the dark scheme, under the 4.5 small text asks) */
-  & .swc .rcpt:not(.hx-pts .rcpt) dd { text-align: left; font-size: 13.5px; font-weight: 500; line-height: 1.3; }
+  & .swc .rcpt:not(.hx-pts .rcpt) dd { text-align: left; font-size: 13.5px; font-weight: 500; line-height: 1.3; font-variant-numeric: normal; }   /* (tiles hold no columns: tabular figures only spread the decimal point, "35 . 708") */
   & .swc .rcpt:not(.hx-pts .rcpt) > .total dd { font-size: 15px; font-weight: 650; }
   & .swc .rcpt:not(.hx-pts .rcpt) > .sub { grid-column: 1 / -1; padding: 2px 12px; background: none; }
   & .swc .rcpt:not(.hx-pts .rcpt) > .sub dd { font-size: 12px; font-weight: 400; color: var(--mute); }
