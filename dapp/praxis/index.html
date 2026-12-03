@@ -779,10 +779,10 @@ chmod +x tacit-ceremony-darwin-arm64
     <details class="acc" id="verify">
       <summary>Verify it yourself</summary>
       <div>
-        <p>From phase2-17 onward every contribution can be checked from the files alone. Each file is also pinned on IPFS: <a href="https://tacit-praxis-ceremony.onrender.com/api/mirror" target="_blank" rel="noopener noreferrer">the list with their CIDs</a>. This page checks each receipt's signature in your browser, and <a id="live-link" href="https://tacit-praxis-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">the transcript</a> is the coordinator's own record.</p>
+        <p>From phase2-17 onward every contribution can be checked from the files alone. Each file is also pinned on IPFS: <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/files.json" target="_blank" rel="noopener noreferrer">the list with their CIDs</a>. This page checks each receipt's signature in your browser, and <a id="live-link" href="https://tacit-praxis-ceremony.onrender.com/api/transcript" target="_blank" rel="noopener noreferrer">the transcript</a> is the coordinator's own record.</p>
         <span class="lbl">The files</span>
-        <div class="cmd"><pre>curl -s https://tacit-praxis-ceremony.onrender.com/api/mirror |
-  jq -r '.files | to_entries[] | "\(.value.cid) phase2-\(.key)"' |
+        <div class="cmd"><pre>curl -s https://raw.githubusercontent.com/src-company/tacit/main/ceremony-phase2/final/files.json |
+  jq -r 'to_entries[] | "\(.value.cid) phase2-\(.key)"' |
   while read cid file; do curl -fL -o "$file" "https://ipfs.filebase.io/ipfs/$cid"; done
 shasum -a 256 phase2-*</pre></div>
         <p class="note">phase2-17 to phase2-<span data-head>18</span> from IPFS, about 1 GB each (needs <code>jq</code>).</p>
