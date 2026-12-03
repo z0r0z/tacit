@@ -247,7 +247,8 @@ Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.jso
 
     bitcoin-cli -rpcclienttimeout=0 -named dumptxoutset utxo.dat rollback=H      # txoutset_hash = utxo_hash_serialized_3
 
-It needs the blocks back to `H`, writes a file the size of the UTXO set, and on Core 31 pauses the node's networking while it runs.
+It needs Core 29 or newer (`rollback`) and the blocks back to `H`, writes a file the size of the UTXO set, and on Core 31 pauses the node's
+networking while it runs.
 
 **The block record** (`block-hashes.py`) answers "if SHA-256 became completely broken": agree on the honest chain from before the trouble,
 lock it in, continue with a new hash function. `checkpoints/btc-block-sha3-256.bin` holds a SHA3-256 of every Bitcoin block from genesis
