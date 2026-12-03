@@ -15392,7 +15392,8 @@ function refreshAll() {
   loadAirdrop().then(() => rerender('tac')).catch(() => setFoot('tac', 'Could not read the airdrop'));
   loadFarms().then(() => rerender('farm')).catch(() => {});
   paintPrivateFeet(); paintBtcFoot(); paintPointsFoot();
-  if (S.wallet || S.key) loadPoints(true).then(() => rerender('pts')).catch(() => {});
+  // (opening a wallet runs this twice in a moment: a points read already out for the same addresses is joined, not asked again)
+  if (S.wallet || S.key) loadPoints(!(PTS.q && PTS.q.key === pointsWho().map(([a]) => a).join() && Date.now() - PTS.q.at < 1500)).then(() => rerender('pts')).catch(() => {});
   if (T && S.key) loadBtc().then(() => { rerender('btc'); dashSoon(); }).catch(() => {});
   if (S.key) loadHeld().then(dashSoon, () => {});
   for (const n of SHEETS) rerender(n);
