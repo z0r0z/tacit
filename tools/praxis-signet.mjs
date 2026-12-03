@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Bitcoin end of a one-share Praxis lock (z0r0z/tacit-praxis) on signet.
+// The Bitcoin end of a one-share Praxis lock (praxis/) on signet.
 //
 //   check <header file> <share file>           verify the share's signature and print the lock's address and output key
 //   fund  <share file> <sats> [--send]         pay the lock

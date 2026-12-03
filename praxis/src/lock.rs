@@ -1,0 +1,117 @@
+//! Making and opening one share of a lock. Each maker draws a secp256k1 scalar, publishes its point with a signature by
+//! it, encrypts the scalar to the lock's statement and forgets it. The Bitcoin key of the lock is the sum of the points,
+//! so no maker holds its private key while any one of them has forgotten their share. Opening every share's file with one
+//! accepting proof gives the scalars, and their sum is the private key.
+use crate::ext::Ext;
+use crate::file::{write_header, Header};
+use crate::forms::RingForms;
+use crate::grid::{decrypt, encrypt, sample, Ciphertext};
+use crate::opening::Qap;
+use crate::pairing::Bn254;
+use crate::system::System;
+use ark_bn254::Fr;
+use ark_ff::Field;
+use k256::elliptic_curve::{sec1::ToEncodedPoint, PrimeField as _};
+use k256::schnorr::{signature::hazmat::PrehashVerifier, Signature, SigningKey, VerifyingKey};
+use k256::{ProjectivePoint, PublicKey, Scalar, SecretKey};
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use sha2::{Digest, Sha256};
+
+/// everything a lock fixes besides the seed and the statement
+#[derive(Clone, Copy)]
+pub struct Params {
+    pub n: usize,
+    pub k1: usize,
+    pub k2: usize,
+    pub k: usize,
+    pub d_r: usize,
+    pub g: u64,
+    pub jq: usize,
+}
+
+/// the paper's Table 4, chosen for its own system size and not re-derived for this one
+pub const TABLE4: Params = Params { n: 4608, k1: 192, k2: 12, k: 71, d_r: 64, g: 1_736_375_024_658_487, jq: 11 };
+/// small values for tests; they hide nothing
+pub const TOY: Params = Params { n: 128, k1: 8, k2: 8, k: 1, d_r: 64, g: 64, jq: 3 };
+
+/// every maker of one lock derives the same header
+pub fn header(system: &System<Fr>, p: &Params, seed: [u8; 32], public: [Fr; 5]) -> Header {
+    // the largest divisor of the constraint count up to 12 keeps the remainder in chunks
+    let jr = (1..=12).rev().find(|j| system.core().len() % j == 0).unwrap();
+    Header { unknowns: system.n, n: p.n, k1: p.k1, k2: p.k2, jq: p.jq, jr, k: p.k, d_r: p.d_r, g: p.g, seed, public }
+}
+
+/// what a maker publishes beside the encrypted share
+#[derive(Clone, Debug, PartialEq)]
+pub struct Share {
+    /// the share's point, compressed
+    pub point: [u8; 33],
+    /// BIP340 signature by the share over the header and the point
+    pub proof: [u8; 64],
+}
+
+fn challenge(h: &Header, point: &[u8; 33]) -> [u8; 32] {
+    let mut bytes = b"tacit-praxis/share/v1".to_vec();
+    write_header(&mut bytes, h).expect("a vector takes every write");
+    bytes.extend_from_slice(point);
+    Sha256::digest(&bytes).into()
+}
+
+impl Share {
+    /// whoever published the point knows its scalar (so no maker can cancel another's point)
+    pub fn verify(&self, h: &Header) -> bool {
+        let Ok(key) = VerifyingKey::from_bytes(&self.point[1..]) else { return false };
+        let Ok(sig) = Signature::try_from(&self.proof[..]) else { return false };
+        PublicKey::from_sec1_bytes(&self.point).is_ok() && key.verify_prehash(&challenge(h, &self.point), &sig).is_ok()
+    }
+}
+
+/// draw a share and encrypt it; the scalar and the encryption coins do not leave this function
+pub fn make(system: &System<Fr>, h: &Header) -> (Share, Ciphertext<Fr, Bn254>) {
+    // from the operating system: whoever can guess these can open the lock
+    let mut rng = StdRng::from_entropy();
+    let secret = SecretKey::random(&mut rng);
+    let mut point = [0u8; 33];
+    point.copy_from_slice(secret.public_key().to_encoded_point(true).as_bytes());
+    let scalar: [u8; 32] = secret.to_bytes().into();
+    let aux: [u8; 32] = rng.gen();
+    let signer = SigningKey::from_bytes(&scalar).expect("a nonzero scalar");
+    let sig = signer.sign_prehash_with_aux_rand(&challenge(h, &point), &aux).expect("signing");
+    let share = Share { point, proof: sig.to_bytes() };
+
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(5u64));
+    let grid = h.grid();
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let coins = sample(&mut rng, &q, &ext, &grid, h.g);
+    (share, encrypt(&q, &ext, &grid, &phi, h.g, &coins, scalar))
+}
+
+/// the share's scalar, if the witness opens the file and the result matches the published point
+pub fn open(system: &System<Fr>, values: &[Fr], h: &Header, share: &Share, ct: &Ciphertext<Fr, Bn254>) -> Result<Scalar, &'static str> {
+    if !share.verify(h) { return Err("the share's signature is wrong"); }
+    let witness: Vec<bool> = values.iter().map(|v| *v == Fr::ONE).collect();
+    let q = Qap::setup_cosets(system);
+    let ext = Ext::new(h.n, Fr::from(5u64));
+    let phi = RingForms::<Fr>::from_seed(&h.seed, q.n, h.k, h.d_r);
+    let (bytes, _) = decrypt(&q, &ext, &h.grid(), &phi, ct, &witness).ok_or("this proof does not open the share")?;
+    let scalar = Option::<Scalar>::from(Scalar::from_repr(bytes.into())).ok_or("the share holds no scalar")?;
+    if (ProjectivePoint::GENERATOR * scalar).to_affine().to_encoded_point(true).as_bytes() != share.point {
+        return Err("the share was encrypted wrongly: its scalar does not match its point");
+    }
+    Ok(scalar)
+}
+
+/// the lock's public point: the sum of the shares' points (None if a share does not verify)
+pub fn lock_point(h: &Header, shares: &[Share]) -> Option<[u8; 33]> {
+    let mut sum = ProjectivePoint::IDENTITY;
+    for s in shares {
+        if !s.verify(h) { return None; }
+        sum += PublicKey::from_sec1_bytes(&s.point).ok()?.to_projective();
+    }
+    sum.to_affine().to_encoded_point(true).as_bytes().try_into().ok()
+}
+
+pub fn lock_secret(scalars: &[Scalar]) -> [u8; 32] {
+    scalars.iter().fold(Scalar::ZERO, |a, s| a + s).to_bytes().into()
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deploy and use PraxisLocks (z0r0z/tacit-praxis, sol/) over a signet header relay (contracts/script/TestnetLightRelay.sol).
+// Deploy and use PraxisLocks (praxis/sol/) over a signet header relay (contracts/script/TestnetLightRelay.sol).
 // Calls and claim data come from dapp/praxis/signet/gate.js, the same module the page uses.
 //
 //   deploy  --relay-artifact <forge json> --locks-artifact <forge json> [--anchor <height>] [--salt <32 bytes>] [--dry-run]
