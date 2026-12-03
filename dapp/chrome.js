@@ -225,7 +225,7 @@
       ["links", "Claim links", "/tac/?v=links#pool/send", ""]]],
     "chains": ["Bridge", "Move money between Bitcoin and Ethereum.", [
       ["overview", "Overview", "/#/chains/overview", "Pick what you have and where it should go. Each route shows its time and fee."],
-      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC from Bitcoin can also go fast."],
+      ["bridge", "Bitcoin ⇄ Ethereum", "/#/chains/bridge", "TAC, tETH, cBTC, cUSD or USDT between the chains, both ways, with no provider fee. TAC and tETH from Bitcoin can also go fast."],
       ["btc", "BTC ⇄ ETH swap", "/btc/", "Swap Bitcoin for ETH or back, with a provider. Your ETH arrives private."],
       ["notes", "Bitcoin notes", "/tac/?v=notes#bridge", "Your TAC on Bitcoin, note by note: bring it over, merge or split it, or follow notes still moving."],
       ["fast", "Fast TAC", "/fast/", "TAC from Bitcoin in minutes, through a provider, for a quoted fee.", "bridge"]]],

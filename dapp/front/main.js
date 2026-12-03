@@ -12818,6 +12818,7 @@ function paintHxQ() {
     if (!q.busy) out.textContent = HX.tab === 'bridge' && hxMoveFixed() && !q.fast ? '—' : q.out ?? '0';
     out.classList.toggle('busy', !!q.busy);
     out.classList.toggle('ph', !q.busy && (q.out == null || out.textContent === '—'));
+    if (!q.busy && HX.tab === 'bridge' && hxMoveFixed()) { const say = $('#hx .f .say'); if (say) say.textContent = q.rows?.length ? 'whole notes, picked below' : 'whole notes'; }
     if (out.classList.contains('big')) { const n = out.textContent.length; out.classList.toggle('long', n > 8); out.classList.toggle('longer', n > 11); }
   }
   const steps = $('.hx-brs');
@@ -14617,7 +14618,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=387f62e6').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=d5c39b23').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -14684,7 +14685,7 @@ function hxLeadPaint() {
   else if (hk === 'shield' && /^w?tac>/.test(mk || '')) t = 'TAC: the DeFi pool to trade and farm, or the Tacit chain to stake and pay.';
   else if (hk === 'shield') t = br ? 'From Bitcoin into the private pool.' : 'Into the pool. Then swap, send, earn.';
   else if (hk === 'withdraw') t = br ? 'Out of the pool to Bitcoin.' : 'Out of the pool to any address.';
-  else if (hk === 'swap' && SWC.card?.params?.()?.get('from-at') === 'btc' && SWC.card?.params?.()?.get('to-at') === 'btc') t = 'tETH and TAC on Bitcoin: swap, or add to the pool.';
+  else if (hk === 'swap' && SWC.card?.params?.()?.get('from-at') === 'btc' && SWC.card?.params?.()?.get('to-at') === 'btc') t = 'tETH and TAC on Bitcoin, in one pool.';
   else if (hk === 'swap') t = SWC.card?.atomic ? 'Bitcoin and ETH, swapped directly, either way.' : SWC.card?.params?.()?.get('private') ? 'Private: nothing links the two sides.' : 'Best onchain price. Turn on Swap privately to hide where it goes.';
   else if (hk === 'send') t = HX.ask ? 'A link anyone can pay you with.' : hxBtcX(HX.send) ? `${hxSendOf()[1]} on Bitcoin, to any tacit1 address or name.` : hxSendBtc() ? 'Sats to any Bitcoin or tacit1 address.' : hxIsLp() ? 'A share of a farm, sent privately.' : hxSendWallet() ? 'tacit1 is paid privately, 0x in the open.' : 'tacit1 stays private. An 0x address leaves the pool.';
   else if (hk === 'earn') t = SPXP ? 'Farm with SPX, ETH or TAC, privately. This supports the Tacit privacy protocol.' : HX.from === 'ether' ? 'ETH into a farm, privately. TAC every day.' : 'Private tETH into a farm. TAC every day.';

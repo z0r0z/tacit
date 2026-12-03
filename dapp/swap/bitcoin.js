@@ -3,7 +3,7 @@
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
 import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
 import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=397ae5fe';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=587be29d';
 
 const BTC_MODULE = '/trade/btc.js?cb=2bc3183f';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -461,7 +461,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     host,
     ctx: {
       T: () => T, unlocked, unlock: () => unlock(), fund, bal: (aid) => L.bal[aid], sats: () => L.sats, swapNeed: () => L.need, notes: () => L.notes, notify,
-      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'), market: mkt, marketTried: () => L.mktTried,
+      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'), swapOpen: () => !laneHold(), market: mkt, marketTried: () => L.mktTried,
       move: (aid) => { const i = readyNote(aid); if (i >= 0 && !L.busy) { L.asking = i; paint(); paintBridged(); readMoveNeed().then(() => { if (L.asking != null) paintBridged(); }); } },
     },
   });
