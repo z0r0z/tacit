@@ -32,7 +32,9 @@ dapp.wallet.priv = SK; dapp.wallet.pub = secp.getPublicKey(SK, true); dapp.walle
 const ADDR = dapp.wallet.address();
 const TAPROOT = bech32m.encode('bc', [1, ...bech32m.toWords(dapp.wallet.pub.slice(1))]);
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
+// (read as if confirmed after block 978512, up to which a pool output is credited from the pool's records without the checked set)
 const ADD = JSON.parse(readFileSync(new URL('./fixtures/amm-add-tx-79f7.json', import.meta.url), 'utf8'));
+ADD.status = { ...ADD.status, block_height: 978593 };
 const TXID = ADD.txid;
 
 const script = Buffer.from(ADD.vin[0].witness[1], 'hex');
@@ -56,10 +58,10 @@ globalThis.fetch = async (url, opts = {}) => {
     if (rpc.method === 'eth_getStorageAt') return json({ jsonrpc: '2.0', id: rpc.id, result: '0x' + '00'.repeat(32) });
     return json({ jsonrpc: '2.0', id: rpc.id, error: { code: -32601, message: 'mock' } });
   }
-  if (u.includes('/amm/op-accepted')) return json({ accepted: false, op: 'lp_add_refund', height: 978393, outputs: null, refund: { outputs }, since_height: 1, scanned_height: 978400 });
+  if (u.includes('/amm/op-accepted')) return json({ accepted: false, op: 'lp_add_refund', height: 978593, outputs: null, refund: { outputs }, since_height: 1, scanned_height: 978600 });
   if (u.includes('/scripthash/')) return json([]);
   if (u.endsWith('/v1/fees/recommended')) return json({ fastestFee: 3, halfHourFee: 2, hourFee: 1, economyFee: 1, minimumFee: 1 });
-  if (u.includes(`/address/${TAPROOT}/utxo`)) return json([1, 2].map((vout) => ({ txid: TXID, vout, value: 546, status: { confirmed: true, block_height: 978393 } })));
+  if (u.includes(`/address/${TAPROOT}/utxo`)) return json([1, 2].map((vout) => ({ txid: TXID, vout, value: 546, status: { confirmed: true, block_height: 978593 } })));
   if (u.includes(`/address/${ADDR}/utxo`)) { dapp._testClearRecentSpends(); return json([{ txid: 'ee'.repeat(32), vout: 0, value: 5_000_000, status: { confirmed: true } }]); }
   if (method === 'POST' && u.endsWith('/tx')) { if (!broadcasts.includes(opts.body)) broadcasts.push(opts.body); return new Response('0'.repeat(64), { status: 200 }); }
   if (/\/outspend\/\d+$/.test(u)) return json({ spent: false });
@@ -79,12 +81,12 @@ ok(tac.notes.length === 1 && tac.notes[0].vout === 2 && tac.notes[0].amount === 
 // that has reached the add's block without this note must refuse the move with nothing sent, then the set holding it lets it go.
 const { keccak_256 } = await import('@noble/hashes/sha3');
 const leafOf = (o) => { const a = secp.ProjectivePoint.fromHex(o.commitment).toAffine(); const be = (n) => n.toString(16).padStart(64, '0'); return { commitmentHash: bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))), asset: o.asset_id, authKey: '00'.repeat(32), bound: false }; };
-dapp._testSetTrackedNotes({ height: 978500, size: 0, get: () => null });
+dapp._testSetTrackedNotes({ height: 978700, size: 0, get: () => null });
 let refused = null;
 await dapp.moveBridgedNote({ txid: TXID, assetIdHex: TAC }).catch((e) => { refused = e; });
 ok(!!refused && broadcasts.length === 0, 'a returned note the bridge does not hold is not moved, and nothing is sent', refused ? String(refused.message) : `${broadcasts.length} sent`);
 const held = new Map(outputs.map((o) => [`${TXID}:${o.vout}`, leafOf(o)]));
-dapp._testSetTrackedNotes({ height: 978500, size: held.size, get: (t, v) => held.get(`${t}:${v}`) || null });
+dapp._testSetTrackedNotes({ height: 978700, size: held.size, get: (t, v) => held.get(`${t}:${v}`) || null });
 // the page's Notes tab names the note by its transaction alone
 let err = null;
 await dapp.moveBridgedNote({ txid: TXID, assetIdHex: TAC }).catch((e) => { err = e; });
