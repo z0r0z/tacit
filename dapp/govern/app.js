@@ -9,7 +9,7 @@ import { openBtcWallet } from '/trade/btc-session.js?cb=5084650c';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';
 import { secp, keccak_256, bytesToHex, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, delegateMessage } from '/govern/message.js?cb=7d912cb1';
+import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage, proposeBindId, delegateMessage } from '/govern/message.js?cb=a81f3d7c';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
@@ -21,13 +21,15 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 //   loaded only then, proves the TAC they held clears a tier without showing the exact amount: the same proof the classic app makes.
 //   Tacit chain: the same Tacit wallet also holds TAC on the Tacit chain; chain.js (loaded only for that) proves, with the chain's own spend proof that
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
+//   Opening a proposal from an Ethereum wallet that holds under the floor takes the same kind of proof for the rest: the API records the tier, not the notes.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
 const TACIT_URL = '/tacit.js?cb=793d9e4c';
-const CHAIN_URL = '/govern/chain.js?cb=77424806';
+const CHAIN_URL = '/govern/chain.js?cb=6047368d';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
   filter: 'active', list: null, loadErr: '', p: null, route: { name: 'list' }, draft: null, choice: undefined, busy: false, tip: false, note: '', bad: false,
+  chainOpen: undefined,                                           // whether the API counts Tacit chain TAC toward opening a proposal
   bal: null, weight: undefined,                                   // Ethereum: TAC now, and at the open proposal's snapshot (18 decimals)
   btc: null, btcReading: false, btcErr: '',                       // Bitcoin: TAC held by the open Tacit wallet (8 decimals)
   coins: null,                                                    // and how it is held: { coins, provable, maxCoins }, a proof combines at most maxCoins of them
@@ -72,7 +74,7 @@ async function getJson(path, init) {
 async function loadList({ quiet = false } = {}) {
   if (!quiet) { S.loadErr = ''; render(); }
   let read = false;
-  try { S.list = (await getJson('/proposals')).proposals || []; S.loadErr = ''; read = true; } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
+  try { const j = await getJson('/proposals'); S.list = j.proposals || []; S.chainOpen = j.chain_open === true; S.loadErr = ''; read = true; } catch { if (!quiet || !S.list) S.loadErr = 'Could not load proposals. Try again in a moment.'; }
   // the dot on $TAC is for an open vote this browser has not shown: the list read here is what is open, and listing it is showing it
   if (read) { keepOpen(S.list); if (S.route.name === 'list') markSeen(openOf(S.list).map((p) => p.id)); }
   if (S.route.name === 'list') { render(); if (chainOpenList()) readChain(null); }
@@ -124,6 +126,11 @@ async function probeDelegation() {
   try { await getJson('/delegation?address=0x0000000000000000000000000000000000000001'); S.dg.avail = true; }
   catch (e) { if (e.status === 404 || e.status === 405) S.dg.avail = false; }
   render();
+}
+// asked once when the new-proposal form is the first thing opened (otherwise the list has said it)
+async function probeChainOpen() {
+  if (S.chainOpen !== undefined) return;
+  try { S.chainOpen = (await getJson('/proposals')).chain_open === true; render(); } catch { /* asked again with the next list */ }
 }
 // the TAC the open Tacit wallet holds on Bitcoin (a scan of its coins, done by tacit.js)
 let btcSeq = 0;
@@ -401,7 +408,7 @@ function renderSide() {
       ${bt ? (S.btcErr ? `<p class="status err">${esc(S.btcErr)} <button class="linkbtn" type="button" id="btc-retry">Retry</button></p>` : '') : '<button class="btn ghost" type="button" id="side-tacit">Open Tacit wallet</button>'}
     </div>
     ${bt && (CH.worth != null || CH.reading || CH.err) ? `<div class="acct">
-      <div class="acct-h">${face(keyS.key.pubHex, 40)}<div><span class="lane c">Tacit chain</span><b class="num">${CH.worth != null ? `${esc(fmtTac(CH.worth))} TAC` : CH.reading ? 'Reading…' : '—'}</b><small>${CH.err ? esc(CH.err) : CH.pq?.elsewhere ? 'Your PQ ID’s notes are on another device.' : 'Counts on proposals that take chain votes'}</small></div></div>
+      <div class="acct-h">${face(keyS.key.pubHex, 40)}<div><span class="lane c">Tacit chain</span><b class="num">${CH.worth != null ? `${esc(fmtTac(CH.worth))} TAC` : CH.reading ? 'Reading…' : '—'}</b><small>${CH.err ? esc(CH.err) : CH.pq?.elsewhere ? 'Your PQ ID’s notes are on another device.' : S.chainOpen ? 'Votes, and counts toward opening a proposal' : 'Counts on proposals that take chain votes'}</small></div></div>
     </div>` : ''}
     <div class="side-rule"></div>
     <div class="kv"><span>To open a proposal</span><b class="num">${PROPOSE_FLOOR_TAC} TAC</b></div>
@@ -604,10 +611,38 @@ function detailView() {
     ${p.cid ? `<p class="note"><a href="https://ipfs.filebase.io/ipfs/${esc(p.cid)}" target="_blank" rel="noopener">The proposal on IPFS</a></p>` : ''}`;
 }
 
+// What the connected wallet counts toward the floor, in TAC units (8 dp): what it holds, and what is handed to it with the right to open proposals.
+// (The API counts both at the snapshot.) null until the balance is read.
+function ethCounts(wei = S.bal) {
+  if (wei == null) return null;
+  const handed = (S.dg.toYou?.delegators || []).filter((x) => x.rights === 'all').reduce((a, x) => a + big(x.weight), 0n);
+  return wei / 10n ** 10n + handed;
+}
+function ethShort() {
+  const has = ethCounts();
+  return has == null ? null : has >= floorBtc ? 0n : floorBtc - has;
+}
+// Under the floor: how Tacit chain TAC can make up the rest, and what that shows.
+function topUpNote(short) {
+  if (!short || S.chainOpen !== true) return '';
+  const lead = `This wallet counts ${esc(fmtTac(ethCounts()))} TAC, ${esc(fmtTac(short))} short.`;
+  let rest;
+  if (!tacitOn()) rest = 'Tacit chain TAC can make up the rest. <button class="linkbtn" type="button" id="f-tacit">Open Tacit wallet</button>';
+  else if (CH.err) rest = `${esc(CH.err)} <button class="linkbtn" type="button" id="f-chain-retry">Retry</button>`;
+  else if (CH.worth == null) rest = 'Reading your Tacit chain TAC…';
+  else if (CH.worth < short) rest = `Your Tacit chain TAC (${esc(fmtTac(CH.worth))}) is not enough to make up the rest.`;
+  else {
+    const tier = TIERS.find((t) => t >= short);
+    rest = `Your Tacit chain TAC makes up the rest. A proof made on this page shows you hold at least ${esc(fmtTac(tier ?? short))} TAC there, not the amount, and spends nothing. The proposal records that next to your address.`;
+  }
+  return `<p class="note" id="f-topup" style="margin:6px 0 0">${lead} ${rest}</p>`;
+}
+
 const DURATIONS = [['86400', '1d'], ['259200', '3d'], ['604800', '7d'], ['1209600', '14d'], ['2592000', '30d']];
 function newView() {
   const d = S.draft || (S.draft = { title: '', body: '', category: 'general', dur: '604800', quorum: '', yes: [''], no: [''] });
-  const ethOk = !!W.account && S.bal != null && S.bal >= floorEth, btcOk = tacitOn() && S.btc != null && provableTac() >= floorBtc;
+  const short = ethShort(), topUp = !!short && S.chainOpen === true && tacitOn() && CH.worth != null && CH.worth >= short;
+  const ethOk = !!W.account && (short === 0n || topUp), btcOk = tacitOn() && S.btc != null && provableTac() >= floorBtc;
   const from = S.from && ((S.from === 'eth' && W.account) || (S.from === 'btc' && tacitOn())) ? S.from : btcOk && !ethOk ? 'btc' : W.account ? 'eth' : tacitOn() ? 'btc' : 'eth';
   const on = from === 'eth' ? !!W.account : tacitOn();
   const known = from === 'eth' ? S.bal != null : S.btc != null;
@@ -629,7 +664,7 @@ function newView() {
         <div class="f"><span class="lbl">Voting open for</span><div class="seg" role="radiogroup" aria-label="Voting open for">${DURATIONS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${d.dur === v}" class="${d.dur === v ? 'on' : ''}" data-dur="${v}">${l}</button>`).join('')}</div></div>
         <label class="f"><span class="lbl">Quorum <i class="cnt">optional</i></span><span class="unit"><input class="fld" id="f-quorum" inputmode="numeric" placeholder="None" value="${esc(d.quorum)}"><i>TAC</i></span></label>
       </div>
-      <div class="f"><span class="lbl">Open it from <i class="cnt">${PROPOSE_FLOOR_TAC} TAC held</i></span>${fromRow}</div>
+      <div class="f"><span class="lbl">Open it from <i class="cnt">${PROPOSE_FLOOR_TAC} TAC held</i></span>${fromRow}${from === 'eth' && W.account ? topUpNote(short) : ''}</div>
       <button class="btn" type="submit" id="f-go" ${S.busy || (on && known && !enough) ? 'disabled' : ''}>${esc(label)}</button>
       <p class="status" id="note" aria-live="polite"></p>
     </form>`;
@@ -805,6 +840,10 @@ function wire(root) {
     root.querySelectorAll('[data-dur]').forEach((b) => { b.onclick = () => { keep(); d.dur = b.dataset.dur; render(); }; });
     root.querySelectorAll('[data-from]').forEach((b) => { if (b.tagName === 'BUTTON') b.onclick = () => { keep(); S.from = b.dataset.from; render(); }; });
     form.onsubmit = (e) => { e.preventDefault(); keep(); openProposal(form.dataset.from); };
+    $('#f-tacit', root)?.addEventListener('click', () => { keep(); signIn(); });
+    $('#f-chain-retry', root)?.addEventListener('click', () => { CH.err = ''; render(); });
+    // the chain is read only when the form needs it to make up the floor
+    if (form.dataset.from === 'eth' && S.chainOpen === true && W.account && ethShort() && tacitOn() && CH.worth == null && !CH.reading && !CH.err) setTimeout(() => readChain(null), 0);
   }
 }
 
@@ -872,9 +911,7 @@ async function openProposal(from) {
   try {
     let j;
     if (from === 'eth') {
-      const sig = await conn.wallet.signMessage(await proposeMessage(c), W.account);
-      say('Opening your proposal…');
-      j = await getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...c, kind: 'public', eth_sig: sig }) });
+      j = ethShort() && S.chainOpen === true && tacitOn() ? await openWithChain(c) : await openFromEth(c);
     } else {
       say(`Proving you hold ${PROPOSE_FLOOR_TAC} TAC…`);
       const reading = (asks) => { if (S.route.name === 'new') say(`Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`); };
@@ -883,8 +920,53 @@ async function openProposal(from) {
     S.busy = false; S.draft = null; S.list = null; location.hash = j.id;
   } catch (e) {
     S.busy = false; render();
-    say(e.userStopped || e.unlockCancelled ? declinedWords(e, 'Nothing was sent.') : plain(e), !e.userStopped);
+    say(e.userStopped || e.unlockCancelled ? declinedWords(e, 'Nothing was sent.') : plain(e, from === 'eth' ? 'open' : ''), !e.userStopped);
   }
+}
+const postProposal = (body) => getJson('/proposals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function openFromEth(c) {
+  const sig = await conn.wallet.signMessage(await proposeMessage(c), W.account);
+  say('Opening your proposal…');
+  return postProposal({ ...c, kind: 'public', eth_sig: sig });
+}
+// the snapshot to prove chain TAC against; the first to ask may wait while the API reads the chain up to it
+async function proposeSnapshot() {
+  const t0 = Date.now();
+  for (;;) {
+    try { return await getJson('/propose-snapshot'); }
+    catch (e) {
+      if (e.status !== 503 || !e.body?.preparing || Date.now() - t0 > 120e3) throw e;
+      say('The API is still reading the chain up to the snapshot…');
+      await sleep(Math.min(20, Math.max(3, Number(e.body.retry_after) || 8)) * 1000);
+    }
+  }
+}
+// Open from the Ethereum wallet with Tacit chain TAC making up the floor: the wallet signs the proposal, the chain notes prove the rest.
+async function openWithChain(c) {
+  const who = W.account;
+  say('Reading your TAC at the snapshot…');
+  const s = await proposeSnapshot();
+  let wei = S.bal;
+  try { const raw = await balanceCall(who, `0x${s.eth_snapshot_block.toString(16)}`); if (/^0x[0-9a-fA-F]{64}$/.test(raw || '')) wei = BigInt(raw); } catch { /* the balance now stands in */ }
+  const need = big(s.floor) - (ethCounts(wei) ?? 0n);
+  if (need <= 0n) return openFromEth(c);
+  const h = await chainOpen();
+  const plan = await h.openPlan({ snapshot: s.snapshot, need });
+  if (!plan.enough) {
+    throw new Error(!plan.eligible ? 'None of your Tacit chain TAC counts at the snapshot yet. TAC that just arrived counts after a few minutes.'
+      : `Your Tacit chain notes can show ${fmtTac(plan.weight)} TAC at the snapshot and ${fmtTac(need)} more is needed. Merging your notes on the chain page can raise what they show.`);
+  }
+  say('Waiting for your wallet…');
+  const message = await proposeMessage(c);
+  const sig = await conn.wallet.signMessage(message, who);
+  // the time is signed into every proof, so it is fixed once, before the first
+  const issued = Math.floor(Date.now() / 1000);
+  const bindId = await proposeBindId({ message, proposer: who, snapshotHeight: s.snapshot_height, ethBlock: s.eth_snapshot_block });
+  const total = plan.maxTier ? 1 : plan.proofs.length, say1 = (i) => say(`Proving your Tacit chain TAC, ${i} of ${total}… up to a minute each on this page. Keep it open.`);
+  say1(1);
+  const proofs = await h.openProve({ bindId, issued, snapshot: s.snapshot, maxTier: plan.maxTier, onProgress: (o) => { if (o.phase === 'start') say1(o.proof); } });
+  say('Opening your proposal…');
+  return postProposal({ ...c, kind: 'public', eth_sig: sig, chain_weight: { snapshot_height: s.snapshot_height, eth_snapshot_block: s.eth_snapshot_block, issued, proofs } });
 }
 async function finalize() {
   S.busy = true; render();
@@ -894,6 +976,9 @@ async function finalize() {
 // the API's words, said plainly
 function plain(e, lane = '') {
   const m = String(e.message || 'Something went wrong.');
+  // opening with chain TAC: the API's sentences about proofs and their time are about the opening, not a vote
+  if (lane === 'open' && /too far from now|snapshot went stale/.test(m)) return 'That took too long and went stale. Press again to start it fresh.';
+  if (lane === 'open' && /a note was spent by the snapshot/.test(m)) return 'The API sees one of these notes as spent at the snapshot. Reload and try again.';
   // a Tacit chain ballot's own words come first: the same API sentence means another thing for a Bitcoin vote
   if (lane === 'chain' && /a note was spent by the snapshot/.test(m)) return 'The API sees one of these notes as spent when the proposal opened, so it cannot count. Reload and try again.';
   if (e.code === 'gov-too-many-coins') return `Your TAC is in ${e.coins} coins and one vote combines up to ${e.maxCoins}, so it cannot show that much at once. Pick a lower amount, or gather your TAC into fewer coins.`;
@@ -923,7 +1008,7 @@ function route() {
   const h = location.hash.replace(/^#/, '');
   S.choice = undefined; S.weight = undefined; S.note = ''; S.steps = {}; S.tierOwn = false; S.own = ''; S.tip = false;
   if (/^[0-9a-f]{64}$/.test(h)) { S.route = { name: 'detail', id: h }; loadProposal(h); }
-  else if (h === 'new') { S.route = { name: 'new' }; render(); }
+  else if (h === 'new') { S.route = { name: 'new' }; render(); probeChainOpen(); }
   else if (h === 'delegate') { S.route = { name: 'delegate' }; render(); readDelegation(); }
   else { S.route = { name: 'list' }; loadList(); }
   if (S.bal == null) readBalance();

@@ -40,7 +40,7 @@ import { ipBucket } from './ip-bucket.js';
 import { hexToBytes, bytesToHex, concatBytes } from '@noble/hashes/utils';
 import { TAC as PRECISION_TAC, FARM, POOL } from '../../dapp/trade/farm-read.js';
 import { readPrecisionTacStake } from '../../dapp/discord/holdings.js';
-import { buildGovChain } from './gov-chain.js';
+import { buildGovChain, govChainProposeId } from './gov-chain.js';
 
 const enc = (s) => new TextEncoder().encode(s);
 
@@ -198,6 +198,10 @@ export function buildGovernance(deps) {
   // the tip, then builds a proof before submitting). A looser bound lets a proposer pick a snapshot hours
   // old, which opens a window to count the same TAC on Bitcoin and again on Ethereum after bridging it.
   const GOV_SNAPSHOT_MAX_AGE = 1;
+  // Opening with Tacit chain TAC: the proof is made against a snapshot the API handed out, before the proposal is sent. It may be this many Bitcoin
+  // blocks behind the tip when it arrives, since making a proof can take minutes.
+  const GOV_CHAIN_OPEN_MAX_AGE = 2;
+  const GOV_CHAIN_OPEN_TTL_S = 3 * 3600;         // how long a handed-out snapshot is remembered (the block bound above is the real limit)
   const GOV_ERC20_TO_BASE = 10n ** 10n;          // TAC ERC-20 wei (18 dp) per base unit (8 dp)
   // The multisig that carries out passed proposals; an execution link must be a transaction to it.
   const GOV_EXEC_MULTISIG_DEFAULT = '0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2';
@@ -223,8 +227,12 @@ export function buildGovernance(deps) {
   const dKey = (net, a) => `gov:d:${net}:${a}`;
   const drPrefix = (net, to) => `gov:dr:${net}:${to}:`;
   const dbKey = (net, id, a) => `gov:db:${net}:${id}:${a}`;
+  // the snapshots handed out for opening with chain TAC: the newest, and each by its Bitcoin height and Ethereum block
+  const plKey = (net) => `gov:pl:${net}`;
+  const ptKey = (net, h, b) => `gov:pt:${net}:${h}:${b}`;
 
   function nowS() { return Math.floor(Date.now() / 1000); }
+  const proposeFloor = (env) => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } };
 
   // Cloudflare KV.list returns at most 1000 keys per call. Walk the cursor so
   // tallies/snapshots never silently truncate a popular proposal. Bounded by
@@ -753,7 +761,7 @@ export function buildGovernance(deps) {
     out.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
     const status = url.searchParams.get('status');
     const filtered = status ? out.filter((p) => p.status === status) : out;
-    return jsonResponse({ proposals: filtered }, 200, cors);
+    return jsonResponse({ proposals: filtered, chain_open: !!(chain && govTacErc20(env, network) && chain.enabled(env, network)) }, 200, cors);
   }
 
   async function getProposal(env, network, idHex, url, cors) {
@@ -814,7 +822,10 @@ export function buildGovernance(deps) {
 
     // An Ethereum holder opens a proposal with a wallet signature: the signer must have held the floor of
     // public TAC at the Ethereum snapshot. The Bitcoin snapshot is the server's own current tip.
-    let ethSnapEarly = null, ethProposer = null, tipEarly = null;
+    // `chain_weight` { snapshot_height, eth_snapshot_block, issued, proofs }: Tacit chain TAC counted with it, proven against a snapshot this API
+    // handed out (GET /governance/propose-snapshot).
+    let ethSnapEarly = null, ethProposer = null, tipEarly = null, chainTier = null;
+    const chainWeight = ethProposal && body.chain_weight && typeof body.chain_weight === 'object' ? body.chain_weight : null;
     if (ethProposal) {
       const token = govTacErc20(env, network);
       if (!token) return jsonResponse({ error: 'public ETH proposals not enabled (TAC ERC20 not live on this network yet)' }, 501, cors);
@@ -822,19 +833,42 @@ export function buildGovernance(deps) {
       if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'eth_sig (65-byte hex) required' }, 400, cors);
       try { ethProposer = recoverEthAddr(govEthProposeMessage({ network, title, body: text, choices, category, voting_ends_at: endsAt, quorum, exec_target: execTarget, exec_note: execNote }), ethSig); }
       catch (e) { return jsonResponse({ error: 'eth sig recover failed: ' + (e.message || 'unknown') }, 400, cors); }
-      // The Bitcoin snapshot is this tip, so the Ethereum one is aligned to its block time.
+      // The Bitcoin snapshot is this tip, so the Ethereum one is aligned to its block time. With chain TAC, both are the ones the proof was made against.
       for (let i = 0; i < 2 && tipEarly === null; i++) { try { tipEarly = await fetchTipHeight(env, network); } catch { tipEarly = null; } }
-      ethSnapEarly = await ethSnapshot(env, network, tipEarly === null ? null : await btcBlockTime(env, network, tipEarly));
+      if (chainWeight) {
+        if (!chain || !chain.enabled(env, network)) return jsonResponse({ error: 'Tacit chain TAC cannot count here' }, 501, cors);
+        if (tipEarly === null) return jsonResponse({ error: 'chain tip unavailable, retry shortly' }, 502, cors);
+        const h = chainWeight.snapshot_height, b = chainWeight.eth_snapshot_block;
+        const handed = Number.isSafeInteger(h) && Number.isSafeInteger(b) ? await env.REGISTRY_KV.get(ptKey(network, h, b), 'json') : null;
+        if (!handed || h > tipEarly || h < tipEarly - GOV_CHAIN_OPEN_MAX_AGE) return jsonResponse({ error: 'that took too long and its snapshot went stale, try again' }, 409, cors);
+        ethSnapEarly = { eth_snapshot_block: handed.eth_snapshot_block, snapshot_leaf_count: handed.snapshot_leaf_count, snapshot_leaf_block: handed.snapshot_leaf_block };
+        if (ethSnapEarly.snapshot_leaf_count === null) {
+          const count = await leafCountAt(env, network, ethSnapEarly.eth_snapshot_block);
+          if (count !== null) { ethSnapEarly.snapshot_leaf_count = count; ethSnapEarly.snapshot_leaf_block = ethSnapEarly.eth_snapshot_block; }
+        }
+        tipEarly = h;      // the snapshot's own height from here on: its age against the tip was held above
+      } else {
+        ethSnapEarly = await ethSnapshot(env, network, tipEarly === null ? null : await btcBlockTime(env, network, tipEarly));
+      }
       if (!Number.isInteger(ethSnapEarly.eth_snapshot_block)) return jsonResponse({ error: 'Ethereum snapshot unavailable, retry shortly' }, 502, cors);
       const bal = await readErc20Balance(env, network, token, ethProposer, ethSnapEarly.eth_snapshot_block);
       if (bal === null) return jsonResponse({ error: 'balance read at the snapshot block failed (needs an archive RPC: GOV_ETH_ARCHIVE_RPC)' }, 502, cors);
-      const floorBase = (() => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } })();
+      const floorBase = proposeFloor(env);
       // TAC that holders have handed over together with the right to open proposals counts toward the floor
       let held = bal / GOV_ERC20_TO_BASE;
       if (held < floorBase) {
         const dres = await delegatorsOf(env, network, ethSnapEarly, ethProposer, nowS(), 'all', { stopAt: floorBase - held });
         if (!dres.ok) return jsonResponse({ error: dres.reason }, dres.status, cors);
         held += dres.total;
+      }
+      // Still short: what the opener proves from the Tacit chain at the same Ethereum block. TAC there is in the chain's contract, in no wallet.
+      if (held < floorBase && chainWeight) {
+        const message = govEthProposeMessage({ network, title, body: text, choices, category, voting_ends_at: endsAt, quorum, exec_target: execTarget, exec_note: execNote });
+        const bindId = govChainProposeId({ message, proposer: ethProposer, snapshotHeight: tipEarly, ethBlock: ethSnapEarly.eth_snapshot_block });
+        const v = await chain.verifyOpening(env, network, ethSnapEarly.eth_snapshot_block, bindId, { issued: chainWeight.issued, proofs: chainWeight.proofs });
+        if (!v.ok) return jsonResponse({ error: v.reason, ...(v.preparing ? { preparing: true, retry_after: v.retry_after } : {}) }, v.status || 403, cors);
+        chainTier = v.weight;
+        held += v.weight;
       }
       if (held < floorBase) return jsonResponse({ error: `opening a proposal needs ${floorBase / TAC} TAC held at the snapshot, or handed to you with the right to open proposals` }, 403, cors);
     }
@@ -859,7 +893,7 @@ export function buildGovernance(deps) {
     // proposer must clear the propose floor AND authorise this exact content
     let proposerTier = null;
     if (!ethProposal) {
-      const minPropose = (() => { try { const t = BigInt(env.GOV_PROPOSE_MIN_BASE || '0'); return t > 0n ? t : GOV_PROPOSE_MIN_DEFAULT; } catch { return GOV_PROPOSE_MIN_DEFAULT; } })();
+      const minPropose = proposeFloor(env);
       let envBytes;
       try { envBytes = hexToBytes(envelopeHex); } catch { return jsonResponse({ error: 'bad envelope hex' }, 400, cors); }
       const v = await verifyThresholdAttestation(env, envBytes, GOV_PROPOSE_DOMAIN, proposeScopeId(contentHash), minPropose, network);
@@ -879,7 +913,9 @@ export function buildGovernance(deps) {
     // pin the canonical proposal blob to IPFS
     // the step its Bitcoin votes may prove in, fixed here so that it is the same for every voter from the first vote to the last
     const steps = { tier_step: GOV_TIER_STEP.toString() };
-    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, ...steps, choice_rule: GOV_CHOICE_RULE, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null };
+    // what the opener showed from the Tacit chain, when it was needed: the tier, not the notes
+    const shown = chainTier !== null ? { proposer_chain_tier: chainTier.toString() } : {};
+    const blob = { schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, ...steps, choice_rule: GOV_CHOICE_RULE, created_at: nowS(), proposer_tier: proposerTier !== null ? proposerTier.toString() : null, ...shown };
     let pinned;
     try { pinned = await pinFileToIpfs(env, enc(JSON.stringify(blob)), 'application/json', 'tacit-gov-proposal'); }
     catch (e) { return jsonResponse({ error: e.msg || 'pin failed' }, e.status || 502, cors); }
@@ -887,7 +923,7 @@ export function buildGovernance(deps) {
     const record = {
       schema: 'tacit-governance-proposal-v1', id: idHex, ...content, ...ethSnap, ...steps, choice_rule: GOV_CHOICE_RULE,
       created_at: nowS(), cid: pinned.cid, proposer_tier: proposerTier !== null ? proposerTier.toString() : null,
-      tally: emptyTally(choices.length), finalized: false,
+      ...shown, tally: emptyTally(choices.length), finalized: false,
     };
     await env.REGISTRY_KV.put(pKey(network, idHex), JSON.stringify(record));
     await env.UPLOAD_KV.put(kvKey, String(prior + 1), { expirationTtl: 90000 });
@@ -1157,6 +1193,28 @@ export function buildGovernance(deps) {
     if (!r.ok) return jsonResponse({ error: r.reason, ...(r.preparing ? { preparing: true, retry_after: r.retry_after } : {}) }, r.status || 502, cors);
     return jsonResponse({ ok: true, snapshot: r.snapshot, tiers: GOV_TIERS.map(String) }, 200, cors);
   }
+  // GET /governance/propose-snapshot: what to prove Tacit chain TAC against when opening a proposal. One is picked per Bitcoin block, the same two
+  // snapshots an opening without chain TAC would get, and remembered so that the proposal can be checked against it.
+  async function proposeSnapshot(env, network, cors) {
+    if (!chain || !govTacErc20(env, network) || !chain.enabled(env, network)) return jsonResponse({ error: 'Tacit chain TAC cannot count here' }, 501, cors);
+    let tip = null;
+    for (let i = 0; i < 2 && tip === null; i++) { try { tip = await fetchTipHeight(env, network); } catch { tip = null; } }
+    if (tip === null) return jsonResponse({ error: 'chain tip unavailable, retry shortly' }, 502, cors);
+    let pick = await env.REGISTRY_KV.get(plKey(network), 'json');
+    if (!pick || pick.snapshot_height !== tip) {
+      const ts = await btcBlockTime(env, network, tip);
+      if (ts === null) return jsonResponse({ error: 'the Bitcoin block time could not be read, retry shortly' }, 502, cors);
+      const snap = await ethSnapshot(env, network, ts);
+      if (!Number.isInteger(snap.eth_snapshot_block)) return jsonResponse({ error: 'Ethereum snapshot unavailable, retry shortly' }, 502, cors);
+      pick = { snapshot_height: tip, ...snap };
+      // by its own key first: whoever reads it as the newest must find it there
+      await env.REGISTRY_KV.put(ptKey(network, tip, pick.eth_snapshot_block), JSON.stringify(pick), { expirationTtl: GOV_CHAIN_OPEN_TTL_S });
+      await env.REGISTRY_KV.put(plKey(network), JSON.stringify(pick), { expirationTtl: GOV_CHAIN_OPEN_TTL_S });
+    }
+    const r = await chain.snapshotFor(env, network, pick);
+    if (!r.ok) return jsonResponse({ error: r.reason, ...(r.preparing ? { preparing: true, retry_after: r.retry_after } : {}) }, r.status || 502, cors);
+    return jsonResponse({ ok: true, snapshot_height: pick.snapshot_height, eth_snapshot_block: pick.eth_snapshot_block, snapshot: r.snapshot, floor: proposeFloor(env).toString(), tiers: GOV_TIERS.map(String) }, 200, cors);
+  }
   // the cron tick: keep the chain index current and the open proposals' snapshots built, so a first vote does not wait for either
   async function chainWarm(env, network = 'mainnet') {
     if (!chain || !chain.enabled(env, network)) return;
@@ -1246,6 +1304,7 @@ export function buildGovernance(deps) {
     const path = url.pathname;
     if (path === '/governance/proposals' && req.method === 'GET') return listProposals(env, network, url, cors);
     if (path === '/governance/proposals' && req.method === 'POST') return createProposal(req, env, network, cors);
+    if (path === '/governance/propose-snapshot' && req.method === 'GET') return proposeSnapshot(env, network, cors);
     if (path === '/governance/delegate' && req.method === 'POST') return setDelegation(req, env, network, cors);
     if (path === '/governance/delegation' && req.method === 'GET') return getDelegation(env, network, url, cors);
     let m = path.match(/^\/governance\/proposal\/([0-9a-f]{64})$/);

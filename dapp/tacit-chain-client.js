@@ -1,6 +1,6 @@
 import { sha256, keccak_256, hmac, concatBytes, secp } from './vendor/tacit-deps.min.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5 } from './vendor/tacit-poseidon.min.js';
-import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, needShares } from './tacit-chain-wallet.js';
+import { makeChainWallet, hopOp, poolOp, worthOf, sharesFor, sharesToPay, poolShare, VIRTUAL, voteBodyBytes, proposeBodyBytes, needShares } from './tacit-chain-wallet.js';
 import { makeChainMemoWorkers } from './confidential-chain-memo-workers.js';
 import { chainSeed, rootSeed, keptRoot, keepRoot } from './tacit-chain-lane.js';
 
@@ -642,17 +642,42 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   async function voteProofs({ proposalId, choice, issued, snapshot, maxTier = null, onProgress } = {}) {
     await ready();
     if (!/^[0-9a-f]{64}$/i.test(String(proposalId || ''))) throw new Error('tacit chain: a proposal id');
-    const stale = () => Date.now() - Number(issued) * 1000 > GOV_BALLOT_MS && Object.assign(new Error('That took longer than a vote can wait. Vote again to start it fresh.'), { code: 'gov-stale' });
+    return weightProofs({ issued, snapshot, maxTier, onProgress, late: 'That took longer than a vote can wait. Vote again to start it fresh.', none: 'no Tacit chain TAC counts at this proposal’s snapshot',
+      bodyFor: (exitShares) => voteBodyBytes({ chain: chainHex, id: proposalId, choice, issued, exitShares }) });
+  }
+  // ── opening a proposal: chain TAC counted toward its floor ──
+  // What to show to count for at least `need` TAC units at the snapshot: one proof at the lowest tier that covers it when the notes reach one, which
+  // shows the least, otherwise the whole ballot plan. govPlan's answer with { maxTier, enough }.
+  async function openPlan({ snapshot, need, sync = true } = {}) {
+    const want = BigInt(need);
+    let first = sync;
+    for (const t of GOV_TIERS.filter((x) => x >= want)) {
+      const p = await govPlan({ snapshot, maxTier: t, sync: first });
+      first = false;
+      if (p.weight >= want) return { ...p, maxTier: t, enough: true };
+    }
+    const p = await govPlan({ snapshot, sync: first });
+    return { ...p, maxTier: null, enough: p.weight >= want };
+  }
+  // The proofs of that plan, bound to one opening (`bindId`: dapp/govern/message.js proposeBindId).
+  async function openProofs({ bindId, issued, snapshot, maxTier = null, onProgress } = {}) {
+    await ready();
+    if (!/^[0-9a-f]{64}$/i.test(String(bindId || ''))) throw new Error('tacit chain: what the proof is bound to');
+    return weightProofs({ issued, snapshot, maxTier, onProgress, late: 'That took longer than opening can wait. Press again to start it fresh.', none: 'no Tacit chain TAC counts at the snapshot',
+      bodyFor: (exitShares) => proposeBodyBytes({ chain: chainHex, id: bindId, issued, exitShares }) });
+  }
+  async function weightProofs({ issued, snapshot, maxTier, onProgress, late, none, bodyFor }) {
+    const stale = () => Date.now() - Number(issued) * 1000 > GOV_BALLOT_MS && Object.assign(new Error(late), { code: 'gov-stale' });
     if (!Number.isSafeInteger(Number(issued)) || Number(issued) <= 0) throw new Error('tacit chain: a ballot time');
     if (stale()) throw stale();
     const g = await govNotes(snapshot, { maxTier, sync: true, rescan: true });
-    if (!g.plan.proofs.length) throw Object.assign(new Error('no Tacit chain TAC counts at this proposal’s snapshot'), { code: 'gov-none' });
+    if (!g.plan.proofs.length) throw Object.assign(new Error(none), { code: 'gov-none' });
     const tree = await w.snapshotTree(leader, snapshot.leaves, snapshot.note_root);
     const out = [];
     for (let i = 0; i < g.plan.proofs.length; i++) {
       const p = g.plan.proofs[i];
       onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase: 'start' });
-      const body = voteBodyBytes({ chain: chainHex, id: proposalId, choice, issued, exitShares: p.shares });
+      const body = bodyFor(p.shares);
       const made = await w.voteSpend(me.k, { inputs: p.idx.map((j) => g.notes[j]), tree, root: snapshot.note_root, exitShares: p.shares, body, onProgress: (phase) => onProgress?.({ proof: i + 1, of: g.plan.proofs.length, phase }) });
       out.push({ tier: String(p.tier), proof: made.proof, publics: made.publics, exit: made.exit });
       if (stale()) throw stale();
@@ -661,7 +686,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   }
 
   return {
-    ready, scan, balance, rate, fee: feeAt, govPlan, voteProofs,
+    ready, scan, balance, rate, fee: feeAt, govPlan, voteProofs, openPlan, openProofs,
     paidOutTx: (to, landingTx) => paidOutTxOf({ cfg, rpcCall }, to, landingTx),
     shieldCap: async () => (await feeNow()).shieldCap,
     leaderNow: async () => { const f = await pick(); return { base: f.base, routed: f.base !== cfg.leader }; },

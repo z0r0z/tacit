@@ -89,6 +89,8 @@ and pool succession. `GET https://api.tacit.finance/governance/oversight?network
 its live on-chain values, who holds the role, and anything queued to change.
 
 - **Proposing** takes proof of at least 100 TAC. Proposals and final results are pinned to IPFS.
+  An Ethereum holder under 100 TAC (with what is delegated to them to propose with) can count Tacit chain TAC toward
+  it: the page proves a tier from their chain notes, and the proposal records that tier, not the amount or the notes.
 - **Voting.** Bitcoin TAC holders vote by proving a balance tier (1 / 10 / 100 / 1,000 / 10,000 / 100,000 TAC)
   without revealing the exact balance. A proposal records a step when it opens (`tier_step`, 1 TAC), and a
   Bitcoin vote on it may prove any whole multiple of the step as well, so 45,000 TAC can count as 45,000 and not
