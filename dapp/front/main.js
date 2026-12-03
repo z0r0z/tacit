@@ -2151,7 +2151,7 @@ const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 const CHAIN_PROVE_S = globalThis.crossOriginIsolated ? 8 : 30;
 const chainProveSay = () => (globalThis.crossOriginIsolated ? 'a few seconds' : 'about half a minute');
 
-const TACIT_URL = '/tacit.js?cb=793d9e4c';
+const TACIT_URL = '/tacit.js?cb=7e51f18b';
 let T = null;
 const TS = makeTacitSession({ url: TACIT_URL, key: () => S.key, secp, bytesToHex, hexToBytes, onLoad: (m) => { T = m; m.setHoldingsAwaitMixer?.(false); try { xtEngines(m); } catch { } } });
 const loadTacit = TS.load, tacitTurn = TS.turn, withKey = TS.withKey, dropTacitKey = TS.drop, tPriv = TS.tPriv;
@@ -5886,7 +5886,7 @@ function loadHeld(force = false) {
   })()];
   const sats = (async () => {
     const X = await import('/sats/secret.js?cb=361fadd4');
-    const pw = X.poolWalletFor(priv, 'mainnet'), [all] = await Promise.all([X.poolNotes(pw), Promise.race([withKey((t) => X.syncPendingShields(t, pw), pub).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])]);
+    const pw = X.poolWalletFor(priv, 'mainnet'), [all] = await Promise.all([X.poolNotes(pw), Promise.race([withKey((t) => ({ looking: X.syncPendingShields(t, pw) }), pub).then((s) => s.looking).catch(() => {}), new Promise((r) => setTimeout(r, 2500))])]);
     const held = X.livePoolAssets().map((a) => { const v = X.pendingView(all, a.id, pw); return { ...a, value: v.live.filter((n) => strip(n.asset).toLowerCase() === a.id).reduce((t, n) => t + BigInt(n.value), 0n), joining: v.settling, joinLine: X.shieldLine(v.shields), refused: v.refused }; });
     if (S.key?.pubHex === pub) { HELD.sats = held; dashSoon(); }
     const tac = all.filter((n) => strip(n.asset).toLowerCase() === X.TAC_ASSET_MAINNET);
@@ -6178,15 +6178,21 @@ function paintBtcFoot() {
 }
 async function scanShielded(status) {
   const ids = [...new Set([TAC_BTC_ID, ...BTC.held.map((a) => a.id)])];
-  const got = await withKey(async (t) => {
-    let found = 0, failed = 0, checked = 0;
-    for (const id of ids) {
-      const r = await t.scanAssetForStealthReceipts(id, { pageLimit: 200, maxPages: 8, onProgress: (p) => sayLive(status, html`Looking for shielded payments<span aria-hidden="true" data-tick>: ${(checked + p.txsScanned + p.txsSkipped).toLocaleString('en-US')} transfers checked</span>…`) });
-      checked += r.txsScanned + r.txsSkipped; found += r.discovered.length; failed += r.txsFailed || 0;
+  const pub = S.key.pubHex, got = { found: 0, failed: 0 };
+  let checked = 0;
+  // One page to a turn: a whole history takes minutes, and whatever else needs the key goes between pages rather than waiting for the end.
+  for (const id of ids) {
+    let resume = null;
+    for (let page = 0; page < 8; page++) {
+      const r = await withKey(async (t) => {
+        const r = await t.scanAssetForStealthReceipts(id, { pageLimit: 200, maxPages: 1, resume, onProgress: (p) => sayLive(status, html`Looking for shielded payments<span aria-hidden="true" data-tick>: ${(checked + p.txsScanned + p.txsSkipped).toLocaleString('en-US')} transfers checked</span>…`) });
+        if (r.discovered.length) try { t.invalidateHoldingsCache?.(); } catch {}
+        return r;
+      }, pub);
+      checked += r.txsScanned + r.txsSkipped; got.found += r.discovered.length; got.failed += r.txsFailed || 0;
+      if (!(resume = r.resume)) break;
     }
-    if (found) try { t.invalidateHoldingsCache?.(); } catch {}
-    return { found, failed };
-  });
+  }
   if (got.found) await loadBtc(true);
   return got;
 }
@@ -14611,7 +14617,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=9dece63c').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=387f62e6').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {
@@ -15248,7 +15254,7 @@ async function hxBtcMarket(addr) {
   const r = xtOf(addr), b = r && xtBridge(r);
   if (!b) return;
   try {
-    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=4c702a5d')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
+    if (!BTC_MKT.has(b.hex)) BTC_MKT.set(b.hex, (await import('/trade/btc.js?cb=2bc3183f')).makeBitcoin({ notify: (m, kind, ms) => toast(String(m), kind === 'error', ms), asset: { id: b.hex, title: `${b.name} on Bitcoin`, ticker: b.name, decimals: r.tdec, bound: true, after: '' } }));
     await BTC_MKT.get(b.hex).open();
   } catch (e) { toast(`The ${b.name} market on Bitcoin did not open: ${errText(e)}`, true); }
 }

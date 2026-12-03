@@ -24312,12 +24312,12 @@ const STEALTH_SCAN_WINDOW = 4;
 const STEALTH_SCAN_GAP_MS = 0;
 const STEALTH_SCAN_FAIL_GAP_MS = 500;
 const STEALTH_SCAN_GAP_MAX_MS = 8000;
-async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxPages = 4, pageLimit = 50, useSeenCache = true, window: win = STEALTH_SCAN_WINDOW, gapMs = STEALTH_SCAN_GAP_MS, failGapMs = STEALTH_SCAN_FAIL_GAP_MS, workers = _stealthWorkers } = {}) {
+async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxPages = 4, pageLimit = 50, useSeenCache = true, window: win = STEALTH_SCAN_WINDOW, gapMs = STEALTH_SCAN_GAP_MS, failGapMs = STEALTH_SCAN_FAIL_GAP_MS, workers = _stealthWorkers, resume = null } = {}) {
   if (!WORKER_BASE) throw new Error('worker base URL not configured');
   if (!/^[0-9a-f]{64}$/.test(String(assetIdHex || ''))) throw new Error('invalid assetIdHex');
   await ensurePrivkey();
   const discovered = [];
-  let cursor = null;
+  let cursor = resume?.cursor ?? null;
   let pagesScanned = 0;
   let txsScanned = 0;
   let txsSkipped = 0;
@@ -24325,7 +24325,7 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
   let txsFromArchive = 0;
   let complete = false;
   const walked = new Set();
-  let gap = gapMs;
+  let gap = resume?.gap ?? gapMs;
   for (let page = 0; page < maxPages; page++) {
     const url = `${WORKER_BASE}/assets/${assetIdHex}/recent-xfer-txids?network=${encodeURIComponent(NET.name)}&limit=${pageLimit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     let resp;
@@ -24375,7 +24375,8 @@ async function scanAssetForStealthReceipts(assetIdHex, { onProgress = null, maxP
     if (!j.next_cursor) { complete = true; break; }
     cursor = j.next_cursor;
   }
-  return { discovered, pagesScanned, txsScanned, txsSkipped, txsFailed, txsFromArchive, complete };
+  // `resume` carries a walk that maxPages cut short into the next call: where it got to, and how long it was resting.
+  return { discovered, pagesScanned, txsScanned, txsSkipped, txsFailed, txsFromArchive, complete, resume: complete ? null : { cursor, gap } };
 }
 
 let _tacTrackedCache = null;
