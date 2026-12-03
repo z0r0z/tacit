@@ -66,8 +66,10 @@ async function send(label, to, data) {
   ]);
   // a wallet that something else also sends from must be quiet
   if (BigInt(latest) !== BigInt(nonce)) throw new Error(`${label}: ${address} has a transaction pending, try again when it is mined`);
+  // Sepolia nodes can suggest a tip of a few wei, which can leave a transaction pending for long
+  const priority = BigInt(tip) > 1_000_000_000n ? BigInt(tip) : 1_000_000_000n;
   const tx = {
-    chainId: CHAIN_ID, nonce: BigInt(nonce), maxPriorityFeePerGas: BigInt(tip), maxFeePerGas: BigInt(price) * 2n + BigInt(tip),
+    chainId: CHAIN_ID, nonce: BigInt(nonce), maxPriorityFeePerGas: priority, maxFeePerGas: BigInt(price) * 2n + priority,
     // a margin on the estimate, within the most one transaction may use (EIP-7825)
     gasLimit: [(BigInt(estimate) * 13n) / 10n, 16_777_216n].reduce((a, b) => (a < b ? a : b)), to, value: 0n, data,
   };
