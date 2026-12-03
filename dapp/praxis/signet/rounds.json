@@ -3,14 +3,14 @@
   "rounds": [
     {
       "n": 1,
-      "outputKey": null,
+      "outputKey": "2647c196b6bf125cd937a438c94a63d302c1677f6e5e11d4fbed0cbec5f483f4",
       "steps": [
-        { "id": "lock", "state": "now", "title": "Lock", "text": "A new Bitcoin key share is encrypted to a Groth16 proof statement and forgotten.", "facts": [["Unknowns", "849,401"], ["Checks", "5,688 and one per unknown"]] },
-        { "id": "reserved", "state": "next", "title": "Reserve", "text": "The payer takes the lock on Sepolia, so its claim can only be theirs." },
-        { "id": "paid", "state": "next", "title": "Pay", "text": "Signet coins are sent to the lock." },
-        { "id": "claimed", "state": "next", "title": "Claim", "text": "Sepolia checks the payment against signet's block headers and records who holds the claim." },
-        { "id": "opened", "state": "next", "title": "Open", "text": "The ceremony's sample proof opens the share." },
-        { "id": "spent", "state": "next", "title": "Spend", "text": "The opened key signs the coins away." }
+        { "id": "lock", "state": "done", "when": "3 Dec", "title": "Lock", "text": "A new Bitcoin key share is encrypted to a Groth16 proof statement and forgotten.", "facts": [["Unknowns", "849,401"], ["Checks", "5,688 and one per unknown"], ["Lock file", "17.1 GiB"], ["Made in", "39 min"]], "links": [["signet-address", "tb1pyerur94khuf9ekfh5suvjjnr6vpvzemlde0pr48ma5xta305s06qyc4nf2"]] },
+        { "id": "reserved", "state": "done", "when": "3 Dec", "title": "Reserve", "text": "The payer takes the lock on Sepolia, so its claim can only be theirs.", "links": [["sepolia-tx", "0xc1cb27598008f558c4ee6635f34bc8f104bbe0c929a8aceaed7252e90d5b9c68"]] },
+        { "id": "paid", "state": "done", "when": "3 Dec", "title": "Pay", "text": "Signet coins are sent to the lock.", "links": [["signet-tx", "13c494d4494451a56b70904c9faca296658a357412086fb3de5ee0d196ecc975"]] },
+        { "id": "claimed", "state": "done", "when": "3 Dec", "title": "Claim", "text": "Sepolia checks the payment against signet's block headers and records who holds the claim.", "links": [["sepolia-tx", "0x52d2794558eec4df950683be919d2251c4f2172aeafbefde6270cd9b0d0f5510"]] },
+        { "id": "opened", "state": "done", "when": "3 Dec", "title": "Open", "text": "The ceremony's sample proof opens the share.", "facts": [["Opened in", "37 min"]] },
+        { "id": "spent", "state": "done", "when": "3 Dec", "title": "Spend", "text": "The opened key signs the coins away.", "links": [["signet-tx", "26bafec8fae050156c13dba1aeec06ae0dacceb924c87652bcf3c17cf144e189"]] }
       ]
     }
   ]
