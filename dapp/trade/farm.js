@@ -469,5 +469,5 @@ export function mountFarm(host, ctx) {
     return true;
   }
   renderForm(); if (eager) refresh();
-  return { refresh, paint: renderStats, busy: () => F.busy, pairWith, use };
+  return { refresh, paint: renderStats, busy: () => F.busy, stale: () => F.err || (!!F.x && now() - F.x.at > 30), pairWith, use };      // `stale`: the read failed, or is half a minute old
 }
