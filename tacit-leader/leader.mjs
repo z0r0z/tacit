@@ -46,6 +46,7 @@ import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
+import { makeSeedKeeper } from './seed.mjs';
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
@@ -68,6 +69,8 @@ async function minedAll() {
   }
 }
 const send = (...a) => { const r = txLock.then(async () => { await minedAll(); return sendTx(...a); }); txLock = r.catch(() => {}); return r; };
+// runs fn when nothing else of the leader's is being sent, and sends nothing else until it returns (fn sends with sendTx itself)
+const withTxLock = (fn) => { const r = txLock.then(async () => { await minedAll(); return fn(); }); txLock = r.catch(() => {}); return r; };
 const sendNoWait = (rpcc, key, to, data, o, box) => {
   const r = txLock.then(async () => { await minedAll(); const { hash } = await sendTx(rpcc, key, to, data, { ...o, wait: false }); unmined.set(hash, box); return hash; });
   txLock = r.catch(() => {});
@@ -397,31 +400,32 @@ async function prove(built) {
 let firstSeen = null;
 
 // An epoch's turns are drawn from the beacon randomness of the first block of its first SEED_BLOCKS in which anyone keeps it
-// (TacitSeats.turn): kept by no one in time, the epoch has no leader. A leader keeps it as the epoch begins.
-let seedKeptFor = -1, seedSending = false;
-async function keepSeed() {
-  if (seedSending) return;
-  const [turns] = await view('TURNS()', ['address']);
-  const [[slot], [epochSlots], [seedBlocks], [lead], [seats]] = await Promise.all([
-    view('SLOT_BLOCKS()', ['uint256'], [], turns), view('EPOCH_SLOTS()', ['uint256'], [], turns), view('SEED_BLOCKS()', ['uint256'], [], turns),
-    view('leader()', ['address'], [], turns), view('seats()', ['uint256'], [], turns),
-  ]);
-  const b = BigInt(num(await rpc.call('eth_blockNumber')));
-  const len = BigInt(slot) * BigInt(epochSlots), e = b / len;
-  // `b` is the latest block: a transaction sent now lands in b + 1 or later, which must be one of the epoch's blocks 1 to SEED_BLOCKS
-  if (BigInt(seats) === 0n || BigInt(lead) !== 0n || b - e * len >= BigInt(seedBlocks) || Number(e) === seedKeptFor) return;
-  seedSending = true;
-  try {
-    // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this)
-    const receipt = await send(rpc, KEY, turns, selector('turn()'), { chainId: num(await rpc.call('eth_chainId')), tip: seedTip(await suggestedTip(rpc)) });
-    seedKeptFor = Number(e);
-    // a call mined after the epoch's first SEED_BLOCKS goes through without keeping the seed: what the contract holds is what is logged
-    const [kept] = await view('seedAt(uint256)', ['bytes32'], [e], turns);
-    log(BigInt(kept) !== 0n ? { seedKept: Number(e), tx: receipt.transactionHash } : { seedMissed: Number(e), tx: receipt.transactionHash, block: num(receipt.blockNumber) });
-  } finally {
-    seedSending = false;
-  }
-}
+// (TacitSeats.turn): kept by no one in time, the epoch has no leader. A leader keeps it as the epoch begins (seed.mjs).
+let seedChain = null;
+let seedTurnsAt = null;
+const seedTurns = async () => (seedTurnsAt ??= (await view('TURNS()', ['address']))[0]);
+const seedKeeper = makeSeedKeeper({
+  blockNumber: async () => num(await rpc.call('eth_blockNumber')),
+  terms: async () => {
+    const turns = await seedTurns();
+    const [[slot], [epochSlots], [seedBlocks]] = await Promise.all([
+      view('SLOT_BLOCKS()', ['uint256'], [], turns), view('EPOCH_SLOTS()', ['uint256'], [], turns), view('SEED_BLOCKS()', ['uint256'], [], turns),
+    ]);
+    return { len: Number(slot) * Number(epochSlots), seedBlocks: Number(seedBlocks) };
+  },
+  hasSeats: async (next) => {
+    const turns = await seedTurns();
+    return next ? BigInt((await view('seatAt(uint256,bool)', ['address'], [0, 1], turns))[0]) !== 0n : BigInt((await view('seats()', ['uint256'], [], turns))[0]) !== 0n;
+  },
+  seedOf: async (e) => (await view('seedAt(uint256)', ['bytes32'], [e], await seedTurns()))[0],
+  withLock: withTxLock,
+  // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this)
+  sendTurn: async () => {
+    seedChain ??= num(await rpc.call('eth_chainId'));
+    return sendTx(rpc, KEY, await seedTurns(), selector('turn()'), { chainId: seedChain, tip: seedTip(await suggestedTip(rpc)) });
+  },
+  log,
+});
 
 // The fee: quoted on the node (GET /fee) from Ethereum's base fee and TAC's price in the confidential pool, refreshed every FEE_REFRESH_SECS
 let desk = null;
@@ -617,7 +621,7 @@ async function main() {
   try { const [h] = await view('height()', ['uint256']); log({ hopsOwedFromArchive: hopsFromArchive(Number(h)), owed: hopLedger.items().length });
     if (PAY_OUT) log({ exitsFromArchive: exitsFromArchive(Number(h)) }); } catch (e) { log({ hopsArchiveUnread: String(e.message || e) }); }
   // the epoch's seed has a window of a few blocks: watched on its own, not between a block's proving and landing
-  setInterval(() => keepSeed().catch((e) => log({ seedNotKept: String(e.message || e) })), 4000);
+  setInterval(() => seedKeeper.keep().catch((e) => log({ seedNotKept: String(e.message || e) })), 3000);
   for (;;) {
     try { await step(); } catch (e) { if (!e?.quiet) log({ error: String(e.message || e), ...(e && e.attempts && e.attempts.length > 1 ? { endpoints: e.attempts } : {}) }); }
     // between steps the node's mempool is looked at each second (a local read): a spend that arrives starts the next step at once, so a payment
