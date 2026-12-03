@@ -1,10 +1,10 @@
-import { makeConnect } from '/trade/connect.js?cb=644623fa';
+import { makeConnect } from '/trade/connect.js?cb=9c5ddb98';
 import { declinedWords } from '/wallet-prompts.js';
 import { addrView } from '/address-view.js?cb=58dd4914';
-import { esc } from '/trade/sheet.js?cb=dc9667e1';
+import { esc } from '/trade/sheet.js?cb=2910f103';
 import { API, $, fmtUnits, rpc } from '/trade/util.js?cb=9c8b4133';
 import { TAC as TAC_ERC20 } from '/trade/farm-read.js?cb=fb6ec72f';
-import { makeKeySession, signInSheet } from '/trade/key.js?cb=362e21c4';
+import { makeKeySession, signInSheet } from '/trade/key.js?cb=e6dab3aa';
 import { openBtcWallet } from '/trade/btc-session.js?cb=65021f1f';
 import { makeTacitSession } from '/tacit-session.js?cb=4636e436';
 import { isPasskeyAvailable } from '/prf-wallet.js';

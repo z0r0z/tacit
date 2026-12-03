@@ -32,12 +32,12 @@
 <meta property="og:description" content="SPX6900, privately: shield $SPX into the Tacit DeFi pool, send it, take it out or bridge it to Bitcoin.">
 <meta property="og:image" content="https://tacit.finance/spx/card.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fff6ed" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#211915" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /front/main.js /storage-fallback.js /vendor/tacit-deps.min.js /prf-wallet.js /tacit-wallet-known.js /tab-key.js /tacit-address.js /bip352.js /evm-wallet.js /walletconnect.js /evm-account.js /evm-tx.js /tac-airdrop.js /evm-trade-venues.js /confidential-payout.js /address-id.js /address-view.js /wallet-balances.js /portfolio.js /trade/farm-read.js /bridge-all.js /lp-zap.js /lockmint-auto.js /auto-claim.js /farm-ops.js /relay-outcome.js /btc-borrow.js /bridge-out.js /bridge/track.js /bridge/runtime.js /bridge-in.js /bridge-tick.js /tacit-session.js /activity.js /pool-hint.js /own-node.js /swap/card.js /rescan-gate.js /pub-address.js | /weld/stats/read.js /tacit-chain-config.js | /confidential-pool-ux.js /confidential-deployments.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/front/main.js?cb=e42c4772">
+<link rel="modulepreload" href="/front/main.js?cb=7a133e4f">
 <link rel="modulepreload" href="/storage-fallback.js">
 <link rel="modulepreload" href="/own-node.js?cb=ed1de110">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -91,7 +91,7 @@
 <link rel="modulepreload" href="/bridge-tick.js?cb=8f677598">
 <link rel="modulepreload" href="/tacit-session.js?cb=4636e436">
 <link rel="modulepreload" href="/activity.js?cb=ca969f85">
-<link rel="modulepreload" href="/swap/card.js?cb=6f157a2a">
+<link rel="modulepreload" href="/swap/card.js?cb=87fc17b4">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
@@ -108,7 +108,7 @@
 @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-display: swap; src: url('/fonts/instrument-serif-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Instrument Serif'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/instrument-serif-400i-latin.woff2') format('woff2'); }
-/* Graphite's serif and grotesk */
+/* Local heading and interface faces. */
 @font-face { font-family: 'Newsreader'; font-weight: 400; font-display: swap; src: url('/fonts/newsreader-400-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Newsreader'; font-weight: 400; font-style: italic; font-display: swap; src: url('/fonts/newsreader-400i-latin.woff2') format('woff2'); }
 @font-face { font-family: 'Schibsted Grotesk'; font-weight: 400 600; font-display: swap; src: url('/fonts/schibsted-grotesk-latin.woff2') format('woff2'); }
@@ -167,21 +167,19 @@
     color-scheme: dark;
   }
 }
-/* Graphite: grey ground and cards, a raised plate for what is chosen, the serif Newsreader and the grotesk Schibsted for words (figures stay in the mono) */
+/* The shared palette is inlined with the header. Keep these first-paint details
+   relative to its ink so shadows, loading fields and scrollbars follow the theme. */
 :root {
-  --paper: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --raise: #FFFFFF;
-  --ink: #17181B; --mute: #5C5D62; --faint: #636468; --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24);
-  --scrim: rgba(23,24,27,.36); --lift: 0 22px 44px -28px rgba(23,24,27,.45); --skel: rgba(23,24,27,.08); --skel-hi: rgba(23,24,27,.02); --bar: #8B8C91;
-  --float: 0 1px 2px rgba(23,24,27,.05), 0 30px 70px -50px rgba(23,24,27,.45);
+  --raise: var(--field); --scrim: rgb(48 30 19 / .40);
+  --lift: 0 20px 50px -32px rgb(87 47 21 / .34); --skel-hi: rgb(165 105 63 / .04); --bar: var(--hair-2);
+  --float: 0 2px 5px rgb(87 47 21 / .06), 0 22px 50px -38px rgb(87 47 21 / .32);
   --serif: 'Newsreader', 'Newsreader Fallback', 'Newsreader Fallback T', Georgia, serif;
   --sans: 'Schibsted Grotesk', 'Schibsted Grotesk Fallback', system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #131417; --card: #1A1B1F; --field: #15161A; --raise: #2A2B31;
-    --ink: #E4E4E1; --mute: #9A9BA1; --faint: #86878D; --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22);
-    --skel: rgba(228,228,225,.07); --skel-hi: rgba(228,228,225,.15); --bar: #66676D;
-    --float: 0 0 0 1px rgba(228,228,225,.04), 0 40px 90px -50px #000;
+    --scrim: rgb(14 9 6 / .7); --skel-hi: rgb(255 218 189 / .19);
+    --lift: 0 20px 50px -32px rgb(0 0 0 / .72); --float: 0 22px 55px -35px rgb(0 0 0 / .65);
   }
 }
 /* the SPX page (made from this one, with a look of its own) keeps its own face where Graphite names the grotesk */
@@ -314,15 +312,15 @@ main:focus { outline: none; }
 .tk.letter { display: grid; place-items: center; color: #fff; background: var(--c, #8F8979); font: 500 10px/1 var(--mono); letter-spacing: 0; }
 
 /* ── activity ── */
-.acts { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
-.actr { display: grid; gap: 7px; padding: 13px 0; border-bottom: 1px solid var(--hair); }
+.acts { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.actr { display: grid; gap: 7px; padding: 14px; border: 1px solid var(--hair); border-radius: 14px; background: var(--card); }
 .actr-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .actr-h b { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .actr-h span { flex: none; font-size: 12px; color: var(--mute); }
 .actr-h .num { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .actr-h .dot.live { width: 6px; height: 6px; border-radius: 50%; background: var(--orange); animation: pulse 1.6s ease-in-out infinite; }
-.actr-m { display: inline-block; width: 1.2em; font-style: normal; font-size: 12px; }
-.actr.fin { gap: 4px; padding: 11px 0; }
+.actr-m { display: inline-grid; place-items: center; width: 1.65em; height: 1.65em; margin-right: 6px; border: 1px solid currentColor; border-radius: 50%; font: 600 12px/1 var(--sans); }
+.actr.fin { gap: 4px; }
 .actr.fin .actr-h b { font-weight: 400; }
 .acts-h { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--mute); }
 .acts-h:first-child { margin-top: 0; }
@@ -333,7 +331,7 @@ main:focus { outline: none; }
 .stp i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--hair-2); flex: none; }
 .stp .done, .stp .now { color: var(--ink); }
 .stp .done i { background: var(--ink); border-color: var(--ink); }
-.stp .now i { background: var(--orange); border-color: var(--orange); animation: pulse 1.6s ease-in-out infinite; }
+.stp .now i { background: var(--card); border: 2px solid var(--ap-accent, var(--ink)); }
 .stp .bad { color: var(--err); }
 .stp .bad i { background: var(--err); border-color: var(--err); }
 @keyframes pulse { 50% { opacity: .3; } }
@@ -1097,6 +1095,17 @@ input::placeholder { color: var(--mute); opacity: .7; }
 .pts-line .tk { width: 14px; height: 14px; }
 .kv b small { font-size: 11px; }
 .rcpt { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--hair); }
+.sheet .rcpt:has(> .kv) { padding: 8px 12px; border: 1px solid var(--hair); border-radius: 12px; background: var(--field); }
+.sheet .rcpt > .kv + .kv { border-top: 1px solid var(--hair); }
+.hx-send-review { margin: 12px 0 4px; padding: 14px; border: 1px solid var(--hair-2); border-radius: 14px; background: var(--card); }
+.hx-send-review h3 { margin: 0 0 10px; font: 400 24px/1.15 var(--serif); }
+.hx-send-review dl, .hx-send-review dd { margin: 0; }
+.hx-send-review dl > div { display: grid; grid-template-columns: minmax(58px, 24%) minmax(0, 1fr); gap: 8px; padding: 7px 0; border-top: 1px solid var(--hair); }
+.hx-send-review dt, .hx-send-review p { color: var(--mute); font: 500 12px/1.5 var(--sans); }
+.hx-send-review dd { font: 500 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+.hx-send-review .tv { --tv: 0; cursor: text; }
+.hx-send-review p { margin: 8px 0 0; }
+.hx-send-review:not([hidden]) + .rcpt.stale { display: none; }
 
 .btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 18px; padding: 10px 16px;
   font-weight: 500; color: var(--card); background: var(--ink); border: 1px solid var(--ink); border-radius: 14px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s, transform .1s; }
@@ -2228,32 +2237,68 @@ dialog.layer { width: min(460px, calc(100vw - 32px)); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .sk { background: var(--skel); }
 }
-/* ───────────────────────────── Graphite, the default skin: the hero and the card's frame ─────────────────────────────
-   Built around privacy. One light thing on a screen: the button. What is chosen is a raised grey plate, not a
-   highlight. Words are in the grotesk, figures in the mono, the headline in the serif with its second word in quiet italics.
-   The rules here restyle the ones above (the tab strip's sliding line is put away, not removed: the strip is a plate now). */
+/* The front page's transaction card and its introduction. */
 html:not([data-page="spx"]) {
   & .hero h1 { font: 400 clamp(44px, 12vw, 68px)/1.02 var(--serif); letter-spacing: -.025em; }
-  & .hero h1 .hero-w2 { font-style: italic; color: var(--mute); }
+  & .hero h1 .hero-w2 { font-style: normal; color: var(--ink); }
+  & .hero h1 .hero-pair { display: none; }
   & .hero-t > .sub { font: 400 16px/1.5 var(--sans); letter-spacing: 0; color: var(--mute); }
   & .hero-t > .sub b { font: 400 .88em var(--mono); color: var(--ink); }
-  & .hero-t { margin-bottom: 26px; }
-  & .hx { border-radius: 20px; border-color: var(--hair); background: linear-gradient(180deg, color-mix(in srgb, var(--card) 93%, #fff) 0, var(--card) 140px); }
-  /* the tabs: one plate, the chosen tab raised on it */
-  & .hx-h { margin: 12px 12px 4px; padding: 3px; border: 0; border-radius: 12px; background: var(--field); }
+  & .hero-t { margin-bottom: clamp(16px, 3vw, 30px); }
+  & #hx {
+    max-width: 560px; border-color: transparent; background: transparent; box-shadow: none;
+    --hx-line: color-mix(in srgb, var(--ap-accent) 30%, var(--card));
+    --hx-from: color-mix(in srgb, var(--ap-tint) 42%, var(--card));
+    --hx-to: color-mix(in srgb, var(--ap-tint) 83%, var(--card));
+    & .swc .f, & .hx-sk .f { border-radius: clamp(18px, 4vw, 28px); background: var(--hx-from); box-shadow: inset 0 0 0 1px var(--hx-line); }
+    & .swc .mid + .f, & .hx-sk .f + .f { background: var(--hx-to); }
+    & .hx-sk :is(.t,.g) { border-radius: 999px; background: var(--ap-tint); }
+    & .swc .f::before, & .swc .f::after, & .swc .f canvas.gx-stamp { display: none; }
+    & .swc .f.priv, & .swc .f:has(.where.priv) { outline: 1px dashed var(--mute); outline-offset: -1px; box-shadow: none; }
+    & .swc .f:focus-within { box-shadow: inset 0 0 0 2px var(--ap-accent); }
+    & .swc .fm :is(.amt,.big):not(.long,.longer,.word) { font-size: clamp(32px, 6.5vw, 44px); }
+    & .swc .fm .amt.long, & .swc .fm .big.long { font-size: 30px; }
+    & .swc .fm .amt.longer, & .swc .fm .big.longer { font-size: 23px; }
+    & .swc .coin { border-color: var(--hx-line); background: var(--raise); box-shadow: 0 2px 4px var(--hair); }
+    & .swc .quick button, & .swc .to input { border-color: var(--hx-line); background: var(--card); }
+    & .swc .fm .addr { border-bottom: 1px solid var(--hx-line); }
+    & .swc .mid :is(.flip,.arr) { color: var(--ap-accent); border-color: var(--ap-accent); box-shadow: 0 0 0 3px var(--paper); }
+    & .swc :is(.mode,.lm) { border-radius: 999px; background: var(--ap-tint); }
+    & .swc :is(.mode,.lm) button { border-radius: 999px; }
+    & .swc :is(.mode,.lm) button[aria-checked="true"], & .swc .slip button[aria-pressed="true"] { color: var(--ink); background: var(--raise); box-shadow: inset 0 0 0 1px var(--hx-line); }
+    @media (prefers-color-scheme: dark) {
+      & .swc .coin, & .swc :is(.mode,.lm) button[aria-checked="true"], & .hx-mode button[aria-checked="true"] { color: var(--ap-on-accent); background: color-mix(in srgb, var(--ap-accent) 27%, #fff7ef); }
+      & .swc .coin .car { color: currentColor; }
+    }
+    & .swc .later { border-color: var(--hx-line); background: var(--hx-from); border-radius: 18px; }
+    & .swc .go { border-radius: 999px; }
+    & .swc .go:not(:disabled) { color: var(--ap-on-accent); background: var(--ap-accent); border-color: var(--ap-accent); }
+    & .swc .go:disabled { background: color-mix(in srgb, var(--ink) 10%, var(--card)); color: var(--mute); }
+    & .swc .rows, & .swc .rcpt:not(.hx-pts .rcpt) > div:not(.sub), & .hx-bw-p {
+      border-color: var(--hair); background: var(--hx-from); box-shadow: inset 0 0 0 1px var(--hair);
+    }
+    & .q:is(.ok,.warn,.err):not(:empty) { padding: 6px 10px; border-inline-start: 2px solid currentColor; background: var(--card); text-align: start; }
+    & .swc .rcpt.stale { border-inline-start: 2px dotted var(--mute); }
+    & .hx-st li.now { border-color: var(--ap-accent); }
+    & .hx-st li.now span, & .hx-path li.on::before { background: var(--ap-accent); border-color: var(--ap-accent); color: var(--ap-on-accent); }
+    & .swc .snt > div { background: var(--hx-from); border-color: var(--hx-line); }
+    & :is(button,a,input,select,summary):focus-visible { outline: 2px solid var(--ap-accent); outline-offset: 2px; }
+    & .swc .rows button:focus-visible { outline-offset: -3px; }
+  }
+  & .hx-h { margin: 12px 12px 4px; padding: 3px; border: 0; border-radius: 999px; background: var(--ap-tint); box-shadow: inset 0 0 0 1px var(--hx-line); }
   & .hx-h::after { display: none; }
-  & .hx-h button { padding: 10px 0; border-radius: 9px; font: 500 14px/1 var(--sans); letter-spacing: 0; transition: background-color .2s, color .2s; }
-  & .hx-h button[aria-selected="true"] { background: var(--raise); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  & .hx-h button { padding: 10px 0; border-radius: 999px; font: 500 14px/1 var(--sans); letter-spacing: 0; color: var(--ink); transition: background-color .2s, color .2s; }
+  & .hx-h button[aria-selected="true"] { color: var(--ap-on-accent); background: var(--ap-accent); font-weight: 650; }
   & .hx-sk .t { height: 40px; margin: 0 -4px 6px; }
   & .hx-path { font-family: var(--sans); font-size: 12.5px; }
   /* a choice of two in the card (Send or Request, Farm or LP only, from the wallet or from Bitcoin): the tab strip's plate, smaller */
-  & .hx-mode { background: var(--field); border-radius: 10px; }
-  & .hx-mode button { border-radius: 8px; font: 500 13px var(--sans); }
-  & .hx-mode button[aria-checked="true"] { background: var(--raise); }
+  & .hx-mode { background: var(--ap-tint); border-radius: 999px; }
+  & .hx-mode button { border-radius: 999px; font: 500 13px var(--sans); }
+  & .hx-mode button[aria-checked="true"] { background: var(--raise); box-shadow: inset 0 0 0 1px var(--hx-line); }
   /* Bridge and Borrow: two words with a rule under the chosen one, not a second row of plates */
   & .hx-more { display: flex; gap: 18px; margin: 6px 4px 12px; padding: 0; background: none; border-bottom: 1px solid var(--hair); border-radius: 0; }
   & .hx-more button { flex: none; margin-bottom: -1px; padding: 8px 2px 10px; border-bottom: 2px solid transparent; border-radius: 0; font: 500 14px var(--sans); }
-  & .hx-more button[aria-selected="true"] { background: none; box-shadow: none; border-bottom-color: var(--ink); }
+  & .hx-more button[aria-selected="true"] { background: none; box-shadow: none; border-bottom-color: var(--ap-accent); color: var(--ap-accent); }
   /* a bridge's steps: a rail that runs from one chain's colour to the other's, a ring at each step between its ends */
   & .hx-brs { margin: 18px 4px 4px; font: 400 12px/1.35 var(--sans); }
   & .hx-brs li { padding-top: 22px; }
@@ -2289,26 +2334,21 @@ html:not([data-page="spx"]) {
   & body { background: transparent; }
   & .hx canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; border-radius: inherit; opacity: .15; pointer-events: none; }
   @media (max-width: 520px) { & .hx canvas.gx-stamp { opacity: .12; } }      /* (a narrow card puts it behind the label and the coin) */
-  /* the wallet sheet's ways to sign in: Tacit's mark struck across them in glyphs (glyphs.js), seen through the rows, and behind each way's mark a breath of its colour */
-  & #sheet-wallet .sheet-in { position: relative; isolation: isolate; }
-  & #sheet-wallet canvas.gx-stamp { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: .34; pointer-events: none; transition: opacity .15s ease; }
-  & #sheet-wallet .sheet-in:not(:has(#ws-in)) canvas.gx-stamp { display: none; }
-  & #ws-in .opt { --tone: transparent; background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), color-mix(in srgb, var(--field) 58%, transparent); }
-  & #ws-in .opt:has(use[href="#tk-eth"]) { --tone: #627EEA; }
-  & #ws-in .opt:has(use[href="#tk-btc"]), & #ws-in .opt:has(use[href="#i-key"]) { --tone: #F7931A; }
-  /* a way pointed at or focused carries its own mark, struck across its row alone (glyphs.js), as the card's "To" side carries its asset's; the
-     row is solid while it does, so the sheet's own mark does not show through it */
-  & #ws-in .opt { position: relative; isolation: isolate; }
-  & #ws-in .opt canvas.gx-way { border-radius: inherit; opacity: .4; }
-  & #ws-in .opt:has(> canvas.gx-way) { background: radial-gradient(15rem 7rem at 0 34%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 72%), var(--field); }
-  @media (prefers-reduced-motion: reduce) { & #sheet-wallet canvas.gx-stamp { transition: none; } }
+  & #sheet-wallet :is(canvas.gx-stamp, canvas.gx-way) { display: none; }
 }
 /* ── the page under the card, laid out as /crowd/ is: its serif, each section headed on the left over a rule with its way on at the right,
    and what a section holds set on cards of one make. The SPX page keeps its own look: the heads' links are not shown there. */
 html[data-page="spx"] .sec-a { display: none; }
 html:not([data-page="spx"]) {
   --serif: 'Instrument Serif', 'Instrument Serif Fallback', 'Instrument Serif Fallback T', 'Instrument Serif Fallback N', Georgia, serif;
-  & .hero h1 { font-size: clamp(50px, 13vw, 84px); line-height: .98; }
+  & .hero h1 { font-family: 'Newsreader', 'Newsreader Fallback', Georgia, serif; font-size: clamp(44px, 6.5vw, 84px); line-height: 1.02; letter-spacing: -.045em; }
+  & body > canvas.gx-field { opacity: .19; }
+  @media (min-width: 1000px) {
+    &:not([data-sec], [data-view], [data-page]) body {
+      background-image: radial-gradient(ellipse 28rem 30rem at -15rem 34rem, transparent calc(100% - 2px), var(--hair) calc(100% - 1px), transparent 100%);
+      background-repeat: no-repeat;
+    }
+  }
   /* the count, set as the crowd's is: a big figure with its words in italic beside it */
   & .proof-row { margin-top: 52px; gap: 14px; }
   & .proof [data-nums] { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 12px; font: italic 400 clamp(24px, 3.4vw, 32px)/1 var(--serif); color: var(--ink); }
@@ -2406,7 +2446,7 @@ html:not([data-page="spx"]) {
 header.top { position: relative; z-index: 30; container: top / inline-size; }
 /* one header on every page, so moving between a section's views (some are the front page, some pages of their own) moves nothing: the same height,
    and, where the sections are named, the same place for them whatever the page's label beside the mark */
-header.top { padding-top: 22px; padding-bottom: 8px; }
+header.top { padding-top: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--hair); }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
@@ -2432,12 +2472,12 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn svg.fill, .sf svg.fill { fill: currentColor; stroke: none; }
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--ap-tint, var(--hair)); font-weight: 600; }
 /* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
 html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
-.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: 1px; }
 @container top (min-width: 540px) { .sn > a { display: inline-flex; } }
 .sn > a[href="/rewards/"], .sn .sm > summary { position: relative; }
 .sn[data-owed] > a[href="/rewards/"]::after, .sn[data-owed] .sm > summary::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
@@ -2469,7 +2509,8 @@ header.top .chip {
   font: 500 12.5px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: border-color .15s, background-color .15s, transform .25s var(--spring, ease);
 }
-header.top .chip { background: var(--card, transparent); border-radius: 10px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top .chip { background: transparent; border-radius: 999px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top #wallet { border-color: var(--ink); }
 header.top .chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 header.top .chip .dot { width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--hair-2, var(--hair-strong, var(--hair))); flex: none; vertical-align: 0; }
 header.top .chip .dot.on { background: var(--ok); }
@@ -2479,7 +2520,7 @@ header.top .chip.act { background: transparent; }
 header.top .chip.act[aria-expanded="true"], header.top .chip.act:hover { color: var(--ink); }
 @media (hover: hover) { header.top .chip:hover { border-color: var(--mute); background: var(--hair); } header.top .chip.act:hover { border-color: transparent; } }
 header.top .chip:active { transform: scale(.97); }
-header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+header.top .chip:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: 2px; }
 @container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
 @media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
 /* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
@@ -2500,10 +2541,11 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
     background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+  .bn a[aria-current="page"]::after { content: ''; position: absolute; bottom: -2px; width: 22px; height: 3px; border-radius: 2px; background: var(--ap-accent, currentColor); }
   .bn a { position: relative; }
   .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
-  .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+  .bn a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
   /* what a page pins to the foot of the window stands on the bar (57 px: its padding and a 44 px row), not under it: the buy bar of cBTC, tETH and
@@ -2596,10 +2638,10 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
 .sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
 .sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
-.sm-p a[aria-current="page"] { background: var(--hair); }
-.sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+.sm-p a[aria-current="page"] { background: var(--ap-tint, var(--hair)); font-weight: 600; }
+.sm-p a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
-.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg { margin: 12px 12px 5px; font: 600 11px/1 var(--sans, var(--mono)); letter-spacing: .09em; text-transform: uppercase; color: var(--mute); }
 .sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
@@ -2620,7 +2662,7 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
    places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
    phone before they would run off the page) */
 footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
-footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
+footer.sf { padding-top: 14px; border-color: var(--hair-2, var(--hair)); font: 400 13px/1.4 var(--sans, var(--mono)); }
 footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
 footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
@@ -2644,18 +2686,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 .sf-x a { display: inline-flex; align-items: center; min-height: 32px; color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
 @media (hover: hover) { .sf-x a:hover { color: var(--ink); text-decoration-color: currentColor; } }
 
-/* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
-   its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+/* Shared surfaces and interactive accents. SPX and FACE carry their own palettes. */
 :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
-  --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
-  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
+  --paper: #fff6ed; --bg: var(--paper); --card: #fff9f3; --field: #f4e4d6; --raise: #fffcf8;
+  --ink: #302119; --mute: #695346; --faint: #755e4f;
+  --hair: #debfaa; --hair-2: #b58c71; --hair-strong: var(--hair-2); --skel: rgb(107 64 35 / .12);
+  --ap-accent: #984322; --ap-on-accent: #fffaf5; --ap-tint: #fae7d8;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
-    --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
-    --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
+    --paper: #211915; --card: #2e221d; --field: #382a23; --raise: #48362c;
+    --ink: #fff3e9; --mute: #d2b9a8; --faint: #c0a493;
+    --hair: #594237; --hair-2: #8e6e5d; --skel: rgb(255 215 187 / .12);
+    --ap-accent: #ffb487; --ap-on-accent: #2b1a12; --ap-tint: #402d25;
   }
 }
 
@@ -2677,6 +2720,49 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 87.8%; ascent-override: 112.8%; descent-override: 35.3%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
+
+/* The native Wallet dialog on the front page and the wallet sheets on other pages. */
+:root .wallet-sheet { --wallet-line: color-mix(in srgb, var(--ap-accent, var(--ink)) 18%, var(--hair-2)); }
+:root dialog.wallet-sheet, :root .wallet-sheet .bsheet-in {
+  box-sizing: border-box; width: min(540px, 100%); color: var(--ink); background: var(--card);
+  border: 1px solid var(--wallet-line); border-radius: 22px; box-shadow: var(--sheet-shadow, var(--float));
+}
+:root dialog.wallet-sheet { width: min(540px, calc(100% - 32px)); }
+:root .wallet-sheet .bsheet-in { max-height: 90dvh; overflow: auto; overscroll-behavior: contain; }
+:root .wallet-sheet :is(.sheet-in, .bsheet-in) { --sx: clamp(16px, 4vw, 28px); --st: 22px; padding: var(--st) var(--sx) max(24px, env(safe-area-inset-bottom)); }
+:root .wallet-sheet :is(.sheet-head, .bsheet-head) { gap: 6px; align-items: center; padding-bottom: 10px; }
+:root .wallet-sheet :is(.sheet-head, .bsheet-head) h2 { font: 400 clamp(32px, 5vw, 40px)/1.08 var(--serif, Georgia, serif); letter-spacing: -.025em; }
+:root .wallet-sheet .x { min-width: 44px; min-height: 44px; color: var(--ink); }
+:root .wallet-sheet .lede-s { margin: 0 0 18px; font: 400 17px/1.45 var(--sans, system-ui, sans-serif); color: var(--ink); }
+:root .wallet-sheet .opts { gap: 8px; }
+:root .wallet-sheet .opt, :root .wallet-sheet .picker .way {
+  min-width: 0; min-height: 56px; padding: 12px 14px; border: 1px solid var(--wallet-line);
+  border-radius: 15px; color: var(--ink); background: var(--field); overflow-wrap: anywhere;
+}
+:root .wallet-sheet .opts > .opt:first-of-type { padding-block: 15px; background: var(--ap-tint, var(--field)); }
+:root .wallet-sheet .opt-t { gap: 10px; font: 500 17px/1.3 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .opt-t .tk { width: 26px; height: 26px; flex: none; }
+:root .wallet-sheet .opt-m { min-width: 0; padding-left: 36px; color: var(--mute); font: 400 13px/1.45 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .more-in { margin: 0; padding: 0; border: 0; }
+:root .wallet-sheet .more-in > summary { width: fit-content; max-width: 100%; margin: 2px auto; padding: 11px 6px; cursor: pointer; color: var(--ink); font: 500 14px/1.5 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .more-in > .opt + .opt { margin-top: 6px; }
+:root .wallet-sheet .more button { min-height: 40px; max-width: 100%; overflow-wrap: anywhere; }
+:root .wallet-sheet :is(button, summary, a[href], input, select, textarea):focus-visible {
+  outline: 3px solid var(--ap-accent, var(--ink)); outline-offset: 2px;
+}
+:root .wallet-sheet .opts [aria-busy="true"] { border-color: var(--ap-accent, var(--ink)); }
+:root .wallet-sheet #wallet-body > .note { margin: 14px 0 0; }
+:root .wallet-sheet .note.err:not([hidden]), :root .wallet-sheet .status.err:not(:empty) { color: var(--err); overflow-wrap: anywhere; }
+@media (hover: hover) { :root .wallet-sheet .opts .opt:hover:not(:disabled), :root .wallet-sheet .picker .way:hover { border-color: var(--ap-accent, var(--ink)); } }
+@media (max-width: 640px) {
+  :root dialog.wallet-sheet, :root .wallet-sheet .bsheet-in { width: 100%; max-height: 92dvh; border-width: 1px 0 0; border-radius: 20px 20px 0 0; }
+  :root .bsheet.wallet-sheet { padding: 0; place-items: end center; }
+  :root .wallet-sheet :is(.sheet-in, .bsheet-in) { --st: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .wallet-sheet[open], :root .wallet-sheet :is(.bsheet-in, .sheet-head, .bsheet-head, .status.wait),
+  :root .wallet-sheet [aria-busy="true"] .tk, :root .wallet-sheet [aria-busy="true"] .opt-t::after { animation: none; }
+}
 </style>
 <script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
@@ -3128,7 +3214,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 </div>
 
 <!-- ── wallet ── -->
-<dialog class="sheet" id="sheet-wallet" aria-labelledby="wallet-h">
+<dialog class="sheet wallet-sheet" id="sheet-wallet" aria-labelledby="wallet-h">
   <div class="sheet-in">
     <div class="sheet-head"><h2 id="wallet-h" tabindex="-1" autofocus>Wallet</h2><button class="x" type="button" data-close aria-label="Close">×</button></div>
     <div id="wallet-body"></div>
@@ -3268,6 +3354,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
 <div class="toasts" id="toast-container" popover="manual"></div>
 
-<script type="module" src="/front/main.js?cb=e42c4772"></script>
+<script type="module" src="/front/main.js?cb=7a133e4f"></script>
 </body>
 </html>

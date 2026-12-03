@@ -23,13 +23,13 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=dceb8d8a">
-<link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
+<link rel="modulepreload" href="/govern/app.js?cb=100670c5">
+<link rel="modulepreload" href="/trade/connect.js?cb=9c5ddb98">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
 <link rel="modulepreload" href="/wallet-prompts.js">
 <link rel="modulepreload" href="/trade/wallet.js?cb=497e124b">
-<link rel="modulepreload" href="/trade/sheet.js?cb=dc9667e1">
+<link rel="modulepreload" href="/trade/sheet.js?cb=2910f103">
 <link rel="modulepreload" href="/trade/util.js?cb=9c8b4133">
 <link rel="modulepreload" href="/trade/rpc.js">
 <link rel="modulepreload" href="/rpc-body.js">
@@ -39,14 +39,14 @@
 <link rel="modulepreload" href="/trade/fmt.js?cb=172824e5">
 <link rel="modulepreload" href="/address-view.js?cb=58dd4914">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
-<link rel="modulepreload" href="/trade/key.js?cb=362e21c4">
+<link rel="modulepreload" href="/trade/key.js?cb=e6dab3aa">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/prf-wallet.js">
 <link rel="modulepreload" href="/tacit-chain-root.js">
 <link rel="modulepreload" href="/tacit-wallet-known.js?cb=ec5b5193">
 <link rel="modulepreload" href="/evm-wallet.js?cb=997f4b15">
 <link rel="modulepreload" href="/identity-message.js">
-<link rel="modulepreload" href="/trade/sign-in.js?cb=36c51eb5">
+<link rel="modulepreload" href="/trade/sign-in.js?cb=d7aa41c7">
 <link rel="modulepreload" href="/sign-wait.js?cb=ab42ced1">
 <link rel="modulepreload" href="/tab-key.js?cb=18dd5b40">
 <link rel="modulepreload" href="/trade/btc-session.js?cb=65021f1f">
@@ -325,7 +325,7 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 header.top { position: relative; z-index: 30; container: top / inline-size; }
 /* one header on every page, so moving between a section's views (some are the front page, some pages of their own) moves nothing: the same height,
    and, where the sections are named, the same place for them whatever the page's label beside the mark */
-header.top { padding-top: 22px; padding-bottom: 8px; }
+header.top { padding-top: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--hair); }
 @container top (min-width: 900px) { header.top .brand { min-width: 160px; } }
 header.top .top-r { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
 
@@ -351,12 +351,12 @@ header.top .sm > summary::before, header.top .sm > summary::after { content: non
 .sn svg.fill, .sf svg.fill { fill: currentColor; stroke: none; }
 .sn > a { display: none; }
 .sn > a span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--hair); }
+.sn > a[aria-current="page"], .sn summary.here, .sm[open] > summary { color: var(--ink); background: var(--ap-tint, var(--hair)); font-weight: 600; }
 /* (a menu page shown as a section's view, Govern as $TAC's Vote tab: the section's entry is the one lit, not the menu's button beside it) */
 html[data-sec] .sn .sm:not([open]) > summary.here { color: inherit; background: none; }
 @media (hover: hover) { .sn > a:hover, .sn summary:hover { color: var(--ink); background: var(--hair); } }
 .sn > a:active, .sn summary:active { transform: scale(.93); }
-.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--orange); outline-offset: 1px; }
+.sn a:focus-visible, .sn summary:focus-visible, .sf a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: 1px; }
 @container top (min-width: 540px) { .sn > a { display: inline-flex; } }
 .sn > a[href="/rewards/"], .sn .sm > summary { position: relative; }
 .sn[data-owed] > a[href="/rewards/"]::after, .sn[data-owed] .sm > summary::after { content: ''; position: absolute; top: 8px; left: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); }
@@ -388,7 +388,8 @@ header.top .chip {
   font: 500 12.5px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
   transition: border-color .15s, background-color .15s, transform .25s var(--spring, ease);
 }
-header.top .chip { background: var(--card, transparent); border-radius: 10px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top .chip { background: transparent; border-radius: 999px; font: 500 14px/1 var(--sans, var(--mono)); }
+header.top #wallet { border-color: var(--ink); }
 header.top .chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 header.top .chip .dot { width: 7px; height: 7px; margin: 0; border-radius: 50%; background: var(--hair-2, var(--hair-strong, var(--hair))); flex: none; vertical-align: 0; }
 header.top .chip .dot.on { background: var(--ok); }
@@ -398,7 +399,7 @@ header.top .chip.act { background: transparent; }
 header.top .chip.act[aria-expanded="true"], header.top .chip.act:hover { color: var(--ink); }
 @media (hover: hover) { header.top .chip:hover { border-color: var(--mute); background: var(--hair); } header.top .chip.act:hover { border-color: transparent; } }
 header.top .chip:active { transform: scale(.97); }
-header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+header.top .chip:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: 2px; }
 @container top (max-width: 480px) { header.top .chip { padding: 0 12px 0 11px; } header.top .chip.act { padding: 0; } }
 @media (pointer: coarse) { .sn > a, .sn summary, header.top .chip, footer.sf nav a { height: var(--tap, 44px); } }
 /* Touch, on every page that wears this: a quick double tap on a control does not zoom the page, and a text button takes a press a thumb can land (its box does not
@@ -419,10 +420,11 @@ header.top .chip:focus-visible { outline: 2px solid var(--orange); outline-offse
     background: color-mix(in srgb, var(--paper, var(--bg, #fff)) 92%, transparent); border-top: 1px solid var(--hair); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   .bn a { display: grid; justify-items: center; gap: 3px; min-height: 44px; padding: 5px 2px 3px; border-radius: 12px; color: var(--mute); font: 500 10.5px/1.1 var(--mono); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .bn a svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .bn a[aria-current="page"] { color: var(--ink); background: var(--hair); }
+  .bn a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+  .bn a[aria-current="page"]::after { content: ''; position: absolute; bottom: -2px; width: 22px; height: 3px; border-radius: 2px; background: var(--ap-accent, currentColor); }
   .bn a { position: relative; }
   .bn a > .bd { position: absolute; top: 4px; left: calc(50% + 7px); width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 2px var(--paper, transparent); pointer-events: none; }      /* a vote open (chrome.js): at the glyph's corner */
-  .bn a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+  .bn a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: -2px; }
   footer.sf { margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
   #hw { bottom: calc(76px + env(safe-area-inset-bottom)) !important; }      /* the help button, clear of the bar */
   /* what a page pins to the foot of the window stands on the bar (57 px: its padding and a 44 px row), not under it: the buy bar of cBTC, tETH and
@@ -515,10 +517,10 @@ html[data-sec="rewards/"] #find-h { display: none !important; }
 .sm-p a { display: flex; align-items: center; gap: 12px; box-sizing: border-box; min-height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink); font: 400 13px/1 var(--mono); text-decoration: none; }
 .sm-p a { font: 400 14px/1 var(--sans, var(--mono)); }
 .sm-p a svg { width: 18px; height: 18px; color: var(--mute); }
-.sm-p a[aria-current="page"] { background: var(--hair); }
-.sm-p a:focus-visible { outline: 2px solid var(--orange); outline-offset: -2px; }
+.sm-p a[aria-current="page"] { background: var(--ap-tint, var(--hair)); font-weight: 600; }
+.sm-p a:focus-visible { outline: 2px solid var(--ap-accent, var(--ink)); outline-offset: -2px; }
 .sm-p hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--hair); }
-.sm-p .smg { margin: 10px 12px 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.sm-p .smg { margin: 12px 12px 5px; font: 600 11px/1 var(--sans, var(--mono)); letter-spacing: .09em; text-transform: uppercase; color: var(--mute); }
 .sm-p .smg:first-of-type { margin-top: 6px; }
 .sm-p .pr { display: flex; }
 @container top (min-width: 540px) { .sm-p .pr { display: none; } }
@@ -539,7 +541,7 @@ canvas.gx-field { position: fixed; top: 0; left: 0; z-index: -1; max-width: 100%
    places that have a mark of their own are that mark; in a narrow one every place is an icon that says its name on hover and to a screen reader (they narrow a little on a small
    phone before they would run off the page) */
 footer.sf { container: foot / inline-size; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; margin-top: 56px; padding: 10px 0 22px; border-top: 1px solid var(--hair); color: var(--mute); font: 400 12px/1.4 var(--mono); }
-footer.sf { font: 400 13px/1.4 var(--sans, var(--mono)); }
+footer.sf { padding-top: 14px; border-color: var(--hair-2, var(--hair)); font: 400 13px/1.4 var(--sans, var(--mono)); }
 footer.sf nav { display: flex; align-items: center; max-width: 100%; margin: 0 -10px 0 auto; }
 footer.sf nav a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 1 40px; min-width: 28px; height: 40px; border-radius: 12px; color: var(--mute); text-decoration: none; transition: color .15s, background-color .15s, transform .25s var(--spring, ease); }
 footer.sf nav a:active { transform: scale(.92); }
@@ -563,18 +565,19 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 .sf-x a { display: inline-flex; align-items: center; min-height: 32px; color: var(--mute); text-decoration: underline; text-decoration-color: var(--hair-2, var(--hair)); text-underline-offset: 3px; }
 @media (hover: hover) { .sf-x a:hover { color: var(--ink); text-decoration-color: currentColor; } }
 
-/* Graphite's palette, for every page that wears the header: each page names its ground, card, field, ink and hairlines the same way and this sheet comes last in
-   its head, so the one block recolours them all and a page's own styles are untouched. The values are the front page's (index.html keeps them with the rest of its
-   tokens). --bg and --hair-strong are the two names /sats/ has for --paper and --hair-2. Two pages have a ground of their own and are left out: the SPX page, by
-   its mark on <html>, and FACE (black, white and one orange), told by its own link in the menu being the current one, the only mark the build gives it. */
+/* Shared surfaces and interactive accents. SPX and FACE carry their own palettes. */
 :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
-  --paper: #E6E6E4; --bg: #E6E6E4; --card: #F1F1EF; --field: #E9E9E7; --ink: #17181B; --mute: #5C5D62;
-  --hair: rgba(23,24,27,.10); --hair-2: rgba(23,24,27,.24); --hair-strong: rgba(23,24,27,.24); --skel: rgba(23,24,27,.08);
+  --paper: #fff6ed; --bg: var(--paper); --card: #fff9f3; --field: #f4e4d6; --raise: #fffcf8;
+  --ink: #302119; --mute: #695346; --faint: #755e4f;
+  --hair: #debfaa; --hair-2: #b58c71; --hair-strong: var(--hair-2); --skel: rgb(107 64 35 / .12);
+  --ap-accent: #984322; --ap-on-accent: #fffaf5; --ap-tint: #fae7d8;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-page="spx"], :has(.sm-p a[href="/face/"][aria-current="page"])) {
-    --paper: #131417; --bg: #131417; --card: #1A1B1F; --field: #15161A; --ink: #E4E4E1; --mute: #9A9BA1;
-    --hair: rgba(228,228,225,.09); --hair-2: rgba(228,228,225,.22); --hair-strong: rgba(228,228,225,.22); --skel: rgba(228,228,225,.07);
+    --paper: #211915; --card: #2e221d; --field: #382a23; --raise: #48362c;
+    --ink: #fff3e9; --mute: #d2b9a8; --faint: #c0a493;
+    --hair: #594237; --hair-2: #8e6e5d; --skel: rgb(255 215 187 / .12);
+    --ap-accent: #ffb487; --ap-on-accent: #2b1a12; --ap-tint: #402d25;
   }
 }
 
@@ -596,6 +599,49 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 @font-face { font-family: 'Instrument Serif Fallback T'; font-style: italic; src: local('Times New Roman Italic'), local('TimesNewRomanPS-ItalicMT'), local('Liberation Serif Italic'), local('Tinos Italic'); size-adjust: 87.8%; ascent-override: 112.8%; descent-override: 35.3%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; src: local('Noto Serif'), local('NotoSerif'); size-adjust: 70.5%; ascent-override: 140.4%; descent-override: 44%; line-gap-override: 0%; }
 @font-face { font-family: 'Instrument Serif Fallback N'; font-style: italic; src: local('Noto Serif Italic'), local('NotoSerif-Italic'); size-adjust: 76.3%; ascent-override: 129.7%; descent-override: 40.6%; line-gap-override: 0%; }
+
+/* The native Wallet dialog on the front page and the wallet sheets on other pages. */
+:root .wallet-sheet { --wallet-line: color-mix(in srgb, var(--ap-accent, var(--ink)) 18%, var(--hair-2)); }
+:root dialog.wallet-sheet, :root .wallet-sheet .bsheet-in {
+  box-sizing: border-box; width: min(540px, 100%); color: var(--ink); background: var(--card);
+  border: 1px solid var(--wallet-line); border-radius: 22px; box-shadow: var(--sheet-shadow, var(--float));
+}
+:root dialog.wallet-sheet { width: min(540px, calc(100% - 32px)); }
+:root .wallet-sheet .bsheet-in { max-height: 90dvh; overflow: auto; overscroll-behavior: contain; }
+:root .wallet-sheet :is(.sheet-in, .bsheet-in) { --sx: clamp(16px, 4vw, 28px); --st: 22px; padding: var(--st) var(--sx) max(24px, env(safe-area-inset-bottom)); }
+:root .wallet-sheet :is(.sheet-head, .bsheet-head) { gap: 6px; align-items: center; padding-bottom: 10px; }
+:root .wallet-sheet :is(.sheet-head, .bsheet-head) h2 { font: 400 clamp(32px, 5vw, 40px)/1.08 var(--serif, Georgia, serif); letter-spacing: -.025em; }
+:root .wallet-sheet .x { min-width: 44px; min-height: 44px; color: var(--ink); }
+:root .wallet-sheet .lede-s { margin: 0 0 18px; font: 400 17px/1.45 var(--sans, system-ui, sans-serif); color: var(--ink); }
+:root .wallet-sheet .opts { gap: 8px; }
+:root .wallet-sheet .opt, :root .wallet-sheet .picker .way {
+  min-width: 0; min-height: 56px; padding: 12px 14px; border: 1px solid var(--wallet-line);
+  border-radius: 15px; color: var(--ink); background: var(--field); overflow-wrap: anywhere;
+}
+:root .wallet-sheet .opts > .opt:first-of-type { padding-block: 15px; background: var(--ap-tint, var(--field)); }
+:root .wallet-sheet .opt-t { gap: 10px; font: 500 17px/1.3 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .opt-t .tk { width: 26px; height: 26px; flex: none; }
+:root .wallet-sheet .opt-m { min-width: 0; padding-left: 36px; color: var(--mute); font: 400 13px/1.45 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .more-in { margin: 0; padding: 0; border: 0; }
+:root .wallet-sheet .more-in > summary { width: fit-content; max-width: 100%; margin: 2px auto; padding: 11px 6px; cursor: pointer; color: var(--ink); font: 500 14px/1.5 var(--sans, system-ui, sans-serif); }
+:root .wallet-sheet .more-in > .opt + .opt { margin-top: 6px; }
+:root .wallet-sheet .more button { min-height: 40px; max-width: 100%; overflow-wrap: anywhere; }
+:root .wallet-sheet :is(button, summary, a[href], input, select, textarea):focus-visible {
+  outline: 3px solid var(--ap-accent, var(--ink)); outline-offset: 2px;
+}
+:root .wallet-sheet .opts [aria-busy="true"] { border-color: var(--ap-accent, var(--ink)); }
+:root .wallet-sheet #wallet-body > .note { margin: 14px 0 0; }
+:root .wallet-sheet .note.err:not([hidden]), :root .wallet-sheet .status.err:not(:empty) { color: var(--err); overflow-wrap: anywhere; }
+@media (hover: hover) { :root .wallet-sheet .opts .opt:hover:not(:disabled), :root .wallet-sheet .picker .way:hover { border-color: var(--ap-accent, var(--ink)); } }
+@media (max-width: 640px) {
+  :root dialog.wallet-sheet, :root .wallet-sheet .bsheet-in { width: 100%; max-height: 92dvh; border-width: 1px 0 0; border-radius: 20px 20px 0 0; }
+  :root .bsheet.wallet-sheet { padding: 0; place-items: end center; }
+  :root .wallet-sheet :is(.sheet-in, .bsheet-in) { --st: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .wallet-sheet[open], :root .wallet-sheet :is(.bsheet-in, .sheet-head, .bsheet-head, .status.wait),
+  :root .wallet-sheet [aria-busy="true"] .tk, :root .wallet-sheet [aria-busy="true"] .opt-t::after { animation: none; }
+}
 </style>
 <script src="/chrome.js?cb=7f744f66" defer></script>
 <!-- chrome:head:end -->
@@ -689,6 +735,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=dceb8d8a"></script>
+<script type="module" src="/govern/app.js?cb=100670c5"></script>
 </body>
 </html>
