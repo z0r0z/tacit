@@ -15,7 +15,7 @@ import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
 import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
-watchWeiNames();  // and the .wei names of the proposer and voters (wei-names.js)
+watchWeiNames();  // and the .wei names of the proposer, voters and delegates (wei-names.js)
 
 // TAC holders signal on proposals here, from either chain or both at once.
 //   Ethereum: the holder's wallet signs a message (nothing is sent on chain) and the API reads the TAC it held at the proposal's snapshot block.
@@ -402,7 +402,7 @@ document.addEventListener('keydown', (e) => {
 // the side card's delegation row: who this wallet hands its TAC to, and what is handed to it, each with a link to the delegate page
 function dgSide() {
   const me = S.dg.me, y = S.dg.toYou, out = [];
-  if (me) out.push(`To ${nameFor(me.to) ? esc(nameFor(me.to)) : addrView(me.to, 4)} · <a href="#delegate" data-dg="form">Change</a>`);
+  if (me) out.push(`To ${nameFor(me.to) ? esc(nameFor(me.to)) : weiTag(me.to, addrView(me.to, 4))} · <a href="#delegate" data-dg="form">Change</a>`);
   if (y?.count) out.push(`${esc(fmtTac(y.weight))} TAC to you · <a href="#delegate" data-dg="yours">View</a>`);
   return out.length ? out.join('<br>') : '<a href="#delegate" data-dg="form">Delegate your vote</a>';
 }
@@ -742,13 +742,13 @@ function delegateView() {
   const me = d.me, yours = d.toYou;
   const rightsWord = (r) => (r === 'all' ? 'Vote and open proposals' : 'Vote');
   const current = me
-    ? `<div class="kv"><span>Delegate</span><b class="who-f">${face(me.to, 22)}${nameFor(me.to) ? `${esc(nameFor(me.to))} · ` : ''}${addrView(me.to, 5)}</b></div>
+    ? `<div class="kv"><span>Delegate</span><b class="who-f">${face(me.to, 22)}${nameFor(me.to) ? `${esc(nameFor(me.to))} · ${addrView(me.to, 5)}` : weiTag(me.to, addrView(me.to, 4), { both: true })}</b></div>
        <div class="kv"><span>Rights</span><b>${rightsWord(me.rights)}</b></div>
        <div class="kv"><span>Since</span><b>${esc(new Date(me.at * 1000).toLocaleDateString())}</b></div>
        <button class="btn ghost" type="button" id="dg-off" ${S.busy ? 'disabled' : ''} style="margin-top:10px">${S.busy ? 'Waiting…' : 'Take it back'}</button>`
     : '<p class="note" style="margin:0">You have not delegated. Your TAC votes only when you do.</p>';
   const list = yours?.count
-    ? `<div class="feed">${yours.delegators.map((x) => `<div class="vrow">${face(x.address, 32)}<span class="vwho">${addrView(x.address, 4)}</span><span class="vch">${rightsWord(x.rights)}</span><b class="num">${esc(fmtTac(x.weight))}</b></div>`).join('')}</div>${yours.truncated ? '<p class="note">More holders than this list shows.</p>' : ''}`
+    ? `<div class="feed">${yours.delegators.map((x) => `<div class="vrow">${face(x.address, 32)}<span class="vwho">${weiTag(x.address, addrView(x.address, 4))}</span><span class="vch">${rightsWord(x.rights)}</span><b class="num">${esc(fmtTac(x.weight))}</b></div>`).join('')}</div>${yours.truncated ? '<p class="note">More holders than this list shows.</p>' : ''}`
     : '<p class="note" style="margin:0">Nobody has delegated to this wallet.</p>';
   return `${back}<h2 class="ptitle">Delegate your vote</h2>
     <p class="lede">Let someone you trust vote with the TAC in your Ethereum wallet. It counts on proposals that open after you sign; on ones already open, vote from this wallet. You can vote yourself on any proposal, and that vote replaces theirs for your TAC. Take it back whenever you like.</p>

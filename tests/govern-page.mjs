@@ -1132,6 +1132,32 @@ let id2;
   await page.context().close();
 }
 
+// ── and on the delegate page: who this wallet delegates to, and who delegates to it ──
+{
+  const now = Math.floor(Date.now() / 1000), viewer = holderOf('gov-names-viewer'), bob = holderOf('gov-names-bob').addr, nameless = holderOf('gov-names-nameless').addr;
+  const alice = holderOf('gov-names-alice').addr;
+  weiNames.set(nodeOf('bob.wei'), bob); weiReverse.set(bob, 'bob.wei');
+  for (const a of [viewer.addr, bob, nameless]) balances.set(a, 5n * TAC);
+  for (const [from, to] of [[viewer.addr, alice], [bob, viewer.addr], [nameless, viewer.addr]]) {
+    await env.REGISTRY_KV.put(`gov:d:mainnet:${from}`, JSON.stringify({ history: [{ to, rights: 'vote', at: now - 1000, issued: now - 1000 }] }));
+    await env.REGISTRY_KV.put(`gov:dr:mainnet:${to}:${from}`, '1');
+  }
+  const { page, errs, csp } = await open(viewer, '#delegate');
+  await connect(page);
+  await page.waitForSelector('#dg-yours .wei.has', { timeout: 20e3 });
+  await page.waitForSelector('#app .kv .wei.has', { timeout: 20e3 });
+  const mine = await page.$eval('#app .kv b', (e) => e.innerText.replace(/\s+/g, ' ').trim());
+  ok(/alice\.wei/.test(mine) && mine.toLowerCase().includes(alice.slice(0, 6)), `your delegate shows their name, with the address beside it (${mine})`);
+  const rows = await page.$$eval('#dg-yours .vrow .vwho', (r) => r.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
+  ok(rows.length === 2 && rows.some((r) => r === 'bob.wei') && rows.some((r) => r.toLowerCase() === nameless), `a holder delegating to you is shown by name where there is one (${rows.join(' | ')})`);
+  ok(/To alice\.wei/.test(await page.$eval('#dg-side', (e) => e.innerText.replace(/\s+/g, ' '))), 'and the side card names the delegate');
+  await shot(page, 'gov-wei-delegate');
+  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing runs off a phone’s screen there either');
+  ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
+}
+
 await b.close(); dapp.close(); api.close();
 console.log(`\n${n} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
