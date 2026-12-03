@@ -20,6 +20,14 @@ const links = {
   'sepolia-tx': (v) => out(`${SEPOLIA_SCAN}/tx/${v}`, `Sepolia ${short(v)}`),
 };
 const STATE = { done: 'Done', now: 'Now', next: 'Next' };
+// a note links to files of the repo only
+const source = (path) => out(`https://github.com/src-company/tacit/blob/main/${path}`, path.split('/').pop());
+
+const drawNote = (note) => el('li', {},
+  el('em', {}, note.when),
+  el('b', {}, note.title),
+  el('span', {}, note.text),
+  note.code ? el('span', { class: 'refs' }, ...note.code.map(source)) : null);
 
 async function ethCall(to, data) {
   const res = await fetch(SEPOLIA_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }), signal: AbortSignal.timeout(20_000) });
@@ -78,6 +86,11 @@ async function main() {
   $('rounds').replaceChildren(...data.rounds.map((round) => el('section', { class: 'sec', id: `round-${round.n}`, 'aria-label': `Round ${round.n}` },
     el('h2', {}, `Round ${round.n}`),
     el('ol', { class: 'prog' }, ...round.steps.map(drawStep)))));
+
+  if (data.notes?.length) {
+    $('note-list').replaceChildren(...data.notes.map(drawNote));
+    $('notes').hidden = false;
+  }
 
   const { locks, relay } = data.contracts;
   const rows = [['Claims', locks], ['Signet headers', relay]].filter(([, a]) => a);

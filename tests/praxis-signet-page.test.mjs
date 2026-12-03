@@ -90,6 +90,8 @@ console.log('the shipped record');
   ok(/Round 1/.test(await text('#rounds')), 'round heading');
   ok(await page.isVisible('#onchain') && (await page.getAttribute('#contracts a >> nth=0', 'href')).includes(shipped.contracts.locks || shipped.contracts.relay), 'the deployed contracts are linked');
   ok(errs.length === 0 && csp.length === 0, 'no errors, no CSP refusals ' + JSON.stringify([errs, csp]));
+  ok(await page.isVisible('#notes') && (await page.$$('#note-list li')).length === shipped.notes.length, 'every note');
+  ok((await page.getAttribute('#note-list .refs a >> nth=0', 'href')).startsWith('https://github.com/src-company/tacit/blob/main/praxis/'), 'a note links into the repo');
   await shot('signet-shipped');
   await ctx.close();
 }
@@ -106,6 +108,7 @@ console.log('a round with its transactions');
   ok(await page.isVisible('#onchain') && (await page.$$('#contracts a')).length === 2, 'both contracts are linked');
   ok((await page.getAttribute('li[data-step="paid"] .refs a', 'href')) === `https://mempool.space/signet/tx/${PAID}`, 'signet link');
   ok(errs.length === 0 && csp.length === 0, 'no errors, no CSP refusals ' + JSON.stringify([errs, csp]));
+  ok(!(await page.isVisible('#notes')), 'no notes, no heading');
   await shot('signet-round');
   await ctx.close();
 }
