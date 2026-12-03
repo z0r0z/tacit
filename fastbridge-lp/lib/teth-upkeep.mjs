@@ -5,6 +5,8 @@
 //   small private notes are merged into one, so one lock can draw them  lib/notes.mjs, only while no swap is under way and only as a free relayed settle:
 //                                                                      a merge that would cost anything is not made (FB_LP_NOTES_MERGE=off stops it)
 //   the operator is told when the provider needs funds                  lib/refill-watch.mjs, through the alert; the same facts are in /info under `refill`
+//   no new quote while the relay is not sending settles                 the provider would pay each settle's gas itself, and the user's claim would wait;
+//                                                                      a swap already quoted or locked is served as before
 
 import { resolve } from 'node:path';
 import { makeFileStore } from './store.mjs';
@@ -70,11 +72,17 @@ export function makeTethUpkeep({ C = {}, key, ux, btc, service, swapStore, asset
     publicEth: async () => BigInt(await ux.rpc('eth_getBalance', [address, 'latest'])), now, alert,
   });
 
-  // /info carries what the provider needs; the terms alone still answer when that cannot be built
+  // an unreadable relay state stops nothing
+  const paused = async () => ['held', 'paused', 'down'].includes(await ux.relay.state().then((s) => s && s.state, () => null));
+
+  // /info carries what the provider needs (and nothing available while paused); the terms alone still answer when that cannot be built
   const wrap = (handle) => async (req) => {
+    if (req && req.method === 'POST' && req.path === '/quote' && await paused()) {
+      return { status: 503, body: { error: 'the provider is not taking new bridges while the relay is not sending settles', retry: true } };
+    }
     const r = await handle(req);
     if (!(req && req.method === 'GET' && req.path === '/info' && r && r.status === 200 && r.body && typeof r.body === 'object')) return r;
-    try { return { ...r, body: { ...r.body, refill: watch.info() } }; }
+    try { return { ...r, body: { ...r.body, ...(await paused() ? { available: '0' } : {}), refill: watch.info() } }; }
     catch (e) { log({ level: 'error', msg: '/info: the upkeep part could not be read', error: err(e) }); return r; }
   };
 

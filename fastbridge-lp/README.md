@@ -370,7 +370,8 @@ Run it as a process of its own with a key and a data directory of its own.
   backup: a take is funded by the user's own lock. Quotes are in 1e-8 ETH units, 1:1.
 - **It keeps itself** (`lib/teth-upkeep.mjs`): with `FB_LP_AUTO_SHIELD=on` the public ETH over `FB_LP_SHIELD_RESERVE_ETH` is shielded (chunks of at least
   `FB_LP_SHIELD_MIN_ETH`, no new deposit while gas is over `FB_LP_SHIELD_MAX_GWEI`); small notes are merged while nothing is under way, only as a free relayed
-  settle; low funds are alerted and shown in `/info` under `refill` (`FB_LP_ALERT_LOW_ETH`, `FB_LP_ALERT_LOW_SATS`, `FB_LP_ALERT_LOW_GAS_ETH`).
+  settle; low funds are alerted and shown in `/info` under `refill` (`FB_LP_ALERT_LOW_ETH`, `FB_LP_ALERT_LOW_SATS`, `FB_LP_ALERT_LOW_GAS_ETH`). While the
+  relay is not sending settles it gives no new quote and `/info` shows nothing available; swaps already quoted or locked are served.
 - **What it pays for**: a lock it will take on Bitcoin hours before the pool's proof of Bitcoin reaches it, so only one that proof will accept (`dapp/fastbridge-teth.js`):
   a bound transfer of tETH naming this pool, every note input signing every output, every note already in the live set (`TACIT_WORKER_BASE`, `/reflection/live`) and
   none that can leave for Ethereum by its key alone. The ad says it does not take any note (`anyTac: false`).

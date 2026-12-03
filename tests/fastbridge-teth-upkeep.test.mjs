@@ -91,6 +91,21 @@ test('/info says what the provider needs, other answers pass as they are', async
   assert.deepEqual((await h({ method: 'GET', path: '/health' })).body, { path: '/health' });
 });
 
+test('no new quote while the relay is not sending settles, and nothing shown available; every other request is served, and quotes come back with the relay', async () => {
+  const x = world({ relay: 'held' });
+  const asked = [];
+  const h = x.u.wrap(async (req) => { asked.push(req.path); return { status: 200, body: { available: '2000000' } }; });
+  const q = await h({ method: 'POST', path: '/quote', body: { amount: '300000' } });
+  assert.equal(q.status, 503);
+  assert.match(q.body.error, /not taking/);
+  assert.deepEqual(asked, []);
+  assert.equal((await h({ method: 'GET', path: '/info' })).body.available, '0');
+  assert.equal((await h({ method: 'POST', path: '/offer', body: {} })).status, 200);
+  x.w.relay = 'busy';
+  assert.equal((await h({ method: 'POST', path: '/quote', body: {} })).status, 200);
+  assert.equal((await h({ method: 'GET', path: '/info' })).body.available, '2000000');
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`  ok ${name}`); } catch (e) { failed++; console.log(`  FAIL ${name}\n    ${e.stack?.split('\n').slice(0, 5).join('\n    ')}`); }
