@@ -66,6 +66,8 @@ cp = {
 }
 body = json.dumps(cp, indent=2) + '\n'
 name = now.strftime('%Y-%m-%d') + '.json'
+if os.path.exists(os.path.join(out, name)):   # a published record is never overwritten: a second run that day gets its own file
+  name = now.strftime('%Y-%m-%dT%H%M%SZ') + '.json'
 for f in (name, 'latest.json'):
   p = os.path.join(out, f); t = p + '.tmp'
   open(t, 'w').write(body); os.replace(t, p)

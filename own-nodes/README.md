@@ -241,7 +241,7 @@ On the box, `docker compose down` stops everything without touching chain data.
 
 `checkpoint.sh` publishes what any operator can recompute on their own node: Bitcoin's tip, its block hash and the UTXO-set hash at that block
 (`hash_serialized_3`, the hash `dumptxoutset` and assumeutxo use), and Ethereum's finalized block number, hash and state root.
-Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one `YYYY-MM-DD.json` per run, and `index.json`.
+Caddy serves them as static files at `https://<NODE_HOST>/checkpoints/latest.json`, one dated file per run (never overwritten), and `index.json`.
 
 **Reproduce the UTXO hash** for a published height `H` (Core refuses `gettxoutsetinfo hash_serialized_3` for any block but the tip):
 
