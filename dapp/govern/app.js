@@ -37,7 +37,7 @@ const S = {
   coins: null,                                                    // and how it is held: { coins, provable, maxCoins }, a proof combines at most maxCoins of them
   use: { eth: true, btc: true, chain: true }, tier: null, tierOwn: false, own: '', from: null, ctier: 'all',   // the ballot's sources, the Bitcoin tier, which chain opens a proposal, the Tacit chain tier (a cap, or 'all')
   steps: {},                                                      // per source, what happened on the last cast
-  dg: { avail: undefined, me: null, toYou: null, to: '', rights: 'vote', res: null },   // delegation: whether the API has it, who this wallet points at, who points at it, the form
+  dg: { avail: undefined, me: null, toYou: null, on: null, to: '', rights: 'vote', res: null },   // delegation: whether the API has it, who this wallet points at, who points at it, what it does on the open proposal, the form
 };
 const say = (text, bad = false) => {
   S.note = text; S.bad = bad;
@@ -50,7 +50,7 @@ const say = (text, bad = false) => {
 // ── the two ways in ──
 const conn = makeConnect({
   describe: 'tacit gov: vote on TAC proposals', name: 'tacit gov', rewards: false,
-  say: (t, b) => say(t, b), busy: () => S.busy, onChange: () => { S.bal = null; S.weight = undefined; S.dg.me = null; S.dg.toYou = null; render(); readBalance(); readWeight(); readDelegation(); },
+  say: (t, b) => say(t, b), busy: () => S.busy, onChange: () => { S.bal = null; S.weight = undefined; S.dg.me = null; S.dg.toYou = null; S.dg.on = null; render(); readBalance(); readWeight(); readDelegation(); readCarry(); },
 });
 const W = conn.W;
 $('#wallet-chip').hidden = false;
@@ -85,18 +85,20 @@ const sameTally = (a, b) => a?.status === b?.status && JSON.stringify(a?.tally) 
 async function loadProposal(id, { quiet = false } = {}) {
   if (!quiet) { S.p = null; S.loadErr = ''; render(); }
   const had = S.p?.id === id ? S.p : null;
+  let moved = false;
   try {
     // a refresh reads the proposal alone first; the vote list is fetched again only when the tally moved
     let p = had?.votes ? (await getJson(`/proposal/${id}`)).proposal : null;
     if (p && sameTally(p, had)) p.votes = had.votes;
     else p = (await getJson(`/proposal/${id}?votes=1`)).proposal;
     if (S.route.id !== id) return;
+    moved = !!had && !sameTally(p, had);      // a vote came in: who is counted for whom may have changed with it
     S.p = p; S.loadErr = ''; markSeen([id]);
   } catch (e) {
     if (S.route.id !== id) return;
     if (!had) S.loadErr = e.status === 404 ? 'No such proposal.' : 'Could not load this proposal. Try again in a moment.';
   }
-  render(); readWeight(); if (chainCap(S.p)) readChain(S.p);
+  render(); readWeight(); readCarry(moved); if (chainCap(S.p)) readChain(S.p);
 }
 const balanceCall = (who, block) => rpc('eth_call', [{ to: TAC_ERC20, data: `0x70a08231${'0'.repeat(24)}${who.slice(2).toLowerCase()}` }, block]);
 async function readBalance() {
@@ -122,6 +124,16 @@ async function readDelegation() {
     const j = await getJson(`/delegation?address=${who.toLowerCase()}`);
     if (who === W.account) { S.dg.avail = true; S.dg.me = j.delegate || null; S.dg.toYou = j.delegated_to_you || null; render(); }
   } catch (e) { if (e.status === 404 || e.status === 405) { S.dg.avail = false; render(); } }
+}
+// what delegation does on the open proposal, as the API reads it (a vote there reads it the same way): the TAC held now by those who delegate
+// to this wallet says nothing of that, since only what was signed before the proposal opened counts on it
+async function readCarry(again = false) {
+  const who = W.account, p = S.p, got = S.dg.on;
+  if (!who || !p || p.status !== 'active' || (!again && got?.id === p.id && got.who === who && !got.unread)) return;
+  try {
+    const j = await getJson(`/delegation?address=${who.toLowerCase()}&proposal=${p.id}`);
+    if (who === W.account && S.p?.id === p.id && j.on_proposal) { S.dg.on = { ...j.on_proposal, who }; render(); }
+  } catch { /* the ballot says nothing of delegated TAC */ }
 }
 // whether the API has delegation at all, asked once on load so the page offers it only where it works (a wallet is not needed for that)
 async function probeDelegation() {
@@ -462,15 +474,22 @@ function listView() {
 function sources(p) {
   const mine = myVotes(p), noEth = !Number.isInteger(p.eth_snapshot_block);
   const eth = { key: 'eth', ready: !!W.account && !noEth, mine: mine.eth };
+  // what delegation does on this proposal. Nothing is said to be carried until the API has said what is.
+  const dg = W.account && S.dg.on?.id === p.id && S.dg.on.who === W.account ? S.dg.on : null;
+  const mayCarry = dg && !dg.unread ? dg.count > 0 : !!S.dg.toYou?.count;
   eth.line = !W.account ? 'Connect a wallet to vote with its TAC.'
     : noEth ? 'This proposal opened without an Ethereum snapshot.'
       : S.weight == null ? 'Counts the TAC held at the snapshot block.'
-        : S.weight === 0n ? `Held no TAC at block ${p.eth_snapshot_block}, so it has no vote here.` : `${fmtUnits(S.weight, 18, 2)} TAC, held at block ${p.eth_snapshot_block}.`;
-  const carried = S.dg.toYou?.count ? ` Also carries TAC delegated to this wallet before the proposal opened (${S.dg.toYou.count} holder${S.dg.toYou.count === 1 ? '' : 's'} now); a holder who votes themselves is left out.` : '';
-  const gone = S.dg.me && S.dg.me.at <= (p.created_at || 0) ? ` You delegated to ${nameFor(S.dg.me.to) || `${S.dg.me.to.slice(0, 6)}…${S.dg.me.to.slice(-4)}`}: they vote with your TAC here unless you vote yourself.` : '';
-  if (eth.ready || (S.weight === 0n && S.dg.toYou?.count)) eth.line += carried + gone;
-  else if (W.account && gone) eth.line += gone;
-  if (S.weight === 0n && !S.dg.toYou?.count) eth.ready = false;
+        : S.weight > 0n ? `${fmtUnits(S.weight, 18, 2)} TAC, held at block ${p.eth_snapshot_block}.`
+          : mayCarry ? `Held no TAC of its own at block ${p.eth_snapshot_block}.` : `Held no TAC at block ${p.eth_snapshot_block}, so it has no vote here.`;
+  const holders = (k) => `${k} holder${k === 1 ? '' : 's'}`, named = (a) => nameFor(a) || `${a.slice(0, 6)}…${a.slice(-4)}`;
+  if (dg?.count) eth.line += ` Also carries ${fmtTac(dg.weight)} TAC delegated to this wallet by ${holders(dg.count)}.`;
+  if (dg?.voted) eth.line += ` ${holders(dg.voted)} delegating to this wallet voted directly, so that TAC is not added again.`;
+  if (dg?.later) eth.line += ` ${holders(dg.later)} delegated to this wallet after this proposal opened: that TAC is not counted here. Vote it from the wallet that holds it.`;
+  if (dg?.unread) eth.line += ' TAC delegated to this wallet could not be checked just now.';
+  if (dg?.delegate) eth.line += ` You delegated to ${named(dg.delegate.to)} before this opened: they vote with your TAC here unless you vote yourself.`;
+  else if (dg && S.dg.me && S.weight !== 0n) eth.line += ` You delegated to ${named(S.dg.me.to)} after this proposal opened: vote from this wallet to count your TAC here.`;
+  if (S.weight === 0n && !mayCarry) eth.ready = false;
   // a proof combines at most a few coins, so the tiers on offer are the ones the largest coins reach, not the whole balance
   const opts = tiersFor(provableTac(), p), most = mostFor(provableTac(), p);
   const split = S.btc != null && most < mostFor(S.btc, p);
@@ -732,7 +751,7 @@ function delegateView() {
     ? `<div class="feed">${yours.delegators.map((x) => `<div class="vrow">${face(x.address, 32)}<span class="vwho">${addrView(x.address, 4)}</span><span class="vch">${rightsWord(x.rights)}</span><b class="num">${esc(fmtTac(x.weight))}</b></div>`).join('')}</div>${yours.truncated ? '<p class="note">More holders than this list shows.</p>' : ''}`
     : '<p class="note" style="margin:0">Nobody has delegated to this wallet.</p>';
   return `${back}<h2 class="ptitle">Delegate your vote</h2>
-    <p class="lede">Let someone you trust vote with the TAC in your Ethereum wallet. It counts on proposals that open after you sign. You can vote yourself on any proposal, and that vote replaces theirs for your TAC. Take it back whenever you like.</p>
+    <p class="lede">Let someone you trust vote with the TAC in your Ethereum wallet. It counts on proposals that open after you sign; on ones already open, vote from this wallet. You can vote yourself on any proposal, and that vote replaces theirs for your TAC. Take it back whenever you like.</p>
     ${on ? `<div class="sec"><p class="eyebrow">Your delegate</p>${current}</div>
     <form class="form sec" id="dgform">
       <label class="f"><span class="lbl">${me ? 'Change to' : 'Delegate to'}</span><input class="fld" id="dg-to" inputmode="text" autocomplete="off" spellcheck="false" placeholder="0x… or name.wei" value="${esc(d.to)}"><small id="dg-res" class="mute${d.res?.state === 'err' ? ' err' : ''}" aria-live="polite"${resLine(d.res) ? '' : ' hidden'}>${resLine(d.res)}</small></label>
@@ -756,10 +775,10 @@ async function setDelegate(to, rights, name = '') {
     const c = { network: GOV_NETWORK, delegate: to.toLowerCase(), rights, issued: Math.floor(Date.now() / 1000) };
     const sig = await conn.wallet.signMessage(delegateMessage(c), W.account);   // the wallet layer sends nothing if the account changes while it asks
     await getJson('/delegate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ delegate: c.delegate, rights: c.rights, issued: c.issued, eth_sig: sig }) });
-    S.busy = false; S.dg.to = ''; S.dg.res = null;
+    S.busy = false; S.dg.to = ''; S.dg.res = null; S.dg.on = null;
     if (to && name) rememberName(to, name);
     await readDelegation(); render();
-    say(to ? `Delegated${name ? ` to ${name}` : ''}. It counts on proposals that open from now on.` : 'Your delegation is taken back.');
+    say(to ? `Delegated${name ? ` to ${name}` : ''}. It counts on proposals that open from now on. On ones already open, vote from this wallet.` : 'Your delegation is taken back.');
   } catch (e) {
     S.busy = false; render();
     say(e.userStopped || e.unlockCancelled ? declinedWords(e, 'Nothing was sent.') : plain(e), !e.userStopped);
@@ -1008,7 +1027,7 @@ function plain(e, lane = '') {
 // ── routing ──
 function route() {
   const h = location.hash.replace(/^#/, '');
-  S.choice = undefined; S.weight = undefined; S.note = ''; S.steps = {}; S.tierOwn = false; S.own = ''; S.tip = false;
+  S.choice = undefined; S.weight = undefined; S.dg.on = null; S.note = ''; S.steps = {}; S.tierOwn = false; S.own = ''; S.tip = false;
   if (/^[0-9a-f]{64}$/.test(h)) { S.route = { name: 'detail', id: h }; loadProposal(h); }
   else if (h === 'new') { S.route = { name: 'new' }; render(); probeChainOpen(); }
   else if (h === 'delegate') { S.route = { name: 'delegate' }; render(); readDelegation(); }

@@ -318,6 +318,57 @@ test('the read of an address: who it points at, and who points at it with what t
   assert.equal((await call('GET', `/governance/delegation?address=${person('sam').addr}`)).body.delegated_to_you.count, 0);
 });
 
+test('the read for a proposal says what a vote there carries, and who is left out and why', async () => {
+  advance(400);
+  hold('tess', 70); hold('uma', 5); hold('vik', 40); hold('wen', 900); hold('xia', 25);
+  assert.equal((await delegate('tess', 'uma')).status, 200);
+  assert.equal((await delegate('vik', 'uma')).status, 200);
+  advance(1);
+  const id = (await open('frank', 'What would be carried')).body.id;
+  advance(2);
+  // wen and xia point at uma only after it opened
+  assert.equal((await delegate('wen', 'uma')).status, 200);
+  assert.equal((await delegate('xia', 'uma')).status, 200);
+  const read = async (who, pid = id) => (await call('GET', `/governance/delegation?address=${person(who).addr}&proposal=${pid}`)).body;
+
+  let uma = await read('uma');
+  assert.equal(uma.delegated_to_you.count, 4, 'four point at uma now');
+  assert.deepEqual(uma.on_proposal, { id, delegate: null, later: 2, count: 2, weight: String(110n * TAC), voted: 0 }, 'only the two signed before it opened are carried');
+
+  // vik (carried) and xia (too late) vote themselves: vik leaves the carried TAC, and xia is no longer one whose TAC is missing
+  assert.equal((await vote('vik', id, 1)).status, 200);
+  assert.equal((await vote('xia', id, 1)).status, 200);
+  uma = await read('uma');
+  assert.deepEqual(uma.on_proposal, { id, delegate: null, later: 1, count: 1, weight: String(70n * TAC), voted: 1 });
+
+  // what was read is what the vote then counts
+  const v = await vote('uma', id, 0);
+  assert.equal(v.body.delegated_weight, uma.on_proposal.weight, JSON.stringify(v.body));
+  assert.equal(v.body.delegators, uma.on_proposal.count + uma.on_proposal.voted);      // (the reply's count is everyone carried at the opening)
+
+  // the delegator's side: whom their TAC followed when it opened, not whom they point at now
+  assert.deepEqual((await read('tess')).on_proposal.delegate, { to: person('uma').addr, rights: 'vote' });
+  assert.equal((await read('wen')).on_proposal.delegate, null);
+
+  // a balance that cannot be read is said to be unread, not counted as nothing
+  hold('yara', 10);
+  assert.equal((await delegate('yara', 'wen')).status, 200);
+  advance(1);
+  const next = (await open('frank', 'Unread on the read')).body.id;
+  unreadable = new Set([person('yara').addr]);
+  const un = (await read('wen', next)).on_proposal;
+  assert.equal(un.unread, true); assert.equal(un.count, undefined); assert.equal(un.weight, undefined);
+  unreadable = new Set();
+
+  // no proposal, an unknown one, or one whose voting is over: no such part
+  assert.equal((await call('GET', `/governance/delegation?address=${person('uma').addr}`)).body.on_proposal, undefined);
+  assert.equal((await read('uma', 'f'.repeat(64))).on_proposal, undefined);
+  const rec = JSON.parse(env.REGISTRY_KV._m.get(`gov:p:${NET}:${id}`));
+  rec.voting_ends_at = issuedNow() - 5;
+  env.REGISTRY_KV._m.set(`gov:p:${NET}:${id}`, JSON.stringify(rec));
+  assert.equal((await read('uma')).on_proposal, undefined);
+});
+
 test('listPublic (for the Discord feed) is the same view as GET /governance/proposals: every proposal of the network, newest first, with its status', async () => {
   const mk = (n, o = {}) => ({ id: n.toString(16).padStart(64, '0'), network: 'mainnet', schema: 'tacit-governance-proposal-v1', title: `Proposal ${n}`, body: `Body ${n}`, choices: ['yes', 'no'], category: 'treasury', proposer_pubkey: 'aa', created_at: 1_700_000_000 + n, voting_ends_at: Math.floor(REAL_NOW() / 1000) + 86400, quorum: 1, tally: {}, finalized: false, ...o });
   const e2 = { REGISTRY_KV: kv(), UPLOAD_KV: kv() };

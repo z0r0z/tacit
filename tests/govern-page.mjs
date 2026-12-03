@@ -356,7 +356,15 @@ let id2;
   id2 = (await page.evaluate(() => location.hash)).slice(1);
   await page.waitForSelector('#ballot');
   await page.waitForFunction(() => /delegated to this wallet/.test(document.querySelector('#ballot')?.textContent || ''));
-  ok(/Also carries TAC delegated to this wallet/.test(await text(page, '#ballot')), 'the ballot says delegated TAC votes with this wallet');
+  ok(/Also carries 99 TAC delegated to this wallet by 1 holder\./.test(await text(page, '#ballot')), 'the ballot says how much delegated TAC votes with this wallet');
+  // the proposal opened before this delegation says it is not carried there, and claims nothing else
+  await page.goto(`${BASE}/govern/#${id}`);
+  await page.waitForFunction(() => /after this proposal opened/.test(document.querySelector('#src-eth')?.textContent || ''), null, { timeout: 15e3 });
+  const early = await text(page, '#src-eth');
+  ok(/1 holder delegated to this wallet after this proposal opened: that TAC is not counted here\. Vote it from the wallet that holds it\./.test(early) && !/Also carries/.test(early), `on a proposal already open when it was signed, the ballot says the delegated TAC is not carried (${early})`);
+  await shot(page, 'gov-delegate-too-late');
+  await page.goto(`${BASE}/govern/#${id2}`);
+  await page.waitForFunction(() => /Also carries 99 TAC/.test(document.querySelector('#src-eth')?.textContent || ''), null, { timeout: 15e3 });
   await page.click('.opt:has-text("Yes")');
   await page.click('#vote');
   await page.waitForFunction(() => /Voted with/.test(document.querySelector('#step-eth')?.textContent || ''), null, { timeout: 30e3 });

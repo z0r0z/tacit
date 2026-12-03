@@ -108,10 +108,11 @@ its live on-chain values, who holds the role, and anything queued to change.
   cannot be counted twice); Bitcoin TAC at the Bitcoin tip when the proposal opened.
 - **Delegation.** A holder can sign, with their Ethereum wallet, to let another address vote with the TAC in
   that wallet, and optionally open proposals with it. It is one hop (a delegate's own delegation is not followed)
-  and counts on proposals that open after it is signed. The holder can vote on any proposal themselves, which
+  and counts on proposals that open after it is signed (one already open is voted from the holder's own wallet). The holder can vote on any proposal themselves, which
   takes their TAC back from the delegate on that proposal, or take the delegation back at any time. It covers
   the Ethereum wallet's TAC; TAC on Bitcoin or on the Tacit chain votes from its own key. `GET /governance/delegation?address=0x…&network=mainnet`
-  lists who an address delegates to and who delegates to it.
+  lists who an address delegates to and who delegates to it; add `&proposal=<id>` of an open proposal for what
+  delegation does there (`on_proposal`: the TAC a vote from that address carries, and who is not carried).
 - **Choices and the result.** A proposal's choices are a Yes side, a No side and `Abstain`: `Yes` or `Yes: …`, `No` or
   `No: …`, each at least once, and `Abstain` exactly once, eight choices at most. A side may hold several options
   (`Yes: at 10%`, `Yes: at 15%`). A side's TAC is the sum of its options. A proposal passes when its quorum is met and

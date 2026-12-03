@@ -1266,7 +1266,25 @@ export function buildGovernance(deps) {
     return jsonResponse({ ok: true, delegation: revoke ? null : { to: delegate, rights, at: now } }, 200, cors);
   }
 
-  // GET /governance/delegation?address=0x…  who this address points at now, and who points at it (with what they hold now)
+  // What delegation does on one proposal, read the way a vote there reads it: whom this address's TAC follows (`delegate`), what a vote from
+  // this address adds (`count`, `weight`), whom it leaves out for voting themselves (`voted`), and who points here now but did not when the
+  // proposal opened (`later`: that TAC is not carried there). `unread` when a balance at the snapshot could not be read.
+  async function delegationOn(env, network, p, address, mine, pointing) {
+    const t = p.created_at || 0;
+    const hasVoted = async (a) => (await env.REGISTRY_KV.get(vKey(network, p.id, 'eth-' + a.slice(2)))) != null;
+    const eff = delegationAt(mine, t);
+    const since = pointing.filter((d) => delegationAt(d.rec, t)?.to !== address);
+    const later = (await Promise.all(since.map((d) => hasVoted(d.address)))).filter((v) => !v).length;
+    const out = { id: p.id, delegate: eff ? { to: eff.to, rights: eff.rights } : null, later };
+    const dres = await delegatorsOf(env, network, p, address, t, 'vote', { id: p.id });
+    if (!dres.ok) return { ...out, unread: true };
+    const voted = await Promise.all(dres.list.map((d) => hasVoted(d.a)));
+    const counted = dres.list.filter((_, i) => !voted[i]);
+    return { ...out, count: counted.length, weight: counted.reduce((a, d) => a + d.w, 0n).toString(), voted: dres.list.length - counted.length };
+  }
+
+  // GET /governance/delegation?address=0x…[&proposal=<id>]  who this address points at now, and who points at it (with what they hold now);
+  // with an open proposal's id, also what delegation does there (`on_proposal`)
   async function getDelegation(env, network, url, cors) {
     const address = String(url.searchParams.get('address') || '').toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(address)) return jsonResponse({ error: 'address must be an Ethereum address' }, 400, cors);
@@ -1274,11 +1292,11 @@ export function buildGovernance(deps) {
     const last = mine && mine.history[mine.history.length - 1];
     const out = { address, delegate: last && last.to ? { to: last.to, rights: last.rights, at: last.at } : null, delegated_to_you: { count: 0, weight: '0', delegators: [], truncated: false } };
     const token = govTacErc20(env, network);
+    const found = [];
     if (token) {
       const pre = drPrefix(network, address);
       const keys = await listAllKeys(env.REGISTRY_KV, pre, GOV_DELEG_SCAN + 1);
       const cands = keys.slice(0, GOV_DELEG_SCAN).map((k) => k.name.slice(pre.length));
-      const found = [];
       for (let i = 0; i < cands.length; i += 8) {
         const got = await Promise.all(cands.slice(i, i + 8).map(async (a) => {
           const rec = await env.REGISTRY_KV.get(dKey(network, a), 'json');
@@ -1286,7 +1304,7 @@ export function buildGovernance(deps) {
           if (!cur || cur.to !== address) return null;
           const bal = await readErc20Balance(env, network, token, a);
           const w = bal === null ? 0n : bal / GOV_ERC20_TO_BASE;
-          return w > 0n ? { address: a, rights: cur.rights, weight: w } : null;
+          return w > 0n ? { address: a, rights: cur.rights, weight: w, rec } : null;
         }));
         for (const g of got) if (g) found.push(g);
       }
@@ -1296,6 +1314,9 @@ export function buildGovernance(deps) {
         delegators: found.slice(0, 25).map((d) => ({ address: d.address, rights: d.rights, weight: d.weight.toString() })),
       };
     }
+    const id = String(url.searchParams.get('proposal') || '').toLowerCase();
+    const p = /^[0-9a-f]{64}$/.test(id) ? await env.REGISTRY_KV.get(pKey(network, id), 'json') : null;
+    if (p && statusOf(p) === 'active') out.on_proposal = await delegationOn(env, network, p, address, mine, found);
     return jsonResponse(out, 200, cors);
   }
 
