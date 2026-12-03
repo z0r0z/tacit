@@ -25,9 +25,13 @@ export function makeCounter(call) {
       if (r.status !== 200 || !r.body) throw fail(r, 'the liquidity provider did not give its terms');
       return r.body;
     },
-    async quote(amount, { lineage = false } = {}) {
-      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}) });
-      if (r.status !== 200 || !r.body) throw fail(r, 'no quote');
+    async quote(amount, { lineage = false, recoveryClass } = {}) {
+      const r = await call('POST', '/quote', { amount: String(amount), ...(lineage ? { lineage: true } : {}), ...(recoveryClass != null ? { recoveryClass } : {}) });
+      if (r.status !== 200 || !r.body) {
+        const error = fail(r, 'no quote');
+        if (r.status === 400 && r.body?.needsRecoveryClass === true) error.needsRecoveryClass = true;
+        throw error;
+      }
       return r.body;
     },
     // what a request that can be answered no says: { ok, retry?, why? }; one that cannot be answered is thrown

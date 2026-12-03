@@ -2670,6 +2670,25 @@ async function handleBurnDepositTrace(req, env, url, cors) {
     if (cooling) {
       return jsonResponse({ ok: false, pending: true, read: Number(e && e.hops) || 0, retryAfter: Math.min(10, Math.max(2, Number(cooling[1]) || 2)), error: 'the Bitcoin explorers are busy; asking again shortly' }, 202, { ...cors, 'Cache-Control': 'no-store' });
     }
+    // A direct exit has no transfer hop. Ask the pool about this exact output so a
+    // carrier's change cannot be labelled as an exit merely from its transaction opcode.
+    if (String(e?.message).startsWith('burn-deposit trace: outpoint not produced by a known cxfer and not a supply leaf:')) {
+      try {
+        const exit = await poolExitRecord(env, network, noteTxid, noteVout);
+        if (exit.exists && exit.asset === assetIdHex) {
+          return jsonResponse({ ok: false, error: `burndep-live-tracer: ${noteTxid}:${noteVout} is a shielded-pool exit, not a resolvable leaf (opcode 0x6d)` }, 502, { ...cors, 'Cache-Control': 'no-store' });
+        }
+        if (!exit.exists) {
+          const tx = await apiJson(env, `/tx/${noteTxid}`, {}, network);
+          const height = tx?.status?.block_height;
+          if (!Number.isInteger(exit.height) || !Number.isInteger(height) || exit.height < height) {
+            throw new Error('the pool replay has not reached the note');
+          }
+        }
+      } catch (readError) {
+        return jsonResponse({ ok: false, error: `could not check the pool exit: ${readError.message}` }, 503, { ...cors, 'Cache-Control': 'no-store' });
+      }
+    }
     return jsonResponse({ ok: false, error: `trace failed: ${e && e.message || e}` }, 502, { ...cors, 'Cache-Control': 'no-store' });
   }
   return jsonResponse({ ok: true, network, hops, bundle }, 200, { ...cors, 'Cache-Control': 'no-store' });

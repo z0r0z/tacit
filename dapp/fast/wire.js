@@ -17,8 +17,9 @@ import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=90794c9f';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { makeFastBridgeEvm, makeTxTracer, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=de77400c';
 import { makeHttpCounter, makeCounter } from '/fastbridge-http.js';
-import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=50dcff07';
-import { makeLpService } from '/fastbridge-provider.js?cb=12f88c9e';
+import { makeFastBridgeMarket, makeFastBridgeClient, makeLocalStore } from '/fastbridge-client.js?cb=32328b2c';
+import { makeLpService } from '/fastbridge-provider.js?cb=b840d820';
+import { recoveryClassOf } from '/fastbridge-recovery-class.js';
 import { makeMailboxCounter, makeMailboxCall, makeMailboxServer, makeAdPublisher, gatewayOf, defaultAdName } from '/fastbridge-mailbox.js?cb=ac593593';
 import { makeReverseClient, makeReverseCounter, makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeBoardClient } from '/fastbridge-board-client.js?cb=b3c3ac03';
@@ -27,9 +28,9 @@ import { signSchnorr } from '/bulletproofs.js';
 import { makeBtcBind, openBoundNote, fastLaneNote, makePoolRoots } from '/btc-bind.js?cb=41030e63';
 import { p2trAddress } from '/crossout-notes.js?cb=63153972';
 import { secp, sha256, keccak_256, hmac, hexToBytes } from '/vendor/tacit-deps.min.js';
-import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
+import { PROVIDER_DEFAULTS } from '/fast/discover.js?cb=1df08595';
 import { splitAmount, assignNotes, reachable } from '/fast/sweep.js';   // the same URL ui.js, route.js and ladder.js reach: one instance
-export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=2d816f92';
+export { discoverProviders, PROVIDER_DEFAULTS } from '/fast/discover.js?cb=1df08595';
 
 export const TAC_ASSET = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 // four explorers, tried in turn: one busy or rate-limited explorer does not stop a swap (every page that uses this allows all four)
@@ -196,21 +197,45 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   // TAC (`terms.anyTac`) is given whatever covers the amount, with no look at all. So a holder never picks a kind of TAC: the lock goes
   // to the best provider that takes what it must spend.
   const takesAny = (x) => !!(x.quote && x.quote.lineage === true) || !!(x.provider && x.provider.terms && x.provider.terms.anyTac);
-  const pool = async (quotes, only, any = false, onProgress = null) => {
+  const noteTiers = async (quotes, only) => {
     const all = await notes();
-    let tiers;
     if (only) {
-      const want = new Set(only.map((o) => `${o.txid}:${o.vout}`));
-      tiers = [all.filter((n) => want.has(`${n.txid}:${n.vout}`))];
-    } else {
-      const first = await fastFirst(all, quotes);
-      tiers = first === all ? [all] : [first, all];
+      const want = new Set(only.map(noteId));
+      return [all.filter((n) => want.has(noteId(n)))];
     }
+    const first = await fastFirst(all, quotes);
+    return first === all ? [all] : [first, all];
+  };
+  const pool = async (quotes, only, any = false, onProgress = null) => {
+    const tiers = await noteTiers(quotes, only);
     if (!quotes.length || (!vet && !any)) return tiers[0];
     const client = market.clientFor(quotes[0].provider.ref), amount = quotes[0].quote.btcValue;
     const pick = async (set) => { const p = client.pickNotes(await client.freeNotes(set), amount); return p && p.notes; };
     return followed(tiers, pick, any ? async (ns) => new Map(ns.map((n) => [noteId(n), { state: 'tracked' }])) : (ns) => vet(ns, { onProgress }));
   };
+  // Classify only the inputs the wallet would lock. Pin that selection when
+  // starting, so a later coin pick cannot silently change the agreed class.
+  async function recoveryPlan(provider, amount, only, expected, onProgress) {
+    const client = market.clientFor(provider.ref);
+    for (const tier of await noteTiers([{ provider, quote: { btcValue: amount } }], only)) {
+      const pick = client.pickNotes(await client.freeNotes(tier), amount);
+      if (!pick) continue;
+      const verdicts = await vet(pick.notes, { onProgress });
+      const kind = recoveryClassOf(pick.notes.map((n) => verdicts.get(noteId(n))));
+      if (!kind || (expected && kind !== expected)) {
+        throw Object.assign(new Error('the selected notes do not match a supported recovery class; request a fresh quote'), { code: 'lineage' });
+      }
+      return { kind, notes: pick.notes };
+    }
+    throw Object.assign(new Error('no available notes cover this recovery quote'), { code: 'lineage' });
+  }
+  function quoteAll(providers, amount, opts = {}) {
+    let plan;
+    return market.quoteAll(providers, amount, { ...opts, recoveryClassFor: async (provider) => {
+      plan ??= recoveryPlan(provider, amount, opts.only);
+      return (await plan).kind;
+    } });
+  }
   // The quotes are tried best first, each with the notes its provider takes; one whose notes the bridge's proof cannot follow is passed
   // over for a provider that takes any TAC, and when there is none the holder is told (code 'lineage') and nothing is locked.
   async function begin(quotes, only, onProgress) {
@@ -218,7 +243,9 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
     const planFor = (any) => { if (!plans.has(any)) plans.set(any, pool(quotes, only, any, onProgress).then((notes) => ({ notes }), (error) => ({ error }))); return plans.get(any); };
     let refused = null, last = null;
     for (const x of quotes) {
-      const plan = await planFor(takesAny(x));
+      const plan = x.quote.recoveryClass
+        ? await recoveryPlan(x.provider, x.quote.btcValue, only, x.quote.recoveryClass, onProgress).catch((error) => ({ error }))
+        : await planFor(takesAny(x));
       if (plan.error) { if (plan.error.code === 'lineage') { refused ||= plan.error; continue; } throw plan.error; }
       try { return await market.start({ quotes: [x], notes: plan.notes }); } catch (e) {
         last = e;
@@ -270,12 +297,15 @@ export async function openFast({ T, withKey, ux, priv, pubHex, pins = {}, wallet
   const startSweep = async (offer) => market.sweep({ legs: offer.legs.map(({ provider, quote, notes: legNotes }) => ({ provider, quote, notes: legNotes })), notes: await notes() });
   return {
     address: prims.wallet.address(), notes, balance, market,
-    quoteAll: (providers, units, o) => market.quoteAll(providers, units, o),
+    quoteAll,
     sweepOffer, startSweep, maxNow,
     // what the lock would cost on Bitcoin for a quote and whether the address can pay it (nothing is stored or sent)
     cost: async ({ quote, provider, only, onProgress }) => {
       const ref = provider ? provider.ref : null, p = provider || { ref };
-      return market.clientFor(ref).cost({ quote, notes: await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress) });
+      const selection = quote.recoveryClass
+        ? (await recoveryPlan(p, quote.btcValue, only, quote.recoveryClass, onProgress)).notes
+        : await pool([{ provider: p, quote }], only, takesAny({ provider: p }), onProgress);
+      return market.clientFor(ref).cost({ quote, notes: selection });
     },
     start: async ({ quotes, only, onProgress }) => begin(quotes, only, onProgress),
     // Which providers could take a lock for `units` of this key's TAC: 'all' (it can be built from notes the bridge's proof follows, so any

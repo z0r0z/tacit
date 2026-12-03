@@ -421,6 +421,7 @@ node tests/fastbridge-fork.mjs          # the Ethereum side against the live poo
 
 ## TAC out of the Bitcoin shielded pool
 
-The daemon takes any TAC the note validator accepts, a note made by an exit from the Bitcoin shielded pool included, and says so in its terms
-and ad (`anyTac: true`), so bridgers send it such notes. That TAC cannot be bridged home afterwards, only traded on Bitcoin. The daemon has no
-option to refuse it; a provider run from the page's "Provide liquidity" panel has one.
+By default the daemon takes any TAC the note validator accepts, including a note made by an exit from the Bitcoin shielded pool, and advertises
+`anyTac: true`. A 1:1 TAC provider can set `recoveryReceipts` to the path of its own reconciled recovery lots to price long histories and pool
+exits before the holder locks. The provider quotes clean TAC at the ordinary fee and declines a risky class when its receipts cannot support a
+price under its configured ceiling. See [recovery pricing](../docs/STUCK-TAC-RECOVERY-PRICING.md) for the file format, limits and inventory replay.
