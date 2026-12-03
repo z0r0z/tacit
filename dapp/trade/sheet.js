@@ -133,16 +133,26 @@ function wear() {
   document.body.append(sprite);
 }
 
-export function overlay({ title, wide = false, top = false, onClose = null }) {
+export function overlay({ title, wide = false, top = false, wallet = false, onClose = null }) {
   wear();
   const root = document.createElement('div');
-  root.className = `bsheet${wide ? ' wide' : ''}${top ? ' top' : ''}`;
+  root.className = `bsheet${wide ? ' wide' : ''}${top ? ' top' : ''}${wallet ? ' wallet-sheet' : ''}`;
   root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', title);
   root.innerHTML = `<div class="bsheet-in"><div class="bsheet-head"><h2 tabindex="-1">${esc(title)}</h2><button class="x" type="button" aria-label="Close">×</button></div><div class="bsheet-body"></div></div>`;
   document.body.append(root);
   const prev = document.activeElement, body = root.querySelector('.bsheet-body');
   let closed = false;
-  const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('.bm-modal') && !root.nextElementSibling?.classList.contains('bsheet')) { e.stopPropagation(); close(); } };
+  const onKey = (e) => {
+    if (e.key !== 'Escape' && !(wallet && e.key === 'Tab')) return;
+    if (document.querySelector('.bm-modal') || [...document.querySelectorAll('.bsheet')].at(-1) !== root) return;
+    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    const stops = [...root.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]')]
+      .filter((el) => !el.disabled && (el.tabIndex >= 0 || el.matches('summary:not([tabindex])')) &&
+        el.getClientRects().length && !el.matches('details:not([open]) :not(summary)'));
+    const active = document.activeElement;
+    const atEdge = e.shiftKey ? active === stops[0] || active === root.querySelector('h2') : active === stops.at(-1);
+    if (stops.length && (atEdge || active === document.body)) { e.preventDefault(); (e.shiftKey ? stops.at(-1) : stops[0]).focus(); }
+  };
   const close = () => { if (closed) return; closed = true; document.removeEventListener('keydown', onKey, true); root.remove(); try { prev?.focus?.(); } catch { /* the opener may be gone */ } onClose?.(); };
   document.addEventListener('keydown', onKey, true);
   root.querySelector('.x').onclick = close;
