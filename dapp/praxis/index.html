@@ -371,6 +371,12 @@ details.more[open] > summary::before { content: '\2212'; }
 .prog b { font: 400 22px/1.15 var(--serif); }
 .prog span { font-size: 13px; color: var(--mute); }
 @media (max-width: 640px) { .prog li { grid-template-columns: minmax(0, 1fr); } }
+.steps3 { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; }
+.steps3 li { padding: 14px 0 0; border-top: 1px solid var(--hair-2); min-width: 0; }
+.steps3 .k { display: block; font-size: 11px; color: var(--mute); }
+.steps3 b { display: block; margin: 2px 0 4px; font: 400 clamp(18px, 2.4vw, 22px)/1.1 var(--serif); }
+.steps3 .d { display: block; font-size: 12px; color: var(--mute); line-height: 1.4; }
+@media (max-width: 640px) { .steps3 { grid-template-columns: minmax(0, 1fr); gap: 0; } .steps3 li { margin-top: 14px; } .steps3 li:first-child { margin-top: 0; } }
 
 /* sealed: drawn as it is computed */
 #seal { display: grid; grid-template-columns: minmax(0, 1.15fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); grid-template-rows: repeat(3, 1fr); margin-top: 24px; }
@@ -773,8 +779,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <h1 id="h"><span data-shut>The <em>Praxis</em> key is made</span><span data-open>Tacit <em>Praxis</em> ceremony</span></h1>
           <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>This is the key we are building them on.</span></p>
           <div class="why">
-            <p data-shut>A key like this is only as strong as the people who helped make it. In nine days, our community grew that from 18 contributions to 283. Then Bitcoin sealed it.</p>
-            <p data-shut>You no longer have to trust the original 18. One honest contribution is enough, and anyone could have been it.</p>
+            <p data-shut>We upgraded SP1's core setup to work for something like Bitcoin. Then Bitcoin sealed it.</p>
             <p data-open>If even one of them threw away their secret, the key can't be faked. Add yours.</p>
           </div>
           <noscript><p class="note">The faces and the wall need JavaScript; the files and commands work without it.</p></noscript>
@@ -806,7 +811,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec" id="next" aria-labelledby="h-next">
       <h2 id="h-next">Programs that unlock bitcoin</h2>
-      <p class="big-p">Praxis locks a bitcoin key behind a program. Prove you meet its rules, and the key is yours. You spend with an ordinary signature, so Bitcoin needs no soft fork. The method comes from a 2026 paper (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>).</p>
+      <p class="big-p">Praxis locks a bitcoin key behind a program. Prove you meet its rules, and the key is yours. It runs on <a href="https://github.com/succinctlabs/sp1" target="_blank" rel="noopener noreferrer">SP1</a>, a generic, battle-tested prover Tacit already runs in production for our own Bitcoin&harr;Ethereum bridge — so what's behind the key can be almost anything you can code: a covenant, a bridge, a bounty. You spend with an ordinary signature, so Bitcoin needs no soft fork. The method comes from a 2026 paper (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>).</p>
       <dl class="uses">
         <div><dt>Covenants</dt><dd>Rules for when coins may move, with no new opcode.</dd></div>
         <div><dt>Bridges with no custodian</dt><dd>Bitcoin released by proof of what happened on another chain, not by a committee.</dd></div>
@@ -814,6 +819,17 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <div><dt>Time-locks and releases</dt><dd>A key or a file that stays shut until Bitcoin reaches a given block.</dd></div>
         <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and on files that never touch a chain.</dd></div>
       </dl>
+    </section>
+
+    <section class="sec" id="project" aria-labelledby="h-project">
+      <h2 id="h-project">What we're building first</h2>
+      <p class="big-p">Bitcoin released by proof of what happened on Ethereum, not by a custodian's word. Nobody has to bond capital to run it, and no committee holds the funds in between.</p>
+      <ol class="steps3">
+        <li><span class="k">Lock</span><b>Bitcoin</b><span class="d">behind a Praxis key</span></li>
+        <li><span class="k">Prove</span><b>Ethereum's side</b><span class="d">happened, checked by an SP1 proof</span></li>
+        <li><span class="k">Release</span><b>The same Bitcoin</b><span class="d">to whoever holds that proof</span></li>
+      </ol>
+      <p class="fine">The first thing we're building with this key. <a href="#progress">Track the roadmap</a>.</p>
     </section>
 
     <section class="sec" id="progress" aria-labelledby="h-progress">
@@ -851,9 +867,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </div>
       <h3 class="grp">Checked before publishing</h3>
       <ul class="checks">
-        <li>SP1 v6.1.0's own prover made a proof with the new key. The new verifying key accepts it and Succinct's rejects it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
+        <li>SP1's own prover made a real proof with the new key, and it checks out (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
         <li>The Solidity verifier accepts that proof, and rejects it with a changed input.</li>
-        <li>Both keys are the size of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
+        <li>The two keys are the same size, and SP1's program itself didn't change — only the setup's trust did.</li>
       </ul>
       <details class="alt-cmd more">
         <summary>Rebuild the keys yourself</summary>
