@@ -52,6 +52,13 @@
         if (!card || ['bridge', 'send', 'earn', 'borrow', 'private'].indexOf(card.tab) === -1) document.documentElement.setAttribute('data-hx-first', 'lane');
       }
     } catch (e) { }
+    // A link into the Earn card: its farms and figures arrive after the first paint, so on a phone the card is held tall enough that nothing under it is on screen
+    // to be pushed down. The first touch or key lets it go.
+    if (loc.pathname === '/' && /^#card=earn(:|&|$)/.test(loc.hash)) {
+      var root = document.documentElement, free = function () { if (root.getAttribute('data-hx-first') === 'earn') root.removeAttribute('data-hx-first'); };
+      root.setAttribute('data-hx-first', 'earn');
+      ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, free, { once: true, capture: true }); });
+    }
     // a link that opens a sheet: the sheets' code is asked for now, beside the page's module, not once the module reaches the link
     if (window.location.hash.length > 1) {
       var pre = document.createElement('link');
