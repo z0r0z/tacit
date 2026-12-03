@@ -1900,7 +1900,7 @@ function btcSendForm(f, status, b) {
     const el = $('#bt-paid'); if (!el || SWPAY.pub !== S.key?.pubHex) return;
     const by = new Map(); for (const n of SWPAY.list) if (BTC_TOKENS[n.assetIdHex]) by.set(n.assetIdHex, (by.get(n.assetIdHex) || 0n) + BigInt(n.amount));
     el.hidden = !by.size;
-    if (by.size) mount(el, html`${[...by].map(([aid, v]) => `${fmt(v, assetById(aid)?.dec ?? 8, 8)} ${BTC_TOKENS[aid]}`).join(' and ')} from swaps is at your Taproot address, not in these balances. <button class="link" type="button" id="bt-paid-go">Move it in Notes →</button>`);
+    if (by.size) mount(el, html`${[...by].map(([aid, v]) => `${fmt(v, assetById(aid)?.dec ?? 8, 8)} ${BTC_TOKENS[aid]}`).join(' and ')} from swaps is not in these balances yet. <button class="link" type="button" id="bt-paid-go">Move it in Notes →</button>`);
     const go2 = $('#bt-paid-go'); if (go2) go2.onclick = () => { BTC.mode = 'notes'; rerender('btc'); };
   };
   paidLine(); loadSwapPayouts().then(paidLine, () => {});
@@ -1987,8 +1987,8 @@ function btcNotes(f, status, b) {
       <p class="note">${strand.total.toLocaleString('en-US')} sats of change from earlier swaps are at your Taproot address, where nothing spends them. Moving them to your Bitcoin address costs about ${strand.fee.toLocaleString('en-US')} sats.</p>
       <div class="brr-a"><button class="btn ghost" type="button" data-swsats>Move back ${(strand.total - strand.fee).toLocaleString('en-US')} sats</button></div></div>` : ''}
     ${paid.length ? html`<div class="blk" id="bn-paid"><div class="lbl sep"><span>From swaps</span></div>
-      <p class="note">Paid to your Taproot address. Move one to your Bitcoin address to send or swap it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
-      ${paid.map((n) => html`<div class="kv bn-row">${bnIco(n.assetIdHex)}<span>${fmt(BigInt(n.amount), assetById(n.assetIdHex)?.dec ?? 8, 8)} ${BTC_TOKENS[n.assetIdHex]}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnswmove="${n.txid}" data-bnaid="${n.assetIdHex}" ${n.confirmed ? '' : 'disabled'}>Move</button></div>`)}</div>` : ''}
+      <p class="note">Paid or returned by your swaps. Move one to your Bitcoin address to send or swap it.${satsFor(MOVE_SATS) ? '' : ` A move needs about ${Number(MOVE_SATS).toLocaleString('en-US')} sats there for its fees.`}</p>
+      ${paid.map((n) => html`<div class="kv bn-row">${bnIco(n.assetIdHex)}<span>${fmt(BigInt(n.amount), assetById(n.assetIdHex)?.dec ?? 8, 8)} ${BTC_TOKENS[n.assetIdHex]}${n.source === 'swap-refund' ? ' · returned by the swap' : ''}${n.confirmed ? '' : ' · waiting for its confirmation'}</span><button class="btn ghost" type="button" data-bnswmove="${n.txid}" data-bnaid="${n.assetIdHex}" ${n.confirmed ? '' : 'disabled'}>Move</button></div>`)}</div>` : ''}
     ${SWPAY.pub === pub && SWPAY.p && !paid.length ? html`<p class="note">Looking for swap payouts…</p>` : ''}
     ${BNOTES.loading && mine && !BNOTES.at && bridged.length ? html`<p class="note">Reading the rest…</p>` : ''}
     ${bridged.length ? html`<div class="blk"><div class="lbl sep"><span>Bridged to Bitcoin</span></div>

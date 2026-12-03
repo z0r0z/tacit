@@ -13910,18 +13910,21 @@ async function requireShieldInput(txid, vout, { fetchTx = null } = {}) {
     throw unchecked();
   };
   const boundOn = !!(_confidentialChainBinding() && (CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool);
-  const seen = new Set([root]);
-  for (let level = [root]; level.length;) {
+  const seen = new Set([`${root}:${Number(vout)}`]);
+  for (let level = [[root, Number(vout)]]; level.length;) {
     const next = [];
-    const add = (id) => { if (!seen.has(id)) { seen.add(id); next.push(id); } };
+    const add = (id, n = 0) => { const k = `${id}:${n}`; if (!seen.has(k)) { seen.add(k); next.push([id, n]); } };
     for (let i = 0; i < level.length; i += 16) {
-      for (const tx of await Promise.all(level.slice(i, i + 16).map(read))) {
+      const slice = level.slice(i, i + 16);
+      for (const [tx, n] of await Promise.all(slice.map(async ([id, n]) => [await read(id), n]))) {
         if (_txOutputEnvelope(tx)?.opcode === T_BTC_SPEND) continue;       // an exit from the pool itself, which the replay holds
         const env = _witnessEnvelope(tx.vin?.[0]?.witness);
         if (!env) throw unchecked();
         if (env.opcode === T_CROSSOUT_MINT || (boundOn && env.opcode === T_CXFER_BOUND)) throw barred('bridge');
         if (_isPoolOutputOp(env.opcode) && _needsTracked(tx)) throw barred('pool');
-        for (const [parent] of _historyParents(env, tx)) add(parent);
+        // (a swap handed back sits at output 3, which the shielded pool takes from no swap, at any height)
+        if ((env.opcode === T_SWAP_VAR || env.opcode === T_SWAP_ROUTE) && n !== 1 && n !== 2) throw barred('pool');
+        for (const [parent, parentVout] of _historyParents(env, tx)) add(parent, parentVout);
         // an airdrop claim or reclaim also rests on the notes that funded its drop
         let drop = null;
         if (env.opcode === T_DCLAIM) {
@@ -13941,7 +13944,7 @@ async function requireShieldInput(txid, vout, { fetchTx = null } = {}) {
           const e = _witnessEnvelope(reveal.vin?.[0]?.witness);
           const d = e && e.opcode === T_DROP ? decodeCDropPayload(e.payload) : null;
           if (!d || d.kind !== 'cdrop') throw unchecked();
-          for (const input of reveal.vin.slice(1, 1 + d.assetInputCount)) add(input.txid);
+          for (const input of reveal.vin.slice(1, 1 + d.assetInputCount)) add(input.txid, input.vout);
         }
       }
     }
@@ -15151,6 +15154,13 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
   }
 
   if (env.opcode === T_SWAP_VAR) {
+    // Output 3 is a swap handed back: a note only where the checked set holds it. The shielded pool's replay takes none.
+    if (vout === 3 && !_strictValidation) {
+      const set = (await _trackedNotesReady(8000)) || _trackedNow();
+      if (set && await _trackedCredit(set, txidHex, vout, tx, validatedSet, { anyAsset: true })) return true;
+      _markInvalid(validatedSet, validatedReasons, key, set && Number(set.height) >= _confirmedHeight(tx) ? _REASON_INVALID : _REASON_FETCH_FAILED);
+      return false;
+    }
     if (vout !== 1 && vout !== 2) { validatedSet.set(key, false); return false; }
     const dec = decodeTSwapVarPayload(env.payload);
     if (!dec) { validatedSet.set(key, false); return false; }
@@ -15617,6 +15627,11 @@ async function getParentEnvelopeData(parentEnv, vout, parentTxid, why = null) {
   if (parentEnv.opcode === T_SWAP_VAR) {
     const d = decodeTSwapVarPayload(parentEnv.payload);
     if (!d) return null;
+    // output 3: what the reflection hands back when a swap does not fill, exactly what went in (cxfer-core fold_swap_var)
+    if (vout === 3) {
+      const entry = await _findWithAmmPoolLookup(() => _scanPoolEntryByPoolId(bytesToHex(d.poolId)), `T_SWAP_VAR ${parentTxid}`);
+      return entry ? { assetIdHex: (d.direction === 0 ? entry.asset_a : entry.asset_b).toLowerCase(), commitment: d.cInSecp } : null;
+    }
     const rec = parentTxid ? await _fetchSwapAccepted(parentTxid) : null;
     if (why && parentTxid && rec && rec.workerAvailable === false) why.unavailable = true;
     if (rec && rec.accepted && rec.outcome && rec.receipt) {
@@ -16499,6 +16514,64 @@ async function _bridgedSwapHint(assetIdHex, ticker) {
   const { count } = await bridgedAtTaproot().catch(() => ({ count: null }));
   return count > 0 ? `\n  ${ticker} you bridged to Bitcoin sits at your Taproot address, which a swap does not spend from. Open the ${ticker} market under Trade and press "Move it here to sell" on its Sell side, then swap once it confirms.` : '';
 }
+// The opening of a note this key held: from what this browser kept, else from the key and the chain. The note that goes into a swap is normally the cut,
+// a transfer to itself.
+async function _openingOfOwnNote(txid, vout, commitment) {
+  const C = bytesToPoint(commitment);
+  const fits = (o) => !!o && pedersenCommit(o.amount, o.blinding).equals(C);
+  const kept = getOpening(txid, vout);
+  if (fits(kept)) return kept;
+  const parent = await getTx(txid);
+  const env = parent && _txOutputEnvelope(parent);
+  if (!env) return null;
+  const decode = env.opcode === T_CXFER ? decodeCXferPayload : env.opcode === T_CXFER_BPP ? decodeCXferBppPayload : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload : null;
+  const o = decode && decode(env.payload)?.outputs?.[vout];
+  const first = parent.vin?.[1];
+  if (!o || !first) return null;
+  const prev = firstInputNeedsPrevScript(first) ? (await getTx(first.txid))?.vout?.[first.vout]?.scriptpubkey : null;
+  const sender = firstInputSenderKey(first, prev), own = bytesToHex(wallet.pub);
+  const found = openTransferOutput({
+    priv: wallet.priv, pub: wallet.pub, senderPubHex: sender && sender.slice(2) === own.slice(2) ? own : sender, vout, ct: o.encryptedAmount, commitment: o.commitment,
+    anchorBytes: concatBytes(reverseBytes(hexToBytes(first.txid)), Uint8Array.of(first.vout & 0xff, (first.vout >>> 8) & 0xff, (first.vout >>> 16) & 0xff, (first.vout >>> 24) & 0xff)),
+  });
+  return fits(found) ? { amount: found.amount, blinding: found.blinding } : null;
+}
+// The key a swap's refund output pays: made from this key and the note that went in, so only this key finds it again.
+const _swapRefundKeyOf = (tx) => (tx?.vin?.[1] ? deriveSwapRefundKey(wallet.priv, { txid: tx.vin[1].txid, vout: tx.vin[1].vout }) : null);
+// A swap that does not fill is handed back by the reflection at its output 3: exactly what went in, under the swap's refund key. Listed while the checked
+// set holds it; its opening is that of the note that went in.
+async function swapRefundNotes() {
+  await ensurePrivkey();
+  if (NET.name !== 'mainnet') return [];
+  const address = _crossoutP2trAddress(bytesToHex(wallet.pub).slice(2), NET.hrp);
+  // every swap this key sent paid its output 1 here, spent since or not: the address's transactions, a few pages back
+  const mine = [];
+  for (let path = `/address/${address}/txs`, pages = 0; path && pages < 4; pages++) {
+    const page = await apiJson(path);
+    if (!Array.isArray(page) || !page.length) break;
+    for (const t of page) {
+      const env = _txOutputEnvelope(t);
+      if (!env || env.opcode !== T_SWAP_VAR || !t.status?.confirmed || !t.vout?.[3]) continue;
+      const dec = decodeTSwapVarPayload(env.payload), key = dec && _swapRefundKeyOf(t);
+      if (key && String(t.vout[3].scriptpubkey).toLowerCase() === bytesToHex(p2trScript(key.pub.slice(1)))) mine.push({ t, dec });
+    }
+    const confirmed = page.filter((t) => t.status?.confirmed);
+    path = confirmed.length >= 25 ? `/address/${address}/txs/chain/${confirmed[confirmed.length - 1].txid}` : null;
+  }
+  if (!mine.length) return [];
+  const set = (await _trackedNotesReady(20000)) || _trackedNow();
+  if (!set) return [];
+  const out = [];
+  for (const { t, dec } of mine) {
+    const held = set.get(t.txid, 3);
+    if (!held || _assetNoteJustSpent(t.txid, 3) || out.some((n) => n.txid === t.txid)) continue;
+    const spent = await getOutspend(t.txid, 3).catch(() => null);
+    if (!spent || spent.spent !== false) continue;
+    const opening = await _openingOfOwnNote(t.vin[1].txid, t.vin[1].vout, dec.cInSecp).catch(() => null);
+    if (opening) out.push({ txid: t.txid, vout: 3, sats: Number(t.vout[3].value), amount: opening.amount, blinding: opening.blinding, assetIdHex: held.asset, confirmed: true, source: 'swap-refund' });
+  }
+  return out;
+}
 // A swap pays its receipt to the key's Taproot address, as a bridged note lands there, so the holdings scan does not read it. The receipt (output 1 of a swap this
 // key sent, which the pool executed) is read from the chain and the pool's record of the swap: the envelope carries its blinding, and the amount the pool says is
 // checked against the output's own commitment. What a page lists before it offers the move.
@@ -16520,7 +16593,7 @@ async function swapReceiptNotes() {
       out.push({ txid: u.txid, vout: 1, sats: Number(u.value), amount, blinding: r, assetIdHex: String(rec.receipt.asset_id).toLowerCase(), confirmed: !!u.status?.confirmed, source: 'swap' });
     } catch { /* a note that cannot be read is not listed */ }
   }
-  return out;
+  return [...out, ...await swapRefundNotes().catch(() => [])];
 }
 // A note bridged to Bitcoin is moved to the key's own trading address: a transfer to itself that the key signs at its Taproot address, after which the token
 // sells (or swaps in a pool) like any other. The note must open from this key, be confirmed and unspent, and pass the same check a purchase makes of a lot.
@@ -16529,7 +16602,7 @@ async function moveBridgedNote({ txid, vout = 0, assetIdHex = CANONICAL_TAC_ASSE
   await ensurePrivkey();
   if (NET.name !== 'mainnet') throw new Error('moving a bridged note is for mainnet');
   const id = String(txid || '').toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(id) || (swap && Number(vout) !== 1)) throw new Error(swap ? 'a swap\'s receipt is output 1 of its swap transaction' : 'that is not a transaction id');
+  if (!/^[0-9a-f]{64}$/.test(id) || (swap && Number(vout) !== 1 && Number(vout) !== 3)) throw new Error(swap ? 'a swap pays at output 1 of its transaction and hands back at output 3' : 'that is not a transaction id');
   const pubHex = bytesToHex(wallet.pub);
   const found = swap ? (await swapReceiptNotes()).filter((x) => x.assetIdHex === asset) : await _bridgedOpen(asset);
   // a bridge mints at output 0; a refunded add returns each token at output 1 or 2, one of them to a token, so the transaction says which
@@ -16543,10 +16616,13 @@ async function moveBridgedNote({ txid, vout = 0, assetIdHex = CANONICAL_TAC_ASSE
   const os = await getOutspend(id, at);
   if (os && os.spent === true) throw new Error('that note is already spent');
   await requireValidatedLot(id, at, 'this note');
+  // a swap handed back sits under that swap's refund key, which signs it out
+  const refundKey = n.source === 'swap-refund' ? _swapRefundKeyOf(await getTx(id)) : null;
+  if (n.source === 'swap-refund' && !refundKey) throw new Error('that swap could not be read just now: try again in a minute');
   return buildAndBroadcastCXferMulti({
     assetIdHex: asset,
     recipients: [{ pubHex, amount: n.amount }],
-    forceUtxos: [{ utxo: { txid: id, vout: at, value: n.sats }, amount: n.amount, blinding: n.blinding, scriptpubkey: bytesToHex(p2trScript(wallet.pub.slice(1))), taprootKeyPath: true }],
+    forceUtxos: [{ utxo: { txid: id, vout: at, value: n.sats }, amount: n.amount, blinding: n.blinding, scriptpubkey: bytesToHex(p2trScript((refundKey ? refundKey.pub : wallet.pub).slice(1))), taprootKeyPath: true, ...(refundKey ? { taprootSk: bytesToHex(refundKey.priv) } : {}) }],
     onProgress,
   });
 }
@@ -24487,8 +24563,8 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
     (() => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, firstAssetIn.vout >>> 0, true); return b; })(),
   );
 
-  const amountChannelSenderPriv = pickedAssetUtxos[0].stealthTweakedSk
-    ? hexToBytes(pickedAssetUtxos[0].stealthTweakedSk)
+  const amountChannelSenderPriv = pickedAssetUtxos[0].stealthTweakedSk || pickedAssetUtxos[0].taprootSk
+    ? hexToBytes(pickedAssetUtxos[0].stealthTweakedSk || pickedAssetUtxos[0].taprootSk)
     : wallet.priv;
   const amounts = [];
   const blindings = [];
@@ -24653,9 +24729,12 @@ async function _buildAndBroadcastCXferMulti({ assetIdHex, recipients, forceUtxos
   const assetSigners = pickedAssetUtxos.map((x) => {
     if (x.taprootKeyPath === true) {
       if (assetSigner || x.stealthTweakedSk) throw new Error('a note at the key\'s Taproot address is signed by the key itself');
-      const spk = p2trScript(wallet.pub.slice(1));
+      // `taprootSk`: a swap's refund key, made from this key, whose output is the key itself like the Taproot address
+      const priv = x.taprootSk ? hexToBytes(x.taprootSk) : wallet.priv;
+      const pub = x.taprootSk ? secp.getPublicKey(priv, true) : wallet.pub;
+      const spk = p2trScript(pub.slice(1));
       if (x.scriptpubkey && String(x.scriptpubkey).toLowerCase() !== bytesToHex(spk)) throw new Error('this note is not at this key\'s own Taproot address');
-      return { priv: wallet.priv, pub: wallet.pub, taproot: true, spk };
+      return { priv, pub, taproot: true, spk };
     }
     if (assetSigner) return { priv: assetSigner.priv, pub: assetSigner.pub };
     if (x.stealthTweakedSk) {
