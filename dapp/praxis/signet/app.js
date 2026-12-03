@@ -23,6 +23,8 @@ const STATE = { done: 'Done', now: 'Now', next: 'Next' };
 // a note links to files of the repo only
 const source = (path) => out(`https://github.com/src-company/tacit/blob/main/${path}`, path.split('/').pop());
 
+const drawStatus = (row) => el('li', { class: row.state }, el('em', {}, row.label), el('b', {}, row.title), el('span', {}, row.text));
+
 const drawNote = (note) => el('li', {},
   el('em', {}, note.when),
   el('b', {}, note.title),
@@ -86,6 +88,11 @@ async function main() {
   $('rounds').replaceChildren(...data.rounds.map((round) => el('section', { class: 'sec', id: `round-${round.n}`, 'aria-label': `Round ${round.n}` },
     el('h2', {}, `Round ${round.n}`),
     el('ol', { class: 'prog' }, ...round.steps.map(drawStep)))));
+
+  if (data.status?.length) {
+    $('status-list').replaceChildren(...data.status.map(drawStatus));
+    $('status').hidden = false;
+  }
 
   if (data.notes?.length) {
     $('note-list').replaceChildren(...data.notes.map(drawNote));
