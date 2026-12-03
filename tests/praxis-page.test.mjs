@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { createHash } from 'node:crypto';
 import { frontPage } from './lib/front-page.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT || 'playwright-core');
@@ -30,7 +31,7 @@ const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let f = join(DAPP, p);
   // the shipped page is marked closed; the cases that follow an open ceremony serve it without the mark, as it was before the close
-  if (p === '/praxis/') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(readFileSync(join(f, 'index.html'), 'utf8').replace(' data-closed>', '>')); }
+  if (p === '/praxis/' && !req.url.includes('shipped')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(readFileSync(join(f, 'index.html'), 'utf8').replace(' data-closed>', '>')); }
   if (existsSync(f) && statSync(f).isDirectory()) f = join(f, 'index.html');
   if (p === '/praxis/transcript.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(FIXTURE); }
   if (!existsSync(f)) { res.writeHead(404); return res.end('not found'); }
@@ -48,7 +49,7 @@ const SHOT = async (page, name) => { if (process.env.SHOTS) await page.screensho
 const json = (body) => ({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
 const openAll = (page) => page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
 
-async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light', transcript, live, points = POINTS, coordinator, wait = true } = {}) {
+async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light', transcript, live, points = POINTS, coordinator, shipped = false, wait = true } = {}) {
   const ctx = await b.newContext({ viewport, colorScheme: scheme });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
   const page = await ctx.newPage();
@@ -60,7 +61,7 @@ async function fresh({ viewport = { width: 1280, height: 900 }, scheme = 'light'
   if (coordinator !== undefined) await page.route('https://tacit-praxis-ceremony.onrender.com/api/coordinator', (route) => route.fulfill(json(coordinator)));
   if (points) await page.route('https://tacit-points.onrender.com/ceremony', (route) => route.fulfill(json(points)));
   if (transcript !== undefined) await page.route(/\/praxis\/transcript\.json/, (route) => (transcript === 404 ? route.fulfill({ status: 404, body: 'not found' }) : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(transcript) })));
-  await page.goto(`${BASE}/praxis/`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${BASE}/praxis/${shipped ? '?shipped' : ''}`, { waitUntil: 'domcontentloaded' });
   if (wait) {
     await page.waitForFunction(() => !/Reading the chain/.test(document.querySelector('#tiles').textContent), null, { timeout: 20000 });
     await page.waitForFunction(() => ![...document.querySelectorAll('.tile .tick')].some((s) => s.dataset.sig === undefined), null, { timeout: 10000 });
@@ -87,7 +88,7 @@ console.log('the hero, what it rests on, and the page\'s links');
   const meta = [await page.getAttribute('meta[name=description]', 'content'), await page.getAttribute('meta[property="og:description"]', 'content')].join(' ');
   ok(!/trustless|audited|protects? (BTC|bitcoin)|strengthens? SP1|\bsecure[sd]?\b|Safe if|locks keys|only a valid proof/i.test(all + ' ' + meta), 'none of: trustless, audited, secure, protects BTC, strengthens SP1');
   ok(await page.$('header.top .sn') && await page.$('footer.sf'), 'the site header and footer are stamped in');
-  const fixed = await text(page, '.fixed');
+  const fixed = await text(page, '#verify .fixed');
   ok(fixed.includes('d6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc') && fixed.includes('bf6f7799c77a90009ae356fd0d3a69a91cf153825e6762ce344fe804cf5db2df') && fixed.includes(KEY) && /drand round 1000/.test(fixed) && /first Bitcoin block mined after the close is announced/.test(fixed) && !/announced before the close/.test(fixed) && /as explorers print it/.test(fixed) && /quicknet/.test(fixed), 'the fixed values: circuit, starting file, coordinator key, both seals (the Phase 2 seal follows the close)');
   const vt = await text(page, '#verify');
   ok(/From phase2-17 onward/.test(vt) && /These commands start at phase2-17/.test(vt) && /re-derived from the Hermez file/.test(vt) && !/separate check/.test(vt), 'what the file checks cover, and what they do not, with the genesis record');
@@ -197,6 +198,54 @@ console.log('closed as shipped: no banner on the landing page, and the page is c
   const shipped = readFileSync(join(DAPP, 'praxis/index.html'), 'utf8');
   const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
   ok(/<html lang="en" data-closed>/.test(shipped) && copy.closed === true && shipped.includes(`<b id="done-file">phase2-${copy.head_index}</b>`) && shipped.includes(copy.head_sha256), `the shipped page and its saved transcript agree on phase2-${copy.head_index}`);
+}
+
+console.log('the closed page as shipped: the key, its files, the seal and every contribution');
+{
+  const copy = JSON.parse(readFileSync(join(DAPP, 'praxis/transcript.json'), 'utf8'));
+  const FINAL = new URL('../ceremony-phase2/final/', import.meta.url).pathname;
+  const closing = readFileSync(join(FINAL, '../CLOSE.md'), 'utf8');
+  const files = JSON.parse(readFileSync(join(FINAL, 'files.json'), 'utf8'));
+  const sha = (f) => createHash('sha256').update(readFileSync(join(FINAL, f))).digest('hex');
+  const { ctx, page, errs, csp } = await fresh({ shipped: true, transcript: copy });
+  const addrs = new Set(copy.receipts.map((r) => [r.handle, r.name].map((v) => String(v || '').trim().toLowerCase()).find((v) => /^0x[0-9a-f]{40}$/.test(v))).filter(Boolean)).size;
+  ok((await text(page, '#n-addr')) === String(addrs) && (await text(page, '#n-ours')) === String(copy.receipts.length), `the head counts ${copy.receipts.length} contributions here and ${addrs} addresses, as the transcript does`);
+  ok(await page.isVisible('#key') && await page.isVisible('#seal') && await page.isVisible('#record > summary') && await page.isVisible('.cta a[href="#key"]') && !(await page.isVisible('#join')), 'the keys, the seal and the list show, and a button leads to the key');
+  ok(/final/i.test(await text(page, '#live')), 'the wall says the list is final');
+  const rows = await page.$$eval('#key .files li', (li) => li.map((x) => ({ name: x.querySelector('a').textContent, href: x.querySelector('a').href, codes: [...x.querySelectorAll('code')].map((c) => c.textContent) })));
+  const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+  ok(['groth16_vk.bin', 'Groth16Verifier.sol', 'transcript.json', 'files.json', 'beacon.txt', 'sample-proof.json'].every((f) => by[f]?.codes[0] === sha(f)), 'each file kept in the repository is listed with its real sha256');
+  const onIpfs = rows.filter((r) => r.href.startsWith('https://ipfs.filebase.io/ipfs/'));
+  ok(onIpfs.length === 6 && onIpfs.every((r) => r.href === `https://ipfs.filebase.io/ipfs/${r.codes[1]}?filename=${r.name}` && closing.includes(r.codes[0]) && (closing.includes(r.codes[1]) || files['282'].cid === r.codes[1])), 'the six large files link to the address shown, and agree with the closing record');
+  ok(by['phase2-282'].codes[0] === copy.head_sha256 && by['phase2-282'].codes[0] === files['282'].sha256 && by['phase2-282'].codes[1] === files['282'].cid, 'the final file is the head of the transcript and of files.json');
+  const repo = rows.map((r) => r.href.match(/^https:\/\/(?:github\.com\/src-company\/tacit\/blob|raw\.githubusercontent\.com\/src-company\/tacit)\/main\/(.+)$/)?.[1]).filter(Boolean);
+  ok(repo.length === rows.length - onIpfs.length && repo.every((f) => existsSync(new URL(`../${f}`, import.meta.url))), `and the others link to files that exist in the repository (${repo.length})`);
+  const seal = await text(page, '#seal');
+  ok(['978520', '34480294', '2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3', '0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214'].every((v) => seal.includes(v) && closing.includes(v)) && seal.includes(sha('groth16_vk.bin')), 'the seal values are the closing record\'s, and the verifier hash is the verifying key\'s');
+  await page.click('#key .files li:first-child .sha .cp');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === by['groth16_pk.bin'].codes[0], 'a sha256 can be copied');
+  await page.click('#done a[href="#record"]');
+  ok(await page.$eval('#record', (d) => d.open), 'the link to every contribution opens the list');
+  const rec = await page.$$eval('#rec li', (li) => li.map((x) => ({ text: x.innerText.replace(/\s+/g, ' '), hash: x.querySelector('button').title })));
+  ok(rec.length === 18 + copy.receipts.length && /^#0 Succinct/.test(rec[0].text) && rec.at(-1).text.startsWith(`#${copy.head_index} `) && rec.at(-1).hash === copy.head_sha256 && rec.every((r, i) => r.text.startsWith(`#${i} `)), `every contribution in order, #0 to #${copy.head_index} (${rec.length} rows)`);
+  await page.click('#rec li:last-child button');
+  ok((await page.evaluate(() => navigator.clipboard.readText())) === copy.head_sha256, 'a row copies its whole hash');
+  const all = await text(page, 'main');
+  ok(!/trustless|audited|\bsecure[sd]?\b|Add yours|Help make/i.test(all), 'no claims of security and no invitation to contribute');
+  const hrefs = await page.$$eval('main a[href^="http"]', (a) => a.map((x) => x.href));
+  ok(!hrefs.some((h) => /z0r0z/.test(h) || /^http:\/\//.test(h)), `every link is HTTPS and the fork's (${hrefs.length})`);
+  await SHOT(page, 'shipped');
+  ok(!errs.length && !csp.length, `no page or CSP errors (${[...errs, ...csp].join(' | ')})`);
+  await ctx.close();
+  for (const scheme of ['light', 'dark']) {
+    const ph = await fresh({ shipped: true, transcript: copy, scheme, viewport: { width: 390, height: 844 } });
+    await ph.page.click('#record > summary');
+    const w = await ph.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    const wide = await ph.page.$$eval('main *', (es) => es.filter((e) => e.getBoundingClientRect().right > innerWidth + 0.5 && !e.closest('pre') && !e.closest('.chain')).map((e) => e.tagName + '.' + e.className).slice(0, 5));
+    ok(w[0] <= w[1] && !wide.length, `closed on a phone, ${scheme}: no sideways scroll, nothing past the edge (${w} ${wide})`);
+    await SHOT(ph.page, `shipped-phone-${scheme}`);
+    await ph.ctx.close();
+  }
 }
 
 console.log('a receipt that was changed, and a chain that does not link');
@@ -380,7 +429,7 @@ console.log('closed: the page turns over by itself');
 }
 {
   const { ctx, page } = await fresh({ live: T });
-  ok(!(await page.isVisible('#done')) && await page.isVisible('#cta-go') && await page.isVisible('#join'), 'while it is open, nothing of the closed state shows');
+  ok(!(await page.isVisible('#done')) && !(await page.isVisible('#key')) && !(await page.isVisible('#seal')) && !(await page.isVisible('#record')) && !(await page.isVisible('.cta a[href="#key"]')) && await page.isVisible('#cta-go') && await page.isVisible('#join'), 'while it is open, nothing of the closed state shows');
   await ctx.close();
 }
 

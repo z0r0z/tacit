@@ -27,7 +27,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=dd4120f7">
+<link rel="modulepreload" href="/praxis/app.js?cb=2ca14976">
 <link rel="modulepreload" href="/praxis/receipt.js?cb=f98646c9">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
@@ -308,6 +308,28 @@ details.alt-cmd[open] > summary { margin-bottom: 16px; }
 .plain { font-size: 13px; margin: 0; }
 .credits { margin: 0; padding-left: 1.1em; font-size: 13px; }
 .credits li + li { margin-top: 6px; }
+
+/* closed: the key and its files, how it was sealed, every contribution */
+.grp { margin: 20px 0 8px; font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.files { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.files li { padding: 14px 18px; }
+.files li + li { border-top: 1px solid var(--hair); }
+@media (max-width: 480px) { .files li { padding: 12px 14px; } }
+.f-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+.f-top a { font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere; }
+.f-top span, .files p { font-size: 11.5px; color: var(--mute); }
+.files p { margin: 4px 0 0; }
+.files p.what { font-size: 12.5px; }
+.files p code { overflow-wrap: anywhere; }
+#seal .fixed + .plain { margin-top: 14px; }
+#seal .credits { margin-top: 8px; }
+.rec { list-style: none; margin: 12px 0 0; padding: 0; max-height: 520px; overflow-y: auto; font-size: 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
+.rec li { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 14em 13em; gap: 2px 12px; align-items: center; padding: 6px 12px; }
+.rec li + li { border-top: 1px solid var(--hair); }
+.rec .who-c { overflow-wrap: anywhere; }
+.rec .cp { justify-self: start; margin: 0; }
+@media (max-width: 700px) { .rec li { grid-template-columns: 3.5em minmax(0, 1fr); } .rec li > :nth-child(n+3) { grid-column: 2; } .rec li > :empty { display: none; } }
+#use { margin-top: 30px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -656,6 +678,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <div class="cta">
         <a class="btn big" href="#join" id="cta-go" data-open>Contribute</a>
         <a class="btn big ghost" id="share-page" data-open target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
+        <a class="btn big" href="#key" data-shut>Get the key</a>
         <span class="reward-chip" id="cta-reward" data-open hidden><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b id="cta-each">…</b> TAC each</span></span>
       </div>
       <ul class="stats" aria-label="The ceremony so far">
@@ -663,6 +686,8 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
         <li><b id="n-ours" class="num">…</b><span>joined here</span></li>
         <li><b id="n-prover" class="num">…</b><span>by provers</span></li>
         <li data-open><b id="n-queue" class="num">…</b><span>waiting</span></li>
+        <li data-shut><b class="num" id="n-addr">250</b><span>addresses paid in TAC</span></li>
+        <li data-shut><b class="num">9</b><span>days, 24 Nov to 2 Dec 2026</span></li>
       </ul>
     </section>
 
@@ -670,13 +695,120 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <h2 id="h-done">The ceremony is closed</h2>
       <p>No new contributions are taken. Thank you to everyone who added theirs, and to those who were still in line.</p>
       <p>Final file <b id="done-file">phase2-282</b>, sha256 <code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></p>
-      <p class="note">Sealed with Bitcoin block 978520. The keys are published: the <a href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E" target="_blank" rel="noopener noreferrer">proving key on IPFS</a>, and the <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/CLOSE.md" target="_blank" rel="noopener noreferrer">verifying key, verifier and full record</a>.</p>
+      <p class="note">Sealed with Bitcoin block 978520. <a href="#key">The keys and every file behind them</a> are published, with <a href="#record">every contribution</a> in order.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
       <h2 id="h-chain">The whole chain</h2>
       <div class="chain" id="chain" role="list" aria-label="Every contribution in order, Succinct's first"></div>
       <p class="chain-key"><span><i class="k sg"></i>Succinct's 18</span><span><i class="k ours"></i>this ceremony</span><span><i class="k me"></i>you</span></p>
+    </section>
+
+    <section class="sec" id="key" data-shut aria-labelledby="h-key">
+      <h2 id="h-key">The key and its files</h2>
+      <h3 class="grp">The keys</h3>
+      <ul class="files">
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E?filename=groth16_pk.bin" target="_blank" rel="noopener noreferrer">groth16_pk.bin</a><span>5.86 GB</span></div>
+          <p class="what">The proving key.</p>
+          <p class="sha">sha256 <code>34fe3a555fe2f34b6fa586312578164f437a23ccb7f7d36da320cbd786da183a</code></p>
+          <p>IPFS <code>Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://raw.githubusercontent.com/src-company/tacit/main/ceremony-phase2/final/groth16_vk.bin" target="_blank" rel="noopener noreferrer">groth16_vk.bin</a><span>492 bytes</span></div>
+          <p class="what">The verifying key. Its sha256 is the verifier hash.</p>
+          <p class="sha">sha256 <code>37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">Groth16Verifier.sol</a><span>27 KB</span></div>
+          <p class="what">The Solidity verifier for that key.</p>
+          <p class="sha">sha256 <code>735d68a63b2e29d5e3962bde304ec48476abcbb15af58bd9ffec308f18188785</code></p>
+        </li>
+      </ul>
+      <h3 class="grp">What they were built from</h3>
+      <ul class="files">
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ?filename=phase2-282" target="_blank" rel="noopener noreferrer">phase2-282</a><span>1.04 GB</span></div>
+          <p class="what">The last contribution, which the keys are sealed from.</p>
+          <p class="sha">sha256 <code>fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></p>
+          <p>IPFS <code>QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r?filename=phase1" target="_blank" rel="noopener noreferrer">phase1</a><span>3.22 GB</span></div>
+          <p class="what">Phase 1, from the Perpetual Powers of Tau.</p>
+          <p class="sha">sha256 <code>6acd8f6517f1d911a1eb12bdd7f0b817ba9e8fea33e34564c45cd50706976edb</code></p>
+          <p>IPFS <code>Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X?filename=evals" target="_blank" rel="noopener noreferrer">evals</a><span>2.02 GB</span></div>
+          <p class="what">The Phase 1 values evaluated for this circuit.</p>
+          <p class="sha">sha256 <code>53373457073ca7cd0756fc1e64a9f0391769bb8870ba1f8d54a678b2a35e4155</code></p>
+          <p>IPFS <code>QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/QmTzMUogLFVxEuXBK4XazLQe6UaGQ5rcA2nf126aFqcjAZ?filename=groth16_circuit.bin" target="_blank" rel="noopener noreferrer">groth16_circuit.bin</a><span>2.44 GB</span></div>
+          <p class="what">The SP1 v6.1.0 verifier circuit.</p>
+          <p class="sha">sha256 <code>d6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc</code></p>
+          <p>IPFS <code>QmTzMUogLFVxEuXBK4XazLQe6UaGQ5rcA2nf126aFqcjAZ</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/Qmb7xAGau3DKPwqBGuSaF7JxL3R6xaf8JAGcw4g2D6yfsX?filename=groth16_witness.json" target="_blank" rel="noopener noreferrer">groth16_witness.json</a><span>2.8 MB</span></div>
+          <p class="what">Succinct's sample witness, used to test the keys.</p>
+          <p class="sha">sha256 <code>ee2ac8e094712a87ec3b0dc50ed39704aa90ee066ce4c5bf6160d54f04014c94</code></p>
+          <p>IPFS <code>Qmb7xAGau3DKPwqBGuSaF7JxL3R6xaf8JAGcw4g2D6yfsX</code></p>
+        </li>
+      </ul>
+      <h3 class="grp">The record</h3>
+      <ul class="files">
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/transcript.json" target="_blank" rel="noopener noreferrer">transcript.json</a><span>140 KB</span></div>
+          <p class="what">All 265 receipts, each signed by the coordinator.</p>
+          <p class="sha">sha256 <code>77b3b357eed42acba78c40038ec5514f2bd3c3b9b6c9ae3eeea430cf71796147</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/files.json" target="_blank" rel="noopener noreferrer">files.json</a><span>40 KB</span></div>
+          <p class="what">The sha256 and IPFS address of every file from phase2-17 to phase2-282.</p>
+          <p class="sha">sha256 <code>9e8f8dcdce96bb236e01806223c0ca00c6cb5c2d3304ac4a7c3721838db68009</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/beacon.txt" target="_blank" rel="noopener noreferrer">beacon.txt</a><span>706 bytes</span></div>
+          <p class="what">The seal block, the drand round and the beacon they make.</p>
+          <p class="sha">sha256 <code>d140c370acf01f42846f2b1c87ede010ea8fb108c5e6c954f29984297914bdc3</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/sample-proof.json" target="_blank" rel="noopener noreferrer">sample-proof.json</a><span>1.6 KB</span></div>
+          <p class="what">A proof made with the new key by SP1 v6.1.0's prover.</p>
+          <p class="sha">sha256 <code>ce0f17fa1543869b9ea1218cda2a7fc259e7a82611f1e208f93b31d1d8b86c7f</code></p>
+        </li>
+        <li>
+          <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/CLOSE.md" target="_blank" rel="noopener noreferrer">CLOSE.md</a><span>the closing record</span></div>
+          <p class="what">The final file, the seal, the keys and how to rebuild them, on one page.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="sec" id="seal" data-shut aria-labelledby="h-seal">
+      <h2 id="h-seal">How it was sealed</h2>
+      <p class="plain">The last randomness comes from Bitcoin block 978520, the first mined after the closing notice, and the first drand quicknet round after that block's time. Neither existed while anyone was contributing.</p>
+      <dl class="fixed">
+        <dt>Bitcoin block 978520</dt><dd><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></dd>
+        <dt>drand quicknet round</dt><dd><code>34480294</code></dd>
+        <dt>Beacon</dt><dd><code>2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3</code></dd>
+        <dt>Verifier hash</dt><dd><code>0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code></dd>
+      </dl>
+      <p class="plain">Checked before publishing:</p>
+      <ul class="credits">
+        <li>Both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
+        <li>SP1 v6.1.0's own prover made a proof with the new proving key. The new verifying key accepts it and Succinct's refuses it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
+        <li>The Solidity verifier accepts that proof and refuses it with a changed input.</li>
+      </ul>
+      <span class="lbl">Rebuild the keys from the public files, and compare their sha256 with the ones above</span>
+      <div class="cmd"><pre>curl -fL -o phase2-282 https://ipfs.filebase.io/ipfs/QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ
+curl -fL -o phase1 https://ipfs.filebase.io/ipfs/Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r
+curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X
+./tacit-ceremony beacon 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 34480294
+./tacit-ceremony seal phase1 phase2-282 evals 2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3 keys</pre></div>
+      <p class="note">The tool is on the <a href="https://github.com/src-company/tacit/releases/tag/ceremony-v1.2.0" target="_blank" rel="noopener noreferrer">release page</a>.</p>
     </section>
 
     <section class="rewards" id="rewards" aria-labelledby="h-rewards" hidden>
@@ -691,6 +823,14 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="note" data-open>Add your 0x address when you contribute. One reward for each address, paid once the UTC day it landed in is over.</p>
       <p class="note" data-shut>One reward for each address, paid once the UTC day it landed in is over.</p>
     </section>
+
+    <details class="acc" id="record" data-shut>
+      <summary>Every contribution</summary>
+      <div>
+        <p>The chain in order, Succinct's 18 first. A hash is the sha256 of the file that contribution made: press it to copy it whole. The signed receipts are in <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/transcript.json" target="_blank" rel="noopener noreferrer">transcript.json</a>.</p>
+        <ol class="rec" id="rec"></ol>
+      </div>
+    </details>
 
     <section class="sec" id="wall" aria-labelledby="h-wall">
       <h2 id="h-wall">Contributors <span class="live" id="live"><i></i><span id="src">live</span></span></h2>
@@ -850,6 +990,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=dd4120f7"></script>
+<script type="module" src="/praxis/app.js?cb=2ca14976"></script>
 </body>
 </html>

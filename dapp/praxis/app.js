@@ -24,6 +24,7 @@ for (const box of document.querySelectorAll('.cmd')) {
   const pre = box.querySelector('pre');
   box.append(copyButton(() => pre.textContent.trim()));
 }
+for (const p of document.querySelectorAll('.files .sha')) p.append(copyButton(() => p.querySelector('code').textContent));
 
 // ── numbers that count up to their value
 function setNum(node, to) {
@@ -156,6 +157,31 @@ function drawStrip() {
   strip.scrollLeft = strip.scrollWidth;      // the newest end
 }
 
+// ── every contribution in order, Succinct's first (the folded list a closed ceremony shows)
+function drawRecord() {
+  const row = (index, who, at, hash) => {
+    const li = el('li');
+    const name = el('span', 'who-c');
+    name.append(...who);
+    const b = copyButton(() => hash, `${hash.slice(0, 8)}…${hash.slice(-8)}`);
+    b.title = hash;
+    li.append(el('span', 'num mute', `#${index}`), name, el('span', 'mute', at ? when(at) : ''), b);
+    return li;
+  };
+  $('rec').replaceChildren(
+    ...SUCCINCT_LINKS.map((h, i) => row(i, [el('span', 'mute', `Succinct's setup, ${i + 1} of ${SUCCINCT_CONTRIBUTORS}`)], null, h)),
+    ...receipts.map((r) => {
+      const a = addressOf(r), nm = nameOf(r);
+      const short = a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '';
+      const who = [el('span', null, nm)];
+      if (short && nm.toLowerCase() !== short) { const s = el('span', 'mute', ` ${short}`); s.title = a; who.push(s); }
+      return row(r.index, who, r.at, r.contribution_hash);
+    }),
+  );
+}
+
+for (const a of document.querySelectorAll('a[href="#record"]')) a.addEventListener('click', () => { $('record').open = true; });
+
 // ── closed: one way only (a stale saved copy that still says open must not reopen the page)
 let isClosed = false;
 function shut() {
@@ -262,12 +288,12 @@ async function refresh() {
   try {
     const { t, live } = await readTranscript();
     if (!Array.isArray(t.receipts)) throw new Error('no receipts');
-    $('src').textContent = live ? 'live' : 'saved copy';
-    $('live').classList.toggle('off', !live);
+    $('src').textContent = t.closed === true ? 'final' : live ? 'live' : 'saved copy';
+    $('live').classList.toggle('off', t.closed === true || !live);
     const changed = t.receipts.length !== receipts.length || t.receipts.some((r, i) => receipts[i]?.contribution_hash !== r.contribution_hash);
     receipts = t.receipts;
     drawChain(t);
-    if (changed || first) { drawWall(first); drawStrip(); drawYou(); }
+    if (changed || first) { drawWall(first); drawStrip(); drawRecord(); drawYou(); }
     first = false;
   } catch {
     if (first) $('tiles').replaceChildren(el('li', 'empty err', 'The chain could not be read here.'));
