@@ -24,7 +24,9 @@
 //            address). A job whose deadline is nearer than this machine's last proof took is passed over: a press is for a fast machine.
 // Each transaction is simulated against the latest block before it is signed, and work someone else has done meanwhile is passed
 // over. Signed transactions go to SEND_RPC_URL (Flashbots Protect by default, which does not include one that would revert), one at a
-// time, each waited for before the next.
+// time, each waited for before the next, for up to 3 minutes. The wait ends early once a settle or attest would revert (someone else's
+// got there first). A settle not included is skipped for a minute, and the next send at that unused nonce offers higher fees
+// (worker-relay/src/lib/nonce-slot.js).
 //
 //   RUNNER_KEY=0x… node tools/community-runner.mjs [headers|attest|settles|all]
 //   node tools/community-runner.mjs mirror                       keep the board public on Nostr, no key
@@ -61,6 +63,7 @@ import {
   boardSummary, pickSettle, readBoard, reportLanded, settleCalldata,
 } from '../dapp/community-ops.js';
 import { makeNostrBoard, mergeBoards, NOSTR_RELAYS } from '../dapp/nostr-board.js';
+import { makeNonceSlot, findLanded, awaitSend } from '../worker-relay/src/lib/nonce-slot.js';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, secp.etc.concatBytes(...m));
 
@@ -136,8 +139,12 @@ export function makeSigner(keyHex) {
 export const throwawayKey = () => '0x' + bytesToHex(secp.utils.randomPrivateKey());
 
 class DryRun extends Error {}
+// How long a job is skipped here: one the pool or the margin refuses, and one whose send was not included.
+const SKIP_REFUSED_MS = 10 * 60_000, SKIP_UNLANDED_MS = 60_000;
+const clock = (ms) => `${new Date(ms).toISOString().slice(11, 19)} UTC`;
 
-export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Date().toISOString()}]`, ...a), fetchImpl = (...a) => globalThis.fetch(...a), WS = globalThis.WebSocket } = {}) {
+export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Date().toISOString()}]`, ...a), fetchImpl = (...a) => globalThis.fetch(...a), WS = globalThis.WebSocket,
+  now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const signer = makeSigner(cfg.key || throwawayKey());
   const from = signer.address;
   async function rpcAt(url, method, params) {
@@ -168,34 +175,68 @@ export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Dat
     return false;
   }
 
-  // One transaction at a time from this key: the nonce is read once the previous one has its receipt (or its wait ran out).
-  const receipts = new Map();
+  // One transaction at a time from this key: the nonce is read once the previous one has its receipt (or its wait ran out). A send
+  // whose wait ran out left its nonce unused, so the next takes it again at higher fees, and whichever of them lands is recognised.
+  const receipts = new Map(), outcomes = new Map();
+  const slot = makeNonceSlot({ now });
+  const getNonce = () => rpc('eth_getTransactionCount', [from, 'latest']);
+  const getReceipt = (hash) => rpc('eth_getTransactionReceipt', [hash]);
+  const feesAt = (nonce, base) => slot.fees(nonce, { maxFeePerGas: base * 2n + cfg.priorityWei, maxPriorityFeePerGas: cfg.priorityWei });
+  // The call would revert if mined now (a node that cannot say is not a revert).
+  const reverting = (to, data, value) => rpc('eth_call', [{ from, to, data, ...(value ? { value: '0x' + value.toString(16) } : {}) }, 'latest'])
+    .then(() => false, (e) => /execution reverted/i.test(String(e.message)));
+  // A send from an earlier turn that has landed since.
+  async function late({ tag, hash, receipt }) {
+    log(`${tag.label}: ${hash}, sent earlier, ${ok(receipt) ? 'landed' : 'reverted'} in block ${BigInt(receipt.blockNumber)}`);
+    if (tag.onLanded && ok(receipt)) await tag.onLanded(hash, receipt);
+  }
+  // (not while a send is waiting: it looks for its own)
+  let sending = false;
+  async function reconcile() {
+    if (sending || slot.nonce() == null || BigInt(await getNonce()) <= slot.nonce()) return;
+    const found = await findLanded(slot.sends(), getReceipt);
+    slot.clear();
+    if (found) await late(found);
+  }
   let queue = Promise.resolve();
-  function sendTx({ to, data, gas, label, value = 0n }) {
+  // `onLanded(hash, receipt)` is for a send found included after its own turn ended. `endsOnRevert` marks a call that reverts once
+  // someone else has done its work (a settle, an attest), so the wait on it can end early.
+  function sendTx({ to, data, gas, label, value = 0n, onLanded = null, endsOnRevert = false }) {
     if (cfg.dryRun) {
       log(`DRY_RUN would send ${label} to ${to}: ${(data.length - 2) / 2} bytes of data, gas limit ${gas}`);
       return Promise.reject(new DryRun());
     }
     const run = async () => {
-      const [nonce, base] = await Promise.all([rpc('eth_getTransactionCount', [from, 'latest']), baseFee()]);
-      const tx = { chainId: 1n, nonce: BigInt(nonce), maxPriorityFeePerGas: cfg.priorityWei, maxFeePerGas: base * 2n + cfg.priorityWei, gasLimit: gas, to, value, data };
+      await reconcile();
+      sending = true;
+      const [nonce, base] = await Promise.all([getNonce(), baseFee()]);
+      const fees = feesAt(nonce, base);
+      const tx = { chainId: 1n, nonce: BigInt(nonce), ...fees, gasLimit: gas, to, value, data };
       const { raw, hash } = signer.sign(tx);
       const got = await rpcAt(cfg.sendRpcUrl, 'eth_sendRawTransaction', [raw]);
       if (got && String(got).toLowerCase() !== hash) log(`${label}: the send endpoint answered ${got} for ${hash}`);
-      log(`${label}: sent ${hash} (nonce ${BigInt(nonce)}, gas limit ${gas})`);
-      const receipt = await waitReceipt(hash);
-      receipts.set(hash, receipt);
-      return hash;
+      const higher = fees.maxPriorityFeePerGas > cfg.priorityWei ? `, tip raised to ${gweiText(fees.maxPriorityFeePerGas)} gwei over the one not included` : '';
+      log(`${label}: sent ${hash} (nonce ${BigInt(nonce)}, gas limit ${gas}${higher})`);
+      slot.sent(nonce, fees, hash, { data, label, onLanded });
+      const r = await awaitSend({ sends: slot.sends(), nonce, getReceipt, getNonce, now, sleep,
+        wouldRevert: endsOnRevert ? () => reverting(to, data, value) : null });
+      if (r.state === 'landed' || r.state === 'taken') slot.clear();
+      // an earlier send at this nonce can be the one that landed: this call's own did not, unless it was the same call
+      if (r.state === 'landed' && r.tag.data !== data) { await late(r); r.state = 'taken'; }
+      const mine = r.state === 'landed' ? r.hash : hash;
+      receipts.set(mine, r.state === 'landed' ? r.receipt : null);
+      outcomes.set(mine, r.state);
+      return mine;
     };
     const p = queue.then(run, run);
-    queue = p.catch(() => {});
+    queue = p.catch(() => {}).then(() => { sending = false; });
     return p;
   }
   async function waitReceipt(hash, ms = 180_000) {
-    for (const t0 = Date.now(); Date.now() - t0 < ms;) {
-      const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    for (const t0 = now(); now() - t0 < ms;) {
+      const r = await getReceipt(hash).catch(() => null);
       if (r) return r;
-      await new Promise((res) => setTimeout(res, 4000));
+      await sleep(4000);
     }
     return null;
   }
@@ -243,7 +284,7 @@ export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Dat
     const data = encodeAttest(read.rec.publicValues, read.rec.proof);
     let gas;
     try { gas = await simulate(POOL, data); } catch (e) { say('attest', `the pool would not take it: ${attestRefusal(e.message) || String(e.message).slice(0, 140)}`); return false; }
-    return sent('attest', `attestBitcoinStateProven (Bitcoin to ${read.rec.attestedTo})`, await settled(sendTx({ to: POOL, data, gas: (gas * 125n) / 100n, label: 'attestBitcoinStateProven' })));
+    return sent('attest', `attestBitcoinStateProven (Bitcoin to ${read.rec.attestedTo})`, await settled(sendTx({ to: POOL, data, gas: (gas * 125n) / 100n, label: 'attestBitcoinStateProven', endsOnRevert: true })));
   }
 
   // The board on Nostr (nostr-board.js), read at most once a minute; TAC's worth to a sender (community-ops.js readPrices), likewise.
@@ -288,28 +329,48 @@ export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Dat
     return false;                                                   // (each pass waits its cadence: the relays are read at most once a minute)
   }
 
-  const tried = new Map();                                          // jobId -> when the pool last refused it here: passed over for 10 minutes
+  const tried = new Map();                                          // jobId -> { until, why }: passed over here until then
+  const skipJob = (jobId, ms, why) => tried.set(jobId, { until: now() + ms, why });
+  // (a job read from Nostr alone has no API record: the chain is its record)
+  async function landedSettle(job, fee, hash, receipt) {
+    const rep = job.via === 'nostr' ? { ok: true, nostr: true } : await reportLanded({ api: cfg.api, fetchImpl, jobId: job.jobId, txHash: hash }).catch((e) => ({ ok: false, status: e.message }));
+    log(`settles: job ${job.jobId.slice(0, 10)} landed in block ${BigInt(receipt.blockNumber)}, ${ethText(fee)} ETH of fees to ${from}; ${rep.nostr ? 'read from Nostr' : `reported ${rep.ok ? 'and recorded' : `(the API answered ${rep.status})`}`}`);
+  }
   async function settles() {
+    await reconcile();
     const b = await boards(), jobs = b.jobs, px = await priced();
     mirrorJobs(b.api, b.nostr).catch(() => {});
     if (!jobs.length) { say('settles', 'nothing waiting on the board'); return false; }
     // Deadlines are the chain's: a job is judged by the latest block's time, as the pool judges it.
-    const blk = await latestBlock(), nowMs = Number(BigInt(blk.timestamp)) * 1000, unit = BigInt(blk.baseFeePerGas) + cfg.priorityWei, now = Date.now();
+    // The price of a send now, with the higher tip one at an unused nonce would offer.
+    const blk = await latestBlock(), nowMs = Number(BigInt(blk.timestamp)) * 1000, base = BigInt(blk.baseFeePerGas), at = now();
+    const unit = base + (slot.nonce() == null ? cfg.priorityWei : feesAt(await getNonce(), base).maxPriorityFeePerGas);
     const s = boardSummary(jobs, { nowMs, prices: px });
     if (!s.waiting) { say('settles', `${jobs.length} on the board, none open to send`); return false; }
-    const skip = new Set([...tried].filter(([, at]) => now - at < 10 * 60_000).map(([id]) => id));
-    const job = pickSettle(jobs, { costWei: SETTLE_GAS * unit, marginBps: cfg.marginBps, nowMs, skip, prices: px });
-    if (!job) { say('settles', `${s.waiting} waiting (${ethText(s.feeWei)} ETH in fees): none pays its gas at ${gweiText(unit)} gwei with MARGIN_BPS=${cfg.marginBps} to spare`); return false; }
+    for (const [id, t] of tried) if (t.until <= at) tried.delete(id);
+    const pick = { costWei: SETTLE_GAS * unit, marginBps: cfg.marginBps, nowMs, prices: px };
+    const job = pickSettle(jobs, { ...pick, skip: new Set(tried.keys()) });
+    if (!job) {
+      const held = tried.size ? pickSettle(jobs, pick) : null, t = held && tried.get(held.jobId);
+      say('settles', t ? `job ${held.jobId.slice(0, 10)} pays but is skipped here until ${clock(t.until)} (${t.why})`
+        : `${s.waiting} waiting (${ethText(s.feeWei)} ETH in fees): none pays its gas at ${gweiText(unit)} gwei with MARGIN_BPS=${cfg.marginBps} to spare`);
+      return false;
+    }
     const data = settleCalldata(job), fee = feeWeiOf(job.publicValues, px);
     let gas;
-    try { gas = await simulate(POOL, data); } catch (e) { tried.set(job.jobId, now); say('settles', `job ${job.jobId.slice(0, 10)}: the pool would not take it now (${String(e.message).slice(0, 120)})`); return true; }
-    if (!feeCovers(fee, gas * unit, cfg.marginBps)) { tried.set(job.jobId, now); say('settles', `job ${job.jobId.slice(0, 10)}: at its own estimate of ${gas} gas its fee of ${ethText(fee)} ETH no longer pays with the margin`); return true; }
+    try { gas = await simulate(POOL, data); } catch (e) { skipJob(job.jobId, SKIP_REFUSED_MS, 'the pool refused it'); say('settles', `job ${job.jobId.slice(0, 10)}: the pool would not take it now (${String(e.message).slice(0, 120)})`); return true; }
+    if (!feeCovers(fee, gas * unit, cfg.marginBps)) { skipJob(job.jobId, SKIP_REFUSED_MS, 'its fee does not cover its gas'); say('settles', `job ${job.jobId.slice(0, 10)}: at its own estimate of ${gas} gas its fee of ${ethText(fee)} ETH no longer pays with the margin`); return true; }
     say('settles', `job ${job.jobId.slice(0, 10)} (${job.type}): pays ${ethText(fee)} ETH, about ${ethText(gas * unit)} ETH of gas`);
-    const r = await settled(sendTx({ to: POOL, data, gas: (gas * 12n) / 10n, label: `settle ${job.jobId.slice(0, 10)}` }));
-    if (!r || !ok(r.receipt)) { tried.set(job.jobId, now); return sent('settles', `settle ${job.jobId.slice(0, 10)}`, r); }
-    // (a job read from Nostr alone has no API record: the chain is its record)
-    const rep = job.via === 'nostr' ? { ok: true, nostr: true } : await reportLanded({ api: cfg.api, fetchImpl, jobId: job.jobId, txHash: r.hash }).catch((e) => ({ ok: false, status: e.message }));
-    log(`settles: job ${job.jobId.slice(0, 10)} landed in block ${BigInt(r.receipt.blockNumber)}, ${ethText(fee)} ETH of fees to ${from}; ${rep.nostr ? 'read from Nostr' : `reported ${rep.ok ? 'and recorded' : `(the API answered ${rep.status})`}`}`);
+    const r = await settled(sendTx({ to: POOL, data, gas: (gas * 12n) / 10n, label: `settle ${job.jobId.slice(0, 10)}`,
+      endsOnRevert: true, onLanded: (hash, receipt) => landedSettle(job, fee, hash, receipt) }));
+    if (!r || !ok(r.receipt)) {
+      const unlanded = !!r && !r.receipt && r.state !== 'dead';
+      skipJob(job.jobId, unlanded ? SKIP_UNLANDED_MS : SKIP_REFUSED_MS, unlanded ? 'its send was not included' : 'it would revert');
+      const did = sent('settles', `settle ${job.jobId.slice(0, 10)}`, r);
+      if (r) log(`settles: job ${job.jobId.slice(0, 10)} is skipped here until ${clock(tried.get(job.jobId).until)}`);
+      return did;
+    }
+    await landedSettle(job, fee, r.hash, r.receipt);
     return true;
   }
 
@@ -352,14 +413,16 @@ export function makeRunner(cfg, { log = (...a) => console.log(`[runner ${new Dat
     }
   }
 
-  // A send's outcome: null for a dry run, else { hash, receipt } (receipt null when it was not included in time).
+  // A send's outcome: null for a dry run, else { hash, receipt, state } (receipt null when it was not included; state says why).
   async function settled(p) {
-    try { const hash = await p; return { hash, receipt: receipts.get(hash) ?? null }; }
+    try { const hash = await p; return { hash, receipt: receipts.get(hash) ?? null, state: outcomes.get(hash) }; }
     catch (e) { if (e instanceof DryRun) return null; throw e; }
   }
   function sent(mode, label, r) {
     if (!r) return false;
-    if (!r.receipt) log(`${mode}: ${label} ${r.hash} not included within 3 minutes; it may still land`);
+    if (r.state === 'dead') log(`${mode}: ${label} ${r.hash} would revert now (someone else's got there first, or the chain moved): not waiting for it`);
+    else if (r.state === 'taken') log(`${mode}: ${label} ${r.hash} was not included: another transaction used its nonce`);
+    else if (!r.receipt) log(`${mode}: ${label} ${r.hash} not included within 3 minutes; it may still land`);
     else if (!ok(r.receipt)) log(`${mode}: ${label} ${r.hash} reverted`);
     else log(`${mode}: ${label} landed in block ${BigInt(r.receipt.blockNumber)} (${r.hash})`);
     return !!r.receipt;
