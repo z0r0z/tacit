@@ -6,6 +6,8 @@
 //         with --gate <PraxisLocks> --account <your address> [--rpc <url>]: it pays only a lock that account's
 //         reservation holds in a finalized Sepolia block, with no claim moved on or burned. --no-claim skips the
 //         contract, for a lock that is to carry no claim.
+//         with --pool <PraxisPool> --account <your address> [--rpc <url>]: a deposit. It pays only a lock that account
+//         booked in a finalized block, that has not minted or already been paid, with the pool's size.
 //   spend <share file> <key file> [--send]     spend the lock back with the opened key
 //
 // Common: --key <file holding the hex private key of the paying and receiving signet wallet>
@@ -14,10 +16,10 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
 import { secp, sha256, hexToBytes, bytesToHex, concatBytes, bech32 } from '../dapp/vendor/tacit-deps.min.js';
-import { encodeCall, parseLock, SELECTOR } from '../dapp/praxis/signet/gate.js';
+import { encodeCall, parseLock, reverseHex, esplora, SELECTOR } from '../dapp/praxis/signet/gate.js';
 
 // BIP350: a witness v1 address takes the bech32m checksum, which the vendored encoder does not offer
-function taprootAddress(hrp, xonly) {
+export function taprootAddress(hrp, xonly) {
   const alphabet = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
   const words = [1, ...bech32.toWords(xonly)];
   const values = [...[...hrp].map((c) => c.charCodeAt(0) >> 5), 0, ...[...hrp].map((c) => c.charCodeAt(0) & 31), ...words, 0, 0, 0, 0, 0, 0];
@@ -84,15 +86,49 @@ export function wallet(priv) {
   });
 }
 
+const asker = (rpc, fetchImpl) => async (method, params) => {
+  const res = await fetchImpl(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const j = await res.json();
+  if (j.error || typeof j.result !== 'string') throw new Error(`${method} failed at ${rpc}`);
+  return j.result;
+};
+const caller = (ask) => async (to, data, tag) => {
+  const result = await ask('eth_call', [{ to, data }, tag]);
+  if (!/^0x([0-9a-f]{64})+$/i.test(result)) throw new Error('could not read ' + to);
+  return result;
+};
+const readLock = async (call, gate, outputKey, tag) => parseLock(await call(gate, encodeCall(SELECTOR.locks, [['bytes32', outputKey]]), tag));
+
 // paying a lock whose claim someone else holds gives them the coins, so the contract is asked first
 export async function assertMine({ rpc, gate, account, outputKey, fetchImpl = fetch }) {
-  const res = await fetchImpl(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: gate, data: encodeCall(SELECTOR.locks, [['bytes32', outputKey]]) }, 'finalized'] }) });
-  const j = await res.json();
-  if (j.error || !/^0x[0-9a-f]{320}$/i.test(j.result || '')) throw new Error('could not read the lock from ' + gate);
-  const lock = parseLock(j.result), me = account.toLowerCase();
-  if (lock.reserver.toLowerCase() !== me) throw new Error('your reservation of this lock is not final: reserve it, wait, then pay');
+  const call = caller(asker(rpc, fetchImpl)), me = account.toLowerCase();
+  if ((await readLock(call, gate, outputKey, 'finalized')).reserver.toLowerCase() !== me) throw new Error('your reservation of this lock is not final: reserve it, wait, then pay');
+  // a burn or a transfer counts as soon as it is mined
+  const lock = await readLock(call, gate, outputKey, 'latest');
   if (lock.burned) throw new Error('the claim of this lock was burned: pay nothing more to it');
   if (lock.claimed && lock.holder.toLowerCase() !== me) throw new Error('the claim of this lock is held by another account');
+}
+
+// a lock mints once, to the account that booked it: pay only your own booking, and once
+export async function assertDeposit({ rpc, pool, account, outputKey, sats, chain, fetchImpl = fetch }) {
+  const ask = asker(rpc, fetchImpl), call = caller(ask);
+  const address = async (to, data, tag = 'latest') => '0x' + (await call(to, data, tag)).slice(-40);
+  if (BigInt(await ask('eth_chainId', [])) !== 11155111n) throw new Error('that RPC is not Sepolia');
+  const gate = await address(pool, '0x' + SELECTOR.poolLocks);
+  const size = Number(BigInt(await call(pool, '0x' + SELECTOR.size, 'latest')));
+  if (sats !== size) throw new Error(`a deposit to this pool is ${size} sats`);
+  const booker = await address(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', outputKey]]), 'finalized');
+  if (BigInt(booker) === 0n || booker.toLowerCase() !== account.toLowerCase()) throw new Error('your booking of this lock is not final: book it, wait, then pay');
+  const lock = await readLock(call, gate, outputKey, 'latest');
+  if (lock.reserver.toLowerCase() !== pool.toLowerCase()) throw new Error('this pool has not reserved the lock');
+  if (lock.claimed) throw new Error('this lock has already minted');
+  // the deposit's proof is checked against the relay, which has to be on signet's chain
+  const relay = await address(gate, '0x' + SELECTOR.relay);
+  const height = Number(BigInt(await call(relay, '0x' + SELECTOR.tipHeight, 'latest')));
+  const tip = (await call(relay, '0x' + SELECTOR.tip, 'latest')).slice(2);
+  if (reverseHex(await chain.hashAt(height).catch(() => '00'.repeat(32))) !== tip) {
+    throw new Error('could not match the Sepolia header relay to signet\'s chain: run advance, or wait');
+  }
 }
 
 async function main() {
@@ -109,6 +145,7 @@ async function main() {
     return rest[i + 1];
   };
   const gate = option('--gate'), account = option('--account'), rpc = option('--rpc', 'https://ethereum-sepolia-rpc.publicnode.com');
+  const pool = option('--pool');
   const a = rest.filter((x, i) => x !== '--send' && x !== '--no-claim' && !taken.has(i));
   const { wallet: w, prims } = wallet(key);
   const home = w.address(), homeScript = prims.p2wpkhScript(w.pub);
@@ -127,8 +164,17 @@ async function main() {
     const share = readShare(a[0]), sats = Number(a[1]);
     if (!Number.isInteger(sats) || sats < 1000 || sats > 20000) throw new Error('between 1000 and 20000 sats');
     const lock = lockOutput(prims, share.point);
-    if (gate && account) await assertMine({ rpc, gate, account, outputKey: lock.outputKey });
-    else if (!rest.includes('--no-claim')) throw new Error('fund needs --gate and --account, or --no-claim');
+    if (pool) {
+      if (!account) throw new Error('--account <your address> is required with --pool');
+      const chain = esplora(API);
+      await assertDeposit({ rpc, pool, account, outputKey: lock.outputKey, sats, chain });
+      // only the key's holder can have spent from the lock
+      const seen = await chain.address(lock.address);
+      if (seen.chain_stats.spent_txo_count + seen.mempool_stats.spent_txo_count) throw new Error('this lock has been spent from: its key is out');
+      // mined or not: a payment of the size that is already there mints to this account, so paying again would be lost
+      if ((await chain.utxos(lock.address)).some((u) => u.value >= sats)) throw new Error('this lock is already paid: send its deposit instead');
+    } else if (gate && account) await assertMine({ rpc, gate, account, outputKey: lock.outputKey });
+    else if (!rest.includes('--no-claim')) throw new Error('fund needs --gate and --account, --pool and --account, or --no-claim');
     const utxos = (await prims.getUtxos(home)).sort((x, y) => y.value - x.value);
     const rate = await prims.getFeeRate();
     const picked = []; let total = 0, fee = 0;

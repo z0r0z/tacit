@@ -13,6 +13,15 @@
 //   burn    --gate 0x.. --output-key <32 bytes> --redeem <32 bytes>
 //   state   --gate 0x.. --output-key <32 bytes>
 //
+// The pool over the locks (praxis/sol/src/PraxisPool.sol):
+//   pool-deploy  --pool-artifact <forge json> --factory <CanonicalAssetFactory> --gate 0x.. --curator 0x..
+//                [--size <sats, 10000>] [--salt <32 bytes>]
+//   pool-list    --pool 0x.. --output-key <32 bytes>                     (curator)
+//   pool-book    --pool 0x.. --output-key <32 bytes>                     (the depositor, before paying)
+//   pool-deposit --pool 0x.. --output-key <32 bytes> --txid <signet txid>  (anyone; mints to the account that booked)
+//   pool-redeem  --pool 0x.. --output-key <32 bytes> --redeem <32 bytes>
+//   pool-state   --pool 0x.. [--of 0x..] [--output-key <32 bytes>]
+//
 // Common: --rpc <url> --key <file> [--key-name <NAME>] [--esplora <url>] [--chain-id 11155111]
 //   The key file holds the 0x private key alone, or, with --key-name, is an env file with a NAME=0x... line.
 import { readFileSync } from 'node:fs';
@@ -20,8 +29,9 @@ import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
-  sharedHeight, headerBatches,
+  sharedHeight, headerBatches, depositData, listData, bookData, redeemData,
 } from '../dapp/praxis/signet/gate.js';
+import { taprootAddress } from './praxis-signet.mjs';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
 
@@ -90,7 +100,7 @@ async function send(label, to, data) {
   throw new Error(`${label} not mined yet: ${signed.txHash}`);
 }
 
-const relayOf = async (gate) => '0x' + (await call(gate, '0x' + 'b59589d1')).slice(-40);
+const relayOf = async (gate) => '0x' + (await call(gate, '0x' + SELECTOR.relay)).slice(-40);
 const relayView = (relay) => ({
   tipHeight: async () => Number(BigInt(await call(relay, '0x' + SELECTOR.tipHeight))),
   knows: async (hash) => BigInt(await call(relay, encodeCall(SELECTOR.blockHeight, [['bytes32', hash]]))) !== 0n,
@@ -149,13 +159,107 @@ async function deploy() {
   console.log(JSON.stringify({ relay, gate, anchor, anchorHash }));
 }
 
-async function claim() {
-  const gate = arg('gate'), outputKey = arg('output-key'), txid = arg('txid');
+/** bring the relay far enough, then show the payment to `to` with the call data `data` makes */
+async function show(label, to, data, gate) {
   const relay = await relayOf(gate);
-  const plan = await claimPlan({ chain, relay: relayView(relay), txid, outputKey });
+  const plan = await claimPlan({ chain, relay: relayView(relay), txid: arg('txid'), outputKey: arg('output-key') });
   if (plan.wait) { console.log(`the payment needs ${plan.wait} more block(s)`); process.exitCode = 2; return; }
   for (const headers of plan.advances) await send('headers', relay, advanceData(headers));
-  await send('claim', gate, claimData(plan.claim));
+  await send(label, to, data(plan.claim));
+}
+const claim = () => show('claim', arg('gate'), claimData, arg('gate'));
+
+const lastAddress = (word) => '0x' + word.slice(-40);
+const poolGate = async (pool) => lastAddress(await call(pool, '0x' + SELECTOR.poolLocks));
+const poolToken = async (pool) => lastAddress(await call(pool, '0x' + SELECTOR.token));
+
+async function poolDeploy() {
+  const code = JSON.parse(readFileSync(arg('pool-artifact'), 'utf8')).bytecode.object;
+  const size = BigInt(arg('size', '10000'));
+  const curator = arg('curator');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(curator)) throw new Error('--curator is not an address');
+  const word = (v) => BigInt(v).toString(16).padStart(64, '0');
+  // the pool has the factory issue its token
+  const factory = arg('factory');
+  if ((await codeAt(factory)) === '0x') throw new Error('there is no factory at --factory on this chain');
+  const initCode = code + word(factory) + word(arg('gate')) + word(size) + word(curator);
+  const salt = arg('salt', '');
+  let pool;
+  if (salt) {
+    pool = await saltedAddress(account().address, salt);
+    if ((await codeAt(pool)) !== '0x') throw new Error(`${pool} already holds code: that salt is spent here`);
+    await send('pool', CREATEX, encodeCall('9c36a286', [['bytes32', salt], ['bytes', initCode]]));
+  } else {
+    pool = (await send('pool', '', initCode)).contractAddress;
+  }
+  console.log('pool', pool);
+  // a node can be a moment behind the receipt
+  for (let i = 0; i < 5 && (await codeAt(pool)) === '0x'; i++) await new Promise((r) => setTimeout(r, 4000));
+  const got = [await poolGate(pool), BigInt(await call(pool, '0x' + SELECTOR.size)), lastAddress(await call(pool, '0x' + SELECTOR.curator))];
+  if (got[0] !== arg('gate').toLowerCase() || got[1] !== size || got[2] !== curator.toLowerCase()) throw new Error('the pool does not read back as asked: ' + got.join(' '));
+  const token = await poolToken(pool);
+  if (lastAddress(await call(token, '0x' + SELECTOR.minter)) !== pool.toLowerCase() || BigInt(await call(token, '0x' + SELECTOR.decimals)) !== 18n) {
+    throw new Error('the pool is not the minter of an 18 decimal token: ' + token);
+  }
+  console.log('token', token);
+}
+
+const lockOf = async (gate, key) => parseLock(await call(gate, encodeCall(SELECTOR.locks, [['bytes32', key]])));
+const keyArg = () => arg('output-key').replace(/^0x/, '').toLowerCase();
+const history = async (key) => chain.address(taprootAddress('tb', hexToBytes(key)));
+
+async function poolList() {
+  const key = keyArg();
+  // a lock that was ever paid may already be spoken for, or its key known
+  const seen = await history(key);
+  if (seen.chain_stats.funded_txo_count + seen.mempool_stats.funded_txo_count) throw new Error('that lock has been paid before: list only a new one');
+  await send('list', arg('pool'), listData(key));
+}
+
+async function poolDeposit() {
+  const pool = arg('pool'), key = keyArg(), gate = await poolGate(pool);
+  // checked before any header is paid for
+  if (BigInt(await call(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', key]]))) === 0n) throw new Error('nobody has booked this lock');
+  if ((await lockOf(gate, key)).claimed) throw new Error('this lock has already minted');
+  const size = BigInt(await call(pool, '0x' + SELECTOR.size));
+  const tx = await chain.tx(arg('txid'));
+  if (!tx.vout.some((o) => o.scriptpubkey === '5120' + key && BigInt(o.value) >= size)) throw new Error(`that payment has no output of ${size} sats to the lock`);
+  await show('deposit', pool, depositData, gate);
+}
+
+async function poolRedeem() {
+  const pool = arg('pool'), key = keyArg(), redeem = redeemKey();
+  // the burn cannot be undone, and the record says only what the relay was once shown: ask Bitcoin
+  const lock = await lockOf(await poolGate(pool), key);
+  if (!lock.claimed) throw new Error('nothing was deposited in this lock');
+  const txid = reverseHex(lock.deposit);
+  const tx = await chain.tx(txid).catch(() => null);
+  if (!tx?.status.confirmed) throw new Error(`signet does not show the deposit ${txid}: pick another lock`);
+  const seen = await history(key);
+  if (seen.chain_stats.spent_txo_count + seen.mempool_stats.spent_txo_count) throw new Error('this lock has been spent from: pick another');
+  await send('redeem', pool, redeemData(key, redeem));
+}
+
+async function poolState() {
+  const pool = arg('pool'), token = await poolToken(pool);
+  const read = async (to, data) => BigInt(await call(to, data)).toString();
+  const of = arg('of', ''), outputKey = arg('output-key', '').replace(/^0x/, '');
+  console.log(JSON.stringify({
+    locks: await poolGate(pool),
+    token,
+    // size is in satoshis; the token's amounts are 1e10 to a satoshi
+    size: await read(pool, '0x' + SELECTOR.size),
+    totalSupply: await read(token, '0x' + SELECTOR.totalSupply),
+    ...(of ? { balance: await read(token, encodeCall(SELECTOR.balanceOf, [['address', of]])) } : {}),
+    ...(outputKey ? { bookedBy: lastAddress(await call(pool, encodeCall(SELECTOR.bookedBy, [['bytes32', outputKey]]))) } : {}),
+  }, null, 1));
+}
+
+// a burn cannot be undone, and no contract checks the key: refuse one that is no x-only public key
+function redeemKey() {
+  const redeem = arg('redeem').replace(/^0x/, '');
+  try { secp.ProjectivePoint.fromHex('02' + redeem).assertValidity(); } catch { throw new Error('--redeem is not an x-only public key'); }
+  return redeem;
 }
 
 async function advance() {
@@ -180,12 +284,13 @@ const commands = {
   state,
   publish: () => send('publish', arg('gate'), publishData({ outputKey: arg('output-key'), header: arg('header'), shares: arg('shares'), uri: arg('uri') })),
   reserve: () => send('reserve', arg('gate'), reserveData(arg('output-key'))),
-  burn: () => {
-    const redeem = arg('redeem').replace(/^0x/, '');
-    // a burn cannot be undone, and the contract does not check the key: refuse one that is no x-only public key
-    try { secp.ProjectivePoint.fromHex('02' + redeem).assertValidity(); } catch { throw new Error('--redeem is not an x-only public key'); }
-    return send('burn', arg('gate'), burnData(arg('output-key'), redeem));
-  },
+  burn: () => send('burn', arg('gate'), burnData(arg('output-key'), redeemKey())),
+  'pool-deploy': poolDeploy,
+  'pool-list': poolList,
+  'pool-book': () => send('book', arg('pool'), bookData(arg('output-key'))),
+  'pool-deposit': poolDeposit,
+  'pool-redeem': poolRedeem,
+  'pool-state': poolState,
 };
 if (!commands[command]) { console.error('commands: ' + Object.keys(commands).join(' ')); process.exit(1); }
 await commands[command]();

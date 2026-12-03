@@ -1,5 +1,5 @@
 // The Praxis signet page: the rounds from rounds.json, checked live against signet and Sepolia.
-import { esplora, encodeCall, parseLock, SELECTOR } from '/praxis/signet/gate.js?cb=433ae87d';
+import { esplora, encodeCall, parseLock, SELECTOR } from '/praxis/signet/gate.js?cb=f05cf94f';
 
 const SIGNET = 'https://mempool.space/signet';
 const SEPOLIA_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';

@@ -1,10 +1,15 @@
-// Calls to PraxisLocks and its signet header relay, and what a claim takes from an Esplora API.
-// The page and tools/praxis-gate.mjs both use this, so the claim that is tested is the claim the page sends.
+// Calls to PraxisLocks, the pool over it and their signet header relay, and what a claim takes from an Esplora API.
+// The page and tools/praxis-gate.mjs both use this.
 
 export const SELECTOR = {
   claim: '34a7e1c1', reserve: '432ced04', burn: 'd0f52984', transfer: '79ce9fac', publish: '3831694a',
   locks: 'ed5e8437', advanceTip: 'b09e9e05', tipHeight: '1fd4827a', tip: '2755cd2d', blockHeight: '59a53331',
   initTestnetGenesis: 'adb2360e',
+  // PraxisPool
+  list: '13d49a8b', book: '67cdfcaa', bookedBy: '8a1964b5', deposit: '197e9c95', redeem: 'b31597ad', poolLocks: 'f557ab03', size: '949d225d',
+  totalSupply: '18160ddd', balanceOf: '70a08231', curator: 'e66f53b7', relay: 'b59589d1',
+  // the pool's canonical token
+  token: 'fc0c546a', minter: 'fe6d8124', decimals: '313ce567',
 };
 export const TOPIC = {
   published: '0xd1d12debf2dfa2d82b1bf79bd9640d925a62fc8a9fb8b27d5561cfb9ae222047',
@@ -55,10 +60,16 @@ export const burnData = (outputKey, redeemKey) => encodeCall(SELECTOR.burn, [['b
 export const advanceData = (headers) => encodeCall(SELECTOR.advanceTip, [['bytes', headers]]);
 export const publishData = ({ outputKey, header, shares, uri }) =>
   encodeCall(SELECTOR.publish, [['bytes32', outputKey], ['bytes', header], ['bytes', shares], ['string', uri]]);
-export const claimData = (c) => encodeCall(SELECTOR.claim, [
+const shown = (selector, c) => encodeCall(selector, [
   ['bytes32', c.outputKey], ['bytes', c.newHeaders], ['bytes', c.headers], ['uint', c.height],
   ['bytes', c.rawTx], ['bytes32[]', c.proof], ['uint', c.index], ['uint', c.vout],
 ]);
+export const claimData = (c) => shown(SELECTOR.claim, c);
+// the pool takes the same proof of a payment
+export const depositData = (c) => shown(SELECTOR.deposit, c);
+export const listData = (outputKey) => encodeCall(SELECTOR.list, [['bytes32', outputKey]]);
+export const bookData = (outputKey) => encodeCall(SELECTOR.book, [['bytes32', outputKey]]);
+export const redeemData = (outputKey, redeemKey) => encodeCall(SELECTOR.redeem, [['bytes32', outputKey], ['bytes32', redeemKey]]);
 
 /** the struct `locks(outputKey)` returns */
 export function parseLock(result) {
@@ -123,13 +134,16 @@ export function esplora(base, fetchImpl = (...a) => fetch(...a)) {
     rawTx: (txid) => text(`/tx/${txid}/hex`),
     merkleProof: (txid) => json(`/tx/${txid}/merkle-proof`),
     outspend: (txid, vout) => json(`/tx/${txid}/outspend/${vout}`),
+    address: (a) => json(`/address/${a}`),
+    utxos: (a) => json(`/address/${a}/utxo`),
   };
 }
 
 /** the highest block at or below `from` that the relay holds and the explorer still has on its chain */
 export async function sharedHeight({ chain, relay, from }) {
   for (let back = 0; !(await relay.knows(reverseHex(await chain.hashAt(from)))); back++, from--) {
-    if (back >= 24) throw new Error('the relay and the explorer share no recent block');
+    // as far back as the proof of a payment could still fit one transaction
+    if (back >= 2016) throw new Error('the relay and the explorer share no recent block');
   }
   return from;
 }
@@ -150,7 +164,8 @@ export async function headerBatches({ chain, above, to }) {
 export async function claimPlan({ chain, relay, txid, outputKey, confirmations = CONFIRMATIONS }) {
   const key = fixed(outputKey);
   const tx = await chain.tx(txid);
-  const vout = tx.vout.findIndex((o) => o.scriptpubkey === '5120' + key);
+  // the largest output to the lock: a pool deposit needs one of its size
+  const vout = tx.vout.reduce((best, o, i) => (o.scriptpubkey === '5120' + key && (best < 0 || o.value > tx.vout[best].value) ? i : best), -1);
   if (vout < 0) throw new Error('this transaction does not pay the lock');
   if (!tx.status.confirmed) return { wait: confirmations + 1 };
   const height = tx.status.block_height;
