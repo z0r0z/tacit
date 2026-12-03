@@ -71,7 +71,7 @@ export function shareUrl(hash, index, closed = false) {
 // The post anyone can make about the ceremony, before or without contributing.
 export function pageShareUrl(closed = false) {
   const text = closed
-    ? 'The Tacit Praxis ceremony is done: 283 contributions, sealed with Bitcoin block 978520, and the key is public.\n\n#TAC #Praxis'
+    ? 'Smart contracts on Bitcoin, without changing Bitcoin.\n\nThe Tacit Praxis ceremony is done: 283 contributions, sealed with Bitcoin block 978520, and the key is public.\n\n#TAC #Praxis'
     : 'The Tacit Praxis ceremony is open: add your randomness to a shared key and earn TAC for it.\n\n#TAC #Praxis';
   return `https://twitter.com/intent/tweet?${new URLSearchParams({ text, url: PAGE_URL })}`;
 }

@@ -27,8 +27,8 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=6ab1c408">
-<link rel="modulepreload" href="/praxis/receipt.js?cb=4b543bff">
+<link rel="modulepreload" href="/praxis/app.js?cb=be6cf419">
+<link rel="modulepreload" href="/praxis/receipt.js?cb=f077a76a">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
@@ -771,7 +771,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <h1 id="h"><span data-shut>The <em>Praxis</em> key is made</span><span data-open>Tacit <em>Praxis</em> ceremony</span></h1>
           <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>This is the key we are building them on.</span></p>
           <div class="why">
-            <p><span data-shut>In nine days, 265 contributions took Succinct's setup for SP1 from 18 to 283. </span>If even one of them threw away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
+            <p><span data-shut>In nine days we grew Succinct's setup for SP1 from 18 contributions to 283. </span>If even one of them threw away their secret, the ceremony's secret is gone for good.<span data-open> Add yours.</span></p>
           </div>
           <noscript><p class="note">The faces and the wall need JavaScript; the files and commands work without it.</p></noscript>
           <div class="cta">
@@ -802,20 +802,20 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec" id="next" aria-labelledby="h-next">
       <h2 id="h-next">Programs that unlock bitcoin</h2>
-      <p class="big-p">A Bitcoin smart contract can be an ordinary program. Praxis, from a 2026 paper (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>), locks a key to it, and whoever can prove the program accepts gets the key. They spend with a normal signature. Bitcoin never runs the program, so it needs no soft fork.</p>
+      <p class="big-p">Praxis locks a bitcoin key behind a program. Prove you meet its rules, and the key is yours. You spend with an ordinary signature, so Bitcoin needs no soft fork. The method comes from a 2026 paper (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>).</p>
       <dl class="uses">
-        <div><dt>Covenants</dt><dd>Rules for when coins may move, written as a program instead of a new opcode.</dd></div>
-        <div><dt>Bridges with no custodian</dt><dd>Bitcoin released to whoever proves what happened on another chain. No committee holds it.</dd></div>
-        <div><dt>Bounties paid by proof</dt><dd>Lock a reward to a problem, and whoever proves a solution can take it.</dd></div>
-        <div><dt>Time-locks and releases</dt><dd>A key or a file that stays shut until Bitcoin reaches a given block, proved by its headers and their work.</dd></div>
-        <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and for files that never touch a chain. A Solidity contract can also use this setup to verify SP1 proofs, with 283 contributions behind it in place of 18.</dd></div>
+        <div><dt>Covenants</dt><dd>Rules for when coins may move, with no new opcode.</dd></div>
+        <div><dt>Bridges with no custodian</dt><dd>Bitcoin released by proof of what happened on another chain, not by a committee.</dd></div>
+        <div><dt>Bounties paid by proof</dt><dd>Lock a reward to a puzzle. Whoever proves a solution takes it.</dd></div>
+        <div><dt>Time-locks and releases</dt><dd>A key or a file that stays shut until Bitcoin reaches a given block.</dd></div>
+        <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and on files that never touch a chain.</dd></div>
       </dl>
       <ol class="road">
-        <li class="done-step"><b>The key</b><span>Made and published, 2 December 2026.</span></li>
-        <li class="now"><b>Praxis itself</b><span>The encryptor and the decryptor, being built now.</span></li>
-        <li><b>First locks</b><span>Plain checks of public data, such as a hash preimage, a signature or a header chain.</span></li>
+        <li class="done-step"><b>The key</b><span>Done. Made and published on 2 December 2026.</span></li>
+        <li class="now"><b>Praxis itself</b><span>The software that locks and unlocks, being built now.</span></li>
+        <li><b>First locks</b><span>Simple conditions first, such as a signature, a hash or a chain of block headers.</span></li>
       </ol>
-      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
+      <p class="fine">Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
@@ -826,7 +826,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec done" id="done" data-shut aria-labelledby="h-done">
       <h2 id="h-done">Sealed by Bitcoin</h2>
-      <p class="plain">The last randomness had to be something no contributor could know in advance, so it came from the first Bitcoin block mined after the closing notice and the first drand quicknet round after that block. Neither existed while anyone was contributing.</p>
+      <p class="plain">The final randomness came from the first Bitcoin block mined after we announced the close, and the first drand round after that block. Nobody could know either one while contributing.</p>
       <div id="seal">
         <div class="n blk"><span class="k">Bitcoin block</span><b>978520</b><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></div>
         <div class="n rnd"><span class="k">drand quicknet round</span><b>34480294</b><code>80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082</code></div>
@@ -959,7 +959,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
 
     <section class="sec" id="wall" aria-labelledby="h-wall">
       <h2 id="h-wall">Contributors <span class="live" id="live" data-open><i></i><span id="src">live</span></span></h2>
-      <p class="plain thanks" data-shut>Thank you to everyone who contributed, and to everyone who waited in line. The newest are here, and <a href="#record">every contribution</a> is listed below.</p>
+      <p class="plain thanks" data-shut>Thank you to everyone who contributed or waited in line. The newest are here, and <a href="#record">every contribution</a> is listed below.</p>
       <ul class="tiles" id="tiles"><li class="empty">Reading the chain…</li></ul>
       <button class="btn ghost all" type="button" id="show-all" data-shut>Show all</button>
       <p class="chain-err err" id="link" role="alert" hidden></p>
@@ -1033,7 +1033,7 @@ chmod +x tacit-ceremony-darwin-arm64
       <button class="x" type="button" data-close aria-label="Close">×</button>
       <div class="cele-coin" id="cele-coin"><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg></div>
       <h2 id="cele-h">You are #…</h2>
-      <p>You are in the chain. If even one contributor throws their secret away, the key can't be forged. That may be you.</p>
+      <p>You are in the chain. If even one contributor throws their secret away, the ceremony's secret is gone for good. That may be you.</p>
       <div class="cele-amt" id="cele-amt" hidden>+<b id="cele-n">5</b> TAC<small>paid once the day is over</small></div>
       <a class="btn big" id="cele-share" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share on X</a>
       <button class="btn ghost" type="button" data-close>Close</button>
@@ -1042,10 +1042,10 @@ chmod +x tacit-ceremony-darwin-arm64
     <details class="acc" id="use">
       <summary>How it works, in short</summary>
       <div>
-        <p><b>Witness encryption.</b> Normally you encrypt to a key. Here you encrypt to a statement: anyone who can prove it true can decrypt, and nobody else can. The statement can be "this program accepts some input".</p>
-        <p><b>On Bitcoin.</b> Lock coins to a key, then encrypt that key to a condition, such as a program accepting an input. Whoever proves it gets the key and spends with an ordinary signature, so Bitcoin sees nothing unusual and needs no change. <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">The paper</a> lists covenants, bridges with no custodian and time-locks among the uses. The same works on Ethereum or any other chain.</p>
-        <p><b>This ceremony.</b> Praxis encrypts to a Groth16 proof verifier. We use the one for SP1 v6.1.0, which accepts a proof of any program's run, so a single key covers every condition a program can check. Groth16 needs a setup, and whoever kept its secret could forge proofs. Each contribution adds fresh randomness to Succinct's 18, so that secret can be rebuilt only if every contributor kept theirs.</p>
-        <p><b>Limits.</b> A ciphertext is about 7.9 GiB, so it lives off-chain and only the release of a key touches a chain. A lock opens once, because the decryptor learns the key. The curve (BN254) is not quantum-safe.</p>
+        <p><b>Witness encryption.</b> Instead of encrypting to a key, you encrypt to a condition, such as "this program accepts some input". Only someone who can prove it can decrypt.</p>
+        <p><b>On Bitcoin.</b> Send coins to a key, then encrypt that key to your condition. Whoever proves it gets the key and spends with an ordinary signature. The same works on Ethereum or any other chain. <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">The paper</a> lists covenants, bridges with no custodian and time-locks among the uses.</p>
+        <p><b>This ceremony.</b> Praxis encrypts to a Groth16 proof verifier. We use the one for SP1 v6.1.0, which accepts a proof of any program's run, so one key covers every condition a program can check. Groth16 needs a setup, and its secret can be rebuilt only if every contributor kept their part.</p>
+        <p><b>Limits.</b> A ciphertext is about 7.9 GiB, so it stays off-chain and only the key it releases touches a chain. Each lock opens once. The curve (BN254) is not quantum-safe.</p>
       </div>
     </details>
 
@@ -1123,6 +1123,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=6ab1c408"></script>
+<script type="module" src="/praxis/app.js?cb=be6cf419"></script>
 </body>
 </html>
