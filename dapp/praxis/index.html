@@ -813,7 +813,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <ol class="road">
         <li class="done-step"><b>The key</b><span>Made and published, 2 December 2026.</span></li>
         <li class="now"><b>Praxis itself</b><span>The encryptor and the decryptor, being built now.</span></li>
-        <li><b>First locks</b><span>Plain checks of public data: a hash preimage, a signature, a header chain.</span></li>
+        <li><b>First locks</b><span>Plain checks of public data, such as a hash preimage, a signature or a header chain.</span></li>
       </ol>
       <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key. Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
     </section>
@@ -874,7 +874,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
         </li>
         <li>
           <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">Groth16Verifier.sol</a><span>27 KB</span></div>
-          <p class="what">The Solidity verifier for that key.</p>
+          <p class="what">The proof check for that key. A contract using it also requires exit code 0 and SP1’s vk root.</p>
           <p class="sha">sha256 <code>735d68a63b2e29d5e3962bde304ec48476abcbb15af58bd9ffec308f18188785</code></p>
           <a class="btn ghost get" href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">View on GitHub</a>
         </li>

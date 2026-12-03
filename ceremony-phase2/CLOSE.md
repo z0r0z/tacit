@@ -41,6 +41,10 @@ first drand quicknet round after that block's timestamp. Neither existed while a
 
 The verifier hash (SHA-256 of the verifying key) is `0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654`.
 
+`Groth16Verifier.sol` checks the proof against its five public inputs and nothing else. A contract that accepts SP1
+proofs with it must also require exit code (`input[2]`) 0 and vk root (`input[3]`)
+`0x002f850ee998974d6cc00e50cd0814b098c05bfade466d28573240d057f25352`, as SP1's `SP1VerifierGroth16` wrapper does.
+
 Checked before publishing:
 
 - both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta;
