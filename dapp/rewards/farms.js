@@ -69,7 +69,7 @@ export function mountFarms(root, { pick, names = () => new Map(), pair = () => '
   // what a failure says: the relay's words when it was the relay, else the message (a position that cannot be unbonded yet says what to do)
   function failure(e) {
     const w = relayWords(e), m = String(e?.message || e);
-    if (e?.unbonded) return [`Unbonded: your liquidity is a private note of yours, and taking it out did not finish. ${w ? w.text : m.slice(0, 200)}`, 'front'];
+    if (e?.unbonded && !(e.code === 'open' || /settle timed out|status polling for job|relay lost the job|^settle held/i.test(m))) return [`Unbonded: your liquidity is a private note of yours, and taking it out did not finish. ${w ? w.text : m.slice(0, 200)}`, 'front'];
     if (w) return [w.text, w.front ? 'front' : 'err'];
     if (/locked until/.test(m)) return ['The bond is not over yet.', 'err'];
     if (/farm-unbond: \d+ reward units/.test(m)) return ['It has earned a reward that unbonding would give up. Harvest it first, or press Exit, which harvests what is worth it and gives up what it earns while it runs.', 'err'];

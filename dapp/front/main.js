@@ -396,7 +396,7 @@ const keptDeposit = (e, landed, where = '') => {
 const FLASH = {};
 const FLASH_OF = {};
 const seen = (el) => { try { const r = el.getBoundingClientRect(); if (r.height && r.bottom + 56 > innerHeight && r.top < innerHeight + 300) el.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } catch { } };
-const say = (el, view) => { if (!el) return; const v = view instanceof Raw ? view : html`${view}`; if (el.id && el.isConnected) { FLASH[el.id] = v; FLASH_OF[el.id] = el.closest('dialog')?.id || ''; } mount(el, v); if (el.id === 'hx-ss') seen(el); };
+const say = (el, view) => { if (!el) return; const v = view instanceof Raw ? view : html`${view}`; if (el.id && el.isConnected) { FLASH[el.id] = v; FLASH_OF[el.id] = el.closest('dialog')?.id || ''; } mount(el, v); if (el.id === 'hx-ss' || /^sf-(status|act)-/.test(el.id)) seen(el); };
 const sayErr = (el, e) => { if (e?.offered) return; say(el, html`<span class="err">${errText(e)}</span>`); };
 const RETRY = {};
 document.addEventListener('click', (e) => { const b = e.target.closest?.('[data-retry]'); if (b) RETRY[b.dataset.retry]?.(); });
@@ -1835,7 +1835,7 @@ for (const t of ['pointerover', 'focusin']) document.addEventListener(t, tacWarm
 const sheetsCtx = () => ({ $, $$, OWNNODE, actCsv, SWPAY, loadSwapPayouts, ACT, ADDR, ASSET_SEND_SATS, BASE_NODES, BF, BR_DONE, BTC, BTC_NOTE_ASSETS, BTC_TOKENS, BWB, BWX, riskNote, CETH_ID, CHAIN_ASSETS, CHAIN_META, CSEND, CS_ASSETS, DEV, DEVICE_CHAINS, DEV_JOB, DEV_PREF, DISTRIBUTOR, E10, ETHERSCAN, ETH_DP, ETH_LOG_NODES, EVM_POOL, EVM_ROUTER, EXIT_AHEAD, FARM, FLASH, HARVEST_WORTH, HOLD, HOLD_CONSENT, HX, HX_FLIGHT, JOBS, JOIN, KEEP_READY, KEPT, L2BAL, LK, LOCAL, LOCK, LOGO, farmIcons, icoHtml, LP_KEEP_ETH, MEMPOOL, NOTIFY_KEY, OFFERED, OPENISH, OPEN_OFFERED, OUT, P, PGM, POOL_TK, PTS, PTS_BOARD, REDEEM, RETRY, REVERTS, REWARD_PAID, RS, RUNS, Raw, S, SATS_DUST, SEALED, SEL, SELF, SELFDO, SP, SP_PREF, SP_SEAL, SWAP_ASSETS, TAB, TAC_BTC_ID, TAC_DP, TK, TOKEN_POOLS, US, V1, VOUCH, WAIT_WHY, WAL, WNS, WTAC, XA, XA_REDEEM, XO_AT, XO_STEPS, ZAP_SETTLE_GAS, ZROUTER, ZSWAP, aFor, aboutEth, acked, actBridge, actBtc, actDone, actGet, actSave, addrFlat, addrWord, addressFor, addressId, ago, alts, aprLong, aprOf, aprShort, assetById, assetSendForm, bFor, badStatus, big, bondAck, bondDue, bondElsewhere, bondFunds, bondNoWallet, bondNotes, bondVia, bondsNow, brJournal, btcQr, btcRouteM, btcSendNow, busy, bwCanWst, byValue, bytesToHex, chainFull, chainMark, chainMarks, chainNow, chainOwed, chainRpc, chainTag, clearField, clock, concatBytes, connect, copy, cutAhead, dashGo, dashSoon, dayFmt, dayShort, deadline, debounce, depositCallout, devBal, devDepositSend, devNow, devOn, devOutSend, devProver, devResolve, devSaid, deviceSync, deviceWallet, dfmt, earnRows, earnedNow, ended, errText, etaWords, ethBalance, ethBase, ethCall, ethKeep, ethOfTac, evm, exitAheadFor, exitGo, exitKind, exitPosition, failText, farmLinkOf, feeRoom, feesLine, fmt, freeNotes, getDeviceMods, getUx, heldLabel, hexToBytes, hmac, holdBehind, holdConsented, holdPayTo, holderTier, holdingRound, html, hxBwInflight, hxDraft, hxLive, hxPts, hxWarmWrap, idRow, inUse, joinAhead, joinMax, joinNow, joinOnePlan, joinPairPlan, joinSides, joinTerms, kLock, kNote, kOfAsset, kPos, keccak_256, keep, keepKey, keepReady, keepSizes, keeperDown, keeperRead, keeperTrouble, keeperTx, keyRow, knownWallet, lastEnd, lastSeen, leftWords, linkNote, linked, listed, loadBonds, loadBorrow, loadBtc, loadBridged, tacTaproot, loadFarms, loadHeld, loadLocks, loadPoints, loadPositions, loadUnified, loadUsdtBal, lockAhead, lockId, lockLine, lockList, lockNext, lossGate, lossOk, lpCost, lpKeep, lpPoolFor, lpSays, lpSendNow, lpShare, lpTicker, lsKv, maxAria, lockWallet, midAction, mine, mount, multicall, needKey, nfmt, noRelayFee, noteFor, noteKeep, now, offerMore, offerSelf, okStatus, onEdit, onTheWay, opParts, openLink, openOf, openProve, openSheet, openerOn, otherKey, otherSelf, otherWallet, overBalance, ownAccount, ownJob, ownNow, ownOn, ownWord, paceOf, paintAct, paintProve, paintSp, paintWallet, paintWalletBal, pairName, parseUnits, payFrom, payFromTok, payer, payingAccount, pct, pctFmt, pendingFor, pendingSent, perProof, permitSig, plain, pointsWho, poolLine, poolMaking, poolVsMarket, poolWorth, potTac, precisionApr, privateOf, proofsBusy, proofsFor, proveAhead, proveFmt, proveFor, proveOr, proveOwn, prover, provingNote, ptChain, ptsDays, ptsEnd, ptsFmt, ptsWhy, pubExitSend, pubOutData, pubPreview, pubSend, quoteErr, rankRows, rateStr, reProve, readOutlook, readPublicTac, readRow, readWrapTip, recipientOf, redeemBuild, redeemOn, redeemRefresh, redeemSend, redeemSent, redeemStep, refreshAll, refreshFarm, refreshWalletBal, relayDeposit, relayProving, relayWhy, render, rerender, resetPrivate, resolveToM, revertText, rewardPop, rewardWorth, rpc, running, samePos, say, sayErr, sayLive, scanIfNew, scanPrivate, scanShielded, scheduled, sealOn, secp, segSub, selfDo, selfOffer, selfWork, sendTx, setDeviceChain, setNotify, setPayer, settleBorrow, shLookingNote, sha256, sharePct, sharesEth, sheetOf, shieldedApr, short, shown, shownAs, sig, signIn, sizesNow, sleep, spApply, spMod, spOn, spRead, spSaid, spendable, stealthSendNow, stepBond, stepHarvest, stepLi, stepOf, stepRedeem, stepTakeOut, stepUnbond, store, strip, swapAsset, syncAccount, syncLink, tacOf, tacShort, tacitShort, takeBond, takeDraft, takenByOther, tickerOf, lockDec, tkPin, toSelf, toast, tokDepositSend, tokRecipient, tokenSync, tokenWallet, tooFine, txFail, txLink, txMark, txSite, txUrl, unharvested, unitOf, unwrapNow, usdtExitFee, usdtOwner, usdtWrapNow, utcDay, viaText, viewAddr, vouchers, waitRanOut, waitTx, walletBalances, walletPriv, warn, wireAck, wireFinish, wireSignIn, wireSub, withKey, word, wordAt, wrapMax, wrapNow, wtacHere, xaOf, xbHeld, xbOf, xoCovered, xoDue, xoErr, xoFundRow, xoJournal, xoKeyOpen, xoLink, xoNoteText, xoOut, xoRecords, xoShown, your, zapAhead, zapNow, zapQuote, zapUnit, zapsFinish, zapsMine, zapsRead, offMarket, offSay, offRow, offBetter, payback, streamDays, btcAddressOf, elsewhere, pubHexOf, newRun, endRun, autoClaimPick, autoClaimOff, lockWhat, autoClaimSet, autoClaimHint, sealedTo, tsLink, get PTSINFO() { return PTSINFO; }, get T() { return T; }, get UNI() { return UNI; } });
 // front-sheets:end
 let SHEET_CODE = null;
-const sheetsReady = lazy(() => import('/front/sheets.js?cb=fc93e3e2').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
+const sheetsReady = lazy(() => import('/front/sheets.js?cb=c39f6b1a').then((m) => { SHEET_CODE ||= m.default(sheetsCtx()); }));
 const withSheets = (f) => (SHEET_CODE ? f() : sheetsReady().then(f, () => {}));
 for (const k of ["wallet","eth","usdt","btc","pts","farm","borrow"]) render[k] = () => { if (!SHEET_CODE) withSheets(() => rerender(k)); };
 function renderProve(...a) { if (SHEET_CODE) return SHEET_CODE.renderProve(...a); withSheets(() => { if ($('#sheet-prove').open) reProve(); }); }
@@ -8390,15 +8390,16 @@ function zapsRead() {
   }).catch(() => ZAPS_READ.set(at, { failedAt: Date.now() })));
 }
 async function zapsFinish(run, p, status) {
+  const line = statusLine(status);
   const zs = zapsMine(p.pid);
   if (!zs.length) return;
   ZAP_LIVE++;
   try {
-    run.go({ label: zs.every((z) => z.bond === false) ? `Make your ${pairName(p.pair)} share private` : `Farm your ${pairName(p.pair)} share`, status: () => status });
+    run.go({ label: zs.every((z) => z.bond === false) ? `Make your ${pairName(p.pair)} share private` : `Farm your ${pairName(p.pair)} share`, status: line });
     let landing = 0;
-    for (const z of zs) if ((await zapFinish(run, p, z, null, (m) => say(status, m), status, { bond: z.bond !== false })) === 'landing') landing++;
+    for (const z of zs) if ((await zapFinish(run, p, z, null, (m) => say(line(), m), status, { bond: z.bond !== false })) === 'landing') landing++;
     if (landing) throw Object.assign(new Error('Your zap has not landed yet. Press Finish it again in a minute.'), { said: true });
-  } catch (err) { run.fail(status, err); zapStopped(run, status, err); } finally { ZAP_LIVE--; }
+  } catch (err) { run.fail(line(), err); zapStopped(run, line(), err); } finally { ZAP_LIVE--; }
 }
 async function zapQuote(p, wei, { splitting = null } = {}) {
   const t = await getUx(), tkB = zapTkB(p), [res, gp, have] = await Promise.all([t.poolReserves(p.poolId), rpc('eth_gasPrice', []).then(BigInt).catch(() => 0n), ethBalance()]);
@@ -8470,8 +8471,9 @@ document.addEventListener('click', (e) => {
   ZAPWAY.cb(b.dataset.zapway);
 });
 async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved = () => {}, again = null }) {
+  const line = statusLine(status);
   const pid = p.pid, tkB = zapTkB(p), tokenB = ZAP_TOKEN[tkB], label = pairName(p.pair);
-  const tell = (m) => say(status, m);
+  const tell = (m) => say(line(), m);
   let t = null, priv = null, built = null, hash = null, landed = false, guarded = false, rec = null, keptProof = false, retry = false, splitRoute = false;
   const pub = S.key?.pubHex;
   try {
@@ -8487,18 +8489,18 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
       const creditP = ownUsable ? null : ownCreditCovers();
       if (VOUCH.ahead?.poolId === p.poolId && VOUCH.ahead.relay) {
         tell(`Your share’s proof is being made, ${proveEta()}. Nothing has left your wallet yet…`);
-        const stop = proveBar(status, proveSecs());
+        const stop = proveBar(line(), proveSecs());
         try { await Promise.race([VOUCH.ahead.p, sleep((await creditP) ? 45e3 : 90e3)]); } finally { stop(); }
       }
       else if (!(await lpReady(p.poolId, z.wei, res)) && !ownUsable && await relayProving()) {
         tell(`Tacit’s prover is making your share’s proof first, ${proveEta()}. Nothing has left your wallet yet…`);
-        const proving = lpProve(p.poolId, { shares: plan.shares, relay: true, now: true }) || Promise.resolve(), stop = proveBar(status, proveSecs());
+        const proving = lpProve(p.poolId, { shares: plan.shares, relay: true, now: true }) || Promise.resolve(), stop = proveBar(line(), proveSecs());
         try { await Promise.race([proving, sleep((await creditP) ? 45e3 : 75e3)]).catch(() => {}); } finally { stop(); }
       }
       if (creditP && !(await lpReady(p.poolId, z.wei, res))) {
         const prover = await creditP, c = prover && await proveWithCredit({ run, t, p, plan, prover, tell, pub, priv });
         if (c) {
-          run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: () => status, clear });
+          run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: line, clear });
           run.take(kDep(c.built));
           ZAP_LIVE++; guarded = true; built = c.built;
           let r;
@@ -8525,7 +8527,7 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
       else if (ready && zapsKept().some((k) => k.depositId === ready.x.depositId)) throw Object.assign(new Error('A zap with this share’s proof was already sent and has not landed yet. Check it on Etherscan: once it lands, Finish it puts the share in the farm. Nothing more was sent.'), { said: true });
       else if (ready && (z.ready || roomFor(ready))) {
         const x = ready.x, shares = BigInt(x.amount), kept = { ...t.buildShareWrap({ walletPriv: priv, poolId: p.poolId, shares, index: x.index }), memos: x.memos };
-        run.go({ label: `Zap ${fmt(ready.plan.value, 18, 6)} ETH into ${label}`, status: () => status, clear });
+        run.go({ label: `Zap ${fmt(ready.plan.value, 18, 6)} ETH into ${label}`, status: line, clear });
         run.take(kDep(kept));
         ZAP_LIVE++; guarded = true;
         const r = await zapShareFirst({ run, t, p, built: kept, index: x.index, shares, maxEth: z.wei + z.wei / 50n, tokenB, from, tell, status,
@@ -8549,7 +8551,7 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
     built = t.buildShareWrap({ walletPriv: priv, poolId: p.poolId, shares: plan.shares, index });
     if (!sp && ownNow(['wrap']) && (await proveOwn(['wrap']))) {
       await ownReady('wrap');
-      run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: () => status, clear });
+      run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: line, clear });
       run.take(kDep(built));
       ZAP_LIVE++; guarded = true;
       const r = await zapShareFirst({ run, t, p, built, index, shares: plan.shares, maxEth: z.wei + z.wei / 50n, tokenB, from, tell, status, bond });
@@ -8564,7 +8566,7 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
     const data = zapCalldata({ plan, router: ADDR.confRouter, amm: ADDR.publicAmm, tokenB, assetA: res.assetA, assetB: res.assetB, feeBps: Number(res.feeBps ?? 30), deadline: BigInt(deadline), commit: built.commit, swapData: swap?.data });
     const sim = strip(await rpc('eth_call', [{ from, to: ADDR.confRouter, data, value: '0x' + plan.value.toString(16) }, head]));
     if (wordAt(sim, 1) !== plan.shares || '0x' + sim.slice(0, 64) !== String(built.depositId).toLowerCase()) throw new Error('The zap would not mint exactly the share quoted, so nothing was sent. Press again for a fresh quote.');
-    run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: () => status, clear });
+    run.go({ label: `Zap ${fmt(plan.value, 18, 6)} ETH into ${label}`, status: line, clear });
     run.take(kDep(built));
     run.check();
     hash = runTx(run, await sendTx({ to: ADDR.confRouter, data, value: plan.value, label: run.to.label, protect: true }), 'Zap', 'Zapping');
@@ -8581,9 +8583,9 @@ async function zapNow({ run, p, z, status, bond = true, clear = () => {}, moved 
     if (e?.dropped && built) t.releaseShareIndex({ walletPriv: priv, poolId: p.poolId, index: built.index });
     if (hash && !landed && !splitRoute && again && /reverted/i.test(e?.message || '') && ZAP_RETRY.take()) { retry = true; try { t.releaseShareIndex({ walletPriv: priv, poolId: p.poolId, index: built.index }); } catch { } e = Object.assign(new Error('The pool moved while the zap was being sent, so it did not go through. Only the network fee was spent. Sending it again on the pool as it is now…'), { said: true }); }
     if (landed && !e?.offered && !e?.said) e = Object.assign(new Error(rec?.settled ? `Your share is a private note: ${errText(e)} Farm it from ${farmedAt(status)}.` : `Your zap landed and its share is safe: ${errText(e)} Press Finish it to make it private and farm it.`), { said: true });
-    if (e?.pending && pendingSent(status, e)) { run.release(true); return; }
-    run.fail(status, e);
-    zapStopped(run, status, e);
+    if (e?.pending && pendingSent(line(), e)) { run.release(true); return; }
+    run.fail(line(), e);
+    zapStopped(run, line(), e);
     await Promise.allSettled([scanPrivate(true)]); rerender('farm');
     if (retry) setTimeout(() => { again().catch(() => {}); }, 2500);
   } finally { if (guarded) ZAP_LIVE--; }
@@ -8642,7 +8644,7 @@ async function zapFinishSteps(run, p, rec, built, tell, status, { bond = true } 
   if (st === 1n) {
     tell('The relay is making your share a private note, about a minute…');
     const what = `Make your ${pairName(p.pair)} share private`;
-    await proveOr({ run, types: ['wrap'], ...(devOn() ? { self: false } : {}), label: what, sheet: 'farm', status: () => status, tell, wait: () => run.wait(what, 15 * 60e3, { deps: [kDep(built)] }),
+    await proveOr({ run, types: ['wrap'], ...(devOn() ? { self: false } : {}), label: what, sheet: 'farm', status: statusLine(status), tell, wait: () => run.wait(what, 15 * 60e3, { deps: [kDep(built)] }),
       then: bond ? 'Your share is a private note. Press Finish it to put it in the farm.' : 'Your share is a private note.', after: () => rerender('farm'),
       go: (y) => y.t.submitWrapSettle({ built, waitOpts: y.waitOpts, selfSettle: y.selfSettle, depositTx: minedAs(rec.tx) }),
       relayed: () => t.submitWrapSettle({ built, waitOpts: run.wait(what, 15 * 60e3, { deps: [kDep(built)] }), depositTx: minedAs(rec.tx) }) });
@@ -8661,7 +8663,7 @@ async function zapFinishSteps(run, p, rec, built, tell, status, { bond = true } 
     await Promise.allSettled([loadPositions()]); rerender('farm');
     return 'done';
   }
-  const r = await stepBond(run, p, [note], tell, status);
+  const r = await stepBond(run, p, [note], tell, statusLine(status)());
   tell(html`<span class="ok">${FARM.program?.epoch?.active ? 'In the farm: TAC is streaming to your private position.' : 'In the farm. It earns once the next reward period starts.'}</span> ${r?.txHash ? txLink(r.txHash) : ''}`);
   toast('In the farm');
   await Promise.allSettled([scanPrivate(true), loadPositions(), loadFarms(true, { private: true })]); rerender('farm');
@@ -11866,7 +11868,7 @@ function hxPreset(spec, amt, inCard = false, route = null, lp = false) {
     else if (tab === 'pay') { HX.tab = 'swap'; HX.flow = a === b ? 'withdraw' : null; SWC.ask = hxPayAsk(a, b, amt); }
     else if (tab === 'swap') { HX.tab = 'swap'; HX.flow = null; SWC.ask = hxSwapAsk(a, b, route, amt); }
     else if (tab === 'send') { HX.tab = 'send'; HX.flow = null; HX.send = a; HX.sendPick = true; HX.ask = false; }
-    else if (tab === 'earn') { HX.tab = 'earn'; HX.lp = !!lp && b !== 'public' && (a === 'ether' || !a); HX.ern = ['eth', 'tac', 'wtac'].includes(a) ? a : 'ether'; HX.placePick = true; if (b === 'public') HX.pool = HX.earnPick = 'precision'; else if (/^p\d{1,3}$/.test(b)) HX.pool = HX.earnPick = b.slice(1); else if (b === 'spx' && SPXP) HX.pool = HX.earnPick = `xa:${SPX_A}`; else if (/^0x[0-9a-fA-F]{40}$/.test(b || '')) { const t = xtEnsure(b.toLowerCase()); if (t) { t.want = true; HX.pool = HX.earnPick = `${t.pool ? 'xa' : 'xs'}:${t.addr}`; } else HX.earnPick = null; } else HX.earnPick = null; }
+    else if (tab === 'earn') { HX.tab = 'earn'; HX.lp = !!lp && b !== 'public' && (a === 'ether' || !a); HX.ern = ['eth', 'tac', 'wtac'].includes(a) ? a : 'ether'; HX.placePick = true; if (b === 'public') HX.pool = HX.earnPick = 'precision'; else if (/^p\d{1,4}$/.test(b)) HX.pool = HX.earnPick = b.slice(1); else if (b === 'spx' && SPXP) HX.pool = HX.earnPick = `xa:${SPX_A}`; else if (/^0x[0-9a-fA-F]{40}$/.test(b || '')) { const t = xtEnsure(b.toLowerCase()); if (t) { t.want = true; HX.pool = HX.earnPick = `${t.pool ? 'xa' : 'xs'}:${t.addr}`; } else HX.earnPick = null; } else HX.earnPick = null; }
     else { HX.tab = 'borrow'; HX.more = 'borrow'; HX.bm = ['cbtc', 'tacd', 'tace'].includes(a) ? a : 'cusd'; HX.bsrc = ['tacd', 'tace'].includes(a) ? 'tac' : a === 'held' ? 'cbtc' : 'btc'; }
   });
   if (amt != null && !bare && HX.tab !== 'swap') { HX.amt = amt; HX.max = false; }
@@ -14959,7 +14961,7 @@ function hxPosRows() {
     const icons = farmIcons(p);
     for (const pos of (FARM.positions || []).filter((y) => Number(y.pid) === Number(p.pid))) out.push({ p, pos, icons });
     const loose = s ? freeNotes(s.notes).filter(isLp(p)).reduce((a, n) => a + BigInt(n.value), 0n) : 0n;
-    if (loose > 0n) out.push({ p, loose, icons });
+    if (loose > 0n) out.push({ p, loose, icons, add: p.standalone ? [...XT.by.values()].find((r) => r.pool?.lp === String(p.lpAsset).toLowerCase()) || null : null });
   }
   return out;
 }
@@ -14985,7 +14987,7 @@ function hxPosPaint() {
         <button class="link" type="button" data-pwd="${i}"${HX.posBusy ? ' disabled' : ''} title="Takes out the whole stake as ETH and TAC, with the TAC it earned">Withdraw all</button></span></div>`;
     }
     const worth = r.xt ? xtShareWorth(r.xt, r.loose) : sharesEth(r.p, r.pos ? big(r.pos.shares) : r.loose), name = pairName(r.p.pair), off = HX.posBusy ? ' disabled' : '';
-    if (!r.pos) return html`<div class="hx-pr">${pair(r)}<span class="rt"><b>${name}</b><small>${worth != null ? `${aboutEth(worth)} · ` : ''}LP only</small></span><span class="hx-pa">${r.xt ? html`<button class="link" type="button" data-padd="${i}"${off}>Add</button>` : html`<button class="link" type="button" data-pbond="${i}"${off}>Farm it</button>`}<button class="link" type="button" data-ptake="${i}"${off}>Take out</button></span></div>`;
+    if (!r.pos) return html`<div class="hx-pr">${pair(r)}<span class="rt"><b>${name}</b><small>${worth != null ? `${aboutEth(worth)} · ` : ''}LP only</small></span><span class="hx-pa">${r.xt ? html`<button class="link" type="button" data-padd="${i}"${off}>Add</button>` : html`${r.add ? html`<button class="link" type="button" data-padd="${i}"${off}>Add</button>` : ''}<button class="link" type="button" data-pbond="${i}"${off}>Farm it</button>`}<button class="link" type="button" data-ptake="${i}"${off}>Take out</button></span></div>`;
     const locked = Number(r.pos.unlockAt || 0) > chainNow(), earned = BigInt(r.pos.pendingUnits || 0) > 0n;
     const dust = earned && SP.ux && FARM.program?.rewardAsset && !worthHarvesting(SP.ux, r.pos.pendingUnits, FARM.program.rewardAsset);
     return html`<div class="hx-pr">${pair(r)}<span class="rt"><b>${name}</b><small>${worth != null ? `${aboutEth(worth)} · ` : ''}${earned ? `+${r.pos.pendingTac} TAC${dust ? ' · too small to collect yet' : ''}` : 'farming'}</small></span><span class="hx-pa">
@@ -15007,8 +15009,9 @@ function hxPosPaint() {
     if (b.dataset.padd != null) {
       hxKeepAmt(() => {
         if (r.pub) HX.ern = HX.ern === 'wtac' ? 'wtac' : 'ether'; else if (HX.ern === 'wtac' || (HX.ern === 'tac' && !String(r.p.pair).split('/').includes('TAC'))) HX.ern = 'ether';
-        if (r.xt) HX.ern = 'ether';
-        HX.pool = HX.earnPick = r.pub ? 'precision' : r.xt ? `xa:${r.xt.addr}` : String(r.p.pid); HX.q = null;
+        const xt = r.xt || r.add;
+        if (xt) HX.ern = 'ether';
+        HX.pool = HX.earnPick = r.pub ? 'precision' : xt ? `xa:${xt.addr}` : String(r.p.pid); HX.q = null;
       });
       paintHx(); $('#hx-amt')?.focus(); return;
     }
@@ -15478,9 +15481,19 @@ const route = () => {
     })();
     return;
   }
-  const solo = h.match(/^card=earn(?::[a-z]+)?:p(\d{4,6})(?:[:&].*)?$/);
-  if (solo) { history.replaceState(null, '', location.pathname + location.search); openLink(`farm/private-${solo[1]}`); return; }
-  const card = h.match(/^card=(shield:0x[0-9a-fA-F]{40}|shield:ether:0x[0-9a-fA-F]{40}|earn:(?:ether|eth):0x[0-9a-fA-F]{40}|[a-z]+:[a-z]+:[a-z]+\d{0,3}|borrow:[a-z]+|bridge:x[wb]0x[0-9a-fA-F]{40}|bridge(?::[a-z]+)?|swap|earn|borrow|shield|withdraw|more)(?::(public|private))?(?:&amt=([^&]*))?(?:&lp=(1))?(?:&back=([^&]*))?$/);
+  const solo = h.match(/^card=earn(?::([a-z]+))?:p(\d{4,6})(?:[:&].*)?$/);
+  if (solo && !(SPXP && solo[1] && solo[1] !== 'ether')) {
+    history.replaceState(null, '', location.pathname + location.search);
+    if (solo[1] && solo[1] !== 'ether') { location.assign(`/spx/#${h}`); return; }
+    loadProgram().catch(() => null).then((prog) => {
+      const p = prog?.pools?.find((x) => String(x.pid) === solo[2]);
+      if (!p) { openLink(`farm/private-${solo[2]}`); return; }
+      const k = String(p.pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse();
+      location.assign(`/farm/#${k.join('-').toLowerCase()}`);
+    });
+    return;
+  }
+  const card = h.match(/^card=(shield:0x[0-9a-fA-F]{40}|shield:ether:0x[0-9a-fA-F]{40}|earn:(?:ether|eth):0x[0-9a-fA-F]{40}|[a-z]+:[a-z]+:[a-z]+\d{0,4}|borrow:[a-z]+|bridge:x[wb]0x[0-9a-fA-F]{40}|bridge(?::[a-z]+)?|swap|earn|borrow|shield|withdraw|more)(?::(public|private))?(?:&amt=([^&]*))?(?:&lp=(1))?(?:&back=([^&]*))?$/);
   if (card) {
     history.replaceState(null, '', location.pathname + location.search);
     if (card[5]) farmBackSet(card[5]);

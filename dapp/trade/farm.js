@@ -448,6 +448,9 @@ export function mountFarm(host, ctx) {
   }
 
   async function refresh() {
+    // a loss being typed in to accept it is not drawn over
+    const acking = [...host.querySelectorAll('.ack input')].some((i) => i === document.activeElement || (i.type !== 'checkbox' && i.value));
+    if (acking && F.x && F.x.who === W.account && !F.busy) return;
     await Promise.allSettled([read().catch(() => { if (!F.x) F.err = true; }), F.prog ? null : readProgram()]);
     renderStats(); renderForm();
     if (!F.busy) { renderPos(); if (ethIn.value || tacIn.value) requote(); }

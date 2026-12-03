@@ -2466,7 +2466,7 @@ render.farm = () => {
   if (!FARM.touched && FARM.open === 'precision' && x && !(x.staked > 0n) && FARM.positions?.length && !KEPT['pf-amt'] && !KEPT['pf-tac']) FARM.open = 'pid' + FARM.positions[0].pid;
   const rows = [html`
     <li class="farm${FARM.open === 'precision' ? ' open' : ''}" data-farm="precision">
-      <button type="button" aria-controls="farm-precision" aria-expanded="${FARM.open === 'precision'}">
+      <button type="button" data-farmrow="precision" aria-controls="farm-precision" aria-expanded="${FARM.open === 'precision'}">
         ${logoPair('TAC', 'ETH')}
         <span><span class="name">TAC / ETH</span><span class="kind">Public pool${x?.value > 0 ? depthText(BigInt(Math.round(x.value))) : ''}${x?.staked > 0n ? html`<span class="tag">yours</span>` : ''}</span></span>
         <span class="rate">${x ? html`<b>${fmt(x.perDay, 18, 0)} TAC</b><span>a day${x.live && precisionApr(x) != null ? ` · ${aprShort(precisionApr(x))}` : ''}</span>` : FARM.errs?.precision ? html`<b>—</b>` : html`<b><span class="sk" style="--w:7ch"></span></b><span class="sk" style="--w:11ch"></span>`}</span>
@@ -2479,7 +2479,7 @@ render.farm = () => {
     const [a, b] = p.pair.split('/');
     rows.push(html`
       <li class="farm${FARM.open === 'pid' + p.pid ? ' open' : ''}" data-farm="pid${p.pid}">
-        <button type="button" aria-controls="farm-pid${p.pid}" aria-expanded="${FARM.open === 'pid' + p.pid}">
+        <button type="button" data-farmrow="pid${p.pid}" aria-controls="farm-pid${p.pid}" aria-expanded="${FARM.open === 'pid' + p.pid}">
           ${p.standalone ? html`<span class="pair">${farmIcons(p).map((i) => icoHtml(i, 'tk md'))}</span>` : logoPair(a === 'cETH' ? b : a, 'cETH')}
           <span><span class="name">${pairName(p.pair)}</span><span class="kind"><svg class="gs" aria-hidden="true"><use href="#g-shield"/></svg>Private pool${depthText(poolDepthEth(p))}${mine(p.pid).length ? html`<span class="tag">yours</span>` : ''}</span></span>
           <span class="rate"><b>${epochOf(p)?.active ? Math.round(Number(p.tacPerDayForPool)).toLocaleString('en-US') : 0} TAC</b><span>a day${epochOf(p)?.active && shieldedApr(p) != null ? ` · ${aprShort(shieldedApr(p))}` : p.standalone && !epochOf(p)?.active ? ' · starts soon' : ''}</span></span>
@@ -2594,7 +2594,7 @@ function renderFarmNotes(el) {
   const lps = (prog?.pools || []).map((p) => ({ p, notes: (notes || []).filter((n) => String(n.asset).toLowerCase() === String(p.lpAsset).toLowerCase()) })).filter((x) => x.notes.length);
   const inNotes = wtac.reduce((a, n) => a + BigInt(n.value), 0n), inAccount = wtacHere();
   const tot = farmTotals(wtac), waiting = tot.pending + tot.harvested, owed = (FARM.positions || []).some(unharvested);
-  if (!tot.n && !inNotes && !inAccount && !lps.length) { mount(el, html``); return; }
+  if (!tot.n && !inNotes && !inAccount && !lps.length) { mount(el, FLASH['fn-status'] ? html`<div class="status" role="status" id="fn-status">${FLASH['fn-status']}</div>` : html``); return; }
   const day = (v) => (v >= 10 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
   mount(el, html`
     <div class="blk">
@@ -2732,8 +2732,8 @@ function renderPrecision(el) {
       ${segSub('pfr', FARM.outAs, [['both', 'ETH + TAC'], ['eth', 'As ETH'], ['tac', 'As TAC']])}
       <div class="rcpt" id="pf-out-rcpt" hidden></div>
       <div id="pf-out-ack"></div>
-      <button class="btn ghost" type="button" id="pf-exit" disabled>Withdraw</button>
-      <div class="status" role="status" id="pf-out-status"></div>` : ''}
+      <button class="btn ghost" type="button" id="pf-exit" disabled>Withdraw</button>` : ''}
+    <div class="status" role="status" id="pf-out-status"></div>
     <div class="lbl"><span>${has ? 'Add more' : 'Farm with'}</span></div>
     ${segSub('pfm', mode, [['eth', 'ETH'], ['tac', 'TAC'], ['pair', 'ETH + TAC']])}
     <p class="note how">${how}</p>
@@ -2989,7 +2989,8 @@ function renderShielded(el, p) {
         ${unharvested(pos) && !locked ? html`<p class="note">Harvest first: unbonding now would give up the ${pos.pendingTac} TAC this position has earned. A farm pays out every second, so a position soon holds a little more after a harvest; Exit gives that up knowingly.</p>` : ''}
       </details>`; })}
     ${mine.length ? html`<p class="note">Harvest pays what is earned as a wTAC note, which turns into TAC one for one. The relay charges a fee to unwrap each note, or you can send the unwrap from ${your()} and pay only the network fee, so a harvest suits a reward worth more than that. A harvest pays what was earned when it started: what the position earns in the minutes it takes to prove and settle is not paid.</p>
-      <div class="status" role="status" id="sf-act-${p.pid}"></div>` : ''}
+      ` : ''}
+    <div class="status" role="status" id="sf-act-${p.pid}"></div>
     <div id="sj-${p.pid}"></div>`);
   farmJoin($(`#sj-${p.pid}`, box), p, status, mine.length > 0);
   const act = $(`#sf-act-${p.pid}`, box);
@@ -3110,6 +3111,7 @@ function farmZap(el, p, status, has, top) {
     const b = bal ?? await ethBalance(), keep = await ethKeep().catch(() => 3n * 10n ** 15n);
     aIn.value = b != null && b > keep ? plain((b - keep) / zapUnit * zapUnit, 18) : '';
     aIn.dispatchEvent(new Event('input'));
+    if (b != null && !aIn.value) setTimeout(() => { warn(rc, `A zap keeps about ${fmt(keep, 18, 4)} ETH for network fees, and ${your()} holds ${fmt(b, 18, 4)}.`); rc.hidden = false; }, 300);
   };
   takeDraft('zap', aIn, (x) => x.pid === pid);
   go.onclick = () => busy(go, async (run) => {
@@ -3128,6 +3130,11 @@ function farmJoin(el, p, status, has) {
   if (!P.scan) {
     if (P.err && !P.scanning) mount(el, html`<p class="note err">Your private balance could not be read. <button class="link" type="button" data-retry="farm">Try again</button></p>`);
     else mount(el, html`<div class="kv"><span><span class="sk" style="--w:10ch"></span></span><b><span class="sk" style="--w:14ch"></span></b></div>`);
+    return;
+  }
+  if (p.standalone && (!kA || !kB || !String(p.pair).split('/').includes('cETH'))) {
+    const k = String(p.pair).split('/').map((x) => (x === 'cETH' ? 'tETH' : x)); if (k[1] === 'tETH') k.reverse();
+    mount(el, html`<div class="lbl sep"><span>${has ? 'Add more' : 'Add and farm'}</span></div><p class="note"><a href="/farm/#${k.join('-').toLowerCase()}">Add to this farm on its farm page →</a></p>`);
     return;
   }
   if (!kA || !kB) { mount(el, html``); return; }
@@ -3175,10 +3182,12 @@ function farmJoin(el, p, status, has) {
   const gasRow = (j) => html`<div class="kv"><span>Network fee, from ${your()}</span><b>about ${fmt(j.gas, 18, 5)} ETH</b></div>`;
   const quotePair = async (e, my, t, j) => {
     const res = j.res;
-    if (e?.target === bIn) { const b = parseUnits(bIn.value, 8), a0 = parseUnits(aIn.value, 8); if (!b) aIn.value = ''; else if (!a0 || bFor(a0, res) !== b) aIn.value = plain(aFor(b, res), 8); }
+    if (e?.isTrusted) (FARM.jside ||= {})[pid] = e.target === bIn ? 'b' : 'a';
+    const fromB = e?.isTrusted ? e.target === bIn : FARM.jside?.[pid] === 'b' && !!bIn.value;
+    if (fromB) { const b = parseUnits(bIn.value, 8), a0 = parseUnits(aIn.value, 8); if (!b) aIn.value = ''; else if (!a0 || bFor(a0, res) !== b) aIn.value = plain(aFor(b, res), 8); }
     const a = parseUnits(aIn.value, 8) || 0n, b = a ? bFor(a, res) : 0n;
-    if (e?.target !== bIn) bIn.value = a ? plain(b, 8) : '';
-    if (!a) { if (!tooFine(rc, (e?.target === bIn ? bIn : aIn).value, null, 8)) rc.hidden = true; return; }
+    if (!fromB) bIn.value = a ? plain(b, 8) : '';
+    if (!a) { if (!tooFine(rc, (fromB ? bIn : aIn).value, null, 8)) rc.hidden = true; return; }
     const eth = await ethBalance();
     if (my !== seq || !go.isConnected) return;
     const { q: pq, fA, fB, shares } = joinPairPlan(t, p, j, sd, a, eth != null && eth < j.gas);
@@ -3245,6 +3254,7 @@ function farmJoin(el, p, status, has) {
       const t = await getUx(), j = await joinTerms(t, p);
       const typed = () => !!($(`#sj-a-${pid}`)?.value || $(`#sj-b-${pid}`)?.value);
       const fill = (id, v) => { const i = $(`#${id}`); if (!i || (auto && typed())) return; i.value = v > 0n ? plain(v, 8) : ''; i.dispatchEvent(new Event('input')); };
+      if (FARM.jside) delete FARM.jside[pid];
       fill(single ? `sj-${mode}-${pid}` : `sj-a-${pid}`, joinMax(p, j, sd, mode));
     } catch (e) { const rn = $(`#sj-rcpt-${pid}`); if (rn) quoteErr(rn, e); }
   };

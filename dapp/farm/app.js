@@ -379,7 +379,9 @@ function paintStation() {
   $('#k-apr').textContent = f.apr == null ? (f.read ? '—' : '') : aprText(f.apr);
   const others = FARMS.filter((x) => x.id !== f.id), sw = others.map((x) => `<a href="#${esc(x.id)}" title="${esc(x.name)}">${pairIcons(x.icons)}<b class="num">${x.apr == null ? '' : aprText(x.apr)}</b></a>`).join('');
   if ($('#sw').__h !== sw) { $('#sw').__h = sw; $('#sw').innerHTML = sw; }
-  $('#k-more').innerHTML = f.kind === 'private' && f.pid != null
+  $('#k-more').innerHTML = f.kind === 'private' && f.pid >= 1000
+    ? (hasEth(f) ? 'With ETH as liquidity with no farm: <a href="/spx/#card=earn:ether:spx&amp;lp=1">the SPX page’s Earn card</a>.' : '')
+    : f.kind === 'private' && f.pid != null
     ? `With one private coin alone, or as liquidity with no farm: <a href="/#card=earn:ether:p${f.pid}">the front page’s Earn card</a>.`
     : 'The stake, what it earns and its exit are public, at your wallet’s address. <a href="#teth-tac">A private farm</a> keeps them to you.';
   if (f.kind === 'private') paintPrivate();
@@ -390,7 +392,7 @@ function paintStation() {
 let pubP = null, pubUi = null;
 function mountPublic() {
   if (pubUi && !pubUi.busy()) pubUi.refresh();                                   // a read that failed, a balance since funded, a pool since moved
-  return pubP ||= Promise.all([import('/trade/farm.js?cb=1317e030'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
+  return pubP ||= Promise.all([import('/trade/farm.js?cb=c327b86c'), import('/evm-trade-venues.js?cb=9aac0fac')]).then(([{ mountFarm }, E]) => {
     const ethCall = (to, data, block = 'latest', o = {}) => rpc('eth_call', [{ to, data, ...(o.from ? { from: o.from } : {}), ...(o.value ? { value: `0x${BigInt(o.value).toString(16)}` } : {}) }, block]);
     const batch = async (calls) => E._internal.decAggregate3(await ethCall(E.MULTICALL3, E._internal.encAggregate3(calls)), calls.length);
     const host = $('#farm-host');
@@ -710,7 +712,7 @@ function dropReady(quiet = false) {
   getUx().then((t) => t.releaseShareIndex({ walletPriv: key.priv(), poolId: r.poolId, index: r.index })).catch(() => {});
 }
 const lock = (on) => { amtIn.disabled = on; for (const b of $$('#pz .quick button, #pz-max, #pz-mode button')) b.disabled = on; if (on) { goBtn.setAttribute('aria-busy', 'true'); goBtn.disabled = true; } else goBtn.removeAttribute('aria-busy'); };
-const frontLink = (f, wei) => `<a href="/#card=earn:ether:p${f.pid}&amt=${plain(wei)}">The front page can prove it another way →</a>`;
+const frontLink = (f, wei) => `<a href="${f.pid >= 1000 ? '/spx/#card=earn:ether:spx' : `/#card=earn:ether:p${f.pid}`}&amp;amt=${plain(wei)}">The front page can prove it another way →</a>`;
 
 goBtn.addEventListener('click', async () => {
   if (busyNow()) return;
@@ -739,7 +741,7 @@ goBtn.addEventListener('click', async () => {
     farmed(f, out.bond?.txHash || out.hash);
   } catch (e) {
     if (hash && e?.reverted) J?.put(`tx:1:${String(hash).toLowerCase()}`, { status: 'failed', err: 'The transaction reverted.' });
-    if (hash && e?.replaced) J?.put(`tx:1:${String(hash).toLowerCase()}`, { status: 'failed', err: e.message, hash: e.hash, replaced: true });
+    if (hash && e?.replaced && !e.share) J?.put(`tx:1:${String(hash).toLowerCase()}`, { status: 'failed', err: e.message, hash: e.hash, replaced: true });
     failed(f, q, e, e?.reverted || e?.replaced ? null : hash);
   }
   finally { Z.busy = false; lock(false); gate(); if (chef.dataset.mood === 'cook') react('idle'); ownP = null; readBal(); }
@@ -853,7 +855,7 @@ $('#pz-loose').addEventListener('click', async (e) => {
 
 // the key's positions in the private farms: the rewards page's panel, on this page's key
 function mountMine() {
-  return mineP ||= import('/rewards/farms.js?cb=07a056a4').then((m) => {
+  return mineP ||= import('/rewards/farms.js?cb=eb98f44b').then((m) => {
     mineUi = m.mountFarms($('#pf-mine'), { pick: pickProvider, session: key, wallet, W, connect: () => connect.connect(), program: () => S.prog,
       names: () => new Map(S.priv.map((x) => [x.pid, x.name])), pair: (pid) => { const icons = S.priv.find((x) => String(x.pid) === String(pid))?.icons; return icons ? pairIcons(icons) : ''; },
       onRead: (list) => { S.mine = new Map(list.map((p) => [Number(p.pid), p])); paint(); },

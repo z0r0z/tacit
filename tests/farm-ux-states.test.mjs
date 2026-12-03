@@ -14,17 +14,21 @@ const main = readFileSync(new URL('../dapp/front/main.js', import.meta.url), 'ut
 const cut = (a, b) => { const s = main.indexOf(a), e = main.indexOf(b, s + a.length); assert.ok(s >= 0 && e > s, `the page has ${a}`); return main.slice(s, e); };
 const make = (src, stubs, returns) => new Function(...Object.keys(stubs), `${src}\nreturn ${returns};`)(...Object.values(stubs));
 
-test('a farm link to a stand-alone farm opens its farm sheet; the others still open the card', () => {
+test('a farm link to a stand-alone farm goes where its form is; the others still open the card', async () => {
   const src = cut('  const solo = h.match(', '\n  const card = h.match(');
-  const go = (h) => {
-    const opened = [];
-    new Function('h', 'openLink', 'history', 'location', src)(h, (l) => opened.push(l), { replaceState() {} }, { pathname: '/', search: '' });
-    return opened[0] ?? null;
+  const program = { pools: [{ pid: 1000, pair: 'SPX/TAC' }, { pid: 1001, pair: 'SPX/cETH' }] };
+  const go = async (h, { spx = false, prog = program } = {}) => {
+    const log = [];
+    new Function('h', 'openLink', 'history', 'location', 'loadProgram', 'SPXP', src)(h, (l) => log.push(`sheet ${l}`), { replaceState() {} }, { pathname: '/', search: '', assign: (u) => log.push(u) }, async () => prog, spx);
+    await new Promise((r) => setTimeout(r, 0));
+    return log[0] ?? null;
   };
-  assert.equal(go('card=earn:ether:p1000'), 'farm/private-1000');
-  assert.equal(go('card=earn:eth:p1001&amt=0.5'), 'farm/private-1001');
-  assert.equal(go('card=earn:ether:p1001:private&back=teth-spx'), 'farm/private-1001');
-  for (const h of ['card=earn:ether:p0', 'card=earn:ether:public', 'card=earn:tac:p2&amt=5', 'card=swap:ether:tac', 'card=earn']) assert.equal(go(h), null, h);
+  assert.equal(await go('card=earn:ether:p1000'), '/farm/#spx-tac');
+  assert.equal(await go('card=earn:ether:p1001:private&back=teth-spx'), '/farm/#teth-spx');
+  assert.equal(await go('card=earn:eth:p1001&amt=0.5'), '/spx/#card=earn:eth:p1001&amt=0.5', 'a private coin goes in on the SPX page');
+  assert.equal(await go('card=earn:eth:p1001', { spx: true }), null, 'and there the card takes it');
+  assert.equal(await go('card=earn:ether:p1000', { prog: null }), 'sheet farm/private-1000', 'with the program unread the farm sheet opens');
+  for (const h of ['card=earn:ether:p0', 'card=earn:ether:public', 'card=earn:tac:p2&amt=5', 'card=swap:ether:tac', 'card=earn']) assert.equal(await go(h), null, h);
 });
 
 test('a zap that stops after the hand-off replaces its progress line; one still on its way keeps it', () => {
