@@ -220,7 +220,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       const j = r.ok ? await r.json() : null;
       P.camp = j && j.enabled ? j : null;
     } catch { P.camp = null; }
-    draw();
+    P.campRead = true;
+    draw(); onChange?.();
   }
   const dayText = (day) => new Date(day * 86400e3).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const tacText = (wei) => M.fmtUnits(BigInt(wei), 18, 2);
@@ -233,8 +234,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     let bonus = null;
     if (p.openPaid) bonus = '<b>Paid</b>';
     else if (n.create > 0n) bonus = `<b>${esc(tacText(n.create))} TAC</b><small>${p.opened ? `to the opener, once it holds $${esc(usd)} for a day` : `to the first in with $${esc(usd)} for a day`}${from}</small>`;
-    const earn = n.daily > 0n ? `<b>${esc(tacText(n.daily))} TAC a day</b><small>to those who hold it all day · up to ${esc(M.fmtUnits(n.cap, 18, 4))} per $1${esc(half)}${from}</small>` : null;
-    const got = c.mine && BigInt(c.mine.creditedWei) > 0n ? `<b>${esc(tacText(c.mine.creditedWei))} TAC</b>` : null;
+    const earn = n.daily > 0n ? `<b>${esc(tacText(n.daily))} TAC a day</b><small>shared across the markets by dollars held all day · up to ${esc(M.fmtUnits(n.cap, 18, 4))} per $1${esc(half)}${from}</small>` : null;
+    const got = c.mine && BigInt(c.mine.creditedWei) > 0n ? `<b>${esc(tacText(c.mine.creditedWei))} TAC</b><small>across the markets</small>` : null;
     return { bonus, earn, mine: got };
   }
   function promo() {
@@ -242,7 +243,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     if (!c || !n) return null;
     const parts = [];
     if (n.create > 0n && c.pools.some((p) => !p.openPaid)) parts.push(`${tacText(n.create)} TAC for opening a ${keys.map(symOf).join(' or ')} market`);
-    if (n.daily > 0n) parts.push(`${tacText(n.daily)} TAC a day for supplying one`);
+    if (n.daily > 0n) parts.push(`a share of ${tacText(n.daily)} TAC a day for supplying one`);
     return parts.length ? `Earn ${esc(parts.join(', and '))}.${n.from ? ` From ${esc(dayText(n.from))}.` : ''}` : null;
   }
 
@@ -579,5 +580,5 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const { x, q, bal } = found[0];
     return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
   }
-  return { show, busy: () => P.busy, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
+  return { show, busy: () => P.busy, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), readMissing: () => Promise.all(keys.filter((k) => !V(k)).map((k) => read(k))), campaignDue: () => !!cfg?.campaign && !P.campRead, draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }

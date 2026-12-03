@@ -3,7 +3,7 @@ import { addrView } from '/address-view.js?cb=58dd4914';
 import * as M from '/vault/math.js?cb=57814eee';
 import { makeRpc, RPCS, ARCHIVE, HISTORY, makeReader, QUEUE_EXPIRY } from '/vault/chain.js?cb=d6944a3e';
 import { makeFeed } from '/vault/feed.js?cb=bd584ab8';
-import { makePools } from '/vault/pools.js?cb=c6568aba';
+import { makePools } from '/vault/pools.js?cb=dbb47e31';
 import { makeVaultEngine, KIND, BATCH_MAX, StopWaiting } from '/vault/engine.js?cb=dc4b0b43';
 import { makeCloser } from '/vault/close.js?cb=616e20d7';
 import { makeConnect, UserStopped } from '/trade/connect.js?cb=644623fa';
@@ -85,8 +85,9 @@ const pools = makePools({
 function renderPromo() {
   const el = $('#promo');
   if (!el) return;
-  const t = pools.promo();
-  el.hidden = !t;
+  const t = pools.promo(), due = !t && pools.campaignDue();      // its line's room is held until the points service answers, so nothing below moves
+  el.classList.toggle('hold', due);
+  el.hidden = !t && !due;
   if (t) setHtml(el, `${t} <button class="linkbtn" type="button" data-to-pools>See the markets ↓</button>`);
 }
 
@@ -486,7 +487,12 @@ $('#btc').addEventListener('click', (e) => {
   e.stopImmediatePropagation();
   openMine(true, e.target.closest('[data-mine="open"]'));
 });
-const refresh = () => load().catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.read(); });
+// The pools are read alongside the vaults: load() fills in the deployment's addresses as it starts, which is all they need. Where it had none, they are read after.
+const refresh = () => {
+  const loading = load();
+  pools.read();
+  return loading.catch((e) => { console.warn('vault read:', e?.message || e); if (!S.loaded) S.failed = true; }).then(() => { renderAll(); pools.readMissing(); });
+};
 
 $('#pick').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (!b || S.busy || pools.busy() || b.dataset.v === S.v) return; S.v = b.dataset.v; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderAll(); });
 $('#acts').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b || S.busy || b.dataset.t === S.t) return; S.t = b.dataset.t; S.pre = S.t === 'borrow'; S.amt = ''; $('#amt').value = ''; say('', ''); keepInHash(); renderTicket(); });
