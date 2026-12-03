@@ -830,17 +830,26 @@ let id2;
     await page.waitForSelector('#own');
     ok(await page.evaluate(() => document.activeElement?.id === 'own'), 'picking Other amount shows the box, ready to type in');
     ok(/up to 45,300/.test(await page.getAttribute('#own', 'placeholder')), 'which says how much it takes');
-    ok(await type(page, '-500') === '500', 'a minus sign is not taken: -500 is 500');
-    ok(await type(page, '1e9') === '19', 'nor a letter');
-    ok(await type(page, '12.5') === '125', 'nor a point: whole TAC only');
-    ok(await type(page, '0007') === '7', 'nor leading zeros');
-    ok(await type(page, '45301') === '45300', 'one TAC more than the coins hold becomes what they hold');
-    ok(await type(page, '999999999999999') === '45300', 'and so does any larger number');
-    // pasted in one go, as a figure copied from elsewhere: the decimals are dropped, not run into the number (250000 would become all 45,300)
-    const paste = async (t) => { await page.fill('#own', t); return page.inputValue('#own'); };
-    ok(await paste('2,500.00') === '2500', `"2,500.00" pasted is 2500 (${await page.inputValue('#own')})`);
-    ok(await paste('100.5') === '100' && await paste('1 000') === '1000' && await paste('.75') === '', 'and 100.5 is 100, "1 000" is 1000, .75 is nothing');
-    ok(await paste('１２，３４５') === '12345', 'full-width digits are digits');
+    // the box holds what is typed, untouched; the button names the amount only when it is one that can be proved. [box, amount on the button]
+    const onButton = async () => ((await text(page, '#vote')).match(/≥ ([\d,]+) TAC/) || [])[1] ?? null;
+    const reads = async (t) => [await type(page, t), await onButton()];
+    const pasted = async (t) => { await page.fill('#own', t); return [await page.inputValue('#own'), await onButton()]; };
+    for (const [t, want] of [['2500', '2,500'], ['2,500', '2,500'], ['2,500.00', '2,500'], ['100.0', '100'], ['1 000', '1,000'], ['0007', '7'], ['45300', '45,300'], ['１２，３４５', '12,345']]) {
+      const typed = await reads(t), put = await pasted(t);
+      ok(typed[0] === t && typed[1] === want && put[1] === want, `${JSON.stringify(t)} stays as written and is ${want}, typed or pasted (${JSON.stringify(typed)} ${JSON.stringify(put)})`);
+    }
+    for (const t of ['2500.50', '12.5', '2.500', '100.000', '2500,00', '25,00', '0,500', '.75', '-500', '1e9', '0', '45301', '999999999999999']) {
+      const typed = await reads(t), put = await pasted(t);
+      ok(typed[0] === t && typed[1] === null && put[1] === null, `${JSON.stringify(t)} stays as written and is no amount, never turned into another (${JSON.stringify(typed)} ${JSON.stringify(put)})`);
+    }
+    // pressed with one of those in the box: nothing is sent, and the row says why
+    await page.click('.opt:has-text("Yes")');
+    for (const [t, why] of [['2500.50', /Write a whole number of TAC/], ['2500,00', /Write a whole number of TAC/], ['45301', /more than one vote can prove here: up to 45,300/]]) {
+      await type(page, t);
+      await page.click('#vote');
+      await page.waitForFunction((r) => new RegExp(r).test(document.querySelector('#step-btc')?.textContent || ''), why.source, { timeout: 30e3 });
+      ok(!btcCalls.some((c) => c.kind === 'vote' && c.pubHex === key.pubHex) && await page.inputValue('#own') === t, `${JSON.stringify(t)} sends nothing and says why (${await text(page, '#step-btc')})`);
+    }
     // the box and the menu sit inside the row's label: a click on the gap between them does not untick Bitcoin
     await page.evaluate(() => document.querySelector('.tierw').click());
     ok(await page.isChecked('[data-src="btc"]'), 'a click between the menu and the box leaves Bitcoin ticked');
@@ -865,6 +874,7 @@ let id2;
     ok(await page.inputValue('#tier') === 'own' && await page.$('#own') !== null, 'and the box is still there');
     await type(page, '31750');
     ok(await page.$('#step-btc') === null, 'typing an amount takes the "type how much" line away');
+    ok(/· ≥ 31,750 TAC/.test(await text(page, '#vote')), `and the button names the amount before it is pressed (${await text(page, '#vote')})`);
     // while the vote is being proved the amount cannot be changed: what is shown is what is sent
     btcSlow = 1500;
     await page.click('#vote');
@@ -906,8 +916,12 @@ let id2;
     ok(JSON.stringify(tiers) === T([1, 10, 100, 1000, 2500, 5000, 'own']) && await page.inputValue('#tier') === String(5000n * E8), `7,000 TAC: marks up to ≥ 5,000, starting there, and the box (${show(tiers)})`);
     await page.selectOption('#tier', 'own');
     await page.waitForSelector('#own');
-    ok(await type(page, '9000') === '7000' && await type(page, '6999') === '6999', 'the box takes up to 7,000');
     await page.click('.opt:has-text("No")');
+    await type(page, '9000');
+    await page.click('#vote');
+    await page.waitForFunction(() => /up to 7,000/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
+    ok(await page.inputValue('#own') === '9000' && !btcCalls.some((c) => c.kind === 'vote' && c.pubHex === k7.pubHex), 'the box takes up to 7,000: more is refused and left as typed, not turned into all of it');
+    await type(page, '6999');
     await page.click('#vote');
     await page.waitForFunction(() => /Voted at/.test(document.querySelector('#step-btc')?.textContent || ''), null, { timeout: 30e3 });
     const bv = btcCalls.find((c) => c.kind === 'vote' && c.pubHex === k7.pubHex);
@@ -930,7 +944,10 @@ let id2;
     ok(/12,400 TAC is in 12 coins/.test(row) && /up to ≥ 8,900/.test(row), `the Bitcoin row says why it is not 12,400 (${row})`);
     await page.selectOption('#tier', 'own');
     await page.waitForSelector('#own');
-    ok(await type(page, '12400') === '8900', 'and the box stops at what the largest 8 hold, not at the balance');
+    const typed = await type(page, '12400');
+    ok(typed === '12400' && !/≥/.test(await text(page, '#vote')), `and the balance, which the largest 8 do not hold, is not an amount (${await text(page, '#vote')})`);
+    await type(page, '8900');
+    ok(/≥ 8,900 TAC/.test(await text(page, '#vote')), 'what they hold is');
     await page.context().close();
   }
   // a phone: the box sits under the list and nothing runs off the screen

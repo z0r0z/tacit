@@ -222,19 +222,21 @@ const stepOf = (p) => { try { const s = p?.tier_step ? BigInt(p.tier_step) : 0n;
 const tiersFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); return (step ? MARKS.filter((m) => m % step === 0n) : TIERS).filter((t) => t <= held); };
 // the most `v` TAC can prove there: the largest whole multiple of the step, or the highest tier where there is no step
 const mostFor = (v, p = null) => { const held = v ?? 0n, step = stepOf(p); return step ? (held / step) * step : (tiersFor(held, p).pop() ?? 0n); };
-// What is typed in the box, as a threshold: digits only (so never negative), whole TAC, a multiple of the step, and no more than `most`.
-// Null when nothing countable is typed.
-// The whole-TAC digits in what was typed or pasted. Full-width digits count as digits. Anything from a decimal point on is dropped, not run
-// together: "2,500.00" pasted is 2500, never 250000 (which the cap would turn into all the coins hold).
-const ownDigits = (text) => String(text ?? '').normalize('NFKC').split('.')[0].replace(/[^0-9]/g, '').replace(/^0+/, '').slice(0, 12);
+// What is typed in the box, read as it stands: the box is never rewritten and the amount is never changed to fit, because the amount proved is
+// public. A whole number of TAC, plain (2500) or grouped in threes (2,500 or 2 500), ".00" allowed after it; full-width digits count. Anything
+// else, and anything over `most`, is refused with why. { tier } when it can be proved, { why } when not.
+const OWN_FORM = /^(\d+|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,2}(?: \d{3})+)(?:\.0{1,2})?$/;
 function ownTier(text, p, most) {
-  const digits = ownDigits(text), step = stepOf(p);
-  if (!digits || !step) return null;
-  let v = BigInt(digits) * TAC_BASE;
-  if (v > most) v = most;
-  v = (v / step) * step;
-  return v > 0n ? v : null;
+  const typed = String(text ?? '').normalize('NFKC').trim(), step = stepOf(p), upTo = fmtTac(most);
+  if (!typed || !step) return { why: `Type how much TAC to prove, a whole number up to ${upTo}.` };
+  const m = OWN_FORM.exec(typed), v = m ? BigInt(m[1].replace(/[, ]/g, '')) * TAC_BASE : 0n;
+  if (v <= 0n) return { why: `Write a whole number of TAC, like 2500 or 2,500, up to ${upTo}.` };
+  if (v > most) return { why: `That is more than one vote can prove here: up to ${upTo} TAC.` };
+  if (v % step !== 0n) return { why: `Write a multiple of ${fmtTac(step)} TAC.` };
+  return { tier: v };
 }
+// what the vote button adds while the box is in use: the amount that will be proved, so it is read before it is sent
+const ownTail = (tier, more) => (tier ? ` · ≥\u00a0${fmtTac(tier)}\u00a0TAC${more ? ' on Bitcoin' : ''}` : '');      // (the amount wraps as one piece)
 const provableTac = () => (S.coins ? S.coins.provable : S.btc);       // the most one Bitcoin proof can show; the balance when the wallet cannot say
 const floorBtc = BigInt(PROPOSE_FLOOR_TAC) * TAC_BASE, floorEth = BigInt(PROPOSE_FLOOR_TAC) * 10n ** 18n;
 function left(endsAt) {
@@ -466,7 +468,6 @@ function sources(p) {
   const splitNote = !split ? '' : ` Your ${fmtTac(S.btc)} TAC is in ${S.coins.coins} coins and a vote combines up to ${S.coins.maxCoins}, ${opts.length ? `so it can prove up to ≥ ${fmtTac(most)}` : 'which hold under the 1 TAC a vote needs'}. Gathering it into fewer coins would raise that.`;
   // own: the box is on offer (a proposal with a step); most: the most it takes
   const btc = { key: 'btc', ready: tacitOn() && opts.length > 0, mine: mine.btc, opts, most, own: stepOf(p) > 0n && opts.length > 0 };
-  if (btc.own && S.own && BigInt(S.own) * TAC_BASE > most) S.own = String(most / TAC_BASE);      // what the box shows is what is sent
   btc.line = !tacitOn() ? 'Open your Tacit wallet to vote with the TAC it holds.'
     : S.btc == null ? (S.btcReading ? 'Reading your Bitcoin TAC…' : 'Your Bitcoin TAC could not be read.')
       : !opts.length ? (split ? splitNote.trim() : `Holds ${fmtTac(S.btc)} TAC, under the 1 TAC a vote needs.`) : `Proves you hold at least the ${btc.own ? 'amount' : 'tier'} you pick. ${btc.own ? 'What you hold' : 'The amount'} stays private.${!btc.own ? '' : S.tierOwn ? ` Type a whole amount of TAC, up to ${fmtTac(most)}.` : most > opts[opts.length - 1] ? ` To count more, pick “Other amount”: up to ${fmtTac(most)}.` : ''}${splitNote}`;
@@ -558,6 +559,9 @@ function detailView() {
     if (src.btc.opts.length && !src.btc.opts.includes(S.tier)) S.tier = src.btc.opts[src.btc.opts.length - 1];
     const row = (s, name) => srcRow(s, name, p);
     const label = S.busy ? (S.stepsFor && S.stepsFor !== p.id ? 'Another vote is being sent…' : 'Voting…') : !picked.length ? (W.account || tacitOn() ? 'Nothing to vote with' : 'Connect a wallet to vote') : `${anyMine ? 'Change vote' : 'Vote'} from ${picked.length === 3 ? 'all three' : picked.length === 2 ? (picked.includes('chain') ? `${picked[0] === 'eth' ? 'Ethereum' : 'Bitcoin'} and the Tacit chain` : 'both') : ({ eth: 'Ethereum', btc: 'Bitcoin', chain: 'the Tacit chain' })[picked[0]]}`;
+    // (with the amount box in use for Bitcoin the button names the amount; the box repaints that part as it is typed in)
+    const typing = !S.busy && picked.includes('btc') && ownOn(src.btc), more = picked.length > 1;
+    const tail = typing ? ownTail(ownTier(S.own, p, src.btc.most).tier, more) : '';
     act = `<form class="ballot mv" id="ballot"><p class="eyebrow">Your vote</p>
       <div class="opts">${(() => {
         const opt = (i, label, cls = '', drawn = '') => `<label class="opt${cls}${sel === i ? ' on' : ''}"><input type="radio" name="c" value="${i}"${sel === i ? ' checked' : ''} aria-label="${esc(p.choices[i])}"><span>${drawn || esc(label)}</span></label>`;
@@ -566,7 +570,7 @@ function detailView() {
       })()}</div>
       <p class="eyebrow" style="margin-top:16px">Vote with</p>
       <div class="srcs">${row(src.eth, 'Your Ethereum wallet')}${row(src.btc, 'Your Tacit wallet')}${src.chain ? row(src.chain, 'Your Tacit chain TAC') : ''}</div>
-      <button class="btn" type="submit" id="vote" ${S.busy || !picked.length ? 'disabled' : ''}>${esc(label)}</button>
+      <button class="btn" type="submit" id="vote" ${typing ? `data-base="${esc(label)}"${more ? ' data-more="1"' : ''} ` : ''}${S.busy || !picked.length ? 'disabled' : ''}>${esc(label + tail)}</button>
       <p class="status" id="note" aria-live="polite"></p></form>`;
   } else if (p.status === 'ended') {
     act = `<div class="ballot mv"><p class="eyebrow">Result</p><p class="note" style="margin:0">Voting has closed. Anyone can record the final tally.</p>
@@ -749,11 +753,11 @@ function wire(root) {
       box.onmouseleave = () => box.classList.remove('shut');
       info.onblur = () => box.classList.remove('shut');
     }
-    // the box keeps to what can be proved as it is typed: digits only, and never more than the coins reach
+    // the box holds what is typed, untouched (ownTier reads it); the button says the amount while it is one that can be proved
+    const vote = $('#vote', ballot);      // (found now: the ballot may be moved beside the proposal after this)
     $('#own', ballot)?.addEventListener('input', (e) => {
-      const most = sources(S.p).btc.most, raw = ownDigits(e.target.value);
-      S.own = raw && BigInt(raw) * TAC_BASE > most ? String(most / TAC_BASE) : raw;
-      if (e.target.value !== S.own) e.target.value = S.own;
+      S.own = e.target.value;
+      if (vote?.dataset.base) vote.textContent = vote.dataset.base + ownTail(ownTier(S.own, S.p, sources(S.p).btc.most).tier, !!vote.dataset.more);
       if (!S.busy && S.steps.btc?.bad) { delete S.steps.btc; $('#step-btc')?.remove(); }      // "type an amount" has been answered
     });
     $('#b-eth', ballot)?.addEventListener('click', (e) => { e.preventDefault(); conn.connect(); });
@@ -831,8 +835,9 @@ async function castVotes() {
         const j = await getJson(`/proposal/${p.id}/vote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'private-chain', choice: c, issued, proofs }) });
         step('chain', `Voted at ${fmtTac(j.weight || 0)} TAC${j.revote ? ' (changed)' : ''}.`, { ok: true });
       } else {
-        const tier = ownOn(src.btc) ? ownTier(S.own, p, src.btc.most) : (S.tier ?? src.btc.opts[src.btc.opts.length - 1]);
-        if (tier == null) { step('btc', `Type how much TAC to prove, a whole number up to ${fmtTac(src.btc.most)}.`, { bad: true }); continue; }
+        const read = ownOn(src.btc) ? ownTier(S.own, p, src.btc.most) : { tier: S.tier ?? src.btc.opts[src.btc.opts.length - 1] };
+        if (read.why) { step('btc', read.why, { bad: true }); continue; }
+        const { tier } = read;
         step('btc', `Proving at least ${fmtTac(tier)} TAC…`);
         // a long history takes the API more than one request to verify (it keeps what it read): say so while the wallet asks again
         const reading = (asks) => step('btc', `Reading the history of your notes${asks > 1 ? `, asked ${asks} times` : ''}. A long one can take many minutes the first time, and is quick ever after…`);
