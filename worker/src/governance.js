@@ -559,12 +559,17 @@ export function buildGovernance(deps) {
 
   // Whether the address that signed `message` (EIP-191) holds at least `minBase` TAC, in base units, in the canonical TAC ERC-20 at the latest block.
   // Discord can also opt in to the latest mainnet Precision farm stake; votes use separate snapshot reads.
-  async function publicTacHolder(env, network, message, sigHex, minBase, { includePrecisionFarm = false } = {}) {
-    const token = govTacErc20(env, network);
-    if (!token) return { ok: false, status: 501, reason: 'the TAC ERC-20 is not configured on this network' };
+  async function publicTacHolder(env, network, message, sigHex, minBase, opts) {
+    if (!govTacErc20(env, network)) return { ok: false, status: 501, reason: 'the TAC ERC-20 is not configured on this network' };
     let addr;
     try { addr = recoverEthAddr(message, sigHex); }
     catch (e) { return { ok: false, status: 400, reason: `eth sig recover failed: ${e.message || 'unknown'}` }; }
+    return publicTacHolding(env, network, addr, minBase, opts);
+  }
+  // The holdings half of that, for an address the caller has already shown to be the asker's (the Discord gate does, by ERC-1271, for a smart account).
+  async function publicTacHolding(env, network, addr, minBase, { includePrecisionFarm = false } = {}) {
+    const token = govTacErc20(env, network);
+    if (!token) return { ok: false, status: 501, reason: 'the TAC ERC-20 is not configured on this network' };
     const bal = await readErc20Balance(env, network, token, addr);
     const weight = bal === null ? null : bal / GOV_ERC20_TO_BASE;
     if (weight !== null && weight >= minBase) return { ok: true, address: addr, weight };
@@ -1347,5 +1352,5 @@ export function buildGovernance(deps) {
     return (await getAll(env.REGISTRY_KV, list.keys)).map((p) => proposalPublicView(p, false, null, env)).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
   }
 
-  return { handle, listPublic, publicTacHolder, chainWarm, GOV_TIERS, GOV_TIER_STEP, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT, GOV_CHOICE_RULE };
+  return { handle, listPublic, publicTacHolder, publicTacHolding, chainWarm, GOV_TIERS, GOV_TIER_STEP, GOV_CATEGORIES, GOV_PROPOSE_MIN_DEFAULT, GOV_CHOICE_RULE };
 }

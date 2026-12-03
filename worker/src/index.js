@@ -109,7 +109,7 @@ import { makeBoundOffers } from './bound-offers.js';
 import { makeTakePresigs } from './take-presig.js';
 import { buildGovernance } from './governance.js';
 import { buildZombiSupport } from './zombi-support.js';
-import { discordGateMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
+import { discordGateMessage, discordGateAccountMessage, DISCORD_MIN_TAC_BASE_UNITS } from '../../dapp/discord/message.js';
 import { DISCORD_VERIFY_BUTTON_ID } from '../../discord/panel.js';
 import { buyerOpeningMsg } from '../../dapp/buyer-opening-msg.js';
 import { NUDGE_PREFIX, MAX_NUDGER_BODY, parseDigest, postDigest, postPing, nudgeButton, labelsReport, findingById } from './nudger.js';
@@ -29725,8 +29725,28 @@ async function completeDiscordGate(env, nonce, record, holder) {
   return { ok: true };
 }
 
-// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares.
-// The private Bitcoin proof remains available. The role goes to the Discord account the link was made for.
+// The name a smart account's signed message gives its Discord account (discordGateAccountMessage): the same on every link for it, and keyed with the
+// bot token so that nobody reading a Safe's signed messages can work out whose it is. A new bot token means a Safe signs again.
+const discordAccountTag = (env, record) => bytesToHex(hmac(sha256, new TextEncoder().encode(env.DISCORD_BOT_TOKEN),
+  new TextEncoder().encode(`tacit-discord-account-v1:${record.guild_id}:${record.discord_user_id}`))).slice(0, 32);
+
+// ERC-1271: asks the account at `address` whether `signature` is its own for the EIP-191 hash of `message`. A Safe takes its owners' signatures put
+// together, or none ('0x') for a message it has signed on chain, and reverts on anything else. Only the exact 32-byte yes counts (an address that
+// echoes what it is sent must not pass). → true, false, or null when no node answered.
+const ERC1271_YES = '0x1626ba7e' + '0'.repeat(56);
+async function erc1271Signed(env, address, message, signature) {
+  const text = new TextEncoder().encode(message);
+  const hash = bytesToHex(keccak_256(concatBytes(new TextEncoder().encode(`\x19Ethereum Signed Message:\n${text.length}`), text)));
+  const sig = signature.slice(2);
+  const data = '0x1626ba7e' + hash + word32(64) + word32(sig.length / 2) + sig.padEnd(Math.ceil(sig.length / 64) * 64, '0');
+  const v = await ethCallVerdict(env, [{ to: address, data }, 'latest']);
+  if (v.ok) return v.result.toLowerCase() === ERC1271_YES;
+  return v.reverted ? false : null;
+}
+
+// An Ethereum signature proves ownership of wallet TAC or TAC backing staked Precision LP shares: recovered to an account with a key, or, for a smart
+// account named as `eth_contract`, accepted by that account itself. The private Bitcoin proof remains available. The role goes to the Discord
+// account the link was made for.
 async function handleDiscordVerify(req, env, cors) {
   if (!env.DISCORD_BOT_TOKEN || !env.TAC_ROLE_ID) {
     return jsonResponse({ error: 'discord_gate: role grant not configured' }, 500, cors);
@@ -29737,7 +29757,12 @@ async function handleDiscordVerify(req, env, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const ethSig = String(body?.eth_sig || '');
   const envelopeHex = String(body?.envelope_hex || '');
-  if (ethSig) {
+  const ethContract = String(body?.eth_contract || '').toLowerCase();
+  if (ethContract) {
+    if (!/^0x[0-9a-f]{40}$/.test(ethContract)) return jsonResponse({ error: 'invalid eth_contract' }, 400, cors);
+    // whatever the account's own code accepts: any whole number of bytes, none for a message signed on chain
+    if (!/^0x(?:[0-9a-fA-F]{2}){0,8192}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
+  } else if (ethSig) {
     if (!/^0x[0-9a-fA-F]{130}$/.test(ethSig)) return jsonResponse({ error: 'invalid eth_sig' }, 400, cors);
   } else if (!/^[0-9a-f]+$/i.test(envelopeHex) || envelopeHex.length < 100) {
     return jsonResponse({ error: 'eth_sig or envelope_hex required' }, 400, cors);
@@ -29747,7 +29772,16 @@ async function handleDiscordVerify(req, env, cors) {
   if (record.status !== 'pending') return jsonResponse({ error: 'nonce already used' }, 409, cors);
 
   let holder;
-  if (ethSig) {
+  if (ethContract) {
+    // the asker chooses the contract and the bytes it is sent, so each one takes from their allowance
+    { const metered = await meterWork(req, env, cors, 'discordsafe', 30, 2000); if (metered) return metered; }
+    const signed = await erc1271Signed(env, ethContract, discordGateAccountMessage(discordAccountTag(env, record)), ethSig);
+    if (signed === null) return jsonResponse({ error: 'discord_gate: the signature could not be checked, try again' }, 502, cors);
+    if (!signed) return jsonResponse({ error: 'discord_gate: this account has not signed the message', code: 'unsigned' }, 403, cors);
+    const r = await _getGovernance().publicTacHolding(env, CER_ELIGIBILITY_NETWORK, ethContract, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
+    if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
+    holder = `eth:${r.address}`;
+  } else if (ethSig) {
     const r = await _getGovernance().publicTacHolder(env, CER_ELIGIBILITY_NETWORK, discordGateMessage(nonce), ethSig, DISCORD_MIN_TAC_BASE_UNITS, { includePrecisionFarm: true });
     if (!r.ok) return jsonResponse({ error: `discord_gate: ${r.reason}` }, r.status, cors);
     holder = `eth:${r.address}`;
@@ -29773,7 +29807,8 @@ async function handleDiscordGate(req, env, nonce, cors) {
   if (!/^[0-9a-f]{32}$/.test(nonce)) return jsonResponse({ error: 'invalid nonce' }, 400, cors);
   const record = await env.REGISTRY_KV.get(`dgate:${nonce}`, 'json');
   if (!record) return jsonResponse({ error: 'nonce not found or expired' }, 404, { ...cors, 'Cache-Control': 'no-store' });
-  return jsonResponse({ status: record.status, username: record.username || null }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  const account_tag = env.DISCORD_BOT_TOKEN ? discordAccountTag(env, record) : null;
+  return jsonResponse({ status: record.status, username: record.username || null, account_tag }, 200, { ...cors, 'Cache-Control': 'no-store' });
 }
 async function handleDiscordStatus(req, env, nonce, cors) {
   const secret = env.DISCORD_BOT_SECRET;
