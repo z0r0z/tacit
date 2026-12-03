@@ -2321,7 +2321,8 @@ async function handleReflectionDump(req, env, url, cors) {
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few
 // hundred KB and tens of milliseconds) rather than the whole state from /reflection/dump. Built once per attested state.
-const _reflectionLiveCache = new Map(); // network -> { raw, body }
+// The answer carries a tag of its bytes: a browser that holds this state already asks with it and is told 304, with no body.
+const _reflectionLiveCache = new Map(); // network -> { raw, body, tag }
 async function handleReflectionLive(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
@@ -2332,10 +2333,14 @@ async function handleReflectionLive(req, env, url, cors) {
     const snap = JSON.parse(raw).snapshot;
     const idx = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256, swapBatchVk: SWAP_BATCH_VK });
     idx.load(snap);
-    hit = { raw, body: JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples }) };
+    const body = JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples });
+    hit = { raw, body, tag: `"${bytesToHex(sha256(new TextEncoder().encode(body))).slice(0, 32)}"` };
     _reflectionLiveCache.set(network, hit);
   }
-  return new Response(hit.body, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10' } });
+  // (weak: the edge compresses the answer, and a weak tag is the one that survives that)
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : hit.body, { status: held ? 304 : 200, headers });
 }
 
 // Owned-notes / membership-witness lookup for Bitcoin-side (reflected) notes — the piece /reflection/dump
