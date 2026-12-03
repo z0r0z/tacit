@@ -38898,7 +38898,29 @@ async function ammReserveShadowCheck(poolIdHex, opts = {}) {
   });
 }
 
+// A pool the reflection holds is checked against its registry as attested on Ethereum, not against a replay of the pool's Bitcoin transactions: a replay
+// cannot know which of them the reflection refused. A record ahead of or behind the attested state only means waiting.
+const _POOL_WAIT = 'The pool\u2019s numbers are not confirmed on Ethereum yet, so nothing was sent. Try again in a few minutes.';
+async function _ammAttestedPoolCheck(poolIdHex) {
+  const res = await fetch(`${WORKER_BASE}/amm/pool/${poolIdHex}?network=${encodeURIComponent(NET.name)}`, { cache: 'no-store' });
+  if (!res.ok) return { ok: false, verified: false, said: _POOL_WAIT, diffs: [`the pool record: ${res.status}`] };
+  const rec = await res.json();
+  const hex = (x) => String(x ?? '').toLowerCase().replace(/^0x/, '');
+  const differs = (at) => (!at ? ['the pool was not read from Ethereum'] : [
+    ['reserveA', String(rec.reserve_a), String(at.reserveA)], ['reserveB', String(rec.reserve_b), String(at.reserveB)],
+    ['totalShares', String(rec.lp_total_shares), String(at.totalShares)], ['feeBps', String(Number(rec.fee_bps || 0)), String(at.feeBps)],
+    ['assetA', hex(rec.asset_a), hex(at.assetA)], ['assetB', hex(rec.asset_b), hex(at.assetB)],
+  ].filter(([, a, b]) => a !== b).map(([k, a, b]) => `${k}: record ${a} != attested ${b}`));
+  const read = async () => differs((await _trackedNotesReady(20000))?.ammPool?.(poolIdHex));
+  let diffs = await read();
+  if (diffs.length) { _tracked.at = 0; diffs = await read(); } // the set held may be a few minutes old
+  return diffs.length ? { ok: false, verified: true, said: _POOL_WAIT, diffs } : { ok: true, verified: true };
+}
 async function _ammVerifyPoolBeforeAction(poolIdHex) {
+  if (currentNetworkName() === 'mainnet' && (CROSSLANE_DEPLOYMENTS.mainnet || {}).pool) {
+    try { return await _ammAttestedPoolCheck(poolIdHex); }
+    catch (e) { return { ok: false, verified: false, said: _POOL_WAIT, diffs: [e?.message || String(e)] }; }
+  }
   try {
     const r = await ammReserveShadowCheck(poolIdHex);
     return r.match ? { ok: true, verified: true } : { ok: false, verified: true, diffs: r.diffs };
@@ -39157,7 +39179,7 @@ function _wirePoolLpAddForm() {
     try {
       broadcastBtn.textContent = 'Verifying pool…';
       const _v = await _ammVerifyPoolBeforeAction(pool.pool_id);
-      if (!_v.ok) throw new Error(`trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing to build; the indexer may be misreporting this pool.`);
+      if (!_v.ok) throw new Error(_v.said || `trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing to build; the indexer may be misreporting this pool.`);
       if (!_v.verified) _setPoolOut(out, '⚠ pool not yet independently verifiable (op-index incomplete) — proceeding on worker reserves', '');
       broadcastBtn.textContent = 'Broadcasting…';
       const result = await buildAndBroadcastLpAddVariant0({
@@ -39242,7 +39264,7 @@ function _wirePoolLpRemoveForm() {
     try {
       broadcastBtn.textContent = 'Verifying pool…';
       const _v = await _ammVerifyPoolBeforeAction(pool.pool_id);
-      if (!_v.ok) throw new Error(`trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing to build; the indexer may be misreporting this pool.`);
+      if (!_v.ok) throw new Error(_v.said || `trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing to build; the indexer may be misreporting this pool.`);
       if (!_v.verified) _setPoolOut(out, '⚠ pool not yet independently verifiable (op-index incomplete) — proceeding on worker reserves', '');
       broadcastBtn.textContent = 'Broadcasting…';
       const result = await buildAndBroadcastLpRemove({
@@ -39367,7 +39389,7 @@ export async function bitcoinSwap({ fromAid, toAid, amountIn, minOut, onProgress
   if (q.kind !== 'direct') throw new Error(q.kind === 'multihop' ? 'only a swap through one pool is offered here' : `the pool cannot take this: ${q.error}`);
   if (q.deltaOut < floor) throw new Error('the pool moved past your floor: quote it again');
   const v = await _ammVerifyPoolBeforeAction(q.poolId);
-  if (!v.ok) throw new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`);
+  if (!v.ok) throw new Error(v.said || `the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`);
   say('prepare');
   let carved = null;
   try {
@@ -39550,7 +39572,7 @@ export async function bitcoinPoolAdd({ poolId, deltaA, deltaB, onProgress = null
   try { shares = _lpAddSharesProportional(dA, dB, pool.reserve_a, pool.reserve_b, S); } catch (e) { throw new Error(`the pool cannot take this: ${e?.message || e}`); }
   if (shares <= 0n) throw new Error('this is too small to mint a share of the pool');
   const v = await _ammVerifyPoolBeforeAction(String(pool.pool_id).toLowerCase());
-  if (!v.ok) throw Object.assign(new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
+  if (!v.ok) throw Object.assign(new Error(v.said || `the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
   let r;
   try {
     r = await buildAndBroadcastLpAddVariant0({
@@ -39595,7 +39617,7 @@ export async function bitcoinPoolRemove({ poolId, notes, onProgress = null }) {
   try { out = _lpRemoveOutputsProportional(shareAmount, pool.reserve_a, pool.reserve_b, S); } catch (e) { throw new Error(`the pool cannot pay this out: ${e?.message || e}`); }
   if (out.deltaA <= 0n || out.deltaB <= 0n) throw new Error('this share is too small to pay out both tokens');
   const v = await _ammVerifyPoolBeforeAction(String(pool.pool_id).toLowerCase());
-  if (!v.ok) throw Object.assign(new Error(`the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
+  if (!v.ok) throw Object.assign(new Error(v.said || `the pool's reserves differ from a replay of its Bitcoin transactions (${(v.diffs || []).join('; ')}), so nothing was sent`), { poolUnverified: true });
   let r;
   try {
     r = await buildAndBroadcastLpRemove({
@@ -39882,7 +39904,7 @@ function _wirePoolSwapForm() {
       try {
         broadcastBtn.textContent = 'Verifying pool…';
         const _v = await _ammVerifyPoolBeforeAction(best.pool.pool_id);
-        if (!_v.ok) throw new Error(`trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing; the indexer may be misreporting this pool.`);
+        if (!_v.ok) throw new Error(_v.said || `trustless verify failed — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing; the indexer may be misreporting this pool.`);
         if (!_v.verified) _setPoolOut(out, '⚠ pool not yet independently verifiable (op-index incomplete) — proceeding on worker reserves', '');
         broadcastBtn.textContent = 'Broadcasting…';
         _headMemo.delete(best.pool.pool_id);
@@ -39952,7 +39974,7 @@ function _wirePoolSwapForm() {
         for (const hop of r.hops) {
           const hopPid = (hop.poolId instanceof Uint8Array) ? bytesToHex(hop.poolId) : String(hop.poolId).toLowerCase();
           const _v = await _ammVerifyPoolBeforeAction(hopPid);
-          if (!_v.ok) throw new Error(`trustless verify failed on pool ${hopPid.slice(0, 12)}… — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing the route.`);
+          if (!_v.ok) throw new Error(_v.said || `trustless verify failed on pool ${hopPid.slice(0, 12)}… — worker reserves diverge from the on-chain replay (${(_v.diffs || []).join('; ')}). Refusing the route.`);
           if (!_v.verified) _setPoolOut(out, `⚠ hop pool ${hopPid.slice(0, 12)}… not yet independently verifiable — proceeding on worker reserves`, '');
         }
         broadcastBtn.textContent = 'Broadcasting…';

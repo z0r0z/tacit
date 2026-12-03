@@ -68,6 +68,28 @@ for (const [label, live, digest] of [
   ok(strong.status === 304 && other.status === 200 && (await other.json()).liveTriples.length === body.liveTriples.length, 'the tag with or without W/ matches; another tag gets the whole set');
 }
 
+// ── the pools that go with the set ──
+const ENTRY = {
+  poolId: '0x' + 'aa'.repeat(32), assetA: '0x' + '3c'.repeat(32), assetB: '0x' + TAC, reserveA: '12376', reserveB: '123230245', totalShares: '1234648',
+  c0Backed: true, feeBps: 30, protocolFeeBps: 0, kLast: '0', protocolFeeAccrued: '0', capabilityFlags: 0,
+};
+{
+  const withPool = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256 });
+  withPool.load({ liveTriples: triples, height: 970000, pools: [ENTRY] });
+  const { default: worker } = await import('../worker/src/index.js');
+  const raw = JSON.stringify({ snapshot: { liveTriples: triples, height: 970000, pools: [ENTRY] } });
+  const env = { REGISTRY_KV: { get: async (k) => (k === 'reflection:scan:signet' ? raw : null), put: async () => {} } };
+  const body = await (await worker.fetch(new Request('https://api.tacit.finance/reflection/live?network=signet'), env, { waitUntil() {} })).json();
+  const t = await load(body, withPool.digest());
+  const at = t.ammPool('aa'.repeat(32));
+  ok(at && at.reserveA === '12376' && at.reserveB === '123230245' && at.totalShares === '1234648', 'GET /reflection/live sends the pools, and one that rebuilds to the attested words is read');
+  ok(t.ammPool('bb'.repeat(32)) === null, 'a pool the registry does not hold is not read');
+  const lie = await load({ ...body, pools: [{ ...ENTRY, reserveB: '123230246' }] }, withPool.digest());
+  ok(lie.ammPool('aa'.repeat(32)) === null && lie.size === 2, 'a pool that does not rebuild to the words is not read, and the notes still are');
+  const none = await load({ ...body, pools: undefined }, withPool.digest());
+  ok(none.ammPool('aa'.repeat(32)) === null && none.size === 2, 'an answer without pools: none are read');
+}
+
 // ── the validator: a tracked note is credited without its history, and only at its attested commitment and asset ──
 const store = new Map();
 const el = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : el()), apply: () => el(), set: () => true });

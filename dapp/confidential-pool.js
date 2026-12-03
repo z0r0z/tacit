@@ -2210,7 +2210,7 @@ export function makeConfidentialPool({ secp, keccak256, sha256 }) {
     imtLeaf, imtRoot, imtEmptyRoot, makeImtAccumulator,
     utxoLeaf, makeUtxoAccumulator, pendingDepositValue, ETH_GENESIS_SYNC_COMMITTEE, commitmentHash, decompressCommitment, compressXY, outpointKey, getAmountOut, hx, swapVarIntentMsg, swapRouteIntentMsg, bridgeBurnId, protofeeBlind,
     makeReflectionState, assembleReflectionInput, openingSigma, verifyOpeningSigma, openingPokBlind, verifyOpeningPokBlind, deriveOpeningNonce, intentContext,
-    liveLeaf, livePre, makeLiveUtxoSet, makeScanReflectionState, assembleReflectionScanInput, generationalRebaseAnchor,
+    liveLeaf, livePre, makeLiveUtxoSet, makePoolReserveSet, makeScanReflectionState, assembleReflectionScanInput, generationalRebaseAnchor,
     _hex: { hexToBytes, bytesToHex, hexToBytesSlow, bytesToHexSlow },     // for tests/confidential-hex.test.mjs, which holds the fast conversions to the generic ones
     farmReceiptLeaf, farmReceiptNullifier, makeFarmRewardSet, makeFarmEntrySet, FARM_RPS_PRECISION,
     evmLpHarvestOwnerMsg, evmLpUnbondOwnerMsg, evmPoolId, evmLpShareId, nkToOwner, nativeNullifier, nativeNu,
