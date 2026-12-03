@@ -1136,10 +1136,8 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
   }
   const releaseSlot = (id, relay = current) => keeperPost('/cancel', { reservation: id }, relay).catch(() => {});
 
-  // A withdrawal into a call escrow or a wrap box pays an address that only its intent opens, and pool.transact is open to anyone, so the withdrawal can
-  // land without the router running it. The intent is therefore kept, sealed, before anything is sent, and never dropped on a relay's word: with it
-  // anyone can run it (executeCall, completeWrap) or, after its deadline, return it to its refund address. It is kept apart from the synced state,
-  // which a rescan rebuilds, and apart from the post-quantum state key, so turning that on does not hide it.
+  // The intent of each call escrow or wrap box this wallet pays, kept sealed from before it is sent: it is what runs the box (executeCall,
+  // completeWrap) or returns it after its deadline. Kept apart from the synced state, which a rescan rebuilds, and from the post-quantum state key.
   const hkey = `tacit-evm-pool-held-v1:${chain.chainId}:${chain.pool.toLowerCase()}:${keys.address}`;
   let heldHere = [];                                             // without a store, for this visit
   const keptIntents = () => {

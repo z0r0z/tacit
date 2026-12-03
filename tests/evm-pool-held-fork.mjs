@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// A relayed withdrawal into a call escrow or a wrap box, on a mainnet fork with the live pool and router, this repository's wallet and a real proof
-// made here. The relay in this test sends the proof to pool.transact alone, so the box is paid and the router never runs it; the wallet must say so,
-// keep what opens the box, and finish it later from the signer, from a wallet made anew over the same store.
+// Call escrows and wrap boxes on a mainnet fork with the live pool and router, this repository's wallet and real proofs made here: the wallet keeps
+// each intent, tells whether the router ran it, and finishes or returns what a box still holds, from a wallet made anew over the same store.
 //
 //   node tests/evm-pool-held-fork.mjs        (FORK=<rpc url>)
 import { spawn } from 'node:child_process';
@@ -50,7 +49,7 @@ const keys = evmPoolKeys(zk, crypto.getRandomValues(new Uint8Array(32)));
 const kept = new Map(), store = { get: (k) => kept.get(k) ?? null, set: (k, v) => kept.set(k, v) };
 const prove = (input) => proveTransact(input, { wasm, zkey, snarkjs });
 
-// The relay: `mode` is 'direct' (pool.transact alone, then its hash), 'refuse' (the same, but answers that it refused) or 'honest' (the router).
+// The stand-in relay's modes.
 let mode = 'direct', sentDirect = null;
 const TX = '(uint256[2],uint256[2][2],uint256[2],uint256[11],address,int256,address,uint256,bytes,bytes)';
 const TXT = [{ tuple: ['uint256', 'uint256'] }, { tuple: [{ tuple: ['uint256', 'uint256'] }, { tuple: ['uint256', 'uint256'] }] }, { tuple: ['uint256', 'uint256'] }, { tuple: Array(11).fill('uint256') }, 'address', 'uint256', 'address', 'uint256', 'bytes', 'bytes'];
@@ -108,7 +107,7 @@ mode = 'direct';
 {
   const commit = '0x' + '1'.repeat(1) + Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString('hex') + '0';
   const e = await w.toV1({ amount: AMT, commit, via: 'relay' }).then(() => null, (x) => x);
-  ok(!!e?.escrow && (await bal(e.escrow)) === AMT, 'a move into V1 sent past the router: said held, the box was paid');
+  ok(!!e?.escrow && (await bal(e.escrow)) === AMT, 'a move into V1 not run: said held, the box was paid');
   w = make(); await w.sync();
   const held = await w.held();
   ok(held.length === 1 && held[0].kind === 'wrap', 'the wrap box is listed');
@@ -127,7 +126,7 @@ mode = 'direct';
   ok(r.refunded && (await bal(intent.refund)) === AMT, 'it was returned to the wallet’s own refund box');
 }
 
-// the relay doing its job: the router runs the call and nothing is said
+// the ordinary path
 {
   mode = 'honest';
   const intent = await intentOf(AMT, (await chainTime()) + 3600n);
