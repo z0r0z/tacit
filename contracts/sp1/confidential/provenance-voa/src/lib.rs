@@ -634,16 +634,43 @@ pub fn merkle_path(leaves: &[[u8; 32]], mut index: u64) -> Vec<[u8; 32]> {
 
 /// The indexer's stateful mirror of the VOA: builds fold and anchor witnesses and tracks the root the
 /// witnessed transitions must reach. Witness building is not trusted by the verifier; a wrong witness fails.
+///
+/// The root depends on insertion order (each new node takes the next slot), so the mirror keeps its entries in
+/// order: an indexer persists [`VoaAccumulator::log`] across restarts and rebuilds with
+/// [`VoaAccumulator::from_log`]. Planning a batch advances the mirror, so plan on a clone and keep it only if
+/// the batch's proof lands; a failed batch then leaves the mirror equal to the committed state.
 #[derive(Default)]
 pub struct VoaAccumulator {
     acc: UtxoAccumulator,
+    log: Vec<VoaEntry>,
+}
+
+impl Clone for VoaAccumulator {
+    fn clone(&self) -> Self {
+        Self::from_log(&self.log)
+    }
 }
 
 impl VoaAccumulator {
     pub fn new() -> Self {
         VoaAccumulator {
             acc: UtxoAccumulator::new(),
+            log: vec![],
         }
+    }
+
+    /// Rebuild from an insertion-ordered log (entries already present are skipped, as `record` does).
+    pub fn from_log(entries: &[VoaEntry]) -> Self {
+        let mut a = Self::new();
+        for e in entries {
+            a.record(e);
+        }
+        a
+    }
+
+    /// The entries in insertion order: what an indexer persists to rebuild this mirror.
+    pub fn log(&self) -> &[VoaEntry] {
+        &self.log
     }
 
     pub fn state(&self) -> VoaState {
@@ -694,6 +721,7 @@ impl VoaAccumulator {
     pub fn record(&mut self, e: &VoaEntry) {
         if self.acc.membership(&e.outpoint).is_none() {
             self.acc.insert(&e.outpoint, &e.value());
+            self.log.push(*e);
         }
     }
 

@@ -261,7 +261,7 @@ verdicts as the Rust; the pinned vector holds them together.
 ## 8. Tests
 
 ```sh
-cd contracts/sp1/confidential/provenance-voa && cargo test --release   # 40 tests (14 + 22 + 4 compile-fail), ~3 s
+cd contracts/sp1/confidential/provenance-voa && cargo test --release   # 44 tests (14 + 4 + 22 + 4 compile-fail), ~4 s
 node --test tests/burn-deposit-voa.test.mjs                            # 6 tests (JS parity)
 ```
 
@@ -288,6 +288,13 @@ primitives. No verification is mocked.
 | The anchor's outpoint consumed on the fast lane | Refused |
 | Checkpoint 2 without checkpoint 1; a replayed checkpoint | Refused; no-op |
 | A valid checkpoint followed by an invalid one; a bad witness after valid ones | Refused; the VOA is untouched |
+
+**Cross-batch persistence** (`tests/persistence.rs`, authentic chain). Each batch resumes from the committed
+`(root, count)` pair alone, encoded as the digest carries it, with an indexer mirror rebuilt from its persisted
+insertion-ordered log. Checkpoint 1–128 in batch 1; a generational rebase and a fast-lane consume between batches;
+checkpoint 129–256 in batch 2, anchored at what batch 1 added; the burn of transfer 258 in batch 3. Witnesses from
+an earlier batch fail against the advanced roots and are rebuilt. A failed batch leaves both the committed state
+and the indexer's planned mirror unchanged. The root depends on insertion order, so the indexer's log must keep it.
 
 **Break-it-on-purpose check.** Each of 15 deliberate defects makes at least one test fail: dropping the index
 bound, the consumed check, the bound-note refusal, the commitment binding, the header-chain anchor check, the hop or
@@ -334,7 +341,10 @@ record which spent notes were once tracked.
 0. **Self-audit before submission.** A first version of this crate took the canonical-block check as a caller
    predicate, took supply leaves as a caller slice, let any caller write entries labelled verified, applied
    checkpoint batches non-atomically, and admitted aliased witness indexes. Each was reproduced, fixed and
-   pinned by a regression test (§8). The same class of seam is what this entry criticizes in #107 (§7).
+   pinned by a regression test (§8). A later review found that the indexer mirror advanced while planning a batch
+   and could not be rolled back, so a failed batch would leave it ahead of the committed state (a liveness issue,
+   not a soundness one); it now keeps an insertion-ordered log, rebuilds from it and is cloneable, so a batch is
+   planned on a copy. The same class of seam is what this entry criticizes in #107 (§7).
 1. **No guest wiring.** §6 is a specification. No reflection ELF, digest or verifying key changes, and the stdin
    layout and assembler parity for the new sections are not exercised end to end.
 2. **No in-guest cycle measurement.** The per-hop figure is the repo's own; insert and anchor costs are estimates.
