@@ -433,7 +433,7 @@ console.log('closed: the page turns over by itself');
   ok(await seen('#done') && (await text(page, '#done-file')) === `phase2-${done.head_index}` && (await text(page, '#done-sha')) === last.file_sha256, 'it says it is closed, with the final file and its sha256');
   ok(!(await seen('#cta-go')) && !(await seen('#cta-reward')) && !(await seen('#join')) && !(await seen('.tile.slot')) && !(await seen('#rw-left')), 'nothing invites a contribution: no button, no command, no open place, no "more to come"');
   const hero = await text(page, '.hero');
-  ok(/The Praxis key is made/i.test(hero) && /took Succinct's setup for SP1 from 18 contributions to 283\. Then Bitcoin sealed it/.test(hero) && !/secret/i.test(hero) && !/Add yours|Help make|waiting|joined here/.test(hero), `the head says so (${hero.slice(0, 120)})`);
+  ok(/The Praxis key is made/i.test(hero) && /grew that from 18 contributions to 283\. Then Bitcoin sealed it/.test(hero) && /no longer have to trust the original 18/.test(hero) && !/secret/i.test(hero) && !/Add yours|Help make|waiting|joined here/.test(hero), `the head says so (${hero.slice(0, 120)})`);
   ok(!(await seen('#rewards')) && new URL(await page.getAttribute('#share-page', 'href')).searchParams.get('text').includes('is done'), 'no reward panel, and the Share button posts that it is done');
   ok((await page.$$('#tiles .tile:not(.slot)')).length === done.receipts.length && await seen('#chainview'), 'the wall and the chain stay');
   await page.fill('#find', '#19');
