@@ -6867,8 +6867,12 @@ async function ammRepairDoubledAdd(env, network) {
 
 // Pools the scan leaves as they are: no op is applied to them while they are held.
 const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
+// Self-custody mixer slots (T_SLOT_MINT: lock N sats, mint N raw units of the pool's asset) are a 1:1-sats mechanism
+// meant for a Bitcoin-pegged asset. On mainnet they, and new pool registrations (T_DEPOSIT pool_init), are permitted
+// only for an asset in this list; empty until one is added. Does not touch a pool or leaf registered before this gate.
 // Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
 const AMM_MAINNET_NEW_POOLS = new Set([]);
+const MIXER_MAINNET_SLOT_ASSETS = new Set([]);
 // Every mainnet pool follows reflection. (Tests that replay mainnet blocks with the scan applying ops turn this off.)
 const AMM_MAINNET_FOLLOW = { all: true };
 // The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
@@ -26475,6 +26479,7 @@ async function scanForEtches(env, network) {
         if (!td || td.kind !== 'pool_init') continue;
         const k = poolInitKey(network, td.asset_id, td.pool_denom);
         const existing = await env.REGISTRY_KV.get(k);
+        if (!existing && network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(td.asset_id)) continue;
         if (!existing) {
           await env.REGISTRY_KV.put(k, JSON.stringify({
             asset_id: td.asset_id,
@@ -26498,6 +26503,7 @@ async function scanForEtches(env, network) {
         // Supply tracking falls out of leaves_count − nullifiers_consumed.
         const sm = decodeTSlotMintPayload(decoded.payload);
         if (!sm) continue;
+        if (network === 'mainnet' && !MIXER_MAINNET_SLOT_ASSETS.has(sm.asset_id)) continue;
         const initRec = await env.REGISTRY_KV.get(poolInitKey(network, sm.asset_id, sm.denomination), 'json');
         if (!initRec) continue;
         // Network-tag must match the scan network (defends against cross-net replay
@@ -29478,7 +29484,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, ammFollowTick, ammFollowWriter, ammFollowedSet,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, MIXER_MAINNET_SLOT_ASSETS, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
