@@ -704,7 +704,7 @@ test('the eth_call verdict: a return is ok; a revert with a code or data is cert
   const call = [{ to: '0xb69f2584CBcFf99a58C4e7002E8b89Af54a6f4e2', data: '0x' }, 'latest'];
   try {
     answer([{ result: '0x' }]);
-    assert.deepEqual(await ethCallVerdict({}, call), { ok: true });
+    assert.deepEqual(await ethCallVerdict({}, call), { ok: true, result: '0x' });
     answer([429, { error: { code: 3, message: 'execution reverted', data: '0xd58aec58' } }]);
     assert.deepEqual(await ethCallVerdict({}, call), { ok: false, reverted: true, definite: true, data: '0xd58aec58' });
     answer([{ error: { code: -32000, message: 'execution reverted' } }]);
