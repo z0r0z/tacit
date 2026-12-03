@@ -93,7 +93,7 @@ async function delegate(who, to, rights = 'vote', over = {}) {
   return call('POST', '/governance/delegate', { delegate: c.delegate, rights: c.rights, issued: c.issued, eth_sig: over.sig || await signFor(sigFrom, govDelegateMessage(c)) });
 }
 async function open(proposer, title) {
-  const c = { network: NET, title, body: 'b', choices: ['Yes', 'No'], category: 'general', voting_ends_at: issuedNow() + 3 * 86400, quorum: '0', exec_target: '', exec_note: '' };
+  const c = { network: NET, title, body: 'b', choices: ['Yes', 'No', 'Abstain'], category: 'general', voting_ends_at: issuedNow() + 3 * 86400, quorum: '0', exec_target: '', exec_note: '' };
   const r = await call('POST', '/governance/proposals', { ...c, kind: 'public', eth_sig: await signFor(person(proposer), govEthProposeMessage(c)) });
   return r;
 }
@@ -191,7 +191,7 @@ test('a delegate votes with its own TAC and what was pointed at it when the prop
   assert.equal(mine.status, 200, JSON.stringify(mine.body));
   assert.equal(mine.body.weight, String(500n * TAC));
   p = await proposal(id);
-  assert.deepEqual(p.tally.totals, [String(150n * TAC), String(500n * TAC)], 'Yes: bob 100 + carol 50; No: alice 500');
+  assert.deepEqual(p.tally.totals, [String(150n * TAC), String(500n * TAC), '0'], 'Yes: bob 100 + carol 50; No: alice 500');
   assert.equal(p.tally.total_weight, String(650n * TAC), 'the same TAC, counted once');
   assert.equal(p.tally.voters, 2);
   assert.equal(p.tally.delegated_weight, String(50n * TAC));
