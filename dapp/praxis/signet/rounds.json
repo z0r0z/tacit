@@ -1,0 +1,16 @@
+{
+  "contracts": { "relay": null, "locks": null },
+  "rounds": [
+    {
+      "n": 1,
+      "outputKey": null,
+      "steps": [
+        { "id": "lock", "state": "now", "title": "Lock", "text": "A new Bitcoin key share is encrypted to a Groth16 proof statement and forgotten.", "facts": [["Unknowns", "849,401"], ["Checks", "5,688 and one per unknown"]] },
+        { "id": "paid", "state": "next", "title": "Pay", "text": "Signet coins are sent to the lock." },
+        { "id": "claimed", "state": "next", "title": "Claim", "text": "Sepolia checks the payment against signet's block headers and records who holds the claim." },
+        { "id": "opened", "state": "next", "title": "Open", "text": "The ceremony's sample proof opens the share." },
+        { "id": "spent", "state": "next", "title": "Spend", "text": "The opened key signs the coins away." }
+      ]
+    }
+  ]
+}
