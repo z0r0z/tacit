@@ -28,7 +28,7 @@ const WHY = 'Open your Tacit wallet to make ETH private. It stays open in this t
 export function pickWalletSheet(list) {
   return new Promise((resolve) => {
     let chosen = null;
-    const o = overlay({ title: 'Choose a wallet', top: true, onClose: () => resolve(chosen) });
+    const o = overlay({ title: 'Choose a wallet', top: true, wallet: true, onClose: () => resolve(chosen) });
     o.body.innerHTML = `<div class="picker">${list.map((w) => `<button class="way" type="button" data-uuid="${esc(w.uuid)}"><span class="way-t">${/^data:image\//.test(w.icon || '') ? `<img src="${esc(w.icon)}" alt="">` : ''}<span>${esc(w.name)}</span></span></button>`).join('')}</div>`;
     o.body.querySelectorAll('[data-uuid]').forEach((b) => { b.onclick = () => { chosen = b.dataset.uuid; o.close(); }; });
   });
@@ -50,7 +50,7 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
     // closed with a key open (the one the tab already held, opened again under the sheet) is a key opened; closed while a wallet is
     // being asked, the sign-in is cancelled, so a signature that arrives later opens nothing
     let current = null;
-    const o = overlay({ title: 'Wallet', top: true, onClose: () => { current?.cancel(); if (session.unlocked) resolve(); else reject(new Cancelled()); } });
+    const o = overlay({ title: 'Wallet', top: true, wallet: true, onClose: () => { current?.cancel(); if (session.unlocked) resolve(); else reject(new Cancelled()); } });
     const opt = (k, t, m, cls = '') => `<button class="opt${cls ? ` ${cls}` : ''}" type="button" data-in="${k}"><span class="opt-t">${t}</span><span class="opt-m">${m}</span></button>`;
     const way = (k, id, name, title) => `<button class="way" type="button" data-in="${k}" title="${esc(title)}">${mark(id)}<span>${name}</span></button>`;
     // a Tacit wallet this browser has opened: its address when it is known, and what opens it
@@ -59,31 +59,35 @@ export function signInSheet(session, { pick = pickWalletSheet, why = WHY, first 
       return opt(k, `${mark('tac')}${t ? `<span class="num">${esc(tacitShort(t))}</span>` : '<b>Tacit wallet</b>'}`,
         `${viaMark(w)}<span>Opens with ${via(w)}</span>${connected(w) ? '<span class="wl-on">connected</span>' : ''}`, `mine${main ? ' main' : ''}`);
     };
-    let rows;
+    let rows, alternatives;
     if (known || other) {
       const eth = way('eth', 'eth', 'Ethereum', 'MetaMask, Rabby, Rainbow, any browser wallet, or WalletConnect'), btc = canBtc ? way('btc', 'btc', 'Bitcoin', 'Xverse, Leather or UniSat') : '';
       // the Ethereum wallet connected here is already offered above, as what opens one of the wallets
       const tiles = (first === 'btc' ? [btc, eth] : [eth, btc]).filter((x) => x && !(x === eth && (connected(known) || connected(other))));
       rows = `<div class="lbl"><span>${known && other ? 'Open a wallet' : 'Open your wallet'}</span></div>
         ${known && other ? '<p class="note">Two separate wallets, each with its own address and balances.</p>' : ''}
-        ${known ? mine('known', known, true) : ''}${other ? mine('other', other, !known) : ''}
-        <div class="lbl"><span>Other ways in</span></div>
-        <div class="ways">${tiles.join('')}${pk ? way('passkey', 'key', 'Passkey', 'Touch ID, Windows Hello or a security key') : ''}</div>`;
+        ${known ? mine('known', known, true) : ''}${other ? mine('other', other, !known) : ''}`;
+      if (pk) tiles.push(way('passkey', 'key', 'Passkey', 'Touch ID, Windows Hello or a security key'));
+      alternatives = tiles.length ? `<div class="ways">${tiles.join('')}</div>` : '';
     } else {
       const eth = opt('eth', `${mark('eth')}Ethereum wallet`, here ? `${esc(short(here.address))} is connected here. Sign to open its Tacit wallet.` : sole ? `Continue with ${sole.named ? esc(sole.name) : 'your browser wallet'}.` : 'MetaMask, Rabby, Rainbow, or WalletConnect.', here || (sole && first !== 'btc') ? 'main' : '');
       const btc = canBtc ? opt('btc', `${mark('btc')}Bitcoin wallet`, `Xverse, Leather or UniSat${session.btcSeen && !session.btcSeen() ? ', once one is added to this browser' : ''}.`, first === 'btc' ? 'main' : '') : '';
-      rows = `${first === 'btc' ? btc + eth : eth + btc}
+      const leadBtc = first === 'btc' && canBtc;
+      rows = leadBtc ? btc : eth;
+      alternatives = `${leadBtc ? eth : btc}
         ${pk ? opt('passkey', `${mark('key')}Passkey`, 'Already made one? Touch ID, Windows Hello or a security key.') : ''}
         ${pk ? opt('new', `${mark('key')}No wallet yet? Create one`, 'Touch ID, Face ID or Windows Hello. Nothing to install.') : ''}`;
     }
     const links = [!here && session.canPair?.() ? '<button class="link" type="button" data-in="wc">WalletConnect</button>' : '', canPaste ? '<button class="link" type="button" data-in="paste">Paste a key</button>' : '', pk && (known || other) ? '<button class="link" type="button" data-in="new">New passkey wallet</button>' : ''].join('');
     o.body.innerHTML = `${why ? `<p class="lede-s">${esc(why)}</p>` : ''}<div class="opts">
       ${rows}
+      ${alternatives.trim() || links ? `<details class="more-in" open><summary>Other ways to sign in</summary>
+        ${alternatives}${links ? `<p class="more">${links}</p>` : ''}
+        ${canPaste ? '<form class="amt" hidden><input type="password" placeholder="64-character Tacit key" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="submit" data-in="key">Open</button></form>' : ''}
+      </details>` : ''}
       ${away ? `<p class="note">The wallet open on tacit.finance was opened another way (${canBtc ? 'a key saved in the browser' : 'a Bitcoin wallet or a key saved in the browser'}). That one opens on <a href="/">tacit.finance</a>${canPaste ? ', or paste its key here' : ''}.</p>` : ''}
       <p class="note err" role="alert" hidden></p>
       <p class="note wait" role="status" hidden></p>
-      ${links ? `<p class="more">${links}</p>` : ''}
-      ${canPaste ? '<form class="amt" hidden><input type="password" placeholder="64-character Tacit key" autocomplete="new-password" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Tacit key"><button class="link" type="submit" data-in="key">Open</button></form>' : ''}
     </div>`;
     const paste = o.body.querySelector('form.amt'), err = o.body.querySelector('.note.err'), wait = o.body.querySelector('.note.wait'), more = o.body.querySelector('.more');
     let line = null;
