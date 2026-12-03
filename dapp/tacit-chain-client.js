@@ -195,7 +195,8 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
   if (!cfg) throw new Error('tacit chain: not deployed');
   const call = async (sig, args = '') => strip(await rpcCall('eth_call', [{ to: cfg.blocks, data: '0x' + sel(sig) + args }, 'latest']));
   const api = async (method, path, body, base = cfg.leader) => {
-    const r = await fetchImpl(base + path, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(method === 'GET' ? 30e3 : 90e3) });
+    // (the header only with a body: on a read it made the browser ask leave first, a round trip for every page of notes)
+    const r = await fetchImpl(base + path, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(method === 'GET' ? 30e3 : 90e3) });
     const j = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, ...j };
   };
@@ -287,10 +288,29 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
     load();
   }
 
+  // A long first read is kept as it goes, so a page left half way through does not start it again. This record is only where the next read takes up from
+  // and what it had found by then: no balance is told from it (the notes found are not yet checked for being spent, which the finished read does).
+  const partKey = (K) => `${notesKey(K)}:part`;
+  const partRead = (K) => {
+    try {
+      const j = JSON.parse(storage?.getItem(partKey(K)) || 'null');
+      if (j && j.start === K.st.next && Number.isSafeInteger(j.next) && j.next > j.start) return { next: j.next, found: j.found.map((n) => ({ index: n.index, value: BigInt(n.value), s: n.s, leaf: BigInt(n.leaf) })) };
+    } catch { }
+    return null;
+  };
+  const partKeep = (K, next, found) => {
+    try {
+      storage?.setItem(partKey(K), JSON.stringify({ start: K.st.next, next, found: found.map((n) => ({ index: n.index, value: String(n.value), s: hx(n.s), leaf: String(n.leaf) })) }));
+      storage?.setItem(leavesKey(), w.leavesKept());
+    } catch { }
+  };
   async function scan() {
     await ready();
     for (const K of sets()) {
-      const r = await w.scan(K.k, leader, { from: K.st.next, known: K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) })) });
+      const part = partRead(K), had = K.st.notes.map((n) => ({ ...n, s: hexBytes(n.s) }));
+      const have = new Set(had.map((n) => n.index));
+      const known = part ? [...had, ...part.found.filter((n) => !have.has(n.index)).map((n) => ({ ...n, s: hexBytes(n.s) }))] : had;
+      const r = await w.scan(K.k, leader, { from: part ? part.next : K.st.next, known, onPage: ({ next, mine, pages }) => { if (pages % 4 === 0) partKeep(K, next, mine); } });
       const from = K.st.next, stored = (n) => ({ index: n.index, value: n.value, s: hx(n.s), leaf: n.leaf, nullifier: n.nullifier });
       K.st.next = Math.max(K.st.next, r.next);
       K.st.notes = r.notes.map(stored);
@@ -301,6 +321,7 @@ export function makeChainClient({ cfg, rpcCall, priv, system, root = undefined, 
       if (from === 0) K.st.hist = true;
     }
     save();
+    for (const K of sets()) try { storage?.removeItem?.(partKey(K)); } catch { }
     return balance();
   }
   const myKey = () => hx(secp.getPublicKey(priv, true));

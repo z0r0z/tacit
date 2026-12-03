@@ -23,7 +23,7 @@ watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
 //   is never landed, that the notes held at the proposal's snapshot clear a tier. The amount stays private; the vote itself (choice, tier, the nullifier of each note it used) is public.
 // Each chain's vote is its own, counted in one tally; this page shows the sides apart.
 const TACIT_URL = '/tacit.js?cb=56664f6d';
-const CHAIN_URL = '/govern/chain.js?cb=fa4d0b9d';
+const CHAIN_URL = '/govern/chain.js?cb=77424806';
 const TAC_BASE = 10n ** 8n;
 const q = (p) => `${API}/governance${p}${p.includes('?') ? '&' : '?'}network=${GOV_NETWORK}`;
 const S = {
