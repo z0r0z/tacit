@@ -4,6 +4,18 @@
 // so no transaction of the leader's stands before the call in nonce order, and sends the call as soon as the new epoch's first block is
 // seen. Pure but for what it is given, so tested: tests/tacit-leader-seed.test.mjs.
 
+import { send, suggestedTip, seedTip } from './rpc.mjs';
+import { selector } from './abi.mjs';
+
+/// The gas limit of the call that keeps a seed. It is sent on the epoch's first block, where `turn` writes nothing, so an estimate made there
+/// is about 27,000 and the call mined a block later, which writes the seed, needs about 50,000. Only the gas used is paid for.
+export const TURN_GAS = 120_000;
+
+/// Sends `turn()` to the seats at `turns` from `key`: → the receipt.
+export async function sendTurnCall(rpc, key, turns, { chainId }) {
+  return send(rpc, key, turns, selector('turn()'), { chainId, tip: seedTip(await suggestedTip(rpc)), gas: TURN_GAS });
+}
+
 /// Where block `b` (the latest) stands for an epoch of `len` blocks whose seed is kept in its blocks 1 to `seedBlocks`: 'send' (b is one of
 /// the epoch's blocks 0 to seedBlocks - 1, so a call sent now is mined in time), 'near' (the next epoch begins within `lead` blocks), 'idle'.
 export function seedPhase(b, len, seedBlocks, lead = 5) {

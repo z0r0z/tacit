@@ -36,7 +36,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keccak_256 } from '../dapp/vendor/tacit-deps.min.js';
 import { decode, decodeLand, landInputFromTrace, landCalldata, selector, encode, hexOf, bytesOf } from './abi.mjs';
-import { makeRpc, send as sendTx, addressOf, num, suggestedTip, seedTip } from './rpc.mjs';
+import { makeRpc, send as sendTx, addressOf, num, suggestedTip } from './rpc.mjs';
 import { feeTerms, readPrice, makeFeeDesk, admitPaying, blockReady, landCover } from './fees.mjs';
 import { archiveEntry, loadArchive } from './archive.mjs';
 import { hopsIn, hopKey, makeHopLedger, sweepHops } from './hops.mjs';
@@ -46,7 +46,7 @@ import { nodeEnv } from './node-env.mjs';
 import { makeBoardProver } from '../worker-relay/src/lib/board-prover.js';
 import { blobLists, makeBlobReader, makeRetries, MAINNET_GENESIS } from './blobs.mjs';
 import { queueTake, backlogged } from './queue.mjs';
-import { makeSeedKeeper } from './seed.mjs';
+import { makeSeedKeeper, sendTurnCall } from './seed.mjs';
 
 // one transaction at a time from the leader's key, so the seed's, a sweep's, a landing's and the hops' never take the same nonce
 let txLock = Promise.resolve();
@@ -419,10 +419,11 @@ const seedKeeper = makeSeedKeeper({
   },
   seedOf: async (e) => (await view('seedAt(uint256)', ['bytes32'], [e], await seedTurns()))[0],
   withLock: withTxLock,
-  // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this)
+  // the call has a few blocks to land in: its tip follows the going rate, from 1 gwei (a landing is paid more by the call's cost than this),
+  // and its gas limit is fixed (seed.mjs)
   sendTurn: async () => {
     seedChain ??= num(await rpc.call('eth_chainId'));
-    return sendTx(rpc, KEY, await seedTurns(), selector('turn()'), { chainId: seedChain, tip: seedTip(await suggestedTip(rpc)) });
+    return sendTurnCall(rpc, KEY, await seedTurns(), { chainId: seedChain });
   },
   log,
 });

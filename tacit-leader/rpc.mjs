@@ -62,25 +62,26 @@ export function seedTip(going) {
   return t < 1_000_000_000n ? 1_000_000_000n : t > 5_000_000_000n ? 5_000_000_000n : t;
 }
 
-/// Signs and sends a call to `to` with `data` from `priv`, waits for its receipt: → the receipt.
 /// The priority fee to offer: the node's suggestion (eth_maxPriorityFeePerGas), kept within [0.01, 2] gwei, 0.1 gwei if it has none.
 export async function suggestedTip(rpc) {
   const t = await rpc.call('eth_maxPriorityFeePerGas').then((x) => BigInt(x), () => 100_000_000n);
   return t < 10_000_000n ? 10_000_000n : t > 2_000_000_000n ? 2_000_000_000n : t;
 }
 
-export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true } = {}) {
+/// Signs and sends a call to `to` with `data` from `priv`, waits for its receipt: → the receipt. Its gas limit is the node's estimate times
+/// `gasPad`, or `gas` as given: for a call whose cost at the block it is estimated on is not its cost at the block it is mined in.
+export async function send(rpc, priv, to, data, { chainId, gasPad = 1.25, tip = null, wait = true, gas = null } = {}) {
   const from = addressOf(priv);
   const [nonce, block, est, suggested] = await Promise.all([
     rpc.call('eth_getTransactionCount', [from, 'pending']),
     rpc.call('eth_getBlockByNumber', ['latest', false]),
-    rpc.call('eth_estimateGas', [{ from, to, data: hexOf(data) }]),
+    gas == null ? rpc.call('eth_estimateGas', [{ from, to, data: hexOf(data) }]) : null,
     tip == null ? suggestedTip(rpc) : null,
   ]);
   tip ??= suggested;
   const base = BigInt(block.baseFeePerGas || 0);
   const maxFee = base * 2n + tip;
-  const { raw, hash } = evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: BigInt(Math.ceil(num(est) * gasPad)), to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
+  const { raw, hash } = evmTx.signEip1559({ chainId, nonce: BigInt(nonce), maxPriorityFeePerGas: tip, maxFeePerGas: maxFee, gasLimit: gas == null ? BigInt(Math.ceil(num(est) * gasPad)) : BigInt(gas), to, value: 0n, data: hexOf(data) }, hexOf(bytesOf(priv)).slice(2));
   const txHash = await rpc.call('eth_sendRawTransaction', [raw]);
   if (!wait) return { hash: txHash };
   // looked for each second: a block lands (and its payouts follow) as soon as Ethereum includes it
