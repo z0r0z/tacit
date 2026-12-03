@@ -230,12 +230,6 @@ services:
       # nearly every op for about the gap (an unwrap sat 46 s before it was offered to a GPU) for a saving of one settle's gas on the few that did share one.
       - key: SETTLE_BATCH_WAIT_MAX_SECS
         value: "15"
-      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Measured over
-      # 37 settles (2026-10-16): the ones that land at the first tip do so inside ~50 s, the rest sat out the whole 90 s and
-      # landed within seconds of the repeat, so a shorter round brings a third of settles forward by ~40 s for the few that
-      # would have landed late at the low tip paying the higher one.
-      - key: SETTLE_RECEIPT_WAIT_MS
-        value: "48000"
       # Tacit's prover board first (lib/board-prover.js): a settle proof is offered to the workers pulling from the API's
       # /prover/* routes (worker/src/prover-board.js, tokens in the API's PROVER_WORKER_TOKENS) for PROVER_BOARD_WAIT_SECS,
       # then goes to the prover network as before. Off until a worker runs.
@@ -247,7 +241,9 @@ services:
       # the public mempool; several endpoints mean one refusing a valid tx does not discard a paid proof.
       - key: SETTLE_RPC_URLS
         value: "https://rpc.flashbots.net/fast?hint=hash,https://rpc.mevblocker.io/fullprivacy,https://rpc.beaverbuild.org,https://rpc.titanbuilder.xyz,https://rpc.lightspeedbuilder.info"
-      # Rounds of a few blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks.
+      # How long a submitted settle is given to land before the next round repeats it with three times the tip. Rounds of a few
+      # blocks, not a minute: with five routes a settle that is going to be included is, within two or three blocks. Listed once:
+      # of two entries for a key, the 2026-12-03 blueprint sync took the first.
       - key: SETTLE_RECEIPT_WAIT_MS
         value: "24000"
       - key: SETTLE_LATE_WAIT_MS
