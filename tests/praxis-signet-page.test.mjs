@@ -46,7 +46,7 @@ const RECORD = {
 };
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
 const lockWords = ({ holder = HOLDER, sats = 10000, burned = false } = {}) =>
-  '0x' + word(burned ? 0 : holder) + word(sats) + word(HOLDER) + word(1_800_000_000) + word('0x' + PAID) + word(burned ? 7 : 0);
+  '0x' + word(burned ? 0 : holder) + word(sats) + word(HOLDER) + word('0x' + PAID) + word(burned ? 7 : 0);
 
 const json = (body) => ({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
 const plain = (body) => ({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: String(body) });

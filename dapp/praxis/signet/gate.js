@@ -8,7 +8,7 @@ export const SELECTOR = {
 };
 export const TOPIC = {
   published: '0xd1d12debf2dfa2d82b1bf79bd9640d925a62fc8a9fb8b27d5561cfb9ae222047',
-  reserved: '0x016063da56d78b6963a5f4acf562b70a414e6aa0ca73eacae9ea68c962a93fae',
+  reserved: '0x4963513eca575aba66fdcd25f267aae85958fe6fb97e75fa25d783f1a091a221',
   claimed: '0x09dc69381014d61c24bc5578732f8833eb039f947ae62129ecf9d830f25a1d1e',
   burned: '0x40eae64ba84de4e66b25187e5fb099f317db74961a411760355a4ebed5b2810f',
   transferred: '0x7b97c62130aa09acbbcbf7482630e756592496f1759eaf702f469cf64dfb7794',
@@ -64,9 +64,8 @@ export function parseLock(result) {
   const w = strip0x(result).match(/.{64}/g);
   const address = (x) => '0x' + x.slice(24);
   return {
-    holder: address(w[0]), sats: BigInt('0x' + w[1]), reserver: address(w[2]),
-    reservedUntil: Number(BigInt('0x' + w[3])), deposit: w[4], redeemKey: w[5],
-    claimed: BigInt('0x' + w[4]) !== 0n, burned: BigInt('0x' + w[5]) !== 0n,
+    holder: address(w[0]), sats: BigInt('0x' + w[1]), reserver: address(w[2]), deposit: w[3], redeemKey: w[4],
+    claimed: BigInt('0x' + w[3]) !== 0n, burned: BigInt('0x' + w[4]) !== 0n,
   };
 }
 
