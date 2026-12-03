@@ -85,7 +85,7 @@ async function esplora(path, text = false) {
   throw new Error('explorers');
 }
 let burnKit = null;
-const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=5a017049'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
+const readKit = () => (burnKit ||= Promise.all([import('/burn-deposit-bitcoin.js?cb=9101d587'), import('/confidential-crosslane-guard.js?cb=1f92a331')]));
 const tripDeps = {
   look: async (txid) => {
     const j = await esplora(`/tx/${txid}`);

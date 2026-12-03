@@ -854,6 +854,9 @@ export function makeBurnDepositKit({ secp, keccak256, sha256 }) {
     if (!eqBytes(merklePathRoot(cbTxid, cbTxidSiblings, 0), txidRoot)) return 'no';
     const cc = coinbaseCommitment(coinbase);
     if (!cc) return coinbaseCommitmentOutput(coinbase) ? 'abort' : 'no';
+    // A block's two trees have one depth: the wtxid path is as long as the coinbase's, and the index is a position within it.
+    const depth = cbTxidSiblings.length;
+    if (wtxidSiblings.length !== depth || (txIndex >>> 0) >= 2 ** Math.min(depth, 32)) return 'no';
     const wroot = merklePathRoot(dsha(tx), wtxidSiblings, txIndex);
     return eqBytes(dsha(cat([wroot, cc.reserved])), cc.commitment) ? 'ok' : 'no';
   }
