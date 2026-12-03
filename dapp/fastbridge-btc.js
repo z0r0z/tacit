@@ -20,7 +20,7 @@ const DUST = 546;
 const ZERO_AUTH = '0x' + '00'.repeat(32);
 const KNOWN = /already (in|known)|txn-already|already in block|already exists|duplicate/i;
 
-export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
+export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGetStorageAt, poolAddress, binding, keccak256, secp, fetchImpl = fetch, timeoutMs = 20000, feeTarget = '3', minFeeRate = 1, retryMs = 1500, feeFreshMs = 60000, feeStaleMs = 2 * 3600000, feeRetryMs = 15000, soloFeeCeiling = 300, ownBase = null, nowMs = Date.now, log = () => {}, boundNotes = false, maxReads = 8, coolMs = 20000, coolMaxMs = 5 * 60000 }) {
   const list = bases.map((b) => b.replace(/\/$/, ''));
   const wallet = { pub: prims.wallet.pub, priv: prims.wallet.priv, xonly: prims.wallet.pub.slice(1) };
   const address = prims.wallet.address();
@@ -306,7 +306,7 @@ export function makeEsploraBtcChain({ bases, tacit, prims, builder, pool, ethGet
     if (ok !== true) { try { log({ level: 'warn', msg: 'a note is not valid', note: `${a}:${b}`, rejected: [...reasons].filter(([, v]) => v === 'invalid').slice(0, 3).map(([k]) => k), unread: [...reasons].filter(([, v]) => v === 'fetch-failed').length }); } catch { /* a log that fails is not a reason to answer otherwise */ } }
     return ok;
   };
-  const resolveNote = tacit ? makeNoteResolver({ validateOutpoint: validate, txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx }) : null;
+  const resolveNote = tacit ? makeNoteResolver({ validateOutpoint: validate, txOutputEnvelope: tacit.txOutputEnvelope, getParentEnvelopeData: tacit.getParentEnvelopeData, fetchTx, bound: boundNotes }) : null;
 
   // Whether a note the lock spends is already consumed on Ethereum, as the wallet asks before it spends a note. A reason
   // when it is (or cannot be told), null when the pool shows none of the note's identities spent.

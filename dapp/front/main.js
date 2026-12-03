@@ -3182,7 +3182,7 @@ const noteLanded = (wei) => {
   if (v) v.textContent = fmt((P.scan ? BigInt(P.scan.eth.value) : lastSeen('teth') ?? 0n) + P.coming, 8, 6);
   dashSoon();
 };
-function resetPrivate() { fastForget(); for (const k of Object.keys(FLASH)) delete FLASH[k]; P.scan = null; P.scanning = null; P.full = null; P.err = null; P.coming = 0n; DEV.W = null; DEV.bal = null; DEV.key = null; DEV.quote = null; DEV.gq = {}; DEV.err = null; DEV.self = false; Object.assign(TK, { W: null, key: null, bal: null, at: 0, err: null, syncing: null, keys: null, quote: null, qFail: 0, self: false }); Object.assign(LOCK, { rec: null, state: null, lm: null, bonds: [], list: [], pick: null, found: null, repayOver: null, q: null, gone: null, unlockAsk: null, swept: null }); Object.assign(LK, { at: 0, pub: null, mine: [], back: [], scanning: null }); Object.assign(BTC, { pub: null, at: 0, err: null, share: null, sp: null, held: [], got: 0, part: false });
+function resetPrivate() { fastForget(); tfForget(); for (const k of Object.keys(FLASH)) delete FLASH[k]; P.scan = null; P.scanning = null; P.full = null; P.err = null; P.coming = 0n; DEV.W = null; DEV.bal = null; DEV.key = null; DEV.quote = null; DEV.gq = {}; DEV.err = null; DEV.self = false; Object.assign(TK, { W: null, key: null, bal: null, at: 0, err: null, syncing: null, keys: null, quote: null, qFail: 0, self: false }); Object.assign(LOCK, { rec: null, state: null, lm: null, bonds: [], list: [], pick: null, found: null, repayOver: null, q: null, gone: null, unlockAsk: null, swept: null }); Object.assign(LK, { at: 0, pub: null, mine: [], back: [], scanning: null }); Object.assign(BTC, { pub: null, at: 0, err: null, share: null, sp: null, held: [], got: 0, part: false });
   try { for (const x of Object.values(HOLD.byKey)) x.w = {}; FARM.positions = null; FARM.wtac = null; FARM.left = null; FARM.jm = null; FARM.auto = {}; FARM.paid = null; for (const k of Object.keys(JOIN)) delete JOIN[k]; } catch { }
   dropTacitKey();
   if (!S.key) { tabKeyClear(); try { sessionStorage.removeItem('tacit-tac-seen-v1'); } catch { } }
@@ -6622,7 +6622,7 @@ async function openAddresses() {
     await sleep(100);
   }
 }
-const bswMod =lazy(() => import('/btcswap-page.js?cb=bbc39848'));
+const bswMod =lazy(() => import('/btcswap-page.js?cb=770133c4'));
 const BSW = { pub: null, s: null, say: null, recs: [] };
 const bswHas = (pub) => { try { return Object.keys(localStorage).some((k) => k.startsWith(`tacit-btcswap-v1:mainnet:${pub}:`)); } catch { return false; } };
 async function bswOpen() {
@@ -6673,6 +6673,7 @@ const fastWants = lazy(async () => {
 let fastAt = 0;
 async function fastTick(first = false) {
   fastTend();
+  tfResume();
   const pub = S.key?.pubHex, kept = pub ? store.get(`tacit-fastbridge-want-v1:${pub}`) : null;
   if (!kept || !(Number(kept.until) > Date.now() / 1000) || store.get(FAST_TOLD) === `${pub}:${kept.at}`) return;
   if (!first && Date.now() - fastAt < 5 * 60e3) return;
@@ -6691,7 +6692,10 @@ const FAST_OFF = 'tacit-fast-route-off-v1';
 try { const q = new URLSearchParams(location.search).get('fast'); if (q === '0') store.set(FAST_OFF, 1); else if (q === '1') store.set(FAST_OFF, null); } catch {}
 const fastOn = () => !store.get(FAST_OFF);
 const FASTR = { route: null, pub: null, fr: null, frP: null, offers: new Map(), slow: null, stop: null, recs: [], open: new Set() };
-const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=430fa99c'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const fastMods = lazy(() => Promise.all([import('/fast/route.js?cb=7da579ca'), import('/fast/wire.js?cb=e1991c0c'), fetch('/fast/lp.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}))]));
+const TF = { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '', open: new Set() };
+const TF_KEPT = (pub) => `tacit-fastbridge-teth-v1:mainnet:${pub}:`;
+function tfForget() { TF.stop?.(); Object.assign(TF, { pub: null, sP: null, at: 0, p: null, offer: null, recs: [], stop: null, starting: false, sure: 0, say: '' }); TF.open.clear(); }
 function fastForget() { FASTR.stop?.(); Object.assign(FASTR, { pub: null, fr: null, frP: null, stop: null, recs: [], slow: null }); FASTR.offers.clear(); FASTR.open.clear(); }
 function fastRoute() {
   const pub = S.key?.pubHex;
@@ -12307,6 +12311,115 @@ async function readyUse(pub, i) {
   } catch (e) { toast(readySays(e), true); }
   paintHxQ();
 }
+// tETH brought back through a provider (fast/wire.js openTeth): offered on the tETH card only while one is online, and followed until it ends.
+function tfKey(pub) { if (TF.pub !== pub) { tfForget(); TF.pub = pub; } }
+function tfSession(pub) {
+  tfKey(pub);
+  return (TF.sP ||= (async () => {
+    const [, wire] = await fastMods(), ux = await getUx();
+    return withKey((T) => wire.openTeth({ T, withKey: (fn) => withKey(fn, pub), ux, priv: walletPriv(), pubHex: pub, wallet: () => S.provider || null }), pub);
+  })().catch((e) => { if (TF.pub === pub) TF.sP = null; throw e; }));
+}
+const tfCap = (t) => (t.available != null && t.available < t.maxAmount ? t.available : t.maxAmount);
+async function tfOffer(pub) {
+  const [, wire, lists] = await fastMods();
+  const providers = (await wire.discoverProviders({ ...lists, assets: wire.TETH_PAIR })).filter((p) => p.id !== pub);
+  if (!providers.length) return null;
+  const s = await tfSession(pub), most = await s.most();
+  const cap = providers.reduce((a, p) => (tfCap(p.terms) > a ? tfCap(p.terms) : a), 0n), amount = most < cap ? most : cap;
+  const takers = providers.filter((p) => amount >= p.terms.minAmount && amount <= tfCap(p.terms));
+  if (amount <= 0n || !takers.length) return null;
+  const r = await s.quoteAll(takers, amount);
+  const x = r.quotes.find((q) => !q.quote.takeAbove && !q.quote.aboveTerms);
+  return x ? { ...x, amount } : null;
+}
+function tfLoad(force = false) {
+  const pub = S.key?.pubHex;
+  if (!pub || !fastOn()) return Promise.resolve();
+  tfKey(pub);
+  if (TF.p) return TF.p;
+  if (!force && TF.at && Date.now() - TF.at < 120e3) return Promise.resolve();
+  return (TF.p = tfOffer(pub).then((o) => { if (TF.pub === pub) { TF.offer = o; TF.at = Date.now(); } }, () => { if (TF.pub === pub) { TF.offer = null; TF.at = Date.now(); } })
+    .finally(() => { if (TF.pub === pub) TF.p = null; paintHxQ(); }));
+}
+const tfAmt = (v) => fmt(BigInt(v), 8, 6);
+const tfWords = (s) => String(s || '').replace(/Your TAC/g, 'Your tETH').replace(/\bTAC\b/g, 'ETH');
+const tfMins = (q) => 10 * Math.max(1, Number(q.minConfs) || 1) + 5;
+function tfView() {
+  const o = TF.offer, recs = TF.recs.filter((r) => !r.ended || Date.now() / 1000 - r.created < 6 * 3600).slice(0, 4), busy = recs.some((r) => !r.ended);
+  return html`${o && !busy ? html`<span class="hx-hv">A provider can bring ${tfAmt(o.amount)} tETH back to your private balance in about ${tfMins(o.quote)} minutes: you get ${tfAmt(o.quote.evmAmount)} ETH, and Bitcoin takes a small fee in sats.</span><span class="hx-do"><button class="link" type="button" data-tfgo>${TF.sure ? 'Yes, bring it back' : 'Bring back fast'}</button></span>` : ''}${TF.say ? html`<span class="hx-hv" role="status">${TF.say}</span>` : ''}${recs.map((r) => html`<span class="hx-hv"><b>${tfWords(r.title)}</b>: ${tfAmt(r.amount)} tETH${r.receive && r.receive !== '0' ? html` → ${tfAmt(r.receive)} ETH` : ''}. ${tfWords(r.detail)}${r.phase === 'refunded' ? ' It can be used again once Bitcoin’s proof reaches it, about 5 hours.' : ''}${r.error && !r.ended ? html` <span class="err">${r.error}</span>` : ''}${r.lockTxid ? html` <a href="${MEMPOOL}/tx/${r.lockTxid}" target="_blank" rel="noopener noreferrer">Bitcoin lock ↗</a>` : ''}</span>`)}`;
+}
+const tfSays = (e) => {
+  const m = String(e?.message || e);
+  return /none of this key|cannot be locked/.test(m) ? 'None of this tETH can be locked yet: it waits for Bitcoin’s proof to reach it.'
+    : /cannot hold that amount|cannot take|not taking/.test(m) ? 'The provider cannot take that amount right now. Try again shortly.'
+    : /already part of a swap/.test(m) ? 'This tETH is already on its way back.' : readySays(e);
+};
+async function tfGo(pub) {
+  const o = TF.offer;
+  if (!o || TF.starting) return;
+  TF.starting = true;
+  const mine = () => TF.pub === pub && S.key?.pubHex === pub;
+  try {
+    const s = await tfSession(pub), who = o.provider?.name || 'the provider';
+    if (!(TF.sure && Date.now() - TF.sure < 180e3)) {
+      const c = await s.cost(o);
+      if (!mine()) return;
+      if (c.short) { TF.say = `This needs about ${Number(c.need).toLocaleString('en-US')} sats of BTC at your Bitcoin address for its fee; it holds ${Number(c.have).toLocaleString('en-US')}.`; return; }
+      TF.sure = Date.now();
+      TF.say = `This locks ${tfAmt(o.amount)} tETH on Bitcoin until ${who} has paid you ${tfAmt(o.quote.evmAmount)} ETH in your private balance${c.total ? `, for about ${Number(c.total).toLocaleString('en-US')} sats in Bitcoin fees` : ''}. If it does not pay, the lock returns to your address after about a day. Anything left of the notes used comes back to your Bitcoin address, usable again in about 5 hours. Press again to start.`;
+      return;
+    }
+    TF.sure = 0;
+    if (!(Number(o.quote.validUntil) > Date.now() / 1000 + 150)) {
+      await tfLoad(true);
+      const n = TF.offer;
+      if (!n || n.amount !== o.amount || BigInt(n.quote.evmAmount) < BigInt(o.quote.evmAmount)) { TF.say = 'The quote changed: look at it again.'; return; }
+    }
+    TF.say = 'Locking your tETH on Bitcoin…';
+    paintHxQ();
+    await s.start({ quotes: [TF.offer || o] });
+    if (!mine()) return;
+    TF.offer = null; TF.at = Date.now();
+    TF.say = 'Started. Keep this page open: it takes each step as Bitcoin confirms.';
+    tfTend();
+    setTimeout(() => loadBridged(true, XA.teth).then(() => paintHxQ(), () => {}), 3000);
+  } catch (e) { if (mine()) TF.say = tfSays(e); }
+  finally { if (TF.pub === pub) TF.starting = false; paintHxQ(); }
+}
+function tfTend() {
+  const pub = S.key?.pubHex;
+  if (!pub || TF.stop || !fastOn()) return;
+  tfKey(pub);
+  TF.stop = () => {};
+  tfSession(pub).then((s) => {
+    if (TF.pub !== pub) return;
+    TF.stop = s.run({ onChange: (list) => {
+      if (TF.pub !== pub) return;
+      TF.recs = list;
+      for (const r of list) {
+        if (!r.ended) { TF.open.add(r.id); continue; }
+        if (!TF.open.delete(r.id) || r.returned) continue;
+        TF.say = '';
+        toast(`${tfAmt(r.receive)} ETH arrived in your private balance.`);
+        scanPrivate(true).catch(() => {}); dashSoon();
+      }
+      paintHxQ();
+    } });
+  }).catch(() => { if (TF.pub === pub) TF.stop = null; });
+}
+// a swap kept in this browser and not finished is taken up again when the page opens
+function tfResume() {
+  const pub = S.key?.pubHex;
+  if (!pub || TF.stop || !fastOn()) return;
+  try {
+    const p = TF_KEPT(pub);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(p) && !['done', 'refunded', 'counter-took', 'aborted'].includes(JSON.parse(localStorage.getItem(k))?.phase)) return tfTend();
+    }
+  } catch {}
+}
 const tbpBack = () => { const b = TBP.v?.back; return b && !b.paid ? { first: dayShort(b.first), by: dayShort(b.day), open: utcDay(now()) <= b.day } : null; };
 const tbpUntil = () => (TBP.v?.endSec ? ` until ${dayShort(Math.floor(TBP.v.endSec / 86400))}` : '');
 function tbpLine(pub, notes) {
@@ -12326,6 +12439,7 @@ function hxHaveTb(el, pub, a = XA.teth) {
   const notes = xbUnspent(b?.notes || []).filter((n) => n.amount != null), ready = notes.filter(xbReady), sum = (xs) => xs.reduce((a, n) => a + BigInt(n.amount), 0n);
   const bound = a === XA.teth ? xrOf(pub) : [], all = [...notes, ...bound];
   if (a === XA.teth && looked && b?.notes && S.key?.pubHex === pub) loadReady().catch(() => {});
+  if (a === XA.teth && ready.length && S.key?.pubHex === pub) tfLoad().catch(() => {});
   const icon = html`<svg class="tk" aria-hidden="true"><use href="#${a.icon}"/></svg>`;
   el.hidden = false;
   const view = (!looked ? html`<span class="hx-pl">${icon}<span>${a.ticker} you bridge to Bitcoin is read from your key.</span><button class="link" type="button" id="hx-tb-look">Look for it</button></span>`
@@ -12333,12 +12447,14 @@ function hxHaveTb(el, pub, a = XA.teth) {
     : !b?.notes ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
     : all.length ? html`<span class="hx-pl">${icon}<span><b>${fmt(sum(all), xdec(a), a.dp)} ${a.ticker}</b> on Bitcoin, in ${all.length} note${all.length === 1 ? '' : 's'}</span></span>
         <span class="hx-hv" ${notes.length ? '' : 'hidden'}>${ready.length === notes.length ? 'All of it can come back now. Each note comes back whole.' : `${ready.length ? `${ready.length} of them can come back now (${fmt(sum(ready), xdec(a), a.dp)} ${a.ticker}). ` : 'None can come back yet. '}${[...new Set(notes.filter((n) => !xbReady(n)).map(xbWhy))].join(' ')}`}</span>
-        ${notes.length ? html`<span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>` : ''}${a === XA.teth ? readyView(pub, notes) : ''}${a === XA.teth ? tbpLine(pub, all) : ''}`
+        ${notes.length ? html`<span class="hx-do"><button class="link" type="button" data-hxin="send:${a.runtime ? `xb${a.key.slice(1)}` : a === XA.tac ? 'tacb' : `xb${a.key}`}">Send ${a.ticker} on Bitcoin</button></span>` : ''}${a === XA.teth ? html`${TF.pub === pub ? tfView() : ''}${readyView(pub, notes)}${tbpLine(pub, all)}` : ''}`
     : a === XA.teth && (XR.pub !== pub || !XR.at) ? html`<span class="hx-pl">${icon}<span>Reading your ${a.ticker} on Bitcoin…</span></span>`
     : html`<span class="hx-pl">${icon}<span>No bridged ${a.ticker} on this key’s Bitcoin address.</span></span>`);
   if (el.__h !== view.s) { el.__h = view.s; mount(el, view); }
   const look = $('#hx-tb-look');
   if (look) look.onclick = () => { XB.asked = pub; XB.err = null; loadBridged(true, a).then(() => paintHxQ(), () => paintHxQ()); paintHxQ(); hxStay(el); };
+  const fast = $('[data-tfgo]', el);
+  if (fast) fast.onclick = () => busy(fast, () => tfGo(pub));
   const join = $('[data-btchold]', el);
   if (join) join.onclick = () => busy(join, () => tbpJoin());
   const make = $('[data-ready-make]', el);
@@ -14493,7 +14609,7 @@ function swcBar(k) {
   const s = SWC_SECS[k];
   if (s) proveBar(q, typeof s === 'function' ? s() : s);
 }
-const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=6f157a2a').catch((e) => { SWC.p = null; throw e; }));
+const swcLoad = () => (SWC.p ||= import('/swap/card.js?cb=ba94cfbe').catch((e) => { SWC.p = null; throw e; }));
 const hxActionWarm = () => { swcLoad().catch(() => {}); hxWarm(); hxWarmWrap(); };
 const LBT = { p: null, at: 0 };
 const lbToday = () => {

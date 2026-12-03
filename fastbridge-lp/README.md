@@ -361,6 +361,20 @@ everything it does is logged; a failure is alerted (at most hourly per kind).
 To turn it on, the owner sets `FB_LP_AUTO_SHIELD=on` and `FB_LP_ALERT_WEBHOOK=<a Slack or Discord incoming-webhook URL>` in the service's environment on Render (a redeploy
 applies them). With no webhook the alerts are in the log only.
 
+## A provider for tETH (tETH mode)
+
+`"token": "teth"` in the config makes the process a provider that pays private ETH in the pool for tETH locked on Bitcoin, and nothing else (`config.teth.render.json`).
+Run it as a process of its own with a key and a data directory of its own.
+
+- **What it needs**: private ETH in the pool to lend (send ETH to the `poolAccount` it prints, then shield it with `tools/fastbridge-lp-shield.mjs <ETH> --eth`, as for a
+  pair provider), a little public ETH at that address for gas, and some sats at its Bitcoin address for the fees of its takes. Quotes are in 1e-8 ETH units, 1:1.
+- **What it pays for**: a lock it will take on Bitcoin hours before the pool's proof of Bitcoin reaches it, so only one that proof will accept (`dapp/fastbridge-teth.js`):
+  a bound transfer of tETH naming this pool, every note input signing every output, every note already in the live set (`TACIT_WORKER_BASE`, `/reflection/live`) and
+  none that can leave for Ethereum by its key alone. The ad says it does not take any note (`anyTac: false`).
+- **Its takes go back by themselves** (`lib/teth-recycle.mjs`, every `recycleEverySecs`, 300): each lands at its Taproot address and, once the proof has it, moves to its
+  private balance with no fee and no Bitcoin transaction. Until then it is not there to lend, so the private ETH it starts with caps what it can pay in a few hours.
+- There is no reverse side and no treasury refill. `lowFreeEth` and `lowEth` alert when it runs short.
+
 ## Watching it
 
 `/health` for liveness. Alerts go to the log and, if `FB_LP_ALERT_WEBHOOK` is set, are POSTed there as JSON: the alert's own fields, and `text` and `content`, one readable

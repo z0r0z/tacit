@@ -40,7 +40,8 @@ export function tacitKit(tacit, { rangeProve = bppRangeProve, encodePayload = ta
   };
 }
 
-export function makeAdaptorBtcTx({ prims, kit }) {
+// `claimTo`: the script a claim's note goes to, in place of the wallet's own address (the wallet still opens it from its key)
+export function makeAdaptorBtcTx({ prims, kit, claimTo = null }) {
   const { wallet, DUST } = prims;
   const own = prims.p2wpkhScript(wallet.pub);
   const anchorOf = (input) => concatBytes(reverse(hexToBytes(input.txid)), u32le(input.vout));
@@ -150,9 +151,14 @@ export function makeAdaptorBtcTx({ prims, kit }) {
   // wallet. `hint` is the recovery OP_RETURN script (adaptor-xswap lockHintScript), placed after the payload outputs, and
   // `pay` ({ value, script }) a plain-sat output after it: the fee of the counterparty's take, paid to its address.
   function lockTransfer({ asset, notes, lock, lockAmount, rLock, hint = null, pay = null, satsUtxos, feeRate }) {
+    // `taproot`: the note is at the wallet's untweaked Taproot address (a token bridged from the pool lands there) and signs by key path
     const inputs = notes.map((n) => ({
-      txid: n.txid, vout: n.vout, value: n.value, amount: n.amount, blinding: n.blinding, spk: own, witnessSizes: [72, 33],
-      sign: (tx, idx, prevouts) => prims.signP2wpkhInput(tx, idx, prevouts[idx].value),
+      txid: n.txid, vout: n.vout, value: n.value, amount: n.amount, blinding: n.blinding,
+      spk: n.taproot ? prims.p2trScript(wallet.xonly()) : own,
+      witnessSizes: n.taproot ? [64] : [72, 33],
+      sign: n.taproot
+        ? (tx, idx, prevouts) => prims.signTaprootKeypathInput(tx, idx, prevouts, wallet.priv)
+        : (tx, idx, prevouts) => prims.signP2wpkhInput(tx, idx, prevouts[idx].value),
     }));
     const total = inputs.reduce((s, i) => s + asBig(i.amount), 0n);
     if (asBig(lockAmount) <= 0n || asBig(lockAmount) > total) throw new Error('adaptor-btc-tx: the lock amount must be positive and within the notes');
@@ -169,7 +175,8 @@ export function makeAdaptorBtcTx({ prims, kit }) {
   // CLAIM: the whole lock output to the wallet, by key path with the secret `sk` that opens it (claimSecret).
   function claimTransfer({ asset, lockOut, lock, sk, amount, rLock, satsUtxos, feeRate }) {
     const input = { txid: lockOut.txid, vout: lockOut.vout, value: lockOut.value ?? DUST, amount, blinding: asBig(rLock), spk: lock.spk, witnessSizes: [64], sign: keyPathSigner(sk, lock.outputXonly) };
-    return transfer({ asset, inputs: [input], outputs: [selfOut(anchorOf(input), 0, amount)], satsUtxos, feeRate });
+    const out = selfOut(anchorOf(input), 0, amount);
+    return transfer({ asset, inputs: [input], outputs: [claimTo ? { ...out, script: claimTo } : out], satsUtxos, feeRate });
   }
 
   // REFUND: the whole lock output back to the wallet, by the script path, once the output is `lock.csvBlocks` old.
