@@ -2,7 +2,7 @@ import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b413
 import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
 const BTC_MODULE = '/trade/btc.js?cb=d5f70625';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=149b6380';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=bd70096d';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
@@ -508,6 +508,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   };
   function lockedIn(r) {
     if (r.dir !== 'e2b' || r.state !== 'working' || r.press || r.checking) return '';
+    if (r.unsent) return 'Keep this page open: it sends your ETH after Bitcoin confirms. Nothing has gone to the provider yet.';
     if (r.refundAt) return `Can’t be cancelled now. It finishes, or your ETH returns to your private balance by ${clockText(r.refundAt, now())}.`;
     if (r.steps && r.steps.some((s) => s.key === 'take' && s.state === 'active')) return '';
     return 'Can’t be cancelled now. If the provider does not finish in time, your ETH returns to your private balance.';
@@ -544,7 +545,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       const lockAt = r.state === 'working' && /^[0-9a-f]{64}$/.test(String(r.lockTxid || '')) ? ` <a href="https://mempool.space/tx/${esc(r.lockTxid)}" target="_blank" rel="noopener noreferrer">${r.dir === 'e2b' ? 'Provider’s BTC' : 'Your BTC payment'} ↗</a>` : '';
       const back = r.state === 'working' && r.refundAt && !sure ? `If it stops, your ${COINS[pk].sym} returns ${untilText(r.refundAt, now())} at the latest.` : '';
       const locked = r.dir === 'e2b' && (r.steps || []).some((s) => s.key === 'match' && s.state !== 'todo'), by = r.state === 'working' && r.backBy ? clockText(r.backBy, now()) : '';
-      const stay = r.state !== 'working' ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
+      const stay = r.state !== 'working' || r.unsent ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
         : r.dir === 'b2e' ? `Keep this page open. If you close it, come back by ${by} to receive your ETH; otherwise your BTC returns after about a day.`
           : locked ? `Keep this page open until your BTC arrives. If you close it, come back by ${r.takeBy ? clockText(r.takeBy, now()) : by} at the latest to receive your BTC: after that the provider can take its BTC back and keep the ETH you sent. Coming back sooner is better; the BTC is yours the moment the provider claims.${r.watched ? ' Your BTC is also protected if you close this page: a watcher can finish the take.' : ''}` : 'Keep this page open.';
       const steps = (r.steps || []).map((s) => `<li class="${esc(s.state)}" data-step="${esc(s.key)}"><i aria-hidden="true"></i>${esc(s.title)}</li>`).join('');

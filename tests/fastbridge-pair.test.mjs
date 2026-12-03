@@ -726,7 +726,8 @@ test('the lane\'s words for an ETH-for-Bitcoin swap: the wait for the provider\'
   const late = (await w.pair.records()).find((r) => r.id === id);
   assert.equal(late.etaSecs, 0, 'an hour without the block: no countdown (one that sat at the same minutes for an hour read as frozen beside the slow-block line, 2026-11-28); the card says why');
   assert.match(late.detail, /No Bitcoin block for|A block came without/, 'and the card says why');
-  assert.match(late.detail, /No Bitcoin block for \d+ min\. Blocks come.*Your swap is safe: nothing of yours moves until the provider’s BTC is confirmed\./, 'a slow block is said, and that the swap is safe');
+  assert.match(late.detail, /No Bitcoin block for \d+ min\. Blocks come/, 'a slow block is said');
+  assert.equal(late.unsent, true, 'and nothing of the user\'s has gone to the provider while its BTC is waited on');
   assert.equal(describeRev({ id, phase: 'taking', phaseAt: 0, offer: { evm: { amount: '1' }, btc: { value: '1' } } }, () => 120).title, 'Your BTC is on its way');
 });
 
