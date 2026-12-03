@@ -54,12 +54,34 @@ const balances = new Map();
 const WNS_ADDR = '0x0000000000696760e15f265e828db644a0c242eb';
 const nodeOf = (name) => { let node = new Uint8Array(32); for (const l of name.split('.').reverse()) { node = keccak_256(concatBytes(node, keccak_256(new TextEncoder().encode(l)))); } return bytesToHex(node); };
 const weiNames = new Map();
+// and the reverse records (address -> the name it claims), read many at a time through Multicall3's aggregate3
+const MULTICALL = '0xca11bde05977b3631167028862be2a173976ca11';
+const weiReverse = new Map();
+let nameBatches = 0;
+const W = (x) => x.toString(16).padStart(64, '0');
+const padWords = (h) => h + '0'.repeat((64 - (h.length % 64)) % 64);
+const wnsAnswer = (d) => {                                   // calldata without 0x -> returned bytes without 0x
+  if (d.startsWith('4f896d4f')) { const a = weiNames.get(d.slice(8)); return (a ? a.slice(2) : '').padStart(64, '0'); }
+  if (d.startsWith('9af8b7aa')) { const nm = weiReverse.get('0x' + d.slice(-40)) || ''; return W(32) + W(nm.length) + padWords(Buffer.from(nm).toString('hex')); }
+  return W(0);
+};
+const aggregate3 = (data) => {
+  const h = data.slice(10), word = (i) => parseInt(h.slice(i * 64, i * 64 + 64), 16), count = word(1);
+  const tuples = Array.from({ length: count }, (_, i) => {
+    const at = 128 + word(2 + i) * 2, len = parseInt(h.slice(at + 192, at + 256), 16), r = wnsAnswer(h.slice(at + 256, at + 256 + len * 2));
+    return W(1) + W(64) + W(r.length / 2) + padWords(r);
+  });
+  let off = 32 * count;
+  const heads = tuples.map((t) => { const x = W(off); off += t.length / 2; return x; });
+  return '0x' + W(32) + W(count) + heads.join('') + tuples.join('');
+};
 const ethAnswer = (body) => {
   const one = (q) => {
     if (q.method === 'eth_blockNumber') return { jsonrpc: '2.0', id: q.id, result: '0x' + HEAD.toString(16) };
     if (q.method === 'eth_chainId') return { jsonrpc: '2.0', id: q.id, result: '0x1' };
     if (q.method !== 'eth_call') return { jsonrpc: '2.0', id: q.id, error: { code: -32601, message: 'not here' } };
     const { to, data } = q.params[0];
+    if (to.toLowerCase() === MULTICALL && data.startsWith('0x82ad56cb')) { nameBatches++; return { jsonrpc: '2.0', id: q.id, result: aggregate3(data.toLowerCase()) }; }
     if (to.toLowerCase() === WNS_ADDR && data.toLowerCase().startsWith('0x4f896d4f')) {
       const a = weiNames.get(data.slice(10).toLowerCase());
       return { jsonrpc: '2.0', id: q.id, result: '0x' + (a ? a.slice(2) : '').padStart(64, '0') };
@@ -1059,6 +1081,47 @@ let id2;
     ok(/clears a tier \(1, 10, 100… TAC\)/.test(await page.$eval('#btc-tip', (e) => e.textContent)) && !/type any whole amount/.test(await page.$eval('#btc-tip', (e) => e.textContent)), 'and its "i" speaks of tiers, not of a typed amount');
     await page.context().close();
   }
+}
+
+// ── .wei names beside the proposer and the voters ──
+{
+  const nid = 'a'.repeat(63) + '7', now = Math.floor(Date.now() / 1000);
+  const named = holderOf('gov-names-alice').addr, claimer = holderOf('gov-names-claimer').addr, plain = holderOf('gov-names-plain').addr, owner = holderOf('gov-names-owner').addr;
+  weiNames.set(nodeOf('alice.wei'), named); weiReverse.set(named, 'alice.wei');
+  weiNames.set(nodeOf('famous.wei'), owner); weiReverse.set(claimer, 'famous.wei');      // a reverse record its name does not point back at
+  weiReverse.set(rich.addr, 'rich.wei');
+  await env.REGISTRY_KV.put(`gov:p:mainnet:${nid}`, JSON.stringify({ schema: 'tacit-governance-proposal-v1', id: nid, network: 'mainnet', title: 'Names', body: '', choices: ['Yes', 'No', 'Abstain'], category: 'general',
+    snapshot_height: TIP, eth_snapshot_block: HEAD - 12, voting_ends_at: now + 86400, quorum: '0', proposer_pubkey: rich.addr, exec_target: '', exec_note: '', choice_rule: 'yes-no-abstain-1', tier_step: '100000000',
+    created_at: now - 60, cid: 'bafynames', tally: { totals: ['600000000', '0', '0'], voters: 3, total_weight: '600000000', public_voters: 3, private_voters: 0 }, finalized: false }));
+  for (const [i, voter] of [named, claimer, plain].entries()) {
+    await env.REGISTRY_KV.put(`gov:v:mainnet:${nid}:eth-${voter}`, JSON.stringify({ proposal_id: nid, network: 'mainnet', kind: 'public', choice: 0, weight: String(BigInt(3 - i) * 100000000n), voter, voted_at: now - 30 }));
+  }
+  const before = nameBatches;
+  const { page, errs, csp } = await open(poor, `#${nid}`);
+  await page.waitForSelector('.vrow .wei.has', { timeout: 20e3 });
+  await page.waitForSelector('.meta .wei.has', { timeout: 20e3 });
+  const who = await text(page, '.meta .kv b');
+  ok(/rich\.wei/.test(who) && who.toLowerCase().includes(rich.addr.slice(0, 6)), `the proposer shows their .wei name and keeps the address beside it (${who})`);
+  const rows = await page.$$eval('.vrow .vwho', (r) => r.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));      // (listed in the API's order, not this one)
+  const rowWith = (t) => rows.find((r) => r.toLowerCase().includes(t)) || '';
+  ok(rows.length === 3 && rowWith('alice.wei') && !/0x/.test(rowWith('alice.wei')), `a voter with a name is shown by it (${rowWith('alice.wei')})`);
+  ok(rowWith(claimer) && !/\.wei/.test(rowWith(claimer)) && !/famous\.wei/.test(await page.content()), `a name that does not point back at the address is not shown (${rowWith(claimer)})`);
+  ok(rowWith(plain) && !/\.wei/.test(rowWith(plain)), `a voter with none keeps the address (${rowWith(plain)})`);
+  const asked = nameBatches - before;
+  ok(asked >= 2 && asked <= 6, `all of them are read in two batched calls, each asked of two endpoints (${asked} requests)`);
+  await page.focus('.vrow .wei.has');
+  const open1 = await page.$eval('.vrow .wei.has', (e) => e.innerText.replace(/\s+/g, '').toLowerCase());
+  ok(open1.includes(named) && !/alice\.wei/.test(open1), 'a press on a name shows its whole address');
+  await shot(page, 'gov-wei-names');
+  const kept = nameBatches;
+  await page.reload(); await page.waitForSelector('.vrow .wei.has', { timeout: 20e3 }); await page.waitForTimeout(600);
+  ok(/alice\.wei/.test(await text(page, '.vrow .wei.has')), 'a reload shows the names it kept');
+  ok(nameBatches - kept <= 0, `and asks for none of them again (${nameBatches - kept} requests)`);
+  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'with names, nothing runs off a phone’s screen');
+  await shot(page, 'gov-wei-names-phone');
+  ok(errs.length === 0 && csp.length === 0, `no script errors and nothing the CSP refused (${errs.concat(csp).join(' | ')})`);
+  await page.context().close();
 }
 
 await b.close(); dapp.close(); api.close();

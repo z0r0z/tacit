@@ -13,7 +13,9 @@ import { GOV_NETWORK, PROPOSE_FLOOR_TAC, CATEGORIES, voteMessage, proposeMessage
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { keepOpen, markSeen, openOf } from '/gov-open.js?cb=d0a8b85f';
+import { weiTag, watchWeiNames } from '/wei-names.js?cb=5c01b5fc';
 watchPfps();      // the chosen pictures of the addresses drawn here (pfp.js)
+watchWeiNames();  // and the .wei names of the proposer and voters (wei-names.js)
 
 // TAC holders signal on proposals here, from either chain or both at once.
 //   Ethereum: the holder's wallet signs a message (nothing is sent on chain) and the API reads the TAC it held at the proposal's snapshot block.
@@ -300,7 +302,7 @@ function face(key, px = 28) {
   return src ? `<img class="inv" src="${src}"${isAddr(key) ? ` data-pfp="${k}"` : ''} width="${px}" height="${px}" alt="">` : '';
 }
 const keyLabel = (hex) => `key ${esc(String(hex || '').slice(0, 8))}…`;
-const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? addrView(p.proposer_pubkey, 5) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
+const proposer = (p) => `<span class="who-f">${face(p.proposer_pubkey, 22)}${isAddr(p.proposer_pubkey) ? weiTag(p.proposer_pubkey, addrView(p.proposer_pubkey, 4), { both: true }) : `Bitcoin ${keyLabel(p.proposer_pubkey)}`}</span>`;
 // per choice, the TAC from each chain, from the proposal's vote list (a Bitcoin vote counts its proven tier)
 function lanes(p) {
   const n = p.choices.length, btc = new Array(n).fill(0n), eth = new Array(n).fill(0n), chain = new Array(n).fill(0n);
@@ -592,7 +594,7 @@ function detailView() {
   const votes = (p.votes || []).slice(0, 50);
   const feed = votes.length ? `<div class="sec votes"><p class="eyebrow">Votes <span class="who">${p.votes.length}</span></p><div class="feed">${votes.map((v) => {
     const btc = isBtc(v), ch = isChain(v);
-    return `<div class="vrow">${(ch ? noteFace(v.voter) : face(v.voter, 32)) || '<span class="inv"></span>'}<span class="vwho">${chainTag(ch ? 'chain' : btc ? 'btc' : 'eth')} ${ch ? noteLabel(v.voter) : btc ? keyLabel(v.voter) : isAddr(v.voter) ? addrView(v.voter, 4) : '—'}</span>
+    return `<div class="vrow">${(ch ? noteFace(v.voter) : face(v.voter, 32)) || '<span class="inv"></span>'}<span class="vwho">${chainTag(ch ? 'chain' : btc ? 'btc' : 'eth')} ${ch ? noteLabel(v.voter) : btc ? keyLabel(v.voter) : isAddr(v.voter) ? weiTag(v.voter, addrView(v.voter, 4)) : '—'}</span>
       <span class="vch">${esc(p.choices[v.choice] ?? '')}</span><b class="num">${btc || ch ? '≥ ' : ''}${esc(fmtTac(v.weight))}</b><span class="mute vt">${esc(ago(v.voted_at || 0))}${big(v.delegated_weight) > 0n ? ` · includes ${esc(fmtTac(v.delegated_weight))} TAC delegated by ${(v.delegators || []).filter((d) => d.counted).length}` : ''}</span></div>`;
   }).join('')}</div></div>` : '';
   return `${back}<div class="prop-top">${pill(p)}<span class="mute">${esc(when(p))}</span></div>
