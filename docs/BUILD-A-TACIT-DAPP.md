@@ -1392,6 +1392,11 @@ Live at `https://tacit-evm-pool-keepers.onrender.com/<chainId>/evm-pool/keeper`,
 `8453` (Base), `4663` (Robinhood Chain), `4326` (MegaETH) or `252` (Fraxtal); each chain's own keeper URL is `keeper` in
 [`contracts/deployments/evm-pool.json`](../contracts/deployments/evm-pool.json).
 
+**Funding a deposit box.** `depositBoxOf(intent)` takes a plain payment, and the keeper completes it from `{ intent, hint }`
+once it holds `intent.amount`. The router's `fundDeposit(intent, hint)` makes the same payment as a call, but reverts if the box
+already holds any of the pool asset. A contract or bridge message that cannot retry or recover from a revert should pay the box
+directly and submit `{ intent, hint }` to the keeper itself.
+
 ## 7. Iterating on the design
 
 The template is one file with no dependencies: the live pool and relay panels are plain `fetch`, and the
