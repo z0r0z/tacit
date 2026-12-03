@@ -77,7 +77,7 @@ export function makeBtcBind({ prims, kit, target }) {
   // UNBIND: one bound note back to ordinary TAC at the wallet's trading address, a plain transfer (Bulletproofs+) signed by key path.
   // The wallet opens it by its own change channel; like any spend of a bound note it is pending until the reflection passes it.
   const plain = makeAdaptorBtcTx({ prims, kit });
-  function unbindTransfer({ asset, note, satsUtxos, feeRate }) {
+  const backToTrading = (note) => {
     const input = inputOf({ ...note, taproot: true });
     const anchor = anchorOf(input);
     const out = {
@@ -85,10 +85,18 @@ export function makeBtcBind({ prims, kit, target }) {
       blinding: kit.deriveChangeBlinding(wallet.priv, anchor, 0),
       keystream: kit.deriveAmountKeystreamSelf(wallet.priv, anchor, 0),
     };
-    return plain.transfer({ asset, inputs: [input], outputs: [out], satsUtxos, feeRate });
+    return { inputs: [input], outputs: [out] };
+  };
+  function unbindTransfer({ asset, note, satsUtxos, feeRate }) {
+    return plain.transfer({ asset, ...backToTrading(note), satsUtxos, feeRate });
+  }
+  // The same for any other asset: among plain transfers only TAC folds (SPEC §3.4), so it goes as a bound transfer, whose output at the trading address
+  // (no fast-lane key) is spent like any note once the reflection holds it.
+  function returnTransfer({ asset, note, satsUtxos, feeRate }) {
+    return tx.transfer({ asset, ...backToTrading(note), satsUtxos, feeRate });
   }
 
-  return { bindTransfer, unbindTransfer, fastScript, broadcastPair: tx.broadcastPair };
+  return { bindTransfer, unbindTransfer, returnTransfer, fastScript, broadcastPair: tx.broadcastPair };
 }
 
 // The pool's storage a fast-lane spend is checked against: knownBitcoinRoot (a map, slot 78) and knownBitcoinSpentRoot

@@ -11,6 +11,14 @@ export async function readBtcHold(json) {
   return { perTeth: Math.min(cap, units > 0 ? tac(t.dailyWei) / units : cap) * 1000, lastDay: j.endSec ? Math.floor(j.endSec / 86400) : null, joinBy };
 }
 
+// tETH put in the Bitcoin tETH pool: the TAC a day one tETH put in earns now, and its last day (a UTC day number), while that campaign is on
+export async function readBtcPool(json) {
+  const j = await json(`${POINTS}/tethbtc/pool`), t = j?.terms || j?.next;
+  if (!j?.enabled || !t || t.off || (j.endSec && Date.now() / 1000 >= j.endSec)) return null;
+  const tac = (wei) => Number(BigInt(wei) / 10n ** 12n) / 1e6, units = Number(j.totalUnits || 0), cap = tac(t.capWeiPerPoint);
+  return { perTeth: Math.min(cap, units > 0 ? tac(t.dailyWei) / units : cap) * 1000, lastDay: j.endSec ? Math.floor(j.endSec / 86400) : null };
+}
+
 export async function readTasks(json) {
   const j = await json(`${POINTS}/tasks`);
   return j?.enabled && j.budget ? { left: BigInt(j.budget.remainingWei), endSec: Number(j.endSec) || 0 } : null;

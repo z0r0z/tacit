@@ -85,7 +85,7 @@ async function openPage({ prog = program(), lp = campaign(), viewport = { width:
     const { id, params } = JSON.parse(route.request().postData() || '{}'), c = params?.[0] || {}, hit = table[`${String(c.to).toLowerCase()}:${String(c.data).slice(0, 10)}`];
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(hit ? { jsonrpc: '2.0', id, result: hit } : { jsonrpc: '2.0', id, error: { code: 3, message: 'execution reverted' } }) });
   });
-  await ctx.route('https://api.tacit.finance/**', (route) => { seen.program++; return /farm\/program/.test(route.request().url()) && prog ? json(route, prog) : json(route, null, 404); });
+  await ctx.route('https://api.tacit.finance/**', (route) => { if (/farm\/program/.test(route.request().url())) seen.program++; return /farm\/program/.test(route.request().url()) && prog ? json(route, prog) : json(route, null, 404); });
   await ctx.route('https://tacit-points.onrender.com/**', (route) => { seen.lp++; return lp ? json(route, lp) : json(route, { error: 'down' }, 503); });
   const page = await ctx.newPage(), errors = [], blocked = [];
   page.on('pageerror', (e) => errors.push(String(e.message || e)));

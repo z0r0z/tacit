@@ -220,7 +220,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       const j = r.ok ? await r.json() : null;
       P.camp = j && j.enabled ? j : null;
     } catch { P.camp = null; }
-    draw();
+    P.campRead = true;
+    draw(); onChange?.();
   }
   const dayText = (day) => new Date(day * 86400e3).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const tacText = (wei) => M.fmtUnits(BigInt(wei), 18, 2);
@@ -233,8 +234,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     let bonus = null;
     if (p.openPaid) bonus = '<b>Paid</b>';
     else if (n.create > 0n) bonus = `<b>${esc(tacText(n.create))} TAC</b><small>${p.opened ? `to the opener, once it holds $${esc(usd)} for a day` : `to the first in with $${esc(usd)} for a day`}${from}</small>`;
-    const earn = n.daily > 0n ? `<b>${esc(tacText(n.daily))} TAC a day</b><small>to those who hold it all day · up to ${esc(M.fmtUnits(n.cap, 18, 4))} per $1${esc(half)}${from}</small>` : null;
-    const got = c.mine && BigInt(c.mine.creditedWei) > 0n ? `<b>${esc(tacText(c.mine.creditedWei))} TAC</b>` : null;
+    const earn = n.daily > 0n ? `<b>${esc(tacText(n.daily))} TAC a day</b><small>shared across the markets by dollars held all day · up to ${esc(M.fmtUnits(n.cap, 18, 4))} per $1${esc(half)}${from}</small>` : null;
+    const got = c.mine && BigInt(c.mine.creditedWei) > 0n ? `<b>${esc(tacText(c.mine.creditedWei))} TAC</b><small>across the markets</small>` : null;
     return { bonus, earn, mine: got };
   }
   function promo() {
@@ -242,7 +243,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     if (!c || !n) return null;
     const parts = [];
     if (n.create > 0n && c.pools.some((p) => !p.openPaid)) parts.push(`${tacText(n.create)} TAC for opening a ${keys.map(symOf).join(' or ')} market`);
-    if (n.daily > 0n) parts.push(`${tacText(n.daily)} TAC a day for supplying one`);
+    if (n.daily > 0n) parts.push(`a share of ${tacText(n.daily)} TAC a day for supplying one`);
     return parts.length ? `Earn ${esc(parts.join(', and '))}.${n.from ? ` From ${esc(dayText(n.from))}.` : ''}` : null;
   }
 
@@ -278,7 +279,7 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const m = st.m, qs = m.quote.sym, open = seeded(st), l = list(key);
     const pick = l.length > 1 ? `<div class="seg pick2" id="pl-pick" role="group" aria-label="Which market">${l.map((x) => `<button type="button" data-m="${x.pool}" aria-pressed="${x.pool === st.pool}"${P.busy ? ' disabled' : ''}>${pair(key, x.m.quote.sym)}<span class="mk"><b>${esc(symOf(key))} / ${esc(x.m.quote.sym)}</b><small>${esc(`${tierText(x.m)}${tierText(x.m) ? ' · ' : ''}${feeText(x.m)}`)}</small></span></button>`).join('')}</div>` : '';
     const showAdd = P.add ?? (!open || drained(st) || st.mine > 0n || !!(P.text.s || P.text.q) || outside(st));
-    const shape = [key, st.pool, open, st.exists, !!st.acc, !!m.quote.addr, st.mine > 0n, l.map((x) => x.pool).join(), showAdd].join();
+    const shape = [key, st.pool, open, st.exists, !!st.acc, !!m.quote.addr, st.mine > 0n, l.map((x) => x.pool).join()].join();
     if (P.shape !== shape) {
       shapeSet(shape, `${head}${pick}
         <div class="rows flat" id="pl-rows">${open
@@ -300,6 +301,8 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
         ${statusBox()}`);
       bit('#pl-s').value = P.text.s; bit('#pl-q').value = P.text.q;
     }
+    const det = bit('#pl-add'); if (det && P.add == null && showAdd && !det.open) det.open = true;
+    if (P.text[P.side] && !P.busy && !outside(st)) mirror(st);
     setText('#pl-fee', `${esc(tierText(m))}${tierText(m) ? ' · ' : ''}${esc(feeText(m))} fee`);
     const r = m.synthIs1 ? { s: st.r1, q: st.r0 } : { s: st.r0, q: st.r1 }, now = px(st);
     if (open) {
@@ -395,10 +398,25 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     }
     if (err) throw Object.assign(new Error(why(err) || 'This would fail. Nothing was sent; the figures above are current.'), { sim: true });
     say('Confirm in your wallet.');
-    const h = await wallet.sendTx({ to, data, value, from });
+    const key = P.acting, h = await wallet.sendTx({ to, data, value, from });
     say(`Sent ${txLink(h)}. Waiting for it to land…`);
-    if ((await wallet.receipt(h)).status !== '0x1') throw new Error(`The transaction failed (${h.slice(0, 10)}…).`);
-    say(`${done} ${txLink(h)}`);
+    const rc = await wallet.receipt(h).catch((e) => {
+      if (e?.replaced) throw e;
+      PEND[key] = { hash: h, seen: e?.seen || null, at: Date.now() };
+      P.text = { s: '', q: '' }; P.rm = null;
+      for (const b of el.querySelectorAll('#pl-s, #pl-q')) b.value = '';
+      throw Object.assign(e, { hash: h });
+    });
+    if (rc.status !== '0x1') throw new Error(`The transaction failed (${h.slice(0, 10)}…).`);
+    say(`${done} ${txLink(rc.transactionHash || h)}`);
+  }
+  const PEND = {};                                                             // by vault: the last transaction not seen to land
+  async function settled(key) {
+    const p = PEND[key];
+    if (!p) return;
+    const t = await Promise.resolve(wallet.trace?.(p.hash, p.seen)).catch(() => null);
+    if (t && (t.landed || t.replaced || ((t.dropped || t.unknown) && Date.now() - p.at > 10 * 60e3))) { delete PEND[key]; return; }
+    throw Object.assign(new Error('Your last transaction here is not confirmed yet. Wait for it, or speed it up or cancel it in your wallet.'), { hash: p.hash });
   }
   const allowanceOf = async (token, owner, spender) => wordAt(await ethCall(token, SEL.allowance + addrWord(owner) + addrWord(spender)), 0);
   async function runStep(from, x, done) {
@@ -434,13 +452,15 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
   }
   const guard = async (fn) => {
     if (P.busy) return;
-    P.busy = true; draw();
-    try { await fn(); } catch (e) { say(`<span class="err">${esc(stopped(e) ? 'Cancelled. Nothing was sent.' : String(e?.message || e).slice(0, 220))}</span>`); } finally { P.busy = false; await read(P.key, true); }
+    P.busy = true; P.acting = P.key; draw();
+    try { await settled(P.acting); await fn(); }
+    catch (e) { say(`<span class="err">${esc(stopped(e) ? 'Cancelled in your wallet. Nothing was deposited or withdrawn.' : String(e?.message || e).slice(0, 220))}</span>${e?.hash ? ` ${txLink(e.hash)}` : ''}`); }
+    finally { P.busy = false; await read(P.key, true); }
   };
 
   async function act() {
     if (!W.account) { connect(); return; }
-    const key = P.key, from = W.account, pick = P.sel[key];
+    const key = P.key, from = W.account, pick = P.sel[key], shown = { ...P.text }, side = P.side;
     await guard(async () => {
       say('Reading the market again…');
       await read(key, true);
@@ -455,6 +475,12 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       if (outside(st)) { await reopen(from, key, st); P.add = true; return; }
       const pl = planNow(st);
       if (!pl.ok) throw new Error(pl.why);
+      const other = side === 's' ? 'q' : 's', dec = other === 's' ? 18 : mm.quote.dec, was = M.parseUnits(shown[other], dec) || 0n;
+      const now = M.parseUnits(M.fmtUnits(pl.plan.used[other], dec, dec === 18 ? 6 : dec).replace(/,/g, ''), dec) || 0n;
+      if ((was > now ? was - now : now - was) * 200n > now) {
+        mirror(st); drawButton(st);
+        throw new Error(`The pool moved: the ${other === 's' ? sym : mm.quote.sym} amount is now ${P.text[other]}. Check it and press again. Nothing was sent.`);
+      }
       if (pl.plan.send.s > st.balS || pl.plan.send.q > st.balQ) throw new Error('The balance is not enough.');
       let approved = false;
       if (st.allowS < pl.plan.send.s) { await approve(from, mm.synth, pl.plan.send.s); approved = true; }
@@ -472,7 +498,9 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
       say('Reading the market again…');
       await read(key, true);
       const st = view(key);
-      if (!st || !(st.mine > 0n)) throw new Error('There is nothing to take out.');
+      if (P.failed) throw new Error('Could not read the market. Nothing was sent.');
+      if (!st || st.acc?.toLowerCase() !== from.toLowerCase()) throw new Error('The wallet’s account changed. Nothing was sent.');
+      if (!(st.mine > 0n)) throw new Error('There is nothing to take out.');
       const lp = st.mine * BigInt(pct) / 100n, o0 = lp * st.r0 / st.supply, o1 = lp * st.r1 / st.supply;
       if (!(lp > 0n)) throw new Error('That is too small.');
       await send(from, st.pool, SELS.removeLiquidity + word(lp) + word(o0 * 99n / 100n) + word(o1 * 99n / 100n) + addrWord(from), 0n, 'Withdrawn. Both tokens are back in your wallet.');
@@ -497,9 +525,17 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const b = e.target.closest('#pl-bs, #pl-bq'), rm = e.target.closest('[data-rm]'), mk = e.target.closest('[data-m]');
     if (mk && !P.busy) { P.sel[P.key] = mk.dataset.m; P.text = { s: '', q: '' }; P.side = 's'; P.shape = ''; P.msg = ''; P.rm = null; draw(); return; }
     if (b && !P.busy) {
-      const side = b.id === 'pl-bs' ? 's' : 'q', a = maxOf(st, side), dec = side === 's' ? 18 : st.m.quote.dec;
+      const side = b.id === 'pl-bs' ? 's' : 'q', dec = side === 's' ? 18 : st.m.quote.dec, most = maxOf(st, side);
+      const made = most > 0n && (seeded(st) ? addPlan(st.m, st, side, most) : seedPlan(st.m, side, most)), a = made ? most : 0n;
       P.side = side; P.text[side] = a > 0n ? M.plain(a, dec) : ''; bit(`#pl-${side}`).value = P.text[side];
-      mirror(st); drawButton(st); return;
+      mirror(st); drawButton(st);
+      const hint = bit('#pl-hint');
+      if (!a && hint && st.acc) {
+        const other = side === 's' ? st.m.quote.sym : symOf(P.key);
+        hint.__h = null;
+        hint.textContent = !st.m.quote.addr && (st.balQ ?? 0n) <= GAS_KEEP ? 'This wallet holds too little ETH for a deposit and its fee.' : `Both go in together: you need ${other} too.`;
+      }
+      return;
     }
     if (rm && !P.busy) { P.rm = Number(rm.dataset.rm); drawRm(st); return; }
     if (e.target.closest('#pl-rm-go') && !P.busy) { if (P.rm) take(P.rm); return; }
@@ -544,5 +580,5 @@ export function makePools({ el, cfg, esc, rpc, ethCall, batch, wallet, W, synthO
     const { x, q, bal } = found[0];
     return { ok: true, pool: x.pool, ...q, qsym: x.m.quote.sym, qdec: x.m.quote.dec, bal, allow: x.allowP ?? null, tier: tierText(x.m), fee: feeText(x.m) };
   }
-  return { show, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
+  return { show, busy: () => P.busy, read: () => Promise.all([...keys.map((k) => read(k)), readCampaign()]), readMissing: () => Promise.all(keys.filter((k) => !V(k)).map((k) => read(k))), campaignDue: () => !!cfg?.campaign && !P.campRead, draw, cell, promo, live, buyPlan, readNow: (key) => read(key, true) };
 }

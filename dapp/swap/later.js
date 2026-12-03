@@ -273,7 +273,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
   }
   const prover = { ms: null, ready: false, got: 0, total: 0, busy: false, since: 0 };
   const mods = () => (modsP ||= (async () => {
-    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=69aa27f8'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
+    const [zkm, wm, gw, pm, pos] = await Promise.all([import('/evm-pool-zk.js'), import('/evm-pool-wallet.js?cb=19e231ce'), import('/evm-pool-gateway.js'), import('/evm-pool-zk-prover.js?cb=00ff69c2'), import('/vendor/tacit-poseidon.min.js')]);
     const PO = { 2: pos.poseidon2, 3: pos.poseidon3, 4: pos.poseidon4, 5: pos.poseidon5, 7: pos.poseidon7 };
     return { zk: zkm.makeEvmPoolZk({ poseidon: (xs) => PO[xs.length](xs) }), wm, gw, vkHash: pm.vkHash };
   })().catch((e) => { modsP = null; throw e; }));
@@ -399,6 +399,14 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       const logs = await rpc('eth_getLogs', [{ address: plan.hop?.router || ROUTER, topics: [CALL_EXECUTED, '0x' + word(plan.escrow)], fromBlock: '0x' + Math.max(0, Number(plan.swapBlock) - 2).toString(16), toBlock: 'latest' }]);
       return Array.isArray(logs) && logs.length ? { tx: logs[0].transactionHash } : null;
     } catch { return undefined; }
+  }
+  // Whether the swap's escrow was paid and still holds it: the withdrawal landed without the router running its call.
+  async function parked(plan) {
+    if (!plan.escrow || walletOf) return false;
+    try {
+      rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
+      return BigInt(plan.hop ? await rpc('eth_call', [{ to: plan.hop.token, data: '0x70a08231' + word(plan.escrow) }, 'latest']) : await rpc('eth_getBalance', [plan.escrow, 'latest'])) > 0n;
+    } catch { return false; }
   }
   async function mined(h, failed = 'The approval did not go through. Nothing was deposited.') {
     rpc ||= (await mods()).wm.jsonRpc(chain.rpc);
@@ -650,6 +658,9 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       }
       else if (!plan.boxed && Date.now() - plan.at < LATE_MS) { plan.state = 'unsure'; plan.err = 'The deposit is not in the pool yet. If it was sent, it may still be on its way: check again in a few minutes.'; }
       else { plan.state = 'stopped'; plan.err = plan.boxed ? 'The deposit did not reach the pool before its box’s deadline. If the relay’s swap ran, what it paid is still in the box, which anyone can send back to an address your key owns.' : 'The deposit did not reach the pool. If your wallet shows it as sent, check it there before swapping again.'; }
+    } else if (await parked(plan)) {
+      plan.state = 'unsure';
+      plan.err = 'It left your balance but the swap did not run. It is held, not lost: finish it on ' + (plan.hop ? `tacit.finance/pay/eth/?chains=all (${plan.hop.sym || 'its token'})` : 'tacit.finance/pay/eth') + ' with this key. Do not send it again.';
     } else if (await (async () => {
       const ran = await ranCall(plan);
       if (ran !== undefined) { if (ran && ran.tx) plan.swapTx = ran.tx; return ran !== null; }                        // (the router's log names the transaction that ran the call: a speed-up or a gas bump sent another in place of the one the plan was given)
@@ -852,7 +863,7 @@ export function makeLater({ keyHex, signer, ethCall, venues = null, ux = null, s
       else { plan.state = 'done'; plan.doneAt = Date.now(); }
       return plan;
     } catch (e) {
-      plan.state = unsure(e) ? 'unsure' : 'waiting'; plan.refused = refused(e); plan.err = calmText(String(e?.message || e)).slice(0, 200);
+      plan.state = e?.escrow || unsure(e) ? 'unsure' : 'waiting'; plan.refused = refused(e); plan.err = calmText(String(e?.message || e)).slice(0, 200);
       if (plan.state === 'waiting') { plan.outIns = null; plan.outTx = null; }
       throw e;
     } finally { save(plan); }

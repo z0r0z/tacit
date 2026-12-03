@@ -20,6 +20,9 @@
 //   await w.toV1(wei, commit, { via }) → from the Ethereum pool into a V1 tETH note (wei a multiple of 1e10;
 //                                     commit = V1's own wrap commitment, confidential-pool-ux buildWrap(...).commit;
 //                                     the V1 wallet then settles it as any wrap)   → tx hash
+//   await w.held()                  → escrows and wrap boxes a bridgeOut or toV1 paid that were not run: [{ box, kind, amount, late, … }]
+//   await w.finishHeld(box)         → finishes one from the user's wallet (or, past its deadline, returns it) → { hash, refunded }
+//                                     Pass a `store` that lasts: what opens a box is kept there.
 //   await w.rescan()                → rebuilds the synced state from chain logs alone (no keeper feed)
 //   await w.setArtifacts({ wasm, zkey, vk }) → the proving files, if not given at open
 //   w.terminate()                   → stops the prove worker
@@ -154,6 +157,8 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     quote: (gas) => w.quote(gas),
     bridgeOut: (toChainId, wei, o = {}) => w.bridgeOut({ toChainId, amount: wei, l2Rpc: o.l2Rpc ? jsonRpc(o.l2Rpc) : null, maxFee: o.maxFee ?? null, onStep: o.onStep ?? (() => {}) }),
     toV1: (wei, commit, o = {}) => w.toV1({ amount: wei, commit, ...opts(o) }),
+    held: () => w.held(),
+    finishHeld: (box, o) => w.finishHeld(box, opts(o)),
     rescan: async () => (last = await w.rescan()),
     setArtifacts: async (a) => { art = await checkedArtifacts(a); prover?.terminate(); prover = null; },
     terminate: () => { prover?.terminate(); prover = null; },

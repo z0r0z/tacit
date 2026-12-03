@@ -129,6 +129,7 @@ import { makeBurnDepositTracer } from '../../dapp/burn-deposit-tracer.js';
 import { buildOversight } from './governance-oversight.js';
 import { validateConsumedSource, deriveConsumedSource } from './consumed-source.js';
 import { makeConfidentialPool } from '../../dapp/confidential-pool.js';
+import { ammFollowMatch, ammFollowOpKey, ammFollowRun, ammFollowCheck } from './amm-follow.js';
 import { makeConfidentialEvmLog } from '../../dapp/confidential-evm-log.js';
 import { opExpiry } from '../../dapp/confidential-relay.js';
 import { sanitizeLedger, sanitizeBooks, readChain, readTips, buildEconomics } from './relay-economics.js';
@@ -2320,7 +2321,8 @@ async function handleReflectionDump(req, env, url, cors) {
 // GET /reflection/live?network= → { height, parts, liveTriples }: the reflection's live set (the notes it tracks) with the other
 // words of its digest, so a wallet checks the set against attestedReflectionDigest() by rebuilding only the set's root (a few
 // hundred KB and tens of milliseconds) rather than the whole state from /reflection/dump. Built once per attested state.
-const _reflectionLiveCache = new Map(); // network -> { raw, body }
+// The answer carries a tag of its bytes: a browser that holds this state already asks with it and is told 304, with no body.
+const _reflectionLiveCache = new Map(); // network -> { raw, body, tag }
 async function handleReflectionLive(req, env, url, cors) {
   if (!env.REGISTRY_KV) return jsonResponse({ error: 'no kv' }, 500, cors);
   const network = url.searchParams.get('network') === 'signet' ? 'signet' : 'mainnet';
@@ -2331,10 +2333,14 @@ async function handleReflectionLive(req, env, url, cors) {
     const snap = JSON.parse(raw).snapshot;
     const idx = makeScanReflectionIndexer({ secp, keccak256: keccak_256, sha256, swapBatchVk: SWAP_BATCH_VK });
     idx.load(snap);
-    hit = { raw, body: JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples }) };
+    const body = JSON.stringify({ network, height: snap.height, parts: idx.digestParts(), liveTriples: snap.liveTriples });
+    hit = { raw, body, tag: `"${bytesToHex(sha256(new TextEncoder().encode(body))).slice(0, 32)}"` };
     _reflectionLiveCache.set(network, hit);
   }
-  return new Response(hit.body, { status: 200, headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10' } });
+  // (weak: the edge compresses the answer, and a weak tag is the one that survives that)
+  const headers = { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=10', ETag: `W/${hit.tag}` };
+  const held = (req.headers.get('If-None-Match') || '').split(',').some((t) => t.trim().replace(/^W\//, '') === hit.tag);
+  return new Response(held ? null : hit.body, { status: held ? 304 : 200, headers });
 }
 
 // Owned-notes / membership-witness lookup for Bitcoin-side (reflected) notes — the piece /reflection/dump
@@ -3453,6 +3459,7 @@ async function weiPerFeeUnitOf(p) {
   return w > 0n ? w : null;
 }
 
+const isCethAsset = (id) => !!id && (_CONFIDENTIAL_DEPLOYMENTS?.mainnet?.assets || []).some((a) => a.ticker === 'cETH' && String(a.assetId || '').toLowerCase() === String(id).toLowerCase());
 function buildRelayFeeGate(env) {
   if (env.RELAY_FEE_FLOOR !== '1') return null;
   const marginBps = BigInt(env.RELAY_FEE_MARGIN_BPS || '1000');
@@ -3462,6 +3469,9 @@ function buildRelayFeeGate(env) {
     // An add-and-bond into a farm is the same: the relay sponsors it, and with a first asset the gate can price (tETH) the missing fee leg
     // was read as an underpaid fee, so a tETH pair join was turned back at submit (FREE_RELAY_CAP_FARM bounds it).
     if ((type === 'transfer' || type === 'lpbond') && totalFee(type, op) === 0n) return true;
+    // A fast bring-back of tETH carries no fee either: out of an escrow-backed asset leaving Bitcoin by the fast lane the pool takes none (it refuses the op,
+    // BtcHomedValueExitMustBridge), so it rides the day's free settles too. Fee-bearing assets (TAC) are still held to the floor.
+    if (type === 'fastlane' && totalFee(type, op) === 0n && isCethAsset(op?.transfer?.asset)) return true;
     const p = feeAssetRow(type, op, env) || ammFeeAsset(type, op, env);
     if (!p) return true; // can't price it — pass through
     const weiPerFeeUnit = await weiPerFeeUnitOf(p);
@@ -3690,7 +3700,7 @@ async function ethCallVerdict(env, call) {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: call }), signal: AbortSignal.timeout(10000) });
       if (!r.ok) continue;
       const j = await r.json();
-      if (j && typeof j.result === 'string') return { ok: true };
+      if (j && typeof j.result === 'string') return { ok: true, result: j.result };
       const e = j && j.error;
       if (!e) continue;
       const d = typeof e.data === 'string' ? e.data : (e.data && typeof e.data.data === 'string' ? e.data.data : '');
@@ -4433,7 +4443,7 @@ async function handleOracleProof(req, env, cors) {
   const nostore = { ...cors, 'Cache-Control': 'no-store' };
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   const op = buildOracleProof(env, {
-    verify: ({ publicValues, proof, vkey, verifier }) => ethCallVerdict(env, [{ to: verifier, data: verifyCalldata({ vkey, publicValues, proof }) }, 'latest']),
+    verify: (call) => ethCallVerdict(env, [call, 'latest']),
   });
   if (!op) return jsonResponse({ error: 'not found' }, 404, cors);
   if (req.method === 'GET') { const r = await op.get(); return jsonResponse(r.body, r.status, r.status === 200 ? { ...cors, 'Cache-Control': 'max-age=5' } : nostore); }
@@ -6828,6 +6838,130 @@ async function ammRepairDoubledAdd(env, network) {
     ...pool, ...r.to,
     k_last: (BigInt(r.to.reserve_a) * BigInt(r.to.reserve_b)).toString(),
     ...(ammAppliedEntry(pool, r.txid) ? {} : ammMarkApplied(pool, r.txid, r.h)),
+  });
+  return true;
+}
+
+// Pools the scan leaves as they are: no op is applied to them while they are held.
+const AMM_HELD_POOLS = new Set(['aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79']);
+// Mainnet pools are founded only from this list, and each one's record follows reflection from its founding (amm-follow.js).
+const AMM_MAINNET_NEW_POOLS = new Set([]);
+// Every mainnet pool follows reflection. (Tests that replay mainnet blocks with the scan applying ops turn this off.)
+const AMM_MAINNET_FOLLOW = { all: true };
+// The held pools follow reflection (amm-follow.js): the static set above, and any the check below has added (KV, read at most every 30 s).
+const _ammFollowedCache = new Map(); // network -> { at, set }
+async function ammFollowedSet(env, network) {
+  const c = _ammFollowedCache.get(network);
+  if (c && Date.now() - c.at < 30_000) return c.set;
+  const set = new Set([...AMM_HELD_POOLS, ...(network === 'mainnet' ? AMM_MAINNET_NEW_POOLS : [])]);
+  try { for (const id of ((await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [])) set.add(String(id).toLowerCase()); } catch { }
+  // every mainnet pool follows reflection (ammHeld below says so whatever this list holds; the list is what amm-follow settles)
+  if (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) {
+    try {
+      const prefix = `ammpool:${network}:`;
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix, cursor });
+        for (const k of page.keys) set.add(k.name.slice(prefix.length).toLowerCase());
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+    } catch { }
+  }
+  _ammFollowedCache.set(network, { at: Date.now(), set });
+  return set;
+}
+const ammHeld = async (env, network, id) => (network === 'mainnet' && AMM_MAINNET_FOLLOW.all) || (await ammFollowedSet(env, network)).has(String(id || '').toLowerCase());
+const ammScanPoolGet = async (env, network, id) => ((await ammHeld(env, network, id)) ? null : ammPoolGet(env, network, id));
+// The scan notes an op on a followed pool for amm-follow to settle once the attested state covers its block.
+const _ammFollowPairs = new Map(); // network -> { at, pools: [{ id, a, b }] }
+async function ammFollowNote(env, network, decoded, tx, h, txIndex) {
+  let c = _ammFollowPairs.get(network);
+  if (!c || Date.now() - c.at > 60_000) {
+    const pools = [];
+    for (const id of await ammFollowedSet(env, network)) {
+      const p = await ammPoolGet(env, network, id).catch(() => null);
+      if (p && p.asset_a && p.asset_b) pools.push({ id, a: String(p.asset_a).toLowerCase(), b: String(p.asset_b).toLowerCase() });
+    }
+    c = { at: Date.now(), pools }; _ammFollowPairs.set(network, c);
+  }
+  const pid = ammFollowMatch(decoded.opcode, decoded.payload, c.pools);
+  if (!pid) return;
+  try { await env.REGISTRY_KV.put(ammFollowOpKey(network, pid, h, txIndex, tx.txid), JSON.stringify({ txid: tx.txid, h, opcode: decoded.opcode, payload: bytesToHex(decoded.payload) })); } catch { }
+}
+// One service settles followed pools: tacit-reflection-api (Render names it), or wherever AMM_FOLLOW_WRITER=1. Both read the same attested state.
+const ammFollowWriter = (env) => env.AMM_FOLLOW_WRITER === '1' || (env.AMM_FOLLOW_WRITER !== '0' && globalThis.process?.env?.RENDER_SERVICE_NAME === 'tacit-reflection-api');
+async function ammFollowTick(env, network) {
+  const kit = makeConfidentialPool({ secp, keccak256: keccak_256, sha256 });
+  const followed = await ammFollowedSet(env, network);
+  const deps = {
+    kv: env.REGISTRY_KV, kit, log: (m) => console.log(m),
+    scanRaw: () => env.REGISTRY_KV.get(`reflection:scan:${network}`),
+    decode: { swapVar: (b) => decodeTSwapVarPayload(b), lpAdd: (b) => decodeTLpAddPayload(b), lpRemove: (b) => decodeTLpRemovePayload(b) },
+    fetchTx: async (txid) => { try { const r = await esploraFailoverFetch(proxyBases(env, network), `/tx/${txid}`, () => _buildUpstreamInit({ timeoutMs: 10_000 })); return r.ok ? await r.json() : null; } catch { return null; } },
+    poolGet: (id) => ammPoolGet(env, network, id), poolPut: (id, v) => ammPoolPut(env, network, id, v),
+    swapAcceptedPut: (t, v) => ammSwapAcceptedPut(env, network, t, v), opAcceptedPut: (t, v) => ammOpAcceptedPut(env, network, t, v),
+    lpRefundPut: (t, v) => ammLpRefundPut(env, network, t, v),
+    markApplied: (pool, t, h) => (ammAppliedEntry(pool, t) ? {} : ammMarkApplied(pool, t, h)),
+  };
+  const res = await ammFollowRun(network, [...followed], deps);
+  // the check: every other pool against reflection; a pool that does not agree joins the followed set
+  try {
+    const raw = await env.REGISTRY_KV.get(`reflection:scan:${network}`);
+    const snap = raw ? JSON.parse(raw).snapshot : null;
+    if (snap) {
+      const pools = [];
+      for (let cursor, more = true; more;) {
+        const page = await env.REGISTRY_KV.list({ prefix: network === 'signet' ? 'ammpool:' : `ammpool:${network}:`, cursor });
+        for (const k of page.keys) { const v = await env.REGISTRY_KV.get(k.name, 'json'); if (v && v.pool_id) pools.push(v); }
+        cursor = page.list_complete ? undefined : page.cursor; more = !!cursor;
+      }
+      const bad = ammFollowCheck(pools, snap, followed);
+      if (bad.length) {
+        for (const b of bad) console.log(`[amm-follow] MISMATCH ${b.id.slice(0, 12)}: ${b.why}; the pool now follows reflection`);
+        const cur = (await env.REGISTRY_KV.get(`ammfollow:pools:${network}`, 'json')) || [];
+        await env.REGISTRY_KV.put(`ammfollow:pools:${network}`, JSON.stringify([...new Set([...cur, ...bad.map((b) => b.id)])]));
+        _ammFollowedCache.delete(network); _ammFollowPairs.delete(network);
+      }
+    }
+  } catch (e) { console.log(`[amm-follow] check failed: ${String(e?.message || e).slice(0, 160)}`); }
+  return res;
+}
+
+// The tETH/TAC pool's record, set once to the state reflection holds for it (founded by 84552c02), with the records of the ops in it to match.
+const AMM_REALIGN_1 = {
+  pool: 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79',
+  state: { reserve_a: '12376', reserve_b: '123230245', lp_total_shares: '1234648', founder_shares: '1233648', locked_shares: '1000',
+    k_last: '1524358123424', protocol_fee_accrued: '0', init_txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', init_height: 968188 },
+  init: { txid: '84552c02c6e5b84eba39316e794f848b49d50a8607fffca42949cc754583d8eb', h: 968188, share: '1233648',
+    commitment: '033ce8b07bb2b14836ae5b39397e0c652e5ea431b0e1cc929d5ae689a98ebc65cf' },
+  second: { txid: '665bdd4b1b9d6220d62aa3d154a8de9870dd9a9ae92658ab03452660c2437bd5', h: 968397, da: '20000', db: '182704255',
+    ra: '8d019120a70575fbf8fc43f4af13fe1b660b14f75e39b741e74c2eed67acdd88', rb: 'c3beac97c5fc1a3758dca7cf435ad0dfa89be6abe15bf02114b823a4b4c4e43c' },
+  swap: { txid: '01ced38af3dd7877743586f3c1feda624e9ff96284efd68925c000ffdcc21735', h: 978462, out: '23681679',
+    r: '240016651c0f2c6d38b297f92fc302b219f1979b0693f068323aa5b9ecfa6b9e' },
+  dropOps: ['79f7699df48ade487514a663d7199f74a462276a1a567a1a2f1d7ffbefff87b3', '177a1f3e087f7eece2022bca924476874041c0ca4715c2fbdc9cb5de5dcacbe1',
+    '4ca2473de427336234fcf3a9428c5bc441c9a5ef961ba4f9b7dbd10909b06fea'],
+  dropSwaps: ['22ea0aec8c2069211f6f50b6f0c132fac2c4bf286f7f7f7921498db29d4f9719', 'd9f8047624d909a58152a821a5f8aafcbe5714087c0a1da9f250d2b524512f2a'],
+};
+async function ammRealignPool1(env, network) {
+  if (network !== 'mainnet') return false;
+  const r = AMM_REALIGN_1;
+  const pool = await ammPoolGet(env, network, r.pool);
+  if (!pool || pool.realigned_1 || !AMM_HELD_POOLS.has(r.pool) || pool.init_txid !== r.second.txid) return false;
+  const tac = pool.asset_b, teth = pool.asset_a;
+  await ammOpAcceptedPut(env, network, r.init.txid, { h: r.init.h, op: 'pool_init', pool_id: r.pool,
+    outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: r.init.share, commitment: r.init.commitment }] });
+  await ammLpRefundPut(env, network, r.second.txid, { h: r.second.h, op: 'lp_add_refund', pool_id: r.pool,
+    outputs: [ammMintedNote(2, teth, BigInt(r.second.da), r.second.ra), ammMintedNote(3, tac, BigInt(r.second.db), r.second.rb)] });
+  for (const t of [r.second.txid, ...r.dropOps]) await env.REGISTRY_KV.delete(ammOpAcceptedKey(network, t));
+  for (const t of r.dropSwaps) await env.REGISTRY_KV.delete(ammSwapAcceptedKey(network, t));
+  const prior = await ammSwapAcceptedGet(env, network, r.swap.txid);
+  const m = ammMintedNote(1, tac, BigInt(r.swap.out), r.swap.r);
+  await ammSwapAcceptedPut(env, network, r.swap.txid, { h: r.swap.h, pool_id: r.pool, outcome: 'execute', delta_out_actual: r.swap.out,
+    quoted_delta_out: r.swap.out, receipt: { asset_id: tac, commitment: m.commitment }, change: prior?.change ?? null });
+  await ammPoolPut(env, network, r.pool, {
+    ...pool, ...r.state,
+    last_swap_txid: r.swap.txid, last_swap_height: r.swap.h, last_lp_add_txid: null, last_lp_add_height: null,
+    last_lp_remove_txid: null, last_lp_remove_height: null,
+    applied: [{ t: r.swap.txid, h: r.swap.h }], applied_floor: 0, realigned_1: true,
   });
   return true;
 }
@@ -25788,6 +25922,7 @@ async function rewindLastScanned(env, from, network) {
 
 async function scanForEtches(env, network) {
   try { await ammRepairDoubledAdd(env, network); } catch { /* retried next tick */ }
+  try { await ammRealignPool1(env, network); } catch { /* retried next tick */ }
   // Distinguish "never scanned" (key absent) from "scanned through 0" (value
   // '0'). Without this distinction, `/rescan?from=1` writes '0' into the key
   // and the next tick mistakes that for "never scanned" and triggers backfill.
@@ -25932,6 +26067,7 @@ async function scanForEtches(env, network) {
       }
       if (!decoded) continue;
       archiveTacitTx(env, network, tx, h, blockHash);
+      await ammFollowNote(env, network, decoded, tx, h, txIndex);
       if (decoded.opcode === T_CETCH) {
         const ce = decodeCEtchPayload(decoded.payload);
         if (!ce) continue;
@@ -27078,6 +27214,7 @@ async function scanForEtches(env, network) {
             );
           } catch { continue; }
           const poolIdHex = bytesToHex(poolIdBytes);
+          if (network === 'mainnet' && !AMM_MAINNET_NEW_POOLS.has(poolIdHex)) continue;
           const existing = await ammPoolGet(env, network, poolIdHex);
           if (existing) continue;  // first-confirmed-wins
 
@@ -27189,7 +27326,8 @@ async function scanForEtches(env, network) {
           const lpAssetId = bytesToHex(ammDeriveLpAssetId(poolIdBytes));
 
           await recordAmmOp(env, network, poolIdHex, h, txIndex, tx.txid);
-          await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
+          // a mainnet pool's founding note is the one reflection tracks: no record of its own here
+          if (network !== 'mainnet') await ammOpAcceptedPut(env, network, tx.txid, { h, op: 'pool_init', pool_id: poolIdHex });
           await ammPoolPut(env, network, poolIdHex, {
             pool_id: poolIdHex,
             asset_a: bytesToHex(aBytes),
@@ -27228,6 +27366,7 @@ async function scanForEtches(env, network) {
           // and T_LP_REMOVE can enumerate candidate pools at fee tiers /
           // capability_flags they don't carry in their wire format.
           await ammPairAppend(env, network, bytesToHex(aBytes), bytesToHex(bBytes), poolIdHex);
+          if (network === 'mainnet') _ammFollowPairs.delete(network);   // ops on it are noted from now on
           found++;
         } else {
           // Variant 0 standard LP add — append liquidity to existing pool.
@@ -27280,7 +27419,7 @@ async function scanForEtches(env, network) {
           let poolIdHex0 = null;
           let poolIdBytes0 = null;
           for (const candidate of v0Candidates) {
-            const cPool = await ammPoolGet(env, network, candidate);
+            const cPool = await ammScanPoolGet(env, network, candidate);
             if (!cPool) continue;
             if (cPool.validation !== 'xcurve-verified'
                 && cPool.validation !== 'verified') continue;
@@ -27423,7 +27562,7 @@ async function scanForEtches(env, network) {
         let lpSide = null;
         let expected = null;
         for (const candidate of rmCandidates) {
-          const cPool = await ammPoolGet(env, network, candidate);
+          const cPool = await ammScanPoolGet(env, network, candidate);
           if (!cPool) continue;
           if (cPool.validation !== 'xcurve-verified'
               && cPool.validation !== 'verified') continue;
@@ -27563,7 +27702,7 @@ async function scanForEtches(env, network) {
         let sbPool = null;
         let sbPoolIdBytes = null;
         for (const cand of sbCandidates) {
-          const cPool = await ammPoolGet(env, network, cand);
+          const cPool = await ammScanPoolGet(env, network, cand);
           if (!cPool) continue;
           if (cPool.fee_bps !== probeFeeBps) continue;
           let cPoolIdBytes;
@@ -27638,6 +27777,8 @@ async function scanForEtches(env, network) {
           if (!inp || typeof inp.txid !== 'string' || typeof inp.vout !== 'number') { inputsResolved = false; break; }
           try {
             const parent = await commitmentForUtxo(env, inp.txid, inp.vout, network);
+            // each input is of the asset its intent spends (direction 0 spends asset A), as for T_SWAP_VAR
+            if (String(parent.asset_id).toLowerCase() !== String(env_.intents[i].direction === 0 ? sbPool.asset_a : sbPool.asset_b).toLowerCase()) { inputsResolved = false; break; }
             const cp = compressedPointFromHex(parent.commitment);
             inputCommitmentsByIntent[i] = [cp];
           } catch { inputsResolved = false; break; }
@@ -27846,7 +27987,7 @@ async function scanForEtches(env, network) {
         //   9. Reset protocol_fee_accrued = 0; k_last already advanced by step 5.
         const cl = decodeTProtocolFeeClaimPayload(decoded.payload);
         if (!cl) continue;
-        const poolCl = await ammPoolGet(env, network, cl.pool_id);
+        const poolCl = await ammScanPoolGet(env, network, cl.pool_id);
         if (!poolCl) continue;
         if (ammSettled(poolCl, tx.txid, h)) continue;
         if (poolCl.validation !== 'xcurve-verified' && poolCl.validation !== 'verified') continue;
@@ -28061,6 +28202,7 @@ async function scanForEtches(env, network) {
         // block settles at post-earlier-fill reserves or passes through.
         // Settled once: an answered swap stays answered (a refund is not re-quoted against a later price).
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        if (await ammHeld(env, network, sv.pool_id)) continue;
         const pool = await ammPoolGet(env, network, sv.pool_id);
         const priorSv = ammAppliedEntry(pool, tx.txid);
         if (priorSv?.rec) await ammSwapAcceptedPut(env, network, tx.txid, priorSv.rec);   // the pool took it; its record did not land
@@ -28152,6 +28294,7 @@ async function scanForEtches(env, network) {
         if (!sr) { _DR('decode failed'); continue; }
         _DR(`decoded n_hops=${sr.n_hops}`);
         if (await ammSwapAcceptedGet(env, network, tx.txid)) continue;
+        { let held = false; for (const hp of sr.hops || []) if (await ammHeld(env, network, hp.pool_id)) { held = true; break; } if (held) continue; }
         // A tick that stopped between a route's pool writes left the plan on the pools it reached: write the rest from it.
         let routePlan = null;
         for (const hop of sr.hops || []) {
@@ -28387,6 +28530,7 @@ async function scanForEtches(env, network) {
         // over a registered AMM pool by consuming a reward-asset UTXO via
         // kernel-sig closure into virtual `treasury_remaining`. No on-chain
         // treasury UTXO — mirrors AMM virtual-pool custody.
+        if (network === 'mainnet') continue;   // no new farms on mainnet for now
         const fi = decodeTFarmInitPayload(decoded.payload);
         if (!fi) continue;
 
@@ -28404,7 +28548,7 @@ async function scanForEtches(env, network) {
         if (!opReturnOkFi) continue;
 
         // Pool must be a verified V1 pool.
-        const farmPool = await ammPoolGet(env, network, fi.pool_id);
+        const farmPool = await ammScanPoolGet(env, network, fi.pool_id);
         if (!farmPool) continue;
         if (farmPool.validation !== 'verified' && farmPool.validation !== 'xcurve-verified') continue;
 
@@ -29320,7 +29464,7 @@ export {
   decodeTSwapVarPayload, ammCurveDeltaOut, ammSwapVarEnvelopeHash,
   ammKernelMsgV1, ammSwapVarIntentMsg, ammSwapVarKernelVerifyPoint,
   ammSwapAcceptedGet, ammSwapAcceptedPut,
-  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX,
+  ammSettled, ammMarkApplied, ammAppliedEntry, ammRepairDoubledAdd, AMM_REPAIR_1, AMM_APPLIED_MAX, ammRealignPool1, AMM_REALIGN_1, AMM_HELD_POOLS, AMM_MAINNET_NEW_POOLS, AMM_MAINNET_FOLLOW, ammFollowTick, ammFollowWriter, ammFollowedSet,
   ammOpAcceptedGet, ammOpAcceptedPut, ammOpAcceptedSince, ammOpAcceptedKey, ammOpAcceptedSinceKey, ammLpRefundGet,
   // T_SWAP_ROUTE (atomic multi-hop AMM routing)
   T_SWAP_ROUTE, SWAP_ROUTE_N_HOPS_MAX,
@@ -30255,9 +30399,11 @@ async function _routeFetch(req, env, ctx) {
           const nowS = Math.floor(Date.now() / 1000);
           const line = await ammSwapPendingGet(env, network, poolIdHex);
           const kept = [];
+          // a followed pool settles a swap only when the attested state covers its block (hours): its line is kept that long
+          const maxAge = (await ammHeld(env, network, poolIdHex)) ? Math.max(AMM_SWAP_PENDING_MAX_AGE_S, 12 * 3600) : AMM_SWAP_PENDING_MAX_AGE_S;
           for (const e of line) {
             if (!e || typeof e.txid !== 'string') continue;
-            if (nowS - (e.seen_at || 0) > AMM_SWAP_PENDING_MAX_AGE_S) continue;
+            if (nowS - (e.seen_at || 0) > maxAge) continue;
             const acc = await ammSwapAcceptedGet(env, network, e.txid);
             if (acc) continue;            // confirmed + resolved — reflected in pool state
             kept.push(e);
@@ -30293,6 +30439,7 @@ async function _routeFetch(req, env, ctx) {
             pending,
             fee_bps: pool.fee_bps,
             validation: pool.validation,
+            ...(pool.follow_height ? { final_height: pool.follow_height } : {}),
           }, 200, cors);
         } catch (e) {
           return jsonResponse({ error: 'amm pool head failed', detail: String(e?.message || e) }, 500, cors);
@@ -33453,6 +33600,11 @@ export default {
           await scanForEtches(env, net).catch(e => _logCronError(env, 'scanForEtches', net, e));
         }
       });
+      if (ammFollowWriter(env)) {
+        await _stage('ammFollow', async () => {
+          for (const net of _cronNets) await ammFollowTick(env, net).catch((e) => _logCronError(env, 'ammFollow', net, e));
+        });
+      }
       // Reflection attestation (full-scan model): the cron advances the confirmed TIP (the latest
       // finality-buried Bitcoin height) so the relayer's job (/reflection/job → prove → submit →
       // /reflection/ack) assembles the newly-buried blocks. The cron does NOT prove (the relayer does),

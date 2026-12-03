@@ -31,7 +31,7 @@ const between = (from, to) => {
 };
 const run = (src, scope, expose) => new Function('scope', `with (scope) { ${src}\nreturn { ${expose} }; }`)(new Proxy(scope, { has: (t, k) => typeof k === 'string' && k in t }));
 
-const moveSrc = between('async function moveToV1', 'function deviceSync') + '\n' + between('// The Tacit pool\'s record of a deposit', 'async function hxTacWrapGo');
+const moveSrc = between('async function moveToV1', 'function deviceSync') + '\n' + between('async function depositSeen', 'async function hxTacWrapGo');
 const finishSrc = between('var AUTO_FIN = new Set();', 'function autoFinishSoon');
 
 const spent = () => Object.assign(new Error('Those funds were already spent. Check Activity.'), { said: true, spent: true });
@@ -128,12 +128,12 @@ await test('sent from the wallet itself (via self), a flagged error is not looke
 await test('chainHopIn still answers whether a deposit is funded', async () => {
   const log = { asked: 0 }, clock = { now: 0 };
   const w = { depositId: '0x' + '33'.repeat(32) };
-  const f = run(between('// The Tacit pool\'s record of a deposit', 'async function hxTacWrapGo'), {
+  const f = run(between('async function depositSeen', 'async function hxTacWrapGo'), {
     strip: (x) => String(x).replace(/^0x/, ''), ethCall: async () => '0x' + (log.asked++ >= 1 ? 1 : 0).toString(16).padStart(64, '0'),
     sleep: async (ms) => { clock.now += ms; }, Date: { now: () => clock.now },
   }, 'chainHopIn');
   ok(await f.chainHopIn({ cfg: { pool: '0xp' } }, w, 60e3) === true, 'a funded deposit');
-  const g = run(between('// The Tacit pool\'s record of a deposit', 'async function hxTacWrapGo'), {
+  const g = run(between('async function depositSeen', 'async function hxTacWrapGo'), {
     strip: (x) => String(x), ethCall: async () => '0x' + '0'.repeat(64), sleep: async (ms) => { clock.now += ms; }, Date: { now: () => clock.now },
   }, 'chainHopIn');
   ok(await g.chainHopIn({ cfg: { pool: '0xp' } }, w, 10e3) === false, 'no deposit');

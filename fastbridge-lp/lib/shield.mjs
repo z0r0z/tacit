@@ -5,6 +5,7 @@
 //   FB_LP_SHIELD_RESERVE_ETH    the public ETH it never touches, for gas (0.02)
 //   FB_LP_SHIELD_MIN_ETH        the smallest chunk it deposits (0.02)
 //   FB_LP_SHIELD_EVERY_SECS     the least gap between deposits (600)
+//   FB_LP_SHIELD_MAX_GWEI       no new deposit while the gas price is over this (unset: any price)
 //
 // One deposit at a time, and each is kept in `shield` (durable) from before it is sent: { nextIndex, pending: { index, amountWei, nonce, tx, phase } }.
 // The key's next wrap index is kept there too; it is read from the pool's history (ux.nextWrapIndex, minutes) only when none is kept. A deposit that
@@ -36,6 +37,11 @@ export function shieldConfig(env = process.env) {
   const c = { enabled: sw === 'on', reserveWei: amt('FB_LP_SHIELD_RESERVE_ETH', '0.02'), minWei: amt('FB_LP_SHIELD_MIN_ETH', '0.02'), everySecs: secs };
   if (c.reserveWei < GAS_KEPT) throw new Error('FB_LP_SHIELD_RESERVE_ETH must keep at least 0.0005 ETH for gas');
   if (c.minWei <= 0n) throw new Error('FB_LP_SHIELD_MIN_ETH must be more than 0');
+  const cap = String(env.FB_LP_SHIELD_MAX_GWEI ?? '').trim();
+  if (cap) {
+    if (!/^\d{1,5}(\.\d{1,3})?$/.test(cap) || !(Number(cap) > 0)) throw new Error(`FB_LP_SHIELD_MAX_GWEI must be a gas price in gwei (got "${env.FB_LP_SHIELD_MAX_GWEI}")`);
+    c.maxGasWei = BigInt(Math.round(Number(cap) * 1000)) * 10n ** 6n;
+  }
   return c;
 }
 
@@ -109,6 +115,8 @@ export function makeShield({ cfg, ux, key, address, quiet = async () => true, tu
       if (st.pending) return finish();
       if (now() < nextAt) return { did: 'wait' };
       if (!(await quiet())) return { did: 'quiet' };
+      // a deposit waits for a price at or under the cap; one already sent is finished above whatever the price
+      if (cfg.maxGasWei != null && BigInt(await ux.rpc('eth_gasPrice', [])) > cfg.maxGasWei) return { did: 'gas' };
       const have = await ethOf();
       if (bal != null && have + DROP < bal) { const was = bal; bal = have; alert({ level: 'warn', msg: 'auto-shield: the address\'s ETH fell without anything of the provider\'s under way; no deposit this time', was: eth(was), now: eth(have) }); return { did: 'dropped' }; }
       bal = have;

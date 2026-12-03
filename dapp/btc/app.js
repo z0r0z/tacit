@@ -2,7 +2,7 @@
 // pair with what each takes and holds (swap/atomic-market.js, read with no wallet open), the visitor's own swaps with a copy of them to keep, and how to become a provider.
 //
 // A link names the way and the amount: /btc/?dir=e2b&amt=0.05 (or ?from=ETH&to=BTC&amt=0.05, as the front page's card writes it); the address follows the lane.
-import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=01ba8b7a';
+import { makeAtomicLane, fmt, fmtMost } from '/swap/atomic.js?cb=569e960b';
 import { getUx as loadUx } from '/trade/poolux.js?cb=59d125e5';
 import { connectedInjected } from '/eth-nodes.js';
 import { esc } from '/trade/util.js?cb=9c8b4133';
@@ -54,7 +54,7 @@ let marketModuleP = null;
 let marketWarmed = false;
 const marketModule = () => {
   if (!marketWarmed) { marketWarmed = true; const t = $('warm'); if (t) document.head.append(t.content.cloneNode(true)); }
-  return (marketModuleP ||= import('/swap/atomic-market.js?cb=a4d1cfe6').catch((e) => { marketModuleP = null; throw e; }));
+  return (marketModuleP ||= import('/swap/atomic-market.js?cb=23805e8b').catch((e) => { marketModuleP = null; throw e; }));
 };
 function market() {
   if (!mkP || Date.now() - mkAt > MARKET_MS - 5000) {
@@ -383,6 +383,7 @@ for (const pre of document.querySelectorAll('.cmd pre')) {
 
 ddWatch();
 if (first.amt || first.src === 'wallet') lane.set({ ...(first.amt ? { amt: first.amt } : {}), src: first.src });
-market().catch(() => {});
+// (the lane's held height is let go once the market is read and it has drawn what that tells)
+market().catch(() => {}).finally(() => setTimeout(() => document.querySelector('.lane').classList.remove('wait'), 300));
 lane.show();
 paintChip();

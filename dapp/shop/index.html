@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /shop/app.js | | /evm-trade-venues.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/shop/app.js?cb=6ecfeeb8">
+<link rel="modulepreload" href="/shop/app.js?cb=f34a7e3d">
 <link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -40,7 +40,7 @@
 <link rel="modulepreload" href="/trade/batch.js">
 <link rel="modulepreload" href="/trade/farm-read.js?cb=fb6ec72f">
 <link rel="modulepreload" href="/shop/shelf.js?cb=8191833d">
-<link rel="modulepreload" href="/shop/cards-app.js?cb=0deb95fc">
+<link rel="modulepreload" href="/shop/cards-app.js?cb=c89c3ccf">
 <link rel="modulepreload" href="/shop/cards.js?cb=d89ad07e">
 <link rel="modulepreload" href="/shop/cards-private.js?cb=ef216c9b">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
@@ -105,6 +105,8 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .kv b .tk { display: inline-block; vertical-align: -3px; margin-right: 6px; }
 
 .shell { max-width: 1120px; margin: 0 auto; padding-bottom: 56px; }
+/* the listings are read after the page is drawn: the footer stays under the window meanwhile, so it is not seen to be pushed down */
+.shell > main { min-height: 100vh; min-height: 100svh; }
 
 /* header */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0 8px; }
@@ -883,7 +885,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/shop/app.js?cb=6ecfeeb8"></script>
+<script type="module" src="/shop/app.js?cb=f34a7e3d"></script>
 <!-- warm:begin -->
 <template id="warm">
 <link rel="modulepreload" href="/evm-trade-venues.js?cb=9aac0fac">

@@ -1,10 +1,11 @@
 // The swap page's Bitcoin lane: tETH and TAC swapped in the Bitcoin pool, signed by a Tacit key. The page loads this when the lane is first opened. tacit.js
 // comes with it through the trade page's Bitcoin module, which also holds the key's sign-in. Nothing here builds or signs a transaction: tacit.js does.
 import { esc, fmtUnits, parseUnits, plain } from '/trade/util.js?cb=9c8b4133';
-import { moveSatsNeeded, MOVE_SATS_FLAT } from '/btc-book.js?cb=7b5337d9';
-import { makePoolView } from '/swap/bitcoin-pool.js?cb=347fbfe7';
+import { offMarket, ackFor } from '/lp-zap.js?cb=1cc6342a';
+import { moveSatsNeeded, moveSatsCost, MOVE_SATS_FLAT } from '/btc-book.js?cb=7f6bb8e6';
+import { makePoolView } from '/swap/bitcoin-pool.js?cb=397ae5fe';
 
-const BTC_MODULE = '/trade/btc.js?cb=b7ed013c';
+const BTC_MODULE = '/trade/btc.js?cb=c52b9c14';
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34', TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
 const TOKENS = { [TETH]: { sym: 'tETH', icon: 'teth', dec: 8 }, [TAC]: { sym: 'TAC', icon: 'tac', dec: 8 } };
 const SLIPS = [50, 100, 300];
@@ -38,14 +39,40 @@ const refundWhy = (r) => (!r || /slippage|floor/i.test(r) ? 'The pool had moved 
 // Where the explorer has a transaction: { block } (null while it is in the mempool), { gone } when it does not know it, undefined when it did not answer.
 const whereIs = (txid) => fetch(`${MEMPOOL}/api/tx/${txid}`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.status === 404 ? { gone: true } : r.ok ? r.json().then((j) => ({ block: j.status?.confirmed ? j.status.block_height ?? null : null })) : undefined)).catch(() => undefined);
 
-export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, onBridged = () => {}, onView = () => {}, from = 'teth' }) {
+// The market against the pool. tETH is one ETH (it redeems one for one), so the market's TAC per tETH is TAC per ETH, which the card reads on Ethereum.
+// `perEth` TAC per ETH, `ethUsd` dollars per ETH.
+export const swapAgainstMarket = ({ payTeth, din, out, perEth }) => {
+  const paid = Number(din) / 1e8, got = Number(out) / 1e8, fair = payTeth ? paid * perEth : paid / perEth;
+  return fair > 0 ? (1 - got / fair) * 100 : null;                               // percent less than the market gives (negative: more)
+};
+const API_BASE = () => globalThis.__TACIT_WORKER_BASE__ || 'https://api.tacit.finance';
+// The pool as the API holds it, without the wallet code: what the lane and the Pool view show while that loads. Nothing is built from it.
+async function quickPool() {
+  const get = (p) => fetch(`${API_BASE()}${p}`, { signal: AbortSignal.timeout(12e3) }).then((r) => (r.ok ? r.json() : null));
+  const list = (await get('/amm/pools?limit=200&network=mainnet'))?.pools || [];
+  const p = list.find((x) => [String(x.asset_a).toLowerCase(), String(x.asset_b).toLowerCase()].sort().join() === [TETH, TAC].sort().join());
+  if (!p) return null;
+  const head = await get(`/amm/pool/${p.pool_id}/head?network=mainnet`).catch(() => null);
+  return {
+    poolId: String(p.pool_id).toLowerCase(), assetA: String(p.asset_a).toLowerCase(), assetB: String(p.asset_b).toLowerCase(), lpAssetId: String(p.lp_asset_id || '').toLowerCase(),
+    reserveA: BigInt(p.reserve_a), reserveB: BigInt(p.reserve_b), supply: BigInt(p.crystallized?.lp_total_shares ?? p.lp_total_shares), feeBps: p.fee_bps,
+    pending: Number(head?.pending_count) || 0, lastSwapHeight: Number(p.last_swap_height) || null, lastSwapTxid: p.last_swap_txid || null,
+  };
+}
+
+// Swaps in the Bitcoin lane are off while it is maintained; moving notes and the rest of the lane stay as they are.
+const laneOpenHere = () => { try { return (typeof window !== 'undefined' && window.__tacitLaneOpen === true) || localStorage.getItem('tacit-btc-pool-test-v1') === '1'; } catch { return false; } };
+const laneHold = () => !laneOpenHere();
+
+export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, onBridged = () => {}, onView = () => {}, from = 'teth', market = null, readMarket = null }) {
   let slip = 100;
   try { const s = Number(localStorage.getItem(SLIP_KEY)); if (SLIPS.includes(s)) slip = s; } catch { /* storage is a convenience */ }
-  const L = { pay: from === 'tac' ? TAC : TETH, get: from === 'tac' ? TETH : TAC, amt: '', q: null, pool: null, noPool: false, bal: {}, sats: null, need: null, notes: [], unread: 0, bridgedAt: 0, ack: false, busy: false, sent: loadSent(), asking: null, line: '', cls: '', open: false, view: 'swap' };
+  const L = { pay: from === 'tac' ? TAC : TETH, get: from === 'tac' ? TETH : TAC, amt: '', q: null, pool: null, noPool: false, bal: {}, sats: null, need: null, notes: [], unread: 0, bridgedAt: 0, ack: false, busy: false, sent: loadSent(), asking: null, line: '', cls: '', open: false, view: 'swap', typed: '', mktTried: false };
   let poolV = null, moveNeed = MOVE_SATS_FLAT, bitcoin = null, T = null, ensuring = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, reading = null;
   const $ = (id) => host.querySelector(`#${id}`);
 
   host.innerHTML = `
+    <p class="note" id="b-strand" hidden></p>
     <div class="lm" id="b-lm" role="radiogroup" aria-label="Swap or pool"><button type="button" role="radio" data-lview="swap" aria-checked="true">Swap</button><button type="button" role="radio" data-lview="pool" aria-checked="false">Pool</button></div>
     <div id="b-swapv">
     <div class="f" id="b-pay">
@@ -63,7 +90,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     <div class="brd" id="b-brd" hidden></div>
     <div class="snt" id="b-sent" hidden></div>
     <div class="act">
-      <div class="ack" id="b-ack" hidden><label><input type="checkbox" id="b-ackbox"> <span id="b-acktext"></span></label></div>
+      <div class="ack" id="b-ack" hidden><label id="b-ackl"><input type="checkbox" id="b-ackbox"> <span id="b-acktext"></span></label><label id="b-typel" hidden><span id="b-typetext"></span><input id="b-acktype" inputmode="numeric" autocomplete="off" data-lpignore="true" data-1p-ignore data-bwignore="true" data-form-type="other" aria-label="Type the percentage to accept"></label></div>
       <button class="go" id="b-go" type="button" disabled>Open your Tacit wallet</button>
       <p class="q" id="b-q" role="status"></p>
     </div>
@@ -71,6 +98,31 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     </div>`;
 
   const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('b-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; if (L.view === 'pool') poolV?.say(h, cls); };
+
+  // ── the market ──
+  const mkt = () => { const m = globalThis.__tacitBtcMarket !== undefined ? globalThis.__tacitBtcMarket : market?.(); return m && m.perEth > 0 && m.ethUsd > 0 ? m : null; };
+  let mktAsked = 0;
+  async function askMarket() {
+    if (Date.now() - mktAsked < 30e3) return;
+    mktAsked = Date.now();
+    try { if (readMarket && globalThis.__tacitBtcMarket === undefined) await Promise.race([readMarket(), new Promise((r) => setTimeout(r, 8000))]); } catch { /* said as unread */ }
+    L.mktTried = true; paint();
+  }
+  // the pool's price for tETH over the market's
+  const poolRatio = (m) => (L.pool && m ? Number(L.pool.a === TETH ? L.pool.rb : L.pool.ra) / Number(L.pool.a === TETH ? L.pool.ra : L.pool.rb) / m.perEth : null);
+  // what a quote has to be accepted with: { kind: 'box' | 'type' | null, cost (percent under the market, or null), text }
+  function accept(q) {
+    if (!q || q.kind !== 'direct') return { kind: null };
+    const m = mkt(), imp = impact(q);
+    if (!m) return L.mktTried ? { kind: 'box', cost: null, text: 'The market price could not be read. I have compared this price with the market myself.' } : { kind: null, wait: true };
+    const cost = swapAgainstMarket({ payTeth: L.pay === TETH, din: q.din, out: q.deltaOut, perEth: m.perEth });
+    const kind = cost == null ? null : ackFor(cost, offMarket(poolRatio(m))), n = Math.round(cost);
+    if (kind === 'type') return { kind, cost, n, text: `Type ${n} to accept getting about ${n}% less than the market price.` };
+    if (kind === 'box') return { kind, cost, n, text: `I accept about ${n}% less than the market price.` };
+    if (imp > IMPACT_ACK) return { kind: 'box', cost, text: `I accept ${(imp * 100).toFixed(0)}% less than the pool’s price.` };
+    return { kind: null, cost };
+  }
+  const accepted = (a) => !a.kind || (a.kind === 'type' ? L.typed.trim() === String(a.n) : L.ack);
 
   // ── the library, the key and the pool ──
   // made once, however fast the lane is opened again: the first call's promise is what the rest wait on (a failed start is asked again)
@@ -113,10 +165,22 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
         L.need = await T.bitcoinSwapFundsNeeded().catch(() => L.need);
         paint();
         readBridged();
+        readStranded(key);
       } catch (e) { if (!quiet) say(esc(e?.message || e), 'err'); }
       finally { reading = null; }
     })();
     return reading;
+  }
+  // Sats an earlier swap left at the key's Taproot address (its change, until 2026-12-02): said here, and moved back from the Bitcoin wallet's Notes.
+  let strandedFor = null, strandedAt = 0;
+  async function readStranded(key) {
+    if (!T.strandedSwapSats || (strandedFor === key && Date.now() - strandedAt < 60e3)) return;
+    strandedFor = key; strandedAt = Date.now();
+    const r = await T.strandedSwapSats().catch(() => null), el = $('b-strand');
+    if (!el || bitcoin.session.key?.pubHex !== key) return;
+    const some = !!r && r.total - r.fee > DUST;
+    el.hidden = !some;
+    el.innerHTML = some ? `${r.total.toLocaleString('en-US')} sats from earlier swaps are at your Taproot address, where nothing spends them. <a class="link" href="/#bitcoin/notes">Move them back →</a>` : '';
   }
   // Tokens bridged to Bitcoin sit at the key's Taproot address, which a swap does not spend from: they are listed here with the move.
   // What was read is kept for the key as the front page keeps it (a count and a sum, no note), so the page's Bitcoin switch can say a move is waiting
@@ -125,7 +189,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (!pub || r.unread) return;
     try {
       const all = JSON.parse(localStorage.getItem(BRIDGED_KEY) || '{}') || {}, mine = (all[pub] ||= {}), ok = r.notes.filter((n) => n.amount != null);
-      mine[name] = { v: String(ok.reduce((t, n) => t + BigInt(n.amount), 0n)), n: ok.length, ready: ok.filter((n) => n.confirmed).length, at: Date.now() };
+      mine[name] = { v: String(ok.reduce((t, n) => t + BigInt(n.amount), 0n)), n: ok.length, ready: ok.filter((n) => n.confirmed && !n.pending).length, at: Date.now() };
       localStorage.setItem(BRIDGED_KEY, JSON.stringify(all));
     } catch { /* storage is a convenience */ }
   }
@@ -150,7 +214,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   // The bridged note of a token that is ready to move (its amount read, its block confirmed), the largest first, or -1.
   const readyNote = (aid) => {
     let best = -1;
-    L.notes.forEach((n, i) => { if (n.aid === aid && n.amount != null && n.confirmed && (best < 0 || n.amount > L.notes[best].amount)) best = i; });
+    L.notes.forEach((n, i) => { if (n.aid === aid && n.amount != null && n.confirmed && !n.pending && (best < 0 || n.amount > L.notes[best].amount)) best = i; });
     return best;
   };
 
@@ -173,6 +237,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       // a box ticked for this amount, pair and slippage stands through the lane's own refresh, unless the quote got worse
       const key = `${L.pay}>${L.get}:${din}:${slip}`, worse = L.ackFor && (L.q.kind !== 'direct' || L.q.minOut < L.ackFor.minOut || impact(L.q) > L.ackFor.impact + 1e-9);
       if (L.ackFor?.key !== key || worse) { L.ack = false; L.ackFor = null; }
+      if (L.typedFor !== key) { L.typed = ''; L.typedFor = key; }
       paint();
     };
     paint();
@@ -189,6 +254,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   // ── painting ──
   const coin = (aid) => `<svg class="tk" aria-hidden="true"><use href="#tk-${TOKENS[aid].icon}"/></svg>${TOKENS[aid].sym}`;
   function gate() {
+    if (laneHold()) return { label: 'Swaps are paused for maintenance', act: '', off: true };
     const din = amountBase(), q = L.q, bal = L.bal[L.pay];
     if (L.busy) return { label: 'Swapping…', off: true };
     if (!T) return { label: 'Loading…', off: true };
@@ -196,7 +262,9 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (!unlocked()) return { label: 'Open your Tacit wallet', act: 'unlock' };
     // The token to pay is held, bridged, at the Taproot address and the trading address has none (or too little): the way on is the move.
     const mv = bal != null && (bal === 0n || (din && din > bal)) ? readyNote(L.pay) : -1;
-    if (mv >= 0) return { label: `Move your ${L.notes[mv].swap ? '' : 'bridged '}${TOKENS[L.pay].sym} first`, act: 'move', mv };
+    if (mv >= 0) return { label: `Move your ${L.notes[mv].swap || L.notes[mv].source === 'refund' ? '' : 'bridged '}${TOKENS[L.pay].sym} first`, act: 'move', mv };
+    // right after a send the field is cleared: the button says so until a new amount is typed
+    if (!L.amt && L.sent.some((x) => x.state === 'waiting' && Date.now() - x.at < 10 * 60e3)) return { label: 'Sent · waiting for Bitcoin', off: true };
     if (!L.amt) return { label: 'Enter an amount', off: true };
     if (!din) return { label: 'Enter a valid amount', off: true };
     if (bal != null && din > bal) return { label: `Not enough ${TOKENS[L.pay].sym} on Bitcoin`, off: true };
@@ -204,7 +272,9 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     if (q.kind !== 'direct') return { label: q.kind === 'multihop' ? 'Not offered here' : 'No route', off: true };
     if (q.minOut < 1n) return { label: 'Too small', off: true };
     if (L.sats != null && L.need != null && L.sats < L.need) return { label: 'Add sats for the Bitcoin fees', act: 'fund' };
-    if (impact(q) > IMPACT_ACK && !L.ack) return { label: 'Swap', off: true };
+    const a = accept(q);
+    if (a.wait) return { label: 'Reading the market price…', off: true };
+    if (!accepted(a)) return { label: 'Swap', off: true };
     return { label: 'Swap', act: 'swap' };
   }
   function paint() {
@@ -212,8 +282,10 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     $('b-pay-coin').innerHTML = coin(L.pay); $('b-get-coin').innerHTML = coin(L.get);
     $('b-pay-coin').setAttribute('aria-label', `Pay with ${TOKENS[L.pay].sym}`); $('b-get-coin').setAttribute('aria-label', `Get ${TOKENS[L.get].sym}`);
     const bp = L.bal[L.pay], bg = L.bal[L.get];
-    $('b-bal').textContent = !unlocked() ? '' : bp == null ? 'Reading your balance…' : `Balance ${tidy(fmt(bp, L.pay))} ${TOKENS[L.pay].sym}`;
-    $('b-get-bal').textContent = !unlocked() || bg == null ? '' : `Balance ${tidy(fmt(bg, L.get))} ${TOKENS[L.get].sym}`;
+    // what is still at the Taproot address (a swap's payout, a refund, a bridge) is said beside the balance, so it does not look gone
+    const toMove = (aid) => { const v = L.notes.reduce((t, n) => (n.aid === aid && n.amount != null ? t + n.amount : t), 0n); return v > 0n ? ` · +${tidy(fmt(v, aid))} to move` : ''; };
+    $('b-bal').textContent = !unlocked() ? '' : bp == null ? 'Reading your balance…' : `Balance ${tidy(fmt(bp, L.pay))} ${TOKENS[L.pay].sym}${toMove(L.pay)}`;
+    $('b-get-bal').textContent = !unlocked() || bg == null ? '' : `Balance ${tidy(fmt(bg, L.get))} ${TOKENS[L.get].sym}${toMove(L.get)}`;
     $('b-quick').innerHTML = bp > 0n ? [25, 50, 100].map((p) => `<button type="button" data-quick="${tidy(plain((bp * BigInt(p)) / 100n, TOKENS[L.pay].dec))}">${p === 100 ? 'Max' : `${p}%`}</button>`).join('') : '';
     $('b-slip').innerHTML = SLIPS.map((b) => `<button type="button" data-slip="${b}" aria-pressed="${slip === b}">${b / 100}%</button>`).join('');
     const q = L.q, out = $('b-out'), rc = $('b-rcpt');
@@ -221,19 +293,21 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       out.textContent = tidy(fmt(q.deltaOut, L.get)); out.classList.remove('ph');
       const imp = impact(q), px = (Number(q.deltaOut) / 10 ** TOKENS[L.get].dec) / (Number(q.din) / 10 ** TOKENS[L.pay].dec);
       rc.hidden = false;
+      const m = mkt(), a = accept(q), mpx = m ? (L.pay === TETH ? m.perEth : 1 / m.perEth) : null;
+      const against = a.cost == null ? [] : [['Against the market', Math.abs(a.cost) < 0.5 ? 'about the same' : `about ${Math.abs(a.cost).toFixed(Math.abs(a.cost) < 10 ? 1 : 0)}% ${a.cost > 0 ? 'less' : 'more'}`, a.cost >= 15 ? 'err' : a.cost >= 5 ? 'warn' : '']];
       rc.innerHTML = [
         ['Price', `1 ${TOKENS[L.pay].sym} ≈ ${priceText(px)} ${TOKENS[L.get].sym}`, ''],
+        ...(m ? [['Market price', `1 ${TOKENS[L.pay].sym} ≈ ${priceText(mpx)} ${TOKENS[L.get].sym}`, '']] : L.mktTried ? [['Market price', 'could not be read', 'warn']] : []),
+        ...against,
         ['At least', `${tidy(fmt(q.minOut, L.get))} ${TOKENS[L.get].sym}`, ''],
         ['Price impact', `${(imp * 100).toFixed(imp < 0.1 ? 1 : 0)}%`, imp > IMPACT_ACK ? 'err' : imp > IMPACT_WARN ? 'warn' : ''],
-        ['Pool fee', `${(q.feeBps / 100).toFixed(2)}%`, ''],
-        ['Pool holds', `${tidy(fmt(L.pool.a === TETH ? L.pool.ra : L.pool.rb, TETH))} tETH · ${tidy(fmt(L.pool.a === TAC ? L.pool.ra : L.pool.rb, TAC))} TAC`, ''],
         ...(q.pending ? [['In flight', `${q.pending} swap${q.pending > 1 ? 's' : ''} counted`, '']] : []),
-        ['Settles', 'in the next Bitcoin block', ''],
-      ].map(([k, v, c]) => `<div><dt>${esc(k)}</dt><dd${c ? ` class="${c}"` : ''}>${esc(v)}</dd></div>`).join('');
-      const needAck = imp > IMPACT_ACK;
-      $('b-ack').hidden = !needAck;
-      $('b-acktext').textContent = `I accept ${(imp * 100).toFixed(0)}% less than the pool’s price.`;
-      $('b-ackbox').checked = L.ack;
+      ].map(([k, v, c]) => `<div><dt>${esc(k)}</dt><dd${c ? ` class="${c}"` : ''}>${esc(v)}</dd></div>`).join('')
+        + `<div class="sub"><dt>Pool fee</dt><dd>${(q.feeBps / 100).toFixed(2)}% · final a few hours after Bitcoin confirms it · <button type="button" class="link" data-lview="pool">the pool</button></dd></div>`;
+      $('b-ack').hidden = !a.kind;
+      $('b-ackl').hidden = a.kind !== 'box'; $('b-typel').hidden = a.kind !== 'type';
+      if (a.kind === 'box') { $('b-acktext').textContent = a.text; $('b-ackbox').checked = L.ack; }
+      if (a.kind === 'type') { $('b-typetext').textContent = a.text; if ($('b-acktype').value !== L.typed) $('b-acktype').value = L.typed; }
     } else {
       out.textContent = '0'; out.classList.add('ph'); $('b-ack').hidden = true;
       if (L.pool && !q) {
@@ -249,12 +323,15 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   }
   function paintBridged() {
     const box = $('b-brd');
+    const inRow = (n) => n.swap && L.sent.some((s) => s.txid === n.txid && (s.state === 'filled' || s.state === 'refunded'));
     const rows = L.notes.map((n, i) => {
+      if (inRow(n) && L.asking !== i) return '';
       const what = n.amount != null ? `${tidy(fmt(n.amount, n.aid))} ${TOKENS[n.aid].sym}` : `A note of ${TOKENS[n.aid].sym}`;
-      if (L.asking === i) return `<div><span>Move ${esc(what)} to your trading address? One Bitcoin transaction, about ${moveNeed.toLocaleString('en-US')} sats in fees.</span> <button class="link" type="button" data-move-yes="${i}">Move</button> <button class="link" type="button" data-move-no>Cancel</button></div>`;
-      const ready = n.amount != null && n.confirmed;
-      return `<div><span>${esc(what)} ${n.swap ? 'from your swap' : 'you bridged'} sits at your Taproot address, which ${L.view === 'pool' ? 'the pool' : 'a swap'} does not spend from.${ready ? '' : ` <em>${esc(n.amount == null ? 'Its amount is not readable yet.' : 'Waiting for its Bitcoin confirmation.')}</em>`}</span>${ready && !L.busy ? ` <button class="link" type="button" data-move="${i}">Move to trade</button>` : ''}</div>`;
+      if (L.asking === i) return `<div><span>Move ${esc(what)} to your trading address? Costs ${costText()} in Bitcoin fees. ${esc(worthLess(n))}</span> <button class="link" type="button" data-move-yes="${i}">Move</button> <button class="link" type="button" data-move-no>Cancel</button></div>`;
+      const ready = n.amount != null && n.confirmed && !n.pending;
+      return `<div><span>${esc(what)} ${n.swap ? 'from your swap' : n.source === 'refund' ? 'that came back from the pool' : 'you bridged'} sits at your Taproot address, which ${L.view === 'pool' ? 'the pool' : 'a swap'} does not spend from.${ready ? '' : ` <em>${esc(n.amount == null ? 'Its amount is not readable yet.' : 'Waiting for its Bitcoin confirmation.')}</em>`}</span>${ready && !L.busy ? ` <button class="link" type="button" data-move="${i}">Move to trade</button>` : ''}</div>`;
     });
+    for (let i = rows.length - 1; i >= 0; i--) if (!rows[i]) rows.splice(i, 1);
     if (L.unread && !L.notes.length) rows.push('<div><span>Could not read part of your Taproot address. Try again in a moment.</span></div>');
     box.hidden = !rows.length; box.innerHTML = rows.join('');
     const pb = $('pl-brd'); if (pb) { pb.hidden = !rows.length; pb.innerHTML = rows.join(''); }
@@ -267,6 +344,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
   }
   function fund() { bitcoin.fund(); }
   async function swap() {
+    if (laneHold()) return;
     const q = L.q; if (!q || q.kind !== 'direct' || L.busy) return;
     const from = L.pay, to = L.get;
     L.busy = true; say(STAGES.check); paint();
@@ -274,7 +352,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       const r = await T.bitcoinSwap({ fromAid: from, toAid: to, amountIn: q.din, minOut: q.minOut, onProgress: (s) => { if (STAGES[s]) say(STAGES[s]); } });
       L.sent = keepSent([{ txid: r.revealTxid, from, to, floor: q.minOut, quoted: q.deltaOut, din: q.din, at: Date.now(), state: 'waiting', block: null }, ...L.sent]);
       saveSent();
-      L.amt = ''; $('b-amt').value = ''; L.q = null; L.ack = false;
+      L.amt = ''; $('b-amt').value = ''; L.q = null; L.ack = false; L.typed = '';
       say(''); follow();
     } catch (e) { say(esc(e?.message || e), 'err'); }
     finally { L.busy = false; paint(); }
@@ -290,8 +368,8 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       const head = s.state === 'filled' ? 'Filled' : s.state === 'refunded' ? 'Returned' : gone ? 'Not showing on mempool.space' : s.block ? `In block ${s.block}` : 'Waiting for a Bitcoin block';
       const what = s.state === 'refunded' ? `${s.refund == null ? 'about ' : ''}${tidy(fmt(s.refund ?? s.din, s.from))} ${sym(s.from)} back`
         : `${tidy(fmt(s.din, s.from))} ${sym(s.from)} → ${waiting || (s.state === 'filled' && s.got == null) ? 'about ' : ''}${tidy(fmt(s.state === 'filled' ? s.got ?? s.quoted : s.quoted, s.to))} ${sym(s.to)}`;
-      const note = gone ? 'If it was dropped, nothing was spent. Quote it again to retry.' : waiting ? `${s.block ? 'The pool settles it.' : `Sent ${ageText(s.at)}.`} At least ${tidy(fmt(s.floor, s.to))} ${sym(s.to)}, or your ${sym(s.from)} comes back.` : s.state === 'refunded' ? `${refundWhy(s.reason)} Quote it again to retry.` : '';
-      return `<div class="${gone ? 'warn' : waiting ? 'wait' : s.state === 'filled' ? 'ok' : 'warn'}"><span><i class="dot" aria-hidden="true"></i><b>${esc(head)}</b></span><span>${link}${waiting && !gone ? '' : ` <button class="link" type="button" data-dismiss="${i}" aria-label="Dismiss">×</button>`}</span><span class="what">${esc(what)}</span>${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+      const note = gone ? 'If it was dropped, nothing was spent. Quote it again to retry.' : waiting ? `${s.block ? 'Confirmed. The pool settles it within a few hours.' : `Sent ${ageText(s.at)}.`} At least ${tidy(fmt(s.floor, s.to))} ${sym(s.to)}, or your ${sym(s.from)} comes back.` : s.state === 'refunded' ? `${refundWhy(s.reason)} Quote it again to retry.` : '';
+      return `<div class="${gone ? 'warn' : waiting ? 'wait' : s.state === 'filled' ? 'ok' : 'warn'}"><span><i class="dot" aria-hidden="true"></i><b>${esc(head)}</b></span><span>${link}${waiting && !gone ? '' : ` <button class="link" type="button" data-dismiss="${i}" aria-label="Dismiss">×</button>`}</span><span class="what">${esc(what)}</span>${note ? `<small>${esc(note)}</small>` : ''}${payoutRow(s)}</div>`;
     }).join('');
   }
   async function check(s) {
@@ -309,7 +387,28 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
       follow();
     }, wait);
   }
-  const readMoveNeed = async () => { moveNeed = await moveSatsNeeded(() => T?.getFeeRate()); };      // the commit and reveal at the fee rate now
+  let moveNeedRead = 0, moveCost = null, btcUsd = null, btcAt = 0;
+  const costText = () => (moveCost == null ? `up to ${moveNeed.toLocaleString('en-US')} sats` : `about ${moveCost.toLocaleString('en-US')} sats`);
+  // a payout worth less than the fee that would move it is said to be, before the press (BTC's price from the explorer the lane already reads)
+  function worthLess(n) {
+    const m = mkt();
+    if (Date.now() - btcAt > 10 * 60e3) { btcAt = Date.now(); fetch(`${MEMPOOL}/api/v1/prices`, { signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (Number(j?.USD) > 0) { btcUsd = Number(j.USD); paint(); } }, () => {}); }
+    if (!m?.ethUsd || !btcUsd || moveCost == null || n.amount == null) return '';
+    const worth = (Number(n.amount) / 1e8) * (n.aid === TETH ? m.ethUsd : m.ethUsd / m.perEth), fee = (moveCost / 1e8) * btcUsd;
+    return worth < fee ? `It is worth less than the move costs ($${worth.toFixed(worth < 0.01 ? 3 : 2)} against $${fee.toFixed(2)}).` : '';
+  }
+  // where a settled swap's tokens landed, and the one press that brings them to the Bitcoin address (the fee on the button)
+  function payoutRow(s) {
+    if (s.state !== 'filled' && s.state !== 'refunded') return '';
+    const i = L.notes.findIndex((n) => n.swap && n.txid === s.txid);
+    if (i < 0) return '';
+    const n = L.notes[i], where = s.state === 'refunded' ? 'Returned to your Taproot address.' : 'Paid to your Taproot address.';
+    if (!n.confirmed || n.pending) return `<small>${where} It can be moved once it has 3 Bitcoin confirmations.</small>`;
+    if (Date.now() - moveNeedRead > 60e3) { moveNeedRead = Date.now(); readMoveNeed().then(() => paintSent(), () => {}); }
+    const less = worthLess(n);
+    return `<small>${where} Move it to your Bitcoin address to swap or send it.</small>${less ? `<small class="paid err">${esc(less)}</small>` : ''}<span class="nx"><button type="button" class="nx-b main" data-move-now="${i}"${L.busy ? ' disabled' : ''}>Move ${esc(tidy(fmt(n.amount, n.aid)))} ${esc(TOKENS[n.aid].sym)} · fee ${costText()}</button></span>`;
+  }
+  const readMoveNeed = async () => { const rate = () => T?.getFeeRate(); [moveNeed, moveCost] = await Promise.all([moveSatsNeeded(rate), moveSatsCost(rate)]); };      // the commit and reveal at the fee rate now
   async function move(i) {
     const n = L.notes[i]; if (!n || L.busy) return;
     L.busy = true;                                                         // before the fee is read: a second press while it is read moves nothing
@@ -329,18 +428,19 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
 
   // ── events ──
   const setAmt = (v) => { L.amt = v; if (L.cls === 'err' && !L.busy) say(''); requote(); };
-  host.addEventListener('input', (e) => { if (e.target.id === 'b-amt') setAmt(e.target.value.trim()); });
+  host.addEventListener('input', (e) => { if (e.target.id === 'b-amt') setAmt(e.target.value.trim()); else if (e.target.id === 'b-acktype') { L.typed = e.target.value; paint(); } });
   host.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'b-amt' && !$('b-go').disabled) $('b-go').click(); });
   host.addEventListener('change', (e) => { if (e.target.id === 'b-ackbox') { L.ack = e.target.checked; L.ackFor = L.ack && L.q ? { key: `${L.pay}>${L.get}:${L.q.din}:${slip}`, minOut: L.q.minOut, impact: impact(L.q) } : null; paint(); } });
   host.addEventListener('click', (e) => {
     const t = e.target;
     const lv = t.closest('[data-lview]'); if (lv) { setView(lv.dataset.lview); return; }
-    if (t.closest('#b-flip')) { [L.pay, L.get] = [L.get, L.pay]; L.amt = ''; $('b-amt').value = ''; L.q = null; seq++; L.ack = false; if (L.cls === 'err' && !L.busy) say(''); paint(); return; }
+    if (t.closest('#b-flip')) { [L.pay, L.get] = [L.get, L.pay]; L.amt = ''; $('b-amt').value = ''; L.q = null; seq++; L.ack = false; L.typed = ''; if (L.cls === 'err' && !L.busy) say(''); paint(); return; }
     const dm = t.closest('[data-dismiss]'); if (dm) { L.sent.splice(Number(dm.dataset.dismiss), 1); saveSent(); paintSent(); return; }
     const sl = t.closest('[data-slip]'); if (sl) { slip = Number(sl.dataset.slip); try { localStorage.setItem(SLIP_KEY, String(slip)); } catch { /* storage is a convenience */ } requote(true); return; }
     const qk = t.closest('[data-quick]'); if (qk) { $('b-amt').value = qk.dataset.quick; setAmt(qk.dataset.quick); return; }
     const mv = t.closest('[data-move]'); if (mv) { L.asking = Number(mv.dataset.move); paint(); readMoveNeed().then(() => { if (L.asking != null) paint(); }); return; }
     const yes = t.closest('[data-move-yes]'); if (yes) { move(Number(yes.dataset.moveYes)); return; }
+    const now = t.closest('[data-move-now]'); if (now) { move(Number(now.dataset.moveNow)); return; }
     if (t.closest('[data-move-no]')) { L.asking = null; paint(); return; }
     if (t.closest('#b-go')) { const a = $('b-go').dataset.act; if (a === 'unlock') unlock(); else if (a === 'fund') fund(); else if (a === 'swap') swap(); else if (a === 'move') { L.asking = Number($('b-go').dataset.mv); paint(); readMoveNeed().then(() => { if (L.asking != null) paint(); }); } }
   });
@@ -350,6 +450,7 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     v = v === 'pool' ? 'pool' : 'swap';
     if (L.view === v) return;
     L.view = v; say(''); onView();
+    if (L.open) { seed(); askMarket(); }
     $('b-swapv').hidden = v === 'pool';
     host.querySelectorAll('[data-lview]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.lview === v)));
     if (v === 'pool') { if (L.open) poolV.show(); paintBridged(); } else { poolV.hide(); paint(); requote(true); }
@@ -358,22 +459,33 @@ export function makeBitcoinLane({ host, notify = () => {}, wallet = () => null, 
     host,
     ctx: {
       T: () => T, unlocked, unlock: () => unlock(), fund, bal: (aid) => L.bal[aid], sats: () => L.sats, swapNeed: () => L.need, notes: () => L.notes, notify,
-      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'),
+      refresh: () => { L.bridgedAt = 0; readMe(true); }, price: priceText, swap: () => setView('swap'), market: mkt, marketTried: () => L.mktTried,
       move: (aid) => { const i = readyNote(aid); if (i >= 0 && !L.busy) { L.asking = i; paint(); paintBridged(); readMoveNeed().then(() => { if (L.asking != null) paintBridged(); }); } },
     },
   });
+
+  // The pool's figures as the API has them, shown while the wallet code loads (it is megabytes); the wallet code's own reads replace them.
+  async function seed() {
+    const p = await quickPool().catch(() => null);
+    if (!p) return;
+    if (!L.pool && !L.noPool) { L.pool = { id: p.poolId, a: p.assetA, ra: p.reserveA, rb: p.reserveB, fee: p.feeBps }; paint(); }
+    poolV?.seed(p);
+  }
 
   return {
     // The lane opens: tacit.js loads (once), the pool is read, and a key that is already open is read for its balances.
     async show() {
       L.open = true; mounted = true; paint();
       if (!T) say('Loading…');
+      // the numbers first: the Pool view is up and filled before the wallet code has arrived
+      if (L.view === 'pool') poolV.show();
+      seed(); askMarket();
       try { await ensure(); await readPool(); } catch (e) { say(`Could not load the Bitcoin lane: ${esc(e?.message || e)}`, 'err'); return; }
       if (L.line === 'Loading…') say('');
       paint(); requote(true); readMe(); follow(1e3);
       if (L.view === 'pool') poolV.show();
       clearInterval(refreshTimer);
-      refreshTimer = setInterval(() => { if (!document.hidden && L.open) { readPool().then(() => requote(true, true)).catch(() => {}); readMe(true); } }, 45e3);
+      refreshTimer = setInterval(() => { if (!document.hidden && L.open) { askMarket(); readPool().then(() => requote(true, true)).catch(() => {}); readMe(true); } }, 45e3);
     },
     hide() { L.open = false; clearInterval(refreshTimer); clearTimeout(poll); poolV.hide(); },
     // 'swap' or 'pool': the view the lane shows (set before or after it opens)

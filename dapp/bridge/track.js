@@ -96,7 +96,7 @@ export function inDue(r, now = Date.now(), plan = null) {
     return 'Mint now';
   }
   if (r.stage === 'stopped') return 'Move it back';
-  if (r.stage === 'reclaim-sent' && err && tries >= 3) return 'Move it back again';
+  if (r.stage === 'reclaim-sent' && err && tries >= 3 && !/move back can no longer go through/.test(r.lastError.message || '')) return 'Move it back again';
   if (r.stage === 'burn-signed' && err && tries >= 3) return 'Move it back';
   if (r.stage === 'burn-submitted' && now - Number(r.submittedAt || r.updatedAt || now) > MINER_WAIT) return 'Move it back';
   if ((r.stage === 'migrate-confirmed' || r.stage === 'traced') && err && tries >= 3) return 'Move it back';

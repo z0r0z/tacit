@@ -9,3 +9,11 @@ const hex = (h) => String(h).toLowerCase().replace(/^0x/, '');
 export function btcHoldText({ address, notes }) {
   return [BTCHOLD_TAG, String(address).toLowerCase(), ...notes.map((n) => `${hex(n.txid)}:${Number(n.vout)}:${BigInt(n.amount)}:${hex(n.blinding)}`)].join('\n');
 }
+
+// The same for tETH put in the Bitcoin tETH pool (dapp/tacit.js signBtcPoolClaim; worker-relay/src/lib/points-btcpool.js): the address that earns, then each add's
+// txid, signed by the key that holds each add's share note.
+export const BTCPOOL_TAG = 'tacit-points:teth-btc-pool:v1';
+export const BTCPOOL_MAX = 20;
+export function btcPoolText({ address, deposits }) {
+  return [BTCPOOL_TAG, String(address).toLowerCase(), ...deposits.map(hex)].join('\n');
+}

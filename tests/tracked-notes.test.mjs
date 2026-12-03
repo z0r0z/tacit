@@ -60,6 +60,12 @@ for (const [label, live, digest] of [
   const body = await res.json();
   const t = await load(body).catch(() => null);
   ok(res.status === 200 && t && t.size === 2, 'GET /reflection/live answers a set the wallet checks against the attested digest');
+  // a browser that holds this answer asks with its tag and is sent nothing; any other tag, and another state, are sent whole
+  const ask = (tag, e = env) => worker.fetch(new Request('https://api.tacit.finance/reflection/live?network=mainnet', { headers: tag ? { 'If-None-Match': tag } : {} }), e, { waitUntil() {} });
+  const tag = res.headers.get('ETag');
+  const same = await ask(tag), strong = await ask(tag?.replace(/^W\//, '')), other = await ask('W/"0000"');
+  ok(/^W\/"[0-9a-f]{32}"$/.test(tag) && same.status === 304 && (await same.text()) === '' && same.headers.get('ETag') === tag && same.headers.get('Access-Control-Allow-Origin') != null, 'a tag it holds is answered 304, no body, with the tag and CORS');
+  ok(strong.status === 304 && other.status === 200 && (await other.json()).liveTriples.length === body.liveTriples.length, 'the tag with or without W/ matches; another tag gets the whole set');
 }
 
 // ── the validator: a tracked note is credited without its history, and only at its attested commitment and asset ──

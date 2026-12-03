@@ -1,121 +1,74 @@
-// The swap card's Bitcoin and Ethereum lane: real BTC for ETH, and ETH for BTC, swapped with a liquidity provider so that neither side holds the other's funds at
-// any step. The card loads this when the lane is first opened, and shows the lane's switch only when providers of the pair exist (swap/atomic-probe.js).
-// Nothing here builds or signs a transaction: the pair client does (fastbridge-pair.js, opened by fast/pair-wire.js openPair) with the Tacit key.
-//
-//   makeAtomicLane({ host, notify, wallet, provider, getUx, door, onState, dir, now, recsHost, market }) -> { show, hide, set, state, get unlocked, get looking, records, keep }
-//
-//   door   how the key and the pair client are reached: { load(), unlocked, signIn(), fund(), open() -> { pair } | pair }. The page's door is made here from
-//          the trade page's Bitcoin module (the same sign-in as the Bitcoin lane); a test passes its own.
-//   pair   quote({ dir, amount }), start(q), pump(), records(), recover(), balances(), reference(): see the contract in fastbridge-pair.js. A swap is 'b2e'
-//          (pay BTC, get ETH) or 'e2b'; amounts are in sats and in the pool's ETH unit (8 places, 1e-8 ETH).
-//   recsHost  where the swaps are listed, when the page shows them apart from the lane (the /btc/ page); else under the lane
-//   market    () -> what swap/atomic-market.js readMarket gives: the providers' limits and an estimate before the wallet is open (a test passes its own)
-//   shield    how ETH is added to the private balance from an Ethereum wallet when a swap of ETH is short of it (btc/add-eth.js makeAddEth: start, resume,
-//             pending, relayWords, warm), or null, and the button then says the balance is short. With it, a swap of ETH the private balance is short of is
-//             one press: the shortfall made private and the swap started on it (see "one press" below). onBal(bal) hears each read of the balances; onOpen(opened)
-//             the pair opener's answer once the key is open (its `bitcoin` is what a page sends the address's own sats with).
-//   payout    where the ETH of a swap of BTC goes (btc/payout.js makePayout), or null: with it the lane asks "Receive as" (kept private, or sent on to an
-//             Ethereum address once it has arrived) and carries the choice out. A swap of BTC the address is short of is one press when a Bitcoin wallet is in
-//             this browser (the door's sendIn: see "one press of BTC" below).
-//   onNext    ({ act: 'send', sats }) from a finished swap of ETH for BTC, ({ act: 'withdraw', id, units }) from one of BTC whose ETH was kept private: the page sends the BTC that arrived (its card also links the Bitcoin order book of TAC and
-//             the wallet sheet); null shows no next steps
-//
-// A swap under way is stepped while the lane is open, the tab hidden or not (a hidden tab's timers run about once a minute, and a claim or a take that waits for the tab
-// to be seen again can miss its window); and the page asks before it is left while one is under way.
 import { esc, fmtUnits, parseUnits, plain, E10 } from '/trade/util.js?cb=9c8b4133';
+import { tabKeyRead, onTabKey } from '/tab-key.js?cb=18dd5b40';
 
-const BTC_MODULE = '/trade/btc.js?cb=b7ed013c';
-const PAIR_WIRE = '/fast/pair-wire.js?cb=3d5dfcee';
+const BTC_MODULE = '/trade/btc.js?cb=c52b9c14';
+const PAIR_WIRE = '/fast/pair-wire.js?cb=bd70096d';
 const TETH_ID = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const NO_ANSWER = 'No answer just now. Nothing was sent. Try again soon.', RETRY_MS = [2000, 4000, 8000, 15000, 30000], RETRY_SHOWN = 3;
 const DEC = 8, POLL_MS = 5000, HIDDEN_POLL_MS = 20000, QUOTE_MS = 300, REFRESH_MS = 15000, MARKET_MS = 60000, PEEK_MS = 3000;
-// A swap starts only on a quote with more than two minutes left (fastbridge-pair.js quoteMarginSecs): the lane renews the quote it shows before then, and a press on
-// one too near its end asks for a new one first
 const RENEW_SECS = 150, START_SECS = 125;
-const MARKET_MODULE = '/swap/atomic-market.js?cb=a4d1cfe6';
+const MARKET_MODULE = '/swap/atomic-market.js?cb=23805e8b';
 const COINS = { btc: { sym: 'BTC', mark: 'tk-btc', at: 'c-btc', where: 'Bitcoin' }, eth: { sym: 'ETH', mark: 'tk-teth', at: 'c-eth', where: 'Ethereum, private' } };
 const SIDES = { b2e: ['btc', 'eth'], e2b: ['eth', 'btc'] };
-// the most providers one BTC-for-ETH swap is split among (fastbridge-pair.js splitLegs)
-const SPLIT_LEGS = 4; // = atomic-market.js SPLIT_LEGS (the page's header totals)
+const SPLIT_LEGS = 4;
 const DISMISS_KEY = 'tacit-atomic-dismissed-v1';
-const LOCK_GUESS_SATS = 3000;                                     // what Max keeps back for the Bitcoin fee until a quote has said what it is
+const LOCK_GUESS_SATS = 3000;
 const SHIELD_NOTE = 'The deposit is public. Nothing on chain links it to the swap or your Bitcoin address.';
-const WALLET_KEEP = 300000n;                                      // pool units (0.003 ETH) a wallet keeps back for the deposit's gas and the relay's tip
+const WALLET_KEEP = 300000n;
 const ONE_PRESS = 'One transaction from your wallet adds your ETH, then swaps.';
 const ONE_PRESS_BTC = 'One payment from your Bitcoin wallet starts the swap.';
 const HOW = 'Sign in · pick an amount · done in about 15–30 min. If anything stops, your funds come back.';
 const BTC_NOTE = 'Bitcoin payments are public. Your ETH arrives private.';
-// A swap of ETH for BTC started with one press (the ETH made private first): its first step, then the swap's own (fastbridge-pair.js names them the same way)
 const PRIVATE_STEP = 'Adding ETH';
 const E2B_STEPS = ['They send BTC', 'You send ETH', 'They confirm', 'You get BTC'];
-// About how long a press's deposit takes to be mined and the provider to be asked, before the swap's own time (fastbridge-pair.js: 1710 s from the ask)
 const PRESS_SECS = 60, E2B_SECS = 1710, B2E_SECS = 1050;
 const B2E_STEPS = ['You send BTC', 'They send ETH', 'You get ETH', 'They get BTC'];
-// Where a finished swap's BTC can go next on Tacit: the Bitcoin order book of TAC (the trade page opens the same key in this tab), and the wallet sheet,
-// whose "Use this wallet's Bitcoin and Ethereum elsewhere" gives the Bitcoin key for another wallet
 const BTC_BOOK = '/trade/tac/?lane=btc', WALLET_SHEET = '/#wallet';
-// The ETH (pool units) to add so a lock of `amount` can be made: a lock spends one note of exactly the amount, or notes that hold it and the relay's fee of cutting
-// them, and `available` is what the notes hold less that fee. So with something available, the shortfall; with nothing available, the amount itself, deposited as
-// one note of exactly that amount, which needs no cut. (btc/add-eth.js keeps the same rule, and its tests pin both.)
 export function addUnits(amount, available) { const a = BigInt(amount), have = available == null ? 0n : BigInt(available); return a <= 0n || have >= a ? 0n : have > 0n ? a - have : a; }
 
 const tidy = (s) => s.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-// The amount field takes a number only: digits, one point (a comma is taken as one), at most DEC decimals (what the swap reads). A paste is cleaned the same way, and read
-// as the number it means first: digits of other scripts (fullwidth, Arabic-Indic, Devanagari...) are the digits they are, and a whole value in scientific notation (what a
-// calculator or a sheet copies for a small amount: 5e-4) is that number, with whatever text is round it left out. (It was stripped of its e and sign, and 1e-3
-// became 13.)
 const asciiDigits = (v) => String(v).normalize('NFKC').replace(/\p{Nd}/gu, (ch) => {
   if (ch >= '0' && ch <= '9') return ch;
   const c = ch.codePointAt(0); let z = c;
-  while (z > 0 && /\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--;          // (the digits of a script run in tens from its zero)
+  while (z > 0 && /\p{Nd}/u.test(String.fromCodePoint(z - 1))) z--;
   return String((c - z) % 10);
 });
 export const cleanAmt = (v) => {
-  let s = asciiDigits(v).trim().replace(/[,\u066B]/g, '.');                // (a comma, or the Arabic decimal separator, is the point)
-  const sci = /(\d+\.?\d*|\.\d+)e([+-]?\d{1,3})(?!\d)/i.exec(s);        // a number in scientific notation, wherever it is in what was pasted
+  let s = asciiDigits(v).trim().replace(/[,\u066B]/g, '.');
+  const sci = /(\d+\.?\d*|\.\d+)e([+-]?\d{1,3})(?!\d)/i.exec(s);
   if (sci) { const n = Number(`${sci[1]}e${sci[2]}`); s = Number.isFinite(n) && n < 1e12 ? tidy(n.toFixed(DEC)) : ''; }
   const t = s.replace(/[^\d.]/g, ''), i = t.indexOf('.');
   return i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, '').slice(0, DEC);
 };
 export const fmt = (v) => tidy(fmtUnits(v, DEC, DEC));
-// A most to show: four significant figures, rounded down (so the figure shown can always be swapped; 0.18973122 reads 0.1897)
 const mostOf = (v) => { const n = BigInt(v), cut = BigInt(Math.max(0, n.toString().length - 4)); return (n / 10n ** cut) * 10n ** cut; };
 export const fmtMost = (v) => fmt(mostOf(v));
-// A small amount of a fee, readable: under 0.001 BTC in sats, under 0.001 ETH to six places (a 7-decimal figure cannot be read at a glance)
 export const smallAmt = (v, sym) => { const n = BigInt(v); return n > 0n && n < 100000n ? (sym === 'BTC' ? `\u2248 ${n.toLocaleString('en-US')} sats` : `${tidy(fmtUnits(n, DEC, 6))} ${sym}`) : `${fmt(n)} ${sym}`; };
 const nowSecs = () => Math.floor(Date.now() / 1000);
 
-// About how long a swap takes, in words: a Bitcoin block or two, then the pool's settle.
 export const etaText = (secs) => {
   const m = Math.max(1, Math.round(Number(secs) / 60));
   return Number(secs) < 90 ? 'about 1 min' : m < 90 ? `about ${m} min` : `about ${Math.round(m / 60)} h`;
 };
-// The time a swap has left, in words: while a Bitcoin block is still ahead, a range, since a block comes about every ten minutes but some come much sooner
-// or later (the live swaps of ETH for BTC of 11-25 took 19 and 26 minutes, those of BTC for ETH about 13); nearer the end, one figure.
 export const etaSpan = (secs) => {
   const s = Number(secs);
   if (!(s >= 900)) return etaText(s);
   const lo = Math.max(5, Math.round((s * 0.7) / 300) * 5), hi = Math.max(lo + 5, Math.round((s * 1.1) / 300) * 5);
-  return `${lo}\u2060–\u2060${hi} min`;                         // (kept on one line: the range does not break at its dash)
+  return `${lo}\u2060–\u2060${hi} min`;
 };
-// How long until a time (seconds since the epoch), in words, for a refund that opens then.
 export const untilText = (at, now = nowSecs()) => {
   const s = Number(at) - now;
   if (!(s > 0)) return 'now';
   const h = Math.floor(s / 3600), m = Math.ceil((s % 3600) / 60);
   return h >= 48 ? `in ${Math.round(h / 24)} days` : h >= 1 ? `in ${h} h${m && m < 60 ? ` ${m} min` : ''}` : `in ${Math.max(1, m)} min`;
 };
-// The rate the provider gives, as a line: always BTC first, in ETH.
 export const rateText = (rate) => `1 BTC = ${Number(rate).toLocaleString('en-US', { maximumFractionDigits: rate >= 100 ? 1 : 3 })} ETH`;
-// Against the market, from basis points where a negative number is worse for the user.
 export const marketText = (bps) => {
   const b = Number(bps);
   if (!Number.isFinite(b)) return null;
   if (Math.abs(b) < 5) return 'at the market price';
   return `${(Math.abs(b) / 100).toFixed(Math.abs(b) < 995 ? 2 : 1)}% ${b < 0 ? 'less' : 'more'} than the market price`;
 };
-// What a quote costs against the market, from its own numbers: the fee (the market's worth less the quote's, in what is received), what arrives after the Bitcoin
-// network fee (taken from the BTC received, or paid on top of the BTC sent), and the whole gap to the market in basis points
 const ALL_IN_WARN_BPS = 500;
 export function cost(q) {
   const e2b = q.dir === 'e2b', v = Number(q.vsMarketBps) / 10000, take = e2b ? Number(q.takeFeeSats) || 0 : 0, lock = e2b ? 0 : Number(q.networkFeeSats) || 0;
@@ -126,11 +79,9 @@ export function cost(q) {
   const per = e2b ? Number(get) / Number(q.pay) : Number(get) / (Number(q.pay) + lock);
   return { get, fee, allInBps, effective: per > 0 ? (e2b ? `1 ETH = ${tidy(per.toFixed(6))} BTC` : rateText(per)) : null };
 }
-// An error as the lane says it: what the engine wrote when that is a sentence, with a capital, else a plain line (never an exception's own words, nor a module's tag)
-// Which part of a quote failed, in a few plain words, for the line after the third miss (the cause itself goes to the console: requote)
 export const whyOf = (e) => {
   const m = String((e && e.message) || e || ''), n = String((e && e.name) || '');
-  if (/setItem|getItem|QuotaExceeded|exceeded the quota|\bStorage\b/i.test(m + ' ' + n)) return '';       // (storage is a convenience: never the reason a quote failed)
+  if (/setItem|getItem|QuotaExceeded|exceeded the quota|\bStorage\b/i.test(m + ' ' + n)) return '';
   if (e && e.step) return String(e.step);
   if (/chainlink|price|market|aggregator/i.test(m)) return 'price: fewer than two Ethereum nodes answered';
   if (/fee estimate|explorer|esplora|mempool/i.test(m)) return 'fees: no Bitcoin explorer answered';
@@ -143,38 +94,33 @@ export const plainError = (e) => {
   if (/^fastbridge: the pool notes hold \d+, short of \d+/.test(t)) t = 'your private ETH does not cover that amount';
   t = t.replace(/^[a-z-]+: (?=[a-z])/, '');
   if (!t || t.length > 220 || /^(TypeError|ReferenceError|SyntaxError|RangeError|Error:)|undefined|\bat\s\S+:\d+|Failed to fetch|NetworkError|\[object/i.test(t)) return NO_ANSWER;
-  // (the page's sentences name no address, link, key or markup: a line that does came from elsewhere, and is not said)
   if (/[<>]|https?:|\b(?:bc1|tb1)[a-z0-9]{6,}|\b0x[0-9a-f]{6,}|[0-9a-f]{16,}|[13][a-km-zA-HJ-NP-Z1-9]{25,}/i.test(t)) return 'The provider could not do that. Nothing was sent. Try again soon.';
   t = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?]$/.test(t) ? t : `${t}.`;
 };
-// A time later today, tomorrow or on a date, in the reader's own clock, for the line that says when to be back
 export const clockText = (at, now = nowSecs()) => {
   const d = new Date(Number(at) * 1000), n = new Date(now * 1000), hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day(d) - day(n)) / 86400000);
   return diff === 0 ? `${hm} today` : diff === 1 ? `${hm} tomorrow` : `${hm} on ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 };
 
-// How the page reaches the key and the pair client: the trade page's Bitcoin module signs the key in (as the Bitcoin lane does), and fast/pair-wire.js opens the pair
-// with it. `getUx` gives the pool wallet, `provider` the connected Ethereum wallet (for a settle sent from it), `onChange` hears the key open or close.
 export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = null }) {
   let bitcoin = null, T = null, loading = null;
   const load = () => (loading ||= (async () => {
     const m = await import(BTC_MODULE);
-    // (`busy`: a swap under way counts as use, so the key is not locked for want of a click while the page steps it)
     bitcoin = m.makeBitcoin({ notify, wallet, onChange, busy, asset: { id: TETH_ID, title: 'tETH on Bitcoin', after: '' }, purpose: 'swap BTC and ETH' });
     T = await bitcoin.session.load();
     return T;
   })().catch((e) => { loading = null; throw e; }));
+  onTabKey(() => { if (!bitcoin) load().then(() => onChange?.()).catch(() => {}); });
   return {
     load,
+    get kept() { return !!bitcoin || !!tabKeyRead(); },
     get unlocked() { return !!bitcoin?.session.unlocked; },
-    // which key is open: the pair client is one key's, and is dropped when another opens
     get pubHex() { return bitcoin?.session.unlocked ? bitcoin.session.key?.pubHex || null : null; },
     async signIn() { await load(); await bitcoin.signIn(); },
     fund(o) { bitcoin?.fund(o); },
     get address() { return bitcoin?.session.unlocked ? bitcoin.session.address || null : null; },
-    // the key's tacit1 address, derived as the front page does (its tacit chain lane included); null while locked or if it cannot be made
     async tacitAddress() {
       try {
         const priv = bitcoin?.session.unlocked ? T?.wallet?.priv : null;
@@ -186,12 +132,9 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
       } catch { return null; }
     },
     lock() { bitcoin?.lock?.(); },
-    // a Bitcoin wallet in this browser pays sats to the key's own address, in one prompt of its own (trade/btc.js sendIn)
     canSendIn() { return !!(bitcoin?.session.unlocked && bitcoin.canSendIn?.()); },
     sendIn(sats) { if (!bitcoin?.sendIn) throw new Error('No Bitcoin wallet in this browser.'); return bitcoin.sendIn(sats); },
-    // the open key, for a deposit into its private balance: its private bytes (a copy), its public key and how it was opened
     key() { const s = bitcoin?.session; if (!s?.unlocked || !T?.wallet?.priv) return null; return { priv: Uint8Array.from(T.wallet.priv), pubHex: s.key.pubHex, mode: s.key.mode || null, address: s.key.address || null }; },
-    // the pair opener's modules, read before the key opens, so the lane is ready sooner after it does
     warm() { return import(PAIR_WIRE).catch(() => {}); },
     async open() {
       await load();
@@ -205,11 +148,9 @@ export function bitcoinDoor({ notify, wallet, provider, getUx, onChange, busy = 
 }
 
 export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, provider = () => null, getUx = null, door = null, onState = () => {}, dir = 'b2e', now = nowSecs, recsHost = null, market = null, onRecs = () => {}, shield = null, onBal = () => {}, onOpen = () => {}, onNext = null, payout = null, onKey = () => {} }) {
-  // (a swap under way, or a press that is still making the ETH private, keeps the key open: the page has steps to take for it)
   const D = door || bitcoinDoor({ notify, wallet, provider, getUx, onChange: () => keyChanged(), busy: () => !!L.chain || !!L.adding || L.recs.some((r) => r.state === 'working') });
   const L = { dir: dir === 'e2b' ? 'e2b' : 'b2e', amt: '', q: null, qErr: '', bal: { sats: null, eth: null, ethHeld: null, pending: 0n }, pub: null, recs: [], busy: false, open: false, line: '', cls: '', unlocked: false, loaded: false, terms: null, mk: null, fits: null, chain: null, payTo: { mode: 'private', address: null }, src: 'private', srcOpen: false };
   let fundAsk = null, addAsk = null, pair = null, pairP = null, pairKey = null, gen = 0, opened = null, mounted = false, seq = 0, qTimer = 0, poll = 0, refreshTimer = 0, marketTimer = 0, recovered = false, recovering = null, lookFailed = false, reading = null, began = null;
-  // the swaps started with one press, by id: their first step (the ETH made private) is shown before the swap's own, until the deposit has landed
   const chains = new Map();
   const readMarket = market || (() => import(MARKET_MODULE).then((M) => M.readMarket().then((m) => ({ ...m, estimate: (d, a) => M.estimate(m, d, a) }))));
   const known = new Map();
@@ -238,36 +179,24 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     <div class="snt atm" id="a-sent" hidden></div>
     <p class="more-recs" id="a-more" hidden></p>`;
 
-  // an amount's length, for a page that sizes it to its field (--n)
   const fit = (el) => el.style.setProperty('--n', String(Math.max(5, String(el.tagName === 'INPUT' ? el.value : el.textContent).length)));
-  // (the class of the line under the button: 'err', 'warn', 'ok', or 'qnote', the note of what one press will do. It is not called 'hint': the front page has a pill of that name,
-  // one line of no-wrap text in a fixed height, which the note took on there and ran past the card on a phone)
   const say = (h, cls = '') => { L.line = h; L.cls = cls; const q = $('a-q'); q.className = `q${cls ? ` ${cls}` : ''}`; q.innerHTML = h; };
   const sides = () => SIDES[L.dir].map((k) => COINS[k]);
-  // Where the ETH of a swap of ETH comes from: the private balance (tETH, the default), or the connected wallet's own ETH, which one press adds to the private
-  // balance as a note of exactly the amount and swaps (btc/add-eth.js). The choice is for a swap of ETH only, and for a page with the wallet's deposit (`shield`).
   const pickable = () => L.dir === 'e2b' && !!shield;
   const fromWallet = () => pickable() && L.src === 'wallet';
   const WALLET_COIN = { sym: 'ETH', mark: 'tk-eth', at: 'c-eth', where: 'Ethereum, your wallet' };
   const amountBase = () => { const v = parseUnits(L.amt, DEC); return v && v > 0n ? v : null; };
-  // what can go into a swap (confirmed coins; notes less the relay fee to cut one), and what the wallet holds, which is what the balance line says
   const balOf = (k) => (k === 'btc' ? L.bal.sats : L.bal.eth);
   const heldOf = (k) => (k === 'btc' ? L.bal.sats : (L.bal.ethHeld ?? L.bal.eth));
-  // What the providers take in a direction, in the pay side's units: the least any asks and the most any can take now; null until they are read
-  // (before the wallet is open, the terms are the ones the ads name, read with the market)
   const termsFor = (d) => {
     const ts = (L.terms || L.mk?.providers || []).map((p) => p && p[d]).filter(Boolean);
     if (!ts.length) return null;
     const caps = ts.map((t) => (t.available != null && t.available < t.max ? t.available : t.max)).sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
-    // (BTC for ETH is filled by several providers together when one cannot take it: the most is what the best few take, as the plan sums them; the quote says if they cannot)
     const max = d === 'b2e' ? caps.slice(0, SPLIT_LEGS).reduce((a, c) => a + c, 0n) : caps[0];
     return { min: ts.reduce((a, t) => (t.min < a ? t.min : a), ts[0].min), max, one: caps[0] };
   };
   const coin = (c) => `<svg class="tk" aria-hidden="true"><use href="#${c.mark}"/></svg>${c.sym}`;
 
-  // ── the pair client and what it reads ──
-  // The pair client is the open key's: it is made for that key (pairKey) and dropped when the wallet locks or another key opens (keyChanged), so nothing of one
-  // key's (its pair client, balances, swaps or quote) is used or shown under another.
   const keyOf = () => (D.unlocked ? (D.pubHex === undefined ? 'open' : D.pubHex) : null);
   const getPair = () => {
     if (pairP && pairKey !== keyOf()) dropPair();
@@ -275,7 +204,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     return (pairP ||= (pairKey = keyOf(), Promise.resolve(D.open()).then((o) => {
       if (g !== gen) throw new Error('Your Tacit wallet changed. Open it again.');
       opened = o && o.pair ? o : null; pair = o && o.pair ? o.pair : o;
-      try { onOpen(opened); } catch { /* a page's hook does not stop the lane */ }
+      try { onOpen(opened); } catch { }
       return pair;
     }).catch((e) => { if (g === gen) { pairP = null; pairKey = null; } throw e; })));
   };
@@ -287,8 +216,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     L.bal = { sats: null, eth: null, ethHeld: null, pending: 0n }; L.pub = null; L.recs = []; L.q = null; L.qErr = ''; L.unread = null; L.fits = null; L.terms = null; L.busy = false; L.chain = null;
     chains.clear();
   }
-  // The wallet locked, or opened with a key: a key other than the pair client's drops it, and its swaps are no longer listed or stepped. A swap of the key that
-  // was under way is not stepped by another: the page says to open that key again (its records are kept under it, and are found again when it opens).
   function keyChanged() {
     const k = keyOf();
     if (pairKey !== null && k !== pairKey) {
@@ -298,17 +225,14 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       if (mounted) { paint(); say(wasWorking ? esc(k ? 'A swap of the wallet that was open is under way. Open that wallet again to finish it.' : 'A swap is under way. Open the same Tacit wallet again to finish it.') : '', wasWorking ? 'warn' : ''); }
     }
     if (L.open) { L.unlocked = D.unlocked; paint(); begin(); }
-    try { onKey(); } catch { /* the page's chip */ }
+    try { onKey(); } catch { }
   }
-  // the providers and the market, read with no wallet open: limits and an estimate to show before the quote (read again each minute until the pair client has its own)
   function readMk() {
     clearTimeout(marketTimer);
     if (!L.open) return;
     Promise.resolve().then(readMarket).then((m) => { if (m) { L.mk = m; paint(); } }, () => {})
       .finally(() => { if (L.open && !pair) marketTimer = setTimeout(readMk, MARKET_MS); });
   }
-  // the connected Ethereum wallet's own ETH (public), so an ETH swap shows what one press can add from it. Read with the balances, and at once when the lane is turned to ETH
-  // for BTC (a visit that began as BTC for ETH has not read it: the refresh would, up to fifteen seconds on, and until then the wallet's row in the source menu has no balance)
   async function readPub(g) {
     if (!shield?.balance || L.dir !== 'e2b' || !D.unlocked) return;
     const w = await Promise.race([Promise.resolve().then(() => shield.balance()).catch(() => null), new Promise((r) => setTimeout(() => r(null), 8000))]);
@@ -323,27 +247,19 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       try {
         const b = await p.balances();
         if (g !== gen) return;
-        // (what is available keeps back the fee of cutting a note, so a note of exactly the amount reads as short of it: whether it covers the lock is asked
-        // before the balance is shown, or the button would offer to add that fee for a moment)
         const want = L.dir === 'e2b' ? amountBase() : null;
         if (b && want && b.eth != null && want > b.eth && p.covers && !(L.fits && L.fits.amt === want && L.fits.eth === b.eth)) { const ok = await p.covers(want).catch(() => false); if (g !== gen) return; L.fits = { amt: want, ok: !!ok, eth: b.eth }; }
         if (b) L.bal = { sats: b.sats ?? null, eth: b.eth ?? null, ethHeld: b.ethHeld ?? null, pending: b.pendingSats ?? 0n };
-        // a side the explorers or nodes did not answer for is said as such (the lane's refresh reads it again), not left as 'reading'
         L.unread = { btc: !b || b.sats == null, eth: !b || b.eth == null };
-        // the connected Ethereum wallet's own ETH (public), so an ETH swap shows what one press can add from it
         await readPub(g); if (g !== gen) return;
-        try { onBal({ ...L.bal }); } catch { /* a page's hook does not stop the lane */ }
+        try { onBal({ ...L.bal }); } catch { }
         paint();
       }
-      // (a read that throws leaves both sides unread: the button offers to read again, and the lane's refresh tries again by itself)
       catch (e) { if (g !== gen) return; L.unread = { btc: L.bal.sats == null, eth: L.bal.eth == null }; paint(); if (!quiet) say(esc(plainError(e)), 'err'); }
       finally { if (g === gen) reading = null; }
     })();
     return reading;
   }
-  // The swaps of an earlier visit, or of another browser, are found again from the key (pair.recover: the key's Bitcoin locks and its pool locks, each then read
-  // to its end on the chains), which can take a minute or two. Meanwhile what is found is listed as it is found (a swap still being read says 'Checking'), the
-  // page says it is still looking rather than that there are none, and a look that fails is made again by the lane's refresh. Swaps are stepped once it ends.
   function findPast() {
     if (recovered || !pair) return Promise.resolve();
     if (recovering) return recovering;
@@ -353,7 +269,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const peek = setInterval(() => { if (g !== gen) { clearInterval(peek); return; } p.records().then((rs) => { if (live && g === gen && Array.isArray(rs)) { L.recs = rs; paintRecs(); } }, () => {}); }, PEEK_MS);
     recovering = (async () => {
       let ok = false;
-      try { await p.recover(); ok = true; } catch { /* looked for again by the refresh */ }
+      try { await p.recover(); ok = true; } catch { }
       finally { live = false; clearInterval(peek); }
       if (g !== gen) return;
       recovered = ok; lookFailed = !ok;
@@ -366,7 +282,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paint();
     return recovering;
   }
-  // The key is open: the pair client is made, the swaps this browser keeps are listed, those of an earlier visit are looked for, and what is under way is shown.
   function begin() {
     if (!D.unlocked || !L.open) return Promise.resolve();
     const g = gen;
@@ -376,7 +291,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         await getPair();
         if (g !== gen) return;
         L.unlocked = true;
-        // the balance is read while the swaps of an earlier visit are looked for, not after: the two read the same pool history, and the button waits on the balance
         paint(); readMe(); requote(true);
         const k0 = shield && D.key ? D.key() : null;
         if (k0 && !L.adding && shield.pending(k0.pubHex)) resumeAdd();
@@ -386,7 +300,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         p.providers().then((ps) => { if (g === gen) { L.terms = ps; paint(); } }, () => {});
         paint(); payDue();
         clearInterval(refreshTimer);
-        // (a press under way renews its own quote when it starts the swap: the refresh leaves it be)
         refreshTimer = setInterval(() => { if (!document.hidden && L.open) { readMe(true); payDue(); if (!recovered) findPast(); if (L.q && !L.busy && !L.chain && L.q.expiresAt - now() < RENEW_SECS) requote(true, true); } }, REFRESH_MS);
         if (recovered) follow(1000); else await findPast();
       } catch (e) { if (g === gen) say(esc(plainError(e)), 'err'); }
@@ -394,12 +307,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     })());
   }
 
-  // ── the quote ──
-  // A quote for the same swap that gives less than the one seen, or costs more on Bitcoin: never swapped on unseen (the button asks for it to be accepted)
   const worseThan = (was, q) => !!was && was.dir === q.dir && was.pay === q.pay && !q.blocked && (q.get < was.get || Number(q.networkFeeSats ?? 0) > Number(was.networkFeeSats ?? 0) * 1.1 + 100 || Number(q.takeFeeSats ?? 0) > Number(was.takeFeeSats ?? 0) * 1.1 + 100);
-  // `keep` leaves the quote shown until the new one lands (the lane's own refresh); an amount, direction or provider change clears it
-  // Whether the private balance covers an amount, asked of the pool side (which reads the pool): an amount at or above one that was short is short, one at or below one that
-  // was covered is covered, so typing a few digits more or less does not read the pool again. Kept for the balance it was asked at, and for 60 s.
   const cm = { eth: null, at: 0, yes: -1n, no: null };
   async function coversMemo(amount) {
     if (cm.eth !== L.bal.eth || Date.now() - cm.at > 60000) { cm.eth = L.bal.eth; cm.at = Date.now(); cm.yes = -1n; cm.no = null; }
@@ -420,11 +328,9 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       if (p !== pair || !D.unlocked) return;
       const my = ++seq, dirNow = L.dir;
       try {
-        // more than `available` says (it keeps back the fee of a cut) can still be locked from a note of exactly the amount: asked of the pool side, not guessed
         if (dirNow === 'e2b' && p.covers && L.bal.eth != null && amount > L.bal.eth) { const ok = await coversMemo(amount); if (my !== seq) return; L.fits = { amt: amount, ok: !!ok }; }
         const q = await p.quote({ dir: dirNow, amount });
         if (my !== seq) return;
-        // a renewed quote that gives less than the one shown (or costs more on Bitcoin) is not swapped on unseen: the button asks for the new numbers to be accepted
         const was = keep ? L.q : null;
         const worse = worseThan(was, q);
         L.q = worse ? { ...q, renewed: { get: was.get } } : (was && was.renewed && q.dir === was.dir && q.pay === was.pay && !q.blocked && q.get < was.renewed.get ? { ...q, renewed: was.renewed } : q); L.qErr = ''; L.qTry = 0; L.qRetry = false;
@@ -432,10 +338,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       } catch (e) {
         if (my !== seq) return;
         const t = plainError(e);
-        if (t === NO_ANSWER) { try { console.warn('[swap] quote failed:', e && e.name, e && e.message, e); } catch { /* no console */ } }   // (a provider's own sentence, such as an amount it does not take, is on the screen, not in the console)
+        if (t === NO_ANSWER) { try { console.warn('[swap] quote failed:', e && e.name, e && e.message, e); } catch { } }
         L.q = null;
-        // a miss of something the quote reads (a node, a fee estimate, the provider, the price feed) is tried again by itself, the button saying it is getting a
-        // quote; only the third miss says so, with a button to try at once (the tries go on). A provider's own sentence is shown as it is.
         if (t === NO_ANSWER) {
           L.qTry = (L.qTry || 0) + 1; L.qRetry = true;
           L.qErr = L.qTry >= RETRY_SHOWN ? `Can't reach the provider right now${whyOf(e) ? ` (${esc(whyOf(e))})` : ''}. Retrying…` : '';
@@ -450,41 +354,29 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (immediate) run(); else qTimer = setTimeout(run, QUOTE_MS);
   }
 
-  // ── painting ──
-  // `fund` is what the Add BTC press asks the wallet for: the sats short and the total the address must hold
   function gate() {
     const amount = amountBase(), q = L.q, [pk] = SIDES[L.dir], bal = balOf(pk), c = COINS[pk], C = L.chain;
-    // one press under way: its own steps, or the new numbers waiting for a yes (a renewed quote that gives less, or a large Bitcoin fee)
     if (C && C.phase === 'paused') return { label: C.why === 'fee' ? 'Accept the fee' : 'Accept the new price', act: 'chainGo' };
     if (C) return { label: C.phase === 'adding' && !C.mined ? 'Adding ETH…' : 'Starting the swap…', off: true };
     if (L.busy) return { label: 'Swapping…', off: true };
     if (!L.loaded) return { label: 'Loading…', off: true };
     if (!D.unlocked) {
-      // an amount past the limits is said before the sign-in, not found after it (the press still signs in)
       const t0 = termsFor(L.dir), a0 = amountBase(), sym = COINS[SIDES[L.dir][0]].sym;
       if (t0 && a0 && t0.max >= t0.min && a0 > t0.max) return { label: `Sign in · at most ${fmtMost(t0.max)} ${sym}`, act: 'unlock' };
       if (t0 && a0 && a0 < t0.min) return { label: `Sign in · at least ${fmt(t0.min)} ${sym}`, act: 'unlock' };
       return { label: 'Sign in to swap', act: 'unlock' };
     }
     if (!pair) return { label: 'Loading…', off: true };
-    // nothing is swapped against a balance not read yet; a read that failed is offered again (the refresh also tries again by itself)
     if (bal == null) return L.unread?.[pk] ? { label: 'Read the balance again', act: 'reread' } : { label: 'Reading your balance…', off: true };
-    // ETH on its way into the private balance: nothing of ETH is swapped until it has landed
     if (L.adding && L.dir === 'e2b') return { label: 'Adding ETH…', off: true };
-    // an address with no BTC is not a dead end: the press opens the way to add some
     if (!L.amt) return L.dir === 'b2e' && L.bal.sats === 0n && !(L.bal.pending > 0n) ? { label: 'Add BTC', act: 'fund', fund: {} } : { label: 'Enter an amount', off: true };
     if (!amount) return { label: 'Enter a valid amount', off: true };
     const t = termsFor(L.dir);
-    // a provider that holds less than its own minimum cannot take any swap: say so, instead of a minimum nobody can meet and then a maximum under it
     if (t && t.max < t.min) return { label: 'No provider has enough right now', off: true };
-    // past the limits the press puts the nearest amount that fits in the field (it does not swap)
     if (t && amount < t.min) return { label: `Use the minimum: ${fmt(t.min)} ${c.sym}`, act: 'quick', quick: tidy(plain(t.min, DEC)) };
     if (t && amount > t.max) return { label: `Use the maximum: ${fmtMost(t.max)} ${c.sym}`, act: 'quick', quick: tidy(plain(mostOf(t.max), DEC)) };
-    // The ETH from the wallet: one press adds exactly the amount to the private balance and swaps it, whatever the private balance holds (it is left as it is).
-    // The wallet holds the amount and what it keeps back for the deposit's gas and the relay's tip, or the button says it is short.
     if (fromWallet()) {
       if (L.pub != null && L.pub < amount + WALLET_KEEP) {
-        // (a private balance that can pay it is one tap away: a link that names the wallet reaches people who hold their ETH private)
         const alt = bal != null && bal >= amount ? { src: 'private', text: `Pay from your private balance instead (${fmt(bal)} ETH)` } : null;
         return { label: 'Not enough ETH', off: true, short: `You have ${fmt(L.pub)} ETH in your wallet. This swap needs about ${fmt(amount + WALLET_KEEP)} ETH there in all, including fees.`, alt };
       }
@@ -498,7 +390,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const held = heldOf(pk), exact = pk === 'eth' && L.fits && L.fits.amt === amount && L.fits.ok;
     if (bal != null && amount > bal && !exact) {
       if (pk === 'btc') {
-        // with a Bitcoin wallet in this browser, one press pays what is short into the address and swaps it (see "one press" below); else the way to add it
         if (D.canSendIn?.()) {
           if (L.qErr) return L.qRetry ? { label: 'Try again', act: 'retry' } : { label: 'No quote', off: true };
           if (!q) return { label: 'Getting a quote…', off: true };
@@ -507,12 +398,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         const need = amount + BigInt(q?.networkFeeSats ?? LOCK_GUESS_SATS);
         return { label: `Add ${fmt(need - bal)} BTC`, act: 'fund', fund: { sats: Number(need - bal), need: Number(need) } };
       }
-      // With a way to add ETH from an Ethereum wallet, one press makes the shortfall private (exactly: addUnits) and swaps: so it asks for a quote fit to
-      // swap on first, as the swap's own press does. Else the button says what is short.
       const add = shield ? addUnits(amount, bal) : 0n;
       if (add > 0n) {
-        // (the button says it short; the line under it says what is held, what of it a swap can use after the relay's fee, and what is needed: the balance line shows
-        // what is held, so the figures said are the same ones)
         if (L.pub != null && L.pub < add + WALLET_KEEP) {
           const held = heldOf(pk);
           return { label: 'Not enough ETH', off: true, short: `You have ${fmt(held)} ETH private${held !== bal ? ` (${fmt(bal)} of it usable, after the relay fee)` : ''} and ${fmt(L.pub)} in your wallet. This swap needs about ${fmt(add + WALLET_KEEP + bal)} ETH in all, including fees.` };
@@ -538,8 +425,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (payout && L.dir === 'b2e' && L.payTo.mode !== 'private' && !L.payTo.address) return { label: 'Enter an Ethereum address', off: true };
     return { label: `Swap ${COINS[SIDES[L.dir][0]].sym} → ${COINS[SIDES[L.dir][1]].sym}`, act: 'swap' };
   }
-  // One press of BTC: the quote must be fit to swap on (as the swap's own press asks), and the press pays the amount and the lock's fee, with half the fee
-  // again in hand (a fee that rises before the lock is made; what is left stays at the address), less what the address holds already
   function pressGate(q, amount, bal) {
     if (q.blocked) return { label: 'Not at this price', off: true };
     if (q.renewed) return { label: 'Accept the new price', act: 'accept' };
@@ -550,9 +435,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     return { label: `Swap ${fmt(amount)} BTC → ETH`, act: 'bpress', fund: { sats: Number(send) } };
   }
   const rows = (rs) => rs.map(([k, v, c, r, html]) => `<div${r ? ` class="${r}"` : ''}><dt>${esc(k)}</dt><dd${c ? ` class="${c}"` : ''}>${html ? v : esc(v)}</dd></div>`).join('');
-  // an amount the press can put in the field: the least or the most the providers take, tapped (the same data-quick as the balance's 25% / 50% / Max)
   const fillBtn = (v, txt) => `<button type="button" class="fill" data-quick="${esc(tidy(plain(v, DEC)))}">${esc(txt)}</button>`;
-  // Before a quote: the market, what the providers take and hold, and who; the firm price comes once the wallet is open
   function preview() {
     const m = L.mk, t = termsFor(L.dir), [pk] = SIDES[L.dir], c = COINS[pk], amount = amountBase();
     if (!m || (!m.rate && !t)) return null;
@@ -562,8 +445,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (!m.rate) out.push(['Market', 'price not read just now', '']);
     if (!ts.length) out.push(['Providers', m.unreached ? 'not reached just now: check your connection' : 'none online right now', 'warn']);
     else {
-      // the limits the ads name (what a provider holds now is the next row)
-      // what the plan can fill: from the smallest amount any provider takes up to the most the best providers together can take now
       const lo = t ? t.min : ts[0].min, hi = t ? t.max : now0, fills = hi >= lo && hi > 0n;
       const most = mostOf(hi);
       out.push(['Limits', fills ? `${fillBtn(lo, fmt(lo))}\u2060–\u2060${fillBtn(most, fmt(most))} ${esc(c.sym)}` : 'none until a provider refills', fills && !(amount && t && (amount < t.min || amount > t.max)) ? '' : 'warn', '', fills]);
@@ -572,8 +453,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (amount && !D.unlocked) out.push(['Price', 'after you sign in', '']);
     return out;
   }
-  // The plan of a swap that several providers fill, said before the press: the best price across them, what each is given and what each pays out, and, when one provider
-  // could take it all, what that would give
   function splitRows(q) {
     const n = q.split.legs.length, sym = COINS.eth.sym, bsym = COINS.btc.sym;
     return [
@@ -601,7 +480,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     rc.hidden = false;
     rc.innerHTML = rows(rows0);
   }
-  // A press under way, before its swap has started: shown as the swap it becomes, its first step (the ETH made private) under way, the rest to come
   function pressCard(C) {
     if (C.dir === 'b2e') return pressCardBtc(C);
     const waits = C.phase === 'paused', sent = C.mined ? 'Deposit confirmed. Starting the swap.' : C.sent ? 'Deposit sent. The swap starts once it confirms.' : 'Confirm in your wallet.';
@@ -622,23 +500,19 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       etaSecs: waits ? 0 : PRESS_SECS + B2E_SECS, refundAt: null, backBy: null,
     };
   }
-  // what a swap of ETH started with one press shows: the step that made its ETH private first, done once the deposit has landed
   const withPress = (r) => {
     const C = r.dir === 'e2b' ? chains.get(r.id) : null;
     if (!C) return r;
     const steps = [{ key: 'private', title: PRIVATE_STEP, state: C.landed || r.state !== 'working' ? 'done' : 'active' }, ...(r.steps || [])];
     return { ...r, steps, detail: !C.landed && r.state === 'working' ? [r.detail, 'Your ETH is being added meanwhile.'].filter(Boolean).join(' ') : r.detail };
   };
-  // Once the provider has been asked, a swap of ETH is not cancelled (its lock of BTC comes first, and costs it a fee and the time the BTC is held): it goes
-  // through, or its ETH comes back. Said in those words, with the time the ETH comes back by once it is locked.
   function lockedIn(r) {
     if (r.dir !== 'e2b' || r.state !== 'working' || r.press || r.checking) return '';
+    if (r.unsent) return 'Keep this page open: it sends your ETH after Bitcoin confirms. Nothing has gone to the provider yet.';
     if (r.refundAt) return `Can’t be cancelled now. It finishes, or your ETH returns to your private balance by ${clockText(r.refundAt, now())}.`;
     if (r.steps && r.steps.some((s) => s.key === 'take' && s.state === 'active')) return '';
     return 'Can’t be cancelled now. If the provider does not finish in time, your ETH returns to your private balance.';
   }
-  // A finished swap of ETH for BTC: what to do with the BTC, right in its card. Send it (the panel's send, the amount that arrived filled in), use it on
-  // Tacit's Bitcoin order book (same key, same tab), or hold it in another wallet (the wallet sheet gives the Bitcoin key).
   const RECENT_SECS = 3 * 86400;
   function nextSteps(r) {
     if (r.dir === 'b2e') return payNext(r);
@@ -647,8 +521,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     return `<div class="nx"><button class="nx-b main" type="button" data-next="send" data-sats="${esc(String(got))}">Send BTC</button><a class="nx-b" href="${BTC_BOOK}" data-next="book">Use it on Tacit</a></div>`
       + `<small class="nx-n">Send it to any wallet or exchange, or use it on Tacit. To hold it in another wallet, <a href="${WALLET_SHEET}" data-next="elsewhere">import this wallet’s Bitcoin key</a>.</small>`;
   }
-  // a finished swap of BTC whose ETH was kept private: one button sends it on to an Ethereum address (the page asks where, and shows the fee first)
-  // (a swap found again from the key may not know its ETH amount: the button then asks for one, up to what the private balance holds)
   function payNext(r) {
     const k = D.key ? D.key() : null;
     if (!payout || !onNext || !k || r.state !== 'done' || (r.at && now() - r.at > RECENT_SECS) || payout.want(k.pubHex, r.id)) return '';
@@ -656,9 +528,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   }
   function paintRecs() {
     const box = recsHost || $('a-sent'), gone = dismissed(), recs = L.recs.filter((r) => !gone.has(r.id)).map(withPress);
-    // in a card with no list of its own (the front page's swap card) the swaps sit under the button: each one under way or that needs a look, and the
-    // two latest finished in the last day; the rest are on /btc/
-    // (a swap that stopped or came back with nothing to do is listed like a finished one: for a day)
     const brief = (rs) => { const hot = rs.filter((r) => r.state === 'working' || (r.state !== 'done' && !(r.at && now() - r.at > 86400))), fresh = rs.filter((r) => r.state === 'done' && !(r.at && now() - r.at > 86400)).slice(0, Math.max(0, 2 - hot.length)); return rs.filter((r) => hot.includes(r) || fresh.includes(r)); };
     const listed = recsHost ? recs : brief(recs), more = recs.length - listed.length;
     if (!recsHost) { const m = $('a-more'); m.hidden = more <= 0; m.innerHTML = more > 0 ? `<a href="/btc/#mine">${more === 1 ? 'One more swap' : `${more} more swaps`} on the Bridge page →</a>` : ''; }
@@ -668,31 +537,24 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     onRecs(recs, shown);
     box.innerHTML = shown.map((r) => {
       const cls = r.state === 'done' ? 'ok' : r.state === 'working' ? 'wait' : r.calm ? 'idle' : 'warn', [pk, gk] = SIDES[r.dir] || SIDES.b2e;
-      // both sides, each way; a swap found again from the key, or one whose provider has not offered yet, may not know an amount: that side is named without one
-      // (a swap of BTC found again from the key sees only its Bitcoin lock, so its ETH amount is not known)
       const side = (v, k) => (v > 0n ? `${fmt(v)} ${COINS[k].sym}` : COINS[k].sym);
       const got = r.state === 'done' && r.got != null && r.got > 0n ? r.got : r.get;
       const what = r.pay > 0n || r.get > 0n ? `${side(r.pay, pk)} → ${r.pay > 0n && r.get > 0n && r.state !== 'done' ? 'about ' : ''}${side(got, gk)}${r.dir === 'e2b' && r.state !== 'done' && r.get > 0n ? ' before the Bitcoin fee' : ''}` : '';
       const eta = r.state === 'working' && r.etaSecs ? etaSpan(r.etaSecs) : '';
       const sure = lockedIn(r);
-      // the Bitcoin lock under way, linked: the provider's (e2b, once it says its txid) or the user's own (b2e)
       const lockAt = r.state === 'working' && /^[0-9a-f]{64}$/.test(String(r.lockTxid || '')) ? ` <a href="https://mempool.space/tx/${esc(r.lockTxid)}" target="_blank" rel="noopener noreferrer">${r.dir === 'e2b' ? 'Provider’s BTC' : 'Your BTC payment'} ↗</a>` : '';
       const back = r.state === 'working' && r.refundAt && !sure ? `If it stops, your ${COINS[pk].sym} returns ${untilText(r.refundAt, now())} at the latest.` : '';
-      // when the page must be open again: b2e, to claim the ETH by the pool deadline (else the BTC returns, later); e2b, once its ETH is locked, to take the BTC in time
       const locked = r.dir === 'e2b' && (r.steps || []).some((s) => s.key === 'match' && s.state !== 'todo'), by = r.state === 'working' && r.backBy ? clockText(r.backBy, now()) : '';
-      const stay = r.state !== 'working' ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
+      const stay = r.state !== 'working' || r.unsent ? '' : !by ? (r.dir === 'b2e' ? 'Keep this page open until your BTC has its confirmation, about 10 minutes. If you close it, reopen this page in this browser and it continues; on another browser or device it can only return your BTC, after about a day.' : 'Keep this page open.')
         : r.dir === 'b2e' ? `Keep this page open. If you close it, come back by ${by} to receive your ETH; otherwise your BTC returns after about a day.`
           : locked ? `Keep this page open until your BTC arrives. If you close it, come back by ${r.takeBy ? clockText(r.takeBy, now()) : by} at the latest to receive your BTC: after that the provider can take its BTC back and keep the ETH you sent. Coming back sooner is better; the BTC is yours the moment the provider claims.${r.watched ? ' Your BTC is also protected if you close this page: a watcher can finish the take.' : ''}` : 'Keep this page open.';
       const steps = (r.steps || []).map((s) => `<li class="${esc(s.state)}" data-step="${esc(s.key)}"><i aria-hidden="true"></i>${esc(s.title)}</li>`).join('');
-      // (a press may be cancelled only while that costs the provider nothing: before it is asked, which is before the deposit is mined, or while new numbers wait)
-      // (a card that lists its swaps under the button has Cancel in the line above it already: one Cancel, not two side by side; a page with a list of its own, apart, keeps both)
       const cancel = r.press && recsHost && !L.chain.cancelled && (L.chain.phase === 'paused' || (L.chain.phase === 'adding' && !L.chain.mined)) ? ' <button class="link cx" type="button" data-press-cancel>Cancel</button>' : '';
       const legs = r.batch && Array.isArray(r.batch.legs) ? `<details class="legs"><summary>${esc(r.batch.legs.length)} parts, one per provider</summary><ul>${r.batch.legs.map((l) => `<li data-leg="${esc(l.id)}" class="${esc(l.state)}"><b>${esc(l.provider || 'Provider')}</b> ${esc(`${fmt(l.pay)} ${COINS.btc.sym} → ${l.state === 'returned' || l.state === 'stopped' ? 'returned' : `${l.state === 'done' && l.got > 0n ? '' : 'about '}${fmt(l.state === 'done' && l.got > 0n ? l.got : l.get)} ${COINS.eth.sym}`}`)}<br><small>${esc([l.title, l.detail, l.state === 'working' && l.refundAt ? `If it stops, this part’s BTC returns ${untilText(l.refundAt, now())} at the latest.` : ''].filter(Boolean).join('. ').replace(/\.\./g, '.'))}</small></li>`).join('')}</ul></details>` : '';
       return `<div class="${cls}${r.press ? ' press' : ''}" data-rec="${esc(r.id)}"><span><i class="dot" aria-hidden="true"></i><b>${esc(r.title)}</b></span><span>${eta ? esc(eta) : ''}${r.state === 'working' || r.press ? cancel : ` <button class="link" type="button" data-dismiss="${esc(r.id)}" aria-label="Dismiss">×</button>`}</span>
         ${what ? `<span class="what">${esc(what)}</span>` : ''}${steps ? `<ol class="stp${r.steps.length === 5 ? ' s5' : ''}">${steps}</ol>` : ''}${r.detail || back ? `<small>${esc([r.detail, back].filter(Boolean).join(' '))}${lockAt}</small>` : ''}${legs}${sure ? `<small class="sure">${esc(sure)}</small>` : ''}${r.stuck && r.slow ? `<small class="slow">${esc(r.slow)} <button class="link" type="button" data-check-again="${esc(r.id)}">Check again</button></small>` : ''}${stay && !r.press ? `<small class="stay${by ? ' by' : ''}">${esc(stay)}</small>` : ''}${payLine(r)}${nextSteps(r)}</div>`;
     }).join('');
   }
-  // The choice of where the ETH comes from, opened from the From coin: the private balance (tETH) and the wallet's own ETH, each with what it holds
   const doc0 = host.ownerDocument || document;
   let srcWas = false;
   function paintSrc() {
@@ -704,11 +566,9 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (!open) return;
     const priv = heldOf('eth');
     const row = (src, mark, name, sub, bal) => `<button type="button" role="option" class="srcr" data-src="${src}" aria-selected="${L.src === src}"><svg class="tk" aria-hidden="true"><use href="#${mark}"/></svg><span><b>${name}</b><small>${sub}</small></span><em class="num">${bal}</em></button>`;
-    // (drawn again only when it changed: a repaint with the same rows must not take the focus off the one the keyboard is on)
     const html = row('private', 'tk-teth', 'tETH', 'your private balance', priv == null ? '' : fmt(priv)) + row('wallet', 'tk-eth', 'ETH', 'your wallet', L.pub == null ? '' : fmt(L.pub))
       + '<p class="srcn">From your wallet, your ETH is added to your private balance first, then swapped.</p>';
     if (m.dataset.h !== html) { const at = doc0.activeElement?.closest?.('[data-src]')?.dataset.src; m.innerHTML = html; m.dataset.h = html; if (at) m.querySelector(`[data-src="${at}"]`)?.focus?.({ preventScroll: true }); }
-    // opened: the focus goes to the row in use, so the keyboard can choose from there (arrow keys: the key handler)
     if (opened) (m.querySelector('[aria-selected="true"]') || m.querySelector('[data-src]'))?.focus?.({ preventScroll: true });
   }
   const chooseSrc = (src) => {
@@ -721,9 +581,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
   function paint() {
     if (!mounted) return;
     const [p0, g] = sides(), [pk, gk] = SIDES[L.dir], wlt = fromWallet(), p = wlt ? WALLET_COIN : p0, pick = pickable();
-    // (the From coin is a choice of where the ETH comes from when the page can add it from the wallet: a caret says so)
     $('a-pay-coin').innerHTML = coin(p) + (pick ? '<span class="car" aria-hidden="true"></span>' : ''); $('a-get-coin').innerHTML = coin(g);
-    $('a-pay-coin').classList.toggle('srcpick', pick);          // (not 'pick': the front page's .pick is a flex row with a 12 px top margin, which put this coin 8 px lower than the other)
+    $('a-pay-coin').classList.toggle('srcpick', pick);
     if (pick) { $('a-pay-coin').setAttribute('role', 'button'); $('a-pay-coin').setAttribute('tabindex', '0'); $('a-pay-coin').setAttribute('aria-haspopup', 'listbox'); $('a-pay-coin').setAttribute('aria-expanded', String(!!L.srcOpen)); $('a-pay-coin').setAttribute('aria-label', `Pay with ${wlt ? 'ETH from your wallet' : 'private ETH'}: choose`); }
     else { for (const a of ['role', 'tabindex', 'aria-haspopup', 'aria-expanded']) $('a-pay-coin').removeAttribute(a); $('a-pay-coin').setAttribute('aria-label', `Pay with ${p.sym}`); L.srcOpen = false; }
     $('a-get-coin').setAttribute('aria-label', `Get ${g.sym}`);
@@ -731,7 +590,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paintSrc();
     $('a-get-at').innerHTML = `<svg class="tk xs" aria-hidden="true"><use href="#${g.at}"/></svg>${esc(g.where)}`;
     const bp = balOf(pk), bg = balOf(gk), hp = heldOf(pk), hg = heldOf(gk);
-    // sats that have reached the address and wait for a block are said, so a deposit that has not confirmed yet is not mistaken for a balance that is not there
     const confirming = (k) => (k === 'btc' && L.bal.pending > 0n ? ` · ${fmt(L.bal.pending)} BTC confirming` : '');
     const unread = (k) => (k === 'btc' ? L.unread?.btc : L.unread?.eth);
     $('a-bal').textContent = !D.unlocked || !pair ? '' : hp == null ? (unread(pk) ? `${p.sym} balance not read yet: trying again` : 'Reading your balance…')
@@ -740,14 +598,10 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     $('a-get-bal').textContent = !D.unlocked || !pair || hg == null ? '' : `Balance ${fmt(hg)} ${g.sym}${confirming(gk)}`;
     const wal = pk === 'eth' && shield && L.pub > WALLET_KEEP ? L.pub - WALLET_KEEP : 0n;
     const max = wlt ? wal : bp != null && (bp > 0n || wal > 0n) ? (pk === 'btc' ? bp - BigInt(L.q?.networkFeeSats ?? LOCK_GUESS_SATS) : bp + wal) : 0n;
-    // (never more than the providers take in one swap, nor a share under the least they take: each button is an amount that can be swapped)
     const tq = termsFor(L.dir), cap = tq && tq.max >= tq.min ? mostOf(tq.max) : null, top = cap != null && max > cap ? cap : max;
     $('a-quick').innerHTML = top > 0n ? [25, 50, 100].map((n) => [n, n === 100 ? top : (top * BigInt(n)) / 100n]).filter(([, v]) => !tq || v >= tq.min).map(([n, v]) => `<button type="button" data-quick="${tidy(plain(v, DEC))}">${n === 100 ? 'Max' : `${n}%`}</button>`).join('') : '';
     const out = $('a-out'), q = L.q;
-    // what arrives is what the provider locks less the fee of the transaction that takes it (e2b), not the lock
     const arrives = q && L.dir === 'e2b' && Number(q.takeFeeSats) > 0 && q.get > BigInt(q.takeFeeSats) ? q.get - BigInt(q.takeFeeSats) : q && q.get;
-    // before a quote (the wallet not open yet, or its balance and quote still being read), what the best provider would give at the market, marked as an
-    // estimate (to six places: it is not a quote)
     const est = !q && L.mk?.estimate && amountBase() ? L.mk.estimate(L.dir, amountBase()) : null;
     out.classList.toggle('est', !!est);
     if (q) { out.textContent = fmt(arrives); out.classList.remove('ph'); } else if (est) { out.textContent = `≈ ${tidy(fmtUnits(est.get, DEC, 6))}`; out.classList.remove('ph'); } else { out.textContent = '0'; out.classList.add('ph'); }
@@ -755,28 +609,22 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paintRcpt(); paintRecs();
     const gt = gate(), go = $('a-go');
     go.textContent = gt.label; go.disabled = !!gt.off; go.dataset.act = gt.act || ''; if (gt.quick) go.dataset.quick = gt.quick; else delete go.dataset.quick; fundAsk = gt.fund || null; addAsk = gt.add || null;
-    // what one press does, and what its deposit from the wallet shows on chain, said under the button
     if (gt.act === 'oneclick' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${wlt ? `Adds ${fmt(gt.add)} ETH from your wallet to your private balance, then swaps it. If the swap stops, the ETH returns to your private balance.` : L.pub != null && gt.add ? `Adds ${fmt(gt.add)} ETH from your wallet first, then swaps.` : ONE_PRESS}<small>${esc(SHIELD_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'bpress' && !L.busy && (!L.line || L.cls === 'qnote')) say(`${ONE_PRESS_BTC}<small>${esc(BTC_NOTE)}</small>`, 'qnote');
     else if (gt.act === 'unlock' && !L.line && !L.chain) say(HOW, 'qnote');
     else if (gt.act !== 'unlock' && gt.act !== 'oneclick' && gt.act !== 'bpress' && L.cls === 'qnote') say('');
     paintPayTo();
-    // (nothing of a press under way changes under it: the amount and the way round wait for it)
     $('a-amt').disabled = !!L.chain;
-    // sats sent the safe way have arrived and are confirmed: the swap the visitor pressed goes on (a renewed quote that gives less still asks first)
     if (L.awaitIn && (L.dir !== 'b2e' || amountBase() !== L.awaitIn.amount)) L.awaitIn = null;
     else if (L.awaitIn && gt.act === 'swap' && !L.busy) { L.awaitIn = null; L.sticky = false; setTimeout(() => swap(), 0); }
-    if (L.chain) { /* a press under way says its own steps */ }
+    if (L.chain) { }
     else if (L.qErr && !L.busy) say(esc(L.qErr), 'err');
     else if (L.q?.blocked && !L.busy) say(esc(L.q.blocked.charAt(0).toUpperCase() + L.q.blocked.slice(1) + (/[.!?]$/.test(L.q.blocked) ? '' : '.')), 'err');
     else if (gt.short && !L.busy) say(`${esc(gt.short)}${gt.alt ? ` <button class="link" type="button" data-src="${esc(gt.alt.src)}">${esc(gt.alt.text)}</button>` : ''}`, 'warn');
-    // (a large fee is asked to be accepted only when the button asks it: while BTC or ETH is still to be added, it is said, not asked)
     else if (L.q?.highFee && !L.q.feeAccepted && !L.q.renewed && !L.busy) { const asks = /^Accept the fee/.test(gt.label || ''); say(esc(`Network fee ≈ ${L.q.highFee.sats.toLocaleString('en-US')} sats (${(L.q.highFee.bps / 100).toFixed(1)}% of the amount).${asks ? ' Accept it, or swap more.' : ' A larger amount pays a smaller share of it.'}`), asks ? 'warn' : 'qnote'); }
     else if (L.cls === 'err' && !L.busy && !L.sticky) say('');
   }
 
-  // ── "Receive as" (a swap of BTC, with btc/payout.js): the ETH kept private, or sent on to an Ethereum address once it has arrived ──
-  // Drawn once while it shows and changed in place (what is typed stays), the relay's fee read for the amount and said before the press.
   let ptShown = '', ptFee = { units: null, fee: null, net: null, at: 0 };
   const ptShort = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
   function paintPayTo() {
@@ -817,6 +665,8 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     ptSay.textContent = `${fee && fee.fee != null ? `Fee ≈ ${fmt(fee.fee)} ETH. About ${fmt(fee.net)} ETH arrives at ${ptShort(L.payTo.address)}.` : 'Reading the fee…'} `
       + 'It is public from that address on. Sending it all right after the swap makes the two easy to match; kept private, they are not.';
   }
+  const early = () => { D.load?.()?.catch?.(() => {}); };
+  for (const ev of ['pointerdown', 'focusin']) host.addEventListener(ev, early, { once: true, passive: true });
   host.addEventListener('change', (e) => {
     if (e.target.name !== 'a-pt') return;
     const k = D.key ? D.key() : null, mode = e.target.value;
@@ -831,9 +681,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paint();
   });
 
-  // ── actions ──
-  // What the lane reads first once a key opens, read ahead while the visitor signs in or before (once): the pair opener's modules, the pool's history (which
-  // every key's balance is read from: what is left after the signature is the key's own part), and, for a swap of ETH, what a deposit reads first
   let warmed = false;
   function warm() {
     if (warmed) return;
@@ -847,7 +694,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     try { await D.signIn(); } catch (e) { if (!e?.unlockCancelled) say(esc(plainError(e)), 'err'); return; }
     L.unlocked = D.unlocked; if (!L.sticky) say(''); paint(); await begin();
   }
-  // a started swap is never dropped by a pass that did not list it: it leaves the page only by finishing or by being dismissed
   function keepStarted(recs, id) {
     const mine = L.recs.find((x) => x.id === id);
     L.recs = !mine || recs.some((x) => x.id === id) ? recs : [mine, ...recs];
@@ -862,7 +708,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       const r = await p.start(q);
       if (g !== gen) return;
       const to = payToNow();
-      // listed at once, before the pass that steps it: that pass can take long, and a paint meanwhile must show the swap
       const listed = await p.records().catch(() => null);
       if (g !== gen) return;
       if (Array.isArray(listed)) L.recs = listed;
@@ -878,16 +723,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     } catch (e) {
       if (g === gen) {
         say(esc(plainError(e)), 'err'); L.sticky = true;
-        // a provider that could not hold its quote: the next best is asked for, and shown before anything is started
         if (e && e.requote) { L.q = null; requote(true); }
       }
     }
     finally { if (g === gen) { L.busy = false; paint(); } }
     if (g === gen) readMe(true);
   }
-  // ── adding ETH from an Ethereum wallet (btc/add-eth.js) ──
-  // One wallet transaction deposits the shortfall and the relay finishes it (a press, below); a deposit kept from an earlier visit is finished here, and the page
-  // then reads the balance until the swap can be made.
   const ethLink = (h) => (h ? ` <a href="https://etherscan.io/tx/${esc(h)}" target="_blank" rel="noopener noreferrer">${esc(String(h).slice(0, 10))}…↗</a>` : '');
   const ethOf = (wei) => tidy(fmtUnits(wei, 18, 8));
   let slowTimer = 0;
@@ -909,7 +750,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (e?.kept) return esc(`${await Promise.resolve(shield.relayWords?.(e)).catch(() => '') || plainError(e)} Your deposit is safe. This page finishes it now, or on your next visit.`);
     return esc(plainError(e));
   }
-  // after a deposit lands, the balance is read until it covers the amount (or about two minutes pass: the lane's refresh keeps reading)
   async function waitLanded() {
     for (let i = 0; i < 24 && L.open && pair; i++) {
       await readMe(true);
@@ -918,14 +758,7 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
-  // ── one press: the ETH made private, then swapped ──
-  // The press deposits the shortfall from the Ethereum wallet (btc/add-eth.js). Once the deposit is mined, the ETH has left the wallet for good and lands as a
-  // note of the key's within minutes, so the swap is started with the provider then (pair.start with `coming`), while the relay settles the note: the provider's
-  // lock waits for a Bitcoin block meanwhile, and the swap's lock of ETH is made once the note is there (fastbridge-el.js waits for it). A deposit declined or
-  // failed starts nothing. A quote that ran out meanwhile is renewed; one that gives less than the press saw, or asks a large Bitcoin fee not accepted, waits
-  // for a yes. Until the provider is asked, the press can be cancelled: the deposit (if it was sent) stays in the private balance.
   const cancelLink = () => ' <button class="link" type="button" data-press-cancel>Cancel</button>';
-  // where a press's money stays when no swap starts: the private balance (ETH), or the Tacit wallet's Bitcoin address (BTC, sent anywhere with Send BTC)
   const keptLine = (C) => (C.dir === 'b2e' ? 'Your BTC stays at your Bitcoin address: nothing was swapped.' : 'Your ETH stays in your private balance: nothing was swapped.');
   function pressSay(C, h, cls = '') {
     if (L.chain !== C) return;
@@ -953,12 +786,10 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const C = L.chain;
     if (!C || C.cancelled) return;
     if (C.phase === 'paused') { endPress(C, C.dir === 'b2e' ? 'Nothing was swapped. Your BTC is at your Bitcoin address.' : 'Nothing was swapped. Your ETH is in your private balance.', ''); return; }
-    if (C.phase !== 'adding' || C.mined) return;                     // the provider is being asked: from here the swap goes through or returns
+    if (C.phase !== 'adding' || C.mined) return;
     C.cancelled = true; L.sticky = true;
     pressSay(C, cancelledLine(C));
   }
-  // the press ends without a swap: the line says why, and what of the deposit is where
-  // (`h` is text; `raw` says it is markup the caller has already escaped, for a line that carries a link)
   function endPress(C, h, cls = 'err', raw = false) {
     if (L.chain !== C) return;
     C.phase = 'ended'; L.chain = null; L.sticky = !!h;
@@ -974,13 +805,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     let minedNow;
     const mined = new Promise((r) => { minedNow = r; });
     const landing = shield.start({ key: k, units: add, onStep: (s, d) => { if (s === 'mined') { C.mined = true; C.coming = BigInt(d?.units ?? add); minedNow(d); } pressStep(C, s, d); } });
-    // the deposit runs to its end whatever the swap does: once it lands, the lock can be made from its note
     const landed = landing.then(() => { C.landed = true; }, (e) => { C.landErr = e; throw e; });
     landed.catch(() => {});
     const first = await Promise.race([mined.then(() => 'mined'), landed.then(() => 'landed', (e) => ({ e }))]);
     if (g !== gen) return;
     if (first && first.e) {
-      // declined, too little in the wallet, no wallet, failed, or sent and never mined: no swap is started
       const e = first.e;
       C.phase = 'ended'; L.chain = null; L.adding = false; clearTimeout(slowTimer);
       if (e?.kept) { say(''); paint(); resumeAdd(); return; }
@@ -988,7 +817,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       return;
     }
     if (C.cancelled) {
-      // cancelled before it was mined: the deposit lands in the private balance, and nothing is swapped
       L.chain = null; C.phase = 'ended'; paint();
       try { await landing; await waitLanded(); say('Your ETH is in your private balance. No swap was started.', 'ok'); }
       catch (e) { if (e?.kept) resumeAdd(); else say(await addError(e), 'err'); }
@@ -998,8 +826,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     afterLanding(C, landing);
     await startPress(C);
   }
-  // The deposit's end: the note is there (the lane reads the balance, cuts a note to the amount if one is needed, and steps the swap at once), or it is kept
-  // and finished as any kept deposit is
   function afterLanding(C, landing) {
     const g = gen;
     landing.then(async () => {
@@ -1014,7 +840,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       if (e?.kept) resumeAdd(); else { say(await addError(e), 'err'); L.sticky = true; paint(); }
     });
   }
-  // the swap of a press: on the quote the press saw while it is good to start on, else a new one that is no worse, else the new numbers wait for a yes
   async function startPress(C) {
     const g = gen, p = pair;
     if (!p || L.chain !== C) return;
@@ -1034,7 +859,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
       try {
         const r = await p.start(q, C.dir === 'b2e' ? { coins: C.coins } : { coming: C.landed ? null : C.coming });
         if (g !== gen) return;
-        // the swap is listed before the press card is let go: the pass that steps it (below) can take a long while, and any paint in between must show the swap
         const listed = await p.records().catch(() => null);
         if (g !== gen) return;
         if (Array.isArray(listed)) L.recs = listed;
@@ -1052,7 +876,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         return;
       } catch (e) {
         if (g !== gen) return;
-        // a provider that could not hold its quote: the next best is asked for, and taken only if it is no worse (else it waits for a yes)
         if (e && e.requote && tries < 1) { q = null; continue; }
         endPress(C, `${plainError(e)} ${keptLine(C)}`);
         return;
@@ -1079,11 +902,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     startPress(C);
   }
 
-  // ── one press of BTC: paid in from a Bitcoin wallet, then swapped ──
-  // The Bitcoin wallet in this browser pays the amount and the lock's fee to the Tacit wallet's own Bitcoin address, in one prompt of its own (its coin choice
-  // is the wallet's: a coin with an inscription or a rune is never spent here). As soon as the explorers show the payment, the swap's lock is made from it,
-  // not waiting for its block: the payment and the lock then confirm together (only the payer could undo the payment, and the provider locks nothing until
-  // the lock is in a block). A payment declined starts nothing. Until the lock is made the press can be cancelled, and the sats stay at the address.
   const btcOf = (sats) => `${tidy(fmtUnits(BigInt(sats), 8, 8))} BTC`;
   const ARRIVE_TRIES = 40, ARRIVE_MS = 3000;
   async function oneClickBtc(fund) {
@@ -1096,7 +914,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     let sent;
     try { sent = await D.sendIn(sats); } catch (e) {
       if (g !== gen || L.chain !== C) return;
-      // the wallet holds coins that may carry TAC (or they could not be checked): it was not asked. The safe ways on are said instead.
       if (e?.carriers) { endPress(C, '', 'warn'); offerSafeIn(C); return; }
       if (e?.scanFailed) { endPress(C, String(e.message || 'The coins of your Bitcoin wallet could not be checked just now, so nothing was sent. Try again in a moment.'), 'err'); return; }
       const m = String(e?.message || e || '');
@@ -1107,7 +924,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     C.sent = true; C.txid = sent.txid;
     const link = /^[0-9a-f]{64}$/.test(C.txid || '') ? ` <a href="https://mempool.space/tx/${esc(C.txid)}" target="_blank" rel="noopener noreferrer">${esc(C.txid.slice(0, 10))}…↗</a>` : '';
     pressSay(C, `Payment sent${link}. The swap starts once Bitcoin shows it, in a few seconds.`);
-    // the payment as the explorers show it: the coins it made at this address
     for (let i = 0; i < ARRIVE_TRIES && g === gen && L.chain === C && !C.cancelled; i++) {
       const cs = /^[0-9a-f]{64}$/.test(C.txid || '') ? await p.arriving(C.txid).catch(() => []) : [];
       if (cs.length) { C.coins = cs; break; }
@@ -1115,15 +931,11 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     }
     if (g !== gen || L.chain !== C) return;
     if (C.cancelled) { endPress(C, 'Cancelled. Your BTC is at your Bitcoin address; Send BTC below sends it anywhere.', ''); readMe(true); return; }
-    // (the payment's own link stays in the line: it is what the person checks while it does not show)
     if (!C.coins) { endPress(C, `The payment${link} is not showing on Bitcoin yet. Nothing was swapped: once it arrives, its sats are at your Tacit wallet’s Bitcoin address, and the swap can be pressed again.`, 'err', true); return; }
     C.mined = true;
     await startPress(C);
   }
 
-  // A Bitcoin wallet whose coins may carry TAC is not asked to send (trade/btc.js noteSafe). The two safe ways: the exact sats sent to the Tacit wallet's
-  // address from a wallet that holds no TAC (copied from here; the swap then goes on by itself once the payment is confirmed, on the quote shown if it is
-  // no worse), or the TAC moved to the Tacit wallet first.
   function offerSafeIn(C) {
     const addr = opened?.bitcoin?.address || (pair?.address ? pair.address().btc : null);
     L.awaitIn = addr ? { amount: C.amount, at: Date.now() } : null;
@@ -1134,15 +946,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     paint();
   }
 
-  // ── where the ETH of a swap of BTC goes (btc/payout.js): the private balance, or an Ethereum address once it has arrived ──
   const payToNow = () => (payout && L.dir === 'b2e' && L.payTo.mode !== 'private' && L.payTo.address ? L.payTo.address : null);
   function payChosen(id, to) {
     const k = D.key ? D.key() : null;
     if (!payout || !to || !k) return;
     payout.choose(k.pubHex, id, { to, state: 'waiting' });
   }
-  // A swap of BTC whose ETH has been claimed, with an address chosen for it: the relay withdraws it there, one at a time (and one tab at a time), a
-  // withdrawal the relay has not finished is asked again a little later
   let paying = false;
   async function payDue() {
     const k = D.key ? D.key() : null;
@@ -1163,7 +972,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         payout.choose(k.pubHex, due.id, { state: 'sent', tx: r.txHash, net: String(r.net), fee: String(r.fee) });
         notify('ETH sent to your address');
       } catch (e) {
-        // (one that may yet go is asked again by itself, its reason said on the card from the second try; one that cannot waits for Try again)
         const tries = Number(w.tries || 0) + 1;
         payout.choose(k.pubHex, due.id, e?.retry ? { state: 'waiting', nextAt: Date.now() + 30000, tries, why: plainError(e) } : { state: 'failed', tries, why: plainError(e) });
       } finally { paying = false; paintRecs(); }
@@ -1172,7 +980,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (locks && typeof locks.request === 'function') await locks.request(`tacit-btc-payout:${k.pubHex}`, { ifAvailable: true }, (l) => (l ? run() : null));
     else await run();
   }
-  // what the card of a swap of BTC says of its ETH's way on: chosen, being sent, sent (linked), or a send that failed (with a way to try again)
   function payLine(r) {
     const k = D.key ? D.key() : null;
     if (!payout || !k || r.dir !== 'b2e') return '';
@@ -1190,7 +997,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     payout.choose(k.pubHex, id, { state: 'waiting', why: null, nextAt: 0, tries: 0 }); paintRecs(); payDue();
   }
 
-  // a deposit this browser kept (a reload, or a wait that ran out) is finished while the key is open
   async function resumeAdd() {
     const k = D.key ? D.key() : null;
     if (!shield || !k || L.resuming) return;
@@ -1203,15 +1009,12 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     finally { clearTimeout(slowTimer); L.resuming = false; L.adding = false; paint(); requote(true); }
   }
 
-  // Swaps under way are stepped while the lane is open, the tab seen or hidden (hidden, less often: the browser runs a hidden tab's timers about once a minute anyway,
-  // and a claim or a take that waited for the tab to be seen again could miss its window); one that ends is said once.
   function follow(wait = POLL_MS) {
     clearTimeout(poll);
     if (!pair || !L.open || !L.recs.some((r) => r.state === 'working')) return;
     const g = gen, p = pair;
     poll = setTimeout(async () => {
       if (g !== gen) return;
-      // (a look for earlier swaps steps what it finds itself: the two do not step the same swap at once, so a pass waits for it to end)
       if (recovering) { follow(POLL_MS); return; }
       try {
         const next = await p.pump();
@@ -1223,28 +1026,23 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
         }
         L.recs = next; paintRecs();
         payDue();
-      } catch { /* the next pass */ }
+      } catch { }
       if (g === gen) follow(document.hidden ? HIDDEN_POLL_MS : POLL_MS);
     }, wait);
   }
-  // a tab brought back to the front (the browser slows or stops a hidden tab's timers) steps the swaps under way at once
   globalThis.document?.addEventListener?.('visibilitychange', () => { if (!document.hidden && pair && L.open && L.recs.some((r) => r.state === 'working')) follow(0); });
-  // leaving the page while a swap is under way stops its steps: the browser asks first
   globalThis.addEventListener?.('beforeunload', (e) => { if (L.chain || L.recs.some((r) => r.state === 'working')) { e.preventDefault(); e.returnValue = ''; } });
 
-  // ── events ──
-  // 'Check again' on a swap that takes longer than usual: everything the page keeps of it is read afresh now (fastbridge-pair.js checkAgain), no reload
   async function checkAgain(id, btn) {
     if (!pair || L.checking) return;
     L.checking = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
     const g = gen;
-    try { const recs = await pair.checkAgain(id); if (g === gen && Array.isArray(recs)) { L.recs = recs; paintRecs(); } } catch { /* the next pass reads it again */ }
+    try { const recs = await pair.checkAgain(id); if (g === gen && Array.isArray(recs)) { L.recs = recs; paintRecs(); } } catch { }
     finally { L.checking = false; if (g === gen) { paintRecs(); follow(POLL_MS); } }
   }
-  function dismiss(id) { const s = dismissed(); s.add(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...s].slice(-50))); } catch { /* storage is a convenience */ } paintRecs(); }
+  function dismiss(id) { const s = dismissed(); s.add(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...s].slice(-50))); } catch { } paintRecs(); }
   const setAmt = (v) => { L.amt = v; L.sticky = false; if (L.cls === 'err' && !L.busy) say(''); onState(); requote(); };
-  // the field takes a number only: digits, one point (a comma is taken as one), at most DEC decimals (what the swap reads); a paste is cleaned the same way
   host.addEventListener('input', (e) => {
     if (e.target.id !== 'a-amt') return;
     const el = e.target, v = cleanAmt(el.value);
@@ -1262,7 +1060,6 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     }
     if (e.key === 'Escape' && L.srcOpen) { L.srcOpen = false; paint(); $('a-pay-coin').focus?.(); }
   });
-  // a click outside the lane closes the choice
   document.addEventListener('click', (e) => { if (L.srcOpen && !host.contains(e.target)) { L.srcOpen = false; if (mounted) paintSrc(); } });
   host.addEventListener('click', (e) => {
     const t = e.target;
@@ -1271,11 +1068,10 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     if (L.srcOpen && !t.closest('#a-srcm')) { L.srcOpen = false; paintSrc(); }
     if (t.closest('[data-press-cancel]')) { cancelPress(); return; }
     if (t.closest('[data-pay-retry]')) { payRetry(t.closest('[data-pay-retry]').dataset.payRetry); return; }
-    // (a page with no apart list shows the swaps in the lane: their next steps are the page's, as on /btc/)
     if (!recsHost && onNext) {
       const nx = t.closest('[data-next="send"]'), wd = t.closest('[data-next="withdraw"]');
-      if (nx) { try { onNext({ act: 'send', sats: BigInt(nx.dataset.sats) }); } catch { /* the page's hook */ } return; }
-      if (wd) { try { onNext({ act: 'withdraw', id: wd.dataset.id, units: wd.dataset.units ? BigInt(wd.dataset.units) : null }); } catch { /* the page's hook */ } return; }
+      if (nx) { try { onNext({ act: 'send', sats: BigInt(nx.dataset.sats) }); } catch { } return; }
+      if (wd) { try { onNext({ act: 'withdraw', id: wd.dataset.id, units: wd.dataset.units ? BigInt(wd.dataset.units) : null }); } catch { } return; }
     }
     const ca = t.closest('[data-check-again]'); if (ca) { checkAgain(ca.dataset.checkAgain, ca); return; }
     const cp = t.closest('[data-copy]');
@@ -1290,35 +1086,28 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     const dm = e.target.closest('[data-dismiss]'); if (dm) { dismiss(dm.dataset.dismiss); return; }
     if (e.target.closest('[data-press-cancel]')) { cancelPress(); return; }
     const ca = e.target.closest('[data-check-again]'); if (ca) { checkAgain(ca.dataset.checkAgain, ca); return; }
-    // a finished swap's next step: the page sends the BTC (its own panel); the links go where they say
     const nx = e.target.closest('[data-next="send"]');
-    if (nx && onNext) { try { onNext({ act: 'send', sats: BigInt(nx.dataset.sats) }); } catch { /* the page's hook */ } }
+    if (nx && onNext) { try { onNext({ act: 'send', sats: BigInt(nx.dataset.sats) }); } catch { } }
     const wd = e.target.closest('[data-next="withdraw"]');
-    if (wd && onNext) { try { onNext({ act: 'withdraw', id: wd.dataset.id, units: wd.dataset.units ? BigInt(wd.dataset.units) : null }); } catch { /* the page's hook */ } }
+    if (wd && onNext) { try { onNext({ act: 'withdraw', id: wd.dataset.id, units: wd.dataset.units ? BigInt(wd.dataset.units) : null }); } catch { } }
     const pr = e.target.closest('[data-pay-retry]'); if (pr) payRetry(pr.dataset.payRetry);
   });
 
   return {
-    // The lane opens: the key is looked for, and with one open the pair client is made and what is under way is shown.
     async show() {
       L.open = true; mounted = true; paint();
       if (!pair) readMk();
-      try { await D.load(); } catch (e) { say(`Could not load this lane: ${esc(plainError(e))}`, 'err'); return; }
+      if (D.kept !== false) { try { await D.load(); } catch (e) { say(`Could not load this lane: ${esc(plainError(e))}`, 'err'); return; } }
       L.loaded = true; L.unlocked = D.unlocked; paint();
       if (D.unlocked) await begin();
     },
     hide() { L.open = false; clearInterval(refreshTimer); clearTimeout(poll); clearTimeout(qTimer); clearTimeout(marketTimer); },
-    // read ahead what the lane needs once the key opens (a page calls it when the visitor shows an interest; signing in does too)
     warm,
-    // a finished swap of BTC's ETH, sent on to `to` by the relay (the page asked where, and showed the fee)
     payTo: (id, to) => { payChosen(id, to); paintRecs(); payDue(); },
     payout: () => payout,
-    // private ETH sent to an address now (btc/payout.js send), and the most one send takes (the largest private amount), for a page's own send of it
     sendEth: ({ units, to }) => { const k = D.key ? D.key() : null; if (!k || !payout) throw new Error('Sign in first.'); return payout.send({ key: k, units, to }).finally(() => readMe(true)); },
     largestEth: () => { const k = D.key ? D.key() : null; return k && payout ? payout.largest(k) : Promise.resolve(0n); },
-    // the Ethereum address the open key makes (the wallet sheet's), or null
     ethAddress: () => { const k = D.key ? D.key() : null; return k && payout ? payout.tacitAddress(k.priv) : null; },
-    // the pair and amount a link names
     set({ dir: d, amt, src } = {}) {
       if (src !== undefined && !L.busy && !L.chain) L.src = src === 'wallet' ? 'wallet' : 'private';
       const turned = !!d && d !== L.dir && !L.busy && !L.chain;
@@ -1328,24 +1117,17 @@ export function makeAtomicLane({ host, notify = () => {}, wallet = () => null, p
     },
     state: () => ({ dir: L.dir, amt: L.amt, src: L.dir === 'e2b' && shield ? L.src : 'private' }),
     get unlocked() { return D.unlocked; },
-    // the header chip's: the same sign-in the button opens, the open wallet's address, and a way to lock it
     signIn: () => unlock(),
     lock: () => D.lock?.(),
     get address() { return D.address || null; },
     tacitAddress: () => D.tacitAddress(),
-    // which key is open (null when none): what a page shows of the key's own may stay up while its pair client is opened again for the same key
     get key() { return keyOf(); },
-    // whether the swaps of an earlier visit are still being looked for: 'looking' from the key's opening until the look ends, 'failed' while one that failed waits
-    // to be made again, else null (a page that lists the swaps says 'looking' then, not that there are none)
     get looking() { return !D.unlocked || recovered ? null : lookFailed && !recovering ? 'failed' : 'looking'; },
-    // the swaps the lane holds, and the open pair's copy of them as a file (fast/pair-keep.js), or null before the wallet is open
     records: () => L.recs.slice(),
-    // the pair opener's `bitcoin` (fast/pair-wire.js): the address's own sats, for a page that sends them; null before the wallet is open
     bitcoin: () => opened?.bitcoin || null,
     balances: () => ({ ...L.bal }),
     refresh: () => readMe(true),
     keep: () => opened?.keep || null,
-    // after a copy is read back: the swaps are found and stepped again
     reread: async () => { if (!pair) return; const g = gen, recs = await pair.records().catch(() => L.recs); if (g !== gen) return; L.recs = recs; paint(); follow(1000); },
   };
 }

@@ -9,7 +9,7 @@ Every POLL seconds it reads the chain head and the oracle's STEP; when an interv
 whoever records the proof (the keeper, a page) checks it on chain.
 
     GET /proof.json   the newest proof ({ vkey, publicValues, proof, proofBytes }), 503 until there is one
-    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds }
+    GET /status       { x, madeAt, provable, proving, lastError, lastSeconds, pushedX, pushedAt, pushError, startedAt, made }
 
 With PUSH_URL (https://api.tacit.finance/oracle/proof) it also posts each new proof there, where the API checks it with the verifier contract
 and serves it over https to the keeper (PROOF_URL) and the vault page; a box that cannot be reached from outside needs nothing else. Environment: ORACLE (required), ELF, HOST (default
@@ -28,10 +28,11 @@ POLL = int(os.environ.get("POLL", "15"))
 BIND = os.environ.get("BIND", "0.0.0.0")
 RPCS = [u.strip() for u in os.environ.get("RPC", "https://ethereum-rpc.publicnode.com,https://eth.drpc.org").split(",") if u.strip()]
 PUSH_URL = os.environ.get("PUSH_URL", "").strip()
+INPUT_RPC = os.environ.get("INPUT_RPC", "").strip()  # the node the input is read through (rpc-cache.py on this box)
 STEP_SEL = "0x53d0f255"  # STEP()
 
 state = {"proof": None, "x": -1, "madeAt": None, "proving": False, "lastError": None, "lastSeconds": None, "provable": None,
-         "pushedX": -1, "pushError": None}
+         "pushedX": -1, "pushError": None, "startedAt": int(time.time()), "made": 0, "pushedAt": None}
 lock = threading.Lock()
 
 
@@ -91,7 +92,7 @@ def make_proof(anchor=None):
     os.makedirs(DIR, exist_ok=True)
     env = dict(os.environ, SP1_PROVER=os.environ.get("SP1_PROVER", "cuda"))
     t0 = time.time()
-    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
+    subprocess.run([HOST, "input", "--oracle", ORACLE, "--dir", DIR] + (["--anchor", str(anchor)] if anchor else []) + (["--rpc", INPUT_RPC + ",https://ethereum-rpc.publicnode.com", "--proof-rpc", INPUT_RPC + ",https://rpc.mevblocker.io"] if INPUT_RPC else []), check=True, env=env, stdout=subprocess.DEVNULL, timeout=1500)
     reap_gpu_servers()
     try:
         subprocess.run([HOST, "prove", "--elf", ELF, "--dir", DIR], check=True, env=env, stdout=subprocess.DEVNULL, timeout=3000)
@@ -120,7 +121,7 @@ def push():
         done, err = False, f"{type(e).__name__}: {e}"[:200]
     with lock:
         if done:
-            state.update(pushedX=x, pushError=None)
+            state.update(pushedX=x, pushError=None, pushedAt=int(time.time()))
         else:
             state["pushError"] = err
     log("pushed interval", x) if done else log("push failed:", err)
@@ -148,7 +149,7 @@ def worker():
                     state["proving"] = False
                     state["lastSeconds"] = round(secs)
                     if x > state["x"]:
-                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None)
+                        state.update(proof=p, x=x, madeAt=int(time.time()), lastError=None, made=state["made"] + 1)
                         log("proof for interval", x, "ready in", round(secs), "s")
                     else:
                         log("proof for interval", x, "is not newer than", state["x"])

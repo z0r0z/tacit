@@ -1243,11 +1243,16 @@ proving files; opening never asks the wallet to connect either.
 
 Full surface: `sync()`, `balance()`, `address`, `notes()`, `receive.address` / `receive.waiting()` /
 `receive.sweep()`, `deposit(wei)`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
-`bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `rescan()`,
+`bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `held()`, `finishHeld(box)`, `rescan()`,
 `setArtifacts({ wasm, zkey, vk })`, `terminate()`. `deposit`/`send`/`withdraw`/`toV1`/`receive.sweep` each
 take a trailing `{ via: 'self' | 'relay', onStep(msg) }` (`bridgeOut`'s is `{ l2Rpc, onStep }`); with no `relay` configured,
 every action is proved on-device and sent from `provider` (no fee beyond gas), and with one, spends go through
 it unless called with `{ via: 'self' }`.
+
+**Pass a `store` that lasts, and check `held()`.** `bridgeOut`, `toV1` and the lower-level `withdrawAndCall` pay a box that only
+their intent opens. The wallet keeps that intent in `store` before anything is sent and throws an error with `escrow` set if the
+box was paid but not run. `held()` lists such boxes and `finishHeld(box)` finishes or returns one from the user's wallet. Do
+not send the payment again.
 
 **`bridgeOut` and `toV1` change shape if you drop to the lower-level module — don't mix the two up.** As shown
 above, the standalone wallet's `bridgeOut`/`toV1` take their chain id/amount/commit positionally, with the

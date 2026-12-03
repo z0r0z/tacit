@@ -152,10 +152,11 @@ export function slowBlockLine(tip, nowSecs, safe) {
 // Bitcoin busy: a backlog (after a long gap between blocks, say) makes a payment at a low fee wait several blocks, whatever its own rate. Said while the next block asks
 // `BUSY_FEE` sat/vB or more (`tip.fee`, as the explorers give it): words only. The page raises the fee of its own payments by itself, within a small limit.
 export const BUSY_FEE = 5;
-export function busyLine(tip, nowSecs = null) {
+export function busyLine(tip, nowSecs = null, mine = true) {
   if (nowSecs != null && tipStale(tip, nowSecs)) return '';
   const f = tip && Number(tip.fee);
   if (!(f >= BUSY_FEE)) return '';
+  if (!mine) return 'Bitcoin is busy, so this may take a few blocks.';
   return `Bitcoin is busy: the next block takes about ${Math.round(f)} sat/vB or more, and a payment below that waits for a few blocks. This page raises the fee of its own payments by itself, within a small limit.`;
 }
 // A block that came after a payment went out, without it: a backlog after a slow block takes the higher fees first. `sentAt` is when it went out (seconds); a
@@ -168,7 +169,6 @@ export function missedLine(tip, sentAt, who, nowSecs = null) {
 // While a wait for a block runs long (the newest block is slow, or a block came without the payment) no countdown is given: the card says why instead
 const longWait = (tip, sentAt, nowSecs) => !!(slowBlockLine(tip, nowSecs, '') || missedLine(tip, sentAt, '', nowSecs));
 const SAFE_FWD = 'Your swap is safe: if it does not finish, your BTC returns to your address.';
-const SAFE_REV = 'Your swap is safe: nothing of yours moves until the provider’s BTC is confirmed.';
 const SAFE_TAKE = 'The BTC is yours: it only has to confirm, with hours to spare.';
 // The time a wait for Bitcoin confirmations has left: about ten minutes for each one still to come, from now, however long the last one took (a block does not
 // come sooner for being late), and then the steps after it
@@ -221,7 +221,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   if (rec.phase === 'accepted' && rec.offer) {
     const need = confsForSats(rec.offer.btc.value), confs = Number(rec.lockConfs) || 0;
     title = 'Provider sent BTC';
-    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more. Your ETH goes in after that${rec.pre ? ' and is made ready meanwhile' : ''}.`, (!confs && missedLine(tip, rec.phaseAt, 'provider', now())) || busyLine(tip, now()), slowBlockLine(tip, now(), SAFE_REV));
+    detail = join(`Waiting for ${waitWords(need)}${confs > 0 ? ` (${confs} so far)` : ''}. A block takes about 10 min, sometimes more.`, (!confs && missedLine(tip, rec.phaseAt, 'provider', now())) || busyLine(tip, now(), false), slowBlockLine(tip, now(), ''));
   } else if (rec.phase === 'locking') detail = lockingWords(rec, detail);
   else if (rec.phase === 'taking') detail = join(detail, slowBlockLine(tip, now(), SAFE_TAKE));
   // (a swap found again from the key whose provider has not yet taken its pool offer is said as being told, not as waiting for a claim: tellRecovered)
@@ -235,7 +235,7 @@ export function describeRev(rec, now = () => Math.floor(Date.now() / 1000), tip 
   const got = rec.takenGot != null && BigInt(rec.takenGot) > 0n ? BigInt(rec.takenGot)
     : rec.take && rec.lockValue != null && rec.take.fee != null && !rec.takenBy && BigInt(rec.lockValue) > BigInt(rec.take.fee) ? BigInt(rec.lockValue) - BigInt(rec.take.fee) : null;
   return {
-    id: rec.id, dir: 'e2b', state, calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
+    id: rec.id, dir: 'e2b', state, unsent: state === 'working' && rec.phase === 'accepted', calm: rec.phase === 'aborted' && !(rec.lock && rec.lock.jobId), title, detail: andNodes(rec.phase === 'aborted' ? withWhy(detail, rec.why) : detail, rec, now()),
     pay: rec.offer ? BigInt(rec.offer.evm.amount) : 0n, get: rec.offer ? BigInt(rec.offer.btc.value) : 0n, got, steps: stepsOf('e2b', at, state),
     etaSecs: state !== 'working' ? 0 : rec.phase === 'accepted' && rec.offer ? (!Number(rec.lockConfs) && longWait(tip, rec.phaseAt, now()) ? 0 : confsLeft(confsForSats(rec.offer.btc.value), rec.lockConfs) + REV_AFTER.accepted) : revLeft(rec, eta, now()), at: rec.created,
     // (the take of the BTC was signed ahead and published where a watcher reads it: said only when that publish was answered, dapp/fastbridge-el.js protect)
@@ -803,8 +803,9 @@ export function makePairClient({ btc, evm, seed, stores, discover, counterFor, r
       out.push({
         id: q.swapId, dir: 'e2b', state: q.gaveUp ? 'stopped' : 'working', calm: !!q.gaveUp, title: q.gaveUp ? 'Stopped' : seen ? 'The provider locked BTC for you' : 'The provider is locking BTC for you',
         detail: q.gaveUp ? `${String(q.gaveUp).replace(/\.$/, '')}. Nothing of yours was locked.`
-          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later. Your ETH is locked after that.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), SAFE_REV))
-            : `Its lock goes out first and waits for ${waitFor}, about ten minutes. Your ETH is locked only after that.`,
+          : seen ? join(`Waiting for ${waitFor}${confs > 0 ? ` (${confs} so far)` : ''}. A block comes about every ten minutes, some sooner, some later.`, !confs ? missedLine(tipSeen, q.startedAt, 'provider', now()) : '', slowBlockLine(tipSeen, now(), ''))
+            : `Its lock goes out first and waits for ${waitFor}, about ten minutes.`,
+        unsent: !q.gaveUp,
         pay: BigInt(q.evmAmount ?? 0), get: BigInt(q.btcValue ?? 0), steps: stepsOf('e2b', 0, q.gaveUp ? 'returned' : 'working'),
         etaSecs: q.gaveUp ? 0 : seen && !confs && longWait(tipSeen, q.startedAt, now()) ? 0 : seen ? confsLeft(need, confs) + REV_AFTER.accepted : revLeft({ phase: 'accepted', phaseAt: q.startedAt }, REV_SAYS.accepted[3] + 60, now()),
         at: q.startedAt || 0, refundAt: null, lockTxid: seen ? strip(q.lockTxid) : null, error: null, provider: p.name,
