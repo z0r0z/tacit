@@ -10976,7 +10976,7 @@ function hxRcptCheck() {
   if (HX.rcBad) { HX.rcBad = false; hxHave(); }
   if (HX.rcName && HX.rcName.raw !== raw) HX.rcName = null;
   if (HX.rcBtc && HX.rcBtc.raw !== raw) HX.rcBtc = null;
-  const show = (warn, view) => { if (my !== hxRcSeq || !el.isConnected) return; mount(el, view); el.classList.toggle('warn', warn); el.hidden = false; if (warn !== !!HX.rcBad) { HX.rcBad = warn; hxHave(); } };
+  const show = (warn, view) => { if (my !== hxRcSeq || !el.isConnected) return; mount(el, view); el.classList.toggle('warn', warn); el.hidden = false; if (warn !== !!HX.rcBad) { HX.rcBad = warn; hxHave(); } hxSendReview(); };
   const outTo = (a) => show(false, html`${a.name} has no Tacit address, so it is paid at <span class="mono">${viewAddr(a.address, 10)}</span>, out of the pool`);
   if (hxNamed(raw) && !HX.ask && !hxSendBtc()) return HX.send === 'ctac' ? show(false, html`${HX.rcName.name} → <span class="mono">${viewAddr(HX.rcName.address, 8)}</span> · leaves the Tacit chain there as public TAC`)
     : hxSendWallet() ? show(false, html`${HX.rcName.name} has no Tacit address, so it is sent to <span class="mono">${viewAddr(HX.rcName.address, 10)}</span>, publicly`) : outTo(HX.rcName);
@@ -10994,11 +10994,12 @@ function hxRcptCheck() {
     }
     if (pool && /^tacit1/i.test(raw)) { try { if (!decodeTacitAddress(raw.toLowerCase()).lanes.pool) return show(true, html`This Tacit address is from before pool payments, so it cannot receive in this pool yet. Pay it from the Tacit pool tab instead.`); } catch {} }
     (pool ? hxPoolRcpt(raw) : resolveToM(raw)).then((r) => {
+      if (my !== hxRcSeq) return;
       if (String(r.pubHex).replace(/^0x/, '').toLowerCase() === S.key?.pubHex) return hxSendWallet() ? show(false, html`Your own Tacit address: it goes into your private ${hxSendOf()[1]}`) : show(true, html`That is your own Tacit address.`);
       const to = r.address || (/^(tacit1|bp1)/i.test(raw) ? raw : '');
       if (!to && !r.name) return;
       HX.rcRes = { raw, r };
-      if (my === hxRcSeq && hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; }
+      if (hxSendChainAuto()) { paintHx(); const f = $('#hx-rcpt'); f?.focus(); f?.setSelectionRange?.(f.value.length, f.value.length); return; }
       show(false, html`${r.name ? html`${r.name} → ` : ''}<span class="mono">${viewAddr(to, 10)}</span>${to ? html` · ID <b class="num">${addressId(to)}</b>` : ''}`);
       if (!pool && HX.q && !HX.q.busy && !HX.q.warn && HX.q.eth === Number(hxUnits()) / 1e8) hxLockAhead();
     }, (e) => {
@@ -11022,7 +11023,11 @@ function hxRcptChain(raw, full, show) {
     hxRcT = setTimeout(async () => {
       const my = hxRcSeq, r = await resolveToM(raw).catch(() => null), lanes = r?.address ? tacitLanes(r.address) : null;
       if (my !== hxRcSeq) return;
-      if (lanes && await chainRecipient(lanes).then(() => true, () => false) && (HX.rcChain = { raw, to: r.address })) return my === hxRcSeq && show(false, html`${raw} → <span class="mono">${viewAddr(r.address, 10)}</span> · on the Tacit chain`);
+      if (lanes && await chainRecipient(lanes).then(() => true, () => false)) {
+        if (my !== hxRcSeq) return;
+        HX.rcChain = { raw, to: r.address };
+        return show(false, html`${raw} → <span class="mono">${viewAddr(r.address, 10)}</span> · on the Tacit chain`);
+      }
       const a = await nameAddrM(raw).catch(() => null);
       if (my !== hxRcSeq) return;
       if (!a) return show(true, html`${raw} has no Tacit address on the Tacit chain and no Ethereum address.`);
@@ -12781,8 +12786,12 @@ function hxSendReview() {
   review.hidden = !(S.key || S.wallet) || !hxUnits() || !HX.rcpt;
   if (review.hidden) return;
   $('#hx-review-amount').textContent = HX.amt + ' ' + hxSendOf()[1];
-  const to = $('#hx-review-to'), recipient = hxTo();
-  if (to.textContent !== recipient) mount(to, html`${viewAddr(recipient, 8)}`);
+  const to = $('#hx-review-to'), raw = HX.rcpt;
+  const route = hxSendBtc() ? HX.rcBtc : HX.send === 'ctac' ? HX.rcChain : HX.rcRes;
+  const resolved = !hxSendBtc() && hxNamed() ? hxTo() : route?.raw === raw ? (route.address || route.to || route.r?.address) : null;
+  if (resolved && resolved !== raw) {
+    if (to.textContent !== raw + ' → ' + resolved) mount(to, html`${raw} → ${viewAddr(resolved, 8)}`);
+  } else if (to.textContent !== raw) mount(to, html`${viewAddr(raw, 8)}`);
   const fee = $('#hx-review-fee'), q = HX.q;
   fee.hidden = !q?.busy && q?.rc?.some((row) => row && /fee|gas/i.test(row[0]));
   fee.textContent = q?.busy ? 'Reading fee estimate…' : 'Fee estimate unavailable';
