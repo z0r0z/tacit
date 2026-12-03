@@ -3,8 +3,10 @@
 // Calls and claim data come from dapp/praxis/signet/gate.js, the same module the page uses.
 //
 //   deploy  --relay-artifact <forge json> --locks-artifact <forge json> [--anchor <height>] [--salt <32 bytes>] [--dry-run]
+//           [--relay 0x..] takes up a run that stopped after its relay was anchored at --anchor
 //           with --salt the claims contract goes through CreateX CREATE3; a salt that starts with the signer's address and
 //           a zero byte can be used by that signer alone. --dry-run checks the anchor and the address and sends nothing.
+//   advance --gate 0x..   bring the relay up to signet's tip (anyone may)
 //   publish --gate 0x.. --output-key <32 bytes> --header <hex> --shares <hex> --uri <text>
 //   reserve --gate 0x.. --output-key <32 bytes>
 //   claim   --gate 0x.. --output-key <32 bytes> --txid <signet txid>
@@ -18,6 +20,7 @@ import { secp, sha256, keccak_256, hmac, bytesToHex, hexToBytes, concatBytes } f
 import { makeEvmTx } from '../dapp/evm-tx.js';
 import {
   SELECTOR, encodeCall, reverseHex, reserveData, burnData, advanceData, publishData, claimData, claimPlan, parseLock, esplora,
+  sharedHeight, headerBatches,
 } from '../dapp/praxis/signet/gate.js';
 
 secp.etc.hmacSha256Sync = (key, ...m) => hmac(sha256, key, concatBytes(...m));
@@ -67,7 +70,7 @@ async function send(label, to, data) {
   // a wallet that something else also sends from must be quiet
   if (BigInt(latest) !== BigInt(nonce)) throw new Error(`${label}: ${address} has a transaction pending, try again when it is mined`);
   // Sepolia nodes can suggest a tip of a few wei, which can leave a transaction pending for long
-  const priority = BigInt(tip) > 1_000_000_000n ? BigInt(tip) : 1_000_000_000n;
+  const priority = BigInt(tip) > 10_000_000n ? BigInt(tip) : 10_000_000n;
   const tx = {
     chainId: CHAIN_ID, nonce: BigInt(nonce), maxPriorityFeePerGas: priority, maxFeePerGas: BigInt(price) * 2n + priority,
     // a margin on the estimate, within the most one transaction may use (EIP-7825)
@@ -125,10 +128,16 @@ async function deploy() {
   console.log(`anchor ${anchor} ${anchorHash}, epoch from ${epochStart} at ${startBlock.timestamp}${salted ? `, claims at ${salted}` : ''}`);
   if (argv.includes('--dry-run')) return;
 
-  const relay = (await send('relay', '', relayCode)).contractAddress;
-  await send('anchor', relay, encodeCall(SELECTOR.initTestnetGenesis, [
-    ['uint', epochStart], ['uint', target], ['uint', startBlock.timestamp], ['bytes32', reverseHex(anchorHash)], ['uint', anchor], ['uint', 1],
-  ]));
+  let relay = arg('relay', '');
+  if (relay) {
+    // only a relay that is still on the checked anchor, or has moved on from it, is taken up
+    if (!(await relayView(relay).knows(reverseHex(anchorHash)))) throw new Error(`${relay} does not hold the anchor ${anchor}`);
+  } else {
+    relay = (await send('relay', '', relayCode)).contractAddress;
+    await send('anchor', relay, encodeCall(SELECTOR.initTestnetGenesis, [
+      ['uint', epochStart], ['uint', target], ['uint', startBlock.timestamp], ['bytes32', reverseHex(anchorHash)], ['uint', anchor], ['uint', 1],
+    ]));
+  }
   const initCode = locksCode + relay.slice(2).padStart(64, '0');
   let gate = salted;
   if (salt) {
@@ -149,6 +158,15 @@ async function claim() {
   await send('claim', gate, claimData(plan.claim));
 }
 
+async function advance() {
+  const relay = await relayOf(arg('gate'));
+  const view = relayView(relay);
+  const tip = await chain.tipHeight();
+  const above = await sharedHeight({ chain, relay: view, from: Math.min(await view.tipHeight(), tip) });
+  for (const headers of await headerBatches({ chain, above, to: tip })) await send('headers', relay, advanceData(headers));
+  console.log(`relay at ${await view.tipHeight()}, signet at ${tip}`);
+}
+
 async function state() {
   const gate = arg('gate'), outputKey = arg('output-key').replace(/^0x/, '');
   const lock = parseLock(await call(gate, encodeCall(SELECTOR.locks, [['bytes32', outputKey]])));
@@ -157,6 +175,7 @@ async function state() {
 
 const commands = {
   deploy,
+  advance,
   claim,
   state,
   publish: () => send('publish', arg('gate'), publishData({ outputKey: arg('output-key'), header: arg('header'), shares: arg('shares'), uri: arg('uri') })),

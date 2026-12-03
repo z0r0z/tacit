@@ -14,8 +14,9 @@ export const TOPIC = {
   transferred: '0x7b97c62130aa09acbbcbf7482630e756592496f1759eaf702f469cf64dfb7794',
 };
 export const CONFIRMATIONS = 1;
-// headers in one advanceTip; about 100k gas each
-const BATCH = 60;
+// headers in one advanceTip. Each costs Sepolia about 700k gas, where new storage is dear, and one transaction
+// gets 16,777,216 (EIP-7825)
+const BATCH = 20;
 
 const strip0x = (h) => String(h).replace(/^0x/, '').toLowerCase();
 export const reverseHex = (h) => strip0x(h).match(/../g).reverse().join('');
@@ -125,6 +126,21 @@ export function esplora(base, fetchImpl = (...a) => fetch(...a)) {
   };
 }
 
+/** the highest block at or below `from` that the relay holds and the explorer still has on its chain */
+export async function sharedHeight({ chain, relay, from }) {
+  for (let back = 0; !(await relay.knows(reverseHex(await chain.hashAt(from)))); back++, from--) {
+    if (back >= 24) throw new Error('the relay and the explorer share no recent block');
+  }
+  return from;
+}
+
+/** the headers of heights above..to, in the batches advanceTip is sent */
+export async function headerBatches({ chain, above, to }) {
+  const batches = [];
+  for (let at = above + 1; at <= to; at += BATCH) batches.push(await chain.headers(at, Math.min(to, at + BATCH - 1)));
+  return batches;
+}
+
 /**
  * What it takes to claim `outputKey` with the payment `txid`.
  * relay: { tipHeight(): Promise<number>, knows(hashInternal): Promise<boolean> }
@@ -141,15 +157,9 @@ export async function claimPlan({ chain, relay, txid, outputKey, confirmations =
   const tip = await chain.tipHeight();
   if (tip < height + confirmations) return { wait: height + confirmations - tip };
 
-  // the highest block the relay already holds that is still on the chain
-  const relayTip = await relay.tipHeight();
-  let from = Math.min(relayTip, tip);
-  for (let back = 0; !(await relay.knows(reverseHex(await chain.hashAt(from)))); back++, from--) {
-    if (back >= 24) throw new Error('the relay and the explorer share no recent block');
-  }
+  const from = await sharedHeight({ chain, relay, from: Math.min(await relay.tipHeight(), tip) });
   const end = Math.max(height + confirmations, from);
-  const advances = [];
-  for (let at = from + 1; at <= end; at += BATCH) advances.push(await chain.headers(at, Math.min(end, at + BATCH - 1)));
+  const advances = await headerBatches({ chain, above: from, to: end });
 
   const proof = await chain.merkleProof(txid);
   if (proof.block_height !== height) throw new Error('the payment moved to another block, try again');

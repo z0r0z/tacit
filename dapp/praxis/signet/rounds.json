@@ -1,5 +1,5 @@
 {
-  "contracts": { "relay": null, "locks": null },
+  "contracts": { "relay": "0xa6A1072527111133d3653CbA4738f66B6fC17dAE", "locks": "0x000000000005fb0093b26898f37B09CB97F17Ab1" },
   "rounds": [
     {
       "n": 1,
