@@ -44,7 +44,7 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
   }
   const others = (ps) => { const me = ownId(); return ps.filter((p) => !me || p.id !== me); };
 
-  async function offer(units) {
+  async function offer(units, note) {
     const u = BigInt(units), ps = others(await providers());
     if (!ps.length) return { ok: false, why: 'none' };
     const takers = ps.filter((p) => takes(p.terms, u));
@@ -53,7 +53,7 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     // no one provider takes it whole: the fast page splits an amount across several (fast/sweep.js), which a form with one quote cannot, so it says so
     if (!takers.length) return { ok: false, why: 'size', min, max, ...(u <= sweepRoom(ps) ? { split: true } : {}) };
     let r;
-    try { r = await (await open()).quoteAll(takers, u); } catch (e) { return { ok: false, why: 'error', error: e, min, max }; }
+    try { r = await (await open()).quoteAll(takers, u, note ? { only: [{ txid: note.txid, vout: note.vout }] } : undefined); } catch (e) { return { ok: false, why: 'error', error: e, min, max }; }
     if (!r.quotes.length) {
       const dear = r.failed.length > 0 && r.failed.every((f) => /fee is above the limit/.test(String((f.error && f.error.message) || '')));
       return { ok: false, why: dear ? 'dear' : r.failed.length ? 'busy' : 'size', min, max, error: r.failed[0] && r.failed[0].error };
@@ -86,7 +86,7 @@ export function makeFastRoute({ discover, open, ownId = () => null, refreshMs = 
     const u = BigInt(o.quote.btcValue), priced = others(await providers()).filter((p) => offersLineage(p.terms) && takes(p.terms, u));
     if (priced.length) {
       let r = null;
-      try { r = await s.quoteAll(priced, u, { lineage: true }); } catch { /* the refusal stands */ }
+      try { r = await s.quoteAll(priced, u, { lineage: true, only }); } catch { /* the refusal stands */ }
       const fair = r ? r.quotes.filter((x) => !highFee(x.quote) && !highTake(x.quote) && !x.quote.takeAbove && !x.quote.aboveTerms) : [];
       for (let i = 0; i < fair.length; i++) {
         const x = fair[i], led = { ...o, lineage: true, quotes: fair.slice(i), quote: x.quote, provider: x.provider, minutes: minutesFor(x.quote.minConfs) };

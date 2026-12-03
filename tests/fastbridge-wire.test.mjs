@@ -72,6 +72,37 @@ test('openFast: the address, the notes and the balance of the key, and the quote
   T._testSetScanHoldingsOverride(null);
 });
 
+test('a receipt quote discloses only the class and rechecks the selected notes before any lock', async () => {
+  const priv = key(6), pubHex = bytesToHex(secp.getPublicKey(priv, true));
+  openWallet(priv);
+  T._testSetScanHoldingsOverride(() => holdings([[TAC_ASSET, { utxos: [
+    { utxo: utxo(1), amount: 5000n, blinding: 7n }, { utxo: utxo(2), amount: 1000n, blinding: 8n },
+  ] }]]));
+  try {
+    const uses = [], offers = [];
+    const tt = { ...T, bridgeUx: () => ({ noteTracking: async () => new Map() }) };
+    const provider = { ref: { kind: 'http', claimPub: pubHex }, terms: { recoveryPricing: true, anyTac: false, lineageBps: 400 } };
+    const s = await openFast({ T: tt, withKey: (fn) => fn(tt), ux: { cfg: { pool: POOL } }, priv, pubHex, hrp: 'tb',
+      vet: verdicts({ 1: { state: 'long' }, 2: { state: 'unprovable', through: 'shielded' } }),
+      counterFor: () => ({ quote: async (amount, opts) => {
+        offers.push(opts);
+        return { id: 'a'.repeat(32), btcAsset: TAC_ASSET, evmAsset: TAC_ASSET, claimPub: pubHex, btcValue: String(amount), evmAmount: '980',
+          csvBlocks: 144, takeSats: 0, minConfs: 1, validUntil: Math.floor(Date.now() / 1000) + 600, lineage: true, recoveryClass: opts.recoveryClass };
+      } }),
+    });
+    s.market.start = async ({ notes }) => { uses.push(notes.map((n) => n.txid)); };
+    const only = [{ txid: utxo(1).txid, vout: 0 }];
+    const { quotes, failed } = await s.quoteAll([provider], 1000n, { only });
+    assert.deepEqual(failed, []);
+    assert.equal(offers[0].recoveryClass, 'long');
+    assert.ok(Object.keys(offers[0]).every((k) => ['lineage', 'recoveryClass'].includes(k)));
+    await s.start({ quotes, only });
+    assert.deepEqual(uses, [[utxo(1).txid]]);
+    await assert.rejects(s.start({ quotes, only: [{ txid: utxo(2).txid, vout: 0 }] }), { code: 'lineage' });
+    assert.equal(uses.length, 1);
+  } finally { T._testSetScanHoldingsOverride(null); }
+});
+
 test('a form that picks a note bridges exactly that note: `only` names the notes a bridge may spend', async () => {
   const priv = key(6), pubHex = bytesToHex(secp.getPublicKey(priv, true));
   openWallet(priv);

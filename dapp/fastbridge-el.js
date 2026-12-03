@@ -5,6 +5,7 @@ import { deriveLock, claimSecret } from './adaptor-btc-lock.js';
 import { secp, bytesToHex, hexToBytes, hmac, sha256 } from './vendor/tacit-deps.min.js';
 import { pedersenCommit } from './bulletproofs.js';
 import * as TP from './take-presig.js';
+import { recoveryClassOf } from './fastbridge-recovery-class.js';
 
 const hx = bytesToHex;
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
@@ -151,6 +152,17 @@ export function makeEthereumLocker(ctx) {
     const lockedAt = tx.vout.findIndex((o, i) => i !== offer.btc.vout && strip(o.scriptpubkey) === lockSpk && o.value >= takeSats);
     if (takeSats > 0 && !paidDirect && lockedAt < 0) return reject('the lock does not pay the fee of the take');
     const note = sats ? null : await btc.resolveNote(offer.btc.txid, offer.btc.vout);
+    if (quote.recoveryClass != null) {
+      const inputs = tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout }));
+      let reads;
+      try {
+        const verdicts = await policy.recoveryVet(inputs);
+        reads = inputs.map((i) => verdicts.get(`${i.txid}:${i.vout}`));
+      } catch { return reject('the recovery class of the locked notes could not be read', true); }
+      const actual = recoveryClassOf(reads);
+      if (!actual) return reject('the recovery class of the locked notes is unknown', reads.some((v) => !v || v.state === 'unread'));
+      if (actual !== quote.recoveryClass) return reject('the locked notes differ from the quoted recovery class');
+    }
     if (policy.screen && !sats) {
       let s;
       try { s = await policy.screen(tx.vin.slice(1).map((i) => ({ txid: i.txid, vout: i.vout })), { lineage: quote.lineage === true }); } catch { return reject('the history of the notes could not be read just now', true); }

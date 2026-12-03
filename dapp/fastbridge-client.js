@@ -3,6 +3,7 @@ import { makeBitcoinLocker } from './fastbridge-bl.js';
 import { makeHttpCounter } from './fastbridge-http.js';
 import * as X from './adaptor-xswap.js';
 import { feeOf, noWorse, offersLineage } from './fastbridge-price.js';
+import { isRecoveryClass } from './fastbridge-recovery-class.js';
 
 export { noWorse };
 import { bytesToHex, hexToBytes } from './vendor/tacit-deps.min.js';
@@ -56,14 +57,19 @@ export function makeFastBridgeClient({ lp, btc, evm, store, seed, pins = {}, pol
       claimPub: strip(i.claimPub), btcAsset: strip(i.btcAsset), evmAsset: strip(i.evmAsset), minAmount: big(i.minAmount, 'minimum'), maxAmount: big(i.maxAmount, 'maximum'),
       feeBps: Number(i.feeBps) || 0, flatFee: big(i.flatFee ?? 0, 'flat fee'), csvBlocks: Number(i.csvBlocks), evmWindowSecs: Number(i.evmWindowSecs),
       available: i.available == null ? null : big(i.available, 'capacity'),
+      ...(i.recoveryPricing === true ? { recoveryPricing: true } : {}),
     };
     for (const k of ['claimPub', 'btcAsset', 'evmAsset']) if (pinned(k) && pinned(k) !== t[k]) throw new Error(`the provider's ${k === 'claimPub' ? 'key' : 'asset'} is not the one this page expects`);
     return t;
   }
 
   async function quote(amount, opts = {}) {
+    if (opts.recoveryClass != null && !isRecoveryClass(opts.recoveryClass)) throw new Error('the selected notes have no supported recovery class');
     const q = await counter.quote(amount, opts);
     if (!q || typeof q.id !== 'string' || q.id.length > 128 || !isHex(q.claimPub, 66) || !isHex(q.btcAsset, 64) || !isHex(q.evmAsset, 64)) throw new Error('the provider\'s quote is not readable');
+    if (opts.recoveryClass != null || q.recoveryClass != null) {
+      if (opts.recoveryClass !== q.recoveryClass || (q.lineage === true) !== (opts.recoveryClass !== 'clean')) throw new Error('the quote does not cover the selected recovery class');
+    }
     for (const k of ['claimPub', 'btcAsset', 'evmAsset']) if (pinned(k) && pinned(k) !== strip(q[k])) throw new Error(`the provider's ${k === 'claimPub' ? 'key' : 'asset'} is not the one this page expects`);
     const btcValue = big(q.btcValue, 'amount'), evmAmount = big(q.evmAmount, 'payout');
     if (btcValue !== BigInt(amount)) throw new Error('the quote is for a different amount');
@@ -236,11 +242,25 @@ export function makeFastBridgeMarket({ btc, evm, store, seed, pins = {}, policy,
   // it will pay (`maxFeeBps`, a kept want's price: `aboveWant`). Quotes are ranked by what they cost the holder: one with a take above fair or a fee
   // above its word comes after every one without, then the most paid out first.
   // `lineage`: the price a provider that screens by history asks for a note the bridge's proof cannot follow (its `lineageBps`): only such providers are asked
-  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false } = {}) {
+  async function quoteAll(providers, amount, { timeoutMs = QUOTE_WAIT_MS, maxFeeBps = null, lineage = false, recoveryClassFor = null } = {}) {
     if (lineage) providers = providers.filter((p) => offersLineage(p.terms));
     const got = await Promise.all(providers.map(async (provider) => {
       try {
-        const q = await withTimeout(clientFor(provider.ref).quote(amount, lineage ? { lineage: true } : {}), timeoutMs);
+        const client = clientFor(provider.ref);
+        const ask = (opts) => withTimeout(client.quote(amount, opts), timeoutMs);
+        let q;
+        if (!recoveryClassFor || !provider.terms?.recoveryPricing) {
+          try { q = await ask(lineage ? { lineage: true } : {}); }
+          catch (error) {
+            // Legacy boards only accept known signed ad members. Their providers can request the class before giving a quote.
+            if (!recoveryClassFor || !error.needsRecoveryClass) throw error;
+          }
+        }
+        if (!q) {
+          const recoveryClass = await recoveryClassFor(provider);
+          if (!recoveryClass) throw new Error('the selected notes have no supported recovery class');
+          q = await ask({ recoveryClass, lineage: recoveryClass !== 'clean' });
+        }
         let aboveTerms = false;
         // (for one asset on both sides the fee is what is not paid out; a provider that lists no terms is judged as before)
         try { aboveTerms = !!provider.terms && q.btcAsset === q.evmAsset && q.fee > feeOf(provider.terms, q.btcValue, { lineage: q.lineage === true }); } catch { }
@@ -417,6 +437,7 @@ export const termsOf = (i) => ({
   feeBps: Number(i.feeBps) || 0, flatFee: BigInt(i.flatFee ?? 0), minAmount: BigInt(i.minAmount), maxAmount: BigInt(i.maxAmount),
   available: i.available == null ? null : BigInt(i.available),
   anyTac: i.anyTac === true,
+  ...(i.recoveryPricing === true ? { recoveryPricing: true } : {}),
   lineageBps: i.anyTac !== true && Number.isInteger(i.lineageBps) && i.lineageBps > 0 && i.lineageBps <= 10000 ? i.lineageBps : null,
 });
 

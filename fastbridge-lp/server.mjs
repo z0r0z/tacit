@@ -14,7 +14,7 @@
 // --dry-run answers /info and /quote and checks offers against the chain, but sends nothing and advances no swap.
 
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 process.on('unhandledRejection', (e) => console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'error', msg: 'unhandled rejection', error: String((e && e.message) || e).slice(0, 200) })));
 
 const DRY = process.argv.includes('--dry-run');
@@ -155,12 +155,25 @@ const config = {
   lowEth: C.lowEth != null ? tacUnits(C.lowEth) * 10n ** 10n : null,        // an ETH amount ("0.002") in wei: the units helper reads up to 8 places
   quote: { ...C.quote, btcAsset: C.btcAsset, evmAsset: C.evmAsset, ...(PAIR ? { rate: () => quoteRate() } : {}), ...(flat ? { flatFee: () => flat.fwd() } : {}) },
   policy: {
+    recoveryVet: (notes) => tacit.bridgeUx().lineage(notes),
     minCsv: C.policy.minCsv ?? 72, evmWindowSecs: C.policy.evmWindowSecs ?? 4 * 3600, minClaimSecs: C.policy.minClaimSecs ?? 3600, claimSlackSecs: C.policy.claimSlackSecs ?? 7200,
     roundSecs: C.policy.roundSecs ?? 600, refundMarginSecs: C.policy.refundMarginSecs ?? 600, maxOfferAgeSecs: C.policy.maxOfferAgeSecs ?? 3600, holdAgeSecs: C.policy.holdAgeSecs,
     minAmount: C.quote.minAmount, maxAmount: C.quote.maxAmount,
     minConfsFor: (v) => confs.reduce((n, [from, c]) => (BigInt(v) >= from ? c : n), confs[0][1]),
   },
 };
+if (C.recoveryReceipts != null) {
+  const asset = (id) => String(id).toLowerCase().replace(/^0x/, '');
+  const tacAsset = ux.assetByTicker.TAC?.assetId, num = BigInt(C.quote.rate?.num ?? 1);
+  if (!tacAsset || PAIR || asset(C.btcAsset) !== asset(tacAsset) || asset(C.evmAsset) !== asset(tacAsset) ||
+      num <= 0n || num !== BigInt(C.quote.rate?.den ?? 1)) throw new Error('recoveryReceipts requires a 1:1 TAC pair');
+  const { recoveryPricing, recoveryTerms } = await import('./lib/recovery-pricing.mjs');
+  const file = JSON.parse(readFileSync(resolve(dirname(cfgPath), C.recoveryReceipts), 'utf8').replace(/^\uFEFF/, ''));
+  recoveryPricing(file, String(C.quote.minAmount));
+  config.recoveryTerms = (amount, kind, now) => recoveryTerms(recoveryPricing(file, amount, now), kind);
+  config.quote.lineageBps = file.policy.maxBps;
+  config.anyTac = false;
+}
 const data = resolve(C.dataDir || 'fastbridge-lp/data');
 // a pair provider with no price quotes nothing: said, and again each alertSecs while it stays so, and once when the price is back
 if (PAIR) {
