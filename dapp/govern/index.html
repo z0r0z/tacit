@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://api.tacit.finance" crossorigin>
 <!-- preload-roots: /govern/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/govern/app.js?cb=09b246c8">
+<link rel="modulepreload" href="/govern/app.js?cb=c7ae9eb5">
 <link rel="modulepreload" href="/trade/connect.js?cb=644623fa">
 <link rel="modulepreload" href="/walletconnect.js?cb=4740866f">
 <link rel="modulepreload" href="/eth-nodes.js">
@@ -165,10 +165,35 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .gate .done h2 { margin-bottom: 8px; }
 /* governance */
 .gov { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; margin-top: 22px; }
-@media (max-width: 860px) { .gov { grid-template-columns: 1fr; } .side { position: static; } }
+@media (max-width: 860px) { .gov { grid-template-columns: 1fr; } .side, #vote-slot { position: static; max-height: none; overflow: visible; } #vote-slot .ballot > .btn { position: static; box-shadow: none; } }
 .gate { max-width: none; margin: 0; padding: 26px 28px; }
 @media (max-width: 480px) { .gate { padding: 20px 16px; } }
+/* three parts: the proposal, the right column beside it (and beside the votes card under it), the votes card. In one column the page's
+   script puts the right column last, so what the keyboard reaches next is what is drawn next at either width */
+@media not all and (max-width: 860px) { .gov { grid-template-rows: auto 1fr; }      /* a right column taller than the proposal lengthens the last row, not the gap between the cards */
+  .gov > #app { grid-column: 1; grid-row: 1; } .gov > .rail { grid-column: 2; grid-row: 1 / span 2; } .gov > #feed-slot { grid-column: 1; grid-row: 2; } }
+#feed-slot:empty { display: none; }
+#feed-slot { padding: 22px 28px 14px; }
+@media (max-width: 480px) { #feed-slot { padding: 18px 14px 10px; } }
+#feed-slot .sec.votes { margin-top: 0; }
+#feed-slot .feed .vrow:last-child { border-bottom: 0; }
+/* the right column: the wallet card, then the ballot, which stays in view once the wallet card has scrolled away */
+.rail { display: flex; flex-direction: column; gap: 18px; min-width: 0; align-self: stretch; }
 .side { position: sticky; top: 16px; }
+.gov.voting .side { position: static; }
+#vote-slot:empty { display: none; }
+#vote-slot { position: sticky; top: 16px; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; scrollbar-width: thin; border-radius: 18px; }
+/* (the button stays at the foot of the card when the card has to scroll, over a solid ground so the rows passing under it do not show through) */
+#vote-slot .ballot > .btn { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -14px 14px -6px var(--card); }
+#vote-slot .ballot > .btn:disabled { background: color-mix(in srgb, var(--ink) 6%, var(--card)); }
+#vote-slot .ballot > .btn.ghost { background: var(--card); }
+/* the ballot beside the proposal: a card of the column, a little wider than the wallet card alone, its rows stacked as on a phone */
+@media not all and (max-width: 860px) { .gov.on-proposal { grid-template-columns: minmax(0, 1fr) 372px; } }
+.rail .ballot { margin-top: 0; padding: 20px; border-color: var(--hair); border-radius: 18px; background: var(--card); }
+.rail .src { flex-wrap: wrap; }
+.rail .src .tier, .rail .src .tierw { flex: 1 1 calc(100% - 32px); margin-left: 32px; }
+.rail .src .tierw .tier { flex: none; margin-left: 0; width: auto; }
+.rail .src .linkbtn { margin-left: auto; }
 .side .btn { margin-top: 14px; }
 .side-rule { border-top: 1px solid var(--hair); margin: 14px 0 2px; }
 .side .note { margin-top: 10px; }
@@ -220,9 +245,26 @@ button, select, input { font: inherit; color: inherit; letter-spacing: inherit; 
 .src small { font-size: 11.5px; color: var(--mute); }
 .src small.ok { color: var(--ok); } .src small.err { color: var(--err); }
 .src .tier { width: auto; min-height: 38px; padding: 6px 36px 6px 12px; font-size: 12.5px; background-position: right 12px center; flex: none; }
+.src .tierw { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex: none; }
+.src .tier.own { padding: 6px 12px; width: 150px; background-image: none; font-variant-numeric: tabular-nums; }
 .src .linkbtn { flex: none; font-size: 12.5px; }
 /* on a phone the tier menu would squeeze the text into a thin column: it drops to its own line under the text, in line with it */
-@media (max-width: 560px) { .src { flex-wrap: wrap; } .src .tier { flex: 1 1 calc(100% - 28px); margin-left: 28px; } }
+@media (max-width: 560px) { .src { flex-wrap: wrap; } .src .tier, .src .tierw { flex: 1 1 calc(100% - 32px); margin-left: 32px; } .src .tierw .tier { flex: none; margin-left: 0; width: auto; } }
+/* the amount picker with its "i": a note on what a Bitcoin vote shows, on hover, on focus and on a press */
+.src .tierw .tier-r { display: flex; align-items: center; gap: 8px; }
+.src .tierw .tier-r .tier, .rail .src .tierw .tier-r .tier { flex: 1 1 auto; margin-left: 0; }
+.info { position: relative; flex: none; display: inline-flex; }
+.info-b { width: 24px; height: 24px; padding: 0 1px 0 0; border: 1.5px solid var(--hair-2); border-radius: 50%; background: var(--card); color: var(--mute); font: italic 400 16px/1 var(--serif); cursor: help; transition: border-color .15s, color .15s; }
+.info-b:hover, .info-b:focus-visible, .info.open .info-b { border-color: var(--ink); color: var(--ink); outline: none; }
+.tip { position: absolute; right: -8px; bottom: calc(100% + 11px); z-index: 5; width: min(290px, 76vw); padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 12px; line-height: 1.55; text-align: left; white-space: normal; box-shadow: 0 16px 36px -14px rgba(0, 0, 0, .5); opacity: 0; visibility: hidden; transform: translateY(4px); transition: opacity .14s, transform .14s, visibility 0s .14s; pointer-events: none; cursor: default; }
+.tip::after { content: ''; position: absolute; right: 14px; top: 100%; width: 10px; height: 10px; background: var(--card); border-right: 1px solid var(--hair-2); border-bottom: 1px solid var(--hair-2); transform: translateY(-5px) rotate(45deg); }
+.info:hover .tip, .info-b:focus-visible + .tip, .info.open .tip { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; pointer-events: auto; }
+.tip::before { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 14px; }      /* the gap to the button, so the pointer can cross it */
+.info.below .tip { bottom: auto; top: calc(100% + 11px); }
+.info.below .tip::after { top: auto; bottom: 100%; transform: translateY(5px) rotate(225deg); }
+.info.below .tip::before { top: auto; bottom: 100%; }
+.info.shut .tip, .info.shut .info-b:focus-visible + .tip { opacity: 0; visibility: hidden; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .tip, .info-b { transition: none; } }
 .seg.two-way { grid-template-columns: 1fr 1fr; }
 /* the form */
 .form { display: grid; gap: 20px; }
@@ -240,6 +282,12 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .crow { position: relative; display: flex; align-items: center; }
 .crow .cn { position: absolute; left: 12px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--hair); font-size: 11px; color: var(--mute); pointer-events: none; }
 .crow .fld { padding-left: 46px; padding-right: 44px; }
+.crow.sd .cn { width: auto; min-width: 22px; padding: 0 9px; border-radius: 11px; }
+.crow.sd .fld { padding-left: 88px; padding-right: 14px; }
+.crow.sd.x .fld { padding-right: 44px; }
+.crow.sd.first:not(:first-child) { margin-top: 8px; }
+.crow.sd .fld.ro { padding-right: 14px; }
+.fld.ro { display: flex; align-items: center; color: var(--mute); background: transparent; border-style: dashed; font-size: 12.5px; }
 .cx { position: absolute; right: 6px; width: 36px; height: 36px; border: 0; border-radius: 9px; background: transparent; color: var(--mute); font-size: 18px; line-height: 1; cursor: pointer; }
 @media (hover: hover) { .cx:hover { background: var(--hair); color: var(--ink); } }
 .add { justify-self: start; padding: 8px 2px; border: 0; background: none; color: var(--ink); font-size: 12.5px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -294,8 +342,51 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .track i.c { background: var(--chain); }
 .opts { display: grid; gap: 8px; margin-bottom: 4px; }
 .opt { padding: 12px 14px; border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); transition: border-color .15s; }
-.opt input { accent-color: var(--ink); margin: 0; }
+.opt input, .src input[type="checkbox"] { appearance: none; -webkit-appearance: none; flex: none; display: grid; place-content: center; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--hair-2); border-radius: 50%; background: var(--card); cursor: pointer; transition: border-color .15s, background .15s; }
+.src input[type="checkbox"] { border-radius: 6px; }
+.opt input::after, .src input[type="checkbox"]::after { content: ''; width: 10px; height: 10px; background: var(--card); clip-path: polygon(13% 50%, 0 64%, 40% 100%, 100% 22%, 86% 9%, 39% 70%); transform: scale(0); transition: transform .12s ease-out; }
+.opt input:checked, .src input[type="checkbox"]:checked { border-color: var(--ink); background: var(--ink); }
+.opt input:checked::after, .src input[type="checkbox"]:checked::after { transform: scale(1); }
+.opt input:focus-visible, .src input[type="checkbox"]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.src input[type="checkbox"]:disabled { cursor: default; opacity: .75; }
+@media (hover: hover) { .opt:hover input:not(:checked), .src:not(.off):hover input[type="checkbox"]:not(:checked) { border-color: var(--ink); } .opt:hover { border-color: color-mix(in srgb, var(--ink) 55%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .opt input, .opt input::after, .src input[type="checkbox"], .src input[type="checkbox"]::after { transition: none; } }
+@media (forced-colors: active) { .opt input, .src input[type="checkbox"] { appearance: auto; -webkit-appearance: auto; } .opt input::after, .src input[type="checkbox"]::after { content: none; } }
+/* a long unbroken word (an address, a link) breaks inside its row; it does not widen the row */
+.opt > span, .res-h > span { min-width: 0; overflow-wrap: break-word; }
+.src small, .gwords { overflow-wrap: break-word; }
 .opt.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+/* the yes / no / abstain rule: a side's name is in the title face, as the amounts in the side card are */
+.gside { font: 400 21px/1 var(--serif); letter-spacing: -.005em; }
+.gwords { margin-left: 10px; font-size: 13px; color: var(--mute); }
+.res.gsd > .res-h, .rgrp > .res.gsd > .res-h { align-items: baseline; }
+.res.gsd > .res-h > span { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 2px; font-weight: 400; }
+.res.gsd > .res-h b { color: var(--ink); font-size: 13px; flex: none; }
+.res.gsd > .res-h, .rgrp .res.sub > .res-h { flex-wrap: wrap; row-gap: 3px; }
+.res.gsd > .res-h b, .rgrp .res.sub > .res-h b { margin-left: auto; white-space: nowrap; }
+.pill.lead-tag { align-self: center; margin-left: 10px; padding: 2px 9px; font-style: normal; font-size: 10.5px; color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+/* a side with several options: one block, the side on top and its options joined beneath it by a line */
+.opt.gsd { padding: 13px 14px; gap: 12px; }
+.ogrp { border: 1px solid var(--hair-2); border-radius: 12px; background: var(--field); padding: 14px 8px 6px 14px; transition: border-color .15s; }
+.ogrp.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+.ogrp-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 6px 4px 0; }
+.ogrp-h i { font-style: normal; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.ogrp .opt.sub { position: relative; margin-left: 4px; padding: 10px 10px 10px 32px; gap: 12px; border: 0; border-radius: 9px; background: none; box-shadow: none; }
+.ogrp .opt.sub.on { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+@media (hover: hover) { .ogrp .opt.sub:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); } .ogrp:hover { border-color: color-mix(in srgb, var(--ink) 55%, transparent); } .ogrp.on:hover { border-color: var(--ink); } }
+.ogrp .opt.sub::before, .rgrp .res.sub::before { content: ''; position: absolute; left: 6px; top: 0; width: 14px; border-left: 1.5px solid var(--hair-2); border-bottom: 1.5px solid var(--hair-2); border-bottom-left-radius: 8px; }
+.ogrp .opt.sub::before { height: 50%; }
+.ogrp .opt.sub:not(:last-child)::after, .rgrp .res.sub:not(:last-child)::after { content: ''; position: absolute; left: 6px; bottom: 0; border-left: 1.5px solid var(--hair-2); }
+.ogrp .opt.sub:not(:last-child)::after { top: 50%; }
+.rgrp { margin-bottom: 16px; }
+.res.gsd { margin-bottom: 16px; }
+.rgrp .res { margin-bottom: 0; }
+.rgrp .res.gsd { padding-bottom: 8px; }
+.rgrp .res.sub { position: relative; padding: 5px 0 9px 30px; }
+.rgrp .res.sub::before { height: 14px; }
+.rgrp .res.sub:not(:last-child)::after { top: 14px; }
+.rgrp .res.sub .res-h { font-size: 12.5px; margin-bottom: 5px; }
+.rgrp .res.sub .track { height: 6px; border-radius: 3px; }
 .ballot { background: color-mix(in srgb, var(--field) 50%, transparent); }
 .ballot .btn { margin-top: 14px; }
 .feed { display: grid; border-top: 1px solid var(--hair); }
@@ -307,7 +398,7 @@ select.fld { appearance: none; -webkit-appearance: none; padding-right: 44px; cu
 .me b { font: 400 22px/1 var(--serif); }
 .prop-t { display: flex; align-items: center; gap: 12px; }
 .prop-t .inv { border-radius: 9px; }
-.vrow { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, auto) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 12px; }
+.vrow { display: grid; grid-template-columns: 32px minmax(96px, 1fr) minmax(0, max-content) auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--hair); font-size: 12px; }
 .vrow .vwho { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vrow .vch { color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vrow b { font-weight: 400; text-align: right; }
@@ -660,7 +751,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <noscript><p class="note">This page needs JavaScript.</p></noscript>
     </section>
 
-    <div class="gov"><section class="panel gate" id="app" aria-live="polite"></section><aside class="panel side" id="side" aria-label="Your TAC"></aside></div>
+    <div class="gov"><section class="panel gate" id="app" aria-live="polite"></section><div class="rail"><aside class="panel side" id="side" aria-label="Your TAC"></aside><div id="vote-slot" aria-live="polite"></div></div><section class="panel" id="feed-slot" aria-label="Votes"></section></div>
   </main>
 
   <!-- chrome:foot:begin -->
@@ -689,6 +780,6 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/govern/app.js?cb=09b246c8"></script>
+<script type="module" src="/govern/app.js?cb=c7ae9eb5"></script>
 </body>
 </html>
