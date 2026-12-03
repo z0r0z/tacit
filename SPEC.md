@@ -483,11 +483,13 @@ pool adds no custody.
   than the exit's, not claimed by an earlier accepted exit or want, paying at least `value` sats to a
   script hashing to `spk_hash`. In a carrier with a `T_BTC_SHIELD`, only `vin[0]` is read. Leaf-creating
   envelopes are rejected once the tree holds `2^32` leaves. Shield inputs are validated by
-  `validateOutpoint`, and a note bound to a pool deployment (`T_CXFER_BOUND`) is not a valid shield input.
-  For ancestry through `T_CROSSOUT_MINT` or AMM outputs, `validateOutpoint` reads the worker's acceptance
-  records for those ops. The indexer verifies every boundary and proof natively against the pinned key,
-  with no network call and no Ethereum dependency; without the pinned key it halts at the first pool
-  envelope. Reorgs roll back through a per-block undo log.
+  `validateOutpoint`. A cross-out mint (`T_CROSSOUT_MINT`) or a note bound to a pool deployment
+  (`T_CXFER_BOUND`), as an input or anywhere in its history, is not a valid shield input. For ancestry
+  through AMM outputs, `validateOutpoint` reads the worker's acceptance records for those ops. On mainnet,
+  an output of an AMM or farm op confirmed after block 978512 is not a shield input, nor is a note with
+  one in its history, and the reflection's live set is not read. The indexer verifies every boundary and
+  proof natively against the pinned key, with no network call and no Ethereum dependency; without the
+  pinned key it halts at the first pool envelope. Reorgs roll back through a per-block undo log.
 - **Relaying.** A carrier may be built by a relayer paid by a pool output of the spend. The relayer
   quotes one confirmed UTXO per batch as `bind`, so only it can post the payload; the carrier spends it
   and returns its value after the exit outputs. The relayer verifies the proof and boundary natively,

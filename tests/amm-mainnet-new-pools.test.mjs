@@ -1,7 +1,8 @@
 // Mainnet pool founding (T_LP_ADD variant 1): a pool that is not on the worker's list is not registered; one that is follows
 // reflection from its founding, so the scan writes no records of its own for its ops, and the dapp credits none from them.
 // And on mainnet the dapp credits a note a pool op paid out only as the reflection's checked set holds it: a record of the op
-// alone is not enough, and one the set has not reached yet is asked again later. Network-free: chain, KV and the worker's routes
+// alone is not enough, and one the set has not reached yet is asked again later. Strict validation (the shielded pool's replay)
+// takes no such note at any state of the set (tests/shield-input-replay.test.mjs). Network-free: chain, KV and the worker's routes
 // are stubbed; the checked set is set directly.
 //
 // Run: node tests/amm-mainnet-new-pools.test.mjs
@@ -109,9 +110,10 @@ const track = (txid, vout, assetHex, commitmentBytes) => {
   const a = secp.ProjectivePoint.fromHex(bytesToHex(commitmentBytes)).toAffine(), be = (n) => n.toString(16).padStart(64, '0');
   trackedNotes.set(`${txid}:${vout}`, { asset: assetHex, commitmentHash: bytesToHex(keccak_256(hexToBytes(be(a.x) + be(a.y)))), authKey: '00'.repeat(32), bound: false });
 };
-const verdict = async (txid, vout, strict) => { await kv.put('meta:last_scanned:mainnet', String(tip + 100)); dapp.clearValidatorCaches();
+let lastReason = null;
+const verdict = async (txid, vout, strict) => { const reasons = new Map(); await kv.put('meta:last_scanned:mainnet', String(tip + 100)); dapp.clearValidatorCaches();
   dapp._testSetTrackedNotes({ height: trackedHeight ?? tip + 100, size: trackedNotes.size, get: (t, v) => trackedNotes.get(`${t}:${v}`) || null }); const ctx = strict ? { failures: [], exits: new Map() } : null; dapp.setStrictValidation?.(ctx);
-  try { return await dapp.validateOutpoint(txid, vout, new Map(), async id => txs.get(id) || null, 0, null, null, null, new Map()); } finally { dapp.setStrictValidation?.(null); } };
+  try { return await dapp.validateOutpoint(txid, vout, new Map(), async id => txs.get(id) || null, 0, null, null, null, reasons); } finally { lastReason = reasons.get(`${txid}:${vout}`); dapp.setStrictValidation?.(null); } };
 
 
 let fails = 0;
@@ -162,17 +164,17 @@ console.log('a note a pool op paid out (mainnet)');
   await W.ammOpAcceptedPut(env, 'mainnet', a.tx.txid, { h, op: 'lp_add', pool_id: P, outputs: [{ vout: 0, asset_id: pool.lp_asset_id, amount: '5', commitment: bytesToHex(C) }] });
   tip = h;
   ok((await verdict(a.tx.txid, 0, false)) === false && (await verdict(a.tx.txid, 0, true)) === false, 'a record alone is not credited once the set has passed its block');
+  const notYet = async () => (await verdict(a.tx.txid, 0, false)) === false && lastReason === 'fetch-failed' && (await verdict(a.tx.txid, 0, true)) === false;
   trackedHeight = h - 1;
-  let threw = false; try { await verdict(a.tx.txid, 0, true); } catch (e) { threw = !!e.unavailable; }
-  ok((await verdict(a.tx.txid, 0, false)) === false && threw, 'one the set has not reached is not credited yet, and is not final (strict: unavailable)');
+  ok(await notYet(), 'one the set has not reached yet is not credited, and is not final for a wallet');
   trackedHeight = null;
-  const notCredited = async () => { let th = false; try { await verdict(a.tx.txid, 0, true); } catch (e) { th = !!e.unavailable; } return (await verdict(a.tx.txid, 0, false)) === false && th; };
   track(a.tx.txid, 0, pool.lp_asset_id, pointToBytes(pedersenCommit(5n, randomScalar())));
-  ok(await notCredited(), 'nor when the set holds another commitment there (read again later, strict: unavailable)');
+  ok(await notYet(), 'nor when the set holds another commitment there (read again later)');
   track(a.tx.txid, 0, TAC, C);
-  ok(await notCredited(), 'nor under another asset');
+  ok(await notYet(), 'nor under another asset');
   track(a.tx.txid, 0, pool.lp_asset_id, C);
-  ok((await verdict(a.tx.txid, 0, false)) === true && (await verdict(a.tx.txid, 0, true)) === true, 'it is credited when the set holds it at that asset and commitment');
+  ok((await verdict(a.tx.txid, 0, false)) === true, 'a wallet credits it when the set holds it at that asset and commitment');
+  ok((await verdict(a.tx.txid, 0, true)) === false && lastReason === 'invalid', 'strict validation does not, whatever the set holds');
 }
 {
   const P = bytesToHex(idFor(LISTED)), pool = await W.ammPoolGet(env, 'mainnet', P), h = 978000;

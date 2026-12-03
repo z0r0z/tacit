@@ -13845,6 +13845,109 @@ const _isPoolOutputOp = (opcode) => _POOL_OUTPUT_OPCODES.has(opcode) || _FARM_KI
 // Mainnet ops confirmed up to this height were credited from the pool's records, some to notes the reflection does not track; they stay as they were.
 const POOL_OUTPUT_TRACKED_AFTER = 978512;
 const _needsTracked = (tx) => currentNetworkName() === 'mainnet' && !!(CROSSLANE_DEPLOYMENTS.mainnet || {}).pool && !(_confirmedHeight(tx) <= POOL_OUTPUT_TRACKED_AFTER);
+// The shielded pool decides a shield once, and a replay run at any later time must decide it the same way. The tracked set holds unspent notes only,
+// so it cannot say anything lasting about a note that is about to be spent: a replay (strict validation) never reads it, walks histories from Bitcoin,
+// and takes no pool output made after the height above, nor anything with one in its history.
+const _replayBars = (env, tx) => !!_strictValidation && _isPoolOutputOp(env.opcode) && _needsTracked(tx);
+// The outpoints a Tacit transaction's notes come from, by its envelope: what a walk of a note's history reads next.
+function _historyParents(env, tx) {
+  const at = (i) => [tx.vin[i].txid, tx.vin[i].vout];
+  const inputs = (end) => Array.from({ length: Math.max(0, Math.min(end, tx.vin.length) - 1) }, (_, i) => at(i + 1));
+  const op = env.opcode;
+  if (op === T_CXFER || op === T_BURN || op === T_CXFER_BPP || op === T_CXFER_BOUND) {
+    const dec = op === T_BURN ? decodeCBurnPayload(env.payload) : op === T_CXFER_BPP ? decodeCXferBppPayload(env.payload)
+      : op === T_CXFER_BOUND ? decodeCXferBoundPayload(env.payload) : decodeCXferPayload(env.payload);
+    return dec ? inputs(tx.vin.length) : [];
+  }
+  if (op === T_AXFER || op === T_AXFER_BPP) {
+    const dec = op === T_AXFER_BPP ? decodeAxferBppPayload(env.payload) : decodeAxferPayload(env.payload);
+    return dec ? inputs(1 + dec.assetInputCount) : [];
+  }
+  if (op === T_AXFER_VAR || op === T_AXFER_VAR_BPP) {
+    const dec = op === T_AXFER_VAR_BPP ? decodeAxferVarBppPayload(env.payload) : decodeAxferVarPayload(env.payload);
+    return dec && tx.vin.length >= 2 ? [at(1)] : [];
+  }
+  if (op === T_MINT) {
+    const dec = decodeCMintPayload(env.payload);
+    return dec ? [[bytesToHex(dec.etchTxid), 0]] : [];
+  }
+  if (op === T_PREAUTH_BID || op === T_PREAUTH_BID_VAR) {
+    const dec = op === T_PREAUTH_BID ? decodePreauthBidPayload(env.payload) : decodePreauthBidVarPayload(env.payload);
+    return dec ? inputs(1 + dec.assetInputCount) : [];
+  }
+  if (op === T_SWAP_VAR || op === T_SWAP_ROUTE) {
+    const dec = op === T_SWAP_VAR ? decodeTSwapVarPayload(env.payload) : decodeTSwapRoutePayload(env.payload);
+    return dec && tx.vin.length >= 2 ? [at(1)] : [];
+  }
+  return [];
+}
+// The shielded pool decides from Bitcoin alone, so it refuses some notes a wallet accepts, and a refused shield leaves the note spent. A wallet looks for
+// those before it sends one: a cross-out mint or a bound note anywhere in the note's history, or a pool or farm output made after the height above. Only
+// the envelopes are read: that the note is good is the wallet's own check.
+const _SHIELD_BARS = {
+  bridge: 'This note\u2019s history includes an Ethereum bridge step, which the shielded pool does not take, so nothing was sent.',
+  pool: 'This note\u2019s history includes a Bitcoin pool or farm trade, which the shielded pool does not take, so nothing was sent.',
+};
+async function requireShieldInput(txid, vout, { fetchTx = null } = {}) {
+  const root = String(txid).toLowerCase();
+  const unchecked = () => Object.assign(new Error('The wallet could not check this note\u2019s history, so nothing was sent. Try again in a moment.'), { said: true });
+  const barred = (bar) => Object.assign(new Error(_SHIELD_BARS[bar]), { barred: bar, said: true });
+  if (!fetchTx) {
+    // a long history comes from the API's archive in one answer (tx-archive.js); what it lacks is asked of the explorers
+    try { await _txArchive().prefetch([root]); } catch { }
+    fetchTx = async (id) => _txArchive().get(id) || getTx(id);
+  }
+  let reads = 0;
+  const read = async (id) => {
+    // a history held in memory answers without leaving the microtask queue, so the page is given a turn now and then
+    if (++reads % 64 === 0) await new Promise((r) => setTimeout(r, 0));
+    for (let a = 0; a < 3; a++) {
+      let tx = null;
+      try { tx = await fetchTx(id); } catch { tx = null; }
+      if (tx) return tx;
+      if (a < 2) await new Promise((r) => setTimeout(r, 250 * (a + 1)));
+    }
+    throw unchecked();
+  };
+  const boundOn = !!(_confidentialChainBinding() && (CROSSLANE_DEPLOYMENTS[currentNetworkName()] || {}).pool);
+  const seen = new Set([root]);
+  for (let level = [root]; level.length;) {
+    const next = [];
+    const add = (id) => { if (!seen.has(id)) { seen.add(id); next.push(id); } };
+    for (let i = 0; i < level.length; i += 16) {
+      for (const tx of await Promise.all(level.slice(i, i + 16).map(read))) {
+        if (_txOutputEnvelope(tx)?.opcode === T_BTC_SPEND) continue;       // an exit from the pool itself, which the replay holds
+        const env = _witnessEnvelope(tx.vin?.[0]?.witness);
+        if (!env) throw unchecked();
+        if (env.opcode === T_CROSSOUT_MINT || (boundOn && env.opcode === T_CXFER_BOUND)) throw barred('bridge');
+        if (_isPoolOutputOp(env.opcode) && _needsTracked(tx)) throw barred('pool');
+        for (const [parent] of _historyParents(env, tx)) add(parent);
+        // an airdrop claim or reclaim also rests on the notes that funded its drop
+        let drop = null;
+        if (env.opcode === T_DCLAIM) {
+          const dec = decodeCDClaimPayload(env.payload);
+          if (!dec) throw unchecked();
+          drop = bytesToHex(dec.dropRevealTxid);
+        } else if (env.opcode === T_DROP) {
+          const dec = decodeCDropPayload(env.payload);
+          if (dec?.kind === 'cdrop-reclaim') {
+            const r = await fetch(`${WORKER_BASE}/drops-onchain/${bytesToHex(dec.reclaimDropId)}?network=${encodeURIComponent(NET.name)}&include_expired=1`).catch(() => null);
+            drop = r?.ok ? (await r.json().catch(() => null))?.drop_reveal_txid || null : null;
+            if (!drop) throw unchecked();
+          }
+        }
+        if (drop) {
+          const reveal = await read(drop);
+          const e = _witnessEnvelope(reveal.vin?.[0]?.witness);
+          const d = e && e.opcode === T_DROP ? decodeCDropPayload(e.payload) : null;
+          if (!d || d.kind !== 'cdrop') throw unchecked();
+          for (const input of reveal.vin.slice(1, 1 + d.assetInputCount)) add(input.txid);
+        }
+      }
+    }
+    level = next;
+  }
+}
 async function _poolOutputCredit(env, txidHex, vout, tx, validatedSet) {
   if (!_isPoolOutputOp(env.opcode) || !_needsTracked(tx)) return null;
   const set = (await _trackedNotesReady(8000)) || _trackedNow();
@@ -14090,7 +14193,7 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
   };
 
   enqueue(rootTxid, rootVout);
-  const tracked = _trackedNow();
+  const tracked = _strictValidation ? null : _trackedNow();
 
   const FETCH_CONCURRENCY = 16;
   let cursor = 0;
@@ -14122,59 +14225,15 @@ async function validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _dept
       expanding = node.key;
       const { tx, env } = decodedMap.get(node.txid) || { tx: null, env: null };
       if (!tx || !env) continue;
+      if (_replayBars(env, tx)) continue; // refused below whatever it spends, so that is not read
       // A pool output is judged against the checked set (_poolOutputCredit), and so is every note between it and the root: a walk
       // that started without the set starts again with it, so it stops at a later note the set holds rather than at a spent output.
-      if (!tracked && _isPoolOutputOp(env.opcode) && _needsTracked(tx) && await _trackedNotesReady(8000)) {
+      if (!_strictValidation && !tracked && _isPoolOutputOp(env.opcode) && _needsTracked(tx) && await _trackedNotesReady(8000)) {
         return validateOutpoint(rootTxid, rootVout, validatedSet, fetchTx, _depthUnused, metadataOut, rpBatch, pmintStatusOut, validatedReasons);
       }
       // A note the reflection tracks is valid as attested on Ethereum: its history is not walked.
       if (tracked && await _trackedCredit(tracked, node.txid, node.vout, tx, validatedSet)) continue;
-      if (env.opcode === T_CXFER || env.opcode === T_BURN || env.opcode === T_CXFER_BPP || env.opcode === T_CXFER_BOUND) {
-        const dec = env.opcode === T_BURN ? decodeCBurnPayload(env.payload)
-                  : env.opcode === T_CXFER_BPP ? decodeCXferBppPayload(env.payload)
-                  : env.opcode === T_CXFER_BOUND ? decodeCXferBoundPayload(env.payload)
-                  : decodeCXferPayload(env.payload);
-        if (dec) for (let i = 1; i < tx.vin.length; i++) enqueue(tx.vin[i].txid, tx.vin[i].vout);
-      } else if (env.opcode === T_AXFER || env.opcode === T_AXFER_BPP) {
-        const dec = env.opcode === T_AXFER_BPP
-          ? decodeAxferBppPayload(env.payload)
-          : decodeAxferPayload(env.payload);
-        if (dec) {
-          const aic = dec.assetInputCount;
-          for (let i = 1; i < 1 + aic && i < tx.vin.length; i++) {
-            enqueue(tx.vin[i].txid, tx.vin[i].vout);
-          }
-        }
-      } else if (env.opcode === T_AXFER_VAR || env.opcode === T_AXFER_VAR_BPP) {
-        const dec = env.opcode === T_AXFER_VAR_BPP
-          ? decodeAxferVarBppPayload(env.payload)
-          : decodeAxferVarPayload(env.payload);
-        if (dec && tx.vin.length >= 2) {
-          enqueue(tx.vin[1].txid, tx.vin[1].vout);
-        }
-      } else if (env.opcode === T_MINT) {
-        const dec = decodeCMintPayload(env.payload);
-        if (dec) enqueue(bytesToHex(dec.etchTxid), 0);
-      } else if (env.opcode === T_PREAUTH_BID) {
-        const dec = decodePreauthBidPayload(env.payload);
-        if (dec) {
-          const aic = dec.assetInputCount;
-          for (let i = 1; i < 1 + aic && i < tx.vin.length; i++) {
-            enqueue(tx.vin[i].txid, tx.vin[i].vout);
-          }
-        }
-      } else if (env.opcode === T_PREAUTH_BID_VAR) {
-        const dec = decodePreauthBidVarPayload(env.payload);
-        if (dec) {
-          const aic = dec.assetInputCount;
-          for (let i = 1; i < 1 + aic && i < tx.vin.length; i++) {
-            enqueue(tx.vin[i].txid, tx.vin[i].vout);
-          }
-        }
-      } else if (env.opcode === T_SWAP_VAR || env.opcode === T_SWAP_ROUTE) {
-        const dec = env.opcode === T_SWAP_VAR ? decodeTSwapVarPayload(env.payload) : decodeTSwapRoutePayload(env.payload);
-        if (dec && tx.vin.length >= 2) enqueue(tx.vin[1].txid, tx.vin[1].vout);
-      }
+      for (const [parentTxid, parentVout] of _historyParents(env, tx)) enqueue(parentTxid, parentVout);
     }
   }
 
@@ -14253,6 +14312,7 @@ async function _validateOutpointSingle(txidHex, vout, validatedSet, fetchTx, met
   let env;
   try { env = decodeEnvelopeScript(hexToBytes(wit[1])); } catch { env = null; }
   if (!env) { _markInvalid(validatedSet, validatedReasons, key, _REASON_INVALID); return false; }
+  if (_replayBars(env, tx)) { _markInvalid(validatedSet, validatedReasons, key, _REASON_INVALID); return false; }
   const boundPending = await _boundSpendPending(tx, key, validatedSet);
   if (boundPending) { _markInvalid(validatedSet, validatedReasons, key, boundPending); return false; }
 
@@ -63222,7 +63282,7 @@ export {
   parseRecipientInput,
   getFeeRate, getFeeTierPref, setFeeTierPref, FEE_TIERS,
   broadcast, broadcastWithRetry, getTx,
-  validateOutpoint, requireValidatedLot, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
+  validateOutpoint, requireValidatedLot, requireShieldInput, _explorerTx, _crossCheckedFetcher, _lotProvedSession, verifyDiscoverAsset, enrichDiscoverMints, getCachedDiscoverMint,
   bridgedAtTaproot, bridgedAtTaprootCount, bridgedNotes, bridgedTacNotes, bridgedHeldNotes, signBtcHoldClaim, signBtcPoolClaim, keyAccountAddress, swapReceiptNotes, moveBridgedNote, sendBridged, sendBridgedTac, _pickBridgedTacInputs, _testSetBridgedOpenOverride, _bridgedSwapHint, _bridgedNonLegacy as boundAssetTicker,
   getParentEnvelopeData, clearBtcPoolExitCache, _txOutputEnvelope as txOutputEnvelope,
   setStrictValidation, clearValidatorCaches, ValidationUnavailableError, rememberValidated,

@@ -211,6 +211,8 @@ export async function shieldNote(tacit, { note, poolWallet, say = () => {} }) {
   const amount = BigInt(note.amount), blinding = BigInt('0x' + note.blinding);
   const c = await onChainNote(tacit, note.assetId, note.txid, note.vout, amount, blinding);
   await requireUnspent(tacit, note);                            // (before a proof is made for it)
+  say('checking the note’s history…');
+  await tacit.requireShieldInput(note.txid, note.vout);
   const sh = pool.buildShieldEnvelope({
     asset: '0x' + note.assetId,
     inputs: [{ txid: note.txid, vout: note.vout, Cx: c.Cx, Cy: c.Cy, value: amount, blinding }],
@@ -237,6 +239,8 @@ export async function buyAndShield(tacit, { status, sale, poolWallet, say = () =
   const c = await onChainNote(tacit, assetId, lot.txid, lot.vout, amount, blinding);
   if (c.value !== Number(lot.value)) throw new Error('listed lot value does not match the chain');
   await tacit.requireValidatedLot(lot.txid, lot.vout, 'the listed lot');
+  say('checking the note’s history…');
+  await tacit.requireShieldInput(lot.txid, lot.vout);
   const sellerPub = hexToBytes(sale.seller_pubkey);
   const sh = pool.buildShieldEnvelope({
     asset: '0x' + assetId,
@@ -1111,6 +1115,8 @@ export async function shieldFromSaleKey(tacit, { key, note, asset, poolWallet, s
   const c = await onChainNote(tacit, assetHex, note.txid, note.vout, amount, blinding);
   if (c.spk !== bytesToHex(tacit.p2wpkhScript(salePub))) throw Object.assign(new Error('That TAC is not at this sale key, so nothing was sent.'), { said: true });
   await requireUnspent(tacit, note);                            // (before a proof is made for it)
+  say('checking the note’s history…');
+  await tacit.requireShieldInput(note.txid, note.vout);
   const sh = pool.buildShieldEnvelope({
     asset: '0x' + assetHex,
     inputs: [{ txid: note.txid, vout: note.vout, Cx: c.Cx, Cy: c.Cy, value: amount, blinding }],
