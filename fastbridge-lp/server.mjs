@@ -126,7 +126,7 @@ let leanBps = 0;
 const quoteRate = () => { const r = rateFeed && rateFeed.rate(); return r && leanBps ? applySkew(r, leanBps) : r; };
 const withMkt = (store) => (PAIR ? { ...store, put: async (rec) => { if (rec && rec.id && !rec.mkt) { const m = rateFeed.rate(); if (m) rec = { ...rec, mkt: { num: String(m.num), den: String(m.den) }, ...(leanBps ? { leanBps } : {}) }; } return store.put(rec); }, get: store.get.bind(store), list: store.list.bind(store), del: store.del ? store.del.bind(store) : undefined, problems: store.problems ? store.problems.bind(store) : () => [] } : store);
 const poolTurn = makeSerial();
-if (PAIR) for (const k of ['prepare', 'lockOp']) { const f = evm[k]; if (typeof f === 'function') evm[k] = (...a) => poolTurn(() => f(...a)); }
+if (PAIR || TETH) for (const k of ['prepare', 'lockOp']) { const f = evm[k]; if (typeof f === 'function') evm[k] = (...a) => poolTurn(() => f(...a)); }
 
 // The flat part of the fee following the provider's own network cost (lib/flatfee.mjs): off unless FB_LP_DYNAMIC_FEE=on. Reads the fee estimate the provider already
 // warms and the relay's fee for a pool note, every 30 s; a read that fails keeps the last good one for a while, then the configured flat fees apply.
@@ -313,6 +313,13 @@ if (TETH && !DRY) {
   });
   setInterval(() => { recycle.step().catch((e) => log({ level: 'warn', msg: 'the takes could not be looked at', error: String((e && e.message) || e).slice(0, 160) })); }, (C.recycleEverySecs ?? 300) * 1000).unref();
   log({ level: 'info', msg: 'takes go back to the pool by themselves', taprootAddress: taproot });
+}
+// a tETH provider's upkeep (lib/teth-upkeep.mjs): auto-shield, note merges, low-funds alerts
+if (TETH && !DRY) {
+  const { makeTethUpkeep } = await import('./lib/teth-upkeep.mjs');
+  const upkeep = makeTethUpkeep({ C, key, ux, btc, service, swapStore, asset: C.evmAsset, poolTurn, turn, data, log, alert });
+  upkeep.start();
+  handle = upkeep.wrap(handle);
 }
 if (PAIR && !DRY) {
   const { wireAutomation } = await import('./lib/automation-wire.mjs');

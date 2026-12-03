@@ -366,8 +366,11 @@ applies them). With no webhook the alerts are in the log only.
 `"token": "teth"` in the config makes the process a provider that pays private ETH in the pool for tETH locked on Bitcoin, and nothing else (`config.teth.render.json`).
 Run it as a process of its own with a key and a data directory of its own.
 
-- **What it needs**: private ETH in the pool to lend (send ETH to the `poolAccount` it prints, then shield it with `tools/fastbridge-lp-shield.mjs <ETH> --eth`, as for a
-  pair provider), a little public ETH at that address for gas, and some sats at its Bitcoin address for the fees of its takes. Quotes are in 1e-8 ETH units, 1:1.
+- **What it needs**: ETH sent to the `poolAccount` it prints (private ETH to lend, and a little kept public for gas) and a few sats at its Bitcoin address as a
+  backup: a take is funded by the user's own lock. Quotes are in 1e-8 ETH units, 1:1.
+- **It keeps itself** (`lib/teth-upkeep.mjs`): with `FB_LP_AUTO_SHIELD=on` the public ETH over `FB_LP_SHIELD_RESERVE_ETH` is shielded (chunks of at least
+  `FB_LP_SHIELD_MIN_ETH`, no new deposit while gas is over `FB_LP_SHIELD_MAX_GWEI`); small notes are merged while nothing is under way, only as a free relayed
+  settle; low funds are alerted and shown in `/info` under `refill` (`FB_LP_ALERT_LOW_ETH`, `FB_LP_ALERT_LOW_SATS`, `FB_LP_ALERT_LOW_GAS_ETH`).
 - **What it pays for**: a lock it will take on Bitcoin hours before the pool's proof of Bitcoin reaches it, so only one that proof will accept (`dapp/fastbridge-teth.js`):
   a bound transfer of tETH naming this pool, every note input signing every output, every note already in the live set (`TACIT_WORKER_BASE`, `/reflection/live`) and
   none that can leave for Ethereum by its key alone. The ad says it does not take any note (`anyTac: false`).
