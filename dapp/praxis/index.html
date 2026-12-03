@@ -27,7 +27,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=0ea5b84c">
+<link rel="modulepreload" href="/praxis/app.js?cb=6ab1c408">
 <link rel="modulepreload" href="/praxis/receipt.js?cb=4b543bff">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
@@ -310,11 +310,9 @@ details.alt-cmd[open] > summary { margin-bottom: 16px; }
 .credits li + li { margin-top: 6px; }
 
 /* closed: the key and its files, how it was sealed, every contribution */
-.grp { margin: 20px 0 8px; font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.files { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.files li { padding: 14px 18px; min-width: 0; }
-.files li + li { border-top: 1px solid var(--hair); }
-@media (max-width: 480px) { .files li { padding: 12px 14px; } }
+.grp { margin: 28px 0 10px; font: 400 21px/1.2 var(--serif); }
+.files { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair-2); }
+.files li { min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--hair); }
 .f-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
 .f-top a { font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere; }
 .f-top span, .files p { font-size: 11.5px; color: var(--mute); }
@@ -324,78 +322,104 @@ details.alt-cmd[open] > summary { margin-bottom: 16px; }
 .files .sha { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .files .sha code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .files .sha .cp { flex: none; margin-left: auto; }
-.keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; background: none; border: 0; border-radius: 0; }
-.keys li { display: flex; flex-direction: column; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.keys li + li { border-top: 1px solid var(--hair); }
-.keys li:first-child { border-color: var(--orange); }
-.keys .f-top a { font-size: 14px; }
-.keys .cid { display: none; }
-.keys .get { margin-top: auto; }
-.keys .sha { margin-bottom: 8px; }
-@media (max-width: 860px) { .keys { grid-template-columns: minmax(0, 1fr); } }
 details.more > summary { min-height: var(--tap); display: flex; align-items: center; gap: 8px; }
 details.more > summary::before { content: '+'; font-size: 16px; }
 details.more[open] > summary::before { content: '\2212'; }
-
 /* the head: what happened, beside everyone who made it happen */
-.hero-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+.hero-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; align-items: center; }
 @media (max-width: 900px) { .hero-top { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
-.eyebrow { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
-.eyebrow i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--orange); animation: seal-ping 2.2s ease-out infinite; }
-@keyframes seal-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--orange) 70%, transparent); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
-.hero-say h1 { font-size: clamp(46px, 7.4vw, 82px); }
+.kicker { margin: 0 0 12px; font-size: 12.5px; color: var(--mute); }
+.hero-say h1 { font-size: clamp(46px, 7vw, 80px); text-wrap: balance; }
+.hero .why { border: 0; padding: 0; }
+.more-link { display: inline-flex; align-items: center; min-height: var(--tap); font-size: 13px; }
 .people { margin: 0; min-width: 0; }
-.mosaic { display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 3px; padding: 12px; background: #14120d; border-radius: 22px; box-shadow: 0 24px 60px -34px color-mix(in srgb, var(--orange) 80%, transparent); }
-@media (max-width: 480px) { .mosaic { gap: 2px; padding: 8px; border-radius: 16px; } }
-.mosaic i { position: relative; display: block; aspect-ratio: 1; cursor: pointer; animation: mo-in .45s cubic-bezier(.2, .8, .3, 1.4) both; animation-delay: calc(var(--i, 0) * 7ms); }
-@keyframes mo-in { from { opacity: 0; transform: scale(.2); } }
-.mosaic img { display: block; width: 100%; height: 100%; border-radius: 22%; image-rendering: pixelated; transition: transform .16s, filter .2s, box-shadow .2s, opacity .2s; }
+.mosaic { display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 3px; padding: 12px; background: #14120d; border-radius: 6px; }
+@media (max-width: 480px) { .mosaic { gap: 2px; padding: 8px; } }
+.mosaic i { position: relative; display: block; aspect-ratio: 1; cursor: pointer; animation: mo-in .3s ease-out both; animation-delay: calc(var(--i, 0) * 5ms); }
+@keyframes mo-in { from { opacity: 0; } }
+.mosaic img { display: block; width: 100%; height: 100%; border-radius: 12%; image-rendering: pixelated; transition: transform .12s ease-out, opacity .2s; }
 .mosaic i.sg img { filter: grayscale(1); opacity: .55; }
-.mosaic i.lit img { transform: scale(1.9); position: relative; z-index: 2; opacity: 1; filter: none; box-shadow: 0 0 0 1.5px var(--orange), 0 6px 18px rgba(0,0,0,.6); }
-.mosaic.finding i:not(.mine):not(.lit):not(.btc) img { opacity: .22; }
-.mosaic i.mine img { transform: scale(2.2); position: relative; z-index: 3; box-shadow: 0 0 0 2px var(--orange), 0 0 16px var(--orange); }
-.mosaic i.btc { grid-column: span 2; aspect-ratio: auto; display: grid; place-items: center; background: var(--orange); color: #14120d; border-radius: 6px; font: 600 clamp(9px, 1.4vw, 15px)/1 var(--mono); animation: mo-in .5s both, btc-glow 2.8s ease-in-out infinite; animation-delay: 2.1s, 2.7s; }
-@keyframes btc-glow { 50% { box-shadow: 0 0 14px 2px color-mix(in srgb, var(--orange) 80%, transparent); } }
+.mosaic i.lit img { position: relative; z-index: 2; transform: scale(1.6); opacity: 1; filter: none; box-shadow: 0 0 0 1px var(--orange); }
+.mosaic.finding i:not(.mine):not(.lit):not(.btc) img { opacity: .2; }
+.mosaic i.mine img { position: relative; z-index: 3; transform: scale(2); box-shadow: 0 0 0 1.5px var(--orange); }
+.mosaic i.btc { grid-column: span 2; aspect-ratio: auto; display: grid; place-items: center; background: var(--orange); color: #14120d; border-radius: 2px; font: 600 clamp(9px, 1.4vw, 15px)/1 var(--mono); }
 .people figcaption { min-height: 1.6em; margin: 10px 2px 8px; font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.people .find input { max-width: none; }
+.people .find input { max-width: none; border-radius: 6px; }
 
-/* what the key does, in three steps */
-.how { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; padding: 0; counter-reset: how; }
-.how li { position: relative; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.how li:not(:last-child)::after { content: ''; position: absolute; top: 36px; right: -10px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: pulse 1.8s ease-in-out infinite; z-index: 1; }
-.how svg, .made svg { width: 30px; height: 30px; fill: none; stroke: var(--orange); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.how b { display: block; margin: 10px 0 4px; font: italic 400 28px/1 var(--serif); }
-.how span { display: block; font-size: 12.5px; color: var(--mute); }
-@media (max-width: 720px) { .how { grid-template-columns: minmax(0, 1fr); } .how li:not(:last-child)::after { top: auto; bottom: -10px; right: auto; left: 30px; } }
+/* the numbers, on one ruled line */
+.stats { gap: 0; margin-top: 40px; border-top: 1px solid var(--hair-2); border-bottom: 1px solid var(--hair-2); }
+.stats li { background: none; border: 0; border-radius: 0; padding: 16px 16px 14px 0; }
+.stats li ~ li { border-left: 1px solid var(--hair); padding-left: 18px; }
+@media (max-width: 600px) { .stats li ~ li { border-left: 0; padding-left: 0; } }
 
-/* sealed: three inputs run into the key */
-.flow { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; padding: 0; }
-.flow li { min-width: 0; padding: 14px 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; }
-.flow b { display: block; margin: 2px 0 6px; font: 400 clamp(26px, 3.4vw, 34px)/1.05 var(--serif); }
+/* what comes next */
+#next, #done, #key { margin-top: 56px; }
+.big-p { margin: 0; max-width: 46em; font-size: clamp(15px, 1.9vw, 17px); line-height: 1.55; }
+.uses { margin: 24px 0 0; border-top: 1px solid var(--hair-2); }
+.uses > div { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: 4px 24px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--hair); }
+.uses dt { font: 400 clamp(22px, 2.6vw, 27px)/1.1 var(--serif); }
+.uses dd { margin: 0; font-size: 13px; color: var(--mute); max-width: 56ch; }
+@media (max-width: 640px) { .uses > div { grid-template-columns: minmax(0, 1fr); } }
+.road { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.road li { position: relative; padding: 20px 20px 0 0; border-top: 1px solid var(--hair-2); }
+.road li::before { content: ''; position: absolute; top: -5px; left: 0; width: 9px; height: 9px; background: var(--paper); border: 1px solid var(--hair-2); }
+.road li.done-step { border-top-color: var(--orange); }
+.road li.done-step::before { background: var(--orange); border-color: var(--orange); }
+.road li.now::before { border-color: var(--orange); }
+.road b { display: block; font: 400 22px/1.15 var(--serif); }
+.road span { display: block; margin-top: 4px; font-size: 12px; color: var(--mute); }
+@media (max-width: 640px) { .road { grid-template-columns: minmax(0, 1fr); } .road li { border-top: 0; border-left: 1px solid var(--hair-2); padding: 0 0 18px 20px; } .road li::before { top: 4px; left: -5px; } .road li.done-step { border-left-color: var(--orange); } }
+
+/* sealed: drawn as it is computed */
+#seal { display: grid; grid-template-columns: minmax(0, 1.15fr) 40px minmax(0, 1fr) 40px minmax(0, 1fr); grid-template-rows: repeat(3, 1fr); margin-top: 24px; }
+#seal .n { min-width: 0; align-self: center; }
+#seal .blk { grid-area: 1 / 1; } #seal .rnd { grid-area: 2 / 1; } #seal .last { grid-area: 3 / 1; }
+#seal .j1 { grid-area: 1 / 2 / 3 / 3; } #seal .bcn { grid-area: 1 / 3 / 3 / 4; padding: 0 12px; }
+#seal .wire { grid-area: 3 / 2 / 4 / 4; align-self: center; height: 1px; background: var(--orange); }
+#seal .j2 { grid-area: 1 / 4 / 4 / 5; } #seal .key { grid-area: 1 / 5 / 4 / 6; padding: 18px 16px; border: 1px solid var(--orange); border-radius: 4px; }
+#seal .blk, #seal .rnd, #seal .last { padding: 12px 14px 12px 0; }
+#seal .j { width: 100%; height: 100%; fill: none; stroke: var(--orange); stroke-width: 1; }
+#seal .j path { vector-effect: non-scaling-stroke; }
 #seal .k { display: block; font-size: 11px; color: var(--mute); }
-#seal code { display: block; font-size: 11px; overflow-wrap: anywhere; line-height: 1.5; }
-.pipes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; height: 34px; }
-.pipes i { position: relative; justify-self: center; width: 2px; height: 100%; background: var(--hair-2); }
-.pipes i::after { content: ''; position: absolute; left: -3px; top: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 8px var(--orange); animation: drip 1.9s cubic-bezier(.5, 0, .8, .6) infinite; }
-.pipes i:nth-child(2)::after { animation-delay: .35s; }
-.pipes i:nth-child(3)::after { animation-delay: .7s; }
-@keyframes drip { 0% { top: 0; opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% - 8px); opacity: 0; } }
-.made { display: flex; align-items: center; gap: 16px; padding: 18px 20px; background: color-mix(in srgb, var(--orange) 9%, var(--card)); border: 1.5px solid var(--orange); border-radius: 18px; }
-.made svg { flex: none; width: 44px; height: 44px; }
-.made > div { min-width: 0; }
-#seal .made code { font-size: 13px; }
-#seal .made .k code { display: inline; font-size: 11px; }
-.made .k + code + .k { margin-top: 6px; }
-@media (max-width: 720px) { .flow { grid-template-columns: minmax(0, 1fr); gap: 8px; } .pipes { grid-template-columns: minmax(0, 1fr); height: 28px; } .pipes i:nth-child(n+2) { display: none; } .made { padding: 14px; gap: 12px; } .made svg { width: 32px; height: 32px; } }
-.checks { list-style: none; margin: 18px 0 0; padding: 0; font-size: 12.5px; }
-.checks li { position: relative; padding-left: 22px; margin-top: 8px; }
-.checks li::before { content: '\2713'; position: absolute; left: 0; color: var(--ok); font-weight: 600; }
+#seal b { display: block; margin: 2px 0 4px; font: 400 clamp(24px, 3vw, 31px)/1.05 var(--serif); }
+#seal code { display: block; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+#seal .key code { margin-top: 6px; font-size: 13px; }
+/* it draws itself once, in the order it is computed, the first time it is seen */
+#seal > * { transition: opacity .45s ease-out, clip-path .45s ease-in-out; clip-path: inset(0 0 0 0); }
+#seal.wait .n { opacity: 0; }
+#seal.wait .j, #seal.wait .wire { clip-path: inset(0 100% 0 0); }
+#seal .j1 { transition-delay: .35s; } #seal .bcn { transition-delay: .75s; } #seal .last { transition-delay: 1s; } #seal .wire { transition-delay: 1.3s; } #seal .j2 { transition-delay: 1.55s; } #seal .key { transition-delay: 1.95s; }
+@media (max-width: 760px) {
+  #seal { display: block; }
+  #seal .j, #seal .wire { display: none; }
+  #seal .n { padding: 10px 0 10px 16px; border-left: 1px solid var(--hair-2); }
+  #seal .bcn, #seal .key { border-left-color: var(--orange); }
+  #seal .bcn { padding: 14px 0 14px 16px; }
+  #seal .key { margin-top: 12px; padding: 14px; }
+}
+.checks { margin: 0; padding: 0; list-style: none; font-size: 12.5px; border-top: 1px solid var(--hair); }
+.checks li { padding: 10px 0; border-bottom: 1px solid var(--hair); }
+
+/* the key's three files, as rows */
+.keys li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 11rem; gap: 2px 24px; align-items: center; }
+.keys .f-top { grid-area: 1 / 1; } .keys .what { grid-area: 2 / 1; } .keys .sha { grid-area: 1 / 2 / 3 / 3; } .keys .get { grid-area: 1 / 3 / 3 / 4; margin: 0; border-radius: 6px; }
+.keys .f-top a { font-size: 14px; }
+.keys .cid { display: none; }
+@media (max-width: 760px) { .keys li { display: block; } .keys .sha { margin-top: 8px; } .keys .get { margin-top: 10px; } }
+
+/* once closed, nothing pulses as if something were still arriving: the light on the chain slows and loses its glow */
+:root[data-closed] .lk.last::before, :root[data-closed] .tile.latest::after { display: none; }
+:root[data-closed] .lk:not(:last-child)::after { animation: lk-calm 9s ease-in-out infinite; animation-delay: calc(var(--w, 0) * 110ms); }
+@keyframes lk-calm { 0%, 8%, 100% { background: var(--hair-2); } 4% { background: var(--orange); } }
 
 /* a closed ceremony shows the newest of the wall, and the rest on asking */
 :root[data-closed] .tiles > li:has(> .slot) { display: none; }
 :root[data-closed] .tiles:not(.all) > li:nth-child(n+14) { display: none; }
 :root[data-closed] .tiles > li:has(> .mine) { display: flex !important; }
-.btn.all { max-width: 280px; margin: 14px auto 0; }
+.btn.all { max-width: 280px; margin: 14px auto 0; border-radius: 6px; }
+.checks + details.more, .files + details.more { margin-top: 8px; padding-top: 0; border-top: 0; }
+:root[data-closed] .btn, :root[data-closed] .tile, :root[data-closed] .acc, :root[data-closed] .tile.latest, :root[data-closed] .you { border-radius: 6px; }
+:root[data-closed] .tile:hover { box-shadow: none; }
 .thanks { color: var(--mute); }
 .rec { list-style: none; margin: 12px 0 0; padding: 0; max-height: 520px; overflow-y: auto; font-size: 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
 .rec li { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 14em 13em; gap: 2px 12px; align-items: center; padding: 6px 12px; }
@@ -743,23 +767,24 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     <section class="hero" aria-labelledby="h">
       <div class="hero-top">
         <div class="hero-say">
-          <p class="eyebrow" data-shut><i></i>The key is made · sealed with Bitcoin block 978520</p>
-          <h1 id="h">Tacit <em>Praxis</em> ceremony</h1>
-          <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>283 contributions, one after another, made the key for them.</span></p>
+          <p class="kicker" data-shut>Tacit Praxis ceremony, closed 2 December 2026</p>
+          <h1 id="h"><span data-shut>The <em>Praxis</em> key is made</span><span data-open>Tacit <em>Praxis</em> ceremony</span></h1>
+          <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>This is the key we are building them on.</span></p>
           <div class="why">
-            <p>If even one of them threw away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
+            <p><span data-shut>In nine days, 265 contributions took Succinct's setup for SP1 from 18 to 283. </span>If even one of them threw away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
           </div>
           <noscript><p class="note">The faces and the wall need JavaScript; the files and commands work without it.</p></noscript>
           <div class="cta">
             <a class="btn big" href="#join" id="cta-go" data-open>Contribute</a>
             <a class="btn big" href="#key" data-shut>Get the key</a>
         <a class="btn big ghost" id="share-page" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
+            <a class="more-link" href="#next" data-shut>What it unlocks</a>
         <span class="reward-chip" id="cta-reward" data-open hidden><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b id="cta-each">…</b> TAC each</span></span>
           </div>
         </div>
         <figure class="people">
           <div class="mosaic" id="mosaic" role="img" aria-label="A face for each of the 283 contributions, in order, and the Bitcoin block that sealed them"></div>
-          <figcaption id="mo-say">Every face is one contribution.</figcaption>
+          <figcaption id="mo-say">One face for each contribution, in order.</figcaption>
           <div class="find"><input id="find" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Find yours: name, 0x address or hash" aria-label="Find your contribution"></div>
           <div class="you" id="you" role="status" hidden></div>
         </figure>
@@ -775,16 +800,22 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       </ul>
     </section>
 
-    <section class="sec" id="what" aria-labelledby="h-what">
-      <h2 id="h-what">What the key is for</h2>
-      <p class="plain">Praxis, from a new paper (ePrint 2026/2971), locks a secret to a condition, and the condition can be any program.</p>
-      <ol class="how">
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><b>Lock</b><span>Take a secret, like the key to a Bitcoin wallet, and lock it to a condition.</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/></svg><b>Prove</b><span>Only someone who proves the condition can open it. Nobody holds the key, and nobody has to be trusted.</span></li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5L9 20H4v-5z"/><path d="M12.5 6.5l5 5"/><path d="M13 20h7"/></svg><b>Spend</b><span>They spend with an ordinary signature. Bitcoin sees nothing unusual and needs no change.</span></li>
+    <section class="sec" id="next" aria-labelledby="h-next">
+      <h2 id="h-next">What this opens up</h2>
+      <p class="big-p">Praxis, from a 2026 paper (ePrint 2026/2971), locks a secret to a condition, and the condition can be any program. Whoever proves it gets the secret. When the secret is a Bitcoin key they spend with an ordinary signature, so Bitcoin needs no change.</p>
+      <dl class="uses">
+        <div><dt>Covenants</dt><dd>Rules for how coins may move, written as an ordinary program instead of a new opcode.</dd></div>
+        <div><dt>Bridges with no custodian</dt><dd>Bitcoin released to whoever proves what happened on another chain. No committee holds it.</dd></div>
+        <div><dt>Bounties paid by proof</dt><dd>Lock a reward to a problem, and whoever proves a solution can take it.</dd></div>
+        <div><dt>Time-locks and releases</dt><dd>A key or a file that opens once something is provably true, such as a chain of block headers with enough work.</dd></div>
+        <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and for files that never touch a chain. The key also verifies any SP1 program in Solidity, on a setup of 283 contributions in place of 18.</dd></div>
+      </dl>
+      <ol class="road">
+        <li class="done-step"><b>The key</b><span>Made and published, 2 December 2026.</span></li>
+        <li class="now"><b>Praxis itself</b><span>The encryptor and the decryptor, being built now.</span></li>
+        <li><b>First locks</b><span>Plain checks of public data: a hash preimage, a signature, a header chain.</span></li>
       </ol>
-      <p class="plain">That is how you get things like covenants and bridges with no custodian on Bitcoin.</p>
-      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key.</p>
+      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key. Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
@@ -795,23 +826,22 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec done" id="done" data-shut aria-labelledby="h-done">
       <h2 id="h-done">Sealed by Bitcoin</h2>
-      <p class="plain">The ceremony is closed. Its final randomness came from the first Bitcoin block mined after the closing notice, and the first drand quicknet round after that block's time. Neither existed while anyone was contributing.</p>
+      <p class="plain">The ceremony is closed. Its last randomness had to be something no contributor could know in advance, so it came from the first Bitcoin block mined after the closing notice and the first drand quicknet round after that block. Neither existed while anyone was contributing.</p>
       <div id="seal">
-        <ol class="flow">
-          <li><span class="k">The chain's last file</span><b id="done-file">phase2-282</b><code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></li>
-          <li><span class="k">Bitcoin block</span><b>978520</b><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></li>
-          <li><span class="k">drand quicknet round</span><b>34480294</b><code>80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082</code></li>
-        </ol>
-        <div class="pipes" aria-hidden="true"><i></i><i></i><i></i></div>
-        <div class="made">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="4.5"/><path d="M12.5 12H21M18 12v3.5M21 12v3"/></svg>
-          <div><span class="k">The key, by its verifier hash</span><code>0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code><span class="k">beacon <code>2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3</code></span></div>
-        </div>
+        <div class="n blk"><span class="k">Bitcoin block</span><b>978520</b><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></div>
+        <div class="n rnd"><span class="k">drand quicknet round</span><b>34480294</b><code>80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082</code></div>
+        <svg class="j j1" viewBox="0 0 40 200" preserveAspectRatio="none" aria-hidden="true"><path d="M0 50H20V150H0M20 100H40"/></svg>
+        <div class="n bcn"><span class="k">Beacon, the SHA-256 of both</span><code>2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3</code></div>
+        <div class="n last"><span class="k">The chain's last file</span><b id="done-file">phase2-282</b><code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></div>
+        <i class="wire" aria-hidden="true"></i>
+        <svg class="j j2" viewBox="0 0 40 300" preserveAspectRatio="none" aria-hidden="true"><path d="M0 100H20V250H0M20 150H40"/></svg>
+        <div class="n key"><span class="k">The key, by its verifier hash</span><code>0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code></div>
       </div>
+      <h3 class="grp">Checked before publishing</h3>
       <ul class="checks">
-        <li>SP1 v6.1.0's own prover made a proof with the new key. The new verifying key accepts it and Succinct's refuses it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
-        <li>The Solidity verifier accepts that proof, and refuses it with a changed input.</li>
-        <li>Both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
+        <li>SP1 v6.1.0's own prover made a proof with the new key. The new verifying key accepts it and Succinct's rejects it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
+        <li>The Solidity verifier accepts that proof, and rejects it with a changed input.</li>
+        <li>Both keys are the size of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
       </ul>
       <details class="alt-cmd more">
         <summary>Rebuild the keys yourself</summary>
@@ -827,6 +857,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
 
     <section class="sec" id="key" data-shut aria-labelledby="h-key">
       <h2 id="h-key">The key</h2>
+      <p class="plain">Three files. Everything they were built from is listed underneath.</p>
       <ul class="files keys">
         <li>
           <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E?filename=groth16_pk.bin" target="_blank" rel="noopener noreferrer">groth16_pk.bin</a><span>5.86 GB</span></div>
@@ -927,8 +958,8 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
     </section>
 
     <section class="sec" id="wall" aria-labelledby="h-wall">
-      <h2 id="h-wall">Contributors <span class="live" id="live"><i></i><span id="src">live</span></span></h2>
-      <p class="plain thanks" data-shut>Thank you to everyone who added theirs, and to those who were still in line. Here are the newest; <a href="#record">every contribution</a> is listed below.</p>
+      <h2 id="h-wall">Contributors <span class="live" id="live" data-open><i></i><span id="src">live</span></span></h2>
+      <p class="plain thanks" data-shut>Thank you to everyone who added theirs, and to those still in line. The newest are here, and <a href="#record">every contribution</a> is listed below.</p>
       <ul class="tiles" id="tiles"><li class="empty">Reading the chain…</li></ul>
       <button class="btn ghost all" type="button" id="show-all" data-shut>Show all</button>
       <p class="chain-err err" id="link" role="alert" hidden></p>
@@ -1092,6 +1123,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=0ea5b84c"></script>
+<script type="module" src="/praxis/app.js?cb=6ab1c408"></script>
 </body>
 </html>

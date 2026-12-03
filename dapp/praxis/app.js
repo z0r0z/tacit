@@ -157,17 +157,15 @@ function drawStrip() {
   strip.scrollLeft = strip.scrollWidth;      // the newest end
 }
 
-// ── the key as its makers: a face for every link in chain order, then the block that sealed them. A pointer lights a face and names it;
-// left alone, the faces take turns
+// ── the key as its makers: a face for every link in chain order, then the block that sealed them. A pointer lights a face and names it
 const day = (at) => when(at).replace(/ \d{4},.*$/, '');
 let cells = [];
 let litCell = null;
-let hovering = false;
 function light(c) {
   litCell?.classList.remove('lit');
   litCell = c;
   c?.classList.add('lit');
-  $('mo-say').textContent = c ? c.dataset.say : 'Every face is one contribution.';
+  $('mo-say').textContent = c ? c.dataset.say : 'One face for each contribution, in order.';
 }
 function drawMosaic() {
   const cell = (key, cls, say, index, i) => {
@@ -189,19 +187,18 @@ function drawMosaic() {
   $('mosaic').replaceChildren(...cells, btc);
 }
 const cellOf = (e) => (e.target.closest ? e.target.closest('#mosaic > i') : null);
-// a mouse lights the face under it; a tap lights one and holds it a few seconds
-let held = null;
-$('mosaic').addEventListener('pointerover', (e) => { const c = cellOf(e); if (c) { hovering = true; light(c); } });
-$('mosaic').addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; hovering = false; light(null); });
-$('mosaic').addEventListener('click', (e) => {
-  const c = cellOf(e);
-  if (!c) return;
-  hovering = true;
-  light(c);
-  clearTimeout(held);
-  held = setTimeout(() => { hovering = false; }, 5000);
-});
-if (!reduced) setInterval(() => { if (!hovering && !mine && cells.length && document.visibilityState === 'visible') light(cells[Math.floor(Math.random() * cells.length)]); }, 2200);
+// a mouse lights the face under it; a tap lights one and leaves it lit
+$('mosaic').addEventListener('pointerover', (e) => { const c = cellOf(e); if (c) light(c); });
+$('mosaic').addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') light(null); });
+$('mosaic').addEventListener('click', (e) => { const c = cellOf(e); if (c) light(c); });
+
+// ── the seal diagram draws itself once, the first time it is seen
+if (!reduced && 'IntersectionObserver' in window) {
+  const tree = $('seal');
+  tree.classList.add('wait');
+  const seenOnce = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { tree.classList.remove('wait'); seenOnce.disconnect(); } }, { threshold: 0.4 });
+  seenOnce.observe(tree);
+}
 
 // ── the closed wall: the newest first, all of them on asking
 $('show-all').addEventListener('click', () => {
