@@ -13,22 +13,22 @@
 <meta property="og:url" content="https://tacit.finance/praxis/">
 <meta property="og:title" content="tacit praxis">
 <meta property="og:description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
-<meta property="og:image" content="https://tacit.finance/praxis/og.png">
+<meta property="og:image" content="https://tacit.finance/praxis/og.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, no fork, no waiting. A Bitcoin lock, a chain of contributors, add yours, 5 TAC each.">
+<meta property="og:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, the key is made. A face for each of the 283 contributions, sealed by Bitcoin.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="tacit praxis">
 <meta name="twitter:description" content="Smart contracts on Bitcoin, without changing Bitcoin. The ceremony for their key is closed: 265 contributions on top of Succinct's 18.">
-<meta name="twitter:image" content="https://tacit.finance/praxis/og.png">
-<meta name="twitter:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, no fork, no waiting. A Bitcoin lock, a chain of contributors, add yours, 5 TAC each.">
+<meta name="twitter:image" content="https://tacit.finance/praxis/og.png?v=2">
+<meta name="twitter:image:alt" content="Tacit Praxis in orange pixels: smart contracts on Bitcoin, the key is made. A face for each of the 283 contributions, sealed by Bitcoin.">
 <meta name="theme-color" content="#E8E0CC" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15130E" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <!-- preload-roots: /praxis/app.js -->
 <!-- preload:begin -->
-<link rel="modulepreload" href="/praxis/app.js?cb=2ca14976">
-<link rel="modulepreload" href="/praxis/receipt.js?cb=f98646c9">
+<link rel="modulepreload" href="/praxis/app.js?cb=0ea5b84c">
+<link rel="modulepreload" href="/praxis/receipt.js?cb=4b543bff">
 <link rel="modulepreload" href="/prove/invader.js?cb=e8a5ec59">
 <link rel="modulepreload" href="/vendor/tacit-deps.min.js" fetchpriority="high">
 <link rel="modulepreload" href="/pfp.js?cb=2d28dd31">
@@ -312,7 +312,7 @@ details.alt-cmd[open] > summary { margin-bottom: 16px; }
 /* closed: the key and its files, how it was sealed, every contribution */
 .grp { margin: 20px 0 8px; font: 500 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
 .files { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
-.files li { padding: 14px 18px; }
+.files li { padding: 14px 18px; min-width: 0; }
 .files li + li { border-top: 1px solid var(--hair); }
 @media (max-width: 480px) { .files li { padding: 12px 14px; } }
 .f-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
@@ -321,15 +321,89 @@ details.alt-cmd[open] > summary { margin-bottom: 16px; }
 .files p { margin: 4px 0 0; }
 .files p.what { font-size: 12.5px; }
 .files p code { overflow-wrap: anywhere; }
-#seal .fixed + .plain { margin-top: 14px; }
-#seal .credits { margin-top: 8px; }
+.files .sha { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.files .sha code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.files .sha .cp { flex: none; margin-left: auto; }
+.keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; background: none; border: 0; border-radius: 0; }
+.keys li { display: flex; flex-direction: column; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.keys li + li { border-top: 1px solid var(--hair); }
+.keys li:first-child { border-color: var(--orange); }
+.keys .f-top a { font-size: 14px; }
+.keys .cid { display: none; }
+.keys .get { margin-top: auto; }
+.keys .sha { margin-bottom: 8px; }
+@media (max-width: 860px) { .keys { grid-template-columns: minmax(0, 1fr); } }
+details.more > summary { min-height: var(--tap); display: flex; align-items: center; gap: 8px; }
+details.more > summary::before { content: '+'; font-size: 16px; }
+details.more[open] > summary::before { content: '\2212'; }
+
+/* the head: what happened, beside everyone who made it happen */
+.hero-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; }
+@media (max-width: 900px) { .hero-top { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+.eyebrow { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font: 500 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute); }
+.eyebrow i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--orange); animation: seal-ping 2.2s ease-out infinite; }
+@keyframes seal-ping { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--orange) 70%, transparent); } 70%, 100% { box-shadow: 0 0 0 9px transparent; } }
+.hero-say h1 { font-size: clamp(46px, 7.4vw, 82px); }
+.people { margin: 0; min-width: 0; }
+.mosaic { display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 3px; padding: 12px; background: #14120d; border-radius: 22px; box-shadow: 0 24px 60px -34px color-mix(in srgb, var(--orange) 80%, transparent); }
+@media (max-width: 480px) { .mosaic { gap: 2px; padding: 8px; border-radius: 16px; } }
+.mosaic i { position: relative; display: block; aspect-ratio: 1; cursor: pointer; animation: mo-in .45s cubic-bezier(.2, .8, .3, 1.4) both; animation-delay: calc(var(--i, 0) * 7ms); }
+@keyframes mo-in { from { opacity: 0; transform: scale(.2); } }
+.mosaic img { display: block; width: 100%; height: 100%; border-radius: 22%; image-rendering: pixelated; transition: transform .16s, filter .2s, box-shadow .2s, opacity .2s; }
+.mosaic i.sg img { filter: grayscale(1); opacity: .55; }
+.mosaic i.lit img { transform: scale(1.9); position: relative; z-index: 2; opacity: 1; filter: none; box-shadow: 0 0 0 1.5px var(--orange), 0 6px 18px rgba(0,0,0,.6); }
+.mosaic.finding i:not(.mine):not(.lit):not(.btc) img { opacity: .22; }
+.mosaic i.mine img { transform: scale(2.2); position: relative; z-index: 3; box-shadow: 0 0 0 2px var(--orange), 0 0 16px var(--orange); }
+.mosaic i.btc { grid-column: span 2; aspect-ratio: auto; display: grid; place-items: center; background: var(--orange); color: #14120d; border-radius: 6px; font: 600 clamp(9px, 1.4vw, 15px)/1 var(--mono); animation: mo-in .5s both, btc-glow 2.8s ease-in-out infinite; animation-delay: 2.1s, 2.7s; }
+@keyframes btc-glow { 50% { box-shadow: 0 0 14px 2px color-mix(in srgb, var(--orange) 80%, transparent); } }
+.people figcaption { min-height: 1.6em; margin: 10px 2px 8px; font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.people .find input { max-width: none; }
+
+/* what the key does, in three steps */
+.how { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0; padding: 0; counter-reset: how; }
+.how li { position: relative; padding: 18px; background: var(--card); border: 1px solid var(--hair); border-radius: 18px; }
+.how li:not(:last-child)::after { content: ''; position: absolute; top: 36px; right: -10px; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); animation: pulse 1.8s ease-in-out infinite; z-index: 1; }
+.how svg, .made svg { width: 30px; height: 30px; fill: none; stroke: var(--orange); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.how b { display: block; margin: 10px 0 4px; font: italic 400 28px/1 var(--serif); }
+.how span { display: block; font-size: 12.5px; color: var(--mute); }
+@media (max-width: 720px) { .how { grid-template-columns: minmax(0, 1fr); } .how li:not(:last-child)::after { top: auto; bottom: -10px; right: auto; left: 30px; } }
+
+/* sealed: three inputs run into the key */
+.flow { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; padding: 0; }
+.flow li { min-width: 0; padding: 14px 16px; background: var(--card); border: 1px solid var(--hair); border-radius: 16px; }
+.flow b { display: block; margin: 2px 0 6px; font: 400 clamp(26px, 3.4vw, 34px)/1.05 var(--serif); }
+#seal .k { display: block; font-size: 11px; color: var(--mute); }
+#seal code { display: block; font-size: 11px; overflow-wrap: anywhere; line-height: 1.5; }
+.pipes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; height: 34px; }
+.pipes i { position: relative; justify-self: center; width: 2px; height: 100%; background: var(--hair-2); }
+.pipes i::after { content: ''; position: absolute; left: -3px; top: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 8px var(--orange); animation: drip 1.9s cubic-bezier(.5, 0, .8, .6) infinite; }
+.pipes i:nth-child(2)::after { animation-delay: .35s; }
+.pipes i:nth-child(3)::after { animation-delay: .7s; }
+@keyframes drip { 0% { top: 0; opacity: 0; } 15% { opacity: 1; } 100% { top: calc(100% - 8px); opacity: 0; } }
+.made { display: flex; align-items: center; gap: 16px; padding: 18px 20px; background: color-mix(in srgb, var(--orange) 9%, var(--card)); border: 1.5px solid var(--orange); border-radius: 18px; }
+.made svg { flex: none; width: 44px; height: 44px; }
+.made > div { min-width: 0; }
+#seal .made code { font-size: 13px; }
+#seal .made .k code { display: inline; font-size: 11px; }
+.made .k + code + .k { margin-top: 6px; }
+@media (max-width: 720px) { .flow { grid-template-columns: minmax(0, 1fr); gap: 8px; } .pipes { grid-template-columns: minmax(0, 1fr); height: 28px; } .pipes i:nth-child(n+2) { display: none; } .made { padding: 14px; gap: 12px; } .made svg { width: 32px; height: 32px; } }
+.checks { list-style: none; margin: 18px 0 0; padding: 0; font-size: 12.5px; }
+.checks li { position: relative; padding-left: 22px; margin-top: 8px; }
+.checks li::before { content: '\2713'; position: absolute; left: 0; color: var(--ok); font-weight: 600; }
+
+/* a closed ceremony shows the newest of the wall, and the rest on asking */
+:root[data-closed] .tiles > li:has(> .slot) { display: none; }
+:root[data-closed] .tiles:not(.all) > li:nth-child(n+14) { display: none; }
+:root[data-closed] .tiles > li:has(> .mine) { display: flex !important; }
+.btn.all { max-width: 280px; margin: 14px auto 0; }
+.thanks { color: var(--mute); }
 .rec { list-style: none; margin: 12px 0 0; padding: 0; max-height: 520px; overflow-y: auto; font-size: 12px; background: var(--field); border: 1px solid var(--hair); border-radius: 12px; }
 .rec li { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 14em 13em; gap: 2px 12px; align-items: center; padding: 6px 12px; }
 .rec li + li { border-top: 1px solid var(--hair); }
 .rec .who-c { overflow-wrap: anywhere; }
 .rec .cp { justify-self: start; margin: 0; }
 @media (max-width: 700px) { .rec li { grid-template-columns: 3.5em minmax(0, 1fr); } .rec li > :nth-child(n+3) { grid-column: 2; } .rec li > :empty { display: none; } }
-#use { margin-top: 30px; }
+:root:not([data-closed]) #use { margin-top: 30px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -667,35 +741,50 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
   <main>
     <section class="hero" aria-labelledby="h">
-      <h1 id="h">Tacit <em>Praxis</em> ceremony</h1>
-      <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>The chain for their key is complete.</span></p>
-      <div class="why">
-        <p>Praxis lets you lock a secret, like the key to a Bitcoin wallet, so that only someone who proves a condition can open it. The condition can be any program. Nobody holds the key and nobody has to be trusted. That is how you get things like covenants and bridges with no custodian on Bitcoin. It comes from a new paper (ePrint 2026/2971).</p>
-        <p>To work, it needs a setup key made by a chain of people. If even one of them throws away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
-      </div>
-      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key.</p>
-      <noscript><p class="note">The wall of contributors needs JavaScript; the commands below work without it.</p></noscript>
-      <div class="cta">
-        <a class="btn big" href="#join" id="cta-go" data-open>Contribute</a>
-        <a class="btn big ghost" id="share-page" data-open target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
-        <a class="btn big" href="#key" data-shut>Get the key</a>
+      <div class="hero-top">
+        <div class="hero-say">
+          <p class="eyebrow" data-shut><i></i>The key is made · sealed with Bitcoin block 978520</p>
+          <h1 id="h">Tacit <em>Praxis</em> ceremony</h1>
+          <p class="lede">Smart contracts on Bitcoin, without changing Bitcoin. <span data-open>Help make the key they run on.</span><span data-shut>283 contributions, one after another, made the key for them.</span></p>
+          <div class="why">
+            <p>If even one of them threw away their secret, the key can't be faked.<span data-open> Add yours.</span></p>
+          </div>
+          <noscript><p class="note">The faces and the wall need JavaScript; the files and commands work without it.</p></noscript>
+          <div class="cta">
+            <a class="btn big" href="#join" id="cta-go" data-open>Contribute</a>
+            <a class="btn big" href="#key" data-shut>Get the key</a>
+        <a class="btn big ghost" id="share-page" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg>Share</a>
         <span class="reward-chip" id="cta-reward" data-open hidden><svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg><span><b id="cta-each">…</b> TAC each</span></span>
+          </div>
+        </div>
+        <figure class="people">
+          <div class="mosaic" id="mosaic" role="img" aria-label="A face for each of the 283 contributions, in order, and the Bitcoin block that sealed them"></div>
+          <figcaption id="mo-say">Every face is one contribution.</figcaption>
+          <div class="find"><input id="find" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Find yours: name, 0x address or hash" aria-label="Find your contribution"></div>
+          <div class="you" id="you" role="status" hidden></div>
+        </figure>
       </div>
-      <ul class="stats" aria-label="The ceremony so far">
+      <ul class="stats" aria-label="The ceremony">
         <li><b id="n-total" class="num">…</b><span>contributions in the chain</span></li>
-        <li><b id="n-ours" class="num">…</b><span>joined here</span></li>
-        <li><b id="n-prover" class="num">…</b><span>by provers</span></li>
+        <li data-open><b id="n-ours" class="num">…</b><span>joined here</span></li>
+        <li data-open><b id="n-prover" class="num">…</b><span>by provers</span></li>
         <li data-open><b id="n-queue" class="num">…</b><span>waiting</span></li>
-        <li data-shut><b class="num" id="n-addr">250</b><span>addresses paid in TAC</span></li>
+        <li data-shut><b class="num" id="n-addr">250</b><span>addresses took part</span></li>
+        <li data-shut><b class="num">1,250</b><span>TAC paid to them</span></li>
         <li data-shut><b class="num">9</b><span>days, 24 Nov to 2 Dec 2026</span></li>
       </ul>
     </section>
 
-    <section class="sec done" id="done" data-shut aria-labelledby="h-done">
-      <h2 id="h-done">The ceremony is closed</h2>
-      <p>No new contributions are taken. Thank you to everyone who added theirs, and to those who were still in line.</p>
-      <p>Final file <b id="done-file">phase2-282</b>, sha256 <code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></p>
-      <p class="note">Sealed with Bitcoin block 978520. <a href="#key">The keys and every file behind them</a> are published, with <a href="#record">every contribution</a> in order.</p>
+    <section class="sec" id="what" aria-labelledby="h-what">
+      <h2 id="h-what">What the key is for</h2>
+      <p class="plain">Praxis, from a new paper (ePrint 2026/2971), locks a secret to a condition, and the condition can be any program.</p>
+      <ol class="how">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><b>Lock</b><span>Take a secret, like the key to a Bitcoin wallet, and lock it to a condition.</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.8 2.8L16.5 9.5"/></svg><b>Prove</b><span>Only someone who proves the condition can open it. Nobody holds the key, and nobody has to be trusted.</span></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5L9 20H4v-5z"/><path d="M12.5 6.5l5 5"/><path d="M13 20h7"/></svg><b>Spend</b><span>They spend with an ordinary signature. Bitcoin sees nothing unusual and needs no change.</span></li>
+      </ol>
+      <p class="plain">That is how you get things like covenants and bridges with no custodian on Bitcoin.</p>
+      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
@@ -704,29 +793,65 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
       <p class="chain-key"><span><i class="k sg"></i>Succinct's 18</span><span><i class="k ours"></i>this ceremony</span><span><i class="k me"></i>you</span></p>
     </section>
 
+    <section class="sec done" id="done" data-shut aria-labelledby="h-done">
+      <h2 id="h-done">Sealed by Bitcoin</h2>
+      <p class="plain">The ceremony is closed. Its final randomness came from the first Bitcoin block mined after the closing notice, and the first drand quicknet round after that block's time. Neither existed while anyone was contributing.</p>
+      <div id="seal">
+        <ol class="flow">
+          <li><span class="k">The chain's last file</span><b id="done-file">phase2-282</b><code id="done-sha">fae64faf8c14aeda28900a58bf138c4cb8da7e190c4b9aec93e666689a8a0000</code></li>
+          <li><span class="k">Bitcoin block</span><b>978520</b><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></li>
+          <li><span class="k">drand quicknet round</span><b>34480294</b><code>80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082</code></li>
+        </ol>
+        <div class="pipes" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="made">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="4.5"/><path d="M12.5 12H21M18 12v3.5M21 12v3"/></svg>
+          <div><span class="k">The key, by its verifier hash</span><code>0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code><span class="k">beacon <code>2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3</code></span></div>
+        </div>
+      </div>
+      <ul class="checks">
+        <li>SP1 v6.1.0's own prover made a proof with the new key. The new verifying key accepts it and Succinct's refuses it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
+        <li>The Solidity verifier accepts that proof, and refuses it with a changed input.</li>
+        <li>Both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
+      </ul>
+      <details class="alt-cmd more">
+        <summary>Rebuild the keys yourself</summary>
+        <span class="lbl">From the public files; compare the sha256 with the ones under The key</span>
+      <div class="cmd"><pre>curl -fL -o phase2-282 https://ipfs.filebase.io/ipfs/QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ
+curl -fL -o phase1 https://ipfs.filebase.io/ipfs/Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r
+curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X
+./tacit-ceremony beacon 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 34480294
+./tacit-ceremony seal phase1 phase2-282 evals 2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3 keys</pre></div>
+        <p class="note">The tool is on the <a href="https://github.com/src-company/tacit/releases/tag/ceremony-v1.2.0" target="_blank" rel="noopener noreferrer">release page</a>.</p>
+      </details>
+    </section>
+
     <section class="sec" id="key" data-shut aria-labelledby="h-key">
-      <h2 id="h-key">The key and its files</h2>
-      <h3 class="grp">The keys</h3>
-      <ul class="files">
+      <h2 id="h-key">The key</h2>
+      <ul class="files keys">
         <li>
           <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E?filename=groth16_pk.bin" target="_blank" rel="noopener noreferrer">groth16_pk.bin</a><span>5.86 GB</span></div>
           <p class="what">The proving key.</p>
           <p class="sha">sha256 <code>34fe3a555fe2f34b6fa586312578164f437a23ccb7f7d36da320cbd786da183a</code></p>
-          <p>IPFS <code>Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E</code></p>
+          <p class="cid">IPFS <code>Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E</code></p>
+          <a class="btn get" href="https://ipfs.filebase.io/ipfs/Qmc4NTHitHaenq2k8nC2nEVJR6c7H5kmqrQ6PrmSGLub2E?filename=groth16_pk.bin" target="_blank" rel="noopener noreferrer">Download 5.86 GB</a>
         </li>
         <li>
           <div class="f-top"><a href="https://raw.githubusercontent.com/src-company/tacit/main/ceremony-phase2/final/groth16_vk.bin" target="_blank" rel="noopener noreferrer">groth16_vk.bin</a><span>492 bytes</span></div>
           <p class="what">The verifying key. Its sha256 is the verifier hash.</p>
           <p class="sha">sha256 <code>37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code></p>
+          <a class="btn ghost get" href="https://raw.githubusercontent.com/src-company/tacit/main/ceremony-phase2/final/groth16_vk.bin" target="_blank" rel="noopener noreferrer">Download</a>
         </li>
         <li>
           <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">Groth16Verifier.sol</a><span>27 KB</span></div>
           <p class="what">The Solidity verifier for that key.</p>
           <p class="sha">sha256 <code>735d68a63b2e29d5e3962bde304ec48476abcbb15af58bd9ffec308f18188785</code></p>
+          <a class="btn ghost get" href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">View on GitHub</a>
         </li>
       </ul>
-      <h3 class="grp">What they were built from</h3>
-      <ul class="files">
+      <details class="alt-cmd more" id="more-files">
+        <summary>Every file it was built from, and the record</summary>
+        <h3 class="grp">What it was built from</h3>
+        <ul class="files">
         <li>
           <div class="f-top"><a href="https://ipfs.filebase.io/ipfs/QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ?filename=phase2-282" target="_blank" rel="noopener noreferrer">phase2-282</a><span>1.04 GB</span></div>
           <p class="what">The last contribution, which the keys are sealed from.</p>
@@ -757,9 +882,9 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <p class="sha">sha256 <code>ee2ac8e094712a87ec3b0dc50ed39704aa90ee066ce4c5bf6160d54f04014c94</code></p>
           <p>IPFS <code>Qmb7xAGau3DKPwqBGuSaF7JxL3R6xaf8JAGcw4g2D6yfsX</code></p>
         </li>
-      </ul>
-      <h3 class="grp">The record</h3>
-      <ul class="files">
+        </ul>
+        <h3 class="grp">The record</h3>
+        <ul class="files">
         <li>
           <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/transcript.json" target="_blank" rel="noopener noreferrer">transcript.json</a><span>140 KB</span></div>
           <p class="what">All 265 receipts, each signed by the coordinator.</p>
@@ -784,34 +909,11 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
           <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/CLOSE.md" target="_blank" rel="noopener noreferrer">CLOSE.md</a><span>the closing record</span></div>
           <p class="what">The final file, the seal, the keys and how to rebuild them, on one page.</p>
         </li>
-      </ul>
+        </ul>
+      </details>
     </section>
 
-    <section class="sec" id="seal" data-shut aria-labelledby="h-seal">
-      <h2 id="h-seal">How it was sealed</h2>
-      <p class="plain">The last randomness comes from Bitcoin block 978520, the first mined after the closing notice, and the first drand quicknet round after that block's time. Neither existed while anyone was contributing.</p>
-      <dl class="fixed">
-        <dt>Bitcoin block 978520</dt><dd><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></dd>
-        <dt>drand quicknet round</dt><dd><code>34480294</code></dd>
-        <dt>Beacon</dt><dd><code>2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3</code></dd>
-        <dt>Verifier hash</dt><dd><code>0x37a970087109bf93d0aa5abb39ad925e967e977553713fad35923e9dc67a6654</code></dd>
-      </dl>
-      <p class="plain">Checked before publishing:</p>
-      <ul class="credits">
-        <li>Both keys have the sizes of Succinct's, and the verifying key differs from Succinct's only in delta.</li>
-        <li>SP1 v6.1.0's own prover made a proof with the new proving key. The new verifying key accepts it and Succinct's refuses it (<a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/_provecheck/README.md" target="_blank" rel="noopener noreferrer">run the check</a>).</li>
-        <li>The Solidity verifier accepts that proof and refuses it with a changed input.</li>
-      </ul>
-      <span class="lbl">Rebuild the keys from the public files, and compare their sha256 with the ones above</span>
-      <div class="cmd"><pre>curl -fL -o phase2-282 https://ipfs.filebase.io/ipfs/QmPHyoX3gVhbrTWiJ7jdsryfVUPMfoVuMUXtk94XMUjKfJ
-curl -fL -o phase1 https://ipfs.filebase.io/ipfs/Qmd2qJNQHk4btG3HjJ6W7kVL8sXcz5tdgYrfhxNPVFur1r
-curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ23kDpU1199kDW8X
-./tacit-ceremony beacon 0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214 34480294
-./tacit-ceremony seal phase1 phase2-282 evals 2637719cbd353e5baa4d63200d1c0f723d4f5ce4ef9a9e2ed2f3251dc093bac3 keys</pre></div>
-      <p class="note">The tool is on the <a href="https://github.com/src-company/tacit/releases/tag/ceremony-v1.2.0" target="_blank" rel="noopener noreferrer">release page</a>.</p>
-    </section>
-
-    <section class="rewards" id="rewards" aria-labelledby="h-rewards" hidden>
+    <section class="rewards" id="rewards" data-open aria-labelledby="h-rewards" hidden>
       <div class="rw-top">
         <svg class="tk" aria-hidden="true"><use href="#tk-tac"/></svg>
         <h2 id="h-rewards">Paid in TAC</h2>
@@ -824,6 +926,15 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
       <p class="note" data-shut>One reward for each address, paid once the UTC day it landed in is over.</p>
     </section>
 
+    <section class="sec" id="wall" aria-labelledby="h-wall">
+      <h2 id="h-wall">Contributors <span class="live" id="live"><i></i><span id="src">live</span></span></h2>
+      <p class="plain thanks" data-shut>Thank you to everyone who added theirs, and to those who were still in line. Here are the newest; <a href="#record">every contribution</a> is listed below.</p>
+      <ul class="tiles" id="tiles"><li class="empty">Reading the chain…</li></ul>
+      <button class="btn ghost all" type="button" id="show-all" data-shut>Show all</button>
+      <p class="chain-err err" id="link" role="alert" hidden></p>
+      <div class="succ"><span class="dots" id="strip" role="img" aria-label="18 contributions by Succinct's setup"></span><span id="head-line">Succinct's 18 came first.</span></div>
+    </section>
+
     <details class="acc" id="record" data-shut>
       <summary>Every contribution</summary>
       <div>
@@ -831,15 +942,6 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
         <ol class="rec" id="rec"></ol>
       </div>
     </details>
-
-    <section class="sec" id="wall" aria-labelledby="h-wall">
-      <h2 id="h-wall">Contributors <span class="live" id="live"><i></i><span id="src">live</span></span></h2>
-      <div class="find"><input id="find" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Find yours: name, 0x address or hash" aria-label="Find your contribution"></div>
-      <div class="you" id="you" role="status" hidden></div>
-      <ul class="tiles" id="tiles"><li class="empty">Reading the chain…</li></ul>
-      <p class="chain-err err" id="link" role="alert" hidden></p>
-      <div class="succ"><span class="dots" id="strip" role="img" aria-label="18 contributions by Succinct's setup"></span><span id="head-line">Succinct's 18 came first.</span></div>
-    </section>
 
     <section class="join" id="join" data-open aria-labelledby="h-join">
       <h2 id="h-join">Contribute</h2>
@@ -990,6 +1092,6 @@ shasum -a 256 phase2-*</pre></div>
   </nav>
   <!-- chrome:foot:end -->
 </div>
-<script type="module" src="/praxis/app.js?cb=2ca14976"></script>
+<script type="module" src="/praxis/app.js?cb=0ea5b84c"></script>
 </body>
 </html>

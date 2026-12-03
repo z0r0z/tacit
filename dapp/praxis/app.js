@@ -1,6 +1,6 @@
 // The Tacit Praxis ceremony page: the wall of contributors (each receipt's signature checked in the browser against the coordinator's key,
 // each face the zOrgz invader its address picks, as on the prover pool page), the stats, the rewards, and the command to take part.
-import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=f98646c9';
+import { cleanName, hasName, addressOf, rewardProgress, COORDINATOR, COORDINATOR_KEY, SUCCINCT_CONTRIBUTORS, verifyReceipt, brokenLink, when, shareUrl, runCommand, waitText, platformGuess, rewardView, tac, POINTS_VIEW, faceKey, nameOf, label, isProver, isHouse, isAddress, ago, findReceipt, pageShareUrl, SUCCINCT_LINKS } from '/praxis/receipt.js?cb=4b543bff';
 import { invaderSvg } from '/prove/invader.js?cb=e8a5ec59';
 import { watchPfps } from '/pfp.js?cb=2d28dd31';
 import { chime } from '/reward-pop.js?cb=88973dac';
@@ -157,6 +157,63 @@ function drawStrip() {
   strip.scrollLeft = strip.scrollWidth;      // the newest end
 }
 
+// ── the key as its makers: a face for every link in chain order, then the block that sealed them. A pointer lights a face and names it;
+// left alone, the faces take turns
+const day = (at) => when(at).replace(/ \d{4},.*$/, '');
+let cells = [];
+let litCell = null;
+let hovering = false;
+function light(c) {
+  litCell?.classList.remove('lit');
+  litCell = c;
+  c?.classList.add('lit');
+  $('mo-say').textContent = c ? c.dataset.say : 'Every face is one contribution.';
+}
+function drawMosaic() {
+  const cell = (key, cls, say, index, i) => {
+    const c = el('i', cls);
+    c.style.setProperty('--i', String(i));
+    c.dataset.say = say;
+    if (index != null) c.dataset.index = String(index);
+    c.append(face(key, 24));
+    return c;
+  };
+  cells = [
+    ...SUCCINCT_LINKS.map((h, i) => cell(`0x${h}`, 'sg', `#${i} · Succinct's setup, ${i + 1} of ${SUCCINCT_CONTRIBUTORS}`, null, i)),
+    ...receipts.map((r, i) => cell(faceKey(r), '', `#${r.index} · ${nameOf(r)} · ${day(r.at)}`, r.index, SUCCINCT_CONTRIBUTORS + i)),
+  ];
+  const btc = el('i', 'btc', '₿');
+  btc.dataset.say = 'Sealed with Bitcoin block 978520';
+  btc.setAttribute('data-shut', '');
+  litCell = null;
+  $('mosaic').replaceChildren(...cells, btc);
+}
+const cellOf = (e) => (e.target.closest ? e.target.closest('#mosaic > i') : null);
+// a mouse lights the face under it; a tap lights one and holds it a few seconds
+let held = null;
+$('mosaic').addEventListener('pointerover', (e) => { const c = cellOf(e); if (c) { hovering = true; light(c); } });
+$('mosaic').addEventListener('pointerleave', (e) => { if (e.pointerType !== 'mouse') return; hovering = false; light(null); });
+$('mosaic').addEventListener('click', (e) => {
+  const c = cellOf(e);
+  if (!c) return;
+  hovering = true;
+  light(c);
+  clearTimeout(held);
+  held = setTimeout(() => { hovering = false; }, 5000);
+});
+if (!reduced) setInterval(() => { if (!hovering && !mine && cells.length && document.visibilityState === 'visible') light(cells[Math.floor(Math.random() * cells.length)]); }, 2200);
+
+// ── the closed wall: the newest first, all of them on asking
+$('show-all').addEventListener('click', () => {
+  const all = $('tiles').classList.toggle('all');
+  drawAllButton();
+  if (!all) $('wall').scrollIntoView({ block: 'start' });
+});
+function drawAllButton() {
+  $('show-all').textContent = $('tiles').classList.contains('all') ? 'Show fewer' : `Show all ${receipts.length}`;
+  $('show-all').hidden = receipts.length <= 12;
+}
+
 // ── every contribution in order, Succinct's first (the folded list a closed ceremony shows)
 function drawRecord() {
   const row = (index, who, at, hash) => {
@@ -188,6 +245,7 @@ function shut() {
   if (isClosed) return;
   isClosed = true;
   document.documentElement.setAttribute('data-closed', '');
+  $('share-page').href = pageShareUrl(true);
 }
 
 function drawChain(t) {
@@ -252,13 +310,16 @@ function drawYou() {
   const box = $('you');
   const q = $('find').value;
   mine = findReceipt(receipts, q) || (isAddress($('addr').value.trim()) ? findReceipt(receipts, $('addr').value) : null);
-  for (const b of document.querySelectorAll('.tile.mine, .lk.mine')) b.classList.remove('mine');
+  for (const b of document.querySelectorAll('.tile.mine, .lk.mine, #mosaic > .mine')) b.classList.remove('mine');
+  $('mosaic').classList.remove('finding');
   box.replaceChildren();
   if (!q.trim() && !mine) { box.hidden = true; return; }
   box.hidden = false;
   if (!mine) { box.append(el('span', null, 'Not on the wall yet. A contribution shows up here once it has been accepted.')); return; }
   document.querySelector(`.tile[data-index="${mine.index}"]`)?.classList.add('mine');
   document.querySelector(`.lk[data-index="${mine.index}"]`)?.classList.add('mine');
+  const spot = document.querySelector(`#mosaic > i[data-index="${mine.index}"]`);
+  if (spot) { spot.classList.add('mine'); $('mosaic').classList.add('finding'); light(spot); }
   // the address typed in the form (not a search of someone else's) marks a contribution as the visitor's own: once, if it is recent
   const own = isAddress($('addr').value.trim()) ? findReceipt(receipts, $('addr').value) : null;
   if (own && own.index === mine.index && Date.now() - new Date(own.at).getTime() < 48 * 3600e3) celebrate(own);
@@ -293,7 +354,7 @@ async function refresh() {
     const changed = t.receipts.length !== receipts.length || t.receipts.some((r, i) => receipts[i]?.contribution_hash !== r.contribution_hash);
     receipts = t.receipts;
     drawChain(t);
-    if (changed || first) { drawWall(first); drawStrip(); drawRecord(); drawYou(); }
+    if (changed || first) { drawWall(first); drawStrip(); drawRecord(); drawMosaic(); drawAllButton(); drawYou(); }
     first = false;
   } catch {
     if (first) $('tiles').replaceChildren(el('li', 'empty err', 'The chain could not be read here.'));
@@ -306,7 +367,7 @@ function drawCommand() {
   $('cmd-run').textContent = runCommand({ plat: $('plat').value, addr: $('addr').value, name: $('name').value, coordinator });
 }
 $('plat').value = platformGuess(navigator.userAgent, navigator.platform || '');
-$('share-page').href = pageShareUrl();
+$('share-page').href = pageShareUrl(document.documentElement.hasAttribute('data-closed'));
 // what was typed is kept in this browser only, so coming back after contributing finds you on the wall, with the share button
 const ME = 'tacit-praxis-me-v1';
 try { const m = JSON.parse(localStorage.getItem(ME) || '{}'); if (isAddress(m.addr)) $('addr').value = m.addr; if (typeof m.name === 'string') $('name').value = m.name.slice(0, 64); } catch { /* nothing kept */ }
