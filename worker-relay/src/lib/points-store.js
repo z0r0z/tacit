@@ -304,7 +304,7 @@ export function openStore(dbPath, { excluded = [] } = {}) {
       creator_awarded INTEGER NOT NULL DEFAULT 0
     );
 
-    -- .wei name registrations through zRouter (NameNFT) — see scanWeinameCycle. Mainnet only.
+    -- .wei name registrations through zRouter or WeiTerms (NameNFT) — see scanWeinameCycle. Mainnet only.
     CREATE TABLE IF NOT EXISTS weiname_cursor (
       id                 INTEGER PRIMARY KEY CHECK (id = 1),
       last_scanned_block INTEGER NOT NULL

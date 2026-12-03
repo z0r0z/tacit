@@ -12,7 +12,7 @@
 
 import { makeBtcWallet } from '/bitcoin-taproot-wallet.js';
 import { makeAdaptorBtcTx, tacitKit } from '/adaptor-btc-tx.js';
-import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=90794c9f';
+import { makeEsploraBtcChain } from '/fastbridge-btc.js?cb=a2ae8bc3';
 import { makeFastBridgeEvm, makeTxTracer, makeOwnLockFinder, makeNodeQuorum, TRACE_NODES } from '/fastbridge-evm.js?cb=de77400c';
 import { makeHttpCall } from '/fastbridge-reverse-client.js?cb=ab82771e';
 import { makeMailboxCall } from '/fastbridge-mailbox.js?cb=ac593593';
@@ -24,9 +24,9 @@ import { ETH_NODES, batchSize } from '/eth-nodes.js';
 import * as EN from '/eth-nodes.js';   // (a namespace: eth-nodes.js has no cache token)
 import { guardedStorage } from '/safe-storage.js';
 import { bodyType } from '/rpc-body.js';
-import { discoverProviders } from '/fast/discover.js?cb=2d816f92';
+import { discoverProviders } from '/fast/discover.js?cb=6873210f';
 import { keptStorage, saveCopy, loadCopy } from '/fast/pair-keep.js?cb=a8287ce3';
-import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=ea13d5dd';
+import { walletSettle, counterFor, EXPLORERS } from '/fast/wire.js?cb=e1991c0c';
 import { secp, sha256, keccak_256, hmac, bytesToHex } from '/vendor/tacit-deps.min.js';
 
 const enc = new TextEncoder();

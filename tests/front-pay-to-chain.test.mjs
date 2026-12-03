@@ -38,7 +38,7 @@ const E10 = 10n ** 10n, TAC = 10n ** 18n;
 const plain = (v, d) => { const s = BigInt(v).toString().padStart(d + 1, '0'), i = s.slice(0, -d), f = s.slice(-d).replace(/0+$/, ''); return f ? `${i}.${f}` : i; };
 const chainSaid = (m) => Object.assign(new Error(m), { said: true });
 
-const chainSrc = between(tacJs, 'function tacPayChainSize', '// Where the press was made', 'dapp/front/tac.js');
+const chainSrc = between(tacJs, 'function tacPayChainSize', 'function tacMoveGo(', 'dapp/front/tac.js');
 const outSrc = between(page, 'async function tokOutNow', 'const hxSendTokGo', 'dapp/index.html');
 
 // the Pay pool's press, against a pool holding `notes` (wei) with a relay fee of `fee`, a wallet that shows the TAC `lands` polls after the withdrawal.

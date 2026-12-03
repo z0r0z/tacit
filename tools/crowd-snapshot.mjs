@@ -4,6 +4,7 @@
 //   ceremonies      Tacit Praxis from its transcript; the finalized Groth16 ceremonies from the records in each final key's chain
 //   task masters    addresses with a credited task step
 //   TAC holders     how many wallets hold TAC on each chain
+//   card.png        the image a posted link shows, with the tally
 //   NFTs            the owner of every zOrg and Zombi, read from Ethereum
 // The short lists go into index.html between its markers; the long ones are pages of their own under lists/, which app.js draws into the
 // page when opened. Run it, then `npm run build`, and commit dapp/crowd/.
@@ -142,7 +143,7 @@ async function code() {
     writeFileSync(join(DIR, 'avatars', file), bytes);
     kept.add(file);
     const name = (user.name || '').trim(), bio = (user.bio || '').replace(/\S+@\S+\.\S+/g, '').replace(/\s+/g, ' ').trim();      // a profile's own line, without any mail address in it
-    cards.push(`<li${i === 0 ? ' class="lead"' : ''}><a href="https://github.com/${c.login}" target="_blank" rel="noopener noreferrer">
+    cards.push(`<li><a href="https://github.com/${c.login}" target="_blank" rel="noopener noreferrer">
   <img src="/crowd/avatars/${file}?v=${sha8(bytes)}" alt="" width="72" height="72"${i > 3 ? ' loading="lazy"' : ''} decoding="async">
   <span class="who"><b>@${c.login}</b>${name && name.toLowerCase() !== c.login.toLowerCase() ? `<span class="name">${esc(name)}</span>` : ''}</span>${bio ? `\n  <span class="bio">${esc(bio)}</span>` : ''}
   <span class="did"><span>${count(c.contributions, 'commit')}</span>${merged[c.login] ? `<span>${count(merged[c.login], 'merged PR')}</span>` : ''}</span>
@@ -200,7 +201,7 @@ async function praxis() {
     const text = `${esc(e.name || (e.addr ? short(e.addr) : `@${e.x}`))}${e.n > 1 ? ` <i>×${e.n}</i>` : ''}`;
     return `<li>${e.addr ? scan(e.addr, text) : e.x ? `<a href="https://x.com/${e.x}" target="_blank" rel="noopener noreferrer">${text}</a>` : `<span>${text}</span>`}</li>`;
   });
-  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')}. <a href="/praxis/">Contribute →</a></p>
+  put('praxis', `<p class="line" data-n="${t.receipts.length}">${count(t.receipts.length, 'contribution')}.</p>
 <ul class="chips">
 ${chips.map((c) => `  ${c}`).join('\n')}
 </ul>`);
@@ -333,8 +334,7 @@ async function holders() {
   <div class="chain"><img src="${icon}" alt="" width="52" height="52" loading="lazy" decoding="async">
     <p><b>${num(btc)}</b><span>TAC wallets on Bitcoin</span></p>
     <p class="links">${out(`https://tacitscan.io/assets/${asset}`, 'tacitscan')}${out(`https://uniscan.cc/tacit/${asset}`, 'Uniscan')}</p></div>
-</div>
-<a class="go" href="/govern/">Govern →</a>`);
+</div>`);
   console.log(`TAC: ${eth} Ethereum holders, ${btc} Bitcoin wallets ever`);
 }
 
@@ -425,5 +425,78 @@ put('totals', `<p class="tally"><b>${num(crowd)}</b><span>in the crowd</span></p
 </div>`);
 put('updated', `<p class="updated">Updated <time datetime="${day}">${day}</time></p>`);
 console.log(`crowd: ${crowd} (${addresses.size} addresses, ${others.size} other, ${attr('closed', 'ids')} ceremony keys and names)`);
+// ── the share image ──
+// card.png is what a link to the page shows when it is posted: the same tally, with some of the faces. Drawn in a browser (playwright-core,
+// or the one PLAYWRIGHT names); without one the image there is kept, and the run says so.
+async function card(crowd) {
+  let chromium;
+  try { ({ chromium } = await import(process.env.PLAYWRIGHT ? join(process.env.PLAYWRIGHT, 'index.mjs') : 'playwright-core')); }
+  catch { console.log('card: no playwright-core here; the share image is unchanged (set PLAYWRIGHT to redraw it)'); return; }
+  const data = (path, type) => `data:${type};base64,${readFileSync(path).toString('base64')}`;
+  const font = (family, style, weight, file) => `@font-face{font-family:'${family}';font-style:${style};font-weight:${weight};src:url('${data(join(ROOT, 'dapp', 'fonts', file), 'font/woff2')}')}`;
+  const files = (dir, re) => readdirSync(dir).filter((f) => re.test(f)).sort().map((f) => join(dir, f));
+  const type = (f) => (f.endsWith('.svg') ? 'image/svg+xml' : f.endsWith('.jpg') ? 'image/jpeg' : 'image/png');
+  const faces = [
+    ...files(join(DIR, 'avatars'), /\.(png|jpg)$/).map((f) => ({ f, round: true })),
+    ...[42, 7, 1337].map((id) => ({ f: join(DIR, 'art', `zorg-${id}.svg`) })),
+    ...['era-1', 'era-500', 'zorg-14'].map((n) => ({ f: join(ROOT, 'dapp', 'zombi', 'assets', 'nft', `${n}.png`) })),
+  ].map(({ f, round }) => `<img src="${data(f, type(f))}" class="${round ? 'round' : ''}">`).join('');
+  const stat = (n, words) => `<div><b>${num(n)}</b><span>${words}</span></div>`;
+  const html = `<!doctype html><meta charset="utf-8"><style>
+${font('Serif', 'normal', 400, 'instrument-serif-400-latin.woff2')}${font('Serif', 'italic', 400, 'instrument-serif-400i-latin.woff2')}${font('Mono', 'normal', 400, 'ibm-plex-mono-400-latin.woff2')}
+*{margin:0;box-sizing:border-box}
+body{width:1200px;height:630px;overflow:hidden;padding:52px 64px;display:flex;flex-direction:column;justify-content:space-between;background:#131417 radial-gradient(rgba(228,228,225,.1) 1px,transparent 1px) 0 0/24px 24px;color:#E4E4E1;font:20px/1.4 Mono}
+header{display:flex;align-items:center;justify-content:space-between}
+.brand{display:flex;align-items:center;gap:16px}.brand img{width:52px;height:52px;border-radius:50%}.brand b{font:italic 400 46px/1 Serif}
+.url{color:#9A9BA1}
+.tally{display:flex;align-items:baseline;gap:28px;white-space:nowrap}.tally b{font:400 230px/.9 Serif;letter-spacing:-.025em;font-variant-numeric:lining-nums tabular-nums}.tally span{font:italic 400 60px/1 Serif}
+.faces{display:flex;gap:12px}.faces img{width:64px;height:64px;border-radius:12px;image-rendering:pixelated}.faces img.round{border-radius:50%;image-rendering:auto}
+.stats{display:flex;justify-content:space-between;border-top:1px solid rgba(228,228,225,.18);padding-top:22px}.stats b{display:block;font:400 48px/1 Serif;font-variant-numeric:lining-nums}.stats span{color:#9A9BA1;font-size:17px}
+</style>
+<header><div class="brand"><img src="${data(join(ROOT, 'dapp', 'tac-logo-200.png'), 'image/png')}"><b>tacit</b></div><span class="url">tacit.finance/crowd</span></header>
+<div class="tally"><b>${num(crowd)}</b><span>in the crowd</span></div>
+<div class="faces">${faces}</div>
+<div class="stats">${stat(attr('swarm'), 'in the swarm')}${stat(attr('praxis') + attr('closed'), 'ceremony contributions')}${stat(attr('holders'), 'TAC wallets')}${stat(attr('nfts'), 'NFT wearers')}${stat(attr('people'), 'code contributors')}</div>`;
+  const browser = await chromium.launch();
+  try {
+    const tab = await browser.newPage({ viewport: { width: 1200, height: 630 } });
+    await tab.setContent(html, { waitUntil: 'load' });
+    await tab.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map((i) => i.decode())); });
+    const bytes = await tab.screenshot({ type: 'png' });
+    writeFileSync(join(DIR, 'card.png'), bytes);
+    const url = `https://tacit.finance/crowd/card.png?v=${sha8(bytes)}`;
+    page = page.replace(/((?:property="og:image"|name="twitter:image") content=")[^"]*(")/g, `$1${url}$2`);
+    console.log(`card: ${Math.round(bytes.length / 1024)} KB`);
+  } finally { await browser.close(); }
+}
+await card(crowd);
+
+// ── the faces: under the number here, and the preview on the front page ──
+const asset = (url) => `${url}?v=${sha8(readFileSync(join(ROOT, 'dapp', ...url.slice(1).split('/'))))}`;
+const avatars = readdirSync(join(DIR, 'avatars')).filter((f) => /\.(png|jpg)$/.test(f)).sort().map((f) => ({ src: asset(`/crowd/avatars/${f}`), round: true }));
+const zorgs = [42, 7, 1337, 2500, 100].map((id) => ({ src: asset(`/crowd/art/zorg-${id}.svg`) }));
+const zombis = ['era-1', 'era-500', 'era-2500', 'era-7777', 'zorg-14'].map((n) => ({ src: asset(`/zombi/assets/nft/${n}.png`) }));
+const pics = (list, size) => list.map((f) => `<img src="${f.src}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async"${f.round ? ' class="round"' : ''}>`).join('');
+put('faces', `<div class="faces" aria-hidden="true">${pics([...avatars, ...zorgs, ...zombis], 52)}</div>`);
+
+const FRONT = join(ROOT, 'dapp', 'index.html');
+const cwTile = (key, art, n, words) => `    <li><a href="/crowd/#${key}"><span class="cw-art" aria-hidden="true">${art}</span><b>${n}</b><span class="cw-w">${words}</span></a></li>`;
+const logos = ['src-co.svg', 'dnzn-labs.png'].map((f) => ({ src: asset(`/crowd/logos/${f}`) }));
+const front = `<section class="cw" aria-labelledby="cw-h">
+  <div class="cw-h"><h2 class="ig-k" id="cw-h">Community</h2><a href="/crowd/">${num(crowd)} in the crowd →</a></div>
+  <ul class="cw-l">
+${[
+    cwTile('code', pics(avatars.slice(0, 5), 36), num(attr('people')), 'GitHub contributors'),
+    cwTile('nodes', pics(logos, 36), num(logos.length), 'nodes: SRC CO and DNZN LABS'),
+    cwTile('swarm', pics(zorgs, 36), num(attr('swarm')), 'in the prover swarm'),
+    cwTile('nfts', pics(zombis, 36), num(attr('nfts')), 'NFT wearers'),
+  ].join('\n')}
+  </ul>
+</section>`;
+const home = readFileSync(FRONT, 'utf8');
+const mark = blockRe('crowd-preview');
+if (!mark.test(home)) throw new Error('the front page has no crowd-preview markers');
+writeFileSync(FRONT, home.replace(mark, (m, ind, begin) => `${ind}${begin}\n${front.replace(/^/gm, ind)}\n${ind}<!-- crowd-preview:end -->`));
+
 writeFileSync(PAGE, page);
 console.log('→ dapp/crowd/');

@@ -1,4 +1,4 @@
-// The admin deploy pages (gas relay, proof market, tacit chain, token pools) wait for the receipt of the transaction their wallet sent, by its hash. A speed-up or cancel in the wallet sent
+// The admin deploy pages (gas relay, tacit chain, token pools) wait for the receipt of the transaction their wallet sent, by its hash. A speed-up or cancel in the wallet sent
 // another at the same nonce and the first hash never confirmed, so the page said "No receipt yet" after the deploy had landed. Their CSP allows no module, so each carries the same short
 // copy of dapp/activity.js waitMined. The real source is cut out of each page and run over a fake chain.
 //   node --test tests/admin-pages-wait.test.mjs
@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chain, whenLooked } from './fake-eth-chain.mjs';
 
-const PAGES = ['gas-relay', 'proof-market', 'tacit-chain', 'token-pools'];
+const PAGES = ['gas-relay', 'tacit-chain', 'token-pools'];
 const text = (f) => readFileSync(new URL(`../dapp/admin/${f}/index.html`, import.meta.url), 'utf8');
 const cutHelper = (s) => { const a = s.indexOf('async function waitMined('), b = s.indexOf('\n}\n', a); assert.ok(a > 0 && b > a, 'waitMined is in the page'); return s.slice(a, b + 3); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

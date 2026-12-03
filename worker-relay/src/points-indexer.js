@@ -32,7 +32,9 @@ import { createLp } from './lib/points-lp-service.js';
 import { createTokPool } from './lib/points-tokpool-service.js';
 import { parseTokPools } from './lib/points-tokpool.js';
 import { createMine } from './lib/points-mine-service.js';
-import { createBtcHold, btcHoldReaders } from './lib/points-btchold-service.js';
+import { createBtcHold, btcHoldReaders, backPayCfg } from './lib/points-btchold-service.js';
+import { chainBinding } from './lib/points-btchold.js';
+import { createBtcPool, btcPoolReaders } from './lib/points-btcpool.js';
 import { makeLoopWatchdog } from './lib/loop-watchdog.js';
 import { makeStageRunner } from './lib/stage-runner.js';
 import { parseLpSchedule, parseLpPools, parseLpSettings, parseLpFarms } from './lib/points-lp.js';
@@ -635,14 +637,14 @@ function pointsForWeiname(amountWei, priorCount) {
   return (Number(amountWei) / 1e18) * CFG.pointsBasePerWeiname * earlyAdopterBonus(priorCount);
 }
 
-// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow). Mainnet
-// only. zRouter pays its whole ETH balance into NameNFT.reveal{value}, then transfers the new tokenId to the
-// real registrant — so the signal is NameNFT's own NameRegistered(tokenId, label, owner, expiresAt) with
-// owner == zRouter (the router registers, then hands it off), paired by tokenId with a same-tx ERC-721
-// Transfer(from=zRouter, to=recipient, id=tokenId) for who actually receives it (falls back to the
-// transaction's own signer if no such Transfer is found). Same Blockscout-pagination approach as PM/
-// CollateralEngine/Privacy Pools, for the same reason: this address's own eth_getLogs range could hit the
-// same RPC cap on a cold-start backfill.
+// A sixth way to earn points: registering a .wei name through zRouter (NameNFT's revealName flow), or for several
+// years at once through WeiTerms (wei.domains' helper). Mainnet only. Either contract pays NameNFT, registers the
+// name as itself and then transfers the new tokenId to the real registrant — so the signal is NameNFT's own
+// NameRegistered(tokenId, label, owner, expiresAt) with owner == one of them, paired by tokenId with a same-tx
+// ERC-721 Transfer(from=that contract, to=recipient, id=tokenId) for who actually receives it (falls back to the
+// transaction's own signer if no such Transfer is found). A later renewal registers nothing and is not counted.
+// Same Blockscout-pagination approach as PM/CollateralEngine/Privacy Pools, for the same reason: this address's own
+// eth_getLogs range could hit the same RPC cap on a cold-start backfill.
 //
 // Unlike wrap/sweep, this ETH is spent for good — NameNFT keeps it outright, there's no round trip a farmer
 // could loop — so this scores immediately with no gaming mitigation needed, and a free .id.wei name (0 ETH
@@ -653,7 +655,8 @@ async function scanWeinameCycle(store) {
   let newestSeen = null;
   let params = '';
   const registeredCandidates = [];
-  const transfersByTx = new Map(); // tx_hash -> Map(tokenId -> recipient)
+  const transfersByTx = new Map(); // tx_hash -> Map(`from:tokenId` -> recipient)
+  const registrars = new Set([ADDR.zRouter, ADDR.weiTerms].map((a) => a.toLowerCase()));
 
   for (;;) {
     const res = await blockscoutFetch(`${PP_BLOCKSCOUT_BASE}/addresses/${ADDR.nameNft}/logs${params}`);
@@ -674,11 +677,11 @@ async function scanWeinameCycle(store) {
       const method = item.decoded.method_call;
       const p = Object.fromEntries(item.decoded.parameters.map((x) => [x.name, x.value]));
       const blockTime = Math.floor(new Date(item.block_timestamp).getTime() / 1000);
-      if (method.startsWith('NameRegistered(') && String(p.owner).toLowerCase() === ADDR.zRouter.toLowerCase()) {
-        registeredCandidates.push({ item, tokenId: String(p.tokenId), blockNumber, blockTime });
-      } else if (method.startsWith('Transfer(') && String(p.from).toLowerCase() === ADDR.zRouter.toLowerCase()) {
+      if (method.startsWith('NameRegistered(') && registrars.has(String(p.owner).toLowerCase())) {
+        registeredCandidates.push({ item, tokenId: String(p.tokenId), registrar: String(p.owner).toLowerCase(), blockNumber, blockTime });
+      } else if (method.startsWith('Transfer(') && registrars.has(String(p.from).toLowerCase())) {
         const byToken = transfersByTx.get(item.transaction_hash) ?? new Map();
-        byToken.set(String(p.id), String(p.to).toLowerCase());
+        byToken.set(`${String(p.from).toLowerCase()}:${String(p.id)}`, String(p.to).toLowerCase());
         transfersByTx.set(item.transaction_hash, byToken);
       }
     }
@@ -699,9 +702,9 @@ async function scanWeinameCycle(store) {
   if (capToBoostCoverage(newestCandidate) < newestCandidate) return;
 
   let priorCount = store.countByActivity('weiname');
-  for (const { item, tokenId, blockNumber, blockTime } of registeredCandidates) {
+  for (const { item, tokenId, registrar, blockNumber, blockTime } of registeredCandidates) {
     const txHash = item.transaction_hash;
-    const recipient = transfersByTx.get(txHash)?.get(tokenId);
+    const recipient = transfersByTx.get(txHash)?.get(`${registrar}:${tokenId}`);
     let depositor;
     if (recipient) {
       depositor = recipient;
@@ -716,14 +719,16 @@ async function scanWeinameCycle(store) {
     // separate internal transfer before zRouter sweeps that refund out to the buyer — so a plain zRouter→NameNFT
     // sum counts the gross amount forwarded, not the net amount actually kept, whenever a reveal executes for
     // less than the router's balance at call time (premium decay between quote and mining, or dust left over
-    // from an earlier leg of the same multicall). Same grace window and fail-closed direction as the V4
+    // from an earlier leg of the same multicall). WeiTerms the same way: it sends the whole payment to the reveal,
+    // gets the excess back, then pays each further year's renewal, so what NameNFT keeps from it is every year's
+    // fee. Same grace window and fail-closed direction as the V4
     // settlement check: a fresh lookup that's genuinely still unindexed retries the whole cycle, but past 30
     // minutes from this registration's own block, treat it as unresolved and skip crediting for it rather than
     // guessing (a registration itself is never in doubt — NameRegistered came from NameNFT's own canonical
     // address — only how much ETH it cost is uncertain here).
     let amountWei;
     try {
-      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, ADDR.zRouter, ADDR.nameNft);
+      const { net, indexed } = await internalEthTransferNet(PP_BLOCKSCOUT_BASE, txHash, registrar, ADDR.nameNft);
       if (!indexed) throw new Error(`internal-transactions not yet indexed for ${txHash}`);
       amountWei = net;
     } catch (err) {
@@ -1907,6 +1912,39 @@ function startHttp(store, evmState) {
         res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '60'); res.end(JSON.stringify(r.body));
         return;
       }
+      // /tethbtc/back: the back payment's record, once it is made
+      if (url.pathname === '/tethbtc/back') {
+        const kept = btcholdBack?.dayRecord(btcholdBack.day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not paid yet' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day: btcholdBack.day, ...kept }));
+        return;
+      }
+      // tETH put in the Bitcoin tETH pool (lib/points-btcpool.js): the same routes under /tethbtc/pool.
+      if (url.pathname === '/tethbtc/pool/register') {
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'POST a registration' })); return; }
+        if (!btcpool) { res.statusCode = 404; res.end(JSON.stringify({ error: 'not enabled' })); return; }
+        const r = await btcpool.register(await readJson(req), { client: clientKey(req) });
+        res.statusCode = r.status; if (r.status === 429) res.setHeader('Retry-After', '60'); res.end(JSON.stringify(r.body));
+        return;
+      }
+      const tblRoute = url.pathname.match(/^\/tethbtc\/pool(?:\/day\/(\d{1,6}))?$/);
+      if (tblRoute) {
+        if (!tblRoute[1]) {
+          res.setHeader('Cache-Control', 'public, max-age=30');
+          const address = /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null;
+          if (!btcpool || !btcpoolPay) { res.end(JSON.stringify({ enabled: false })); return; }
+          const pay = btcpoolPay.view({ address }), { units, pending, pendingUnits, ...totals } = btcpool.view({ address });
+          res.end(JSON.stringify({ enabled: pay.enabled, endSec: pay.endSec, pocket: pay.pocket, terms: pay.terms, next: pay.next, lastPaidDay: pay.lastPaidDay, ...totals,
+            ...(pay.account ? { account: { ...pay.account, units: units ?? 0, pending: pending ?? 0, pendingUnits: pendingUnits ?? 0 } } : {}) }));
+          return;
+        }
+        const day = Number(tblRoute[1]), kept = btcpoolPay?.dayRecord(day);
+        if (!kept) { res.statusCode = 404; res.end(JSON.stringify({ error: 'no record for that day' })); return; }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.end(JSON.stringify({ day, ...kept }));
+        return;
+      }
       const tbRoute = url.pathname.match(/^\/tethbtc(?:\/day\/(\d{1,6}))?$/);
       if (tbRoute) {
         if (!tbRoute[1]) {
@@ -1914,9 +1952,12 @@ function startHttp(store, evmState) {
           const address = /^0x[0-9a-fA-F]{40}$/.test(url.searchParams.get('address') ?? '') ? url.searchParams.get('address') : null;
           if (!btchold || !btcholdPay) { res.end(JSON.stringify({ enabled: false })); return; }
           const pay = btcholdPay.view({ address }), held = btchold.view({ address });
-          const { units, ...totals } = held;
+          const back = btcholdBack?.view({ address });
+          const { units, pending, pendingUnits, ...totals } = held;
           res.end(JSON.stringify({ enabled: pay.enabled, endSec: pay.endSec, pocket: pay.pocket, terms: pay.terms, next: pay.next, lastPaidDay: pay.lastPaidDay, ...totals,
-            ...(pay.account ? { account: { ...pay.account, units: units ?? 0 } } : {}) }));
+            ...(back ? { back: { day: btcholdBack.day, first: btcholdBack.first, pocket: back.pocket, capWeiPerPoint: String(btcholdBack.capWeiPerPoint), paid: btcholdBack.paid() } } : {}),
+            // what an address has been credited is the campaign's days and its back pay together
+            ...(pay.account ? { account: { ...pay.account, creditedWei: String(BigInt(pay.account.creditedWei) + BigInt(back?.account?.creditedWei ?? 0)), units: units ?? 0, pending: pending ?? 0, pendingUnits: pendingUnits ?? 0 } } : {}) }));
           return;
         }
         const day = Number(tbRoute[1]), kept = btcholdPay?.dayRecord(day);
@@ -2139,9 +2180,10 @@ function setupTasks(store) {
 }
 
 // The liquidity campaign (lib/points-lp-service.js): off unless POINTS_LP_SCHEDULE, POINTS_LP_POOLS, POINTS_LP_POCKET_WEI and POINTS_LP_END_SEC are set.
-let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null;
-// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining and tETH held on Bitcoin.
-const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay].filter(Boolean);
+let lp = null, lpFarms = [], tokpool = null, mine = null, ceremony = null, btchold = null, btcholdPay = null, btcholdBack = null, btcpool = null, btcpoolPay = null;
+// Every campaign paid from a pocket of its own: the liquidity campaign, its virtual farms, the token pools' campaign, proof mining, tETH held on Bitcoin and tETH
+// in the Bitcoin pool.
+const lpCampaigns = () => [lp, ...lpFarms, tokpool, mine, ceremony, btcholdPay, btcholdBack, btcpoolPay].filter(Boolean);
 // What the campaigns have yet to credit (a pocket less what it has paid, while the campaign runs): the distributor holds it for them, so the
 // headroom that is the regular pot's is what is left after it.
 function lpFundingFields(funding) {
@@ -2251,12 +2293,45 @@ function setupBtcHold(store) {
   const schedule = parseLpSchedule(CFG.pointsTethbtcSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_SCHEDULE')));
   const set = parseLpSettings({ pocket: CFG.pointsTethbtcPocket, endSec: CFG.pointsTethbtcEndSec }, (m) => log(m.replace(/POINTS_LP_/g, 'POINTS_TETHBTC_')));
   if (!set || !CFG.pointsProgramStartSec || !schedule.length) return null;
-  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi }), endSec: set.endSec, log });
+  const service = createBtcHold({ store, readers: btcHoldReaders({ api: CFG.pointsTethbtcApi, client: publicClient, pool: ADDR.pool }), binding: chainBinding(1, ADDR.pool), endSec: set.endSec, log });
   const campaign = createMine({
     ...lpDeps(store), fetchJson: async (url) => service.tally(Number(new URL(url).searchParams.get('day'))),
     cfg: { schedule, feedUrl: 'btchold://tally', pocketWei: set.pocketWei, endSec: set.endSec, campaign: { name: 'tethbtc', prefix: 'tb:', table: 'tb', label: 'tETH on Bitcoin' } },
   });
   log(`tETH on Bitcoin campaign on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
+  let back = null;
+  try { back = setupBtcHoldBack(store, service, schedule[0].fromDay + 1); } catch (err) { log('tETH on Bitcoin back pay not started:', err?.message || err); }
+  return { service, campaign, back };
+}
+
+// Back pay for tETH held there before the campaign's first earning day (`first`): the same engine run for one day, its tally the days held before then. Off unless
+// POINTS_TETHBTC_BACK is "<day>:daily=<TAC budget>,cap=<TAC per 0.001 tETH a day>": that day's end is the last to join by, and it is paid once the day is over,
+// pro rata if the budget would not cover everyone at the cap.
+function setupBtcHoldBack(store, service, first) {
+  const [terms] = parseLpSchedule(CFG.pointsTethbtcBack, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_BACK')));
+  if (!terms || terms.off || terms.fromDay < first) return null;
+  const pay = createMine({ ...lpDeps(store), fetchJson: async (url) => service.backTally(Number(new URL(url).searchParams.get('day')), first), cfg: backPayCfg(terms) });
+  const paid = () => (pay.view().lastPaidDay ?? 0) >= terms.fromDay;
+  log(`tETH on Bitcoin back pay on: ${formatTac(terms.dailyWei)} TAC, join by ${new Date((terms.fromDay + 1) * 86400000 - 1000).toISOString()}`);
+  // once paid, nothing is left to hold for it: the funding report stops counting what the budget did not use
+  return { ...pay, day: terms.fromDay, first, capWeiPerPoint: terms.capWeiPerUsdDay, paid, get pocketWei() { return paid() ? pay.credited() : pay.pocketWei; } };
+}
+
+// tETH put in the Bitcoin tETH pool (lib/points-btcpool.js): depositors register their adds, and a feed campaign pays them from a pocket of its own for as long as
+// each share stays in. Off unless POINTS_TETHBTC_LP_SCHEDULE and _LP_POCKET_WEI are set, with the held-tETH campaign's end (POINTS_TETHBTC_END_SEC).
+// POINTS_TETHBTC_LP_SCHEDULE has the same form as POINTS_TETHBTC_SCHEDULE.
+function setupBtcPool(store) {
+  const schedule = parseLpSchedule(CFG.pointsTethbtcLpSchedule, (m) => log(m.replace('POINTS_LP_SCHEDULE', 'POINTS_TETHBTC_LP_SCHEDULE')));
+  if (!schedule.length || !CFG.pointsProgramStartSec) return null;
+  const set = parseLpSettings({ pocket: CFG.pointsTethbtcLpPocket, endSec: CFG.pointsTethbtcEndSec }, (m) => log(m.replace('POINTS_LP_POCKET_WEI', 'POINTS_TETHBTC_LP_POCKET_WEI').replace('POINTS_LP_END_SEC', 'POINTS_TETHBTC_END_SEC')));
+  if (!set) return null;
+  const poolId = CFG.pointsTethbtcLpPool;
+  const service = createBtcPool({ store, readers: btcPoolReaders({ api: CFG.pointsTethbtcApi, poolId }), poolId, endSec: set.endSec, log });
+  const campaign = createMine({
+    ...lpDeps(store), fetchJson: async (url) => service.tally(Number(new URL(url).searchParams.get('day'))),
+    cfg: { schedule, feedUrl: 'btcpool://tally', pocketWei: set.pocketWei, endSec: set.endSec, campaign: { name: 'tethbtcpool', prefix: 'tbl:', table: 'tbl', label: 'tETH in the Bitcoin pool' } },
+  });
+  log(`tETH in the Bitcoin pool campaign on: pocket ${formatTac(set.pocketWei)} TAC, until ${new Date(set.endSec * 1000).toISOString()}`);
   return { service, campaign };
 }
 
@@ -2314,7 +2389,8 @@ async function main() {
   try { tokpool = setupTokPool(store); } catch (err) { log("token pools' campaign not started:", err?.message || err); tokpool = null; }
   try { mine = setupMine(store); } catch (err) { log('proof mining not started:', err?.message || err); mine = null; }
   try { ceremony = setupMine(store, 'ceremony'); } catch (err) { log('ceremony points not started:', err?.message || err); ceremony = null; }
-  try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = null; }
+  try { const b = setupBtcHold(store); btchold = b?.service ?? null; btcholdPay = b?.campaign ?? null; btcholdBack = b?.back ?? null; } catch (err) { log('tETH on Bitcoin campaign not started:', err?.message || err); btchold = btcholdPay = btcholdBack = null; }
+  try { const b = setupBtcPool(store); btcpool = b?.service ?? null; btcpoolPay = b?.campaign ?? null; } catch (err) { log('tETH in the Bitcoin pool campaign not started:', err?.message || err); btcpool = btcpoolPay = null; }
   startHttp(store, evmState);
 
   // One loop runs every scanner, the daily settlement and every campaign's payout in turn, so a call that never answers would hold all of them back
@@ -2423,9 +2499,12 @@ async function main() {
     } catch (err) {
       log('settle cycle failed:', err?.message || err);
     }
+    // tETH on Bitcoin notes registered before the proof reached them join once it has (lib/points-btchold-service.js)
+    if (btchold) { wd.stage('tethbtc-verify'); try { await stage('tethbtc-verify', () => btchold.verifyPending()); } catch (err) { log('tETH on Bitcoin: waiting notes not checked:', err?.message || err); } }
+    if (btcpool) { wd.stage('tethbtc-pool-verify'); try { await stage('tethbtc-pool-verify', () => btcpool.verifyPending()); } catch (err) { log('tETH in the Bitcoin pool: waiting deposits not checked:', err?.message || err); } }
     wd.stage('campaigns');
     // After the regular settlement, which comes first: the campaign's own scan and credits can wait a cycle, the daily pot cannot.
-    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
+    for (const c of lpCampaigns()) { try { await stage(`campaign-${c === tokpool ? 'tokpool' : c === mine ? 'mine' : c === ceremony ? 'ceremony' : c === btcholdPay ? 'tethbtc' : c === btcholdBack ? 'tethbtc-back' : c === btcpoolPay ? 'tethbtc-pool' : c.name ? `farm-${c.name}` : 'lp'}`, () => c.cycle()); } catch (err) { log(`${c === tokpool ? "token pools' campaign" : c === mine ? 'proof mining' : c === ceremony ? 'ceremony points' : c === btcholdPay ? 'tETH on Bitcoin' : c === btcholdBack ? 'tETH on Bitcoin back pay' : c === btcpoolPay ? 'tETH in the Bitcoin pool' : c.name ? `virtual farm "${c.name}"` : 'liquidity campaign'} cycle failed:`, err?.message || err); } }
     wd.stage('holding');
     if (holding) { try { await stage('holding', () => holding.cycle()); } catch (err) { log('holding cycle failed:', err?.message || err); } }
     wd.stage('sleep');

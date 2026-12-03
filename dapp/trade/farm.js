@@ -258,7 +258,7 @@ export function mountFarm(host, ctx) {
     say(at, 'Confirm in your wallet…');
     const hash = await wallet.sendTx({ to: FARM, data: tx.data, value: tx.value || 0n, from });
     say(at, `${label}… ${txLink(hash)}`);
-    const r = await wallet.receipt(hash).catch((e) => { throw Object.assign(e, { sentHash: hash }); });
+    const r = await wallet.receipt(hash).catch((e) => { throw e?.replaced ? e : Object.assign(e, { sentHash: hash }); });
     if (r.status !== '0x1') throw new Error(`The transaction failed (${hash.slice(0, 10)}…). Nothing was lost but its network fee.`);
     return { hash, r };
   }
@@ -311,7 +311,7 @@ export function mountFarm(host, ctx) {
       const { hash } = await send(tx, 'Farming', status, from);
       ethIn.value = ''; tacIn.value = ''; F.q = null; rc.hidden = true;
       say(status, `<span class="ok">Farming.</span> TAC streams to you every second. ${txLink(hash)}`);
-      onDone();
+      onDone('deposit');
     });
   };
 

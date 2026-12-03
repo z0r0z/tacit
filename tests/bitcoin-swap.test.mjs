@@ -15,8 +15,10 @@ globalThis.prompt = () => null; globalThis.alert = () => {}; globalThis.confirm 
 globalThis.__TACIT_NO_INIT__ = true;
 store.set('tacit-network-v1', 'signet');
 
+import { createHash } from 'node:crypto';
 import * as secp from '@noble/secp256k1';
 import { hexToBytes, bytesToHex } from '@noble/hashes/utils';
+import { ripemd160 } from '@noble/hashes/ripemd160';
 
 const dapp = await import('../dapp/tacit.js');
 
@@ -69,6 +71,22 @@ const envelopeOf = (tx) => {
   return Buffer.concat(pushes.slice(3));
 };
 let chainTxs = new Map(), receiptUtxos = [];
+// a segwit transaction's id: the double SHA-256 of it without the marker, flag and witnesses
+const dsha = (hex) => {
+  const b = Buffer.from(hex, 'hex'); let o = 6;
+  const vi = () => { const f = b[o++]; if (f < 0xfd) return f; const n = f === 0xfd ? 2 : 4; const v = b.readUIntLE(o, n); o += n; return v; };
+  const start = o; let ni = vi(); const nin = ni; for (let k = 0; k < ni; k++) { o += 36; const sl = vi(); o += sl + 4; }
+  const no = vi(); for (let k = 0; k < no; k++) { o += 8; const sl = vi(); o += sl; }
+  const body = b.subarray(start, o);
+  for (let k = 0; k < nin; k++) for (let n = vi(), j = 0; j < n; j++) { const l = vi(); o += l; }
+  const plain = Buffer.concat([b.subarray(0, 4), body, b.subarray(o)]);
+  const h = (x) => createHash('sha256').update(x).digest();
+  return Buffer.from(h(h(plain))).reverse().toString('hex');
+};
+let hints = [], hintRefusals = 0;
+const outspends = new Map();
+let swapReveal = null;
+const ownScript = () => `0014${bytesToHex(ripemd160(createHash('sha256').update(dapp.wallet.pub).digest()))}`;
 
 let head = { projected: { reserve_a: String(RA), reserve_b: String(RB) }, pending_count: 0 }, broadcasts = [], pools = [{ pool_id: POOL_ID, asset_a: TETH, asset_b: TAC, reserve_a: String(RA), reserve_b: String(RB), fee_bps: 30, validation: 'xcurve-verified' }];
 newCoins();
@@ -90,10 +108,11 @@ globalThis.fetch = async (url, opts = {}) => {
     if (posts === rejectAt || inputsOf(opts.body).some((k) => gone.has(k))) return new Response('sendrawtransaction RPC error: {"code":-26,"message":"insufficient fee, rejecting replacement ' + '0'.repeat(64) + ', less fees than conflicting txs; 0.000005 < 0.00001"}', { status: 400 });
     broadcasts.push(opts.body); return new Response('0'.repeat(64), { status: 200 });
   }
-  if (/\/tx\/[0-9a-f]{64}\/outspend\/\d+$/.test(u)) return json({ spent: false });
+  if (/\/tx\/[0-9a-f]{64}\/outspend\/\d+$/.test(u)) { const m = u.match(/tx\/([0-9a-f]{64})\/outspend\/(\d+)$/); return json(outspends.get(`${m[1]}:${m[2]}`) || { spent: false }); }
   if (method === 'GET' && /\/tx\/[0-9a-f]{64}$/.test(u)) return broadcasts.length ? json({ txid: u.slice(-64), status: { confirmed: false }, vout: [], vin: [] }) : json({ error: 'Not found' }, 404);
   if (u.includes('/blocks/tip/height')) return new Response('800000', { status: 200 });
   if (u.includes('/amm/swap-accepted')) return json(swapAccepted);
+  if (u.includes('/amm/swap-hint')) { hints.push(JSON.parse(opts.body).txid); return hintRefusals-- > 0 ? json({ error: 'tx not found on mainnet' }, 404) : json({ ok: true }); }
   return json({ error: 'mock: no handler for ' + u }, 404);
 };
 let swapAccepted = { accepted: false };
@@ -122,6 +141,10 @@ console.log('\nThe fees:');
   ok('it asks for sats in whole 500s, with room beyond the fees', need % 500 === 0 && need >= 3900, String(need));
 }
 
+// Pool swaps and adds use only notes reflection tracks: every note in this file is tracked unless a case says otherwise.
+const ALL_TRACKED = { get: () => ({ tracked: true }), size: 1 };
+dapp._testSetTrackedNotes(ALL_TRACKED);
+
 console.log('\nThe swap refuses before it sends anything:');
 {
   broadcasts = [];
@@ -133,14 +156,41 @@ console.log('\nThe swap refuses before it sends anything:');
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
 }
 
+console.log('\nA pool swap whose notes reflection does not track:');
+{
+  newCoins();
+  dapp._testSetTrackedNotes({ get: () => null, size: 0 });
+  ok('is refused before anything is sent, in plain words', await refuses(() => dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }), /can't be used in the pool right now/));
+  ok('and nothing was broadcast', broadcasts.length === 0, `${broadcasts.length}`);
+  dapp._testSetTrackedNotes(ALL_TRACKED);
+}
+
+console.log('\nThe replay check reads the chain height:');
+{
+  const c = await dapp.bitcoinPoolCheck(POOL_ID);
+  ok('the pool replay gets a block height and goes on (it gave up here, silently, until 2026-12-02)', !/tip height/i.test(String(c.reason || '')), JSON.stringify(c, (k, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 200));
+}
+
 console.log('\nA swap that goes out:');
 {
-  newCoins(); const stages = [];
+  newCoins(); const stages = []; hints = []; hintRefusals = 1;
   const r = await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n, onProgress: (s) => stages.push(s) });
   ok('it reports the check, the preparation and the send', ['check', 'prepare', 'send'].every((s) => stages.includes(s)), stages.join());
   ok('a note of exactly that amount needs no cutting: no prep transaction', r.prepTxid === null);
   ok('a commit and then a reveal are broadcast', broadcasts.length === 2, `${broadcasts.length} broadcasts`);
   ok('it returns the reveal\'s id and the floor it sent', typeof r.revealTxid === 'string' && r.revealTxid.length === 64 && r.floor === 16398524n, `${r.revealTxid} ${r.floor}`);
+  // the fee follows the next-block rate (10 sat/vB in this market, where the within-an-hour rate is 2)
+  {
+    const commit = esploraOf(broadcasts[0], '0'.repeat(64)), reveal = esploraOf(broadcasts[1], r.revealTxid);
+    swapReveal = reveal;
+    // the sats change of the first transaction comes back to the key's own address, never to its Taproot address (where nothing counts it)
+    ok('the swap\'s sats change goes to the key\'s own address', commit.vout.length === 2 && commit.vout[1].scriptpubkey === ownScript(), commit.vout[1]?.scriptpubkey);
+    const paid = commit.vout[0].value + 546 - reveal.vout.reduce((t, o) => t + o.value, 0), need = await dapp.bitcoinSwapFundsNeeded();
+    ok('a swap is built at the next-block rate, and asks for sats at it', paid >= 3000 && need >= 16000, `reveal fee ${paid}, asks ${need}`);
+  }
+  // the API often has not seen the transaction yet when the notice arrives: it is told again until it takes it
+  await new Promise((res) => setTimeout(res, 3000));
+  ok('a pending-swap notice the API cannot take yet (404) is sent again, and stops once taken', hints.length === 2 && hints.every((h) => h === r.revealTxid), `${hints.length} sends`);
 }
 
 console.log('\nA swap from a bigger note:');
@@ -176,6 +226,18 @@ console.log('\nWhat a swap paid to the Taproot address:');
   swapAccepted = { accepted: true, outcome: 'pass_through', delta_out_actual: null, receipt: null, pass_reason: 'floor miss', refund_amount: '2000' };
   dapp.clearValidatorCaches();
   ok('a swap that was refunded has no receipt to list', (await dapp.swapReceiptNotes()).length === 0);
+  {
+    // a refund as the pool records it: what was paid in, back in the same output, committed under the swap's own blinding
+    const rw = await import('../dapp/bulletproofs.js'), dec = (await import('../worker/src/index.js')).decodeTSwapVarPayload(new Uint8Array(env));
+    const back = Buffer.from(rw.pedersenCommit(2000n, BigInt('0x' + dec.r_receipt)).toRawBytes(true)).toString('hex');
+    swapAccepted = { accepted: true, outcome: 'passthrough', delta_out_actual: null, refund_amount: '2000', pass_reason: 'slippage', receipt: { asset_id: TETH, commitment: back } };
+    dapp.clearValidatorCaches();
+    const got = await dapp.swapReceiptNotes();
+    ok('a refunded swap\'s tokens are listed where they landed, with the token paid in', got.length === 1 && got[0].vout === 1 && got[0].amount === 2000n && got[0].assetIdHex === TETH, got.map((n) => `${n.amount} ${n.assetIdHex.slice(0, 6)}`).join());
+    swapAccepted = { ...swapAccepted, refund_amount: '2001' };
+    dapp.clearValidatorCaches();
+    ok('and not at an amount the output does not commit to', (await dapp.swapReceiptNotes()).length === 0);
+  }
   receiptUtxos = [{ txid: 'ab'.repeat(32), vout: 1, value: 546, status: { confirmed: true } }];
   ok('an output of some other transaction is not a swap\'s receipt', (await dapp.swapReceiptNotes()).length === 0);
   receiptUtxos = [];
@@ -196,6 +258,26 @@ console.log('\nThe chain API is a moment behind (it still lists what the cut spe
   ok('and nothing more was sent', broadcasts.length === 4, `${broadcasts.length} broadcasts`);
 }
 
+// mainnet 2026-12-02: a key whose plain sats are ONE coin. The cut spends it, and the explorer does not list the cut's change for a while.
+console.log('\nOne coin of sats, and the explorer has not listed the cut\'s change yet:');
+for (const lag of [false, true]) {
+  dapp._testClearRecentSpends(); newCoins(); apiLags = lag; FUNDING = [FUNDING[0]];
+  dapp._testSetScanHoldingsOverride(() => new Map([[TETH, { balance: 5000n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: 5000n, blinding: BLINDING }] }]]));
+  let err = null;
+  try { await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }); } catch (e) { err = e; }
+  const cutCommit = broadcasts[0] ? dsha(broadcasts[0]) : '';
+  ok(`one press cuts and swaps${lag ? ' (the spent coin still listed too)' : ''}`, !err && broadcasts.length === 4, err ? String(err.message) : `${broadcasts.length} broadcasts`);
+  ok('the swap\'s commit pays from the cut\'s own change', !err && inputsOf(broadcasts[2])[0] === `${cutCommit}:1`, !err ? `${inputsOf(broadcasts[2])[0]} vs ${cutCommit}:1` : '');
+}
+{
+  dapp._testClearRecentSpends(); newCoins(); FUNDING = [];
+  dapp._testSetScanHoldingsOverride(() => new Map([[TETH, { balance: 2000n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: 2000n, blinding: BLINDING }] }]]));
+  let err = null;
+  try { await dapp.bitcoinSwap({ fromAid: TETH, toAid: TAC, amountIn: 2000n, minOut: 16398524n }); } catch (e) { err = e; }
+  ok('with no sats at all it says so in words, and sends nothing', /Not enough free sats/.test(String(err?.message)) && /try again in a minute/i.test(String(err?.message)) && broadcasts.length === 0, String(err?.message));
+}
+
+dapp._testClearRecentSpends();
 console.log('\nA conflict that gets through is said in words:');
 {
   newCoins(); rejectAt = 3;
@@ -227,6 +309,8 @@ console.log('\nWhat became of a sent swap:');
 // ── liquidity: the pool page (bitcoinPoolRead), the key's position, and the add (bitcoinPoolAdd), checked against what the pool's indexer runs on it ──
 console.log('\nThe pool, as the Pool view reads it:');
 const worker = await import('../worker/src/index.js');
+worker.AMM_HELD_POOLS?.clear();   // the scan sections below replay this pool's own transactions with no pool held
+if (worker.AMM_MAINNET_FOLLOW) worker.AMM_MAINNET_FOLLOW.all = false;
 const REAL_ID = 'aa3eab26215844c32ba27ed51413c48f881b4c605a233a5ccd169517bf33eb79';
 const bp = await import('../dapp/bulletproofs.js');
 const RA2 = 178275n, RB2 = 20668520n, SH = 1911566n, LP_AID = '1f11752812aad46b9e5a58b0510b98493c71da53ce675284bc3e59e46d8dd8c3';
@@ -270,6 +354,19 @@ const addFor = (x) => { const da = x, db = (x * RB2 + RA2 - 1n) / RA2; return { 
   ok('and nothing was broadcast by any of them', broadcasts.length === 0, `${broadcasts.length} broadcasts`);
 }
 
+console.log('\nAn add that cuts both tokens, from one coin of sats:');
+{
+  dapp._testClearRecentSpends(); newCoins(); FUNDING = [FUNDING[0]]; const P = addFor(17828n), TAC_NOTE = 'f2'.repeat(32);
+  dapp._testSetScanHoldingsOverride(() => new Map([
+    [TETH, { balance: P.da + 500n, utxos: [{ utxo: { txid: NOTE_TXID, vout: 1, value: 546 }, amount: P.da + 500n, blinding: BLINDING }] }],
+    [TAC, { balance: P.db + 700n, utxos: [{ utxo: { txid: TAC_NOTE, vout: 1, value: 546 }, amount: P.db + 700n, blinding: BLINDING }] }],
+  ]));
+  let err = null;
+  try { await dapp.bitcoinPoolAdd({ poolId: REAL_ID, deltaA: P.da, deltaB: P.db }); } catch (e) { err = e; }
+  ok('one press cuts twice and adds (three transaction pairs)', !err && broadcasts.length === 6, err ? String(err.message) : `${broadcasts.length} broadcasts`);
+}
+
+dapp._testClearRecentSpends();
 console.log('\nAn add that goes out, read as the pool\'s indexer reads it:');
 {
   newCoins(); const P = addFor(17828n), TAC_NOTE = 'f1'.repeat(32), TAC_BLINDING = 0x0fedcba9876543210fedcba9876543210fedcba9876543210fedcba987654321n;
@@ -292,6 +389,9 @@ console.log('\nAn add that goes out, read as the pool\'s indexer reads it:');
   const sideA = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TETH), deltaX: P.da, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: NOTE_TXID, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.da, BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_a), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(1), refundBlinding: hexToBytes(d.refund_a_blinding) });
   const sideB = worker.ammLpAddKernelVerify({ variant: 0, poolId: hexToBytes(REAL_ID), assetX: hexToBytes(TAC), deltaX: P.db, shareAmount: P.shares, shareCSecpBytes: hexToBytes(d.share_c_secp), inputsX: [{ txid: TAC_NOTE, vout: 1 }], inputCommitments: [bp.pedersenCommit(P.db, TAC_BLINDING).toRawBytes(true)], sig64: hexToBytes(d.kernel_sig_b), expiryHeight: d.expiry_height >>> 0, refundDestXonly: xonly(2), refundBlinding: hexToBytes(d.refund_b_blinding) });
   ok('both kernel signatures verify under the pool\'s own id (the indexer\'s check)', sideA && sideB, `A ${sideA} B ${sideB}`);
+  // the fee follows the next-block rate (10 sat/vB in this market, where the within-an-hour rate is 2)
+  const commit = esploraOf(broadcasts[0], r.commitTxid), paid = commit.vout[0].value + 546 * 2 - tx.vout.reduce((t, o) => t + o.value, 0);
+  ok('a pool op is built at the next-block rate, not the within-an-hour one', (await dapp.bitcoinPoolFeeRate()) === 10 && paid >= 4000, `reveal fee ${paid}`);
 }
 
 // A page that has not read the pool list yet (a fresh visit) scans a key holding the share the add above minted: the real holdings scan, no stand-in.
@@ -444,6 +544,63 @@ else {
   const after = replay.replayAmmPoolState([init, { kind: 'lp_add', deltaA: 2000n, deltaB: 18270426n, shareAmount: addShares }, op], deps);
   ok('the replay takes the remove, and the pool is back to its founding shares with at most a unit of rounding left in it', after.totalShares === 1911566n && after.reserveA - 20000n >= 0n && after.reserveA - 20000n <= 2n && after.reserveB - 182704255n >= 0n && after.reserveB - 182704255n <= 20000n, `${after.reserveA} ${after.reserveB} ${after.totalShares}`);
   globalThis.fetch = net;
+}
+
+console.log('\nSats an earlier swap left at the Taproot address:');
+{
+  const net = globalThis.fetch;
+  const own = ownScript(), tap = `5120${bytesToHex(dapp.wallet.pub.slice(1))}`;
+  const id = (c) => c.toString(16).padStart(2, '0').repeat(32);
+  const mineIn = { txid: id(0x11), vout: 0, witness: ['30'.repeat(36), '02'.repeat(33)], prevout: { scriptpubkey: own, value: 40000 } };
+  const commit = (txid, over = {}) => ({ txid, status: { confirmed: true }, vin: [mineIn], vout: [{ value: 1242, scriptpubkey: '5120' + 'cc'.repeat(32) }, { value: 27094, scriptpubkey: tap }], ...over });
+  const reveal = (txid, of) => ({ txid, status: { confirmed: true }, vin: [{ ...swapReveal.vin[0], txid: of, vout: 0 }], vout: swapReveal.vout });
+  const note = (txid, vout, value, confirmed = true) => ({ txid, vout, value, status: { confirmed } });
+  // two real strandings, and everything that must be left alone
+  const A = id(0x21), B = id(0x22), SWAPPED = id(0x23), NOT_SWAP = id(0x24), FOREIGN = id(0x25), THREE = id(0x26), PENDING = id(0x27), ENVELOPE = id(0x28);
+  const R = (n) => id(0x40 + n);
+  chainTxs = new Map([
+    [A, commit(A)], [B, commit(B, { vout: [{ value: 1242, scriptpubkey: '5120' + 'cd'.repeat(32) }, { value: 7343, scriptpubkey: tap }] })],
+    [NOT_SWAP, commit(NOT_SWAP)], [FOREIGN, commit(FOREIGN, { vin: [{ ...mineIn, prevout: { scriptpubkey: '0014' + 'ee'.repeat(20), value: 40000 } }] })],
+    [THREE, commit(THREE, { vout: [{ value: 546, scriptpubkey: own }, { value: 27094, scriptpubkey: tap }, { value: 546, scriptpubkey: tap }] })],
+    [PENDING, commit(PENDING)], [ENVELOPE, commit(ENVELOPE, { vin: [{ ...swapReveal.vin[0], prevout: { scriptpubkey: own, value: 40000 } }] })],
+    [SWAPPED, { txid: SWAPPED, status: { confirmed: true }, vin: swapReveal.vin, vout: swapReveal.vout }],
+    [R(1), reveal(R(1), A)], [R(2), reveal(R(2), B)], [R(3), reveal(R(3), FOREIGN)], [R(4), reveal(R(4), THREE)], [R(5), reveal(R(5), PENDING)], [R(6), reveal(R(6), ENVELOPE)],
+    [R(7), { txid: R(7), status: { confirmed: true }, vin: [{ txid: NOT_SWAP, vout: 0, witness: ['aa', 'bb'] }], vout: [] }],
+  ]);
+  outspends.clear();
+  for (const [c, r] of [[A, R(1)], [B, R(2)], [FOREIGN, R(3)], [THREE, R(4)], [PENDING, R(5)], [ENVELOPE, R(6)], [NOT_SWAP, R(7)]]) outspends.set(`${c}:0`, { spent: true, txid: r });
+  receiptUtxos = [note(A, 1, 27094), note(B, 1, 7343), note(SWAPPED, 1, 546), note(SWAPPED, 2, 546), note(SWAPPED, 1, 27000), note(NOT_SWAP, 1, 27094),
+    note(FOREIGN, 1, 27094), note(THREE, 1, 27094), note(PENDING, 1, 27094, false), note(ENVELOPE, 1, 27094)];
+  broadcasts = []; posts = 0; rejectAt = 0;
+  const found = await dapp.strandedSwapSats();
+  ok('only a swap\'s own sats change is found: never a token note, whatever its size', found.outputs.map((o) => `${o.txid.slice(0, 2)}:${o.vout}:${o.value}`).join(' ') === '21:1:27094 22:1:7343' && found.total === 34437 && found.fee > 0,
+    JSON.stringify(found));
+  const done = await dapp.recoverStrandedSwapSats();
+  const sent = esploraOf(broadcasts[0], done.txid);
+  ok('one transaction moves exactly those two to the key\'s own address, less the fee', broadcasts.length === 1 && sent.vin.map((v) => `${v.txid.slice(0, 2)}:${v.vout}`).join(' ') === '21:1 22:1'
+    && sent.vout.length === 1 && sent.vout[0].scriptpubkey === own && sent.vout[0].value === 34437 - done.fee && done.value === sent.vout[0].value, JSON.stringify(sent.vout));
+  ok('each input carries a key-path signature', sent.vin.every((v) => v.witness.length === 1 && v.witness[0].length === 128));
+  receiptUtxos = [];
+  ok('with nothing stranded it says so and sends nothing', await refuses(() => dapp.recoverStrandedSwapSats(), /no sats from earlier swaps/) && broadcasts.length === 1);
+  globalThis.fetch = net;
+}
+
+console.log('\nNotes of two kinds are never spent together:');
+{
+  const TE = TETH, n = (txid, amount) => ({ utxo: { txid: txid.padEnd(64, '0'), vout: 1 }, amount: BigInt(amount) });
+  const inSet = n('d7ca56da', 180000), outSet = n('177a1f3e', 49999), inSet2 = n('079dc4fd', 48000);
+  const set = { get: (txid) => (txid.startsWith('d7ca56da') || txid.startsWith('079dc4fd') ? { asset: TE } : null) };
+  const refuses = async (f) => { try { await f(); return false; } catch (e) { return !!e.noteMix; } };
+  // the 2026-12-02 case: a 50,000 cut from 180,000 (in the set) and 49,999 (not): the picker took the small one first and joined them
+  const p1 = await dapp._pickUnmixed(TE, [outSet, inSet], 50000n, { tracked: set });
+  ok('the cut is taken from the note in the set alone, never joined with the other', p1.length === 1 && p1[0] === inSet, p1.map((x) => String(x.amount)).join());
+  ok('an amount that needs both kinds is refused', await refuses(() => dapp._pickUnmixed(TE, [inSet, outSet], 200000n, { tracked: set })));
+  const p2 = await dapp._pickUnmixed(TE, [inSet, inSet2], 200000n, { tracked: set });
+  ok('notes all in the set still go together', p2.length === 2);
+  const p3 = await dapp._pickUnmixed(TE, [outSet, n('aaaa', 10)], 50000n, { tracked: set });
+  ok('notes all outside the set still go together', p3.length === 2);
+  ok('one note is never refused, even with no set', (await dapp._pickUnmixed(TE, [inSet], 1000n, { tracked: null })).length === 1);
+  ok('with no readable set, joining notes is refused, not done blind', await refuses(() => dapp._pickUnmixed(TE, [inSet, outSet], 200000n, { tracked: null })));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

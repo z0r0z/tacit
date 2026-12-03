@@ -12,7 +12,7 @@ const T = (n) => BigInt(Math.round(n * 1e18)), U = (n) => BigInt(Math.round(n * 
 
 // ---------- hxMoveAuto ----------
 {
-  const code = cut('function hxMoveAuto() {', '// A token named by its address in a link');
+  const code = cut('function hxMoveAuto() {', 'const xtLinked = ');
   const mk = (o = {}) => {
     const log = { presets: [], flips: 0 };
     const held = { ether: [0n, 18, 'ETH'], eth: [0n, 8, 'tETH'], wtac: [T(26), 18, 'TAC'], ...o.held };

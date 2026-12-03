@@ -77,7 +77,7 @@ test('the relay choice is offered only where the zap can be sent first', () => {
 
 // ── a pool's reserves, in the units the pool holds them ──
 test('a token’s reserve is in the pool’s units of it', () => {
-  const src = cut('function poolRows(', '\n// How long a farm');
+  const src = cut('function poolRows(', '\nfunction farmUntil(');
   const { poolRows } = make(src, ['assetById', 'poolWorth', 'hxUsd', 'sig'], { assetById: (id) => ({ [CETH]: { ticker: 'tETH' }, [TOK]: { ticker: 'USDX' } })[lc(id)], poolWorth: () => 0, hxUsd: () => '', sig: (n) => String(n) }, 'poolRows');
   const CETH = '0x' + '11'.repeat(32), TOK = '0x' + '22'.repeat(32);
   const pool = { pair: 'USDX/cETH', reserves: { assetA: CETH, assetB: TOK, reserveA: 300_000_000n, reserveB: 5_000_000n } };
@@ -99,7 +99,7 @@ test('xtShareProof gives its share’s index back when no proof comes of it', as
   assert.deepEqual(released, [{ walletPriv: 'P', poolId: POOL, index: 9 }]);
 });
 test('the SPX zaps give their index back when nothing was sent with the proof, and the add is checked again at the pool after it', () => {
-  const add = cut('async function xtAddCore(', '\n// The standalone farm that takes'), start = cut('async function xtStartCore(', '\n// A tETH pool started from BOTH sides');
+  const add = cut('async function xtAddCore(', '\nconst farmEpoch'), start = cut('async function xtStartCore(', '\nasync function xtBothUse(');
   assert.match(add, /let sent = false, hash;[\s\S]*sent: \(\) => \{ sent = true; \}[\s\S]*catch \(e\) \{ if \(!sent\) \{ try \{ t\.releaseShareIndex/);
   assert.match(add, /const bad = await xtAddCheck\(r, \{ ra, rb, plan: now \}\); if \(bad\) throw xtSaid\(`\$\{bad\} Nothing was sent\.`\);/);
   assert.match(start, /let sent = false, hash;[\s\S]*sent: \(\) => \{ sent = true; \}[\s\S]*catch \(e\) \{ if \(!sent\) \{ try \{ t\.releaseShareIndex/);
@@ -124,7 +124,7 @@ function start({ state = 0n, sim = 'ok', owner = OWNER, sendErr = null, readErr 
     xtSaid: (m) => Object.assign(new Error(m), { said: true }), simWhy: (e) => (e?.revert ? 'refused' : 'could not be checked'), runTx: (run, h) => h,
     sendTx: async (x) => { log.push(['send', x.to, x.data, x.via]); if (sendErr) throw sendErr; return '0xhash'; }, waitTx: async (h) => { log.push(['wait', h]); },
     xtStartSettle: async (x) => { log.push(['settle', x.hash]); }, xtSave: () => {}, POOL_START_FEE: 30 };
-  const api = make(`${recs}\n${cut('async function xtStartResume(', '\n// The same pool started from PRIVATE')}`, names, stubs, 'startKeep, startDone, startPending, startsKept, xtStartResume, xtStillPublic');
+  const api = make(`${recs}\n${cut('async function xtStartResume(', '\nasync function xtPrivBothUse(')}`, names, stubs, 'startKeep, startDone, startPending, startsKept, xtStartResume, xtStillPublic');
   const record = { pub: PUB, poolId, addr: '0xtoken', shares: '5000', index: 4, owner: OWNER, at: 1, ...(rec || {}) };
   api.startKeep(record);
   const run = { say() {}, take() {} };
@@ -177,12 +177,12 @@ test('a no in the wallet says the shares are still public and keeps the record',
 test('the start card keeps a stopped start’s row, says what its press does, and the press finishes it first', () => {
   assert.match(html, /const xtEarnRows = \(\) => .*const stopped = !!startPending\(r\); return \{ k: `\$\{r\.pool && !stopped \? 'xa' : 'xs'\}:\$\{r\.addr\}`/);
   assert.match(html, /if \(start && startPending\(r\)\) return \{ out: null, go: 'Make your share private', warn: false,/);
-  const go = cut('async function xtEarnGo(', '\n// A token pool as the farm code');
+  const go = cut('async function xtEarnGo(', '\nconst xtPoolRec');
   assert.match(go, /pend = start \? startPending\(r\) : null;[\s\S]*const resumed = pend \? await xtStartResume\(\{ run, r, st, rec: pend \}\) : null;\s+if \(resumed\) hash = resumed\.hash;\s+else if \(HX\.from === 'eth'\)/);
   assert.match(go, /\$\{hash \? txLink\(hash\) : ''\}/, 'a resumed start that needed no transaction has no link to show');
 });
 test('the start in two steps keeps its record before the add, and gives nothing back once the add is sent; the batch with a token to add is not run as a call first', () => {
-  const both = cut('async function xtStartBoth(', '\n// The share of a started pool');
+  const both = cut('async function xtStartBoth(', '\nasync function xtStartSettle(');
   assert.match(both, /startKeep\(\{ pub, poolId, addr: String\(r\.addr\)\.toLowerCase\(\), shares: String\(plan\.shares\), index, owner: plan\.owner, at: Date\.now\(\) \}\);[\s\S]*?const added = runTx\(run, await sendTx\(/, 'the record comes before the add is sent');
   assert.match(both, /addSent = true;\s+await waitTx\(added\);/);
   assert.match(both, /catch \(e\) \{ throw xtStillPublic\(r, e\); \}\s+await waitTx\(hash\);\s+startDone\(pub, poolId\);/, 'a second step that is not sent says the shares are public, and the record goes once it has landed');
@@ -197,7 +197,7 @@ test('the start in two steps keeps its record before the add, and gives nothing 
 function both({ batch = false, registered = true, sendErrAt = null, waitErr = {}, sim = 'ok' } = {}) {
   const storage = memoryStorage(), log = [];
   const recs = cut('const STARTS_KEY', '\nasync function xtStartResume(');
-  const src = `${recs}\n${cut('async function xtStartBoth(', '\n// The share of a started pool')}`;
+  const src = `${recs}\n${cut('async function xtStartBoth(', '\nasync function xtStartSettle(')}`;
   const names = ['localStorage', 'S', 'errText', 'your', 'getUx', 'walletPriv', 'payer', 'canBatch', 'xtRegister', 'permit2Args', 'xtToken', 'rpc', 'chainNow', 'scanOwned', 'zapsKept', 'vouchers', 'lpTicker', 'kDep', 'sendBatch', 'sendTx', 'waitTx', 'runTx', 'txLink', 'html',
     'xtFrom', 'xtSaid', 'simWhy', 'xtStartSettle', 'xtSave', 'POOL_START_FEE', 'wordAt', 'strip', 'usdtOwner'];
   const r = { addr: '0xTOKEN', sym: 'SPX', id: '0xid', registered };
