@@ -801,21 +801,21 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
     </section>
 
     <section class="sec" id="next" aria-labelledby="h-next">
-      <h2 id="h-next">What this opens up</h2>
-      <p class="big-p">Praxis, from a 2026 paper (ePrint 2026/2971), locks a secret to a condition, and the condition can be any program. Whoever proves it gets the secret. When the secret is a Bitcoin key they spend with an ordinary signature, so Bitcoin needs no change.</p>
+      <h2 id="h-next">Programs that unlock bitcoin</h2>
+      <p class="big-p">A Bitcoin smart contract can be an ordinary program. Praxis, from a 2026 paper (<a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">ePrint 2026/2971</a>), locks a key to it, and whoever can prove the program accepts gets the key. They spend with a normal signature. Bitcoin never runs the program, so it needs no soft fork.</p>
       <dl class="uses">
-        <div><dt>Covenants</dt><dd>Rules for how coins may move, written as an ordinary program instead of a new opcode.</dd></div>
+        <div><dt>Covenants</dt><dd>Rules for when coins may move, written as a program instead of a new opcode.</dd></div>
         <div><dt>Bridges with no custodian</dt><dd>Bitcoin released to whoever proves what happened on another chain. No committee holds it.</dd></div>
         <div><dt>Bounties paid by proof</dt><dd>Lock a reward to a problem, and whoever proves a solution can take it.</dd></div>
-        <div><dt>Time-locks and releases</dt><dd>A key or a file that opens once something is provably true, such as a chain of block headers with enough work.</dd></div>
-        <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and for files that never touch a chain. The key also verifies any SP1 program in Solidity, on a setup of 283 contributions in place of 18.</dd></div>
+        <div><dt>Time-locks and releases</dt><dd>A key or a file that stays shut until Bitcoin reaches a given block, proved by its headers and their work.</dd></div>
+        <div><dt>Beyond Bitcoin</dt><dd>The same lock works wherever a signature does, and for files that never touch a chain. A Solidity contract can also use this setup to verify SP1 proofs, with 283 contributions behind it in place of 18.</dd></div>
       </dl>
       <ol class="road">
         <li class="done-step"><b>The key</b><span>Made and published, 2 December 2026.</span></li>
         <li class="now"><b>Praxis itself</b><span>The encryptor and the decryptor, being built now.</span></li>
         <li><b>First locks</b><span>Plain checks of public data, such as a hash preimage, a signature or a header chain.</span></li>
       </ol>
-      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. We are building Praxis on this key. Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
+      <p class="fine">A Groth16 setup for the SP1 v6.1.0 verifier circuit, continuing Succinct's 18 contributions. Follow the build on <a href="https://x.com/tacitfi" target="_blank" rel="noopener noreferrer">X</a> and <a href="https://discord.gg/VxYx9XSBrM" target="_blank" rel="noopener noreferrer">Discord</a>.</p>
     </section>
 
     <section class="sec" id="chainview" aria-labelledby="h-chain">
@@ -826,7 +826,7 @@ footer.sf nav a span { position: absolute; width: 1px; height: 1px; overflow: hi
 
     <section class="sec done" id="done" data-shut aria-labelledby="h-done">
       <h2 id="h-done">Sealed by Bitcoin</h2>
-      <p class="plain">The ceremony is closed. Its last randomness had to be something no contributor could know in advance, so it came from the first Bitcoin block mined after the closing notice and the first drand quicknet round after that block. Neither existed while anyone was contributing.</p>
+      <p class="plain">The last randomness had to be something no contributor could know in advance, so it came from the first Bitcoin block mined after the closing notice and the first drand quicknet round after that block. Neither existed while anyone was contributing.</p>
       <div id="seal">
         <div class="n blk"><span class="k">Bitcoin block</span><b>978520</b><code>0000000000000000000045c787cea7e83e3153616f63aeb069ecdfd994ada214</code></div>
         <div class="n rnd"><span class="k">drand quicknet round</span><b>34480294</b><code>80787ae7b82c63e9a7bac21e8a8e7538962172d1067b7118768a4398c8d02082</code></div>
@@ -874,7 +874,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
         </li>
         <li>
           <div class="f-top"><a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">Groth16Verifier.sol</a><span>27 KB</span></div>
-          <p class="what">The proof check for that key. A contract using it also requires exit code 0 and SP1’s vk root.</p>
+          <p class="what">The proof check for that key. A contract using it must also require exit code 0 and SP1’s vk root.</p>
           <p class="sha">sha256 <code>735d68a63b2e29d5e3962bde304ec48476abcbb15af58bd9ffec308f18188785</code></p>
           <a class="btn ghost get" href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/Groth16Verifier.sol" target="_blank" rel="noopener noreferrer">View on GitHub</a>
         </li>
@@ -959,7 +959,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
 
     <section class="sec" id="wall" aria-labelledby="h-wall">
       <h2 id="h-wall">Contributors <span class="live" id="live" data-open><i></i><span id="src">live</span></span></h2>
-      <p class="plain thanks" data-shut>Thank you to everyone who added theirs, and to those still in line. The newest are here, and <a href="#record">every contribution</a> is listed below.</p>
+      <p class="plain thanks" data-shut>Thank you to everyone who contributed, and to everyone who waited in line. The newest are here, and <a href="#record">every contribution</a> is listed below.</p>
       <ul class="tiles" id="tiles"><li class="empty">Reading the chain…</li></ul>
       <button class="btn ghost all" type="button" id="show-all" data-shut>Show all</button>
       <p class="chain-err err" id="link" role="alert" hidden></p>
@@ -969,7 +969,7 @@ curl -fL -o evals https://ipfs.filebase.io/ipfs/QmeWXpPZw9tkX2JjNRNhNmSQg11cKNJ2
     <details class="acc" id="record" data-shut>
       <summary>Every contribution</summary>
       <div>
-        <p>The chain in order, Succinct's 18 first. A hash is the sha256 of the file that contribution made: press it to copy it whole. The signed receipts are in <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/transcript.json" target="_blank" rel="noopener noreferrer">transcript.json</a>.</p>
+        <p>The chain in order, Succinct's 18 first. A hash is the sha256 of the file that contribution made: press one to copy it in full. The signed receipts are in <a href="https://github.com/src-company/tacit/blob/main/ceremony-phase2/final/transcript.json" target="_blank" rel="noopener noreferrer">transcript.json</a>.</p>
         <ol class="rec" id="rec"></ol>
       </div>
     </details>
@@ -1043,8 +1043,8 @@ chmod +x tacit-ceremony-darwin-arm64
       <summary>How it works, in short</summary>
       <div>
         <p><b>Witness encryption.</b> Normally you encrypt to a key. Here you encrypt to a statement: anyone who can prove it true can decrypt, and nobody else can. The statement can be "this program accepts some input".</p>
-        <p><b>On Bitcoin.</b> Lock coins to a key, then encrypt that key to a condition, say a proof that a program ran correctly. Whoever produces the proof gets the key and spends with an ordinary signature, so Bitcoin sees nothing unusual and needs no change. The paper lists covenants, bridges with no custodian and time-locks among the uses. The same works on Ethereum or any other chain.</p>
-        <p><b>This ceremony.</b> Praxis encrypts to a Groth16 proof verifier. We use the one for SP1 v6.1.0, which accepts a proof of any program's run, so a single key covers every condition a program can check. Groth16 needs a setup, and whoever kept its secret could forge proofs. Each contribution adds fresh randomness to Succinct's 18, so that secret exists only if every contributor kept theirs.</p>
+        <p><b>On Bitcoin.</b> Lock coins to a key, then encrypt that key to a condition, such as a program accepting an input. Whoever proves it gets the key and spends with an ordinary signature, so Bitcoin sees nothing unusual and needs no change. <a href="https://eprint.iacr.org/2026/2971" target="_blank" rel="noopener noreferrer">The paper</a> lists covenants, bridges with no custodian and time-locks among the uses. The same works on Ethereum or any other chain.</p>
+        <p><b>This ceremony.</b> Praxis encrypts to a Groth16 proof verifier. We use the one for SP1 v6.1.0, which accepts a proof of any program's run, so a single key covers every condition a program can check. Groth16 needs a setup, and whoever kept its secret could forge proofs. Each contribution adds fresh randomness to Succinct's 18, so that secret can be rebuilt only if every contributor kept theirs.</p>
         <p><b>Limits.</b> A ciphertext is about 7.9 GiB, so it lives off-chain and only the release of a key touches a chain. A lock opens once, because the decryptor learns the key. The curve (BN254) is not quantum-safe.</p>
       </div>
     </details>
