@@ -1,0 +1,21 @@
+[package]
+name = "voa-bench-host"
+version = "0.1.0"
+edition = "2021"
+
+# Research-only: executes bench/guest in SP1's RISC-V executor (no proving) and reports cycles per phase and
+# witness bytes. Same sp1-sdk pin as contracts/sp1/reflect-exec; `profiling` (as in harnesses/) fills the cycle tracker.
+
+[workspace]
+
+[dependencies]
+sp1-sdk = { version = "=6.2.3", default-features = false, features = ["blocking", "profiling"] }
+cxfer-core = { path = "../../../cxfer-core" }
+provenance-voa = { path = "../.." }
+hex = "0.4"
+serde_json = "1"
+# Calibration only: the shared reflection stdin writer, to re-run upstream's pinned reflection ELF on its own fixtures.
+reflect-stdin = { path = "../../../../reflect-stdin" }
+
+[profile.release]
+overflow-checks = true

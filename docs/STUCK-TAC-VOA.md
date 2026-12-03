@@ -6,7 +6,8 @@ Status: design with tests, no deploy. Entry for [`docs/STUCK-TAC-BOUNTY.md`](STU
 - JS mirror: [`dapp/burn-deposit-voa.js`](../dapp/burn-deposit-voa.js), tested in [`tests/burn-deposit-voa.test.mjs`](../tests/burn-deposit-voa.test.mjs)
 - Parity vector: [`contracts/sp1/confidential/fixtures/voa_anchor_vector.json`](../contracts/sp1/confidential/fixtures/voa_anchor_vector.json)
 - Authentic long history: [`contracts/sp1/confidential/fixtures/voa_long_history.txt`](../contracts/sp1/confidential/fixtures/voa_long_history.txt), written by [`tests/gen-voa-long-history.mjs`](../tests/gen-voa-long-history.mjs)
-- Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs`
+- Coverage measurement: [`tools/voa-coverage.mjs`](../tools/voa-coverage.mjs), over the output of `tools/tac-history-index.mjs`; break-even: [`tools/voa-breakeven.mjs`](../tools/voa-breakeven.mjs)
+- SP1 execution bench (research only): [`contracts/sp1/confidential/provenance-voa/bench/`](../contracts/sp1/confidential/provenance-voa/bench), results in §11
 - Nothing else changes: `cxfer-core`, `reflect.rs`, the reflection digest, every verifying key and every contract are untouched.
 
 ## 0. One page
@@ -49,8 +50,12 @@ anchor.
 **Numbers.** §9, measured on mainnet, in notes. All 129 over-limit notes become bridgeable once checkpointed, which is
 35% of the 368 untracked notes that cannot bridge today. The other 239 have ancestry that leaves the transfer graph
 and stay stranded: 6.09% of unspent notes, down from 9.38%. These are projected note counts, not TAC amounts.
+§11 measures the verification paths in SP1's executor: once a history is checkpointed, a 2-transfer anchored burn
+executes in 31.4× fewer phase-derived execution cycles than a 256-transfer walk from `C_0`, with a 68.4× smaller
+witness (the initial checkpoint excluded). The one-time
+catch-up projects to about 20.6B execution cycles (9.3B for the over-limit notes alone).
 
-**Risks and what was not tested.** §10. In short: no guest wiring, no in-guest cycle measurement, coverage measured in notes rather than value.
+**Risks and what was not tested.** §10. In short: no guest wiring, no proof generation measured (execution cycles only), coverage measured in notes rather than value.
 
 ## 1. Why the walk stops
 
@@ -60,7 +65,8 @@ note `C_0` through confirmed, conserving transfers (`cxfer-core/src/burn_deposit
 
 - **The cap.** `ProvenanceBlob::parse` refuses `ncx > 256`. That is a proving-cost bound, not a cryptographic one.
   Measured: 27.6M cycles for 1 hop, 665.2M for 256, about 25M fixed plus 2.48M per transfer
-  (`ops/DESIGN-burndep-live-tracer.md`).
+  (`ops/DESIGN-burndep-live-tracer.md`; reproduced exactly in §11.1). Of the 25M, about 15M is a one-time setup each
+  execution pays once (§11.2), not a per-burn cost.
 - **The count is the whole closure.** Every input of every hop must resolve, so a merge brings in its inputs' full
   histories. Closures only grow, and splitting resets nothing.
 - **The missing shortcut.** `verify_pool_membership_leaf` would let the walk stop at a tracked note, but the guest
@@ -169,10 +175,12 @@ invalid checkpoint means the batch has no proof, so an honest prover never inclu
 force one in or out. Checkpoints are applied in order against the VOA as the previous ones left it, so chunk
 `k + 1` may anchor at chunk `k`.
 
-**Cost.** One transfer costs the same as in a burn-deposit (about 2.48M cycles). The total to ingest the backlog is
-proportional to the number of untracked transfers in TAC's history, paid once, instead of once per burn. A batch
-budget of 512 hops is about 1.3B cycles, against roughly 0.5B per Bitcoin block a batch already spends and a 100B
-request limit. Checkpoint data rides the existing open-batch flow, so anyone can supply it.
+**Cost** (§11, SP1 execution cycles). Verifying one transfer costs the same as in a burn-deposit (2.48M), and each
+output it inserts into the VOA costs 0.99M more. The total to ingest the backlog is proportional to the untracked
+transfers and outputs in TAC's history, paid once instead of once per burn. At mainnet's average of 2.40 outputs
+per transfer, a 512-hop batch projects to about 2.5B cycles, against roughly 0.5B per Bitcoin block a batch already
+spends and a 100B request limit. The 512-hop budget is an empirical estimate, not a proven worst case (§11.6).
+Checkpoint data rides the existing open-batch flow, so anyone can supply it.
 
 **Example** (`checkpoints_then_a_two_transfer_anchored_burn`, authentic). A 258-transfer history does not parse
 as one provenance blob. In one batch, checkpoint 1 ingests transfers 1–200 from `C_0` and checkpoint 2 ingests
@@ -237,13 +245,14 @@ The indexer keeps a `VoaAccumulator` mirror, which produces fold and anchor witn
 looks for the nearest VOA member and emits its anchor witness. `dapp/burn-deposit-voa.js` gives the same anchor
 verdicts as the Rust; the pinned vector holds them together.
 
-### 6.6 Cost per event (unmeasured in-guest)
+### 6.6 Cost per event (SP1 execution cycles, §11)
 
-| Event | Work |
-| --- | --- |
-| VOA insert | One `utxo_insert_transition`: two depth-32 Keccak paths |
-| Anchor | One `utxo_membership` plus one `imt_non_membership` |
-| Checkpoint hop | Same as a burn-deposit hop |
+| Event | Work | Measured |
+| --- | --- | ---: |
+| VOA insert | One `utxo_insert_transition`: two depth-32 Keccak paths | 0.99M per output |
+| Anchor | One `utxo_membership` plus one `imt_non_membership` | 0.50M |
+| Checkpoint hop | Same as a burn-deposit hop, plus reading its outputs | 2.48M (1 in, 1 out) |
+| Header | One header in the chain to the anchor | 3.7K |
 
 ## 7. Relation to the other option D entries
 
@@ -305,12 +314,17 @@ single-entry writer constructible from outside (caught by the compile-fail tests
 `cargo clippy --all-targets` reports nothing for this crate; its `Cargo.lock` pins exactly the versions
 `cxfer-core`'s lockfile pins, and adds no crate. `npm run build:verify` passes. No tracked file changes.
 
+**In the zkVM** (`bench/`, §11.8). The same flows run in SP1's executor with real verifiers: two chained checkpoint
+batches, a failed batch, a forged prior state, a burn before its checkpoint, an anchored burn, and a consumed
+anchor. Each committed state matches the indexer mirror; every refusal holds.
+
 ## 9. Measured coverage on mainnet
 
 Everything in this section counts **notes**. Amounts are hidden by the commitments, so no figure here is a TAC amount
 unless it is stated as one under an explicit assumption (§9.4). Every recovery figure is **projected**: nothing has
-been recovered, because recovery needs a successor generation that wires §6. Every cycle figure is an **estimate**
-from the repo's measured per-transfer cost (§1), not a measurement in the reflection guest.
+been recovered, because recovery needs a successor generation that wires §6. Every cycle figure is a
+**measurement-derived projection** (§11): measured per-operation SP1 execution cycles multiplied by mainnet counts.
+None is a measured aggregate, and none is a proving cost.
 
 ### 9.1 Method
 
@@ -358,18 +372,25 @@ through a pool exit, a cross-out mint or something else, so all 239 are counted 
 The over-limit histories range from 258 to 1,141 transfers (median 361). The deepest one needs at least three
 batches at the default budget, and the persistence tests (§8) cover a history checkpointed across batches.
 
-### 9.3 One-time catch-up (estimated cost)
+### 9.3 One-time catch-up (projected execution cycles)
 
-| Scope | Distinct transfers | Batches at 512 | Estimated cycles |
-| --- | ---: | ---: | ---: |
-| Only the 129 over-limit notes | at most 1,782 | at least 4 | about 4.5B |
-| Every provable untracked note (1,367) | 4,248 | 9 | about 10.8B |
+| Scope | Distinct transfers | Outputs inserted | Batches at 512 | Verify | Inserts | Projected total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Only the 129 over-limit notes | at most 1,782 | 4,971 | at least 4 | 4.4B | 4.9B | **about 9.3B** |
+| Every provable untracked note (1,367) | 4,248 | 10,183 | 9 | 10.5B | 10.0B | **about 20.6B** |
 
-Cycles are `transfers × 2.48M + batches × 25M`, from the repo's measured burn-deposit cost. They are not measured
-in-guest, and they leave out VOA inserts, anchors and header chains (§6.6, §10). The first row is an upper bound on
-the transfers needed, because a history only needs to be checkpointed until the remaining walk is at most 255. The
-second row is what `voa-coverage.mjs` reports; ingesting it lets every provable untracked note burn from a nearby
-anchor instead of walking up to 255 transfers.
+These are **measurement-derived projections**, not measured aggregates: `transfers × 2.48M + outputs × 0.99M`, both
+per-operation costs measured in SP1's executor (§11.2), with transfer and output counts from the mainnet index. They
+are execution cycles, not proving costs. They leave out per-batch setup (about 15M, shared with whatever else the
+batch proves), anchors at chunk boundaries (0.50M each) and header chains (3.7K per header). They take the per-transfer
+verify cost from 1-input, 1-output transfers; mainnet transfers average 1.43 inputs and 2.40 outputs, and the extra
+range-proof and kernel work that adds is **not measured** (§11.7), so the verify column is a lower bound. The insert
+column already uses mainnet's real output counts. An earlier version of this entry estimated 10.8B and 4.5B because it
+left out the inserts.
+
+The first row is an upper bound on the transfers needed, because a history only needs to be checkpointed until the
+remaining walk is at most 255. The second row is what `voa-coverage.mjs` reports; ingesting it lets every provable
+untracked note burn from a nearby anchor instead of walking up to 255 transfers.
 
 ### 9.4 What a provider holds after N bridges (stated assumptions)
 
@@ -417,7 +438,8 @@ These are note shares applied to a TAC amount. They are not value-weighted recov
    planned on a copy. The same class of seam is what this entry criticizes in #107 (§7).
 1. **No guest wiring.** §6 is a specification. No reflection ELF, digest or verifying key changes, and the stdin
    layout and assembler parity for the new sections are not exercised end to end.
-2. **No in-guest cycle measurement.** The per-hop figure is the repo's own; insert and anchor costs are estimates.
+2. **Execution cycles only, in an isolated guest.** §11 measures every path in SP1's executor; proof generation and
+   verification are not measured, and the per-transfer cost of multi-input, multi-output transfers is not either.
 3. **Coverage is measured in notes, not value.** §9 measures it on mainnet; the frontier hook's effect and the
    value of stranded notes stay unmeasured.
 7. **Fixture size.** The authentic fixture is 357 KB (258 range proofs of 591 bytes, hex). It can be regenerated
@@ -433,6 +455,202 @@ These are note shares applied to a TAC amount. They are not value-weighted recov
    where tracking breaks.
 6. **Reliance on the existing verifier.** Soundness inherits `verify_provenance_leaves` and the parser invariant in
    §4.1, which a test pins.
+
+## 11. Execution cost, measured in SP1
+
+Every figure in this section is an **SP1 execution cycle count**: the number of RISC-V instructions SP1's executor
+runs, read from its report. No proof was generated or verified, so nothing here is a proving time, a proving cost
+or a prover-network price. Projections built from these counts are labelled as projections.
+
+### 11.1 Method and calibration
+
+`provenance-voa/bench/` holds an isolated SP1 guest that links only this crate and `cxfer-core`, with the deployed
+reflection guest's `sha2` and `k256` precompile patches, and a host that feeds it the authentic 258-transfer
+fixture (§8). Cycle-tracker markers split each run into phases. Toolchain, ELF hash and commands are in the bench
+README; raw output is `bench/results-2026-12-03.jsonl`.
+
+To check the setup, the host re-ran the pinned reflection ELF on upstream's own fixtures
+(`tests/gen-reflection-burn-deposit-chain.mjs`) through the shared `reflect-stdin` writer:
+
+| Transfers | Reproduced | `ops/DESIGN-burndep-live-tracer.md` | Digest |
+| ---: | ---: | ---: | --- |
+| 1 | 27,569,116 | 27.6M | matches the JS assembler |
+| 16 | 64,695,999 | 64.7M | matches |
+| 64 | 183,735,841 | 183.8M | matches |
+| 256 | 665,102,922 | 665.2M | matches |
+
+### 11.2 Per-operation costs
+
+| Operation | Cycles | How measured |
+| --- | ---: | --- |
+| Verify one transfer, today's `verify_provenance_leaves` | 2.44M | slope, 16 → 256 transfers |
+| Verify one transfer through `accept_burn_anchored` (also reads its outputs) | 2.48M | slope, 16 → 256 |
+| Insert one VOA entry (`fold_verified`) | 0.99M | 252.3M / 256 inserts |
+| Verify one anchor (VOA membership + consumed non-membership) | 0.50M | direct |
+| Verify the etch `C_0` (one range proof, inclusion, witness commitment) | 2.34M | warm |
+| One header in the chain to the anchor | 3.7K | 952K / 257 headers |
+| One-time setup per execution (BP+ generator table, NUMS `H`) | 15.1M | cold minus warm, same input |
+
+The fixture's transfers have one input and one output. The setup is paid once by whichever verification runs
+first in an execution, so in a batch it is shared by every burn and checkpoint the batch proves. It is most of the
+"25M fixed" in §1.
+
+### 11.3 Scenarios
+
+The bench repeats some work to split it: a full-DAG run verifies the walk twice (today's `verify_provenance_leaves`,
+then `accept_burn_anchored`), and a checkpoint run verifies and folds once for the per-phase split and once more
+through `apply_checkpoints`. So the executor's raw total for a run is not the cost of the operation. The
+**phase-derived execution cost** sums only the phases one production pass would run: parse + header chain + etch
+(if any) + one verification (`verify_provenance_leaves` for the full DAG, `accept_burn_anchored` for a burn,
+`apply_checkpoints` for a checkpoint batch, which includes its inserts). Every figure in this section other than the
+raw column is phase-derived. Each run is a separate execution, so each includes the 15.1M setup.
+
+| Scenario | Phase-derived cycles | Raw executor total | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Full DAG from `C_0`, 1 transfer | 19.5M | 21.9M | 2,666 |
+| Full DAG from `C_0`, 16 / 64 / 128 transfers | 56.1M / 173.5M / 330.2M | 95.7M / 331.7M / 647.0M | 23,186 / 88,850 / 176,402 |
+| Full DAG from `C_0`, 256 transfers | **644.1M** | 1,278.5M | **351,506** |
+| Anchored burn, 1 / 16 / 64 transfers | 18.1M / 55.2M / 174.1M | 18.6M / 55.8M / 174.7M | 3,769 / 24,289 / 89,953 |
+| Anchored burn, 2 transfers (the burn after checkpointing) | **20.5M** | 21.1M | **5,137** |
+| Anchored burn, 128 / 256 transfers | 333.0M / 651.5M | 333.8M / 652.5M | 177,505 / 352,609 |
+| Checkpoint from `C_0`, 64 / 128 / 256 transfers | 239.2M / 461.9M / 907.4M | 523.5M / 1,031.1M / 2,046.6M | 227,286 / 453,142 / 904,854 |
+| Checkpoint anchored at a prior chunk, 128 transfers | 445.1M | 1,029.3M | 454,141 |
+| One batch, two checkpoints (200 + 56) | 907.3M | 2,046.4M | 907,170 |
+| One batch, four checkpoints (4 × 64, three anchored at the chunk before) | 907.7M | 2,047.2M | 911,802 |
+
+The anchored-burn raw totals exceed the phase-derived ones only by a separate anchor check made for the split
+(0.50M) and by committing public values.
+
+**What anchoring buys.** After a history is checkpointed, burning a note two transfers past the last anchor costs
+20.5M cycles and 5,137 witness bytes. Walking the same kind of note 256 transfers from `C_0` costs 644.1M cycles and
+351,506 bytes: **31.4× fewer execution cycles (phase-derived) and 68.4× fewer witness bytes**. Both runs include the one-time setup;
+without it the cycle ratio is about 115×. The comparison **excludes the initial checkpoint cost**, which is paid
+once per history (907.4M for these 256 transfers) and is what §11.5 weighs. A transfer costs the same to verify on
+either path, so all of the saving comes from walking fewer transfers.
+
+### 11.4 Mainnet catch-up
+
+§9.3 gives the projection: about **20.6B** cycles for every provable untracked note and **9.3B** for the over-limit
+notes alone, from `transfers × 2.48M + outputs × 0.99M`. These are measurement-derived projections, not a measured
+aggregate. Inserts are about half of it.
+
+### 11.5 Break-even, pressure-tested
+
+The comparison is the same burn on both paths. A bridge burn-deposit burns the output of the holder's move transfer
+(the page's 256 is 255 transfers of history plus the move), so both paths verify that move. Today the burn walks the
+source note's whole history and the move: the etch plus `h + 1` transfers. With the VOA, once the source note's
+history is ingested the note itself is a VOA entry, so the burn is one anchor (the source note) plus the move.
+
+For the 1,238 notes bridgeable today, the histories sum to 88,676 transfers over 3,738 distinct ones (a 23.7×
+overlap). Burning each once today projects to about 223B cycles. Ingesting their union projects to 18.4B, after which
+each burn is about 3.0M. With the average note (72.6 transfers including the move), the up-front ingest pays for
+itself after about 104 burns.
+
+`tools/voa-breakeven.mjs` (offline, over the index) tests that figure against the actual ancestry graph. It burns
+the notes one at a time, each at most once, in several orders, and records two crossings: the **first** burn at
+which today's cumulative cost reaches the VOA strategy's, and the **sustained** crossing, the first burn from which
+it stays at or above it for every later burn. Its output is `bench/breakeven-2026-12-03.jsonl`.
+
+Eager ingests everything first. Lazy ingests, at each burn, only the transfers no earlier burn ingested, anchored
+where they meet ingested ones.
+
+| Burn order | Eager, first = sustained | Lazy, first | Lazy, sustained |
+| --- | ---: | ---: | ---: |
+| Random (25 orders: min / median / max) | 94 / 105 / 127 | 9 / 18 / 22 | 9 / 19 / 23 |
+| Deepest history first | 34 | 5 | 5 |
+| Newest first | 94 | 14 | 14 |
+| Oldest first | 191 | 12 | 12 |
+| Shallowest history first (eager's worst case) | 320 | 4 | 4 |
+
+These assume checkpoints ride batches that are proven anyway. For eager, every burn after the ingest saves cost, so
+the first crossing is also the sustained one. Lazy can cross and fall back, because a burn that reaches new history
+pays for ingesting it: in the random orders it crossed once in the median and up to five times.
+
+**Setup assumptions.** Giving each eager catch-up batch its own proof (setup plus etch) moves eager by at most 2
+burns. Making every burn its own proof adds the same setup to both sides and moves neither. Lazy is sensitive to the
+first of these. If each lazy checkpoint is its own proof, the random median moves to 22 first and 22 sustained, and
+shallowest-first to 26 first and **35 sustained**, after three sign changes. Lazy's total for all 1,238 burns rises
+from about 22.5–23.0B to 34.2–41.8B, against eager's 22.2B.
+
+**Unmeasured multi-output overhead.** If multi-output transfers cost 1.5× or 2× the measured per-transfer verify
+(§11.7), the eager random median falls to 86 or 78. The lazy sustained median falls to 12 or 8.
+
+So the 104-burn figure holds as a median (105 over random orders). Under adversarial orders eager ranges from 34 to
+320 burns (3% to 26% of the notes), and lazy's sustained crossing stays at or below 35 in every case tested.
+Burning all 1,238 once projects to about 22.1B with eager against about 223B today. For the 129 over-limit notes
+there is no break-even to compute: today they cannot be burned at any cost.
+
+### 11.6 The batch budget is an estimate, not a bound
+
+`DEFAULT_BATCH_HOP_BUDGET = 512` counts transfers. It does not count inputs, outputs or bytes, so it does not bound
+cycles by itself. At mainnet's average shape, 512 transfers project to about 2.5B cycles. What does bound a batch:
+at most 8 checkpoints of at most 256 transfers, at most 64 anchors each (0.50M apiece), a header chain of at most
+65,536 headers (about 0.24B), and at most 8 MB per checkpoint blob. Outputs per transfer are not capped by the
+format; BP+ aggregates up to 8 cheaply and falls back to slower bases beyond. A transfer with 8 outputs adds 7.9M of
+inserts, and its verify cost is not measured. A checkpoint is the prover's own choice, and an invalid one means no
+proof, so it cannot change the VOA. It can still spend shared resources: a batch carrying costly checkpoints uses
+proving capacity, open-batch witness bandwidth and request budget that other work shares. How a successor meters and
+admits checkpoints is an integration question this entry does not settle. If it wants a hard cycle bound, it should
+budget by outputs and bytes as well as transfers.
+
+### 11.7 What is not measured
+
+- **Proof generation and verification.** Execution cycles are the input to proving cost, not the cost.
+- **Multi-input, multi-output transfers.** The fixture is 1-in, 1-out. Mainnet averages 1.43 inputs and 2.40
+  outputs per transfer, and 441 of the 4,248 catch-up transfers have 8 outputs. Their larger range proofs and kernel
+  sums cost more per transfer; how much is not measured. Inserts are counted from real outputs.
+- **Real header chains.** Mined headers here have easy bits; real ones cost the same to hash, but a chain reaching
+  back to TAC's earliest history is far longer than the fixture's.
+- **A Keccak precompile.** The deployed guest computes Keccak in software, which is most of the insert cost. A
+  successor could adopt SP1's Keccak patch; the saving is not measured.
+
+### 11.8 Integration run and its trust boundary
+
+`voa-bench-host integration` runs the successor flow in the zkVM with the real verifiers: checkpoint batch A
+(1–200 from `C_0`), a corrupted batch, a batch from a forged prior state, a burn before its checkpoint, batch B
+(201–256 from A's output), the anchored burn of transfer 258, a consumed anchor and a stale consumed root.
+
+The guest verifies the header chain, the etch, every transfer and anchor, and every insert. It does **not**
+authenticate three inputs: the prior VOA state, the consumed-outpoint root and the header chain's tip. It commits
+them as public values, and the verifier compares them with what it trusts. Here the host plays that verifier; a
+successor reflection guest would bind the same three through its chained digest and the relay-attested anchor.
+Results:
+
+| Check | Result |
+| --- | --- |
+| Batch A: committed prior is genesis, consumed root current, anchor the expected tip | Pass |
+| Batch A and B: committed state equals the indexer mirror | Pass |
+| Batch B: committed prior equals batch A's committed output | Pass |
+| Corrupted batch: the guest refuses, so no proof and no state change | Pass |
+| Forged prior state: the guest executes, but its committed prior differs from A's output, so the verifier refuses | Pass |
+| Burn before its checkpoint: refused | Pass |
+| Anchored burn: accepted; commits B's root, the current consumed root and the expected tip | Pass |
+| Consumed anchor: the indexer cannot build it; a stale witness against the current root is refused in the guest | Pass |
+| Stale consumed root presented: executes, but the committed root differs from the current one, so the verifier refuses | Pass |
+| Generation carry-over (`rebase`, a no-op on `(root, count)`) | Pass, on the host only |
+
+Corruption of the hop cryptography itself (commitments, signatures, transactions, witnesses, headers) is covered by
+the native tests in §8, which run the same verifiers; it is not repeated in the zkVM.
+
+The bench's public values are enough to check the state chain, not to wire a burn. A production integration must
+also bind, through the reflection digest and the fold it drives:
+- **the asset**, so a lineage proven for one asset cannot be credited to another;
+- **the burned outpoint**, and through it the burn's ν and destination, so a verified history cannot be credited to
+  a different burn;
+- **the operation domain**: which operation (burn-deposit or checkpoint), which network and which generation, so a
+  result from one context cannot be replayed in another.
+
+The bench guest checks the asset internally (the etch and every envelope must match it) but does not commit it, the
+burned outpoint or a domain. No proof was generated or verified here: "verifier" above means the host comparing
+public values, not cryptographic proof verification.
+
+### 11.9 A possible optimization, not adopted
+
+The rule stays: every output of every verified transfer enters the VOA, so any later burn or checkpoint can anchor
+anywhere in an ingested history. A successor could insert only the outputs a later burn or checkpoint will anchor at
+(the unspent notes and the chunk boundaries), which would cut most of the 0.99M-per-output insert cost, about half
+of the catch-up. It would make the indexer's choice of entries part of what later burns depend on, and it is not
+implemented or measured here.
 
 ## Credits
 
