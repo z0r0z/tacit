@@ -3,6 +3,9 @@
 //
 //   check <header file> <share file>           verify the share's signature and print the lock's address and output key
 //   fund  <share file> <sats> [--send]         pay the lock
+//         with --gate <PraxisLocks> --account <your address> [--rpc <url>]: it pays only a lock that account's
+//         reservation holds in a finalized Sepolia block, with no claim moved on or burned. --no-claim skips the
+//         contract, for a lock that is to carry no claim.
 //   spend <share file> <key file> [--send]     spend the lock back with the opened key
 //
 // Common: --key <file holding the hex private key of the paying and receiving signet wallet>
@@ -11,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { makeBtcWallet } from '../dapp/bitcoin-taproot-wallet.js';
 import { secp, sha256, hexToBytes, bytesToHex, concatBytes, bech32 } from '../dapp/vendor/tacit-deps.min.js';
+import { encodeCall, parseLock, SELECTOR } from '../dapp/praxis/signet/gate.js';
 
 // BIP350: a witness v1 address takes the bech32m checksum, which the vendored encoder does not offer
 function taprootAddress(hrp, xonly) {
@@ -80,13 +84,32 @@ export function wallet(priv) {
   });
 }
 
+// paying a lock whose claim someone else holds gives them the coins, so the contract is asked first
+export async function assertMine({ rpc, gate, account, outputKey, fetchImpl = fetch }) {
+  const res = await fetchImpl(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: gate, data: encodeCall(SELECTOR.locks, [['bytes32', outputKey]]) }, 'finalized'] }) });
+  const j = await res.json();
+  if (j.error || !/^0x[0-9a-f]{320}$/i.test(j.result || '')) throw new Error('could not read the lock from ' + gate);
+  const lock = parseLock(j.result), me = account.toLowerCase();
+  if (lock.reserver.toLowerCase() !== me) throw new Error('your reservation of this lock is not final: reserve it, wait, then pay');
+  if (lock.burned) throw new Error('the claim of this lock was burned: pay nothing more to it');
+  if (lock.claimed && lock.holder.toLowerCase() !== me) throw new Error('the claim of this lock is held by another account');
+}
+
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const send = rest.includes('--send');
   const k = rest.indexOf('--key');
   if (k < 0 || !rest[k + 1]) throw new Error('--key <file> is required');
   const key = hexToBytes(readFileSync(rest[k + 1], 'utf8').trim().replace(/^0x/, ''));
-  const a = rest.filter((x, i) => x !== '--send' && i !== k && i !== k + 1);
+  const taken = new Set([k, k + 1]);
+  const option = (name, fallback) => {
+    const i = rest.indexOf(name);
+    if (i < 0) return fallback;
+    taken.add(i).add(i + 1);
+    return rest[i + 1];
+  };
+  const gate = option('--gate'), account = option('--account'), rpc = option('--rpc', 'https://ethereum-sepolia-rpc.publicnode.com');
+  const a = rest.filter((x, i) => x !== '--send' && x !== '--no-claim' && !taken.has(i));
   const { wallet: w, prims } = wallet(key);
   const home = w.address(), homeScript = prims.p2wpkhScript(w.pub);
   const finish = async tx => {
@@ -104,6 +127,8 @@ async function main() {
     const share = readShare(a[0]), sats = Number(a[1]);
     if (!Number.isInteger(sats) || sats < 1000 || sats > 20000) throw new Error('between 1000 and 20000 sats');
     const lock = lockOutput(prims, share.point);
+    if (gate && account) await assertMine({ rpc, gate, account, outputKey: lock.outputKey });
+    else if (!rest.includes('--no-claim')) throw new Error('fund needs --gate and --account, or --no-claim');
     const utxos = (await prims.getUtxos(home)).sort((x, y) => y.value - x.value);
     const rate = await prims.getFeeRate();
     const picked = []; let total = 0, fee = 0;
@@ -130,4 +155,4 @@ async function main() {
     await finish(tx);
   } else throw new Error('check | fund | spend');
 }
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(e => { console.error(e.message); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(e => { console.error(e.message); process.exit(1); });

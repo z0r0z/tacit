@@ -37,6 +37,7 @@ const RECORD = {
     n: 1, outputKey: KEY,
     steps: [
       { id: 'lock', state: 'done', when: '4 Dec', title: 'Lock', text: 'A new key share is encrypted to a proof statement and forgotten.', facts: [['Unknowns', '849,401'], ['Made in', '58 min']], links: [['signet-address', 'tb1p' + 'q'.repeat(58)]] },
+      { id: 'reserved', state: 'done', title: 'Reserve', text: 'The payer takes the lock.' },
       { id: 'paid', state: 'done', title: 'Pay', text: 'Signet coins are sent to the lock.', links: [['signet-tx', PAID]] },
       { id: 'claimed', state: 'done', title: 'Claim', text: 'Sepolia checks the payment.', links: [['sepolia-tx', '0x' + 'ef'.repeat(32)]] },
       { id: 'opened', state: 'now', title: 'Open', text: 'The sample proof opens the share.' },
@@ -97,6 +98,7 @@ console.log('a round with its transactions');
   const { ctx, page, errs, csp, asked, text, shot } = await fresh({ record: RECORD });
   ok(/Done, 4 Dec/.test(await text('li[data-step="lock"]')) && /849,401/.test(await text('li[data-step="lock"]')), 'the lock step has its date and facts');
   ok(/10,000 sats in block 333600, 3 deep\./.test(await text('li[data-step="paid"]')), 'the payment is read from signet');
+  ok(/Reserved by 0x5656…5656\./.test(await text('li[data-step="reserved"]')), 'the reservation is read from Sepolia');
   ok(/10,000 sats claimed by 0x5656…5656\./.test(await text('li[data-step="claimed"]')), 'the claim is read from Sepolia');
   ok(/The coins are still in the lock\./.test(await text('li[data-step="spent"]')), 'unspent');
   ok(asked.includes('eth_call 0xed5e8437'), 'asks locks(bytes32)');

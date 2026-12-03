@@ -66,6 +66,7 @@ async function checkSignet(round) {
 async function checkClaim(contracts, round) {
   if (!contracts.locks || !round.outputKey) return;
   const lock = parseLock(await ethCall(contracts.locks, encodeCall(SELECTOR.locks, [['bytes32', round.outputKey]])));
+  if (BigInt(lock.reserver) !== 0n) say(round.n, 'reserved', `Reserved by ${lock.reserver.slice(0, 6)}…${lock.reserver.slice(-4)}.`);
   if (!lock.claimed) return say(round.n, 'claimed', 'No claim yet.');
   say(round.n, 'claimed', lock.burned
     ? `Claim of ${lock.sats.toLocaleString('en-US')} sats burned.`

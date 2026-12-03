@@ -68,7 +68,8 @@ async function send(label, to, data) {
   if (BigInt(latest) !== BigInt(nonce)) throw new Error(`${label}: ${address} has a transaction pending, try again when it is mined`);
   const tx = {
     chainId: CHAIN_ID, nonce: BigInt(nonce), maxPriorityFeePerGas: BigInt(tip), maxFeePerGas: BigInt(price) * 2n + BigInt(tip),
-    gasLimit: (BigInt(estimate) * 13n) / 10n, to, value: 0n, data,
+    // a margin on the estimate, within the most one transaction may use (EIP-7825)
+    gasLimit: [(BigInt(estimate) * 13n) / 10n, 16_777_216n].reduce((a, b) => (a < b ? a : b)), to, value: 0n, data,
   };
   const signed = sign(tx, key);
   await rpc('eth_sendRawTransaction', [signed.raw]);
@@ -158,7 +159,12 @@ const commands = {
   state,
   publish: () => send('publish', arg('gate'), publishData({ outputKey: arg('output-key'), header: arg('header'), shares: arg('shares'), uri: arg('uri') })),
   reserve: () => send('reserve', arg('gate'), reserveData(arg('output-key'))),
-  burn: () => send('burn', arg('gate'), burnData(arg('output-key'), arg('redeem'))),
+  burn: () => {
+    const redeem = arg('redeem').replace(/^0x/, '');
+    // a burn cannot be undone, and the contract does not check the key: refuse one that is no x-only public key
+    try { secp.ProjectivePoint.fromHex('02' + redeem).assertValidity(); } catch { throw new Error('--redeem is not an x-only public key'); }
+    return send('burn', arg('gate'), burnData(arg('output-key'), redeem));
+  },
 };
 if (!commands[command]) { console.error('commands: ' + Object.keys(commands).join(' ')); process.exit(1); }
 await commands[command]();
